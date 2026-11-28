@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -146,4 +147,83 @@ func TestFilePreviewReportsUnsupportedEncoding(t *testing.T) {
 	c = e.NewContext(httptest.NewRequest(http.MethodGet, "/file?download=1", nil), rec)
 	require.NoError(t, serveFileContent(c, path, "legacy.txt"))
 	require.Equal(t, []byte("caf\xe9"), rec.Body.Bytes())
+}
+
+func TestHEICCacheAuthorizedRoutesAndSourceChanges(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		t.Skip("native decoder requires macOS or Windows")
+	}
+	source, err := os.ReadFile("../../pkg/filecontent/testdata/preview.heic")
+	require.NoError(t, err)
+	tc := NewStoreTestContext(t)
+	useTempUploadsDir(t)
+	project := tc.CreateProject().Build()
+	other := tc.CreateProject().Build()
+	task := tc.CreateTask(project.ID).Build()
+	path := filepath.Join(uploadsDir, "photo.heic")
+	const session = "16601660166016601660166016601660"
+	pending := filepath.Join(uploadsDir, "chat", "pending", session, "photo.heic")
+	require.NoError(t, os.MkdirAll(filepath.Dir(pending), 0700))
+	require.NoError(t, os.WriteFile(pending, source, 0600))
+	pendingURL := "/chat/attachments/pending/" + session + "/photo.heic?thumbnail=1"
+	pendingResponse := tc.HTTP().Get(pendingURL).Execute()
+	if runtime.GOOS == "windows" && pendingResponse.Code == 415 {
+		require.Contains(t, pendingResponse.Body.String(), "download the original image")
+		t.Skip("native HEIC decoder unavailable on this Windows host")
+	}
+	require.Equal(t, 200, pendingResponse.Code, pendingResponse.Body.String())
+	// Simulate activation's filesystem move, then resolve through the new row.
+	require.NoError(t, os.Rename(pending, path))
+	require.Equal(t, 404, tc.HTTP().Get(pendingURL).Execute().Code)
+	att := &models.Attachment{TaskID: task.ID, FileName: "photo.heic", FilePath: path, FileSize: int64(len(source))}
+	require.NoError(t, tc.handler.attachmentRepo.Create(context.Background(), att))
+	base := "/attachments/" + att.ID + "/download?project_id=" + project.ID
+	var preview []byte
+	for i := 0; i < 20; i++ {
+		response := tc.HTTP().Get(base + "&thumbnail=1").Execute()
+		require.Equal(t, 200, response.Code, response.Body.String())
+		require.Equal(t, "private, no-store", response.Header().Get("Cache-Control"))
+		require.Contains(t, response.Header().Get("Content-Security-Policy"), "sandbox")
+		require.Equal(t, "image/jpeg", response.Header().Get("Content-Type"))
+		if i == 0 {
+			preview = append([]byte(nil), response.Body.Bytes()...)
+		} else {
+			require.Equal(t, preview, response.Body.Bytes())
+		}
+	}
+	response := tc.HTTP().Get(base + "&download=1").Execute()
+	require.Equal(t, source, response.Body.Bytes())
+	response = tc.HTTP().Get("/attachments/" + att.ID + "/download?project_id=" + other.ID + "&thumbnail=1").Execute()
+	require.Equal(t, 404, response.Code)
+	// Same path and size with restored timestamps must not reuse cached content.
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, bytes.Repeat([]byte("x"), len(source)), 0600))
+	require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
+	response = tc.HTTP().Get(base + "&thumbnail=1").Execute()
+	require.Equal(t, 415, response.Code)
+	require.NoError(t, os.WriteFile(path, source, 0600))
+	moved := filepath.Join(uploadsDir, "activated.heif")
+	require.NoError(t, os.Rename(path, moved))
+	response = tc.HTTP().Get(base + "&thumbnail=1").Execute()
+	require.Equal(t, 404, response.Code)
+	e := echo.New()
+	rec := httptest.NewRecorder()
+	c := e.NewContext(httptest.NewRequest("GET", "/file?thumbnail=1", nil), rec)
+	require.NoError(t, serveFileContent(c, moved, "activated.heif"))
+	require.Equal(t, preview, rec.Body.Bytes())
+	require.NoError(t, os.Remove(moved))
+	rec = httptest.NewRecorder()
+	c = e.NewContext(httptest.NewRequest("GET", "/file?thumbnail=1", nil), rec)
+	require.Error(t, serveFileContent(c, moved, "activated.heif"))
+	// A distinct path with the same filename must use its own content.
+	otherPath := filepath.Join(t.TempDir(), "photo.heic")
+	require.NoError(t, os.WriteFile(otherPath, []byte("invalid"), 0600))
+	rec = httptest.NewRecorder()
+	c = e.NewContext(httptest.NewRequest("GET", "/file?thumbnail=1", nil), rec)
+	require.Error(t, serveFileContent(c, otherPath, "photo.heic"))
+	// Removing the row denies access even if both source and preview still exist.
+	require.NoError(t, os.WriteFile(path, source, 0600))
+	require.NoError(t, tc.handler.attachmentRepo.DeleteByIDForProject(context.Background(), att.ID, project.ID))
+	require.Equal(t, 404, tc.HTTP().Get(base+"&thumbnail=1").Execute().Code)
 }

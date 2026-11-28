@@ -13,6 +13,8 @@ import (
 	"github.com/openvibely/openvibely/web/templates/components"
 )
 
+var nativePreviewCache = filecontent.NewPreviewCache()
+
 // serveFileContent is called only after the owner route authorizes this file.
 // The original remains byte-for-byte intact; preview decoding is separate.
 func serveFileContent(c echo.Context, path, name string) error {
@@ -84,11 +86,11 @@ func serveFile(c echo.Context, open fileSource, name string) error {
 		return components.FilePreview(name, kind, text, base).Render(c.Request().Context(), c.Response())
 	}
 	if c.QueryParam("thumbnail") == "1" && (ext == ".heic" || ext == ".heif") {
-		data, err := readAllLimited(f, filecontent.MaxFileBytes)
+		data, err := readAllLimited(f, 20<<20)
 		if err != nil {
-			return err
+			return echo.NewHTTPError(http.StatusUnsupportedMediaType, err.Error())
 		}
-		preview, err := filecontent.NativeImagePreview(c.Request().Context(), data)
+		preview, err := nativePreviewCache.Preview(c.Request().Context(), data)
 		if err != nil {
 			return echo.NewHTTPError(http.StatusUnsupportedMediaType, err.Error())
 		}

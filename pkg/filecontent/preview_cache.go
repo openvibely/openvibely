@@ -1,0 +1,153 @@
+package filecontent
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"sync"
+	"time"
+)
+
+// PreviewCache retains only successful JPEG previews. Source bytes are hashed on
+// every authorized read, so neither filesystem timestamps nor remote revisions
+// can make replaced content reuse an old preview. A cache belongs to one fixed
+// converter/settings version; changing settings requires a new cache.
+// Entries expire after five minutes, with at most 64 entries / 32 MiB retained.
+// At most two conversions (and their temporary source files) run concurrently.
+type PreviewCache struct {
+	mu                   sync.Mutex
+	entries              map[[32]byte]*previewEntry
+	flights              map[[32]byte]*previewFlight
+	slots                chan struct{}
+	bytes                int
+	maxBytes, maxEntries int
+	retention            time.Duration
+	convert              func(context.Context, []byte) ([]byte, error)
+}
+type previewEntry struct {
+	data          []byte
+	expires, used time.Time
+	timer         *time.Timer
+}
+type previewFlight struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	data    []byte
+	err     error
+}
+
+func NewPreviewCache() *PreviewCache {
+	return &PreviewCache{entries: make(map[[32]byte]*previewEntry), flights: make(map[[32]byte]*previewFlight), slots: make(chan struct{}, 2), maxBytes: 32 << 20, maxEntries: 64, retention: 5 * time.Minute, convert: NativeImagePreview}
+}
+
+// Preview must be called only after authorization and a fresh, bounded source
+// read. It never caches errors. Cancellation removes only this caller; the last
+// departing caller cancels the shared conversion. Returned bytes are read-only.
+func (c *PreviewCache) Preview(ctx context.Context, data []byte) ([]byte, error) {
+	if len(data) == 0 || len(data) > 20<<20 {
+		return nil, errors.New("image exceeds the preview size limit")
+	}
+	key := sha256.Sum256(data)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		c.mu.Lock()
+		if e := c.entries[key]; e != nil {
+			if time.Now().Before(e.expires) {
+				e.used = time.Now()
+				c.mu.Unlock()
+				return e.data, nil
+			}
+			c.remove(key)
+		}
+		if f := c.flights[key]; f != nil {
+			f.waiters++
+			c.mu.Unlock()
+			data = nil
+			return c.wait(ctx, key, f)
+		}
+		c.mu.Unlock()
+		// Admission precedes starting a job, so queued jobs cannot create unbounded
+		// subprocesses or temporary files. Recheck after admission for a racing fill.
+		select {
+		case c.slots <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		c.mu.Lock()
+		if c.entries[key] != nil || c.flights[key] != nil {
+			c.mu.Unlock()
+			<-c.slots
+			continue
+		}
+		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		f := &previewFlight{done: make(chan struct{}), cancel: cancel, waiters: 1}
+		c.flights[key] = f
+		c.mu.Unlock()
+		go c.run(work, key, f, data)
+		data = nil
+		return c.wait(ctx, key, f)
+	}
+}
+func (c *PreviewCache) wait(ctx context.Context, key [32]byte, f *previewFlight) ([]byte, error) {
+	defer func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		f.waiters--
+		if f.waiters == 0 {
+			f.cancel()
+			if c.flights[key] == f {
+				delete(c.flights, key)
+			}
+		}
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-f.done:
+		return f.data, f.err
+	}
+}
+func (c *PreviewCache) run(ctx context.Context, key [32]byte, f *previewFlight, data []byte) {
+	defer func() { f.cancel(); <-c.slots }()
+	result, err := c.convert(ctx, data)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f.data, f.err = result, err
+	if c.flights[key] == f {
+		delete(c.flights, key)
+		if err == nil && ctx.Err() == nil && len(result) > 0 && len(result) <= 8<<20 && len(result) <= c.maxBytes {
+			for len(c.entries) >= c.maxEntries || c.bytes+len(result) > c.maxBytes {
+				var oldest [32]byte
+				var when time.Time
+				for k, e := range c.entries {
+					if when.IsZero() || e.used.Before(when) {
+						oldest, when = k, e.used
+					}
+				}
+				c.remove(oldest)
+			}
+			now := time.Now()
+			e := &previewEntry{data: result, expires: now.Add(c.retention), used: now}
+			c.entries[key] = e
+			c.bytes += len(result)
+			e.timer = time.AfterFunc(c.retention, func() {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				if c.entries[key] == e {
+					c.remove(key)
+				}
+			})
+		}
+	}
+	close(f.done)
+}
+func (c *PreviewCache) remove(key [32]byte) {
+	if e := c.entries[key]; e != nil {
+		e.timer.Stop()
+		c.bytes -= len(e.data)
+		delete(c.entries, key)
+	}
+}
