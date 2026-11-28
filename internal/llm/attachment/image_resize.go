@@ -113,7 +113,7 @@ func prepareImage(input InputFile, profile models.ImageResizeProfile) (InputFile
 		return input, err
 	}
 	input.MediaType = "image/" + format
-	prepared, err := prepareImageWithConfig(input, profile, limits, config, format)
+	prepared, raster, err := prepareImageWithConfig(input, profile, limits, config, format)
 	if profile == models.ImageResize6000 {
 		return prepared, err
 	}
@@ -123,23 +123,25 @@ func prepareImage(input InputFile, profile models.ImageResizeProfile) (InputFile
 			input.Data = []byte(fmt.Sprintf("[Image could not be processed: Unable to resize image — processing failed and the original %dx%dpx image exceeds this model's send limits. Convert it to PNG or JPEG and try again.]", config.Width, config.Height))
 			return input, nil
 		}
-		prepared = input
+		prepared, raster = input, nil
 	}
-	prepared = applyCompressionTarget(prepared)
+	prepared = applyCompressionTarget(prepared, raster)
 	if len(prepared.Data) > limits.bytes {
 		return InputFile{}, fmt.Errorf("image base64 size (%d bytes) exceeds the Claude send limit (%d bytes); resize the image before sending", base64.StdEncoding.EncodedLen(len(prepared.Data)), base64.StdEncoding.EncodedLen(limits.bytes))
 	}
 	return prepared, nil
 }
 
-func prepareImageWithConfig(input InputFile, profile models.ImageResizeProfile, limits imageLimits, config image.Config, format string) (InputFile, error) {
+// prepareImageWithConfig optionally transfers a private raster equivalent to
+// decoding the returned file, for immediate consumption by applyCompressionTarget.
+func prepareImageWithConfig(input InputFile, profile models.ImageResizeProfile, limits imageLimits, config image.Config, format string) (InputFile, image.Image, error) {
 	screen := config
 	isWebP := format == "webp"
 	sizeByFirstFrame := format == "gif" && (profile == models.ImageResize1568 || profile == models.ImageResize2000)
 	if sizeByFirstFrame {
 		frame, err := gifFirstFrameBounds(input.Data, config)
 		if err != nil {
-			return input, err
+			return input, nil, err
 		}
 		config.Width, config.Height = frame.Dx(), frame.Dy()
 	}
@@ -158,33 +160,34 @@ func prepareImageWithConfig(input InputFile, profile models.ImageResizeProfile, 
 			// Decode the pixels to validate the file before passing through its original bytes.
 			if animatedWebP {
 				_, err := webpcodec.Decode(bytes.NewReader(input.Data))
-				return input, err
+				return input, nil, err
 			}
 			_, err := decodeAttachmentImage(input.Data, format)
-			return input, err
+			return input, nil, err
 		}
-		return input, nil
+		return input, nil, nil
 	}
 	if (profile == models.ImageResize1568 || profile == models.ImageResize2000) && animatedWebP {
 		// A resize requested only by the image-token budget is optional
 		// when decoding fails. The original still fits the send limits.
 		if config.Width <= limits.side && config.Height <= limits.side && len(input.Data) <= limits.bytes {
-			return input, nil
+			return input, nil, nil
 		}
 		input.MediaType = "text/plain"
 		input.Data = []byte(fmt.Sprintf("The %d×%d animated WebP exceeds this model's image limits. Its first frame could not be decoded. Save the first frame as PNG or JPEG and try again.", config.Width, config.Height))
-		return input, nil
+		return input, nil, nil
 	}
 	// Bound decoded memory independently of the upload's compressed byte limit.
 	if !fitsImageDecodeBudget(config, profile) {
-		return input, fmt.Errorf("image dimensions exceed decoding limit")
+		return input, nil, fmt.Errorf("image dimensions exceed decoding limit")
 	}
 	if profile == models.ImageResize6000 && isWebP {
-		return resizeLosslessWebP(input, w, h, animatedWebP)
+		prepared, err := resizeLosslessWebP(input, w, h, animatedWebP)
+		return prepared, nil, err
 	}
 	src, err := decodeAttachmentImage(input.Data, format)
 	if err != nil {
-		return input, err
+		return input, nil, err
 	}
 	if isWebP {
 		src = packedWebP(input.Data, src)
@@ -207,10 +210,10 @@ func prepareImageWithConfig(input InputFile, profile models.ImageResizeProfile, 
 			if format == "jpeg" {
 				data, err := encodeJPEG(src, 85)
 				if err != nil {
-					return input, err
+					return input, nil, err
 				}
 				input.Data = slices.Insert(data, 2, jpegMetadataWithFullEXIF(input.Data)...)
-				return input, nil
+				return input, nil, nil
 			}
 		} else {
 			src = resizeRaster(src, w, h)
@@ -219,17 +222,17 @@ func prepareImageWithConfig(input InputFile, profile models.ImageResizeProfile, 
 	var out bytes.Buffer
 	if isWebP && resized {
 		if err := webpcodec.Encode(&out, src, webpcodec.Options{Quality: 80, Method: 4}); err != nil {
-			return input, err
+			return input, nil, err
 		}
 		encoded := preserveWebPMetadata(input.Data, out.Bytes(), w, h, false)
 		if len(encoded) <= limits.bytes {
 			input.Data, input.MediaType = encoded, "image/webp"
-			return input, nil
+			return input, nil, nil
 		}
 	}
 	if format != "jpeg" && !isWebP {
 		if err := png.Encode(&out, src); err != nil {
-			return input, err
+			return input, nil, err
 		}
 		encoded := out.Bytes()
 		if format == "png" {
@@ -240,19 +243,34 @@ func prepareImageWithConfig(input InputFile, profile models.ImageResizeProfile, 
 			var palettePNG bytes.Buffer
 			enc := png.Encoder{CompressionLevel: png.BestCompression}
 			if err := enc.Encode(&palettePNG, indexed); err != nil {
-				return input, err
+				return input, nil, err
 			}
 			paletteData := preservePNGMetadata(input.Data, palettePNG.Bytes(), false)
 			if len(paletteData) <= limits.bytes {
 				prepared := InputFile{Name: input.Name, MediaType: "image/png", Data: paletteData}
-				return prepared, nil
+				return prepared, nil, nil
 			}
 		}
 		prepared := input
 		prepared.MediaType = "image/png"
 		prepared.Data = encoded
 		if limits.bytes == 0 || len(encoded) <= limits.bytes {
-			return prepared, nil
+			// Only the ordinary resized PNG is lossless relative to this raster.
+			// resizeRaster returns a privately owned NRGBA: PNG preserves all its
+			// RGB channels (including those under zero alpha). Opaque PNG decodes
+			// as RGBA with identical channels. Palette and lossy branches above
+			// must instead decode their encoded representation for compression.
+			if format == "png" && resized && profile != models.ImageResize6000 && len(encoded) > softImageByteLimit {
+				if raster, ok := src.(*image.NRGBA); ok {
+					if raster.Opaque() {
+						// Match PNG's opaque decode representation, including the
+						// JPEG encoder's RGBA fast path, without copying pixels.
+						return prepared, &image.RGBA{Pix: raster.Pix, Stride: raster.Stride, Rect: raster.Rect}, nil
+					}
+					return prepared, raster, nil
+				}
+			}
+			return prepared, nil, nil
 		}
 	}
 	metadata := metadataForJPEG(input.Data, format)
@@ -260,12 +278,12 @@ func prepareImageWithConfig(input InputFile, profile models.ImageResizeProfile, 
 	for _, quality := range []int{80, 60, 40, 20} {
 		data, err := encodeJPEG(src, quality)
 		if err != nil {
-			return input, err
+			return input, nil, err
 		}
 		if len(data)+len(metadata) <= limits.bytes {
 			input.MediaType = "image/jpeg"
 			input.Data = slices.Insert(data, 2, metadata...)
-			return input, nil
+			return input, nil, nil
 		}
 	}
 	lastWidth := min(w, 1000)
@@ -277,11 +295,11 @@ func prepareImageWithConfig(input InputFile, profile models.ImageResizeProfile, 
 	reduced := jpegRetryScale(original, lastWidth, lastHeight)
 	data, err := encodeJPEG(discardAlpha(reduced), 20)
 	if err != nil {
-		return input, err
+		return input, nil, err
 	}
 	input.Data = slices.Insert(data, 2, metadata...)
 	input.MediaType = "image/jpeg"
-	return input, nil
+	return input, nil, nil
 }
 
 // Bound decoded storage and the temporary scaling row separately.
@@ -308,19 +326,25 @@ func fitsImageDecodeBudget(config image.Config, profile models.ImageResizeProfil
 
 const softImageByteLimit = 500 * 1024
 
-func applyCompressionTarget(prepared InputFile) InputFile {
+// raster, when non-nil, is privately owned and pixel-equivalent to decoding
+// prepared.Data. Compression may mutate it via discardAlpha; it must not escape
+// this attachment's preparation or be retained in the provider-bound InputFile.
+func applyCompressionTarget(prepared InputFile, raster image.Image) InputFile {
 	if len(prepared.Data) <= softImageByteLimit || prepared.MediaType == "text/plain" {
 		return prepared
 	}
 	format := strings.TrimPrefix(prepared.MediaType, "image/")
-	decoded, err := decodeAttachmentImage(prepared.Data, format)
-	if err != nil {
-		return prepared
+	if raster == nil {
+		decoded, err := decodeAttachmentImage(prepared.Data, format)
+		if err != nil {
+			return prepared
+		}
+		if format == "webp" {
+			decoded = packedWebP(prepared.Data, decoded)
+		}
+		raster = decoded
 	}
-	if format == "webp" {
-		decoded = packedWebP(prepared.Data, decoded)
-	}
-	return compressToJPEGTarget(prepared, decoded, format)
+	return compressToJPEGTarget(prepared, raster, format)
 }
 
 // Encode each quality trial from the same prepared image.
@@ -372,7 +396,7 @@ func encodeJPEG(src image.Image, quality int) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// discardAlpha operates on a privately decoded image. Preserve the stored RGB
+// discardAlpha operates on a privately owned image. Preserve the stored RGB
 // channels, including colors under fully transparent pixels, for JPEG output.
 func discardAlpha(src image.Image) image.Image {
 	switch img := src.(type) {
