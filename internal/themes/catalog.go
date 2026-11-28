@@ -84,7 +84,7 @@ func daisyPrimaryColors(link, page string) (string, string) {
 		}
 	}
 	content := [3]float64{255, 255, 255}
-	if contrastRatio(rgb, content) < contrastRatio(rgb, [3]float64{}) {
+	if ContrastRatio(rgb, content) < ContrastRatio(rgb, [3]float64{}) {
 		content = [3]float64{}
 	}
 	return oklchTriplet(rgb), oklchTriplet(content)
@@ -117,7 +117,9 @@ func oklchTriplet(rgb [3]float64) string {
 	return fmt.Sprintf("%.4f %.4f %.2f", okL, chroma, hue)
 }
 
-func contrastRatio(a, b [3]float64) float64 {
+// ContrastRatio returns the luminance contrast ratio of two opaque sRGB colors.
+// Channels are in the range [0, 255]; fractional values are used without rounding.
+func ContrastRatio(a, b [3]float64) float64 {
 	la, lb := relativeLuminance(a), relativeLuminance(b)
 	if la < lb {
 		la, lb = lb, la
