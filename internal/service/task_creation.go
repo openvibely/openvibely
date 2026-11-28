@@ -901,42 +901,7 @@ func BuildScheduleContextString(tasks []models.Task, scheduleMap map[string][]mo
 
 // FormatRepeatPattern returns a human-readable string for a schedule's repeat configuration.
 func FormatRepeatPattern(repeatType models.RepeatType, interval int) string {
-	switch repeatType {
-	case models.RepeatOnce:
-		return "once"
-	case models.RepeatSeconds:
-		if interval == 1 {
-			return "every second"
-		}
-		return fmt.Sprintf("every %d seconds", interval)
-	case models.RepeatMinutes:
-		if interval == 1 {
-			return "every minute"
-		}
-		return fmt.Sprintf("every %d minutes", interval)
-	case models.RepeatHours:
-		if interval == 1 {
-			return "every hour"
-		}
-		return fmt.Sprintf("every %d hours", interval)
-	case models.RepeatDaily:
-		if interval == 1 {
-			return "daily"
-		}
-		return fmt.Sprintf("every %d days", interval)
-	case models.RepeatWeekly:
-		if interval == 1 {
-			return "weekly"
-		}
-		return fmt.Sprintf("every %d weeks", interval)
-	case models.RepeatMonthly:
-		if interval == 1 {
-			return "monthly"
-		}
-		return fmt.Sprintf("every %d months", interval)
-	default:
-		return string(repeatType)
-	}
+	return models.FormatRepeatPattern(repeatType, interval)
 }
 
 // TaskExecutionRequest represents a typed filter-based task execution request.

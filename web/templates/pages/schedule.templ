@@ -77,37 +77,6 @@ func schedMonthlyOccurrence(anchor, current time.Time, monthDelta int) time.Time
 	return models.AddMonthsClamped(anchor, monthsFromAnchor+monthDelta)
 }
 
-// formatRepeatLabel returns a human-readable label for a sub-daily repeat schedule.
-func formatRepeatLabel(repeatType models.RepeatType, interval int) string {
-	unit := ""
-	switch repeatType {
-	case models.RepeatSeconds:
-		if interval == 1 {
-			unit = "second"
-		} else {
-			unit = "seconds"
-		}
-	case models.RepeatMinutes:
-		if interval == 1 {
-			unit = "minute"
-		} else {
-			unit = "minutes"
-		}
-	case models.RepeatHours:
-		if interval == 1 {
-			unit = "hour"
-		} else {
-			unit = "hours"
-		}
-	default:
-		return ""
-	}
-	if interval == 1 {
-		return fmt.Sprintf("every %s", unit)
-	}
-	return fmt.Sprintf("every %d %s", interval, unit)
-}
-
 // occurrencesPerHour calculates how many times a sub-daily task runs per hour.
 func occurrencesPerHour(repeatType models.RepeatType, interval int) int {
 	switch repeatType {
@@ -655,7 +624,7 @@ templ scheduleContent(currentProject *models.Project, weekData WeekData, weekOff
 											>
 												<div class="font-semibold truncate leading-tight">{ scheduleDisplayTitle(occurrence.Task) }</div>
 												if occurrence.Task.Schedule != nil && occurrence.Task.Schedule.RepeatType.IsSubDaily() {
-													<div class="opacity-60 leading-tight">{ formatRepeatLabel(occurrence.Task.Schedule.RepeatType, occurrence.Task.Schedule.RepeatInterval) }</div>
+													<div class="opacity-60 leading-tight">{ models.FormatRepeatPattern(occurrence.Task.Schedule.RepeatType, occurrence.Task.Schedule.RepeatInterval) }</div>
 												} else {
 													<div class="opacity-60 leading-tight">{ formatTime(&occurrence.OccurrenceTime) }</div>
 												}
