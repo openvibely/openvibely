@@ -765,7 +765,7 @@ func TestViewPulseRuntimeToolReturnsUpcomingAgenda(t *testing.T) {
 
 	now := time.Now().Local()
 	todayLateLocal := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 0, 0, time.Local).UTC()
-	scheduled := &models.Schedule{TaskID: scheduledTask.ID, RunAt: todayLateLocal, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true, ClearContextOnStart: true}
+	scheduled := &models.Schedule{TaskID: scheduledTask.ID, RunAt: todayLateLocal, RepeatType: models.RepeatDaily, RepeatInterval: 3, Enabled: true, ClearContextOnStart: true}
 	require.NoError(t, h.scheduleRepo.Create(ctx, scheduled))
 	future := &models.Schedule{TaskID: futureTask.ID, RunAt: now.UTC().AddDate(0, 0, 8), RepeatType: models.RepeatWeekly, RepeatInterval: 1, Enabled: true, ClearContextOnStart: true}
 	require.NoError(t, h.scheduleRepo.Create(ctx, future))
@@ -807,7 +807,7 @@ func TestViewPulseRuntimeToolReturnsUpcomingAgenda(t *testing.T) {
 	require.Len(t, got.ScheduledTasks, 1)
 	require.Equal(t, scheduledTask.ID, got.ScheduledTasks[0].TaskID)
 	require.Equal(t, scheduled.ID, got.ScheduledTasks[0].ScheduleID)
-	require.Equal(t, "daily", got.ScheduledTasks[0].RepeatLabel)
+	require.Equal(t, "every 3 days", got.ScheduledTasks[0].RepeatLabel)
 	require.NotNil(t, got.ScheduledTasks[0].NextRun)
 	require.Equal(t, 5, got.TaskSummary.TotalPending)
 	require.Equal(t, 1, got.TaskSummary.Priority.Urgent)
