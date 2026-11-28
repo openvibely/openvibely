@@ -371,7 +371,7 @@ func TestPaletteThemesAreReadableAndLayered(t *testing.T) {
 		if !okA || !okB {
 			t.Fatalf("invalid colors %q / %q", a, b)
 		}
-		return contrastRatio(x, y)
+		return ContrastRatio(x, y)
 	}
 	themes := PaletteThemes()
 	if len(themes) < 10 {
