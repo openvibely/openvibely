@@ -1464,6 +1464,30 @@ func TestScheduleTaskRuntimeToolExecutesTypedRequest(t *testing.T) {
 	}
 }
 
+func TestExecuteChatScheduleRequestsWeeklyLabels(t *testing.T) {
+	for _, tc := range []struct {
+		interval int
+		days     []string
+		want     string
+	}{
+		{1, []string{"wed"}, "weekly on wed"},
+		{3, []string{"wed"}, "every 3 weeks on wed"},
+		{1, nil, "weekly"},
+		{3, nil, "every 3 weeks"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			h, _, _, _ := setupTestHandlerWithStores(t)
+			ctx := context.Background()
+			project := createProject(t, h, "Weekly label project")
+			task := createTask(t, h, project.ID, "Weekly label task")
+			out := h.executeChatScheduleRequests(ctx, project.ID, []service.ScheduleTaskRequest{{
+				TaskID: task.ID, Time: "09:30", Repeat: "weekly", Interval: tc.interval, Days: tc.days,
+			}})
+			require.Contains(t, out, "at 09:30 ("+tc.want+")")
+		})
+	}
+}
+
 func TestScheduleTaskRuntimeToolDefaultsScheduleFields(t *testing.T) {
 	h, _, _, _ := setupTestHandlerWithStores(t)
 	ctx := context.Background()
