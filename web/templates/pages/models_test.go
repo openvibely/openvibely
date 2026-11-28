@@ -1519,7 +1519,7 @@ func TestQwen4MaxPresetChoices(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := buf.String()
-	choice := "{ value: 'qwen4-max', label: 'Qwen4-Max', efforts: ['low', 'high', 'xhigh'], defaultEffort: 'high' }"
+	choice := "{ value: 'qwen4-max', label: 'Qwen4-Max', efforts: ['low', 'high', 'xhigh'], defaultEffort: 'high', presetFallback: true }"
 	for _, preset := range []string{"dashscope", "dashscope_intl"} {
 		_, section, ok := strings.Cut(out, "openai_compatible_"+preset+": [")
 		if !ok {
