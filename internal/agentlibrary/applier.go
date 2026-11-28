@@ -295,7 +295,7 @@ func agentFromDeclaration(decl *SkillDeclaration, existing *models.Agent) *model
 		Tools:               nonNilStrings(decl.Tools),
 		ToolConfig:          toolConfigFromDecl(decl.ToolConfig),
 		Plugins:             nonNilStrings(decl.Plugins),
-		MCPServers:          mcpFromStrings(decl.MCPServers),
+		MCPServers:          MCPServersFromDeclarationNames(decl.MCPServers),
 		Skills:              skillFromDeclaration(decl, existing),
 		Key:                 decl.Agent.Key,
 		Scope:               models.AgentScope(firstNonEmpty(decl.Agent.Scope, "global")),
@@ -483,7 +483,10 @@ func toolConfigFromDecl(cfg ToolConfigBlock) models.AgentToolConfig {
 	return out
 }
 
-func mcpFromStrings(servers []string) []models.MCPServerConfig {
+// MCPServersFromDeclarationNames converts declaration references to name-only configs.
+// It trims names and skips blanks while preserving order and duplicates. Empty
+// input returns nil; nonempty input containing only blanks returns a non-nil empty slice.
+func MCPServersFromDeclarationNames(servers []string) []models.MCPServerConfig {
 	if len(servers) == 0 {
 		return nil
 	}
