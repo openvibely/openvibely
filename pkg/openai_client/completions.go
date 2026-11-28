@@ -861,12 +861,13 @@ func (c *Client) parseCompletionsStreamWithMode(body io.Reader, onText func(stri
 		}
 		choice := chunk.Choices[0]
 		delta := choice.Delta
-		if delta.Content != "" {
-			textBuilder.WriteString(delta.Content)
+		if delta.Content.Text != "" {
+			textBuilder.WriteString(delta.Content.Text)
 			if onText != nil {
-				onText(delta.Content)
+				onText(delta.Content.Text)
 			}
 		}
+		reasoning.WriteString(delta.Content.Reasoning)
 		reasoning.WriteString(delta.ReasoningContent)
 		for _, tc := range delta.ToolCalls {
 			idx := len(result.toolCalls)
@@ -933,6 +934,50 @@ func (c *Client) parseCompletionsStreamWithMode(body io.Reader, onText func(stri
 	return result, nil
 }
 
+// completionsStreamContent accepts ordinary text and Mistral's structured chunks.
+// Only top-level text is an answer; nested thinking stays in the reasoning channel.
+type completionsStreamContent struct {
+	Text      string
+	Reasoning string
+}
+
+func (c *completionsStreamContent) UnmarshalJSON(data []byte) error {
+	*c = completionsStreamContent{}
+	data = bytes.TrimSpace(data)
+	if bytes.Equal(data, []byte("null")) {
+		return nil
+	}
+	if len(data) > 0 && data[0] == '"' {
+		return json.Unmarshal(data, &c.Text)
+	}
+	var chunks []struct {
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		Thinking []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"thinking"`
+	}
+	if err := json.Unmarshal(data, &chunks); err != nil {
+		return err
+	}
+	var text, reasoning strings.Builder
+	for _, chunk := range chunks {
+		switch chunk.Type {
+		case "text":
+			text.WriteString(chunk.Text)
+		case "thinking":
+			for _, thought := range chunk.Thinking {
+				if thought.Type == "text" {
+					reasoning.WriteString(thought.Text)
+				}
+			}
+		}
+	}
+	c.Text, c.Reasoning = text.String(), reasoning.String()
+	return nil
+}
+
 // Typed chunks avoid a map and boxed interface value for every text delta.
 type completionsStreamChunk struct {
 	Error      json.RawMessage `json:"error"`
@@ -941,8 +986,8 @@ type completionsStreamChunk struct {
 	Model      string          `json:"model"`
 	Choices    []struct {
 		Delta *struct {
-			Content          string `json:"content"`
-			ReasoningContent string `json:"reasoning_content"`
+			Content          completionsStreamContent `json:"content"`
+			ReasoningContent string                   `json:"reasoning_content"`
 			ToolCalls        []struct {
 				Index    *float64 `json:"index"`
 				ID       *string  `json:"id"`
