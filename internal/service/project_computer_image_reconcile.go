@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"os"
 )
 
 // Maintenance keeps enabled computers current and running, and disabled ones stopped.
@@ -47,10 +46,7 @@ func (s *ProjectComputerService) reconcileComputerImage(ctx context.Context, id 
 		}
 		return nil
 	}
-	image := os.Getenv("OPENVIBELY_COMPUTER_IMAGE")
-	if image == "" {
-		image = computerImageTag()
-	}
+	image := configuredComputerImage()
 	if actual != nil && actual.State.Running && actual.Config.Image == image && actual.Config.Labels["openvibely.computer-isolation"] == "1" {
 		if !s.Ready(ctx, id) {
 			return errors.New("project computer is not ready")
