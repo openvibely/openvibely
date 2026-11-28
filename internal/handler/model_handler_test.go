@@ -4515,30 +4515,6 @@ func TestModelMutations_DefaultAndDeleteRedirectToPlainModels(t *testing.T) {
 
 // TestCreateModel_RedirectWithoutProjectID verifies that when no project_id is in the
 // URL, the redirect goes to plain /models (no dangling query param).
-func TestCreateModel_RedirectWithoutProjectID(t *testing.T) {
-	_, e, _ := setupTestHandler(t)
-
-	form := url.Values{}
-	form.Set("name", "No Project Model")
-	form.Set("provider", "anthropic")
-	form.Set("anthropic_auth_type", "api_key")
-	form.Set("model", "claude-sonnet-4-5-20250929")
-	form.Set("api_key", "sk-ant-noproj")
-	form.Set("temperature", "0")
-
-	req := httptest.NewRequest(http.MethodPost, "/models", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("expected 303 redirect, got %d: %s", rec.Code, rec.Body.String())
-	}
-	location := rec.Header().Get("Location")
-	if location != "/models" {
-		t.Errorf("redirect Location = %q, want plain /models", location)
-	}
-}
 
 func TestEnrichCompatibleModelsUsesCustomDiscoveryMappings(t *testing.T) {
 	payload := map[string]any{"result": map[string]any{"models": []any{

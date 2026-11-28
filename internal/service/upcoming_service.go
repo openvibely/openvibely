@@ -284,46 +284,11 @@ func compactPulseTaskEntries(tasks []models.UpcomingTask) []pulseActionTaskEntry
 			entry.ScheduleID = upcomingTask.Schedule.ID
 			entry.RepeatType = upcomingTask.Schedule.RepeatType
 			entry.RepeatInterval = upcomingTask.Schedule.RepeatInterval
-			entry.RepeatLabel = pulseRepeatLabel(upcomingTask.Schedule.RepeatType, upcomingTask.Schedule.RepeatInterval)
+			entry.RepeatLabel = models.FormatRepeatPattern(upcomingTask.Schedule.RepeatType, upcomingTask.Schedule.RepeatInterval)
 		}
 		entries = append(entries, entry)
 	}
 	return entries
-}
-
-func pulseRepeatLabel(repeatType models.RepeatType, interval int) string {
-	switch repeatType {
-	case models.RepeatOnce:
-		return "once"
-	case models.RepeatDaily:
-		if interval == 1 {
-			return "daily"
-		}
-	case models.RepeatWeekly:
-		if interval == 1 {
-			return "weekly"
-		}
-	case models.RepeatMonthly:
-		if interval == 1 {
-			return "monthly"
-		}
-	case models.RepeatHours:
-		if interval == 1 {
-			return "hourly"
-		}
-	case models.RepeatMinutes:
-		if interval == 1 {
-			return "every minute"
-		}
-	case models.RepeatSeconds:
-		if interval == 1 {
-			return "every second"
-		}
-	}
-	if interval <= 0 {
-		return string(repeatType)
-	}
-	return fmt.Sprintf("every %d %s", interval, repeatType)
 }
 
 // GenerateHistory creates a summary of recently completed work for a project
