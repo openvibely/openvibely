@@ -663,6 +663,8 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 	var imageRel string
 	var imageAlt string
 	var inText bool
+	var depth, runDepth int
+	var runNamespace string
 	var text strings.Builder
 	textBytes := 0
 	tableCells := 0
@@ -757,6 +759,7 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 		case xml.Directive:
 			return DocumentPreview{}, true, invalid("Could not read Office document XML")
 		case xml.StartElement:
+			depth++
 			switch token.Name.Local {
 			case "tbl":
 				if err := appendBlock(); err != nil {
@@ -902,6 +905,8 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 					imageRel = docxAttribute(token.Attr, "link")
 				}
 			case "r":
+				runDepth = depth
+				runNamespace = token.Name.Space
 				style = DocumentRun{}
 				namedStrong = false
 			case "rStyle":
@@ -933,6 +938,19 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 			case "t":
 				inText = block != nil
 				text.Reset()
+			case "tab":
+				// Only run content is text; pPr/tabs/tab defines tab stops.
+				if block != nil && runDepth > 0 && depth == runDepth+1 && token.Name.Space == runNamespace {
+					textBytes++
+					if textBytes > 1<<20 {
+						return DocumentPreview{}, true, invalid("Office text exceeds preview limit")
+					}
+					run := style
+					run.Bold = run.Bold || namedStrong
+					run.Text = "\t"
+					run.Link = hyperlink
+					block.Runs = append(block.Runs, run)
+				}
 			case "br", "cr":
 				if block != nil {
 					block.Runs = append(block.Runs, DocumentRun{Break: true, Link: hyperlink})
@@ -947,7 +965,10 @@ func parseDocxPreview(reader io.Reader, links map[string]string, numbering map[s
 				text.Write(token)
 			}
 		case xml.EndElement:
+			depth--
 			switch token.Name.Local {
+			case "r":
+				runDepth = 0
 			case "t":
 				if inText && block != nil && text.Len() > 0 {
 					run := style
