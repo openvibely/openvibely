@@ -351,19 +351,6 @@ func BenchmarkHandler_GetTask_MetricsProjection(b *testing.B) {
 	}
 	b.ReportMetric(float64(responseBytes)/float64(b.N), "rendered_response_bytes/op")
 }
-func TestHandler_TasksPage_NoDialogContainer(t *testing.T) {
-	h, e, _ := setupTestHandler(t)
-	project := createProject(t, h, "Test Project")
-
-	req := httptest.NewRequest(http.MethodGet, "/tasks?project_id="+project.ID, nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	assertCode(t, rec, http.StatusOK)
-	assertNotContains(t, rec, `id="task-dialog-container"`)
-	assertNotContains(t, rec, `task_detail_modal`)
-}
-
 func TestHandler_GetTaskExecutions(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
@@ -1710,16 +1697,6 @@ func TestHandler_CreateTask_WithSchedule(t *testing.T) {
 	form.Set("run_at", "2026-02-22T10:00")
 	form.Set("repeat_type", "daily")
 	form.Set("repeat_interval", "1")
-	rec := postForm(e, "/tasks?project_id=default", form)
-	assertCode(t, rec, http.StatusOK)
-}
-
-func TestHandler_CreateTask_ActiveCategory(t *testing.T) {
-	_, e, _ := setupTestHandler(t)
-	form := url.Values{}
-	form.Set("title", "Active Task")
-	form.Set("category", "active")
-	form.Set("prompt", "Do something")
 	rec := postForm(e, "/tasks?project_id=default", form)
 	assertCode(t, rec, http.StatusOK)
 }

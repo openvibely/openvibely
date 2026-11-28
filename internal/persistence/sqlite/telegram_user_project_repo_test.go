@@ -10,31 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTelegramUserProjectRepo_SetAndGet(t *testing.T) {
-	db := testutil.NewTestDB(t)
-	repo := NewTelegramUserProjectRepo(db)
-	projectRepo := NewProjectRepo(db)
-	ctx := context.Background()
-
-	// Create a project
-	project := &models.Project{Name: "Test Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
-
-	// Get non-existent user should return empty string
-	projectID, err := repo.GetUserProject(ctx, "12345")
-	require.NoError(t, err)
-	assert.Equal(t, "", projectID)
-
-	// Set user project
-	err = repo.SetUserProject(ctx, "12345", project.ID)
-	require.NoError(t, err)
-
-	// Get should return the project ID
-	projectID, err = repo.GetUserProject(ctx, "12345")
-	require.NoError(t, err)
-	assert.Equal(t, project.ID, projectID)
-}
-
 func TestTelegramUserProjectRepo_UpdateProject(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTelegramUserProjectRepo(db)

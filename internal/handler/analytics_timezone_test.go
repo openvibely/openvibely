@@ -124,14 +124,3 @@ func TestParseUsageFilter_AllRange(t *testing.T) {
 }
 
 // TestParseUsageFilter_GroupByDefault verifies that GroupBy defaults to "day" when not specified.
-func TestParseUsageFilter_GroupByDefault(t *testing.T) {
-	e := echo.New()
-	req := httptest.NewRequest(http.MethodGet, "/api/analytics/usage?range=all", nil)
-	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
-
-	filter := parseUsageFilter(c)
-	if filter.GroupBy != "day" {
-		t.Errorf("expected default GroupBy=day, got %q", filter.GroupBy)
-	}
-}

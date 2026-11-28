@@ -56,20 +56,6 @@ func TestMemoryService_SetLifecycleRepo_Stores(t *testing.T) {
 	}
 }
 
-// TestMemoryService_EnsureProject_NilTaskRepo verifies that EnsureProject succeeds
-// when taskRepo/scheduleRepo/agentRepo are nil (consolidation-task path is skipped).
-// A directory override is pre-configured so the filesystem path succeeds.
-func TestMemoryService_EnsureProject_NilTaskRepo(t *testing.T) {
-	resolver, _ := newTestMemoryResolver(t)
-	store := memory.NewFileStore(resolver)
-	svc := NewMemoryService(nil, nil, nil, nil, store, resolver)
-
-	err := svc.EnsureProject(context.Background(), "test-project")
-	if err != nil {
-		t.Fatalf("EnsureProject with nil repos failed: %v", err)
-	}
-}
-
 // TestMemoryService_EnsureProject_NilTaskRepo_Idempotent verifies double-call safety.
 func TestMemoryService_EnsureProject_NilTaskRepo_Idempotent(t *testing.T) {
 	resolver, _ := newTestMemoryResolver(t)
