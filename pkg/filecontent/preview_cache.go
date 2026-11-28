@@ -21,6 +21,7 @@ type PreviewCache struct {
 	slots                chan struct{}
 	bytes                int
 	conversionStarts     uint64
+	metrics              PreviewCacheStats
 	maxBytes, maxEntries int
 	retention            time.Duration
 	convert              func(context.Context, []byte) ([]byte, error)
@@ -39,7 +40,18 @@ type previewFlight struct {
 }
 
 func NewPreviewCache() *PreviewCache {
-	return &PreviewCache{entries: make(map[[32]byte]*previewEntry), flights: make(map[[32]byte]*previewFlight), slots: make(chan struct{}, 2), maxBytes: 32 << 20, maxEntries: 64, retention: 5 * time.Minute, convert: NativeImagePreview}
+	c := &PreviewCache{entries: make(map[[32]byte]*previewEntry), flights: make(map[[32]byte]*previewFlight), slots: make(chan struct{}, 2), maxBytes: 32 << 20, maxEntries: 64, retention: 5 * time.Minute}
+	c.convert = func(ctx context.Context, data []byte) ([]byte, error) {
+		return nativeImagePreview(ctx, data, func(m nativePreviewMetrics) {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.metrics.ProcessStarts += m.processStarts
+			c.metrics.SourceWrites += m.sourceWrites
+			c.metrics.SourceBytes += m.sourceBytes
+			c.metrics.ConverterCPU += m.cpu
+		})
+	}
+	return c
 }
 
 // Preview must be called only after authorization and a fresh, bounded source
@@ -111,8 +123,13 @@ func (c *PreviewCache) run(ctx context.Context, key [32]byte, f *previewFlight, 
 			defer cancel()
 			c.mu.Lock()
 			c.conversionStarts++
+			c.metrics.ActiveConversions++
+			c.metrics.PeakConversions = max(c.metrics.PeakConversions, c.metrics.ActiveConversions)
 			c.mu.Unlock()
 			result, err = c.convert(ctx, data)
+			c.mu.Lock()
+			c.metrics.ActiveConversions--
+			c.mu.Unlock()
 		}
 	case <-ctx.Done():
 		err = ctx.Err()
@@ -137,6 +154,7 @@ func (c *PreviewCache) run(ctx context.Context, key [32]byte, f *previewFlight, 
 			e := &previewEntry{data: result, expires: now.Add(c.retention), used: now}
 			c.entries[key] = e
 			c.bytes += len(result)
+			c.metrics.PeakRetainedBytes = max(c.metrics.PeakRetainedBytes, c.bytes)
 			e.timer = time.AfterFunc(c.retention, func() {
 				c.mu.Lock()
 				defer c.mu.Unlock()
@@ -162,4 +180,24 @@ func (c *PreviewCache) ConversionStarts() uint64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.conversionStarts
+}
+
+// PreviewCacheStats reports cumulative native conversion work and current cache
+// storage. ConverterCPU is user+system CPU for directly spawned decoder processes,
+// measured by os.ProcessState on macOS and Windows; external codec services are
+// not included. Source counts record successful temporary source writes.
+type PreviewCacheStats struct {
+	ConversionStarts, ProcessStarts, SourceWrites, SourceBytes uint64
+	ConverterCPU                                               time.Duration
+	ActiveConversions, PeakConversions                         int
+	RetainedBytes, RetainedEntries, PeakRetainedBytes          int
+}
+
+func (c *PreviewCache) Stats() PreviewCacheStats {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.metrics
+	s.ConversionStarts = c.conversionStarts
+	s.RetainedBytes, s.RetainedEntries = c.bytes, len(c.entries)
+	return s
 }

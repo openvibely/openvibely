@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -370,4 +371,36 @@ func TestPreviewCacheAbandonedQueueDoesNotConvert(t *testing.T) {
 	require.Zero(t, calls.Load())
 	<-c.slots
 	<-c.slots
+}
+
+func TestNativePreviewCacheMetrics(t *testing.T) {
+	c := testPreviewCache(t)
+	source, err := os.ReadFile("testdata/preview.heic")
+	require.NoError(t, err)
+	_, err = c.Preview(context.Background(), source)
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		require.Error(t, err)
+		s := c.Stats()
+		require.Zero(t, s.ProcessStarts)
+		require.Zero(t, s.SourceWrites)
+		require.Zero(t, s.SourceBytes)
+		return
+	}
+	if runtime.GOOS == "windows" && err != nil {
+		t.Skipf("requires a supported native decoder: %v", err)
+	}
+	require.NoError(t, err)
+	_, err = c.Preview(context.Background(), source)
+	require.NoError(t, err)
+	s := c.Stats()
+	require.EqualValues(t, 1, s.ConversionStarts)
+	require.EqualValues(t, 1, s.ProcessStarts)
+	require.EqualValues(t, 1, s.SourceWrites)
+	require.EqualValues(t, len(source), s.SourceBytes)
+	require.Positive(t, s.ConverterCPU)
+	require.Zero(t, s.ActiveConversions)
+	require.Equal(t, 1, s.PeakConversions)
+	require.Positive(t, s.RetainedBytes)
+	require.Equal(t, s.RetainedBytes, s.PeakRetainedBytes)
+	require.Equal(t, 1, s.RetainedEntries)
 }

@@ -14,6 +14,19 @@ import (
 // Originals remain unchanged for downloads. Like the reference desktop path,
 // this uses the host image decoder rather than pretending Chromium decodes HEIC.
 func NativeImagePreview(ctx context.Context, data []byte) ([]byte, error) {
+	return nativeImagePreview(ctx, data, nil)
+}
+
+type nativePreviewMetrics struct {
+	processStarts, sourceWrites, sourceBytes uint64
+	cpu                                      time.Duration
+}
+
+func nativeImagePreview(ctx context.Context, data []byte, observe func(nativePreviewMetrics)) ([]byte, error) {
+	var metrics nativePreviewMetrics
+	if observe != nil {
+		defer func() { observe(metrics) }()
+	}
 	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
 		return nil, errors.New("HEIC preview is unavailable on this server; download the original image")
 	}
@@ -29,6 +42,8 @@ func NativeImagePreview(ctx context.Context, data []byte) ([]byte, error) {
 	if err = os.WriteFile(input, data, 0600); err != nil {
 		return nil, err
 	}
+	metrics.sourceWrites = 1
+	metrics.sourceBytes = uint64(len(data))
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/sips", "-s", "format", "jpeg", "-s", "formatOptions", "85", "-Z", "1024", input, "--out", output)
@@ -36,7 +51,14 @@ func NativeImagePreview(ctx context.Context, data []byte) ([]byte, error) {
 		cmd = exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsImagePreviewScript)
 		cmd.Env = append(os.Environ(), "OPENVIBELY_PREVIEW_INPUT="+input, "OPENVIBELY_PREVIEW_OUTPUT="+output)
 	}
-	if err = cmd.Run(); err != nil {
+	if err = cmd.Start(); err == nil {
+		metrics.processStarts = 1
+		err = cmd.Wait()
+		if cmd.ProcessState != nil {
+			metrics.cpu = cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
+		}
+	}
+	if err != nil {
 		return nil, errors.New("image preview conversion failed; download the original image")
 	}
 	info, err := os.Stat(output)
