@@ -136,7 +136,15 @@ func TestExtractPackagedBinaryUsesOpenedFile(t *testing.T) {
 			if format == "tar.gz" {
 				data = tarGzipBinaryFixture(t, "openvibely", payload)
 			}
-			input := openPackageFixture(t, data)
+			name := filepath.Join(t.TempDir(), "package")
+			if err := os.WriteFile(name, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			input, err := openPackageFileForRename(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { input.Close() })
 			// Replace the pathname with a different inode after opening. Both the size
 			// check and archive reads must still use the original descriptor.
 			if err := os.Rename(input.Name(), input.Name()+".verified"); err != nil {
