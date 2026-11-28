@@ -46,6 +46,7 @@ func pickerProvider(c models.LLMConfig) string {
 			"dashscope_intl":      "Qwen / DashScope Intl",
 			"alibaba_coding_plan": "Alibaba Coding Plan",
 			"zai_glm":             "Z.AI / GLM",
+			"zai_coding_plan":     "Z.AI Coding Plan",
 			"novita":              "NovitaAI",
 			"venice":              "Venice",
 			"qianfan":             "Qianfan",

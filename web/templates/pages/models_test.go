@@ -793,6 +793,7 @@ func TestBrowserFunctional_ModelEditorRetiredOptionsInChrome(t *testing.T) {
 var catalog = ` + builtInModelOptionsJSON() + `;
 function canonicalProvider(provider) { return provider; }
 function isOpenAICompatibleProvider(provider) { return provider === 'openai_compatible'; }
+function openAICompatiblePresetForProvider(provider) { return 'custom'; }
 function modelOptionsForProvider(provider) { return catalog[provider] || []; }
 ` + source[start:end] + `
 try {
@@ -901,6 +902,7 @@ func TestModelsContent_OpenAICompatibleDiscoveryUI(t *testing.T) {
 		"dashscope_intl":      "Qwen / DashScope Intl",
 		"alibaba_coding_plan": "Alibaba Coding Plan",
 		"zai_glm":             "Z.AI / GLM",
+		"zai_coding_plan":     "Z.AI Coding Plan",
 		"novita":              "NovitaAI",
 		"venice":              "Venice",
 		"qianfan":             "Qianfan",
@@ -944,6 +946,7 @@ func TestModelsContent_OpenAICompatibleDiscoveryUI(t *testing.T) {
 		"dashscope_intl":      "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/",
 		"alibaba_coding_plan": "https://coding-intl.dashscope.aliyuncs.com/v1/",
 		"zai_glm":             "https://api.z.ai/api/paas/v4/",
+		"zai_coding_plan":     "https://api.z.ai/api/coding/paas/v4",
 		"novita":              "https://api.novita.ai/openai/v1/",
 		"venice":              "https://api.venice.ai/api/v1/",
 		"qianfan":             "https://qianfan.baidubce.com/v2/",
