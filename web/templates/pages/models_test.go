@@ -1512,3 +1512,27 @@ func TestModelsContent_CustomOAuthEditLoadsRevealableSecretsAndHeaders(t *testin
 		t.Fatal("expected edit script to populate all saved custom OAuth secret and header values")
 	}
 }
+
+func TestQwen4MaxPresetChoices(t *testing.T) {
+	var buf bytes.Buffer
+	if err := ModelsContent(nil, nil, false).Render(context.Background(), &buf); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	choice := "{ value: 'qwen4-max', label: 'Qwen4-Max', efforts: ['low', 'high', 'xhigh'], defaultEffort: 'high' }"
+	for _, preset := range []string{"dashscope", "dashscope_intl"} {
+		_, section, ok := strings.Cut(out, "openai_compatible_"+preset+": [")
+		if !ok {
+			t.Fatalf("missing preset %s", preset)
+		}
+		section, _, _ = strings.Cut(section, "\n\t\t\t\t\t\t],")
+		if !strings.Contains(section, choice) {
+			t.Fatalf("missing exact choice/default for %s", preset)
+		}
+	}
+	_, section, _ := strings.Cut(out, "openai_compatible_alibaba_coding_plan: [")
+	section, _, _ = strings.Cut(section, "],")
+	if strings.Contains(section, "qwen4-max") || strings.Contains(out, "qwen4-max-preview") {
+		t.Fatal("stable model leaked into Token Plan or preview choice")
+	}
+}
