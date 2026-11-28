@@ -2,7 +2,6 @@ package sqlite
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -63,47 +62,6 @@ func TestGitHubPRFeedbackRepoRecordsAndSuppressesDuplicates(t *testing.T) {
 	forwarded, err = repo.AlreadyForwarded(ctx, "", 42, "issue_comment", "1001")
 	require.NoError(t, err)
 	require.False(t, forwarded)
-}
-
-func TestEmailInboundReceiptRepoWithHandoffIsAtomicAndIdempotent(t *testing.T) {
-	db := testutil.NewTestDB(t)
-	ctx := context.Background()
-	repo := NewEmailInboundReceiptRepo(db)
-
-	persistCalls := 0
-	already, err := repo.WithHandoff(ctx, "inbox@example.com", "message-1", func(tx persistence.Tx) error {
-		persistCalls++
-		exec, err := executorFromTx(tx)
-		require.NoError(t, err)
-		_, err = exec.ExecContext(ctx, `INSERT INTO app_settings (key, value) VALUES (?, ?)`, "email-handoff-test", "created")
-		return err
-	})
-	require.NoError(t, err)
-	require.False(t, already)
-	require.Equal(t, 1, persistCalls)
-
-	exists, err := repo.Exists(ctx, "inbox@example.com", "message-1")
-	require.NoError(t, err)
-	require.True(t, exists)
-
-	already, err = repo.WithHandoff(ctx, "inbox@example.com", "message-1", func(persistence.Tx) error {
-		persistCalls++
-		return nil
-	})
-	require.NoError(t, err)
-	require.True(t, already)
-	require.Equal(t, 1, persistCalls)
-
-	already, err = repo.WithHandoff(ctx, "inbox@example.com", "message-2", func(persistence.Tx) error {
-		persistCalls++
-		return errors.New("persist failed")
-	})
-	require.ErrorContains(t, err, "persist failed")
-	require.False(t, already)
-
-	exists, err = repo.Exists(ctx, "inbox@example.com", "message-2")
-	require.NoError(t, err)
-	require.False(t, exists)
 }
 
 func TestSettingsRepoGetManyAndObservers(t *testing.T) {

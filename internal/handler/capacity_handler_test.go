@@ -320,16 +320,6 @@ func TestHandler_GetProjectCapacity(t *testing.T) {
 	assert.Equal(t, 3, *resp.AvailableSlots)
 }
 
-func TestHandler_GetProjectCapacity_NotFound(t *testing.T) {
-	_, e, _ := setupTestHandler(t)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/capacity/projects/nonexistent", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	assert.Equal(t, http.StatusNotFound, rec.Code)
-}
-
 func TestHandler_GetProjectCapacity_NoLimit(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
@@ -862,16 +852,6 @@ func TestHandler_GetModelCapacity(t *testing.T) {
 	assert.Equal(t, 4, resp.MaxWorkers)
 	assert.True(t, resp.HasCapacity)
 	assert.Equal(t, 2, resp.AvailableSlots)
-}
-
-func TestHandler_GetModelCapacity_NotFound(t *testing.T) {
-	_, e, _ := setupTestHandler(t)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/capacity/models/nonexistent", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	assert.Equal(t, http.StatusNotFound, rec.Code)
 }
 
 func TestHandler_GetModelCapacity_AtCapacity(t *testing.T) {

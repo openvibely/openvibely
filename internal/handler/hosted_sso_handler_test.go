@@ -738,11 +738,16 @@ func TestHostedCallbackRejectsMissingAndTamperedBrowserBindingsWithoutConsumingS
 		t.Fatalf("pending count=%d", store.Count())
 	}
 	callbackPath := "/auth/sso/callback?error=access_denied&state=" + state
-	tamperedBinding := binding.Value[:len(binding.Value)-1] + "A"
-	if tamperedBinding == binding.Value {
-		tamperedBinding = binding.Value[:len(binding.Value)-1] + "B"
+	// Change the first signature character so the encoding stays canonical
+	// while the MAC is always wrong. Changing its last character randomly
+	// alternated between the encoding and MAC validation paths.
+	replacement := "A"
+	if binding.Value[44] == 'A' {
+		replacement = "B"
 	}
-	for _, cookieValue := range []string{"", tamperedBinding} {
+	tamperedBinding := binding.Value[:44] + replacement + binding.Value[45:]
+	invalidEncoding := binding.Value[:len(binding.Value)-1] + "!"
+	for _, cookieValue := range []string{"", tamperedBinding, invalidEncoding} {
 		req := httptest.NewRequest(http.MethodGet, callbackPath, nil)
 		if cookieValue != "" {
 			req.AddCookie(&http.Cookie{Name: "ov_sso_browser", Value: cookieValue})

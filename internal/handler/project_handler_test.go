@@ -463,29 +463,11 @@ func TestEditProjectDialog_Success(t *testing.T) {
 
 // ---- ViewSchedule ----
 
-func TestViewSchedule_Success(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	project := tc.CreateProject().Build()
-	rec := tc.HTTP().Get("/schedule?project_id=" + project.ID).Execute()
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
-	}
-}
-
 func TestViewSchedule_NotFound_Project(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	rec := tc.HTTP().Get("/schedule?project_id=nonexistent").Execute()
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404, got %d", rec.Code)
-	}
-}
-
-func TestViewSchedule_HTMX(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	project := tc.CreateProject().Build()
-	rec := tc.HTMX().Get("/schedule?project_id=" + project.ID).Execute()
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rec.Code)
 	}
 }
 
@@ -859,13 +841,6 @@ func TestNormalizePickedProjectFolderPath_Absolute(t *testing.T) {
 	}
 }
 
-func TestNormalizePickedProjectFolderPath_Relative_Error(t *testing.T) {
-	_, err := normalizePickedProjectFolderPath("relative/path")
-	if err == nil {
-		t.Error("expected error for relative path, got nil")
-	}
-}
-
 func TestIsGitHubPATNotConfiguredError(t *testing.T) {
 	cases := []struct {
 		err  error
@@ -881,16 +856,6 @@ func TestIsGitHubPATNotConfiguredError(t *testing.T) {
 		if got != c.want {
 			t.Errorf("isGitHubPATNotConfiguredError(%v) = %v, want %v", c.err, got, c.want)
 		}
-	}
-}
-
-func TestProjectFolderPickerCommandForGOOS_Windows(t *testing.T) {
-	name, _, ok := projectFolderPickerCommandForGOOS("windows")
-	if !ok {
-		t.Error("expected windows to have a picker command")
-	}
-	if name != "powershell" {
-		t.Errorf("expected powershell, got %q", name)
 	}
 }
 

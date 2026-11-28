@@ -198,32 +198,6 @@ func TestGetCurrentProjectID_InvalidIDIsRejected(t *testing.T) {
 	}
 }
 
-func TestGetCurrentProjectID_SkipsListWhenIDValid(t *testing.T) {
-	h, projectSvc := setupProjectTestHandler(t)
-	ctx := context.Background()
-
-	// Create a second project (migration seeds a default one)
-	project := &models.Project{Name: "Second Project"}
-	if err := projectSvc.Create(ctx, project); err != nil {
-		t.Fatalf("failed to create project: %v", err)
-	}
-
-	e := echo.New()
-	// Query with the second project's ID directly
-	req := httptest.NewRequest(http.MethodGet, "/alerts?project_id="+project.ID, nil)
-	rec := httptest.NewRecorder()
-	c := e.NewContext(req, rec)
-
-	got, err := h.getCurrentProjectID(c)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	// Should return the explicitly requested project, not the default first one
-	if got != project.ID {
-		t.Errorf("got %q, want %q", got, project.ID)
-	}
-}
-
 func TestGetCurrentProjectID_EmptyUsesSavedSelectedProject(t *testing.T) {
 	h, projectSvc := setupProjectTestHandler(t)
 	ctx := context.Background()

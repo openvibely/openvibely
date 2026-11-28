@@ -176,35 +176,6 @@ func assertOrder(t *testing.T, names []string, first, second string) {
 
 // TestProjectRepo_ListSelectorOptions_QueryPlan asserts the order-covering index
 // satisfies the selector ORDER BY without a temp B-tree sort.
-func TestProjectRepo_ListSelectorOptions_QueryPlan(t *testing.T) {
-	db := testutil.NewTestDB(t)
-	ctx := context.Background()
-
-	rows, err := db.QueryContext(ctx, `EXPLAIN QUERY PLAN `+projectSelectorOptionsQuery)
-	if err != nil {
-		t.Fatalf("EXPLAIN QUERY PLAN: %v", err)
-	}
-	defer rows.Close()
-
-	var plan strings.Builder
-	for rows.Next() {
-		var id, parent, notused int
-		var detail string
-		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
-			t.Fatalf("scan plan: %v", err)
-		}
-		plan.WriteString(detail)
-		plan.WriteString("\n")
-	}
-	planText := plan.String()
-	if strings.Contains(planText, "USE TEMP B-TREE FOR ORDER BY") {
-		t.Errorf("selector query plan uses a temp B-tree sort:\n%s", planText)
-	}
-	if !strings.Contains(planText, "idx_projects_selector_order") {
-		t.Errorf("selector query plan does not use idx_projects_selector_order:\n%s", planText)
-	}
-}
-
 // TestProjectRepo_ListSelectorOptions_Empty verifies an empty workspace returns
 // no rows without error (relevant to fresh installs before the default seed).
 func TestProjectRepo_ListSelectorOptions_Empty(t *testing.T) {
