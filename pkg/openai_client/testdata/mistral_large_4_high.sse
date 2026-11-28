@@ -1,0 +1,10 @@
+data: {"model":"mistral-large-4-0","choices":[{"delta":{"role":"assistant","content":null}}]}
+
+data: {"choices":[{"delta":{"content":[{"type":"thinking","thinking":[{"type":"text","text":"Check "},{"type":"text","text":"the sum. "}]}]}}]}
+
+data: {"choices":[{"delta":{"content":[{"type":"thinking","thinking":[{"type":"text","text":"Confirmed."}]},{"type":"text","text":"The answer "}]}}]}
+
+data: {"choices":[{"delta":{"content":[{"type":"text","text":"is 4."}]},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":20,"total_tokens":32}}
+
+data: [DONE]
+

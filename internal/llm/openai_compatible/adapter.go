@@ -597,6 +597,13 @@ func compatibleReasoningEffort(agent models.LLMConfig) string {
 	model := strings.ToLower(strings.TrimSpace(agent.Model))
 	effort := strings.ToLower(strings.TrimSpace(agent.ReasoningEffort))
 	switch model {
+	case "mistral-large-4", "mistral-large-4-0":
+		if agent.PresetSlug == "mistral" {
+			switch effort {
+			case "low", "medium", "high":
+				return effort
+			}
+		}
 	case "kimi-k3":
 		switch effort {
 		case "low", "high", "max":

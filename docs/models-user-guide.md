@@ -134,6 +134,8 @@ GPT-6 workflow behavior is gated to those three exact first-party model IDs:
 - OpenAI-compatible configs call `base_url + /chat/completions` and store the exact model ID after trimming whitespace.
 - **Context and compaction** (Generation tab): discovery supplies reported limits when available. Set **Context window (tokens)** to match your server, **Max output (tokens)** to reserve output space, and **Compact conversation at (tokens)** to choose when history is compacted. The editor fills suggested positive values; verify them when the endpoint does not report its limits.
 
+- **Mistral Large 4**: on the Mistral preset, `mistral-large-4` and `mistral-large-4-0` offer exactly `low`, `medium`, and `high` reasoning effort. New configurations default to `high`. Supported configured values are sent as `reasoning_effort`; unset or unsupported values are omitted. Reasoning consumes the output-token budget, so allow enough **Max output (tokens)** for both thinking and the final answer. Structured thinking is retained separately from the visible answer. See [Mistral reasoning documentation](https://docs.mistral.ai/inference/conversations/reasoning).
+
 ### Ollama
 
 - Set `Base URL` (default `http://localhost:11434`).

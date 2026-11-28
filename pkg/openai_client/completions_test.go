@@ -884,3 +884,54 @@ func TestSendCompletions_InlineTextMedia(t *testing.T) {
 		})
 	}
 }
+
+func TestSendCompletionsMistralHighStructuredStream(t *testing.T) {
+	fixture, err := os.ReadFile("testdata/mistral_large_4_high.sse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write(fixture)
+	}))
+	defer srv.Close()
+	client := NewWithCompatibleAPIKey("test-key", srv.URL+"/v1", "", "")
+	var visible strings.Builder
+	_, err = client.SendCompletions(context.Background(), "What is 2+2?", &CompletionsOptions{DisableTools: true, OnText: func(text string) { visible.WriteString(text) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := visible.String(); got != "The answer is 4." {
+		t.Fatalf("visible answer = %q", got)
+	}
+	if got := client.LastCompletionsReasoningContent(); got != "Check the sum. Confirmed." {
+		t.Fatalf("reasoning = %q", got)
+	}
+	transcript := client.LastCompletionsTranscript()
+	last := transcript[len(transcript)-1]
+	if last.Content != "The answer is 4." || last.ReasoningContent != "Check the sum. Confirmed." {
+		t.Fatalf("assistant history = %#v", last)
+	}
+}
+
+func TestCompletionsStructuredContentKeepsUnknownChunksOutOfAnswer(t *testing.T) {
+	client := NewWithCompatibleAPIKey("test-key", "https://example.com/v1", "", "")
+	stream := `data: {"choices":[{"delta":{"content":"Answer: ","reasoning_content":"Legacy thought. "}}]}
+
+data: {"choices":[{"delta":{"content":[{"type":"thinking","text":"not an answer","thinking":[{"type":"text","text":"Structured thought."},{"type":"unknown","text":"ignore"}]},{"type":"unknown","text":"ignore"},{"type":"text","text":"done"}]},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`
+	var visible strings.Builder
+	result, err := client.parseCompletionsStream(strings.NewReader(stream), func(text string) { visible.WriteString(text) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if visible.String() != "Answer: done" || result.text != "Answer: done" {
+		t.Fatalf("answer: streamed=%q result=%q", visible.String(), result.text)
+	}
+	if result.reasoningContent != "Legacy thought. Structured thought." {
+		t.Fatalf("reasoning=%q", result.reasoningContent)
+	}
+}
