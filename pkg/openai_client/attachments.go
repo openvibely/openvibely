@@ -121,7 +121,7 @@ func (f *FileAttachment) toInputContent() (map[string]any, error) {
 		// Include text files as input_text blocks
 		return map[string]any{
 			"type": "input_text",
-			"text": fmt.Sprintf("--- File: %s ---\n%s\n--- End of %s ---", f.FileName, string(data), f.FileName),
+			"text": attachment.FormatText(f.FileName, data),
 		}, nil
 	}
 

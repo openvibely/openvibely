@@ -59,6 +59,11 @@ var commonMediaTypes = map[string]string{
 	".conf": "text/plain",
 }
 
+// FormatText frames already-loaded file contents with filename delimiters.
+func FormatText(filename string, data []byte) string {
+	return fmt.Sprintf("--- File: %s ---\n%s\n--- End of %s ---", filename, string(data), filename)
+}
+
 // IsTextMediaType reports whether a media type is supported as inline text.
 // It recognizes the text/ prefix and exact application/json value without normalization.
 func IsTextMediaType(mediaType string) bool {
