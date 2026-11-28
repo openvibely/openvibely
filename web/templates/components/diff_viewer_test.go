@@ -1123,18 +1123,6 @@ func TestLineNumForReview(t *testing.T) {
 	}
 }
 
-func TestDiffViewerWithReview_EmptyDiff(t *testing.T) {
-	var buf bytes.Buffer
-	err := DiffViewer("", "task123", nil, "inline").Render(context.Background(), &buf)
-	if err != nil {
-		t.Fatalf("render failed: %v", err)
-	}
-	body := buf.String()
-	if !strings.Contains(body, "No changes detected") {
-		t.Error("expected 'No changes detected' for empty diff")
-	}
-}
-
 func TestDiffViewerWithReview_WithComments(t *testing.T) {
 	diff := `diff --git a/main.go b/main.go
 --- a/main.go

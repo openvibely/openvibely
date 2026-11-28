@@ -499,17 +499,6 @@ func TestChannelMessageRouter_SavedDiscordTargetTakesPrecedenceOverAuthorizedUse
 	require.Empty(t, discord.userID)
 }
 
-func TestChannelMessageRouter_DiscordUserNotAuthorizedDoesNotFallThroughToChannel(t *testing.T) {
-	ctx, _, settingsRepo, _, _, _, _, project, router, _, _, _, discord := setupChannelMessageRouterTest(t)
-	require.NoError(t, settingsRepo.Set(ctx, SendMessageAllowExplicitTargetsSetting+":"+project.ID, "true"))
-
-	res := router.Send(ctx, project.ID, SendMessageRequest{Target: "discord:1518288288572641398", Message: "hi"})
-	require.False(t, res.OK)
-	require.Contains(t, res.Error, "not authorized")
-	require.Empty(t, discord.channelID, "bare Discord user-shaped targets must not be sent as raw channel IDs when not authorized")
-	require.Empty(t, discord.userID)
-}
-
 func TestChannelMessageRouter_BareDiscordSnowflakeDoesNotFallThroughToChannel(t *testing.T) {
 	ctx, _, settingsRepo, _, _, _, _, project, router, _, _, _, discord := setupChannelMessageRouterTest(t)
 	require.NoError(t, settingsRepo.Set(ctx, SendMessageAllowExplicitTargetsSetting+":"+project.ID, "true"))

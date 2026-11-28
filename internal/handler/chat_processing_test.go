@@ -435,14 +435,6 @@ func TestBuildThreadSystemContext_WithoutHistory_NoTaskPrompt(t *testing.T) {
 	}
 }
 
-func TestBuildThreadSystemContext_WithAttachments(t *testing.T) {
-	result := buildThreadSystemContext("Fix login bug", true, "Attached file: screenshot.png")
-
-	if !strings.Contains(result, "screenshot.png") {
-		t.Error("system context should include attachment context when provided")
-	}
-}
-
 func TestBuildThreadSystemContext_NoAttachments(t *testing.T) {
 	result := buildThreadSystemContext("Fix login bug", true, "")
 

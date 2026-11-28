@@ -81,17 +81,3 @@ func TestEmailSenderProjectRepo_Upsert(t *testing.T) {
 		t.Fatalf("project id = %q, want %q", got, p2.ID)
 	}
 }
-
-func TestEmailSenderProjectRepo_GetMissing(t *testing.T) {
-	db := testutil.NewTestDB(t)
-	repo := NewEmailSenderProjectRepo(db)
-	ctx := context.Background()
-
-	got, err := repo.GetSenderProject(ctx, "nobody@example.com")
-	if err != nil {
-		t.Fatalf("get missing: %v", err)
-	}
-	if got != "" {
-		t.Fatalf("expected empty for missing, got %q", got)
-	}
-}

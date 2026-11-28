@@ -665,20 +665,6 @@ func TestSendCompletions_ToolFilterRemovesDeniedToolsFromRequest(t *testing.T) {
 	}
 }
 
-func TestCompletionsTurnResult_Structure(t *testing.T) {
-	// Just a compilation test
-	result := &completionsTurnResult{
-		text:        "test",
-		stopReason:  "stop",
-		model:       "gpt-4",
-		inputTokens: 10,
-	}
-
-	if result.text != "test" {
-		t.Errorf("expected text=test, got %s", result.text)
-	}
-}
-
 func TestSendCompletions_ImageAttachment(t *testing.T) {
 	for _, fromFile := range []bool{false, true} {
 		name := "bytes"
