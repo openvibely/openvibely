@@ -361,23 +361,9 @@ func docxEmbeddedImagesWithTargets(z *zip.Reader, initialTargets map[string]stri
 }
 
 func docxNumberingDefinitions(z *zip.Reader) (map[string]map[int]docxListLevel, error) {
-	var data []byte
-	for _, file := range z.File {
-		if file.Name != "word/numbering.xml" {
-			continue
-		}
-		if data != nil || file.UncompressedSize64 > 1<<20 {
-			return nil, invalid("Office numbering exceeds preview limit")
-		}
-		rc, err := file.Open()
-		if err != nil {
-			return nil, err
-		}
-		data, err = io.ReadAll(io.LimitReader(rc, 1<<20))
-		rc.Close()
-		if err != nil {
-			return nil, err
-		}
+	data, err := readDocxOptionalPart(z, "word/numbering.xml", 1<<20, "Office numbering exceeds preview limit")
+	if err != nil {
+		return nil, err
 	}
 	if data == nil {
 		return map[string]map[int]docxListLevel{}, nil
