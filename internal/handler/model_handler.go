@@ -1448,6 +1448,13 @@ func normalizeProviderReasoningEffort(provider models.LLMProvider, model, value 
 				return "high"
 			}
 		}
+		if models.IsGigaChat4(model) {
+			effort := strings.ToLower(strings.TrimSpace(value))
+			if models.ValidConversationEffort(models.LLMConfig{Provider: provider, Model: model}, effort) {
+				return effort
+			}
+			return ""
+		}
 		if effort := normalizeKimiReasoningEffort(model, value); effort != "" {
 			return effort
 		}

@@ -156,6 +156,28 @@ Z.AI's [Coding Plan model guide](https://docs.z.ai/devpack/latest-model) explici
 
 The [GLM-5.4 model page](https://docs.z.ai/guides/llm/glm-5.4) now publishes a 1M context length and 128K maximum output, plus streaming and function calling. This preset adds no model-specific context/output defaults, pricing, or reasoning-effort choices. Review the Generation tab against your account's limits. The vision exception applies only to exact `glm-5.4` at the Coding Plan URL (with an optional trailing slash); GLM-5.3 and other compatible configurations retain their existing capability classification.
 
+### GigaChat 4 through vLLM or SGLang
+
+Use **Local vLLM** or **SGLang** with Chat Completions. Set the base URL to your server's `/v1` endpoint (for example, `http://localhost:8000/v1` for vLLM or `http://localhost:30000/v1` for SGLang), then select or enter the exact served ID:
+
+- `ai-sage/GigaChat4-37B-A4B`
+- `ai-sage/GigaChat4-708B-A41B`
+
+In Generation settings, **GigaChat 4 mode** offers **Instant** and **Reasoning**, sending `chat_template_kwargs.reasoning` as `false` and `true`, respectively. The editor defaults to Reasoning; existing configurations without a mode retain the server/extra-body setting. No `reasoning_effort` is sent for these IDs. Other extra-body fields, including other template arguments, are preserved.
+
+Both IDs default to **1,048,576 input-context tokens** when the server supplies no limit. Smaller user or reported server limits take precedence. Set a smaller context window to match your deployment. This does not infer an output maximum; configured/reported output limits and the normal output reservation still apply.
+
+Install a runtime build with GigaChat 4 support using the official model-card instructions. Enable its reasoning and function-tool parsers: the vLLM examples use `--reasoning-parser gigachat4 --tool-call-parser gigachat4 --enable-auto-tool-choice`; SGLang examples use automatic parsers. Streamed `reasoning`/`reasoning_content` is kept separate from final answer text. Tool calls use the existing function-tool flow.
+
+Custom served names do not receive automatic mode choices or context defaults. Set the context manually and use **Extra body JSON**, for example `{"chat_template_kwargs":{"reasoning":false}}` for Instant or `true` for Reasoning. This integration targets self-hosted OpenAI-compatible servers; it does not configure Sber's separately authenticated hosted API.
+
+Deployment and licensing differ:
+
+- **37B-A4B:** the [official 37B card](https://huggingface.co/ai-sage/GigaChat4-37B-A4B) specifies a noncommercial individual license. Its FP8 example uses one H100 80GB; weights need about 40GB, plus runtime/cache memory.
+- **708B-A41B:** the [official 708B card](https://huggingface.co/ai-sage/GigaChat4-708B-A41B) specifies MIT. Deployment requires substantial multi-GPU hardware; follow its serving instructions and memory requirements.
+
+The [release announcement](https://giga.chat/blog/en/posts/gigachat-4) and [technical report](https://giga.chat/blog/en/posts/gigachat-4-tech-report) are dated November 26, 2026 and describe the hybrid modes and million-token context.
+
 ### Ollama
 
 - Set `Base URL` (default `http://localhost:11434`).

@@ -992,3 +992,22 @@ data: [DONE]
 		t.Fatalf("reasoning=%q", result.reasoningContent)
 	}
 }
+
+func TestCompatibleReasoningAliasesStaySeparate(t *testing.T) {
+	for _, compatible := range []bool{false, true} {
+		stream := "data: {\"choices\":[{\"delta\":{\"reasoning\":\"alias\"}}]}\n\n" +
+			"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"preferred\",\"reasoning\":\"duplicate\",\"content\":\"answer\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+		var text strings.Builder
+		result, err := (&Client{}).parseCompletionsStreamWithMode(strings.NewReader(stream), func(s string) { text.WriteString(s) }, nil, compatible)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "preferred"
+		if compatible {
+			want = "aliaspreferred"
+		}
+		if result.reasoningContent != want || text.String() != "answer" {
+			t.Fatalf("compatible %v: reasoning=%q text=%q", compatible, result.reasoningContent, text.String())
+		}
+	}
+}

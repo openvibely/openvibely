@@ -672,27 +672,53 @@ func TestAdapterToolCallReplaysToolResult(t *testing.T) {
 }
 
 func TestChatStreamingSeparatesToolOutputFromAssistantText(t *testing.T) {
+	testStreamingToolRoundtrip(t, "provider/model", "vllm", "reasoning_content", "")
+}
+
+func TestGigaChat4StreamingToolRoundtrip(t *testing.T) {
+	for _, model := range []string{"ai-sage/GigaChat4-37B-A4B", "ai-sage/GigaChat4-708B-A41B"} {
+		for _, preset := range []string{"vllm", "sglang"} {
+			for _, mode := range []string{"instant", "reasoning"} {
+				t.Run(model+"/"+preset+"/"+mode, func(t *testing.T) {
+					field := "reasoning_content"
+					if preset == "vllm" {
+						field = "reasoning"
+					}
+					testStreamingToolRoundtrip(t, model, preset, field, mode)
+				})
+			}
+		}
+	}
+}
+
+func testStreamingToolRoundtrip(t *testing.T, model, preset, reasoningField, mode string) {
 	requests := 0
 	var secondMessages []any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
 		body, _ := io.ReadAll(r.Body)
 		var reqBody map[string]any
-		_ = json.Unmarshal(body, &reqBody)
+		require.NoError(t, json.Unmarshal(body, &reqBody))
+		require.Equal(t, "/v1/chat/completions", r.URL.Path)
+		if mode != "" {
+			require.NotContains(t, reqBody, "reasoning_effort")
+			require.Equal(t, map[string]any{"reasoning": mode == "reasoning", "custom": "preserved"}, reqBody["chat_template_kwargs"])
+			require.Equal(t, 0.9, reqBody["top_p"])
+		}
 		if requests == 2 {
 			secondMessages, _ = reqBody["messages"].([]any)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		if requests == 1 {
 			_, _ = w.Write([]byte(
-				"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Need memory.\",\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"memory_view\",\"arguments\":\"{\\\"handle\\\":\"}}]}}]}\n\n" +
+				"data: {\"choices\":[{\"delta\":{\"" + reasoningField + "\":\"Need memory.\",\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"memory_view\",\"arguments\":\"{\\\"handle\\\":\"}}]}}]}\n\n" +
 					"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"usage.md\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
 					"data: [DONE]\n\n",
 			))
 			return
 		}
 		_, _ = w.Write([]byte(
-			"data: {\"choices\":[{\"delta\":{\"content\":\"Read it. The literal marker is [Tool example done].\"}}]}\n\n" +
+			"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Final thought.\",\"content\":\"Read it. The literal marker is [Tool example done].\"}}]}\n\n" +
 				"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}\n\n" +
 				"data: [DONE]\n\n",
 		))
@@ -716,14 +742,16 @@ func TestChatStreamingSeparatesToolOutputFromAssistantText(t *testing.T) {
 		Followup:  true,
 		Message:   "Use memory",
 		Agent: models.LLMConfig{
-			Name:       "Compatible",
-			Provider:   models.ProviderOpenAICompatible,
-			AuthMethod: models.AuthMethodAPIKey,
-			Model:      "provider/model",
-			APIKey:     "sk-compatible",
-			BaseURL:    srv.URL + "/v1/",
-			PresetSlug: "vllm",
-			Transport:  "chat_completions",
+			Name:            "Compatible",
+			Provider:        models.ProviderOpenAICompatible,
+			AuthMethod:      models.AuthMethodAPIKey,
+			Model:           model,
+			ReasoningEffort: mode,
+			ExtraBodyJSON:   `{"top_p":0.9,"reasoning_effort":"high","chat_template_kwargs":{"custom":"preserved","reasoning":false}}`,
+			APIKey:          "sk-compatible",
+			BaseURL:         srv.URL + "/v1/",
+			PresetSlug:      preset,
+			Transport:       "chat_completions",
 		},
 	}, ".")
 	if err != nil {
@@ -737,6 +765,7 @@ func TestChatStreamingSeparatesToolOutputFromAssistantText(t *testing.T) {
 	require.Contains(t, res.Output, "[Using tool:")
 	require.Equal(t, "Read it. The literal marker is [Tool example done].", res.TextOnlyOutput)
 	require.NotContains(t, res.TextOnlyOutput, "Need memory.")
+	require.NotContains(t, res.TextOnlyOutput, "Final thought.")
 	foundToolMessage := false
 	foundReasoningMessage := false
 	for _, raw := range secondMessages {
@@ -1636,4 +1665,26 @@ func TestZAICodingPlanImageStreamingToolRoundTrip(t *testing.T) {
 	assistant := messages[len(messages)-2].(map[string]any)
 	require.Equal(t, "assistant", assistant["role"])
 	require.Equal(t, "call_read", assistant["tool_calls"].([]any)[0].(map[string]any)["id"])
+}
+
+func TestGigaChat4ExtrasScopeAndDefaults(t *testing.T) {
+	for _, model := range []string{"ai-sage/GigaChat4-37B-A4B", "ai-sage/GigaChat4-708B-A41B", "custom-gigachat", "ai-sage/GigaChat4-other", "unrelated"} {
+		for _, mode := range []string{"", "instant", "reasoning"} {
+			_, body, err := compatibleRequestExtras(models.LLMConfig{Model: model, ReasoningEffort: mode, ExtraBodyJSON: `{"reasoning_effort":"high","chat_template_kwargs":{"reasoning":false,"other":42},"top_p":0.9}`})
+			require.NoError(t, err)
+			kwargs := body["chat_template_kwargs"].(map[string]interface{})
+			require.Equal(t, float64(42), kwargs["other"])
+			require.Equal(t, 0.9, body["top_p"])
+			if models.IsGigaChat4(model) {
+				require.NotContains(t, body, "reasoning_effort")
+				require.Equal(t, mode == "reasoning", kwargs["reasoning"])
+			} else {
+				require.Equal(t, "high", body["reasoning_effort"])
+				require.Equal(t, false, kwargs["reasoning"])
+			}
+		}
+	}
+	_, body, err := compatibleRequestExtras(models.LLMConfig{Model: "ai-sage/GigaChat4-37B-A4B"})
+	require.NoError(t, err)
+	require.NotContains(t, body, "chat_template_kwargs") // Unset mode preserves the server default.
 }

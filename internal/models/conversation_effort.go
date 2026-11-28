@@ -8,6 +8,9 @@ func ConversationEfforts(c LLMConfig) []string {
 		return spec.ReasoningEfforts
 	}
 	if c.Provider == ProviderOpenAICompatible {
+		if IsGigaChat4(c.Model) {
+			return []string{"instant", "reasoning"}
+		}
 		switch strings.ToLower(strings.TrimSpace(c.Model)) {
 		case "qwen4-max":
 			return []string{"low", "high", "xhigh"}
@@ -25,6 +28,15 @@ func ValidConversationEffort(c LLMConfig, effort string) bool {
 		if value == effort {
 			return true
 		}
+	}
+	return false
+}
+
+// IsGigaChat4 recognizes only the canonical served IDs, not custom aliases.
+func IsGigaChat4(model string) bool {
+	switch strings.TrimSpace(model) {
+	case "ai-sage/GigaChat4-37B-A4B", "ai-sage/GigaChat4-708B-A41B":
+		return true
 	}
 	return false
 }

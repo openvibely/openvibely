@@ -67,6 +67,9 @@ func providerInputWindow(agent models.LLMConfig) int {
 		}
 		return DefaultGeminiContextWindow
 	case models.ProviderOpenAICompatible:
+		if models.IsGigaChat4(agent.Model) {
+			return 1048576
+		}
 		// Without reported metadata, a saved/manual window is authoritative.
 		if agent.ContextWindow > 0 {
 			return agent.ContextWindow
