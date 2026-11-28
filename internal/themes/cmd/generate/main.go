@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/openvibely/openvibely/internal/themes/internal/rolename"
 )
 
 const vscodeRef = "1.130.0"
@@ -517,32 +519,18 @@ func scopes(v any) []string {
 func cssVars(semantic, syntax map[string]string) map[string]string {
 	m := map[string]string{}
 	for k, v := range semantic {
-		name := "--ov-" + camelToKebab(k)
+		name := "--ov-" + rolename.Kebab(k)
 		if cssVarName.MatchString(name) {
 			m[name] = v
 		}
 	}
 	for k, v := range syntax {
-		name := "--ov-syntax-" + camelToKebab(k)
+		name := "--ov-syntax-" + rolename.Kebab(k)
 		if cssVarName.MatchString(name) {
 			m[name] = v
 		}
 	}
 	return m
-}
-func camelToKebab(s string) string {
-	var b strings.Builder
-	for i, r := range s {
-		if r >= 'A' && r <= 'Z' {
-			if i > 0 {
-				b.WriteByte('-')
-			}
-			b.WriteRune(r + 'a' - 'A')
-		} else {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
 }
 
 func defaults(dark bool) map[string]string {
