@@ -55,6 +55,7 @@ func TestAuthorizedHEICMeasurements(t *testing.T) {
 			r := tc.HTTP().Get(url).Execute()
 			require.Equal(t, 200, r.Code, r.Body.String())
 			baseline = append(baseline, time.Since(start))
+			require.EqualValues(t, 1, nativePreviewCache.ConversionStarts())
 		}
 		baselineCPU := cpu() - before
 		nativePreviewCache = filecontent.NewPreviewCache()
@@ -71,6 +72,7 @@ func TestAuthorizedHEICMeasurements(t *testing.T) {
 			}
 		}
 		afterCPU := cpu() - before
+		require.EqualValues(t, 1, nativePreviewCache.ConversionStarts(), "20 authorized requests must share one conversion")
 		bm, bp := stats(baseline)
 		wm, wp := stats(warm)
 		t.Logf("%s bytes=%d baseline median=%s p95=%s cold=%s warm median=%s p95=%s CPU(self+children)=%s -> %s improvement=%.2f%%", filepath.Base(path), info.Size(), bm, bp, cold, wm, wp, baselineCPU, afterCPU, 100*(1-float64(wm)/float64(bm)))

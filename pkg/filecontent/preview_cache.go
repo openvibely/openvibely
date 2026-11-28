@@ -20,6 +20,7 @@ type PreviewCache struct {
 	flights              map[[32]byte]*previewFlight
 	slots                chan struct{}
 	bytes                int
+	conversionStarts     uint64
 	maxBytes, maxEntries int
 	retention            time.Duration
 	convert              func(context.Context, []byte) ([]byte, error)
@@ -49,48 +50,33 @@ func (c *PreviewCache) Preview(ctx context.Context, data []byte) ([]byte, error)
 		return nil, errors.New("image exceeds the preview size limit")
 	}
 	key := sha256.Sum256(data)
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		c.mu.Lock()
-		if e := c.entries[key]; e != nil {
-			if time.Now().Before(e.expires) {
-				e.used = time.Now()
-				c.mu.Unlock()
-				return e.data, nil
-			}
-			c.remove(key)
-		}
-		if f := c.flights[key]; f != nil {
-			f.waiters++
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	if e := c.entries[key]; e != nil {
+		if time.Now().Before(e.expires) {
+			e.used = time.Now()
 			c.mu.Unlock()
-			data = nil
-			return c.wait(ctx, key, f)
+			return e.data, nil
 		}
+		c.remove(key)
+	}
+	if f := c.flights[key]; f != nil {
+		f.waiters++
 		c.mu.Unlock()
-		// Admission precedes starting a job, so queued jobs cannot create unbounded
-		// subprocesses or temporary files. Recheck after admission for a racing fill.
-		select {
-		case c.slots <- struct{}{}:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		c.mu.Lock()
-		if c.entries[key] != nil || c.flights[key] != nil {
-			c.mu.Unlock()
-			<-c.slots
-			continue
-		}
-		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		f := &previewFlight{done: make(chan struct{}), cancel: cancel, waiters: 1}
-		c.flights[key] = f
-		c.mu.Unlock()
-		go c.run(work, key, f, data)
-		data = nil
 		return c.wait(ctx, key, f)
 	}
+	// Publish the shared flight before admission. Queued callers must count as
+	// waiters too, so one disconnect cannot cancel work they still need.
+	work, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	f := &previewFlight{done: make(chan struct{}), cancel: cancel, waiters: 1}
+	c.flights[key] = f
+	c.mu.Unlock()
+	go c.run(work, key, f, data)
+	return c.wait(ctx, key, f)
 }
+
 func (c *PreviewCache) wait(ctx context.Context, key [32]byte, f *previewFlight) ([]byte, error) {
 	defer func() {
 		c.mu.Lock()
@@ -111,8 +97,26 @@ func (c *PreviewCache) wait(ctx context.Context, key [32]byte, f *previewFlight)
 	}
 }
 func (c *PreviewCache) run(ctx context.Context, key [32]byte, f *previewFlight, data []byte) {
-	defer func() { f.cancel(); <-c.slots }()
-	result, err := c.convert(ctx, data)
+	defer f.cancel()
+	var result []byte
+	var err error
+	select {
+	case c.slots <- struct{}{}:
+		defer func() { <-c.slots }()
+		// Admission may race with the last waiter leaving. Do not write a
+		// source or start a converter for work already abandoned in the queue.
+		if err = ctx.Err(); err == nil {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			c.mu.Lock()
+			c.conversionStarts++
+			c.mu.Unlock()
+			result, err = c.convert(ctx, data)
+		}
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	f.data, f.err = result, err
@@ -150,4 +154,12 @@ func (c *PreviewCache) remove(key [32]byte) {
 		c.bytes -= len(e.data)
 		delete(c.entries, key)
 	}
+}
+
+// ConversionStarts reports admitted converter invocations, including failures,
+// for diagnostics and end-to-end validation. Cache hits do not increment it.
+func (c *PreviewCache) ConversionStarts() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.conversionStarts
 }

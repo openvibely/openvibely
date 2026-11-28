@@ -287,3 +287,87 @@ func TestPreviewCacheDefaultCapacityOverflow(t *testing.T) {
 		})
 	}
 }
+
+func TestPreviewCacheSaturatedAdmissionSharesWaiters(t *testing.T) {
+	for _, cancelBeforeAdmission := range []bool{true, false} {
+		t.Run(fmt.Sprint(cancelBeforeAdmission), func(t *testing.T) {
+			c := testPreviewCache(t)
+			// Both converter slots are occupied by unrelated work.
+			c.slots <- struct{}{}
+			c.slots <- struct{}{}
+			started := make(chan struct{})
+			release := make(chan struct{})
+			var calls atomic.Int32
+			c.convert = func(ctx context.Context, _ []byte) ([]byte, error) {
+				calls.Add(1)
+				close(started)
+				select {
+				case <-release:
+					return []byte("jpeg"), nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			first := make(chan error, 1)
+			second := make(chan error, 1)
+			go func() { _, err := c.Preview(ctx, []byte("queued")); first <- err }()
+			go func() { _, err := c.Preview(context.Background(), []byte("queued")); second <- err }()
+			require.Eventually(t, func() bool {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				for _, f := range c.flights {
+					return f.waiters == 2
+				}
+				return false
+			}, time.Second, time.Millisecond)
+			require.Zero(t, calls.Load())
+			if !cancelBeforeAdmission {
+				<-c.slots
+				<-started
+			}
+			cancel()
+			require.ErrorIs(t, <-first, context.Canceled)
+			if cancelBeforeAdmission {
+				<-c.slots
+				<-started
+			}
+			close(release)
+			require.NoError(t, <-second)
+			require.EqualValues(t, 1, calls.Load())
+			<-c.slots // release the remaining unrelated converter
+		})
+	}
+}
+
+func TestPreviewCacheAbandonedQueueDoesNotConvert(t *testing.T) {
+	c := testPreviewCache(t)
+	c.slots <- struct{}{}
+	c.slots <- struct{}{}
+	var calls atomic.Int32
+	c.convert = func(context.Context, []byte) ([]byte, error) { calls.Add(1); return []byte("jpeg"), nil }
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { _, err := c.Preview(ctx, []byte("queued")); done <- err }()
+	var flight *previewFlight
+	require.Eventually(t, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for _, f := range c.flights {
+			flight = f
+			return true
+		}
+		return false
+	}, time.Second, time.Millisecond)
+	cancel()
+	require.ErrorIs(t, <-done, context.Canceled)
+	select {
+	case <-flight.done:
+	case <-time.After(time.Second):
+		t.Fatal("abandoned queued worker did not exit")
+	}
+	require.Zero(t, calls.Load())
+	<-c.slots
+	<-c.slots
+}
