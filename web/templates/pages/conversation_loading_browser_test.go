@@ -118,10 +118,19 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 			} else {
 				component = TaskDetailPage([]models.Project{project}, task, nil, nil, nil, nil, nil, nil, "history", nil, thread)
 			}
+		case "/away":
+			component = templ.Raw(`<h1 id="away">Away</h1>`)
+		case "/fixture/preview.md":
+			component = templ.Raw(`<div data-file-markdown class="chat-markdown">**Preview ready**</div>`)
 		case "/organization":
 			component = Organization(nil, project.ID, templ.Raw(`<div id="organization-invite-link"><pre><code>invite-code</code></pre></div>`))
 		case "/alerts":
-			component = Alerts(nil, project.ID, []models.AlertSummary{{ID: "lazy-alert", Title: "Detail", Severity: models.SeverityInfo}}, 1)
+			summaries := []models.AlertSummary{{ID: "lazy-alert", Title: "Detail", Severity: models.SeverityInfo}}
+			if r.Header.Get("HX-Request") == "true" {
+				component = AlertsContent(summaries, project.ID, 1)
+			} else {
+				component = Alerts(nil, project.ID, summaries, 1)
+			}
 		case "/alerts/lazy-alert/details":
 			component = AlertDetail(models.Alert{ID: "lazy-alert", Body: "**Alert first**\n\n```go\nvar answer = 42\n```"})
 		default:
@@ -133,10 +142,14 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	for _, entry := range []string{"/schedule", "/models", "/chat", "/tasks/lazy-task", "/alerts", "/organization"} {
+	for _, entry := range []string{"/schedule", "/models", "/chat", "/tasks/lazy-task", "/alerts", "/alerts?closed", "/organization", "/models?preview"} {
 		t.Run(entry, func(t *testing.T) {
 			before := requests.Load()
-			runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL+entry, "lazy-renderer", func(b *composerFocusCDP) {
+			initial := entry
+			if strings.HasPrefix(entry, "/alerts") {
+				initial = "/models"
+			}
+			runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL+initial, "lazy-renderer", func(b *composerFocusCDP) {
 				defer func() {
 					for _, event := range b.events {
 						if strings.HasPrefix(event, "Runtime.exceptionThrown:") {
@@ -155,12 +168,41 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 					}
 					return
 				}
-				if entry == "/alerts" {
+				if entry == "/models?preview" {
+					b.waitFor("viewer ready", `String(!!window.OVFileViewer)`, "true")
+					b.evaluate(`window.OVFileViewer.open('/fixture/preview.md');'opened'`)
+					b.waitFor("renderer requested", `String(!!document.querySelector('script[src*="conversation-renderer.js"]'))`, "true")
+					if got := b.evaluate(`String(!!document.querySelector('.file-preview-loading') && !document.querySelector('[data-file-markdown]'))`); got != "true" {
+						t.Fatal("preview exposed source before renderer was ready")
+					}
+					b.waitFor("formatted preview", `document.querySelector('[data-file-markdown] strong')?.textContent||''`, "Preview ready")
+					if got := b.evaluate(`String(!!document.querySelector('.file-preview-loading'))`); got != "false" {
+						t.Fatal("preview spinner remains")
+					}
+				} else if strings.HasPrefix(entry, "/alerts") {
+					b.evaluateAwait(`window.openVibelyNavigate('/alerts').then(()=>"alerts")`)
+					b.waitFor("alert navigation", "location.pathname", "/alerts")
 					if got := b.evaluate("typeof window.renderChatMarkdown"); got != "undefined" {
 						t.Fatalf("closed alerts requested renderer: %s", got)
 					}
 					b.evaluate(`document.querySelector('[data-alert-detail-url]').open=true;'opened'`)
+					b.waitFor("pending alert detail", `String(!!document.querySelector('[data-alert-markdown]') && typeof window.renderChatMarkdown === 'undefined')`, "true")
+					if entry == "/alerts?closed" {
+						b.evaluate(`document.querySelector('[data-alert-detail-url]').open=false;'closed while loading'`)
+					}
+					b.evaluateAwait(`window.openVibelyNavigate('/away').then(()=>"away")`)
+					b.waitFor("away URL committed", "location.pathname", "/away")
+					b.evaluate(`history.back();'back while loading'`)
+					b.waitFor("alerts URL restored", "location.pathname", "/alerts")
+					b.waitFor("restored alert", `String(!!document.querySelector('[data-alert-markdown]'))`, "true")
+					if entry == "/alerts?closed" {
+						b.evaluate(`document.querySelector('[data-alert-detail-url]').open=true;'reopened after restore'`)
+					}
 					b.waitFor("alert Markdown", `document.querySelector('[data-alert-markdown] strong')?.textContent||''`, "Alert first")
+					b.evaluate(`document.querySelector('[data-alert-detail-url]').open=false;'closed'`)
+					b.evaluate(`document.querySelector('[data-alert-detail-url]').open=true;'reopened'`)
+					b.waitFor("reopened alert", `document.querySelector('[data-alert-detail-container]')?.dataset.alertDetailState||''`, "loaded")
+					b.waitFor("alert code and copy control", `String(!!document.querySelector('[data-alert-markdown] pre code') && !!document.querySelector('[data-alert-markdown] .code-copy-btn'))`, "true")
 				} else {
 					if entry == "/models" || entry == "/schedule" {
 						if got := b.evaluate("typeof window.renderChatMarkdown"); got != "undefined" {
