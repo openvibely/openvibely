@@ -136,6 +136,10 @@
    if(media){currentKind=media.tagName==='VIDEO'?'video':'image';previewKind(currentKind);const rendered={...item,name:title.textContent,kind:currentKind,url:media.src};content.replaceChildren();content.hidden=true;stage.hidden=false;imageControls.hidden=false;window.OVFileImage.render(rendered);return}
    if(content.querySelector('[data-files-list]')){title.textContent='Files';download.hidden=true}
    window.OVFilesPDF?.render(content);
+   if(content.querySelector('[data-file-code],[data-file-markdown]')) {
+    await window.ensureConversationRenderer();
+    if(id!==ticket)return;
+   }
    content.querySelectorAll('[data-file-code]').forEach(code=>window.hljs?.highlightElement(code));
    content.querySelectorAll('[data-file-markdown]').forEach(node=>{node.innerHTML=window.renderChatMarkdown?window.renderChatMarkdown(node.textContent):window.sanitizeChatHTML(window.marked.parse(node.textContent))});
   }catch(err){
@@ -154,6 +158,7 @@
   const pending=extractionQueue.then(()=>new Promise(resolve=>setTimeout(resolve,0))).then(async()=>{
    const source=model.segments.filter(segment=>segment.type==='text'||segment.type==='thinking').map(segment=>segment.content||'').join('');
    if(!source.includes('/files/'))return [];
+   await window.ensureConversationRenderer();
    // The async renderer uses a worker and incremental sanitization for large rows.
    const rendered=window.renderChatMarkdownAsync?await window.renderChatMarkdownAsync(source):source.length<64*1024?window.renderChatMarkdown?.(source):null;
    if(!rendered)return [];

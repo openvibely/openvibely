@@ -13,6 +13,8 @@ var layoutAssets = []string{
 	"permission-errors.js",
 	"model-provider-icons.js",
 	"chat-input-requests.js",
+	"conversation-renderer.js",
+	"code-copy.js",
 	"thread-empty-stage.js",
 	"ov-avatar.png",
 	"ov-avatar-light.png",

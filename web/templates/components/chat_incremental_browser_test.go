@@ -18,26 +18,27 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/web/static"
-	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
 // Use real wall time: virtual-time Chrome does not measure delta-to-paint latency.
 func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
 	t.Helper()
 	chrome := testChromePath(t)
-	var base, shared bytes.Buffer
-	if err := layout.Base("Incremental stream", nil, "").Render(context.Background(), &base); err != nil {
-		t.Fatal(err)
-	}
+	var shared bytes.Buffer
 	if err := ChatAutoScrollScript().Render(context.Background(), &shared); err != nil {
 		t.Fatal(err)
 	}
-	source := base.String()
-	start := strings.Index(source, "window.configureChatMarked = function()")
-	end := strings.Index(source, "// Listen for system theme changes")
-	if start < 0 || end < start {
-		t.Fatal("missing production markdown helpers")
+	sourceBytes, err := os.ReadFile("../../static/dist/conversation-renderer.js")
+	if err != nil {
+		t.Fatal(err)
 	}
+	copyBytes, err := os.ReadFile("../../static/dist/code-copy.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(sourceBytes) + string(copyBytes)
+	start, end := 0, len(source)
+
 	// Extract the production SSE coalescer, rather than duplicating its scheduling.
 	var bubble bytes.Buffer
 	if err := ChatBubbleStreaming("Assistant", "fixture", "messages", "", false).Render(context.Background(), &bubble); err != nil {
