@@ -220,16 +220,14 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 			if (typeof window.refreshGlobalSystemUpdateIndicators === 'function') window.refreshGlobalSystemUpdateIndicators();
 			else refreshSystemUpdateCard();
 
-			function hydrateAlertMarkdown(container) {
+			async function hydrateAlertMarkdown(container) {
 				if (!container) return;
 				var markdown = container.querySelector('[data-alert-markdown][data-raw-content]');
 				if (!markdown) return;
 				var raw = markdown.getAttribute('data-raw-content') || '';
 				if (!raw) return;
-				if (typeof window.renderChatMarkdown !== 'function') {
-					markdown.textContent = raw;
-					return;
-				}
+				await window.ensureConversationRenderer();
+                if (!markdown.isConnected) return;
 				markdown.classList.add('chat-markdown');
 				markdown.innerHTML = window.renderChatMarkdown(raw);
 				if (window.addCodeCopyButtons) window.addCodeCopyButtons(markdown);
@@ -245,9 +243,9 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 				fetch(url, {headers: {'Accept': 'text/html'}}).then(function(response) {
 					if (!response.ok) throw new Error('detail request failed');
 					return response.text();
-				}).then(function(html) {
+				}).then(async function(html) {
 					container.innerHTML = html;
-					hydrateAlertMarkdown(container);
+					await hydrateAlertMarkdown(container);
 					container.dataset.alertDetailState = 'loaded';
 				}).catch(function() {
 					container.dataset.alertDetailState = '';
