@@ -2158,6 +2158,52 @@ func TestCreateModel_OpenAICompatibleNewPresetPersistsExactFields(t *testing.T) 
 	t.Fatal("created model not found")
 }
 
+func TestCreateModel_ZAICodingPlanPersistsExactFields(t *testing.T) {
+	_, e, llmConfigRepo := setupTestHandler(t)
+
+	form := url.Values{}
+	form.Set("name", "Z.AI Coding Plan")
+	form.Set("provider", "openai_compatible_zai_coding_plan")
+	form.Set("model", " glm-5.4 ")
+	form.Set("api_key", "coding-plan-test-key")
+	form.Set("base_url", "https://api.z.ai/api/coding/paas/v4")
+	form.Set("transport", "chat_completions")
+	form.Set("preset_slug", "zai_coding_plan")
+	form.Set("temperature", "0")
+
+	req := httptest.NewRequest(http.MethodPost, "/models", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	configs, err := llmConfigRepo.List(context.Background())
+	if err != nil {
+		t.Fatalf("list error: %v", err)
+	}
+	for i := range configs {
+		if configs[i].Name == "Z.AI Coding Plan" {
+			if configs[i].Provider != models.ProviderOpenAICompatible || configs[i].AuthMethod != models.AuthMethodAPIKey {
+				t.Fatalf("provider/auth = %s/%s", configs[i].Provider, configs[i].AuthMethod)
+			}
+			if configs[i].APIKey != "coding-plan-test-key" {
+				t.Fatal("API key was not preserved")
+			}
+			if configs[i].Model != "glm-5.4" {
+				t.Fatalf("model = %q", configs[i].Model)
+			}
+			if configs[i].BaseURL != "https://api.z.ai/api/coding/paas/v4" || configs[i].Transport != "chat_completions" || configs[i].PresetSlug != "zai_coding_plan" {
+				t.Fatalf("compatible fields not saved: %+v", configs[i])
+			}
+			return
+		}
+	}
+	t.Fatal("created model not found")
+}
+
 func TestCreateModel_OpenAICompatibleRejectsInvalidBaseURL(t *testing.T) {
 	_, e, _ := setupTestHandler(t)
 

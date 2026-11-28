@@ -40,6 +40,7 @@ func TestConversationModelPickerIconsCoverAllProviders(t *testing.T) {
 	for _, pair := range [][2]string{
 		{"Qwen / DashScope Intl", "Qwen / DashScope"},
 		{"StepFun Step Plan", "StepFun"},
+		{"Z.AI Coding Plan", "Z.AI / GLM"},
 		{"Tencent TokenHub Intl", "Tencent TokenHub"},
 	} {
 		if strings.Contains(raw, `i["`+pair[0]+`"]=i["`+pair[1]+`"]`) {
@@ -62,7 +63,7 @@ func TestConversationModelPickerIconsCoverAllProviders(t *testing.T) {
 		"openrouter", "nvidia_nim", "vllm", "lm_studio", "sglang", "litellm",
 		"deepinfra", "fireworks", "groq", "mistral", "cerebras", "together",
 		"huggingface_router", "deepseek", "moonshot", "dashscope", "dashscope_intl",
-		"alibaba_coding_plan", "zai_glm", "novita", "venice", "qianfan", "kilo_code",
+		"alibaba_coding_plan", "zai_glm", "zai_coding_plan", "novita", "venice", "qianfan", "kilo_code",
 		"arcee", "stepfun", "stepfun_step_plan", "gmi_cloud", "chutes",
 		"tokenhub", "tokenhub_intl", "xiaomi_mimo", "inferrs", "ds4",
 	}

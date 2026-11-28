@@ -2,6 +2,7 @@ package openai_compatible
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1553,4 +1554,86 @@ func TestAdapterMistralLarge4ReasoningRequest(t *testing.T) {
 			require.NotContains(t, gotBody, "reasoning")
 		})
 	}
+}
+
+// Contract coverage for the Coding Plan Chat Completions image schema documented at
+// https://docs.z.ai/devpack/latest-model and https://docs.z.ai/api-reference/llm/chat-completion.
+// This mock exercises our wire format and tool loop, not live provider availability.
+func TestZAICodingPlanImageStreamingToolRoundTrip(t *testing.T) {
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/coding/paas/v4/chat/completions" || r.Header.Get("Authorization") != "Bearer coding-plan-test-key" {
+			t.Errorf("unexpected endpoint/auth: %s", r.URL.Path)
+			http.Error(w, "bad endpoint/auth", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		bodies = append(bodies, body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if len(bodies) == 1 {
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Inspecting image.\"}}]}\n\n")
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_read\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"file_path\\\":\\\"note.txt\\\"}\"}}]}}]}\n\n")
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n")
+			return
+		}
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Image and note checked.\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	workDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "note.txt"), []byte("coding vision fixture"), 0600))
+	// A valid 1x1 PNG, sent through the normal attachment reader.
+	const pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII="
+	imageBytes, err := base64.StdEncoding.DecodeString(pngBase64)
+	require.NoError(t, err)
+	imagePath := filepath.Join(workDir, "pixel.png")
+	require.NoError(t, os.WriteFile(imagePath, imageBytes, 0600))
+	res, err := New(nil, nil).Call(context.Background(), llmcontracts.AgentRequest{
+		Operation: llmcontracts.OperationStreaming, Message: "Inspect the image and read note.txt",
+		Attachments: []models.Attachment{{FileName: "pixel.png", FilePath: imagePath, MediaType: "image/png"}},
+		Agent: models.LLMConfig{Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey,
+			Model: "glm-5.4", APIKey: "coding-plan-test-key", BaseURL: srv.URL + "/api/coding/paas/v4", PresetSlug: "zai_coding_plan", Transport: "chat_completions",
+			CustomAuthConfigJSON: `{"allow_private_endpoints":true}`}, // Allow only the local mock in this test.
+	}, workDir)
+	require.NoError(t, err)
+	require.Contains(t, res.Output, "Image and note checked.")
+	require.Len(t, bodies, 2)
+	for _, body := range bodies {
+		require.Equal(t, "glm-5.4", body["model"])
+		require.Equal(t, true, body["stream"])
+		require.NotContains(t, body, "reasoning_effort")
+		foundImage, foundTool := false, false
+		for _, raw := range body["messages"].([]any) {
+			msg := raw.(map[string]any)
+			if parts, ok := msg["content"].([]any); ok {
+				for _, part := range parts {
+					p := part.(map[string]any)
+					if p["type"] == "image_url" {
+						require.Equal(t, "data:image/png;base64,"+pngBase64, p["image_url"].(map[string]any)["url"])
+						foundImage = true
+					}
+				}
+			}
+		}
+		for _, raw := range body["tools"].([]any) {
+			tool := raw.(map[string]any)
+			if tool["function"].(map[string]any)["name"] == "read_file" {
+				require.Equal(t, "function", tool["type"])
+				foundTool = true
+			}
+		}
+		require.True(t, foundImage, "image missing from request")
+		require.True(t, foundTool, "read_file missing from tools")
+	}
+	messages := bodies[1]["messages"].([]any)
+	result := messages[len(messages)-1].(map[string]any)
+	require.Equal(t, "tool", result["role"])
+	require.Equal(t, "call_read", result["tool_call_id"])
+	require.Contains(t, result["content"], "coding vision fixture")
+	assistant := messages[len(messages)-2].(map[string]any)
+	require.Equal(t, "assistant", assistant["role"])
+	require.Equal(t, "call_read", assistant["tool_calls"].([]any)[0].(map[string]any)["id"])
 }
