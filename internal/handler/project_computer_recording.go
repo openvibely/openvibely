@@ -86,6 +86,19 @@ func (h *Handler) ProjectComputerRecording(c echo.Context) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
+	// Finalize only after the caller has established durable queue admission.
+	finalizeAdmitted := func() error {
+		recording.State = "saved"
+		recording.Steps = nil
+		recording.Images = nil
+		if err := writeTeachRecording(path, &recording); err != nil {
+			return err
+		}
+		if recording.Remote {
+			_, _ = h.computerService(c).RecordingCommand(c.Request().Context(), c.Param("id"), "ack", recording.ID, 0)
+		}
+		return nil
+	}
 	// Queue admission is the durable save boundary. Recover if a process exited
 	// after admission but before the recording status file was updated.
 	if recording.ID != "" && recording.State != "saved" && h.threadInputRepo != nil {
@@ -94,14 +107,8 @@ func (h *Handler) ProjectComputerRecording(c echo.Context) error {
 			return lookupErr
 		}
 		if queued != nil && queued.TaskID == taskID {
-			recording.State = "saved"
-			recording.Steps = nil
-			recording.Images = nil
-			if err := writeTeachRecording(path, &recording); err != nil {
+			if err := finalizeAdmitted(); err != nil {
 				return err
-			}
-			if recording.Remote {
-				_, _ = h.computerService(c).RecordingCommand(c.Request().Context(), c.Param("id"), "ack", recording.ID, 0)
 			}
 		}
 	}
@@ -355,17 +362,7 @@ func (h *Handler) ProjectComputerRecording(c echo.Context) error {
 			} else if existing.TaskID != taskID {
 				return errors.New("recording task mismatch")
 			}
-			recording.State = "saved"
-			recording.Steps = nil
-			recording.Images = nil
-			if err := writeTeachRecording(path, &recording); err != nil {
-				return err
-			}
-			if recording.Remote {
-				_, _ = h.computerService(c).RecordingCommand(c.Request().Context(), c.Param("id"), "ack", recording.ID, 0)
-			}
-			recording.Steps = nil
-			recording.Images = nil
+			return finalizeAdmitted()
 		default:
 			return echo.NewHTTPError(400, "Unknown recording action")
 		}
