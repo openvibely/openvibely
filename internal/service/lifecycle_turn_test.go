@@ -562,16 +562,15 @@ func TestPrepareLifecycleTurn_SeparatesTaskTurnAndAfterCompleteRuntimeTools(t *t
 }
 
 func TestPrepareLifecycleTurn_OrdinaryTaskWithActiveGoalRunsGoalAgentAfterComplete(t *testing.T) {
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID}))
+	defer cancel()
 	env := teststores.New(t)
 	agentRepo := env.Agents
 	taskRepo := env.Tasks
 	goalSvc := NewTaskGoalService(env.TaskGoals, taskRepo, nil)
+	goalSvc.SetProjectAuthorization(NewProjectAccessService(env.ProjectAccess), false)
 
-	project := &models.Project{Name: "Ordinary Goal Project"}
-	if err := env.Projects.Create(ctx, project); err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	project := &models.Project{ID: "default"}
 	task := models.Task{ID: "ordinary-goal-task", ProjectID: project.ID, Title: "Ordinary goal task", Prompt: "work", Category: models.CategoryActive, Status: models.StatusRunning}
 	if err := taskRepo.Create(ctx, &task); err != nil {
 		t.Fatalf("create task: %v", err)
@@ -587,6 +586,10 @@ func TestPrepareLifecycleTurn_OrdinaryTaskWithActiveGoalRunsGoalAgentAfterComple
 	done := make(chan error, 1)
 	store := &routeHookStore{hooks: []models.AgentLifecycleHook{{ID: "goal-after", AgentID: goalAgent.ID, When: models.LifecycleAfterComplete, SkillKey: "evaluate_task_goal", OutputContract: models.OutputContractActivitySummary, Blocking: true, Enabled: true}}}
 	runner := lifecycle.NewRunner(store, routeHookInvokerFunc(func(ctx context.Context, hook models.AgentLifecycleHook, in lifecycle.HookInput) (json.RawMessage, error) {
+		if principal, ok := models.PrincipalFromContext(ctx); !ok || principal.UserID != models.BootstrapUserID || ctx.Err() != nil {
+			done <- fmt.Errorf("completion hook lost live authorized context: principal=%+v err=%v", principal, ctx.Err())
+			return json.RawMessage(`{"summary":"missing identity"}`), nil
+		}
 		if hook.AgentID != goalAgent.ID {
 			done <- fmt.Errorf("unexpected hook agent %s", hook.AgentID)
 			return json.RawMessage(`{"summary":"bad"}`), nil
@@ -613,6 +616,8 @@ func TestPrepareLifecycleTurn_OrdinaryTaskWithActiveGoalRunsGoalAgentAfterComple
 	})
 
 	turn := worker.PrepareLifecycleTurn(ctx, task)
+	// Request cleanup must not cancel the detached completion hook.
+	cancel()
 	turn.AfterComplete(nil, llmcontracts.ChatContext{})
 	select {
 	case err := <-done:
