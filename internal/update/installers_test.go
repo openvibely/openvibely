@@ -777,7 +777,7 @@ func TestBinaryInstallerRejectsUnsafeOrAmbiguousPackages(t *testing.T) {
 				format = "tar.gz"
 			}
 			output := filepath.Join(t.TempDir(), "openvibely-new")
-			if err := extractPackagedBinary(bytes.NewReader(archive), int64(len(archive)), format, output); err == nil {
+			if err := extractPackagedBinary(openPackageFixture(t, archive), int64(len(archive)), format, output); err == nil {
 				t.Fatal("unsafe or ambiguous package accepted")
 			}
 			if _, err := os.Stat(output); !os.IsNotExist(err) {
@@ -808,7 +808,7 @@ func TestBinaryInstallerIgnoresArchiveMetadataEntries(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			output := filepath.Join(t.TempDir(), "openvibely-new")
-			if err := extractPackagedBinary(bytes.NewReader(tc.archive), int64(len(tc.archive)), tc.format, output); err != nil {
+			if err := extractPackagedBinary(openPackageFixture(t, tc.archive), int64(len(tc.archive)), tc.format, output); err != nil {
 				t.Fatal(err)
 			}
 			got, err := os.ReadFile(output)
