@@ -1387,3 +1387,127 @@ func assertEmptyToolMessage(t *testing.T, raw string) {
 	}
 	require.True(t, found, "empty assistant tool message must survive persistence and replay")
 }
+
+func TestQwen4MaxToolRoundTripAndHistory(t *testing.T) {
+	requests := 0
+	var secondMessages []any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		body, _ := io.ReadAll(r.Body)
+		var reqBody map[string]any
+		_ = json.Unmarshal(body, &reqBody)
+		require.Equal(t, "qwen4-max", reqBody["model"])
+		require.Equal(t, "high", reqBody["reasoning_effort"])
+		require.Equal(t, float64(262144), reqBody["max_completion_tokens"])
+		require.NotContains(t, reqBody, "max_tokens")
+		require.NotContains(t, reqBody, "thinking_budget")
+		if requests == 2 {
+			secondMessages, _ = reqBody["messages"].([]any)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if requests == 1 {
+			_, _ = w.Write([]byte(
+				"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"  Need memory.\\n\\t思考  \",\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"memory_view\",\"arguments\":\"{\\\"handle\\\":\"}}]}}]}\n\n" +
+					"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"usage.md\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+					"data: [DONE]\n\n",
+			))
+			return
+		}
+		_, _ = w.Write([]byte(
+			"data: {\"choices\":[{\"delta\":{\"content\":\"Read it.\"}}]}\n\n" +
+				"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}\n\n" +
+				"data: [DONE]\n\n",
+		))
+	}))
+	defer srv.Close()
+
+	ctx := llmcontracts.WithRuntimeTools(context.Background(), &llmcontracts.RuntimeTools{
+		Definitions: []llmcontracts.RuntimeToolDefinition{{Name: "memory_view", Description: "read memory", Parameters: json.RawMessage(`{"type":"object"}`), Access: llmcontracts.RuntimeToolAccessRead}},
+		Executor: func(ctx context.Context, name string, input json.RawMessage) (string, bool, bool, error) {
+			if name != "memory_view" {
+				t.Fatalf("unexpected tool name %q", name)
+			}
+			return "memory contents", true, false, nil
+		},
+	})
+
+	adapter := New(nil, nil)
+	res, err := adapter.Call(ctx, llmcontracts.AgentRequest{
+		Ctx:         ctx,
+		Operation:   llmcontracts.OperationStreaming,
+		Message:     "Use memory",
+		Followup:    true,
+		ChatHistory: []models.Execution{{Status: models.ExecCompleted, PromptSent: "Earlier", Output: "Answer", ReasoningContent: "  earlier\n\t推理  "}},
+		Agent: models.LLMConfig{
+			Name:             "Compatible",
+			DefaultMaxTokens: 999999,
+			ExtraBodyJSON:    `{"thinking_budget":123,"max_tokens":9999999,"max_completion_tokens":9999999}`,
+			Provider:         models.ProviderOpenAICompatible,
+			AuthMethod:       models.AuthMethodAPIKey,
+			Model:            "qwen4-max",
+			APIKey:           "sk-compatible",
+			BaseURL:          srv.URL + "/v1/",
+			PresetSlug:       "vllm",
+			Transport:        "chat_completions",
+		},
+	}, ".")
+	if err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	if requests != 2 {
+		t.Fatalf("requests = %d, want 2", requests)
+	}
+	if res.TextOnlyOutput != "Read it." {
+		t.Fatalf("output = %q", res.Output)
+	}
+	foundHistory := false
+	foundToolMessage := false
+	foundReasoningMessage := false
+	for _, raw := range secondMessages {
+		msg, _ := raw.(map[string]any)
+		if msg["reasoning_content"] == "  earlier\n\t推理  " {
+			foundHistory = true
+		}
+		if msg["role"] == "tool" && msg["tool_call_id"] == "call_1" && msg["content"] == "memory contents" {
+			foundToolMessage = true
+		}
+		if msg["role"] == "assistant" && msg["reasoning_content"] == "  Need memory.\n\t思考  " {
+			foundReasoningMessage = true
+		}
+	}
+	require.True(t, foundHistory)
+	if !foundToolMessage {
+		t.Fatalf("tool result message not replayed: %#v", secondMessages)
+	}
+	if !foundReasoningMessage {
+		t.Fatalf("assistant reasoning content not replayed: %#v", secondMessages)
+	}
+}
+
+func TestQwen4MaxEfforts(t *testing.T) {
+	for _, effort := range []string{"", "low", "high", "xhigh", "medium", "max", "none"} {
+		t.Run(effort, func(t *testing.T) {
+			var payload map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				require.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+			}))
+			defer srv.Close()
+			_, err := New(nil, nil).Call(context.Background(), llmcontracts.AgentRequest{
+				Operation: llmcontracts.OperationDirect, Message: "hello", DisableTools: true,
+				Agent: models.LLMConfig{Provider: models.ProviderOpenAICompatible, Model: "qwen4-max", ReasoningEffort: effort, AuthMethod: models.AuthMethodAPIKey, APIKey: "test", BaseURL: srv.URL, PresetSlug: "vllm", ExtraBodyJSON: `{"thinking_budget":100,"reasoning_effort":"max"}`},
+			}, ".")
+			require.NoError(t, err)
+			want := effort
+			if want != "low" && want != "high" && want != "xhigh" {
+				want = "high"
+			}
+			require.Equal(t, want, payload["reasoning_effort"])
+			require.Equal(t, "qwen4-max", payload["model"])
+			require.Equal(t, float64(16384), payload["max_completion_tokens"])
+			require.NotContains(t, payload, "thinking_budget")
+			require.NotContains(t, payload, "max_tokens")
+		})
+	}
+}

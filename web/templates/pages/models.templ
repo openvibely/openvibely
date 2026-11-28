@@ -1297,11 +1297,13 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 						openai_compatible_dashscope: [
 							{ value: 'qwen-plus', label: 'Qwen Plus', efforts: [] },
 							{ value: 'qwen-max', label: 'Qwen Max', efforts: [] },
+							{ value: 'qwen4-max', label: 'Qwen4-Max', efforts: ['low', 'high', 'xhigh'], defaultEffort: 'high' },
 							{ value: 'qwen-coder-plus', label: 'Qwen Coder Plus', efforts: [] }
 						],
 						openai_compatible_dashscope_intl: [
 							{ value: 'qwen-plus', label: 'Qwen Plus', efforts: [] },
 							{ value: 'qwen-max', label: 'Qwen Max', efforts: [] },
+							{ value: 'qwen4-max', label: 'Qwen4-Max', efforts: ['low', 'high', 'xhigh'], defaultEffort: 'high' },
 							{ value: 'qwen-coder-plus', label: 'Qwen Coder Plus', efforts: [] }
 						],
 						openai_compatible_alibaba_coding_plan: [
@@ -1443,6 +1445,9 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 					if (provider === 'anthropic') {
 						reasoningLabel.textContent = 'Default Claude effort';
 						reasoningHelp.dataset.modelSettingHelp = 'Matches Claude Code effort: low, medium, high, xhigh, or max. Availability varies by model. Blank saved configs keep the provider default.';
+					} else if (isOpenAICompatibleProvider(provider) && (model || '').trim().toLowerCase() === 'qwen4-max') {
+						reasoningLabel.textContent = 'Default Qwen reasoning effort';
+						reasoningHelp.dataset.modelSettingHelp = 'Qwen4-Max supports low, high, or xhigh; defaults to high. Output includes reasoning and answer tokens.';
 					} else if (isOpenAICompatibleProvider(provider) && (model || '').trim().toLowerCase() === 'kimi-k3') {
 						reasoningLabel.textContent = 'Default Kimi reasoning effort';
 						reasoningHelp.dataset.modelSettingHelp = 'Controls Kimi K3 reasoning effort: low, high, or max.';
