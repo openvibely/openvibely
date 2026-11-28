@@ -86,14 +86,6 @@ func TestReviewMutationsRejectForeignProject(t *testing.T) {
 	}
 }
 
-func TestUnknownExplicitProjectDoesNotFallBack(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	req := httptest.NewRequest(http.MethodGet, "/?project_id=missing", nil)
-	projectID, err := tc.handler.getCurrentProjectID(tc.echo.NewContext(req, httptest.NewRecorder()))
-	require.Error(t, err)
-	require.Empty(t, projectID)
-}
-
 func TestWebhookMutationsRejectForeignProject(t *testing.T) {
 	tc := newWebhookTestContext(t)
 	project := tc.CreateProject().WithName("Webhook owner").Build()

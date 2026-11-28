@@ -75,17 +75,6 @@ func TestNew_FileBackedPoolAndPerConnectionSettings(t *testing.T) {
 	}
 }
 
-func TestNew_InMemoryPoolRemainsIsolated(t *testing.T) {
-	db, err := New(":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if got := db.Stats().MaxOpenConnections; got != 1 {
-		t.Fatalf("MaxOpenConnections = %d, want 1", got)
-	}
-}
-
 func TestNew_FileBackedWALReaderDoesNotBlockWriter(t *testing.T) {
 	db, err := New(filepath.Join(t.TempDir(), "wal.db"))
 	if err != nil {

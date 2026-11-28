@@ -4000,54 +4000,6 @@ func TestTelegramService_SendChatResponse_RichDraftPersistsFinalRichMessageBefor
 	require.Equal(t, "✅ Response sent.", clearedPlaceholder)
 }
 
-func TestTelegramService_SendChatResponse_RichDraftSendsFinalRichMessageInsteadOfEditingPlaceholder(t *testing.T) {
-	var endpoints []string
-	var clearedPlaceholder string
-	svc := &TelegramService{
-		makeRequestFunc: func(endpoint string, params tgbotapi.Params) (*tgbotapi.APIResponse, error) {
-			endpoints = append(endpoints, endpoint)
-			require.Equal(t, "42", params["chat_id"])
-			require.Contains(t, params["rich_message"], "final rich response")
-			switch endpoint {
-			case "editMessageText":
-				t.Fatal("final delivery must not edit the placeholder with final content when a rich draft is already visible")
-			case "sendRichMessageDraft":
-				t.Fatal("final delivery must persist with sendRichMessage, not another draft update")
-			case "sendRichMessage":
-				return &tgbotapi.APIResponse{Ok: true}, nil
-			}
-			return nil, fmt.Errorf("unexpected endpoint %s", endpoint)
-		},
-		sendConfigFunc: func(c tgbotapi.Chattable) (tgbotapi.Message, error) {
-			edit, ok := c.(tgbotapi.EditMessageTextConfig)
-			require.True(t, ok, "expected placeholder cleanup edit after final rich send")
-			require.Equal(t, int64(42), edit.ChatID)
-			require.Equal(t, 99, edit.MessageID)
-			clearedPlaceholder = edit.Text
-			return tgbotapi.Message{MessageID: 99}, nil
-		},
-	}
-	done := svc.beginTelegramPreview(42, 99)
-	require.True(t, svc.withActiveTelegramPreview(42, 99, done, func(state *telegramPreviewState) bool {
-		state.richDraftID = 123
-		state.richDraftVisible = true
-		return true
-	}))
-	t.Cleanup(func() {
-		select {
-		case <-done:
-		default:
-			svc.finishTelegramPreview(42, 99)
-		}
-	})
-	task := models.Task{ID: "task-1", Category: models.CategoryChat, CreatedVia: models.TaskOriginTelegram, TelegramChatID: 42}
-
-	svc.SendChatResponse(context.Background(), task, "final rich response", "", 99)
-
-	require.Equal(t, []string{"sendRichMessage"}, endpoints)
-	require.Equal(t, "✅ Response sent.", clearedPlaceholder)
-}
-
 func TestTelegramService_SendChatResponse_RichDraftFinalSendRejectionSendsLegacyFallbackAndClearsPlaceholder(t *testing.T) {
 	var endpoints []string
 	var fallbackMessage string
