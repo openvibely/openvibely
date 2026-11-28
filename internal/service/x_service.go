@@ -1360,7 +1360,11 @@ func xURLSuffixEnd(text string, baseEnd int) int {
 // https://github.com/twitter/twitter-text/blob/30e2430d90cff3b46393ea54caf511441983c260/config/v3.json
 func xWeightedPostLength(text string) int {
 	text = norm.NFC.String(text)
-	urls := xURLRanges(text)
+	return xWeightedNormalizedPostLength(text, xURLRanges(text))
+}
+
+// xWeightedNormalizedPostLength counts already-normalized text with reusable URL ranges.
+func xWeightedNormalizedPostLength(text string, urls []xTextRange) int {
 	weighted := 0
 	offset := 0
 	for _, url := range urls {
@@ -1460,38 +1464,74 @@ func (s *XService) SendTaskCompletionNotification(ctx context.Context, task mode
 func truncateXPost(v string) string {
 	text := strings.TrimSpace(v)
 	normalized := norm.NFC.String(text)
-	if xWeightedPostLength(normalized) <= xMaxWeightedPostLength {
+	urls := xURLRanges(normalized)
+	if xWeightedNormalizedPostLength(normalized, urls) <= xMaxWeightedPostLength {
 		return text
 	}
 
-	entities := xTextEntityRanges(normalized)
+	entities := append(append([]xTextRange(nil), urls...), xEmojiRanges(normalized)...)
+	sort.Slice(entities, func(i, j int) bool { return entities[i].start < entities[j].start })
 	entityIndex := 0
-	originalEnd := 0
-	normalizedEnd := 0
+	originalEnd, normalizedEnd := 0, 0
+	// Accumulate complete entity weights. A trailing gap
+	// must still be analyzed as a prefix: an otherwise rejected URL (for
+	// example one beyond the provider length limit) can have valid prefixes.
+	committedEnd, weight := 0, 0
+	urlIndex := 0
 	graphemes := uniseg.NewGraphemes(text)
 	for graphemes.Next() {
-		_, nextOriginalEnd := graphemes.Positions()
-		nextNormalizedEnd := len(norm.NFC.String(text[:nextOriginalEnd]))
+		_, candidateOriginalEnd := graphemes.Positions()
+		// Extended grapheme boundaries keep NFC composition together. Normalize
+		// only the new grapheme, never the growing prefix, to map original byte
+		// boundaries to normalized offsets while retaining the original output.
+		candidateNormalizedEnd := normalizedEnd + len(norm.NFC.String(graphemes.Str()))
 		for entityIndex < len(entities) && entities[entityIndex].end <= normalizedEnd {
 			entityIndex++
 		}
-
-		candidateOriginalEnd := nextOriginalEnd
-		candidateNormalizedEnd := nextNormalizedEnd
-		if entityIndex < len(entities) && entities[entityIndex].start >= normalizedEnd && entities[entityIndex].start < nextNormalizedEnd {
+		hasEntity := entityIndex < len(entities) && entities[entityIndex].start >= normalizedEnd && entities[entityIndex].start < candidateNormalizedEnd
+		if hasEntity {
 			entityEnd := entities[entityIndex].end
 			for candidateNormalizedEnd < entityEnd && graphemes.Next() {
 				_, candidateOriginalEnd = graphemes.Positions()
-				candidateNormalizedEnd = len(norm.NFC.String(text[:candidateOriginalEnd]))
+				candidateNormalizedEnd += len(norm.NFC.String(graphemes.Str()))
 			}
 			entityIndex++
 		}
-
-		if xWeightedPostLength(text[:candidateOriginalEnd]+"…") > xMaxWeightedPostLength {
+		previousURLIndex := urlIndex
+		for urlIndex < len(urls) && urls[urlIndex].end <= candidateNormalizedEnd {
+			urlIndex++
+		}
+		candidateWeight := 0
+		if hasEntity {
+			candidateWeight = weight
+			offset := normalizedEnd
+			for _, url := range urls[previousURLIndex:urlIndex] {
+				candidateWeight += xWeightedCharacters(normalized[offset:url.start]) + xTransformedURLLength
+				offset = url.end
+			}
+			candidateWeight += xWeightedCharacters(normalized[offset:candidateNormalizedEnd])
+			if strings.ContainsRune(normalized[committedEnd:normalizedEnd], '.') {
+				// A newly complete entity can change recognition of the
+				// preceding partial domain; use the original full context.
+				candidateWeight = xWeightedNormalizedPostLength(normalized[:candidateNormalizedEnd], urls[:urlIndex])
+			}
+		} else if strings.ContainsRune(normalized[committedEnd:candidateNormalizedEnd], '.') {
+			// URL recognition can depend on preceding labels and on the end
+			// of the candidate. Preserve those rules for text outside the
+			// complete entities, without normalizing a prefix again.
+			candidate := normalized[:candidateNormalizedEnd] + "…"
+			candidateWeight = xWeightedNormalizedPostLength(candidate, xURLRanges(candidate)) - xCharacterWeight('…')
+		} else {
+			candidateWeight = weight + xWeightedCharacters(normalized[normalizedEnd:candidateNormalizedEnd])
+		}
+		if candidateWeight+xCharacterWeight('…') > xMaxWeightedPostLength {
 			break
 		}
-		originalEnd = candidateOriginalEnd
-		normalizedEnd = candidateNormalizedEnd
+		originalEnd, normalizedEnd = candidateOriginalEnd, candidateNormalizedEnd
+		weight = candidateWeight
+		if hasEntity {
+			committedEnd = normalizedEnd
+		}
 	}
 	return text[:originalEnd] + "…"
 }
