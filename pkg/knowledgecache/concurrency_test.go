@@ -1,0 +1,258 @@
+package knowledgecache
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/fsnotify/fsnotify"
+	"github.com/stretchr/testify/require"
+)
+
+func receive(t *testing.T, ch <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(3 * time.Second):
+		t.Fatal("operation did not complete")
+	}
+}
+
+func gate(t *testing.T) (chan struct{}, func()) {
+	t.Helper()
+	ch := make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(ch) }) }
+	t.Cleanup(release)
+	return ch, release
+}
+
+func TestIndependentWarmAndCold(t *testing.T) {
+	c, err := New(time.Hour)
+	require.NoError(t, err)
+	defer c.Close()
+	a, b := t.TempDir(), t.TempDir()
+	c.Get("warm", []string{b}, func() any { return 1 })
+	hold, release := gate(t)
+	entered, done := make(chan struct{}), make(chan struct{})
+	go func() { defer close(done); c.Get("a", []string{a}, func() any { close(entered); <-hold; return 2 }) }()
+	receive(t, entered)
+	warm := make(chan struct{})
+	go func() {
+		defer close(warm)
+		c.Get("warm", []string{b}, func() any { t.Error("warm rebuilt"); return 0 })
+	}()
+	receive(t, warm)
+	cold := make(chan struct{})
+	go func() { defer close(cold); c.Get("cold", []string{b}, func() any { return 3 }) }()
+	receive(t, cold)
+	release()
+	receive(t, done)
+}
+
+func TestCoalescingAndBound(t *testing.T) {
+	c, err := New(time.Hour)
+	require.NoError(t, err)
+	defer c.Close()
+	hold, release := gate(t)
+	entered := make(chan struct{}, 32)
+	var builds, active, peak atomic.Int32
+	build := func() any {
+		builds.Add(1)
+		n := active.Add(1)
+		for old := peak.Load(); n > old; old = peak.Load() {
+			if peak.CompareAndSwap(old, n) {
+				break
+			}
+		}
+		entered <- struct{}{}
+		<-hold
+		active.Add(-1)
+		return 1
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func(i int) { defer wg.Done(); c.Get(fmt.Sprint(i%8), nil, build) }(i)
+	}
+	for i := 0; i < maxBuilders; i++ {
+		receive(t, entered)
+	}
+	require.EqualValues(t, maxBuilders, active.Load())
+	release()
+	wg.Wait()
+	require.EqualValues(t, 8, builds.Load())
+	require.EqualValues(t, maxBuilders, peak.Load())
+	t.Logf("peak builders=%d", peak.Load())
+}
+
+func TestInvalidationDuringBuild(t *testing.T) {
+	for _, scope := range []string{"root", "ancestor", "descendant", "global"} {
+		t.Run(scope, func(t *testing.T) {
+			c, err := New(time.Hour)
+			require.NoError(t, err)
+			defer c.Close()
+			parent, global := t.TempDir(), t.TempDir()
+			root := filepath.Join(parent, "project")
+			require.NoError(t, os.Mkdir(root, 0700))
+			hold, release := gate(t)
+			entered := make(chan struct{}, 2)
+			var wg sync.WaitGroup
+			for _, key := range []string{"a", "b"} {
+				wg.Add(1)
+				go func(key string) {
+					defer wg.Done()
+					c.Get(key, []string{root, global}, func() any { entered <- struct{}{}; <-hold; return "old" })
+				}(key)
+			}
+			receive(t, entered)
+			receive(t, entered)
+			path := map[string]string{"root": root, "ancestor": parent, "descendant": filepath.Join(root, "child"), "global": global}[scope]
+			c.Invalidate(path)
+			release()
+			wg.Wait()
+			for _, key := range []string{"a", "b"} {
+				require.Equal(t, "new", c.Get(key, []string{root, global}, func() any { return "new" }))
+				require.Equal(t, "new", c.Get(key, nil, func() any { t.Error("warm rebuilt"); return nil }))
+			}
+		})
+	}
+}
+
+func TestCloseDuringBuildAndPanic(t *testing.T) {
+	c, err := New(time.Hour)
+	require.NoError(t, err)
+	t.Cleanup(c.Close)
+	hold, release := gate(t)
+	entered, done := make(chan struct{}), make(chan struct{})
+	go func() { defer close(done); c.Get("key", nil, func() any { close(entered); <-hold; return 1 }) }()
+	receive(t, entered)
+	closed := make(chan struct{})
+	go func() { c.Close(); close(closed) }()
+	receive(t, closed)
+	release()
+	receive(t, done)
+	c.mu.Lock()
+	require.Empty(t, c.entries)
+	c.mu.Unlock()
+	require.Panics(t, func() { c.Get("panic", nil, func() any { panic("test") }) })
+	require.Equal(t, 2, c.Get("panic", nil, func() any { return 2 }))
+	c.Close()
+}
+
+func TestWatchFailureAndRootReplacement(t *testing.T) {
+	t.Run("failure", func(t *testing.T) {
+		c, err := New(time.Hour)
+		require.NoError(t, err)
+		defer c.Close()
+		// A regular file cannot be the parent of a watched directory.
+		path := filepath.Join(t.TempDir(), "file")
+		require.NoError(t, os.WriteFile(path, []byte("x"), 0600))
+		builds := 0
+		for i := 0; i < 2; i++ {
+			c.Get("key", []string{filepath.Join(path, "child")}, func() any { builds++; return builds })
+		}
+		require.Equal(t, 2, builds)
+	})
+	t.Run("replacement", func(t *testing.T) {
+		c, err := New(time.Millisecond)
+		require.NoError(t, err)
+		defer c.Close()
+		parent := t.TempDir()
+		root := filepath.Join(parent, "root")
+		require.NoError(t, os.Mkdir(root, 0700))
+		read := func() any { v, _ := os.ReadFile(filepath.Join(root, "value")); return string(v) }
+		get := func() any { return c.Get("key", []string{root}, read) }
+		require.Equal(t, "", get())
+		require.NoError(t, os.Rename(root, filepath.Join(parent, "old")))
+		require.NoError(t, os.Mkdir(root, 0700))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "value"), []byte("new"), 0600))
+		require.Eventually(t, func() bool { return get() == "new" }, 3*time.Second, time.Millisecond*10)
+		require.NoError(t, os.RemoveAll(root))
+		require.Eventually(t, func() bool { return get() == "" }, 3*time.Second, time.Millisecond*10)
+	})
+}
+
+func TestWatcherErrorInvalidatesFlight(t *testing.T) {
+	// Own the synthetic channels: sending into fsnotify's real Errors channel
+	// races its asynchronous backend shutdown on kqueue.
+	c := &Cache{
+		watcher: &fsnotify.Watcher{Events: make(chan fsnotify.Event), Errors: make(chan error)},
+		entries: make(map[string]entry), flights: make(map[string]*flight),
+		roots: make(map[string]bool), pending: make(map[string]bool),
+		slots: make(chan struct{}, maxBuilders), done: make(chan struct{}), exited: make(chan struct{}),
+	}
+	go c.run()
+	defer func() { close(c.done); <-c.exited }()
+
+	hold, release := gate(t)
+	entered, done := make(chan struct{}), make(chan struct{})
+	go func() { defer close(done); c.Get("key", nil, func() any { close(entered); <-hold; return "old" }) }()
+	receive(t, entered)
+	c.watcher.Errors <- errors.New("watch overflow")
+	require.Eventually(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.flights["key"].invalid }, time.Second, time.Millisecond)
+	release()
+	receive(t, done)
+	require.Equal(t, "new", c.Get("key", nil, func() any { return "new" }))
+}
+
+func TestCloseWithQueuedAndCoalescedBuilds(t *testing.T) {
+	c, err := New(time.Hour)
+	require.NoError(t, err)
+	t.Cleanup(c.Close)
+	hold, release := gate(t)
+	entered := make(chan struct{}, maxBuilders)
+	var wg sync.WaitGroup
+	for i := 0; i < maxBuilders; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			c.Get(fmt.Sprint(i), nil, func() any { entered <- struct{}{}; <-hold; return i })
+		}(i)
+	}
+	for i := 0; i < maxBuilders; i++ {
+		receive(t, entered)
+	}
+	// Queue another key behind the resource bound and another caller on key 0.
+	for _, key := range []string{"queued", "0"} {
+		wg.Add(1)
+		go func(key string) { defer wg.Done(); c.Get(key, nil, func() any { return 1 }) }(key)
+	}
+	require.Eventually(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.flights["queued"] != nil }, time.Second, time.Millisecond)
+	closed := make(chan struct{})
+	go func() { c.Close(); close(closed) }()
+	receive(t, closed)
+	release()
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	receive(t, done)
+	c.mu.Lock()
+	require.Empty(t, c.entries)
+	require.Empty(t, c.flights)
+	c.mu.Unlock()
+}
+
+func TestWarmHitDuringWatchCoordination(t *testing.T) {
+	c, err := New(time.Hour)
+	require.NoError(t, err)
+	defer c.Close()
+	c.Get("warm", nil, func() any { return 1 })
+	c.watchMu.Lock()
+	var once sync.Once
+	release := func() { once.Do(c.watchMu.Unlock) }
+	defer release()
+	done := make(chan struct{})
+	root := t.TempDir()
+	go func() { defer close(done); c.Get("cold", []string{root}, func() any { return 2 }) }()
+	require.Eventually(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.flights["cold"] != nil }, time.Second, time.Millisecond)
+	warm := make(chan struct{})
+	go func() { defer close(warm); c.Get("warm", nil, func() any { t.Error("warm rebuilt"); return nil }) }()
+	receive(t, warm)
+	release()
+	receive(t, done)
+}
