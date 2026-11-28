@@ -17,10 +17,9 @@ var (
 	errComputerFileDirectory = errors.New("choose a file, not a directory")
 )
 
-// exchangeComputerFile owns the /files response, including closing it. The caller
-// supplies a normalized path relative to Files and retains source/destination
-// validation and publication. A reader keeps upload preparation outside transport.
-func (s *ProjectComputerService) exchangeComputerFile(ctx context.Context, conn ComputerConnection, method, path string, body io.Reader) ([]byte, error) {
+// openComputerFile validates the shared /files transport response. On success,
+// the caller owns its body, allowing task transfers to stream directly to disk.
+func (s *ProjectComputerService) openComputerFile(ctx context.Context, conn ComputerConnection, method, path string, body io.Reader) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, conn.Endpoint+"/files?path="+url.QueryEscape("Files/"+path), body)
 	if err != nil {
 		return nil, err
@@ -30,15 +29,27 @@ func (s *ProjectComputerService) exchangeComputerFile(ctx context.Context, conn 
 	if err != nil {
 		return nil, errComputerFileRequest
 	}
-	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
+		res.Body.Close()
 		return nil, errComputerFileStatus
 	}
+	if method != http.MethodPut && !strings.HasPrefix(res.Header.Get("Content-Type"), "application/octet-stream") {
+		res.Body.Close()
+		return nil, errComputerFileDirectory
+	}
+	return res, nil
+}
+
+// exchangeComputerFile retains buffered attachment publication. Task file
+// transfers use openComputerFile instead so they never retain the whole payload.
+func (s *ProjectComputerService) exchangeComputerFile(ctx context.Context, conn ComputerConnection, method, path string, body io.Reader) ([]byte, error) {
+	res, err := s.openComputerFile(ctx, conn, method, path, body)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
 	if method == http.MethodPut {
 		return nil, nil
-	}
-	if !strings.HasPrefix(res.Header.Get("Content-Type"), "application/octet-stream") {
-		return nil, errComputerFileDirectory
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, computerTransferLimit+1))
 	if err != nil {
