@@ -189,3 +189,19 @@ func TestTruncateXPostMixedBoundaryCorpus(t *testing.T) {
 		}
 	}
 }
+
+func TestTruncateXPostCandidateURLAtEmojiBoundary(t *testing.T) {
+	prefix := strings.Repeat("x", 230) + " https://" + strings.Repeat("a", 34) + ".com"
+	for _, emoji := range []string{"😀", "👩🏽‍💻"} {
+		t.Run(emoji, func(t *testing.T) {
+			text := prefix + emoji + ".invalid " + strings.Repeat("x", 300)
+			require.Empty(t, xURLRanges(norm.NFC.String(text)))
+			require.Len(t, xURLRanges(norm.NFC.String(prefix+emoji+"…")), 1)
+			want := referenceTruncateXPost(text)
+			require.Contains(t, want, emoji)
+			got := truncateXPost(text)
+			require.Equal(t, want, got)
+			require.LessOrEqual(t, xWeightedPostLength(got), xMaxWeightedPostLength)
+		})
+	}
+}

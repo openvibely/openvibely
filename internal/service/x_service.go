@@ -1512,8 +1512,10 @@ func truncateXPost(v string) string {
 			candidateWeight += xWeightedCharacters(normalized[offset:candidateNormalizedEnd])
 			if strings.ContainsRune(normalized[committedEnd:normalizedEnd], '.') {
 				// A newly complete entity can change recognition of the
-				// preceding partial domain; use the original full context.
-				candidateWeight = xWeightedNormalizedPostLength(normalized[:candidateNormalizedEnd], urls[:urlIndex])
+				// preceding partial domain. Recognize URLs in the candidate:
+				// ranges rejected in the full input may be valid here.
+				candidate := normalized[:candidateNormalizedEnd] + "…"
+				candidateWeight = xWeightedNormalizedPostLength(candidate, xURLRanges(candidate)) - xCharacterWeight('…')
 			}
 		} else if strings.ContainsRune(normalized[committedEnd:candidateNormalizedEnd], '.') {
 			// URL recognition can depend on preceding labels and on the end
