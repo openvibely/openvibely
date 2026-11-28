@@ -8,9 +8,7 @@ import (
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
-	"strings"
 )
 
 func (s *ProjectComputerService) SetAttachmentDirectory(path string) {
@@ -59,7 +57,7 @@ func (s *ProjectComputerService) attachmentTransfer(ctx context.Context, id stri
 	if err != nil {
 		return "", err
 	}
-	method := "GET"
+	method := http.MethodGet
 	var data []byte
 	if args.Action == "to_computer" {
 		var attachmentPath string
@@ -100,35 +98,24 @@ func (s *ProjectComputerService) attachmentTransfer(ctx context.Context, id stri
 		if len(data) > computerTransferLimit {
 			return "", errors.New("attachment exceeds 25 MB")
 		}
-		method = "PUT"
+		method = http.MethodPut
 	} else if args.Action != "from_computer" {
 		return "", errors.New("choose list, to_computer or from_computer")
 	}
-	req, err := http.NewRequestWithContext(ctx, method, conn.Endpoint+"/files?path="+url.QueryEscape("Files/"+args.Path), bytes.NewReader(data))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+conn.Token)
-	res, err := s.client.Do(req)
-	if err != nil {
+	data, err = s.exchangeComputerFile(ctx, conn, method, args.Path, bytes.NewReader(data))
+	switch err {
+	case errComputerFileRequest:
 		return "", errors.New("attachment transfer failed")
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
+	case errComputerFileStatus:
 		return "", errors.New("attachment transfer failed; check the path and choose a new filename")
-	}
-	if method == "PUT" {
-		return "Attachment copied to computer", nil
-	}
-	if !strings.HasPrefix(res.Header.Get("Content-Type"), "application/octet-stream") {
+	case errComputerFileDirectory:
 		return "", errors.New("choose a file")
 	}
-	data, err = io.ReadAll(io.LimitReader(res.Body, computerTransferLimit+1))
 	if err != nil {
 		return "", err
 	}
-	if len(data) > computerTransferLimit {
-		return "", errors.New("file exceeds 25 MB")
+	if method == http.MethodPut {
+		return "Attachment copied to computer", nil
 	}
 	if s.attachmentDirectory == "" {
 		return "", errors.New("attachment storage is not configured")
