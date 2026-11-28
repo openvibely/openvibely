@@ -250,6 +250,12 @@ func (w *WorkerService) PrepareLifecycleTurn(ctx context.Context, task models.Ta
 			}()
 			bgCtx, cancel := context.WithTimeout(context.Background(), lifecycleHookExecutionTimeout)
 			defer cancel()
+			// Completion runs independently of request cancellation, but still
+			// needs the caller identity for goal and project authorization.
+			// Copy only the principal, not request-scoped tools or hook state.
+			if principal, ok := models.PrincipalFromContext(ctx); ok {
+				bgCtx = models.WithPrincipal(bgCtx, principal)
+			}
 			bgCtx = agenttools.WithProcessLifetime(bgCtx)
 			bgCtx = withLifecycleTurnContext(bgCtx, turn)
 			if rt != nil {
