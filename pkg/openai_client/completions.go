@@ -855,6 +855,11 @@ func (c *Client) parseCompletionsStreamWithMode(body io.Reader, onText func(stri
 			}
 		}
 		reasoning.WriteString(delta.ReasoningContent)
+		// Compatible runtimes also expose reasoning under the vLLM field name.
+		// Prefer reasoning_content when both aliases are present.
+		if compatible && delta.ReasoningContent == "" {
+			reasoning.WriteString(delta.Reasoning)
+		}
 		for _, tc := range delta.ToolCalls {
 			idx := len(result.toolCalls)
 			if tc.Index != nil && *tc.Index >= 0 {
@@ -930,6 +935,7 @@ type completionsStreamChunk struct {
 		Delta *struct {
 			Content          string `json:"content"`
 			ReasoningContent string `json:"reasoning_content"`
+			Reasoning        string `json:"reasoning"`
 			ToolCalls        []struct {
 				Index    *float64 `json:"index"`
 				ID       *string  `json:"id"`

@@ -1224,6 +1224,8 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 				}
 
 				var reasoningEffortOptions = {
+					instant: 'Instant',
+					reasoning: 'Reasoning',
 					none: 'None',
 					minimal: 'Minimal',
 					low: 'Low',
@@ -1391,7 +1393,17 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 					return options.filter(function(option) { return option.oauthOnly !== true; });
 				}
 
-				function selectedModelOption(provider, model) {				var options = modelOptionsForProvider(provider);
+				function gigaChat4Option(provider, model) {
+					if (!isOpenAICompatibleProvider(provider)) return null;
+					model = (model || '').trim();
+					if (model !== 'ai-sage/GigaChat4-37B-A4B' && model !== 'ai-sage/GigaChat4-708B-A41B') return null;
+					return { value: model, label: model, efforts: ['instant', 'reasoning'], defaultEffort: 'reasoning', context_length: 1048576 };
+				}
+
+				function selectedModelOption(provider, model) {
+					var gigaChat = gigaChat4Option(provider, model);
+					if (gigaChat) return gigaChat;
+				var options = modelOptionsForProvider(provider);
 				for (var i = 0; i < options.length; i++) {
 					if (options[i].value === model) {
 						return options[i];
@@ -1440,7 +1452,10 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 
 					reasoningField.classList.remove('hidden');
 					reasoningSelect.disabled = false;
-					if (provider === 'anthropic') {
+					if (gigaChat4Option(provider, model)) {
+						reasoningLabel.textContent = 'GigaChat 4 mode';
+						reasoningHelp.dataset.modelSettingHelp = 'Instant answers directly; Reasoning enables thinking before the final answer.';
+					} else if (provider === 'anthropic') {
 						reasoningLabel.textContent = 'Default Claude effort';
 						reasoningHelp.dataset.modelSettingHelp = 'Matches Claude Code effort: low, medium, high, xhigh, or max. Availability varies by model. Blank saved configs keep the provider default.';
 					} else if (isOpenAICompatibleProvider(provider) && (model || '').trim().toLowerCase() === 'kimi-k3') {
