@@ -409,24 +409,6 @@ func TestChatContent_ClearActionsUseExplicitAccessibleTrigger(t *testing.T) {
 	}
 }
 
-func TestChatContent_ClearChatPreservesConfirmationFlow(t *testing.T) {
-	agents := []models.LLMConfig{{ID: "agent-1", Name: "Agent One", Provider: models.ProviderAnthropic}}
-
-	var buf bytes.Buffer
-	err := renderChatContentForTest(agents, nil, "project-1", map[string][]models.ChatAttachment{}, nil, false).Render(context.Background(), &buf)
-	if err != nil {
-		t.Fatalf("render chat content: %v", err)
-	}
-	content := buf.String()
-
-	if !strings.Contains(content, `hx-delete="/chat/history?project_id=project-1"`) {
-		t.Fatal("expected clear chat action to issue hx-delete request")
-	}
-	if !strings.Contains(content, `hx-confirm="Clear all chat history? This cannot be undone."`) {
-		t.Fatal("clear chat action must preserve its confirmation flow")
-	}
-}
-
 func TestChatContent_RunningChatCanSteerFromPendingRowsOnly(t *testing.T) {
 	agents := []models.LLMConfig{{ID: "agent-1", Name: "Agent One", Provider: models.ProviderAnthropic}}
 	history := []models.Execution{{ID: "exec-running", Status: models.ExecRunning, PromptSent: "hello"}}

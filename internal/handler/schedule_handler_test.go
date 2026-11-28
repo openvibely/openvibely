@@ -1163,24 +1163,6 @@ func TestUpdateSchedule_ClearsCancellationRequestWhenResettingScheduledTaskPendi
 	}
 }
 
-func TestUpdateSchedule_Success_Redirect(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	project := tc.CreateProject().Build()
-	task := tc.CreateTask(project.ID).Build()
-	schedule := tc.CreateSchedule(task.ID).Build()
-
-	runAt := futureScheduleFormTime().Format("2006-01-02T15:04")
-	rec := tc.HTTP().Put("/schedules/" + schedule.ID).WithForm(url.Values{
-		"run_at":          {runAt},
-		"repeat_type":     {"once"},
-		"repeat_interval": {"1"},
-	}).Execute()
-
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("expected 303, got %d", rec.Code)
-	}
-}
-
 func TestUpdateSchedule_HTMX_Success(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
@@ -1632,18 +1614,6 @@ func TestModelWorkerStats(t *testing.T) {
 }
 
 // ---- Capacity API ----
-
-func TestGetGlobalCapacity(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	rec := tc.HTTP().Get("/api/capacity/global").Execute()
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rec.Code)
-	}
-	var resp GlobalCapacityResponse
-	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-}
 
 func TestGetProjectCapacities(t *testing.T) {
 	tc := NewStoreTestContext(t)

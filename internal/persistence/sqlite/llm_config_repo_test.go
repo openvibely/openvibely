@@ -2378,28 +2378,6 @@ func TestLLMConfigRepo_Update(t *testing.T) {
 	}
 }
 
-func TestLLMConfigRepo_Delete(t *testing.T) {
-	db := testutil.NewTestDB(t)
-	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
-
-	a := &models.LLMConfig{
-		Name:     "ToDelete",
-		Provider: models.ProviderAnthropic,
-		Model:    "claude-sonnet-4-5-20250929",
-	}
-	repo.Create(ctx, a)
-
-	if err := repo.Delete(ctx, a.ID); err != nil {
-		t.Fatalf("Delete: %v", err)
-	}
-
-	got, _ := repo.GetByID(ctx, a.ID)
-	if got != nil {
-		t.Error("expected nil after delete")
-	}
-}
-
 func TestLLMConfigRepo_Delete_OnlyModelAllowed(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)

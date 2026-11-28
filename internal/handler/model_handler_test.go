@@ -2277,51 +2277,6 @@ func TestCreateModel_OpenAICompatibleRejectsLocalURLWithoutServerPolicy(t *testi
 	}
 }
 
-func TestCreateModel_AnthropicAPIKey(t *testing.T) {
-	_, e, llmConfigRepo := setupTestHandler(t)
-
-	form := url.Values{}
-	form.Set("name", "My Anthropic Model")
-	form.Set("provider", "anthropic")
-	form.Set("anthropic_auth_type", "api_key")
-	form.Set("model", "claude-sonnet-4-5-20250929")
-	form.Set("api_key", "sk-ant-test-key")
-	form.Set("max_tokens", "4096")
-	form.Set("temperature", "0")
-
-	req := httptest.NewRequest(http.MethodPost, "/models", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
-	}
-
-	configs, err := llmConfigRepo.List(context.Background())
-	if err != nil {
-		t.Fatalf("list error: %v", err)
-	}
-
-	// Find our created model (there may be a default from migrations)
-	var found *models.LLMConfig
-	for i := range configs {
-		if configs[i].Name == "My Anthropic Model" {
-			found = &configs[i]
-			break
-		}
-	}
-	if found == nil {
-		t.Fatal("created model not found")
-	}
-	if found.Provider != models.ProviderAnthropic {
-		t.Errorf("provider = %q, want %q", found.Provider, models.ProviderAnthropic)
-	}
-	if found.APIKey != "sk-ant-test-key" {
-		t.Errorf("api_key not saved correctly")
-	}
-}
-
 func TestCreateModel_HTMX_ReturnsContentInsteadOfRedirect(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
 

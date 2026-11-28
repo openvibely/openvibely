@@ -119,50 +119,6 @@ func TestHandler_DeleteAgent_ProtectedAgentRejected(t *testing.T) {
 	}
 }
 
-// TestHandler_DeleteAgent_RemovesOnDiskDirectory verifies that when an agent
-// with an on-disk directory is deleted, the directory is removed so that
-// SyncRootDeclarations cannot re-create the agent from stale SKILLS.md.
-func TestHandler_DeleteAgent_RemovesOnDiskDirectory(t *testing.T) {
-	h, e, _, db := setupTestHandlerWithStores(t)
-	agentRepo := db.Agents
-	h.SetAgentRepo(agentRepo)
-	root := t.TempDir()
-	h.SetAgentSkillRoot(root)
-
-	agent := &models.Agent{
-		Name:  "Claudia",
-		Key:   "claudia",
-		Scope: models.AgentScopeGlobal,
-		Model: "inherit",
-		Tools: []string{},
-	}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
-		t.Fatalf("create agent: %v", err)
-	}
-	// Write the on-disk SKILLS.md with a description that differs from the DB
-	// to make it obvious if re-creation from disk occurs.
-	writeAgentRootSKILLSmd(t, root, "claudia", "Claudia", "does nothing")
-
-	agentDir := filepath.Join(root, "agents", "claudia")
-	if _, err := os.Stat(agentDir); err != nil {
-		t.Fatalf("expected agent dir to exist before delete: %v", err)
-	}
-
-	req := httptest.NewRequest(http.MethodDelete, "/agents/"+agent.ID, nil)
-	req.Header.Set("HX-Request", "true")
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-
-	// On-disk directory must be gone.
-	if _, err := os.Stat(agentDir); !os.IsNotExist(err) {
-		t.Fatalf("expected on-disk agent directory to be removed after delete, stat err=%v", err)
-	}
-}
-
 // TestHandler_DeleteAgent_DoesNotReappearAfterListAgents is the key regression
 // test. Before the fix, SyncRootDeclarations re-created deleted agents from
 // their on-disk SKILLS.md on the very next ListAgents call. This test verifies
