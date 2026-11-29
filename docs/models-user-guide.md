@@ -136,6 +136,16 @@ GPT-6 workflow behavior is gated to those three exact first-party model IDs:
 
 - **Mistral Large 4**: on the Mistral preset, `mistral-large-4` and `mistral-large-4-0` offer exactly `low`, `medium`, and `high` reasoning effort. New configurations default to `high`. Supported configured values are sent as `reasoning_effort`; unset or unsupported values are omitted. Reasoning consumes the output-token budget, so allow enough **Max output (tokens)** for both thinking and the final answer. Structured thinking is retained separately from the visible answer. See [Mistral reasoning documentation](https://docs.mistral.ai/inference/conversations/reasoning).
 
+### Qwen4-Max (DashScope)
+
+Choose **Qwen / DashScope** or **Qwen / DashScope Intl**, enter your Model Studio API key, and select `qwen4-max`. These presets use Chat Completions. This entry does not configure Token Plan or `qwen4-max-preview`.
+
+The preset base URLs are `https://dashscope.aliyuncs.com/compatible-mode/v1` and `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`. You can instead enter your workspace endpoint, such as `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` or `https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1`. Match the key, region, workspace, and model entitlement; availability and pricing depend on your account. See Alibaba’s [Chat Completions configuration](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions).
+
+Select `low`, `high` (default), or `xhigh` reasoning effort. Requests send `reasoning_effort` and omit conflicting `thinking_budget`. Output uses `max_completion_tokens`, capped at 262,144 combined reasoning and answer tokens. Input and reserved output share a 1,000,000-token context. Preflight estimates the complete request and reserves output plus a safety margin. The automatic output reservation is 16,384 tokens; smaller configured limits remain effective. Extra body fields cannot override the output cap. Large budgets can increase usage costs.
+
+Text, streamed responses, and function tools are supported, with `reasoning_content` preserved unchanged in history. OpenVibely does not encode Qwen video content blocks, so this integration does not support video attachments. See the [Qwen4-Max specification](https://help.aliyun.com/en/model-studio/qwen4-max) and [November 16, 2026 announcement](https://www.alibabacloud.com/en/press-room/alibaba-unveils-qwen4-max).
+
 ### Ollama
 
 - Set `Base URL` (default `http://localhost:11434`).
