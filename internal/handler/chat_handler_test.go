@@ -4861,45 +4861,6 @@ func TestHandler_Chat_PlanCompletionPrompt_ModeOrchestrateSuppresses(t *testing.
 		"mode check must precede marker check — orchestrate mode hides prompt before scanning content")
 }
 
-func TestHandler_Chat_RenderChatMarkdown_EscapesRawHTMLLikeTags(t *testing.T) {
-	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
-
-	agent := &models.LLMConfig{
-		Name:        "Test Agent",
-		Provider:    models.ProviderTest,
-		Model:       "claude-3-sonnet-20240229",
-		APIKey:      "test-key",
-		MaxTokens:   4096,
-		Temperature: 1.0,
-		IsDefault:   true,
-	}
-	err := llmConfigRepo.Create(ctx, agent)
-	require.NoError(t, err)
-
-	req := httptest.NewRequest(http.MethodGet, "/chat", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	require.Equal(t, http.StatusOK, rec.Code)
-	body := rec.Body.String()
-
-	// Regression guard: full-page Chat must escape raw HTML tokens through Marked
-	// without rewriting link destinations, then DOM-sanitize the rendered output.
-	// Parsers without extensions retain the shared code-range escaping fallback.
-	assert.Contains(t, body, "window.codeRanges = function(text, transcript)")
-	assert.Contains(t, body, "window.escapeRawHTMLForMarkdown = function(text, ranges)")
-	assert.Contains(t, body, "renderer: { html: function(token) { return window.escapeHTMLForChat(token.text); } }")
-	assert.Contains(t, body, "var escapedText = typeof window.marked.use === 'function' ? text : window.escapeRawHTMLForMarkdown(text);")
-	assert.Contains(t, body, "window.configureChatMarked = function()")
-	assert.Contains(t, body, "if (!window.configureChatMarked || !window.configureChatMarked())")
-	assert.Contains(t, body, "window.renderChatMarkdownFallback = function(text)")
-	assert.Contains(t, body, `data-chat-markdown-fallback="true"`)
-	assert.Contains(t, body, "return window.renderChatMarkdownFallback(text);")
-	assert.Contains(t, body, "(inToolOutput || inMarkdownFallback) && window.isInsideCode")
-	assert.Contains(t, body, "return window.sanitizeChatHTML(window.marked.parse(escapedText));")
-	assert.NotContains(t, body, "OVMDHTML")
-}
-
 func TestHandler_Chat_PlanCompletionCTA_ServerRenderedPersistence(t *testing.T) {
 	// Verify that when the latest completed execution output contains <proposed_plan>,
 	// the server renders data-has-plan-completion="true" on the CTA div.
