@@ -794,6 +794,7 @@ var catalog = ` + builtInModelOptionsJSON() + `;
 function canonicalProvider(provider) { return provider; }
 function isOpenAICompatibleProvider(provider) { return provider === 'openai_compatible'; }
 function modelOptionsForProvider(provider) { return catalog[provider] || []; }
+function presetFallbackModelOptions(provider) { return []; }
 ` + source[start:end] + `
 try {
   [
