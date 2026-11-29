@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/openvibely/openvibely/internal/themes"
 )
 
 func TestNormalizeSemanticUsesEditorBackgroundForAppContent(t *testing.T) {
@@ -228,6 +230,40 @@ func TestNormalizeSemanticFallbackBorderStaysSoft(t *testing.T) {
 	})
 	if got := contrastRatio(semantic["border"], semantic["bg"]); got > 1.6 {
 		t.Fatalf("fallback border %s contrast = %.2f, want a soft divider", semantic["border"], got)
+	}
+}
+
+func TestCSSVarsMatchesCatalogRoleNames(t *testing.T) {
+	for _, theme := range themes.Catalog() {
+		t.Run(theme.ID, func(t *testing.T) {
+			got := cssVars(theme.Semantic, theme.Syntax)
+			if len(got) != len(theme.Semantic)+len(theme.Syntax) {
+				t.Fatal("CSS variables lost a semantic or syntax role")
+			}
+			for name, value := range got {
+				if want := theme.CSS[name]; value != want {
+					t.Errorf("%s = %q, catalog has %q", name, value, want)
+				}
+			}
+		})
+	}
+}
+
+func TestCSSVarsPrefixesAndValidation(t *testing.T) {
+	roles := map[string]string{
+		"textMuted": "#111111", "automationNodeBorder": "#222222", "yamlIndentRail": "#333333",
+		"bad role": "invalid", "bad;role": "invalid", "ÉColor": "invalid",
+	}
+	got := cssVars(roles, roles)
+	if len(got) != 6 {
+		t.Fatalf("got %d CSS variables, want 6 valid names: %v", len(got), got)
+	}
+	for _, prefix := range []string{"--ov-", "--ov-syntax-"} {
+		for name, want := range map[string]string{"text-muted": "#111111", "automation-node-border": "#222222", "yaml-indent-rail": "#333333"} {
+			if value := got[prefix+name]; value != want {
+				t.Errorf("%s%s = %q, want %q", prefix, name, value, want)
+			}
+		}
 	}
 }
 

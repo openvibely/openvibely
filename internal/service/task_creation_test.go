@@ -2780,7 +2780,7 @@ func TestBuildScheduleContextString_WithScheduledTasks(t *testing.T) {
 				ID:             "sched1",
 				TaskID:         "task1",
 				RepeatType:     models.RepeatDaily,
-				RepeatInterval: 1,
+				RepeatInterval: 3,
 				Enabled:        true,
 				NextRun:        &nextRun,
 				LastRun:        &lastRun,
@@ -2809,8 +2809,8 @@ func TestBuildScheduleContextString_WithScheduledTasks(t *testing.T) {
 	if !strings.Contains(result, "Weekly Backup") {
 		t.Errorf("expected 'Weekly Backup' in output, got %q", result)
 	}
-	if !strings.Contains(result, "repeat:daily") {
-		t.Errorf("expected 'repeat:daily', got %q", result)
+	if !strings.Contains(result, "repeat:every 3 days") {
+		t.Errorf("expected 'repeat:every 3 days', got %q", result)
 	}
 	if !strings.Contains(result, "repeat:weekly") {
 		t.Errorf("expected 'repeat:weekly', got %q", result)

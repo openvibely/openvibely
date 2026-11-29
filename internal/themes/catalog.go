@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/openvibely/openvibely/internal/themes/internal/rolename"
 )
 
 const (
@@ -351,25 +353,10 @@ func openVibelyTheme(id, name, kind, mode string, semantic, syntax map[string]st
 func themeCSSVars(semantic, syntax map[string]string) map[string]string {
 	css := map[string]string{}
 	for key, value := range semantic {
-		css["--ov-"+camelToKebab(key)] = value
+		css["--ov-"+rolename.Kebab(key)] = value
 	}
 	for key, value := range syntax {
-		css["--ov-syntax-"+camelToKebab(key)] = value
+		css["--ov-syntax-"+rolename.Kebab(key)] = value
 	}
 	return css
-}
-
-func camelToKebab(s string) string {
-	out := make([]rune, 0, len(s)+4)
-	for i, r := range s {
-		if r >= 'A' && r <= 'Z' {
-			if i > 0 {
-				out = append(out, '-')
-			}
-			out = append(out, r+'a'-'A')
-		} else {
-			out = append(out, r)
-		}
-	}
-	return string(out)
 }

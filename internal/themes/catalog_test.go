@@ -420,3 +420,24 @@ func ByID(id string) (Theme, bool) {
 	}
 	return Theme{}, false
 }
+
+func TestThemeCSSRoleNames(t *testing.T) {
+	for _, theme := range Catalog() {
+		t.Run(theme.ID, func(t *testing.T) {
+			for role, name := range map[string]string{
+				"textMuted":            "--ov-text-muted",
+				"automationNodeBorder": "--ov-automation-node-border",
+				"yamlIndentRail":       "--ov-yaml-indent-rail",
+			} {
+				if got, want := theme.CSS[name], theme.Semantic[role]; want == "" || got != want {
+					t.Errorf("%s = %q, want semantic %s = %q", name, got, role, want)
+				}
+			}
+			for role, value := range theme.Syntax {
+				if got := theme.CSS["--ov-syntax-"+role]; got != value {
+					t.Errorf("syntax %s CSS = %q, want %q", role, got, value)
+				}
+			}
+		})
+	}
+}
