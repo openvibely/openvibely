@@ -184,6 +184,9 @@ func TestBrowserFunctional_ChangesSplitActionWithoutNativePopover(t *testing.T) 
 	server := worktreeActionsFixture(t, "", nil)
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-legacy-popover", func(b *composerFocusCDP) {
+		// Finish the initial navigation before installing the legacy-engine shim
+		// and reloading; otherwise evaluation can race a replaced document.
+		b.waitFor("initial fixture loaded", `String(document.readyState==='complete'&&!!document.querySelector('[data-changes-primary]'))`, "true")
 		b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `
 			window.legacyErrors=[];
 			window.addEventListener('error',event=>legacyErrors.push(event.error?.stack||event.message));
@@ -200,7 +203,7 @@ func TestBrowserFunctional_ChangesSplitActionWithoutNativePopover(t *testing.T) 
 				const style=document.createElement('style');style.textContent='[popover]{display:block}';document.head.append(style);
 			});
 		`}, nil)
-		b.call("Page.reload", map[string]any{}, nil)
+		b.reload()
 		b.waitFor("legacy settings ready", `String(window.legacyErrors&&document.querySelector('[data-changes-primary]')?.getAttribute('aria-disabled')==='false')`, "true")
 		b.waitFor("menu initially hidden", `String(document.querySelector('#changes-split-settings').hidden&&document.querySelector('#changes-split-settings').getClientRects().length===0)`, "true")
 		b.waitFor("rail popovers initially hidden", `String(['rail-account-popup','rail-overflow'].every(id=>document.getElementById(id).getClientRects().length===0))`, "true")

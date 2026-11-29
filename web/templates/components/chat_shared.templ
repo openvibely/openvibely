@@ -6255,9 +6255,10 @@ templ ChatAutoScrollScript() {
                         if (content.hasAttribute('data-chat-virtual-owner')) window.discardChatVirtualRows(content);
                         content.replaceChildren();
                         activity._contentMounted = false;
+                        activity._contentPromise = null;
                         return;
                     }
-                    if (activity._contentMounted && !activity._contentNeedsUpdate) return;
+                    if (activity._contentMounted && !activity._contentNeedsUpdate) return activity._contentPromise;
                     activity._contentMounted = true;
                     activity._contentNeedsUpdate = false;
                     // The group shell stays mounted; its expanded work keeps the usual
@@ -6270,7 +6271,7 @@ templ ChatAutoScrollScript() {
                     });
                     flush();
                     var generation = activity._contentGeneration = (activity._contentGeneration || 0) + 1;
-                    Promise.resolve().then(function() {
+                    var pendingContent = Promise.resolve().then(function() {
                         if (activity._contentGeneration !== generation) return;
                         if (!activity.isConnected) { activity._contentMounted = false; return; }
                         return window.installChatVirtualRows(content, {models:models, ungrouped:true}, function(node, model, index, synchronous) {
@@ -6279,7 +6280,12 @@ templ ChatAutoScrollScript() {
                             node._chatActivityOffset = container._chatActivityOffset;
                             return window.renderStreamingContent(node, '', !synchronous, {virtualRow:true, preparedSegments:model.segments, activityContent:true});
                         });
-                    }).catch(console.error);
+                    }).finally(function() {
+                        if (activity._contentPromise === pendingContent) activity._contentPromise = null;
+                    });
+                    activity._contentPromise = pendingContent;
+                    pendingContent.catch(console.error);
+                    return pendingContent;
                 };
                 toggle.onclick = function() {
                     var expanded = toggle.getAttribute('aria-expanded') !== 'true';

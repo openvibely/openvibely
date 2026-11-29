@@ -320,9 +320,11 @@ func TestBrowserFunctional_ThinkingPreviewPreservation(t *testing.T) {
 						b.evaluate(`window.thinkingSize='` + size + `';document.documentElement.setAttribute('data-output-detail','` + mode + `'); if('` + moves + `'==='fallback')Element.prototype.moveBefore=undefined; 'ready'`)
 						b.evaluateAwait(`(async()=>{
  const root=document.getElementById('math-stream');root.parentElement.dataset.execStatus='running';
+ // Make worker completion cross the old 100ms assertion delay deterministically.
+ if(thinkingSize==='worker'){const originalMarkdownAsync=window.renderChatMarkdownAsync;window.renderChatMarkdownAsync=(...args)=>originalMarkdownAsync(...args).then(result=>new Promise(resolve=>setTimeout(()=>resolve(result),200)));}
  window.thinkingSource='[Thinking]\nPublished [Preview](/files/abcdef). Equation \\(x=1\\).\n';
  await renderLiveChatContent(root,thinkingSource,false);
- const activity=root.querySelector('.stream-activity'); if(activity&&document.documentElement.getAttribute('data-output-detail')==='compact'){activity.querySelector('.stream-activity-summary').click();await new Promise(resolve=>setTimeout(resolve,100));}
+ const activity=root.querySelector('.stream-activity'); if(activity&&document.documentElement.getAttribute('data-output-detail')==='compact'){activity.querySelector('.stream-activity-summary').click();await activity._ensureActivityContent(true);}
  window.thinkingDetails=root.querySelector('details.stream-thinking');thinkingDetails.open=true;await thinkingDetails._ensureThinkingContent?.();
  window.thinkingBody=thinkingDetails.querySelector('.stream-thinking-body');
  const link=thinkingDetails.querySelector('a');link.dataset.fileLinkBound='true';link.dataset.filePreview='true';
@@ -342,6 +344,8 @@ func TestBrowserFunctional_ThinkingPreviewPreservation(t *testing.T) {
 
  const changed=thinkingSource+'\nAdditional reasoning. '+(thinkingSize==='worker'?'Detailed reasoning. '.repeat(4000):'')+'\n[/Thinking]\n';
  await renderLiveChatContent(root,changed,false);
+ // Compact content is lazy; await its update before selecting the thinking disclosure.
+ await root.querySelector('.stream-activity')?._ensureActivityContent?.(true);
  await root.querySelector('details.stream-thinking')._ensureThinkingContent?.();
  await new Promise(resolve=>setTimeout(resolve,100));assertPreview();
  if(!root.textContent.includes('Additional reasoning.'))throw Error('changed thinking not rendered');
