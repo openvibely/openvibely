@@ -117,65 +117,33 @@ func docxHyperlinkTargets(z *zip.Reader, parts ...string) (map[string]string, er
 	if len(parts) > 0 {
 		part = parts[0]
 	}
+	links, _, _, err := docxPartRelationships(z, part)
+	return links, err
+}
+
+func docxDocumentRelationships(z *zip.Reader) (map[string]string, map[string]string, *zip.File, error) {
+	return docxPartRelationships(z, "word/_rels/document.xml.rels")
+}
+
+func docxPartRelationships(z *zip.Reader, part string) (map[string]string, map[string]string, *zip.File, error) {
 	links := map[string]string{}
+	imageTargets := map[string]string{}
 	for _, file := range z.File {
 		if file.Name != part {
 			continue
 		}
 		rc, err := file.Open()
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		defer rc.Close()
 		dec := xml.NewDecoder(io.LimitReader(rc, 1<<20))
 		for {
-			token, err := dec.Token()
-			if err == io.EOF {
-				return links, nil
-			}
-			if err != nil {
-				return nil, invalid("Could not read Office relationships")
-			}
-			start, ok := token.(xml.StartElement)
-			if !ok || start.Name.Local != "Relationship" {
-				continue
-			}
-			kind := docxAttribute(start.Attr, "Type")
-			if !strings.HasSuffix(kind, "/hyperlink") {
-				continue
-			}
-			id := docxAttribute(start.Attr, "Id")
-			if id == "" {
-				continue
-			}
-			if link := docxSafeHyperlink(docxAttribute(start.Attr, "Target")); link != "" {
-				links[id] = link
-			}
-		}
-	}
-	return links, nil
-}
-
-func docxDocumentRelationships(z *zip.Reader) (map[string]string, map[string]string, *zip.File, error) {
-	links := map[string]string{}
-	imageTargets := map[string]string{}
-	for _, file := range z.File {
-		if file.Name != "word/_rels/document.xml.rels" {
-			continue
-		}
-		rc, err := file.Open()
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		dec := xml.NewDecoder(io.LimitReader(rc, 1<<20))
-		for {
 			token, tokenErr := dec.Token()
 			if tokenErr == io.EOF {
-				rc.Close()
 				return links, imageTargets, file, nil
 			}
 			if tokenErr != nil {
-				rc.Close()
 				return nil, nil, nil, invalid("Could not read Office relationships")
 			}
 			start, ok := token.(xml.StartElement)

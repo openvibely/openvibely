@@ -193,3 +193,53 @@ func BenchmarkDocxPreviewEmbeddedImages(b *testing.B) {
 		})
 	}
 }
+
+func TestDocxDocumentRelationshipsPreserveImageEntrySelection(t *testing.T) {
+	data := docxFixtureWithEntries(t,
+		docxBenchmarkEntry{name: "word/_rels/document.xml.rels", data: []byte(`<Relationships>
+<Relationship Id="link" Type="x/hyperlink" Target="https://example.com/first"/>
+<Relationship Id="image" Type="x/image" Target="media/missing.png"/>
+<Relationship Id="image" Type="x/image" Target="media/first.png"/>
+<Relationship Id="image" Type="x/image" TargetMode="External" Target="media/external.png"/>
+<Relationship Id="external" Type="x/image" TargetMode="eXtErNaL" Target="media/first.png"/>
+<Relationship Id="invalid" Type="x/image" Target="../outside.png"/>
+<Relationship Id="" Type="x/image" Target="media/first.png"/>
+</Relationships>`)},
+		docxBenchmarkEntry{name: "word/_rels/document.xml.rels", data: []byte(`<Relationships>
+<Relationship Id="link" Type="x/hyperlink" Target="https://example.com/second"/>
+<Relationship Id="image" Type="x/image" Target="media/second.png"/>
+</Relationships>`)},
+		docxBenchmarkEntry{name: "word/media/first.png", data: benchmarkPNG},
+		docxBenchmarkEntry{name: "word/media/second.png", data: append(append([]byte{}, benchmarkPNG...), '2')},
+	)
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	links, targets, selected, err := docxDocumentRelationships(z)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selected != z.File[0] || len(links) != 1 || links["link"] != "https://example.com/first" || len(targets) != 1 || targets["image"] != "word/media/first.png" {
+		t.Fatalf("unexpected relationships: links=%v targets=%v selected=%p", links, targets, selected)
+	}
+	images, err := docxEmbeddedImagesWithTargets(z, targets, selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "data:image/png;base64," + base64.StdEncoding.EncodeToString(append(append([]byte{}, benchmarkPNG...), '2'))
+	if len(images) != 1 || images["image"].DataURI != want {
+		t.Fatalf("unexpected images: %v", images)
+	}
+	preview, _, err := DocxPreview("images.docx", docxFixtureWithEntries(t,
+		docxBenchmarkEntry{name: "word/document.xml", data: []byte(`<document><p><hyperlink id="link"><r><t>source</t></r></hyperlink><r><drawing><blip embed="image"/></drawing></r></p></document>`)},
+		docxBenchmarkEntry{name: "word/_rels/document.xml.rels", data: []byte(`<Relationships><Relationship Id="link" Type="x/hyperlink" Target="https://example.com/first"/><Relationship Id="image" Type="x/image" Target="media/first.png"/><Relationship Id="external" Type="x/image" TargetMode="External" Target="https://example.com/image.png"/></Relationships>`)},
+		docxBenchmarkEntry{name: "word/media/first.png", data: benchmarkPNG},
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.Blocks[0].Runs[0].Link != links["link"] || preview.Blocks[0].Runs[1].ImageDataURI != "data:image/png;base64,"+base64.StdEncoding.EncodeToString(benchmarkPNG) {
+		t.Fatalf("mixed preview changed: %+v", preview)
+	}
+}
