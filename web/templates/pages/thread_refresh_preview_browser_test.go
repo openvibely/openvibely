@@ -46,7 +46,7 @@ func TestBrowserFunctional_ThreadRefreshPreviewIsDisplayOnly(t *testing.T) {
    // An already-rendered SVG retains its source in a details/code element.
    const figure=document.createElement('figure');figure.className='chat-svg-preview';figure.append(image.cloneNode());
    const details=document.createElement('details'),pre=document.createElement('pre'),code=document.createElement('code');code.className='language-svg';code.textContent='<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="red"/></svg>';pre.append(code);details.append(pre);figure.append(details);preview.append(figure);
-   const math=document.createElement('span');math.dataset.mathTex='x^2';preview.append(math);
+   const math=document.createElement('ov-math');math.dataset.mathTex='x^2';preview.append(math);
    window.refreshPreviewFixture=preview;
    window.refreshPreviewOriginal=preview.innerHTML;
    window.refreshPreviewMutations=0;
