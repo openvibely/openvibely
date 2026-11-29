@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/openvibely/openvibely/internal/themes"
 	"github.com/openvibely/openvibely/internal/themes/internal/rolename"
 )
 
@@ -706,23 +707,7 @@ func contrastRatio(foreground, background string) float64 {
 	r := float64(fr)*foregroundAlpha + baseR*(1-foregroundAlpha)
 	g := float64(fg)*foregroundAlpha + baseG*(1-foregroundAlpha)
 	b := float64(fb)*foregroundAlpha + baseB*(1-foregroundAlpha)
-	foregroundLuminance := relativeLuminance(r, g, b)
-	backgroundLuminance := relativeLuminance(baseR, baseG, baseB)
-	if foregroundLuminance < backgroundLuminance {
-		foregroundLuminance, backgroundLuminance = backgroundLuminance, foregroundLuminance
-	}
-	return (foregroundLuminance + 0.05) / (backgroundLuminance + 0.05)
-}
-
-func relativeLuminance(r, g, b float64) float64 {
-	linearize := func(value float64) float64 {
-		value /= 255
-		if value <= 0.03928 {
-			return value / 12.92
-		}
-		return math.Pow((value+0.055)/1.055, 2.4)
-	}
-	return 0.2126*linearize(r) + 0.7152*linearize(g) + 0.0722*linearize(b)
+	return themes.ContrastRatio([3]float64{r, g, b}, [3]float64{baseR, baseG, baseB})
 }
 
 func bestText(bg string) string {

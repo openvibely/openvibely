@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -263,5 +264,25 @@ func TestCSSVarsPrefixesAndValidation(t *testing.T) {
 				t.Errorf("%s%s = %q, want %q", prefix, name, value, want)
 			}
 		}
+	}
+}
+
+func TestContrastRatioAlphaComposition(t *testing.T) {
+	tests := []struct {
+		name, foreground, background string
+		want                         float64
+	}{
+		{"transparent foreground", "#FFFFFF00", "#28507880", 1},
+		{"partial foreground", "#FFFFFF80", "#000000", 5.317210002277984},
+		{"partial background over black", "#FFFFFF", "#FFFFFF80", 3.9494396480491156},
+		{"both partial with fractional channels", "#4080C080", "#80402080", 1.7942814211632803},
+		{"transparent background", "#0A141E", "#FFFFFF00", 1.1317158133612386},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := contrastRatio(tt.foreground, tt.background); math.Abs(got-tt.want) > 1e-12 {
+				t.Errorf("contrastRatio(%q, %q) = %.16g, want %.16g", tt.foreground, tt.background, got, tt.want)
+			}
+		})
 	}
 }
