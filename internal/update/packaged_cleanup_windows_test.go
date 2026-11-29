@@ -141,7 +141,7 @@ func terminateWindowsTestExecutable(executables ...string) error {
 				continue
 			}
 			rescan = true
-			if err := stopWindowsCleanupProcess(process); err != nil {
+			if err := stopWindowsCleanupProcess(process, deadline); err != nil {
 				failures = append(failures, fmt.Errorf("%s PID %d: %w", process.name, process.pid, err))
 				continue
 			}
@@ -213,7 +213,7 @@ func collectWindowsCleanupProcesses(want []string, owned map[uint32]*windowsClea
 				rescan = true // It may have launched a successor before exiting.
 				continue
 			}
-			matched, err := windowsCleanupProcessMatches(process, want)
+			matched, err := windowsCleanupProcessMatches(process, want, deadline)
 			if err == nil && !matched && parent != nil {
 				matched, err = windowsCleanupChildMatches(parent, process)
 			}
@@ -255,11 +255,11 @@ func openWindowsCleanupProcess(pid uint32, name string) (*windowsCleanupProcess,
 	return &windowsCleanupProcess{handle: handle, pid: pid, created: cleanupFiletime(created), name: name}, nil
 }
 
-func windowsCleanupProcessMatches(process *windowsCleanupProcess, want []string) (bool, error) {
+func windowsCleanupProcessMatches(process *windowsCleanupProcess, want []string, deadline time.Time) (bool, error) {
 	buffer := make([]uint16, 32768)
 	size := uint32(len(buffer))
 	if err := windows.QueryFullProcessImageName(process.handle, 0, &buffer[0], &size); err != nil {
-		if status, _ := windows.WaitForSingleObject(process.handle, 0); status == windows.WAIT_OBJECT_0 {
+		if cleanupProcessExitedAfterError(process.handle, err, deadline) {
 			return false, nil
 		}
 		return false, fmt.Errorf("read executable path: %w", err)
@@ -297,20 +297,55 @@ func windowsCleanupChildMatches(parent, child *windowsCleanupProcess) (bool, err
 	return true, nil
 }
 
-func stopWindowsCleanupProcess(process *windowsCleanupProcess) error {
+// A terminating process can deny further operations before its handle is
+// signaled. Only suppress the error once the same process has actually exited.
+func cleanupProcessExitedAfterError(handle windows.Handle, err error, deadline time.Time) bool {
+	var wait uint32
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		wait = uint32(max(time.Until(deadline).Milliseconds(), 0))
+	}
+	status, waitErr := windows.WaitForSingleObject(handle, wait)
+	return waitErr == nil && status == windows.WAIT_OBJECT_0
+}
+
+func TestCleanupProcessExitedAfterAccessDenied(t *testing.T) {
+	// A manual-reset event models the process handle becoming signaled on exit.
+	handle, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(handle)
+	if cleanupProcessExitedAfterError(handle, windows.ERROR_ACCESS_DENIED, time.Now()) {
+		t.Fatal("suppressed access denied for an unsignaled handle")
+	}
+	signaled := make(chan error, 1)
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		signaled <- windows.SetEvent(handle)
+	}()
+	exited := cleanupProcessExitedAfterError(handle, windows.ERROR_ACCESS_DENIED, time.Now().Add(5*time.Second))
+	if err := <-signaled; err != nil {
+		t.Fatal(err)
+	}
+	if !exited {
+		t.Fatal("missed exit during cleanup")
+	}
+}
+
+func stopWindowsCleanupProcess(process *windowsCleanupProcess, deadline time.Time) error {
 	// Duplicate the inspected handle instead of reopening a potentially reused
 	// PID. Termination access is requested only for confirmed test-owned roots
 	// and their descendants.
 	var termination windows.Handle
 	if err := windows.DuplicateHandle(windows.CurrentProcess(), process.handle, windows.CurrentProcess(), &termination, windows.PROCESS_TERMINATE, false, 0); err != nil {
-		if status, _ := windows.WaitForSingleObject(process.handle, 0); status == windows.WAIT_OBJECT_0 {
+		if cleanupProcessExitedAfterError(process.handle, err, deadline) {
 			return nil
 		}
 		return fmt.Errorf("request termination access: %w", err)
 	}
 	defer windows.CloseHandle(termination)
 	if err := windows.TerminateProcess(termination, 1); err != nil {
-		if status, _ := windows.WaitForSingleObject(process.handle, 0); status == windows.WAIT_OBJECT_0 {
+		if cleanupProcessExitedAfterError(process.handle, err, deadline) {
 			return nil
 		}
 		return fmt.Errorf("terminate: %w", err)
@@ -409,7 +444,7 @@ func drainPackagedAppJob(job windows.Handle, deadline time.Time) error {
 		// processes rather than the job so newly spawned children are still
 		// discoverable on the next scan, before we terminate and wait for them.
 		for _, process := range owned {
-			if err := stopWindowsCleanupProcess(process); err != nil {
+			if err := stopWindowsCleanupProcess(process, deadline); err != nil {
 				return fmt.Errorf("stop app job PID %d: %w", process.pid, err)
 			}
 		}
