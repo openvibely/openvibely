@@ -1,11 +1,12 @@
 package knowledgecache
 
 import (
-	"github.com/stretchr/testify/require"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestExternalChangesAndIsolation(t *testing.T) {
@@ -38,7 +39,7 @@ func TestExternalChangesAndIsolation(t *testing.T) {
 	require.Eventually(t, func() bool { return get() == "" }, 3*time.Second, 10*time.Millisecond)
 	nested := filepath.Join(root, "new", "nested")
 	require.NoError(t, os.MkdirAll(nested, 0700))
-	require.Eventually(t, func() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.watched[nested] }, 3*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { c.watchMu.Lock(); defer c.watchMu.Unlock(); return c.watched[nested] }, 3*time.Second, 10*time.Millisecond)
 }
 func TestImmediateInvalidationAndAbsentRoot(t *testing.T) {
 	c, err := New(time.Hour)
@@ -50,6 +51,11 @@ func TestImmediateInvalidationAndAbsentRoot(t *testing.T) {
 	require.Equal(t, 1, get())
 	require.Equal(t, 1, get())
 	require.NoError(t, os.MkdirAll(root, 0700))
+	require.Eventually(t, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.pending[root]
+	}, 3*time.Second, time.Millisecond)
 	c.Invalidate(root)
 	require.Equal(t, 2, get())
 	require.Equal(t, 2, get())

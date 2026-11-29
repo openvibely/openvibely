@@ -46,14 +46,14 @@ func TestBundledSurfaceArrangements(t *testing.T) {
 			floor := 4.5
 			for _, role := range []string{"contentBg", "surface"} {
 				rgb, _, _ := parseThemeHexColor(theme.Semantic[role])
-				if ratio := contrastRatio(text, rgb); ratio < floor {
+				if ratio := ContrastRatio(text, rgb); ratio < floor {
 					floor = ratio
 				}
 			}
 			for _, c := range []string{page, card, frame} {
 				rgb, _, _ := parseThemeHexColor(c)
-				if contrastRatio(text, rgb)+0.001 < floor {
-					t.Errorf("text on %s has insufficient contrast: %.2f", c, contrastRatio(text, rgb))
+				if ContrastRatio(text, rgb)+0.001 < floor {
+					t.Errorf("text on %s has insufficient contrast: %.2f", c, ContrastRatio(text, rgb))
 				}
 			}
 			if theme.Kind == KindHighContrastDark || theme.Kind == KindHighContrastLight {
