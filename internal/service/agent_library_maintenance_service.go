@@ -718,14 +718,7 @@ func mcpServersFromAgentDeclaration(servers []string) []models.MCPServerConfig {
 	if len(servers) == 0 {
 		return []models.MCPServerConfig{}
 	}
-	out := make([]models.MCPServerConfig, 0, len(servers))
-	for _, name := range servers {
-		name = strings.TrimSpace(name)
-		if name != "" {
-			out = append(out, models.MCPServerConfig{Name: name})
-		}
-	}
-	return out
+	return agentlibrary.MCPServersFromDeclarationNames(servers)
 }
 
 // sameAgentToolsList compares two tool lists in order. Order matters here

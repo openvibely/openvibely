@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/openvibely/openvibely/internal/themes/internal/rolename"
 )
 
 const (
@@ -82,7 +84,7 @@ func daisyPrimaryColors(link, page string) (string, string) {
 		}
 	}
 	content := [3]float64{255, 255, 255}
-	if contrastRatio(rgb, content) < contrastRatio(rgb, [3]float64{}) {
+	if ContrastRatio(rgb, content) < ContrastRatio(rgb, [3]float64{}) {
 		content = [3]float64{}
 	}
 	return oklchTriplet(rgb), oklchTriplet(content)
@@ -115,7 +117,9 @@ func oklchTriplet(rgb [3]float64) string {
 	return fmt.Sprintf("%.4f %.4f %.2f", okL, chroma, hue)
 }
 
-func contrastRatio(a, b [3]float64) float64 {
+// ContrastRatio returns the luminance contrast ratio of two opaque sRGB colors.
+// Channels are in the range [0, 255]; fractional values are used without rounding.
+func ContrastRatio(a, b [3]float64) float64 {
 	la, lb := relativeLuminance(a), relativeLuminance(b)
 	if la < lb {
 		la, lb = lb, la
@@ -349,25 +353,10 @@ func openVibelyTheme(id, name, kind, mode string, semantic, syntax map[string]st
 func themeCSSVars(semantic, syntax map[string]string) map[string]string {
 	css := map[string]string{}
 	for key, value := range semantic {
-		css["--ov-"+camelToKebab(key)] = value
+		css["--ov-"+rolename.Kebab(key)] = value
 	}
 	for key, value := range syntax {
-		css["--ov-syntax-"+camelToKebab(key)] = value
+		css["--ov-syntax-"+rolename.Kebab(key)] = value
 	}
 	return css
-}
-
-func camelToKebab(s string) string {
-	out := make([]rune, 0, len(s)+4)
-	for i, r := range s {
-		if r >= 'A' && r <= 'Z' {
-			if i > 0 {
-				out = append(out, '-')
-			}
-			out = append(out, r+'a'-'A')
-		} else {
-			out = append(out, r)
-		}
-	}
-	return string(out)
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/openvibely/openvibely/internal/computertransfer"
 	"github.com/openvibely/openvibely/pkg/agenttools"
 	"io"
 	"io/fs"
@@ -16,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 )
 
 const transferLimit = 25 << 20
@@ -123,7 +125,8 @@ func workspaceRoutes(mux *http.ServeMux, recordingBusy ...func() bool) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
-		io.Copy(w, io.LimitReader(f, transferLimit))
+		// Let the receiving limit-plus-one check observe growth after stat.
+		io.Copy(w, io.LimitReader(f, transferLimit+1))
 	})
 	mux.HandleFunc("PUT /files", func(w http.ResponseWriter, r *http.Request) {
 		path, err := homePath(r.URL.Query().Get("path"))
@@ -131,11 +134,7 @@ func workspaceRoutes(mux *http.ServeMux, recordingBusy ...func() bool) {
 			http.Error(w, "Choose a file inside /home/ubuntu", 400)
 			return
 		}
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, transferLimit))
-		if err != nil {
-			http.Error(w, "File exceeds 25 MB", 413)
-			return
-		}
+
 		root, err := os.OpenRoot(computerHome())
 		if err != nil {
 			http.Error(w, err.Error(), 500)
@@ -146,26 +145,49 @@ func workspaceRoutes(mux *http.ServeMux, recordingBusy ...func() bool) {
 			http.Error(w, err.Error(), 400)
 			return
 		}
-		// Never silently overwrite existing deliverables.
-		f, err := root.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		body := &workspaceTransferBody{ReadCloser: r.Body, response: w}
+		n, err := computertransfer.Receive(r.Context(), root, path, body, transferLimit, taskOwnFile)
 		if err != nil {
-			http.Error(w, err.Error(), 409)
+			// Also stop draining on failures before Receive starts copying.
+			_ = body.Close()
+			status := http.StatusInternalServerError
+			switch {
+			case errors.Is(err, computertransfer.ErrLimit):
+				status = http.StatusRequestEntityTooLarge
+			case errors.Is(err, computertransfer.ErrDestination):
+				status = http.StatusConflict
+			}
+			http.Error(w, err.Error(), status)
 			return
 		}
-		defer f.Close()
-		if err = taskOwnFile(f); err != nil {
-			root.Remove(path)
-			http.Error(w, "File ownership failed", 500)
-			return
-		}
-		if _, err = f.Write(data); err != nil {
-			root.Remove(path)
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		json.NewEncoder(w).Encode(map[string]any{"path": filepath.Join(computerHome(), path), "bytes": len(data)})
+		json.NewEncoder(w).Encode(map[string]any{"path": filepath.Join(computerHome(), path), "bytes": n})
 	})
 	shellRoutes(mux, recordingBusy...)
+}
+
+// Closing a server request body may drain unread chunks. On failure, stop that
+// drain before closing so a sender paused after limit+one cannot hold a partial
+// destination open indefinitely. A fully consumed body keeps normal reuse.
+type workspaceTransferBody struct {
+	io.ReadCloser
+	response http.ResponseWriter
+	eof      bool
+}
+
+func (b *workspaceTransferBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF {
+		b.eof = true
+	}
+	return n, err
+}
+
+func (b *workspaceTransferBody) Close() error {
+	if !b.eof {
+		b.response.Header().Set("Connection", "close")
+		_ = http.NewResponseController(b.response).SetReadDeadline(time.Now())
+	}
+	return b.ReadCloser.Close()
 }
 
 type nativeFileRequest struct {

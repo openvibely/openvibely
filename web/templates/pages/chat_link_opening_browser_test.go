@@ -121,10 +121,9 @@ func TestBrowserFunctional_ChatRenderedLinksOpenOutsideAppAndDesktopExternalBrow
 
 func chatLinkOpeningBrowserFixture(t *testing.T, baseHTML string) string {
 	t.Helper()
-	markdownStart := strings.Index(baseHTML, "window.configureChatMarked = function")
-	markdownEnd := strings.Index(baseHTML[markdownStart:], "// Add copy buttons")
-	if markdownStart < 0 || markdownEnd < 0 {
-		t.Fatal("could not isolate production Markdown sanitizer script")
+	markdown, err := os.ReadFile("../../static/dist/conversation-renderer.js")
+	if err != nil {
+		t.Fatal(err)
 	}
 	desktopStart := strings.Index(baseHTML, "<!-- Desktop external-link bridge -->")
 	if desktopStart < 0 {
@@ -136,7 +135,7 @@ func chatLinkOpeningBrowserFixture(t *testing.T, baseHTML string) string {
 	}
 	desktopEnd := desktopScriptEnd + len("</script>")
 	return `<!DOCTYPE html><html lang="en" data-openvibely-runtime="web" data-runtime="web"><head><meta charset="UTF-8"><title>Chat links</title><script src="/static/vendor/marked.min.js" data-ov-asset="marked"></script><script src="/static/file-math-parser.js" data-ov-math-parser></script></head><body><script>` +
-		baseHTML[markdownStart:markdownStart+markdownEnd] +
+		string(markdown) +
 		`</script>` +
 		baseHTML[desktopStart:desktopStart+desktopEnd] +
 		chatLinkOpeningBrowserRunner() +

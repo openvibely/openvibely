@@ -612,3 +612,52 @@ func TestBrowserFunctional_BuiltInOAuthInsideModelModal(t *testing.T) {
  })();</script>`
 	runReconnectChromeFixture(t, fixture)
 }
+
+func TestBrowserFunctional_ZAICodingPlanConfiguration(t *testing.T) {
+	var content bytes.Buffer
+	if err := ModelsContent(nil, nil, false).Render(context.Background(), &content); err != nil {
+		t.Fatal(err)
+	}
+	fixture := `<main id="reconnect-result"></main><script>
+window.htmx={process:function(){}};
+window.fetch=function(){return new Promise(function(){});};
+</script>` + content.String() + `<script>
+try {
+ var f=function(id){return document.getElementById(id);};
+ var assert=function(ok,msg){if(!ok)throw Error(msg);};
+ openNewModelModal();
+ f('model_provider').value='openai_compatible_zai_coding_plan';toggleProviderFields();
+ assert(f('model_base_url').value==='https://api.z.ai/api/coding/paas/v4','coding endpoint');
+ assert(!isDiscoverableOpenAICompatiblePreset(),'manual model must not depend on discovery');
+ assert(!f('model_manual_id_field').classList.contains('hidden'),'manual ID visible');
+ assert(f('model_openai_compatible_custom_model').value==='glm-5.4','exact default model ID');
+ assert(f('model_api_key').required && !f('model_api_key').checkValidity(),'new model requires key');
+ assert(f('model_api_key_help').textContent.includes('eligible Coding Plan API key'),'key eligibility help');
+ f('model_api_key').value='coding-plan-test-key';
+ assert(normalizeModelFormBeforeSubmit(),'normalize form');
+ var data=new FormData(f('model_form'));
+ assert(data.get('provider')==='openai_compatible','canonical provider');
+ assert(data.get('preset_slug')==='zai_coding_plan','preset');
+ assert(data.get('api_key')==='coding-plan-test-key','key submission');
+ assert(data.get('base_url')==='https://api.z.ai/api/coding/paas/v4','URL submission');
+ assert(data.get('model')==='glm-5.4','model submission');
+ assert(modelOptionsForProvider('openai_compatible_zai_coding_plan')[0].efforts.length===0,'no effort choices');
+ f('model_openai_compatible_custom_model').value='glm-5.4';syncOpenAICompatibleModel();
+ assert(new FormData(f('model_form')).get('model')==='glm-5.4','manual ID submission');
+ f('model_form').dataset.mode='edit';f('model_api_key').value='';updateModelConnectionControls();
+ assert(!f('model_api_key').required,'edit keeps existing key');
+ f('model_base_url').value='https://api.z.ai/api/coding/paas/v4/';toggleProviderFields('glm-5.4','');
+ assert(f('model_base_url').value.endsWith('/v4/'),'edit preserves URL');
+ f('model_form').dataset.mode='create';
+ f('model_provider').value='openai_compatible_zai_glm';toggleProviderFields();
+ assert(f('model_base_url').value==='https://api.z.ai/api/paas/v4/','standard URL unchanged');
+ assert(isDiscoverableOpenAICompatiblePreset(),'standard discovery unchanged');
+ assert(modelOptionsForProvider('openai_compatible_zai_glm')[0].value==='glm-5.2','standard default unchanged');
+ f('reconnect-result').setAttribute('data-test-result','pass');
+} catch(error) {
+ document.getElementById('reconnect-result').setAttribute('data-test-result','fail');
+ document.getElementById('reconnect-result').setAttribute('data-test-error',String(error.stack));
+}
+</script>`
+	runReconnectChromeFixture(t, fixture)
+}

@@ -324,23 +324,10 @@ func (r *WebhookRepo) RotateSecret(ctx context.Context, id string) (string, erro
 // --- Webhook endpoint agent assignments ---
 
 func (r *WebhookRepo) SetEndpointAgents(ctx context.Context, endpointID string, agentIDs []string) error {
-	tx, cleanup, err := beginImmediateTx(ctx, r.db)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer cleanup()
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM webhook_endpoint_agents WHERE webhook_endpoint_id = ?`, endpointID); err != nil {
-		return fmt.Errorf("clearing endpoint agents: %w", err)
-	}
-	for i, agentID := range agentIDs {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO webhook_endpoint_agents (webhook_endpoint_id, agent_definition_id, position) VALUES (?, ?, ?)`,
-			endpointID, agentID, i); err != nil {
-			return fmt.Errorf("inserting endpoint agent: %w", err)
-		}
-	}
-	return tx.Commit()
+	return r.replaceOrderedAgentAssignments(ctx, endpointID, agentIDs,
+		`DELETE FROM webhook_endpoint_agents WHERE webhook_endpoint_id = ?`,
+		`INSERT INTO webhook_endpoint_agents (webhook_endpoint_id, agent_definition_id, position) VALUES (?, ?, ?)`,
+		"clearing endpoint agents", "inserting endpoint agent")
 }
 
 func (r *WebhookRepo) GetEndpointAgents(ctx context.Context, endpointID string) ([]models.WebhookEndpointAgent, error) {
@@ -366,20 +353,29 @@ func (r *WebhookRepo) GetEndpointAgents(ctx context.Context, endpointID string) 
 // --- Task agent assignments (future multi-agent) ---
 
 func (r *WebhookRepo) SetTaskAgentAssignments(ctx context.Context, taskID string, agentIDs []string) error {
+	return r.replaceOrderedAgentAssignments(ctx, taskID, agentIDs,
+		`DELETE FROM task_agent_assignments WHERE task_id = ?`,
+		`INSERT INTO task_agent_assignments (task_id, agent_definition_id, position) VALUES (?, ?, ?)`,
+		"clearing task agent assignments", "inserting task agent assignment")
+}
+
+// replaceOrderedAgentAssignments atomically replaces one owner's assignments using
+// the fixed SQL and diagnostic context supplied by the typed setters.
+func (r *WebhookRepo) replaceOrderedAgentAssignments(ctx context.Context, ownerID string, agentIDs []string,
+	deleteSQL, insertSQL, clearError, insertError string,
+) error {
 	tx, cleanup, err := beginImmediateTx(ctx, r.db)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer cleanup()
 
-	if _, err := tx.ExecContext(ctx, `DELETE FROM task_agent_assignments WHERE task_id = ?`, taskID); err != nil {
-		return fmt.Errorf("clearing task agent assignments: %w", err)
+	if _, err := tx.ExecContext(ctx, deleteSQL, ownerID); err != nil {
+		return fmt.Errorf("%s: %w", clearError, err)
 	}
 	for i, agentID := range agentIDs {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO task_agent_assignments (task_id, agent_definition_id, position) VALUES (?, ?, ?)`,
-			taskID, agentID, i); err != nil {
-			return fmt.Errorf("inserting task agent assignment: %w", err)
+		if _, err := tx.ExecContext(ctx, insertSQL, ownerID, agentID, i); err != nil {
+			return fmt.Errorf("%s: %w", insertError, err)
 		}
 	}
 	return tx.Commit()

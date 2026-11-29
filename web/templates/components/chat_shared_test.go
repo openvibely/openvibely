@@ -21,11 +21,11 @@ import (
 
 func renderedBaseMarkdownCodeHelpers(t *testing.T) string {
 	t.Helper()
-	var buf bytes.Buffer
-	if err := layout.Base("Test", nil, "").Render(context.Background(), &buf); err != nil {
-		t.Fatalf("render base Markdown helpers: %v", err)
+	source, err := os.ReadFile("../../static/dist/conversation-renderer.js")
+	if err != nil {
+		t.Fatal(err)
 	}
-	content := buf.String()
+	content := string(source)
 	start := strings.Index(content, "window.markdownLineRanges = function(text)")
 	end := strings.Index(content, "window.escapeRawHTMLForMarkdown = function(text, ranges)")
 	if start == -1 || end == -1 || end <= start {
@@ -3849,11 +3849,11 @@ func TestTranscriptCodeProtectionGeneratedParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read generated shared template: %v", err)
 	}
-	baseGenerated, err := os.ReadFile("../layout/base_templ.go")
+	baseGenerated, err := os.ReadFile("../../static/dist/conversation-renderer.js")
 	if err != nil {
 		t.Fatalf("read generated base template: %v", err)
 	}
-	content := string(baseGenerated) + string(generated)
+	content := strconv.Quote(string(baseGenerated)) + string(generated)
 	for _, snippet := range []string{
 		"window.markdownLineRanges = function(text)",
 		"window.codeRanges = function(text, transcript)",

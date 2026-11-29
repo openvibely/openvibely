@@ -10,7 +10,7 @@ Identical in-flight requests share a result. Each caller cancels independently; 
 
 ## Measurements
 
-Host: macOS 27.0.1 (26A434), MacBook Pro Mac17,8, Apple M5 Pro (18 cores), 48 GB RAM, `sips-316` native decoder. Other workloads were present; these are single-run observations, not controlled hardware benchmarks. Valid synthetic RGB noise images were generated with Go `math/rand` seed 1660, encoded with `sips -s format heic -s formatOptions 60`. The 5 MiB fixture uses the `.heif` suffix. These exercise valid HEIC content at the requested sizes; real phone-photo and Windows measurements remain outstanding.
+Host: macOS 27.0.1 (26A434), MacBook Pro Mac17,8, Apple M5 Pro (18 cores), 48 GB RAM, `sips-316` native decoder. Other workloads were present; these are single-run observations, not controlled hardware benchmarks. Valid synthetic RGB noise images were generated with Go `math/rand` seed 1660, encoded with `sips -s format heic -s formatOptions 60`. The 5 MiB fixture uses the `.heif` suffix. These exercise valid HEIC content at the requested sizes; representative-fixture and Windows measurements remain outstanding.
 
 Earlier macOS measurement (before the portable harness below), through the authorized task attachment HTTP route: 20 baseline requests with a fresh cache per request (equivalent conversion work to the previous path), followed by 20 requests sharing one new cache. Cold is the first cached-run request; warm statistics cover the remaining 19. p95 uses nearest rank. CPU is `getrusage` self plus children for each group of 20 (includes server/test overhead and sips, excludes independent system services).
 
@@ -39,7 +39,7 @@ Automated coverage includes 20 repeats; ten identical/distinct concurrent caller
 
 Implementation invariants: cache access remains after source resolution/read; no authorization or response headers moved; download bypass remains first; content digest avoids path/revision collisions; settings are fixed per instance; timer removal checks entry identity; abandoned workers cannot overwrite a newer flight; all shared maps/accounting use the mutex; waiter results synchronize through the done channel; native conversion and temporary-file cleanup are unchanged.
 
-Still requiring validation: supported Windows native decoder measurements and representative real phone-photo fixtures. The browser navigation and live membership-revocation checks below now supplement the project-mismatch and deleted-source tests. No browser cache-policy change is proposed. The macOS synthetic 5/15 MiB measurements exceed the 50% target; no claim is made for unmeasured platforms or workflows.
+Still requiring validation: supported Windows native decoder measurements and representative valid HEIC/HEIF fixtures. The browser navigation and live membership-revocation checks below now supplement the project-mismatch and deleted-source tests. No browser cache-policy change is proposed. The macOS synthetic 5/15 MiB measurements exceed the 50% target; no claim is made for unmeasured platforms or workflows.
 
 Validation on this host: `go build ./...` passed (desktop linker emitted deployment-target warnings); `go test -race ./pkg/filecontent` passed; focused handler race tests (`TestHEICCacheAuthorizedRoutesAndSourceChanges`, `TestFilePreview*`, `TestGeneratedFileRoutesAndFilesPanelAreProjectScoped`) passed. Both opt-in measurement harnesses passed. Filecontent test binaries cross-compiled for Windows/amd64 and Linux/amd64; these were not executed on those platforms. An exploratory full handler race-suite run was stopped after more than six minutes without a result; no full-suite pass is claimed.
 
@@ -54,9 +54,11 @@ Observed: nine thumbnail requests and three admitted converter invocations. Open
 
 ## External validation prerequisite
 
+Requirement scope: the issue’s measurement plan explicitly requests representative valid ~1/5/15 MiB HEIC/HEIF fixtures and execution on macOS and Windows with a supported decoder. Its acceptance criteria require the conversion counts, concurrency behavior, latency improvement, storage bounds, and access/invalidation behavior. Neither phone-camera provenance nor a browser run on each OS is specified. The recorded macOS browser run supplies that workflow evidence; actual Windows measurements and evidence that the performance fixtures are representative remain outstanding.
+
 This execution environment is macOS, with no `powershell.exe` or attached Windows execution service. Repository Windows CI jobs target packaged updates; their existence is not evidence of HEIC decoder support or of these measurements running. Cross-compilation cannot validate native Windows decoding or latency.
 
-To finish the Windows acceptance evidence, provide a Windows host with a working HEIC/HEIF decoder for the existing PowerShell/WIC converter, Go from `go.mod`, Chrome for the browser test, and valid approximately 1/5/15 MiB representative fixtures. Record Windows version, hardware, decoder availability, and image dimensions. Run the following in PowerShell (replace paths):
+To finish the Windows acceptance evidence, provide a Windows host with a working HEIC/HEIF decoder for the existing PowerShell/WIC converter, Go from `go.mod`, and valid approximately 1/5/15 MiB representative fixtures. Record Windows version, hardware, decoder availability, and image dimensions. Run the following in PowerShell (replace paths):
 
 ```powershell
 $env:HEIC_PREVIEW_FIXTURES = 'C:\fixtures\1.heic;C:\fixtures\5.heif;C:\fixtures\15.heic'
@@ -67,7 +69,7 @@ go test ./pkg/filecontent -run 'TestNativePreviewCache.*Measurements' -v -count=
 go test ./internal/handler -run 'TestHEICGalleryBrowserAndLiveRevocation|TestHEICCacheAuthorizedRoutesAndSourceChanges' -v -count=1
 ```
 
-A skipped browser test is not validation: Chrome and a functioning native decoder must both be present. The portable authorized-route harness is prepared and cross-compiles for Windows, but has not run there. Windows evidence still requires actual output from that harness: cold/warm median/p95, converter/source-write counts, process CPU, and identical/distinct concurrent workloads. Package-level results alone are insufficient. Representative phone-photo fixtures are also not included in this repository. These requirements remain open rather than being inferred from macOS results.
+A skipped browser test is not validation: Chrome and a functioning native decoder must both be present. The portable authorized-route harness is prepared and cross-compiles for Windows, but has not run there. Windows evidence still requires actual output from that harness: cold/warm median/p95, converter/source-write counts, process CPU, and identical/distinct concurrent workloads. Package-level results alone are insufficient. The included synthetic noise fixtures have not been established as representative. The issue does not require phone-camera provenance. These requirements remain open rather than being inferred from macOS results.
 
 Follow-up verification: filecontent race tests and the focused handler race tests passed, including the saturation regressions and Chrome/live-revocation integration. The authorized-route measurements above were rerun with admitted-converter count assertions and passed. `go build ./pkg/filecontent ./internal/handler` passed. A fresh audit is still required in a separate turn.
 
@@ -84,7 +86,7 @@ Server/test-process CPU is sampled using `getrusage(RUSAGE_SELF)` on macOS and `
 
 The same harness launches ten HTTP callers from a shared start gate for a single cold source and for ten byte-distinct sources. It reports per-request median/p95, time until all requests complete, starts/writes/bytes/CPU, peak converters, retained/peak JPEG bytes, and a temporary-source-byte upper bound (`peak conversions × largest source`), explicitly not an observed filesystem high-water mark. Expected successful work is exactly one conversion/write for the identical workload and ten for distinct sources, with peak conversions <=2 and retained previews <=32 MiB/64 entries. Supply ten real files in `HEIC_PREVIEW_DISTINCT_FIXTURES`; without it the harness labels its trailing-byte fixture variants as synthetic. Duplicate source digests are rejected for the distinct workload.
 
-External prerequisites remain: a Windows host with a supported WIC HEIC/HEIF decoder and PowerShell, Go matching `go.mod`, representative valid ~1/5/15 MiB fixtures plus ten distinct sources, and Chrome for the separate gallery/revocation test. Windows compilation does not establish runtime decoder support, CPU-accounting behavior, performance, or acceptance completion.
+External prerequisites remain: a Windows host with a supported WIC HEIC/HEIF decoder and PowerShell, Go matching `go.mod`, representative valid ~1/5/15 MiB fixtures plus ten distinct sources. Chrome is only needed to optionally repeat the already-recorded gallery/revocation test on Windows. Windows compilation does not establish runtime decoder support, CPU-accounting behavior, performance, or acceptance completion.
 
 ### Portable harness verification on macOS
 
@@ -103,6 +105,6 @@ Each cold group recorded exactly 20 process starts and 20 successful source writ
 | Same cold source | 1 / 1 | 143.88 / 143.96 ms | 144.10 ms | 1 | 906,963 / 906,963 | 16.66 / 70.55 ms |
 | Distinct synthetic source variants | 10 / 10 | 437.82 / 716.55 ms | 716.67 ms | 2 | 9,069,630 / 9,069,630 | 45.00 / 643.71 ms |
 
-The concurrency fixtures were generated, explicitly labelled trailing-byte variants of the 1 MiB input; no representative-phone-photo result is claimed. Source-write bytes were 1,087,618 and 10,876,180, with simultaneous temporary-source upper bounds of 1,087,618 and 2,175,236 bytes respectively. Peak active conversion jobs include temporary-file work, rather than being a process-tracing measurement of simultaneous child processes.
+The concurrency fixtures were generated, explicitly labelled trailing-byte variants of the 1 MiB input; no representative-fixture result is claimed. Source-write bytes were 1,087,618 and 10,876,180, with simultaneous temporary-source upper bounds of 1,087,618 and 2,175,236 bytes respectively. Peak active conversion jobs include temporary-file work, rather than being a process-tracing measurement of simultaneous child processes.
 
 Verification: `go test -race ./pkg/filecontent` passed, including native CPU/write-counter coverage; the HEIC route and Chrome/live-revocation race regressions passed; `go build ./pkg/filecontent ./internal/handler` passed. Both filecontent and the full handler test binaries cross-compiled with `GOOS=windows GOARCH=amd64 CGO_ENABLED=0`, including the Windows CPU helper and authorized-route harness. Neither binary was executed on Windows. A separate fresh read-only audit and the outstanding external measurements remain required.

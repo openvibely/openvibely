@@ -3619,6 +3619,7 @@ func TestTelegramService_SendMessageRichFallbackSendsMarkdownV2ThenPlain(t *test
 	require.Len(t, sent, 2)
 	require.Equal(t, "MarkdownV2", sent[0].ParseMode)
 	require.Equal(t, "", sent[1].ParseMode)
+	require.Equal(t, `Hello \*world\*\!`, sent[0].Text)
 	require.Equal(t, "Hello *world*!", sent[1].Text)
 }
 
@@ -4382,13 +4383,16 @@ func TestTelegramService_SendOutboundMessage_AppliesThreadIDAndSplits(t *testing
 		sent = append(sent, params)
 		return &tgbotapi.APIResponse{Ok: true}, nil
 	}
-	res := svc.SendOutboundMessage(context.Background(), -100123, 42, strings.Repeat("a", maxMessageLength+10))
+	res := svc.SendOutboundMessage(context.Background(), -100123, 42, strings.Repeat("a", maxMessageLength-1)+"*"+"Hello_!")
 	require.True(t, res.OK)
 	require.Len(t, sent, 2)
 	for _, params := range sent {
 		require.Equal(t, "42", params["message_thread_id"])
 		require.Equal(t, "-100123", params["chat_id"])
+		require.Equal(t, "MarkdownV2", params["parse_mode"])
 	}
+	require.Equal(t, strings.Repeat("a", maxMessageLength-1)+`\*`, sent[0]["text"])
+	require.Equal(t, `Hello\_\!`, sent[1]["text"])
 }
 
 func TestTelegramService_RuntimeSwitchProject_PersistsToRepo(t *testing.T) {
@@ -4630,5 +4634,48 @@ func TestTelegramStopAndWaitCancelsLongPollAndAllowsRestart(t *testing.T) {
 		}
 		assert.False(t, svc.IsRunning())
 		assert.Same(t, server.Client(), bot.Client, "polling must not replace the shared message client")
+	}
+}
+
+func TestTelegramService_EditMessageLegacyFallbackAndPlainRetry(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		t.Run(fmt.Sprint(retry), func(t *testing.T) {
+			var edits []tgbotapi.EditMessageTextConfig
+			richCalls := 0
+			svc := &TelegramService{
+				makeRequestFunc: func(endpoint string, params tgbotapi.Params) (*tgbotapi.APIResponse, error) {
+					richCalls++
+					require.Equal(t, "editMessageText", endpoint)
+					require.Equal(t, "42", params["chat_id"])
+					require.Equal(t, "99", params["message_id"])
+					return nil, fmt.Errorf("Bad Request: rich_message unavailable")
+				},
+				sendConfigFunc: func(c tgbotapi.Chattable) (tgbotapi.Message, error) {
+					edit := c.(tgbotapi.EditMessageTextConfig)
+					edits = append(edits, edit)
+					if retry && len(edits) == 1 {
+						return tgbotapi.Message{}, fmt.Errorf("can't parse entities")
+					}
+					return tgbotapi.Message{}, nil
+				},
+			}
+			svc.editMessage(context.Background(), 42, 99, `Hello *世界*! \_`)
+			require.Equal(t, 1, richCalls)
+			count := 1
+			if retry {
+				count++
+			}
+			require.Len(t, edits, count)
+			require.Equal(t, "MarkdownV2", edits[0].ParseMode)
+			require.Equal(t, `Hello \*世界\*\! \\\_`, edits[0].Text)
+			for _, edit := range edits {
+				require.Equal(t, int64(42), edit.ChatID)
+				require.Equal(t, 99, edit.MessageID)
+			}
+			if retry {
+				require.Empty(t, edits[1].ParseMode)
+				require.Equal(t, `Hello *世界*! \_`, edits[1].Text)
+			}
+		})
 	}
 }

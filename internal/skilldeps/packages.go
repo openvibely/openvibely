@@ -1,7 +1,6 @@
 package skilldeps
 
 import (
-	"archive/tar"
 	"context"
 	"errors"
 	"fmt"
@@ -80,46 +79,24 @@ func prepareDEBs(ctx context.Context, p Package, archive, root string) error {
 }
 
 func extractDEBPayload(x *extractor, source io.Reader) error {
-	reader := tar.NewReader(source)
-	for {
-		h, err := reader.Next()
-		if err == io.EOF {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if err := x.ctx.Err(); err != nil {
-			return err
-		}
-		name := strings.TrimSuffix(strings.TrimPrefix(h.Name, "./"), "/")
-		if name == "" || name == "." {
-			continue
-		}
-		if !safeRelative(name) {
-			return fmt.Errorf("unsafe DEB payload path %q", name)
-		}
-		if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeRegA && h.Typeflag != tar.TypeDir && h.Typeflag != tar.TypeSymlink {
-			return fmt.Errorf("unsupported DEB payload type %d", h.Typeflag)
-		}
-		target := h.Linkname
-		// DEB absolute links refer to the package filesystem root. Rebase them
-		// inside the cache rather than linking to the host filesystem.
-		if h.Typeflag == tar.TypeSymlink && strings.HasPrefix(target, "/") {
-			targetPath := strings.TrimPrefix(target, "/")
-			if !safeRelative(targetPath) {
-				return fmt.Errorf("unsafe DEB link target %q", target)
-			}
-			target, err = filepath.Rel(filepath.Dir(filepath.FromSlash(name)), filepath.FromSlash(targetPath))
-			if err != nil {
-				return err
-			}
-			target = filepath.ToSlash(target)
-		}
-		if err := x.entry(name, h.FileInfo().Mode(), h.Size, reader, target); err != nil {
-			return err
-		}
+	return extractTar(x, source, true)
+}
+
+// DEB absolute links refer to the package filesystem root. Rebase them inside
+// the cache rather than linking to the host filesystem, after validating names.
+func rebaseDEBLink(name, target string) (string, error) {
+	if !strings.HasPrefix(target, "/") {
+		return target, nil
 	}
+	targetPath := strings.TrimPrefix(target, "/")
+	if !safeRelative(targetPath) {
+		return "", fmt.Errorf("unsafe DEB link target %q", target)
+	}
+	rel, err := filepath.Rel(filepath.Dir(filepath.FromSlash(name)), filepath.FromSlash(targetPath))
+	if err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(rel), nil
 }
 
 // MSI administrative extraction expands files into a private cache directory;
