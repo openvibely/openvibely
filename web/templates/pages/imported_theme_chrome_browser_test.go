@@ -258,6 +258,7 @@ func TestBrowserFunctional_ImportedThemeStylesTitlebarMenusAndSchedulePickers(t 
 			browser.waitFor(palette.id+" running state uses palette accent", `window.near('#fixture-running', 'color', '`+palette.accent+`')`, "ok")
 		}
 
+		browser.evaluateAwait(`window.ensureConversationRenderer().then(() => 'ready')`)
 		browser.evaluate(`window.addCodeCopyButtons(document.getElementById('theme-copy-host'));var copy=document.querySelector('#theme-copy-host .code-copy-btn');copy.id='theme-copy';copy.style.cssText='left:0;top:0;width:100px;height:30px';Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.themeCopiedText=text}}});'ok'`)
 		for _, themeID := range []string{"rose-pine-dawn", "github-light", "tokyo-night", "vscode-light-modern"} {
 			browser.evaluate(`window.openVibelyThemes.apply('` + themeID + `'); document.querySelector('#inspector-tab-details').setAttribute('aria-selected', 'true'); 'ok'`)
