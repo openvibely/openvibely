@@ -25,6 +25,7 @@ import (
 func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
 	t.Helper()
 	chrome := testChromePath(t)
+	profileDir := os.Getenv("OV_FRONTEND_PROFILE_DIR")
 	var shared bytes.Buffer
 	if err := ChatAutoScrollScript().Render(context.Background(), &shared); err != nil {
 		t.Fatal(err)
@@ -57,7 +58,7 @@ func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
 	 var textBuffer = '', renderScheduled = false, renderDelayTimer = null;
 	 var lastRenderFinishedAt = 0, lastRenderedSourceLength = 0;
 	 var largeStreamRenderThreshold = 100 * 1024, streamRenderInterval = interval;
-	 var messagesId = 'messages', trackerKey = '_measurementTracker', tracker = {shouldAutoScroll:()=>false};
+	 var messagesId = 'messages', trackerKey = '_measurementTracker', tracker = {shouldAutoScroll:()=>window._benchmarkFollowStream === true};
 	 ` + bubbleJS[coalescerStart:coalescerEnd] + `
 	 return {append: function(delta) {textBuffer += delta; renderBufferedOutput(false);},
 	 state: function() {return {scheduled:renderScheduled, timer:renderDelayTimer !== null, rendered:lastRenderedSourceLength, received:textBuffer.length};},
@@ -115,8 +116,15 @@ func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
  const fence = String.fromCharCode(96).repeat(3);
  const stream = document.getElementById('stream');
  async function run() {window.streamPhase = 'running scenario';` + script + `}
- run().then(report => fetch('/report', {method:'POST',body:JSON.stringify({report})})).catch(error => fetch('/report', {method:'POST',body:JSON.stringify({error:String(error.stack || error)})}));
+ async function measuredRun() {
+  if (PROFILE_ENABLED) { window._profilePhase = 'ready'; while(window._profilePhase !== 'running') await pause(20); }
+  const report = await run();
+  if (PROFILE_ENABLED) { window._profilePhase = 'finished'; while(window._profilePhase !== 'saved') await pause(20); }
+  return report;
+ }
+ measuredRun().then(report => fetch('/report', {method:'POST',body:JSON.stringify({report})})).catch(error => fetch('/report', {method:'POST',body:JSON.stringify({error:String(error.stack || error)})}));
  </script></body></html>`
+	fixture = strings.ReplaceAll(fixture, "PROFILE_ENABLED", fmt.Sprint(profileDir != ""))
 	type result struct {
 		Report json.RawMessage `json:"report"`
 		Error  string          `json:"error"`
@@ -160,6 +168,9 @@ func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
 	}))
 	defer server.Close()
 	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--no-first-run", server.URL)
+	if profileDir != "" {
+		cmd.Args = append(cmd.Args, "--remote-debugging-port=0")
+	}
 	outputPath := filepath.Join(t.TempDir(), "chrome.log")
 	output, err := os.Create(outputPath)
 	if err != nil {
@@ -172,6 +183,28 @@ func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
 		t.Fatal(err)
 	}
 	defer stopTestBrowserProcess(cmd)
+	var profilerDone chan error
+	if profileDir != "" {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		// startTestBrowserProcess installs its own isolated Chrome profile.
+		profileData := ""
+		for _, arg := range cmd.Args {
+			if strings.HasPrefix(arg, "--user-data-dir=") {
+				profileData = strings.TrimPrefix(arg, "--user-data-dir=")
+			}
+		}
+		if profileData == "" {
+			t.Fatal("missing isolated Chrome profile")
+		}
+		profiler := exec.CommandContext(ctx, "node", os.Getenv("OV_FRONTEND_PROFILE_SCRIPT"), profileDir, profileData, server.URL)
+		profiler.Stdout, profiler.Stderr = output, output
+		if err := profiler.Start(); err != nil {
+			t.Fatal(err)
+		}
+		profilerDone = make(chan error, 1)
+		go func() { profilerDone <- profiler.Wait(); close(profilerDone) }()
+	}
 	// Leave time for diagnostics and browser cleanup before Go kills the package.
 	timeout := 150 * time.Second
 	if deadline, ok := t.Deadline(); ok {
@@ -184,7 +217,27 @@ func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
 		if result.Error != "" {
 			t.Fatalf("%s; %s", result.Error, diagnosticsText())
 		}
+		if profilerDone != nil {
+			if err := <-profilerDone; err != nil {
+				t.Fatalf("profiler failed: %v", err)
+			}
+		}
 		return result.Report
+	case err := <-profilerDone:
+		if err != nil {
+			browserOutput, _ := os.ReadFile(outputPath)
+			t.Fatalf("profiler failed: %v\n%s", err, browserOutput)
+		}
+		// The profiler releases the page before exiting; wait for its final report.
+		select {
+		case result := <-reports:
+			if result.Error != "" {
+				t.Fatal(result.Error)
+			}
+			return result.Report
+		case <-timer.C:
+			t.Fatal("missing report after profiling")
+		}
 	case <-timer.C:
 		browserOutput, _ := os.ReadFile(outputPath)
 		t.Fatalf("incremental browser fixture timed out; %s\nChrome output:\n%s", diagnosticsText(), browserOutput)

@@ -28,6 +28,7 @@ python3 scripts/replay-memory-bench/frontend/run.py \
 
 Options:
 
+- `--profile`: streaming-only CPU/allocation profiles, performance traces, and heap snapshots; requires Node 22+.
 - `--cpu`: sample Chrome process CPU usage once per second; use a separate diagnostic run.
 - `--suite timing`: ordinary output without previews; tools, earlier unmatched tool, repeated thinking, unfinished result.
 - `--suite memory`: ordinary output without previews; heap, DOM counts, Chrome process RSS, transcript reopen cycles, and page reload cycles.
@@ -79,6 +80,54 @@ CPU seconds, average CPU percent and sampled peak CPU percent. CPU covers the
 whole observed browser case, including setup, draining and final reconciliation,
 not only the arrival interval. Results stay separate by content, mode and size
 (the size is part of the case name even in whole-case CPU rows).
+
+### Identify CPU and memory causes
+
+```sh
+python3 scripts/replay-memory-bench/frontend/run.py \
+  --baseline HEAD --candidate HEAD --suite streaming --profile \
+  --size-kib 256 --mode full --runs 1 --output /tmp/ov-streaming-profiles
+```
+
+This diagnostic run captures each content type separately. Use `--scenario` to
+select one. Node 22+ provides the Chrome DevTools connection without npm packages.
+The page waits until capture begins, then streams through the production coalescer
+and **virtualized transcript** path while following the incoming text. A runtime
+assertion rejects bypassing virtualization. The original incremental-vs-full
+regression test keeps its historical nonvirtualized workload; it is not the same
+measurement. CPU results from the initial manual streaming harness before this
+viewport correction should not be used as normal-chat measurements.
+
+Each `*.profile/` directory contains:
+
+- `cpu.cpuprofile`: sampled main-page JavaScript self time and call stacks.
+- `trace.json`: browser performance trace, including layout, paint, GC and worker
+  activity. Open it in Chrome DevTools Performance.
+- `allocations.heapprofile`: allocation stacks sampled at 32 KiB, including objects
+  collected during the stream, to expose allocation churn. Open in DevTools Memory.
+- `before.heapsnapshot`, `after.heapsnapshot`: snapshots after forced GC, taken
+  outside the streaming capture. DevTools Memory comparison/retainers can reveal
+  what keeps objects alive. These do not cover all native browser/GPU memory.
+- `hotspots.md`, `hotspots.json`: ranked CPU self-time and allocation sites, full
+  allocation stacks, layout/paint/GC durations, and post-GC shallow-size growth.
+- `sources/`, `metadata.json`: captured script sources and script IDs/URLs/positions,
+  browser version, DOM counts, and heap measurements. Sources remain available
+  after the temporary HTTP server is gone.
+
+CPU and allocation profiles cover the main page's V8 isolate. Worker/native costs
+need the browser trace; `(program)` is unattributed profiler time, not a JavaScript
+function. Trace durations are wall time and may overlap across threads/categories;
+GC nested events are merged per thread/category rather than double-counted.
+Allocation samples are estimates of churn, not retained bytes. Snapshot group
+sizes are **shallow** bytes, not dominator retained sizes. The first render also
+warms code/caches; growth alone does not establish a leak. Inspect allocation
+stacks and snapshot retaining paths before deciding what to change.
+
+Profiling adds overhead. `--profile` cannot be combined with `--cpu`; run ordinary
+measurements separately. Profiled timing reports are deliberately named
+`profiled-samples.json` and `profiled-summary.*`. Do not mix them with unprofiled
+performance comparisons. The same current capture/workload hooks are installed
+in both temporary revisions, without replacing their production renderer assets.
 
 ### Ordinary output: timing
 

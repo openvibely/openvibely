@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 
 from cpu_usage import run_sampled
+from profile_report import summarize_profile
 
 HERE = Path(__file__).resolve().parent
 SUITES = {"timing": "Timing", "memory": "Memory", "preview": "Preview", "streaming": "Streaming"}
@@ -77,7 +78,16 @@ def main():
     parser.add_argument("--cpu", action="store_true", help="Sample Chrome process CPU usage in separate diagnostic runs")
     parser.add_argument("--scenario", choices=["all", "text-only", "tools-only", "mixed"], default="all", help="Streaming content type")
     parser.add_argument("--size-kib", type=int, choices=[64, 256, 1024], help="Streaming source size")
+    parser.add_argument("--profile", action="store_true", help="Streaming-only CPU trace, allocation profiles and heap snapshots (Node 22+)")
     args = parser.parse_args()
+    if args.profile and (args.suite != "streaming" or args.cpu):
+        parser.error("--profile requires --suite streaming and must run separately from --cpu measurements")
+    if args.profile:
+        if not shutil.which("node"):
+            parser.error("--profile requires Node 22+")
+        version = command(["node", "--version"], capture_output=True).stdout.strip()
+        if int(version.lstrip("v").split(".")[0]) < 22:
+            parser.error("--profile requires Node 22+")
     if (args.scenario != "all" or args.size_kib) and args.suite != "streaming":
         parser.error("--scenario and --size-kib require --suite streaming")
     if args.runs < 1:
@@ -93,6 +103,7 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
     sources = sorted(HERE.glob("*.go.txt"))
     streaming_fixture = repo / "web/templates/components/chat_streaming_benchmark_test.go"
+    browser_helper = repo / "web/templates/components/chat_incremental_browser_test.go"
     chrome = next((p for p in ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
                               shutil.which("google-chrome"), shutil.which("chromium"), shutil.which("chromium-browser")]
                    if p and Path(p).is_file()), None)
@@ -101,7 +112,9 @@ def main():
     manifest = {"revisions": revisions, "arguments": vars(args), "platform": platform.platform(),
                 "go": command(["go", "version"], capture_output=True).stdout.strip(),
                 "chrome": command([chrome, "--version"], capture_output=True).stdout.strip(),
-                "harness_sha256": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in [Path(__file__), HERE / "cpu_usage.py", streaming_fixture, *sources]}}
+                "harness_sha256": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in [Path(__file__), HERE / "cpu_usage.py", HERE / "profile_stream.mjs", HERE / "profile_report.py", browser_helper, streaming_fixture, *sources]}}
+    if args.profile:
+        manifest["node"] = version
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     cases = benchmark_cases(args.suite, args.mode, args.scenario, args.size_kib)
     samples = []
@@ -116,6 +129,13 @@ def main():
             for source in sources:
                 (root / "web/templates/components" / ("frontend_bench_" + source.name.removesuffix(".txt"))).write_bytes(source.read_bytes())
             (root / "web/templates/components" / streaming_fixture.name).write_bytes(streaming_fixture.read_bytes())
+            if args.suite in ("streaming", "all"):
+                # Apply identical streaming/profiling hooks without replacing revision-specific tests.
+                helper_path = root / "web/templates/components" / browser_helper.name
+                original, current = helper_path.read_text(), browser_helper.read_text()
+                begin = "func runIncrementalChatBrowser("
+                end = "func TestBrowserFunctional_IncrementalChatRendering("
+                helper_path.write_text(original[:original.index(begin)] + current[current.index(begin):current.index(end)] + original[original.index(end):])
             with (output / (variant + "-build.log")).open("w") as log:
                 command(["go", "test", "-c", "-o", str(root / "benchmark.test"), "./web/templates/components"], cwd=root, stdout=log, stderr=subprocess.STDOUT)
             roots[variant] = root
@@ -128,6 +148,9 @@ def main():
                     print(name, flush=True)
                     pattern = "/".join("^" + part + "$" for part in case.split("/"))
                     env = dict(os.environ, OPENVIBELY_SKIP_BROWSER_TESTS="0")
+                    if args.profile:
+                        env.update(OV_FRONTEND_PROFILE_DIR=str(output / (name + ".profile")),
+                                   OV_FRONTEND_PROFILE_SCRIPT=str(HERE / "profile_stream.mjs"))
                     cpu = None
                     with (output / (name + ".log")).open("w") as log:
                         execute = run_sampled if args.cpu else subprocess.run
@@ -148,10 +171,15 @@ def main():
                     samples.append({"variant": variant, "run": run, "case": case, "rows": reports[0]})
                     if cpu is not None:
                         samples[-1]["cpu"] = cpu
-                    (output / "samples.json").write_text(json.dumps(samples, indent=2) + "\n")
+                    if args.profile:
+                        directory = output / (name + ".profile")
+                        summarize_profile(directory)
+                        samples[-1]["profile"] = directory.name
+                    (output / ("profiled-samples.json" if args.profile else "samples.json")).write_text(json.dumps(samples, indent=2) + "\n")
     summary = summarize(samples)
-    (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-    lines = ["# Frontend benchmark results", "", "Pinned revisions and environment: manifest.json. Raw samples: samples.json.",
+    summary_prefix = "profiled-summary" if args.profile else "summary"
+    (output / (summary_prefix + ".json")).write_text(json.dumps(summary, indent=2) + "\n")
+    lines = ["# Frontend benchmark results" + (" — PROFILED DIAGNOSTICS, NOT TIMING COMPARISONS" if args.profile else ""), "", "Pinned revisions and environment: manifest.json. Raw samples: " + ("profiled-samples.json." if args.profile else "samples.json."),
              "Memory columns are MiB above the empty-page baseline. RSS sums processes and may double-count shared pages.",
              "CPU rows cover whole browser cases (Size=0), including setup, waits and cleanup; 100% is one core. Peak is a sampled interval, not instantaneous.",
              "Streaming sizes are KiB; other sizes are call/section counts. Streaming uses sustained 1 KiB arrivals every 50 ms. Other suites measure individual updates. These are not page-load timings.", "",
@@ -160,8 +188,8 @@ def main():
     for row in summary:
         for metric, value in row["metrics"].items():
             lines.append(f"| {row['variant']} | {row['case']} | {row['scenario']} | {row['phase']} | {row['size']} | {metric} | {value['median']:.3f} | {value['min']:.3f} | {value['max']:.3f} | {value['samples']} |")
-    (output / "summary.md").write_text("\n".join(lines) + "\n")
-    print(f"Results: {output / 'summary.md'}")
+    (output / (summary_prefix + ".md")).write_text("\n".join(lines) + "\n")
+    print(f"Results: {output / (summary_prefix + '.md')}")
 
 
 if __name__ == "__main__":

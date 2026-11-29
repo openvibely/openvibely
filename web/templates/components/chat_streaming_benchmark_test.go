@@ -8,7 +8,7 @@ import (
 
 // Shared by the regression benchmark and the manual revision-comparison runner.
 // Each call starts a fresh browser. CPU sampling is owned by the manual runner.
-func measureStreamingWorkload(t *testing.T, scenario, displayMode string, sizes []int, algorithms []string, chunkBytes int) json.RawMessage {
+func measureStreamingWorkload(t *testing.T, scenario, displayMode string, sizes []int, algorithms []string, chunkBytes int, productionViewport ...bool) json.RawMessage {
 	t.Helper()
 	encode := func(value any) string {
 		data, err := json.Marshal(value)
@@ -21,6 +21,13 @@ func measureStreamingWorkload(t *testing.T, scenario, displayMode string, sizes 
  const mixedRecord = '## Response section\n\n'+('Deterministic prose with **bold**, *emphasis* and inline '+String.fromCharCode(96)+'code'+String.fromCharCode(96)+'.\n\n').repeat(60)+fence+'js\nconst answer = 42;\n'+fence+'\n\n[Thinking]\nChecking the result.\n[/Thinking]\n[Using tool: bash | echo answer]\n[Tool bash done]\nanswer\n[/Tool]\n'+'Finished this section. '.repeat(8)+'\n\n';
  const textRecord = 'A plain assistant response explaining the result. '.repeat(60)+'\n\n';
  const toolRecord = '[Using tool: shell | echo answer]\n[Tool shell done]\n'+('tool output line\n'.repeat(60))+'[/Tool]\n';
+ const productionViewport = PRODUCTION_VIEWPORT;
+ if (productionViewport) {
+  const viewport = document.getElementById('messages');
+  viewport.setAttribute('data-chat-transcript', '');
+  viewport.style.width = '640px';
+  window._benchmarkFollowStream = true;
+ }
  const chunkBytes = CHUNK_BYTES;
  const scenario = SCENARIO;
  const record = scenario === 'text-only' ? textRecord : scenario === 'tools-only' ? toolRecord : mixedRecord;
@@ -78,8 +85,10 @@ func measureStreamingWorkload(t *testing.T, scenario, displayMode string, sizes 
    window.streamPhase = size+' bytes / '+mode+' / final reconciliation';
    await input.finish();
    assert(input.state().received === size && input.state().rendered === size, 'incomplete streaming source');
-   if (scenario === 'text-only') assert(!stream.querySelector('.stream-tool'), 'text-only rendered tool cards');
-   else assert(stream.querySelector('.stream-tool'), 'tool workload did not render tool cards');
+   if (productionViewport) assert(stream._chatVirtualData, 'production virtualization was bypassed');
+   const models = stream._chatVirtualData?.sourceModels || stream._chatVirtualData?.models || [];
+   const hasTools = productionViewport ? models.some(row=>row.segments.some(segment=>segment.type==='using')) : !!stream.querySelector('.stream-tool');
+   assert(scenario === 'text-only' ? !hasTools : hasTools, 'wrong tool content for workload');
    latencies.sort((a,b)=>a-b);
    report[size][mode] = {renderMS:window.streamRenderMS,characters:chars,p95MS:latencies[Math.ceil(latencies.length*.95)-1],yieldedRenders:yielded,workerReplies:window.streamWorkerReplies,chunkBytes, chunkIntervalMS:50, arrivalSpanMS:arrivals.at(-1).received-start};
    // Preserve the original large-batch regression checks. Smaller streaming
@@ -91,6 +100,6 @@ func measureStreamingWorkload(t *testing.T, scenario, displayMode string, sizes 
   }
  }
  return report;`
-	script = strings.NewReplacer("CHUNK_BYTES", encode(chunkBytes), "SCENARIO", encode(scenario), "DISPLAY_MODE", encode(displayMode), "SIZES", encode(sizes), "ALGORITHMS", encode(algorithms)).Replace(script)
+	script = strings.NewReplacer("PRODUCTION_VIEWPORT", encode(len(productionViewport) > 0 && productionViewport[0]), "CHUNK_BYTES", encode(chunkBytes), "SCENARIO", encode(scenario), "DISPLAY_MODE", encode(displayMode), "SIZES", encode(sizes), "ALGORITHMS", encode(algorithms)).Replace(script)
 	return runIncrementalChatBrowser(t, script)
 }
