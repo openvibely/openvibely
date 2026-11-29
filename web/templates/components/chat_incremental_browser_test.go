@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/web/static"
+	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
 // Use real wall time: virtual-time Chrome does not measure delta-to-paint latency.
@@ -36,8 +37,10 @@ func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := string(sourceBytes) + string(copyBytes)
-	start, end := 0, len(source)
+	var base bytes.Buffer
+	if err := layout.Base("Incremental stream", nil, "").Render(context.Background(), &base); err != nil {
+		t.Fatal(err)
+	}
 
 	// Extract the production SSE coalescer, rather than duplicating its scheduling.
 	var bubble bytes.Buffer
@@ -74,11 +77,14 @@ func runIncrementalChatBrowser(t *testing.T, script string) json.RawMessage {
 	const OriginalStreamWorker = window.Worker;
 	window.Worker = class extends OriginalStreamWorker { constructor(...args) {super(...args); this.addEventListener('message', event=>{window.streamWorkerReplies++; window.streamRenderMS += event.data.streamRenderMS || 0;});} };
 	`
-	baseJS := strings.ReplaceAll(source[start:end], "new Blob([workerSource]", "new Blob([workerSource + window.streamWorkerProbe]")
+	baseJS := strings.ReplaceAll(string(sourceBytes)+string(copyBytes), "new Blob([workerSource]", "new Blob([workerSource + window.streamWorkerProbe]")
 	sharedJS := shared.String()
 	sharedJS = strings.Replace(sharedJS, "function renderPreparedSegments() {", "preparationPhases = preparationPhases.map(window.measureStreamTime);\nfunction renderPreparedSegments() {", 1)
 	sharedJS = strings.Replace(sharedJS, "function fillLargeToolOutputChunks(done, fail) {", "renderSegment = window.measureStreamTime(renderSegment); finishRender = window.measureStreamTime(finishRender);\nfunction fillLargeToolOutputChunks(done, fail) {", 1)
-	styles := strings.Join(regexp.MustCompile(`(?s)<style>.*?</style>`).FindAllString(source, -1), "")
+	styles := strings.Join(regexp.MustCompile(`(?s)<style>.*?</style>`).FindAllString(base.String(), -1), "")
+	if styles == "" {
+		t.Fatal("missing production layout styles")
+	}
 	// Match the page's parser scripts: large Markdown workers import the math
 	// parser through its data attribute, even when the response contains no math.
 	diagnostics := `<script>
