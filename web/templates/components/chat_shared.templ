@@ -5858,6 +5858,12 @@ templ ChatAutoScrollScript() {
 			};
 
 			window.renderStreamingContent = function(container, textBuffer, yieldBetweenBatches, options) {
+                if (!window.renderChatMarkdown && window.ensureConversationRenderer) {
+                    return window.ensureConversationRenderer().then(function() {
+                        if (!container || !container.isConnected) return false;
+                        return window.renderStreamingContent(container, textBuffer, yieldBetweenBatches, options);
+                    });
+                }
 				// Inline thread initialization can run before the deferred virtual-list
 				// script. Wait for it before choosing the rendering path, especially
 				// for hidden workspaces whose first paint needs viewport coordination.
@@ -7514,6 +7520,11 @@ templ ChatAutoScrollScript() {
 		// Uses noTrim=true to preserve leading/trailing whitespace in individual text nodes,
 		// which is needed for whitespace-pre-wrap to render line breaks between DOM elements.
 		window.cleanBubbleContent = function(bubble) {
+            if (!window.markdownLineRanges && window.ensureConversationRenderer) {
+                return window.ensureConversationRenderer().then(function() {
+                    if (bubble && bubble.isConnected) return window.cleanBubbleContent(bubble);
+                });
+            }
 			var contentDivs = bubble.querySelectorAll('.whitespace-pre-wrap');
 			contentDivs.forEach(function(div) {
 				if (window.stripFinalStatusControlFromElement) window.stripFinalStatusControlFromElement(div);
@@ -7537,6 +7548,12 @@ templ ChatAutoScrollScript() {
 			// Clean all assistant messages in a container.
 			// Uses content signatures to avoid re-processing unchanged bubbles on each poll/morph swap.
 			window.cleanAssistantMessages = function(container) {
+                if (!window.renderChatMarkdown && window.ensureConversationRenderer) {
+                    return window.ensureConversationRenderer().then(function() {
+                        if (!container || !container.isConnected) return false;
+                        return window.cleanAssistantMessages(container);
+                    });
+                }
 				if (!container) return Promise.resolve([]);
 				var renderPromises = [];
 				// Handle chat-stream-content elements with data-raw-content (rendered by ChatBubble for completed assistant messages).

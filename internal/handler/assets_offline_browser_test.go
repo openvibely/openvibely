@@ -25,13 +25,22 @@ func TestAppAndLoginPagesLoadWithoutExternalNetworkInChrome(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().WithName("Offline Assets").Build()
 
-	probe := `<script>window.addEventListener('load', function() { setTimeout(function() {
+	probe := `<script>window.addEventListener('load', async function() {
 	  var problems = [];
-	  var isLogin = location.pathname.indexOf('/probe/login') === 0;
+	  var isLogin = location.pathname === '/probe/login';
 	  if (!isLogin) {
 	    if (!window.htmx) problems.push('htmx missing');
+	  }
+	  if (location.pathname === '/probe/chat') {
+	    try { await window.ensureConversationRenderer(); }
+	    catch (err) { problems.push(String(err)); }
 	    if (!window.marked) problems.push('marked missing');
 	    if (!window.hljs) problems.push('highlight.js missing');
+	    try {
+	      var rendered = document.createElement('div');
+	      rendered.innerHTML = window.renderChatMarkdown('**offline** <aside>literal</aside>');
+	      if (rendered.querySelector('strong')?.textContent !== 'offline' || rendered.querySelector('aside') || !rendered.textContent.includes('<aside>literal</aside>')) problems.push('incorrect Markdown or raw HTML rendering');
+	    } catch (err) { problems.push(String(err)); }
 	  }
 	  var button = document.createElement('button');
 	  button.className = 'btn btn-primary';
@@ -43,9 +52,10 @@ func TestAppAndLoginPagesLoadWithoutExternalNetworkInChrome(t *testing.T) {
 	    if (entry.name.indexOf(location.origin + '/') !== 0 && entry.name.indexOf('wails:') !== 0) problems.push('external request ' + entry.name);
 	  });
 	  fetch('/offline-result?page=' + encodeURIComponent(location.pathname) + '&status=' + (problems.length ? 'fail' : 'pass') + '&detail=' + encodeURIComponent(problems.join('; ')));
-	}, 300); });</script>`
+	});</script>`
 
 	pagesUnderTest := map[string]string{
+		"/probe/chat":  "/chat?project_id=" + project.ID,
 		"/probe/tasks": "/tasks?project_id=" + project.ID,
 		"/probe/login": "/login",
 	}

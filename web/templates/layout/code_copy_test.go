@@ -12,7 +12,7 @@ func TestCodeCopyClipboardAndFeedback(t *testing.T) {
 	if err != nil {
 		t.Skip("node required")
 	}
-	source, err := os.ReadFile("base.templ")
+	source, err := os.ReadFile("../../static/dist/code-copy.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,7 +21,7 @@ func TestCodeCopyClipboardAndFeedback(t *testing.T) {
 	if start < 0 {
 		t.Fatal("copy helpers missing")
 	}
-	end := strings.Index(text[start:], "// Listen for system theme changes")
+	end := len(text) - start
 	if end < 0 {
 		t.Fatal("copy helpers missing")
 	}

@@ -121,7 +121,7 @@ func TestBaseRuntimeModeAndChatLinkPolicyHooks(t *testing.T) {
 	if err := Base("Runtime", []models.Project{}, "").Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render web Base: %v", err)
 	}
-	html := buf.String()
+	html := buf.String() + conversationRendererSource(t)
 	for _, want := range []string{
 		`data-openvibely-runtime="web"`,
 		"window.chatLinkOpensOutsideApp = function(href)",
@@ -516,9 +516,9 @@ func TestChatMarkdownRendererUsesSharedCodeRangesAndEscapesRawHTML(t *testing.T)
 	if err := Base("Test", []models.Project{}, "").Render(context.Background(), &buf); err != nil {
 		t.Fatalf("failed to render Base: %v", err)
 	}
-	content := buf.String()
+	content := conversationRendererSource(t)
 	start := strings.Index(content, "window.configureChatMarked = function")
-	end := strings.Index(content, "// Add copy buttons")
+	end := len(content)
 	if start == -1 || end == -1 || end <= start {
 		t.Fatal("base layout must define shared Markdown code ranges before the chat renderer")
 	}
@@ -616,7 +616,7 @@ if (code.includes('<a ') || !code.includes('&lt;')) throw new Error('Code exampl
 		t.Fatalf("rendered Markdown safety helpers failed: %v\n%s", err, output)
 	}
 
-	generated, err := os.ReadFile("base_templ.go")
+	generated, err := os.ReadFile("../../static/dist/conversation-renderer.js")
 	if err != nil {
 		t.Fatalf("read generated base template: %v", err)
 	}
@@ -644,21 +644,21 @@ if (code.includes('<a ') || !code.includes('&lt;')) throw new Error('Code exampl
 		"/^on/i.test(attr.name)",
 		"javascript:|vbscript:|data:",
 	} {
-		if !strings.Contains(string(generated), snippet) {
+		if !strings.Contains(strconv.Quote(string(generated)), snippet) {
 			t.Fatalf("generated base template missing Markdown safety snippet %q", snippet)
 		}
 	}
-	if strings.Contains(string(generated), "window._chatCodeRangeWorkerTimeoutMS") {
+	if strings.Contains(strconv.Quote(string(generated)), "window._chatCodeRangeWorkerTimeoutMS") {
 		t.Fatal("slow code-range workers must remain asynchronous until their owning render is cancelled")
 	}
-	if strings.Contains(string(generated), "worker.onerror = function() { finish(window.renderChatMarkdown(text))") {
+	if strings.Contains(strconv.Quote(string(generated)), "worker.onerror = function() { finish(window.renderChatMarkdown(text))") {
 		t.Fatal("large Markdown worker failures must not synchronously parse the full document")
 	}
-	if strings.Contains(string(generated), "finish(window.codeRanges(text))") ||
-		strings.Contains(string(generated), "Promise.resolve(window.codeRanges(text))") {
+	if strings.Contains(strconv.Quote(string(generated)), "finish(window.codeRanges(text))") ||
+		strings.Contains(strconv.Quote(string(generated)), "Promise.resolve(window.codeRanges(text))") {
 		t.Fatal("large code-range worker failures must not synchronously scan the full document")
 	}
-	if !strings.Contains(string(generated), "html.length - chunkStart > 128 * 1024") {
+	if !strings.Contains(strconv.Quote(string(generated)), "html.length - chunkStart > 128 * 1024") {
 		t.Fatal("large sanitized HTML must be parsed in bounded top-level chunks")
 	}
 }
@@ -668,9 +668,9 @@ func TestLargeMarkdownAndCodeRangeWorkersCancelAndComplete(t *testing.T) {
 	if err := Base("Test", []models.Project{}, "").Render(context.Background(), &buf); err != nil {
 		t.Fatalf("failed to render Base: %v", err)
 	}
-	content := buf.String()
+	content := conversationRendererSource(t)
 	start := strings.Index(content, "window.configureChatMarked = function")
-	end := strings.Index(content, "// Add copy buttons")
+	end := len(content)
 	if start == -1 || end == -1 || end <= start {
 		t.Fatal("base layout must define Markdown worker helpers")
 	}
@@ -2265,5 +2265,30 @@ global.document = {querySelector: () => ({addEventListener: (event, fn) => {hand
 				t.Fatalf("virtual-row readiness: %v\n%s", err, output)
 			}
 		})
+	}
+}
+
+func conversationRendererSource(t *testing.T) string {
+	t.Helper()
+	source, err := os.ReadFile("../../static/dist/conversation-renderer.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(source)
+}
+
+func TestBaseDefersConversationAssets(t *testing.T) {
+	var out bytes.Buffer
+	if err := Base("Models", nil, "").Render(context.Background(), &out); err != nil {
+		t.Fatal(err)
+	}
+	html := out.String()
+	for _, source := range []string{"window.configureChatMarked = function", "window.markdownLineRanges = function", "window.copyCodeText =", `src="` + static.URL("vendor/marked.min.js") + `"`, `src="` + static.URL("vendor/highlight.min.js") + `"`, `src="` + static.URL("file-math-parser.js") + `"`} {
+		if strings.Contains(html, source) {
+			t.Fatalf("shell eagerly includes conversation code: %s", source)
+		}
+	}
+	if !strings.Contains(html, "window.ensureConversationRenderer = function()") {
+		t.Fatal("missing shared lazy loader")
 	}
 }

@@ -126,6 +126,8 @@ cp "$assets/thread-navigation.js" "$dist/thread-navigation.js"
 cp "$assets/thread-output-window.js" "$dist/thread-output-window.js"
 cp "$assets/live-transport.js" "$dist/live-transport.js"
 cp "$assets/thread-snapshots.js" "$dist/thread-snapshots.js"
+cp "$assets/code-copy.js" "$dist/code-copy.js"
+cp "$assets/conversation-renderer.js" "$dist/conversation-renderer.js"
 cp "$assets/chat-virtual-list.js" "$dist/chat-virtual-list.js"
 for entry in "${FILES[@]}"; do
   IFS='|' read -r dest url sha <<<"$entry"
