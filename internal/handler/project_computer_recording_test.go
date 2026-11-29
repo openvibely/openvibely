@@ -2,8 +2,10 @@ package handler
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
 	"encoding/json"
-	"github.com/openvibely/openvibely/internal/computerrecording"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"net/http"
@@ -11,15 +13,31 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/computerrecording"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
+
+type recordingLookupStore struct {
+	persistence.ThreadInputStore
+	afterLookup func(*models.ThreadInput)
+}
+
+func (s recordingLookupStore) GetByID(ctx context.Context, id string) (*models.ThreadInput, error) {
+	input, err := s.ThreadInputStore.GetByID(ctx, id)
+	if err == nil && input != nil {
+		s.afterLookup(input)
+	}
+	return input, err
+}
 
 func TestComputerRecordingPersistsAndQueuesOnce(t *testing.T) {
 	for _, tc := range []struct {
@@ -72,6 +90,10 @@ func TestComputerRecordingPersistsAndQueuesOnce(t *testing.T) {
 			require.NoError(t, db.Tasks.Create(t.Context(), task))
 			active := &models.Execution{TaskID: task.ID, AgentConfigID: config.ID, Status: models.ExecRunning}
 			require.NoError(t, db.Executions.Create(t.Context(), active))
+			recordingPath := filepath.Join(uploadsDir, "computer-teaching", fmt.Sprintf("%x.json", sha256.Sum256([]byte(p.ID+"/"+task.ID))))
+			var acknowledgments atomic.Int32
+			var failSave atomic.Bool
+			var failAck atomic.Bool
 			recorder := &computerrecording.Recorder{}
 			helper := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if !strings.HasSuffix(r.URL.Path, "/recording") {
@@ -103,7 +125,26 @@ func TestComputerRecordingPersistsAndQueuesOnce(t *testing.T) {
 						t.Errorf("image budget=%d, want %d for %s", in.Limit, want, expected.Model)
 					}
 					out, err = recorder.Finish(in.ID, in.Limit)
-				case "ack", "discard":
+					if failSave.Load() {
+						require.NoError(t, os.Remove(recordingPath))
+						require.NoError(t, os.Mkdir(recordingPath, 0700))
+					}
+				case "ack":
+					acknowledgments.Add(1)
+					data, readErr := os.ReadFile(recordingPath)
+					require.NoError(t, readErr)
+					var persisted computerTeachRecording
+					require.NoError(t, json.Unmarshal(data, &persisted))
+					require.Equal(t, "saved", persisted.State)
+					require.Empty(t, persisted.Steps)
+					require.Empty(t, persisted.Images)
+					if failAck.Load() {
+						http.Error(w, "ack unavailable", http.StatusServiceUnavailable)
+						return
+					}
+					err = recorder.Clear(in.ID)
+					out = recorder.Status()
+				case "discard":
 					err = recorder.Clear(in.ID)
 					out = recorder.Status()
 				default:
@@ -175,6 +216,22 @@ func TestComputerRecordingPersistsAndQueuesOnce(t *testing.T) {
 				// A later reduced context permits retrying the same recording.
 				require.NoError(t, db.Executions.SaveChatContextUsage(t.Context(), "task", task.ID, key, models.ChatContextUsage{ContextTokens: 1}))
 			}
+			// Fail the status rename after admission, leaving capture available.
+			if tc.name == "project_larger" {
+				stale, readErr := os.ReadFile(recordingPath)
+				require.NoError(t, readErr)
+				failSave.Store(true)
+				res, _ = send("POST", map[string]any{"action": "save", "id": r.ID}, "")
+				require.Equal(t, 500, res.Code)
+				require.Zero(t, acknowledgments.Load())
+				require.Equal(t, r.ID, recorder.Status().ID)
+				admitted, lookupErr := db.ThreadInputs.GetByID(t.Context(), "teach-"+r.ID)
+				require.NoError(t, lookupErr)
+				require.NotNil(t, admitted)
+				failSave.Store(false)
+				require.NoError(t, os.Remove(recordingPath))
+				require.NoError(t, os.WriteFile(recordingPath, stale, 0600))
+			}
 			res, _ = send("POST", map[string]any{"action": "save", "id": r.ID}, "")
 			require.Equal(t, 200, res.Code, res.Body.String())
 			res, _ = send("POST", map[string]any{"action": "save", "id": r.ID}, "")
@@ -196,6 +253,69 @@ func TestComputerRecordingPersistsAndQueuesOnce(t *testing.T) {
 			require.LessOrEqual(t, len(files), 31)
 			require.GreaterOrEqual(t, len(files), 3)
 			require.Empty(t, recorder.Status().ID, "raw frames must be acknowledged after queue admission")
+			require.EqualValues(t, 1, acknowledgments.Load())
+			// Recreate the pre-finalization file to model restart after admission.
+			for _, remote := range []bool{true, false} {
+				stale := r
+				stale.Steps = []string{"retained step"}
+				stale.Images = []string{"retained image"}
+				before := acknowledgments.Load()
+				// A foreign task's input must not recover this recording.
+				fresh.threadInputRepo = recordingLookupStore{db.ThreadInputs, func(input *models.ThreadInput) { input.TaskID = "other-task" }}
+				stale.Remote = false
+				require.NoError(t, writeTeachRecording(recordingPath, &stale))
+				res, state := send("GET", nil, "")
+				require.Equal(t, 200, res.Code)
+				require.Equal(t, "recording", state.State)
+				require.Equal(t, before, acknowledgments.Load())
+				h.threadInputRepo = fresh.threadInputRepo
+				res, _ = send("POST", map[string]any{"action": "save", "id": r.ID}, "")
+				require.Equal(t, 500, res.Code, "foreign task admission must not count as saved")
+				require.Equal(t, before, acknowledgments.Load())
+				h.threadInputRepo = db.ThreadInputs
+				stale.Remote = remote
+				require.NoError(t, writeTeachRecording(recordingPath, &stale))
+				// Make persistence fail only after the recovery lookup has read the file.
+				fresh.threadInputRepo = recordingLookupStore{db.ThreadInputs, func(input *models.ThreadInput) {
+					require.NoError(t, os.Remove(recordingPath))
+					require.NoError(t, os.Mkdir(recordingPath, 0700))
+				}}
+				res, _ = send("GET", nil, "")
+				require.Equal(t, 500, res.Code)
+				require.Equal(t, before, acknowledgments.Load())
+				require.NoError(t, os.Remove(recordingPath))
+				require.NoError(t, writeTeachRecording(recordingPath, &stale))
+				fresh.threadInputRepo = db.ThreadInputs
+				failAck.Store(true) // A remote acknowledgment failure is best-effort.
+				res, state = send("GET", nil, "")
+				require.Equal(t, 200, res.Code, res.Body.String())
+				require.Equal(t, "saved", state.State)
+				var response struct {
+					StepCount  int `json:"step_count"`
+					ImageCount int `json:"image_count"`
+				}
+				require.NoError(t, json.Unmarshal(res.Body.Bytes(), &response))
+				require.Zero(t, response.StepCount)
+				require.Zero(t, response.ImageCount)
+				saved, readErr := os.ReadFile(recordingPath)
+				require.NoError(t, readErr)
+				var persisted computerTeachRecording
+				require.NoError(t, json.Unmarshal(saved, &persisted))
+				require.Equal(t, "saved", persisted.State)
+				require.Empty(t, persisted.Steps)
+				require.Empty(t, persisted.Images)
+				if remote {
+					before++
+				}
+				require.Equal(t, before, acknowledgments.Load())
+				res, _ = send("POST", map[string]any{"action": "save", "id": r.ID}, "")
+				require.Equal(t, 200, res.Code)
+				require.Equal(t, before, acknowledgments.Load())
+			}
+			pending, listErr := db.ThreadInputs.ListPendingForTask(t.Context(), task.ID)
+			require.NoError(t, listErr)
+			require.Len(t, pending, 1)
+			require.Equal(t, "teach-"+r.ID, pending[0].ID)
 			res, _ = send("POST", map[string]any{"action": "discard", "id": r.ID}, "")
 			require.Equal(t, 409, res.Code)
 

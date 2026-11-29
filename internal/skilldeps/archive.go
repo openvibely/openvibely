@@ -69,26 +69,68 @@ func prepare(ctx context.Context, p Package, archive, root string) error {
 			return err
 		}
 		defer gz.Close()
-		reader := tar.NewReader(gz)
-		for {
-			h, err := reader.Next()
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				return err
-			}
-			if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeRegA && h.Typeflag != tar.TypeDir && h.Typeflag != tar.TypeSymlink {
-				return fmt.Errorf("unsupported archive entry type %d", h.Typeflag)
-			}
-			if err := x.entry(h.Name, h.FileInfo().Mode(), h.Size, reader, h.Linkname); err != nil {
-				return err
-			}
+		if err := extractTar(&x, gz, false); err != nil {
+			return err
 		}
 	default:
 		return errors.New("unsupported archive format")
 	}
 	return x.finishLinks()
+}
+
+// extractTar shares traversal and type admission. DEB payloads alone interpret
+// absolute symlink targets relative to the package root. The caller owns stream
+// cleanup and finalizes links after all payloads have used the same extractor.
+func extractTar(x *extractor, source io.Reader, debPayload bool) error {
+	reader := tar.NewReader(source)
+	for {
+		h, err := reader.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		name, target := h.Name, h.Linkname
+		typeContext := "archive entry"
+		if debPayload {
+			// Preserve DEB validation before type admission and link rebasing.
+			if err := x.ctx.Err(); err != nil {
+				return err
+			}
+			name, err = archiveEntryName(name, "DEB payload")
+			if err != nil {
+				return err
+			}
+			if name == "" {
+				continue
+			}
+			typeContext = "DEB payload"
+		}
+		if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeRegA && h.Typeflag != tar.TypeDir && h.Typeflag != tar.TypeSymlink {
+			return fmt.Errorf("unsupported %s type %d", typeContext, h.Typeflag)
+		}
+		if debPayload && h.Typeflag == tar.TypeSymlink {
+			target, err = rebaseDEBLink(name, target)
+			if err != nil {
+				return err
+			}
+		}
+		if err := x.entry(name, h.FileInfo().Mode(), h.Size, reader, target); err != nil {
+			return err
+		}
+	}
+}
+
+func archiveEntryName(name, context string) (string, error) {
+	name = strings.TrimSuffix(strings.TrimPrefix(name, "./"), "/")
+	if name == "" || name == "." {
+		return "", nil
+	}
+	if !safeRelative(name) {
+		return "", fmt.Errorf("unsafe %s path %q", context, name)
+	}
+	return name, nil
 }
 
 func (x *extractor) finishLinks() error {
@@ -130,12 +172,12 @@ func (x *extractor) entry(name string, mode os.FileMode, size int64, reader io.R
 	if err := x.ctx.Err(); err != nil {
 		return err
 	}
-	name = strings.TrimSuffix(strings.TrimPrefix(name, "./"), "/")
-	if name == "" || name == "." {
-		return nil
+	name, err := archiveEntryName(name, "archive")
+	if err != nil {
+		return err
 	}
-	if !safeRelative(name) {
-		return fmt.Errorf("unsafe archive path %q", name)
+	if name == "" {
+		return nil
 	}
 	x.count++
 	x.bytes += size

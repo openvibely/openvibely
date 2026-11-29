@@ -1672,22 +1672,7 @@ func appendAgentRootIndexEntry(body string, decl *SkillDeclaration) string {
 		return body
 	}
 	section := renderAgentRootIndexSection(decl)
-	trimmedBody := strings.TrimRight(body, "\n")
-	sections := splitSkillIndexSections(trimmedBody)
-	for _, existing := range sections {
-		if sectionHandle(existing) != agentKey {
-			continue
-		}
-		updated := strings.Replace(trimmedBody, strings.TrimRight(existing, "\n"), strings.TrimRight(section, "\n"), 1)
-		return strings.TrimRight(updated, "\n") + "\n"
-	}
-	if strings.TrimSpace(trimmedBody) == "" {
-		trimmedBody = "# Agents"
-	}
-	if strings.TrimSpace(trimmedBody) != "" {
-		trimmedBody += "\n\n"
-	}
-	return trimmedBody + section
+	return upsertIndexSection(body, agentKey, section, "# Agents")
 }
 
 func renderAgentRootIndexSection(decl *SkillDeclaration) string {
@@ -1732,6 +1717,10 @@ func appendSkillIndexEntry(body string, decl *SkillDeclaration) string {
 		return body
 	}
 	section := renderSkillIndexSection(decl)
+	return upsertIndexSection(body, handle, section, "# Standalone Skills")
+}
+
+func upsertIndexSection(body, handle, section, defaultHeading string) string {
 	trimmed := strings.TrimRight(body, "\n")
 	for _, existing := range splitSkillIndexSections(trimmed) {
 		if sectionHandle(existing) != handle {
@@ -1741,7 +1730,7 @@ func appendSkillIndexEntry(body string, decl *SkillDeclaration) string {
 		return strings.TrimRight(updated, "\n") + "\n"
 	}
 	if strings.TrimSpace(trimmed) == "" {
-		trimmed = "# Standalone Skills"
+		trimmed = defaultHeading
 	}
 	if strings.TrimSpace(trimmed) != "" {
 		trimmed += "\n\n"

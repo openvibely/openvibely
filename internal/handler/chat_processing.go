@@ -3819,10 +3819,7 @@ func (h *Handler) executeChatScheduleRequests(ctx context.Context, projectID str
 		formatSuccess: func(req service.ScheduleTaskRequest, result *service.ScheduleActionResult) string {
 			repeatDesc := service.FormatRepeatPattern(result.Schedule.RepeatType, result.Schedule.RepeatInterval)
 			if result.Schedule.RepeatType == models.RepeatWeekly && len(req.Days) > 0 {
-				repeatDesc = fmt.Sprintf("weekly on %s", strings.Join(req.Days, ", "))
-				if result.Schedule.RepeatInterval > 1 {
-					repeatDesc = fmt.Sprintf("every %d weeks on %s", result.Schedule.RepeatInterval, strings.Join(req.Days, ", "))
-				}
+				repeatDesc += " on " + strings.Join(req.Days, ", ")
 			}
 			applog.Infof("[handler] executeChatScheduleRequests scheduled task=%s schedule=%s at %s repeat=%s", result.Task.ID, result.Schedule.ID, req.Time, result.Schedule.RepeatType)
 			return fmt.Sprintf("- Scheduled task \"%s\" [TASK_ID:%s] at %s (%s)", result.Task.Title, result.Task.ID, req.Time, repeatDesc)

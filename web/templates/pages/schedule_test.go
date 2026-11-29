@@ -1747,3 +1747,36 @@ func TestScheduleContentClearContextDefaultsChecked(t *testing.T) {
 		t.Fatal("new scheduled task form must default clear context to checked")
 	}
 }
+
+func TestScheduleContentSubDailyRepeatLabels(t *testing.T) {
+	for _, tc := range []struct {
+		repeatType models.RepeatType
+		interval   int
+		want       string
+	}{
+		{models.RepeatSeconds, 1, "every second"},
+		{models.RepeatSeconds, 30, "every 30 seconds"},
+		{models.RepeatMinutes, 1, "every minute"},
+		{models.RepeatMinutes, 5, "every 5 minutes"},
+		{models.RepeatHours, 1, "every hour"},
+		{models.RepeatHours, 2, "every 2 hours"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			runAt := time.Now().Local().Truncate(time.Hour)
+			tasks := []persistence.TaskWithSchedule{{
+				Task: models.Task{ID: "task-1", ProjectID: "p1", Title: "Recurring task"},
+				Schedule: &models.Schedule{
+					ID: "sched-1", TaskID: "task-1", RunAt: runAt, NextRun: &runAt,
+					RepeatType: tc.repeatType, RepeatInterval: tc.interval, Enabled: true,
+				},
+			}}
+			var buf bytes.Buffer
+			if err := ScheduleContent(&models.Project{ID: "p1"}, tasks, 0, nil, nil).Render(context.Background(), &buf); err != nil {
+				t.Fatalf("render schedule content: %v", err)
+			}
+			if !strings.Contains(buf.String(), ">"+tc.want+"</div>") {
+				t.Errorf("calendar card missing recurrence label %q", tc.want)
+			}
+		})
+	}
+}

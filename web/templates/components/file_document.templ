@@ -12,6 +12,8 @@ func fileDocumentBlockStyle(block filecontent.DocumentBlock)string{
 func fileDocumentTwips(value int)string{if value < -20000 || value > 20000{return ""};if value==0{return ""};return fmt.Sprintf("%.2fpx",float64(value)/15)}
 func fileDocumentBlockClass(block filecontent.DocumentBlock)string{classes:=[]string{};if block.List{classes=append(classes,"result-document-list");if block.ListOrdered{classes=append(classes,"result-document-list-ordered")}};return strings.Join(classes," ")}
 func fileDocumentListMarker(block filecontent.DocumentBlock)string{if block.ListMarker!=""{return block.ListMarker};return "•"}
+// Render tabs as fixed visible spacing without relying on inherited whitespace CSS.
+func fileDocumentRunText(text string) string { return strings.ReplaceAll(text, "\t", "\u00a0\u00a0\u00a0\u00a0") }
 templ FileDocumentRuns(runs []filecontent.DocumentRun){
  for _,run:=range runs {
   if run.BookmarkID!="" {
@@ -23,11 +25,11 @@ templ FileDocumentRuns(runs []filecontent.DocumentRun){
   } else if run.ImageDataURI!="" {
    <img class="doc-run-image" src={templ.SafeURL(run.ImageDataURI)} alt={run.ImageAlt}/>
   } else if strings.HasPrefix(run.Link,"#doc-bookmark-") {
-   <a href={templ.SafeURL(run.Link)}><span class={fileDocumentRunClass(run)}>{run.Text}</span></a>
+   <a href={templ.SafeURL(run.Link)}><span class={fileDocumentRunClass(run)}>{fileDocumentRunText(run.Text)}</span></a>
   } else if run.Link!="" {
-   <a href={templ.SafeURL(run.Link)} target="_blank" rel="noopener"><span class={fileDocumentRunClass(run)}>{run.Text}</span></a>
+   <a href={templ.SafeURL(run.Link)} target="_blank" rel="noopener"><span class={fileDocumentRunClass(run)}>{fileDocumentRunText(run.Text)}</span></a>
   } else {
-   <span class={fileDocumentRunClass(run)}>{run.Text}</span>
+   <span class={fileDocumentRunClass(run)}>{fileDocumentRunText(run.Text)}</span>
   }
  }
 }

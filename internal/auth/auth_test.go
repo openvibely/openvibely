@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -206,30 +207,70 @@ func TestVerifyTokenMalformed(t *testing.T) {
 }
 
 func TestCookieAttributes(t *testing.T) {
-	cfg := testConfig()
-	cookie := cfg.SessionCookie("token", true)
-	if !cookie.HttpOnly {
-		t.Fatal("expected HttpOnly cookie")
-	}
-	if cookie.SameSite != http.SameSiteLaxMode {
-		t.Fatalf("expected SameSite=Lax, got %v", cookie.SameSite)
-	}
-	if cookie.Path != "/" {
-		t.Fatalf("expected path '/', got %q", cookie.Path)
-	}
-	if !cookie.Secure {
-		t.Fatal("expected secure cookie")
+	for _, name := range []string{"", "custom_session"} {
+		for _, secure := range []bool{false, true} {
+			for _, tc := range []struct {
+				name   string
+				ttl    time.Duration
+				maxAge int
+			}{
+				{"default", 0, 86400},
+				{"negative", -time.Second, 86400},
+				{"custom", 90*time.Minute + 500*time.Millisecond, 5400},
+			} {
+				t.Run(name+"/secure="+strconv.FormatBool(secure)+"/ttl="+tc.name, func(t *testing.T) {
+					cfg := Config{CookieName: name, SessionTTL: tc.ttl}
+					cookie := cfg.SessionCookie("token", secure)
+					wantName := name
+					if wantName == "" {
+						wantName = DefaultCookieName
+					}
+					if cookie.Name != wantName || cookie.Path != "/" || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode || cookie.Secure != secure {
+						t.Fatalf("unexpected cookie identity or policy: %+v", cookie)
+					}
+					if cookie.Value != "token" || cookie.MaxAge != tc.maxAge || !cookie.Expires.IsZero() {
+						t.Fatalf("unexpected issuance lifetime or value: %+v", cookie)
+					}
+					another := cfg.SessionCookie("other-token", secure)
+					if another == cookie || cookie.Value != "token" {
+						t.Fatal("issuing another cookie must return an independent instance")
+					}
+				})
+			}
+		}
 	}
 }
 
 func TestClearSessionCookie(t *testing.T) {
-	cfg := testConfig()
-	cookie := cfg.ClearSessionCookie(false)
-	if cookie.MaxAge != -1 {
-		t.Fatalf("expected MaxAge=-1, got %d", cookie.MaxAge)
-	}
-	if cookie.Value != "" {
-		t.Fatalf("expected empty value, got %q", cookie.Value)
+	for _, name := range []string{"", "custom_session"} {
+		for _, secure := range []bool{false, true} {
+			t.Run(name+"/secure="+strconv.FormatBool(secure), func(t *testing.T) {
+				cfg := Config{CookieName: name, SessionTTL: time.Hour}
+				issued := cfg.SessionCookie("token", secure)
+				before := *issued
+				cookie := cfg.ClearSessionCookie(secure)
+				if cookie.Name != issued.Name || cookie.Path != issued.Path || cookie.HttpOnly != issued.HttpOnly || cookie.SameSite != issued.SameSite || cookie.Secure != issued.Secure {
+					t.Fatalf("clearing cookie policy differs from issuance: issued=%+v cleared=%+v", issued, cookie)
+				}
+				if cookie.Value != "" || cookie.MaxAge != -1 || !cookie.Expires.Equal(time.Unix(0, 0)) {
+					t.Fatalf("unexpected deletion lifetime or value: %+v", cookie)
+				}
+				another := cfg.ClearSessionCookie(secure)
+				if cookie == issued || another == issued || another == cookie {
+					t.Fatal("cookie constructors must return independent instances")
+				}
+				cookie.Name = "changed"
+				cookie.Value = "changed"
+				cookie.MaxAge = 123
+				cookie.Expires = time.Now()
+				if !reflect.DeepEqual(*issued, before) {
+					t.Fatalf("clearing or mutating a cookie changed the issued cookie: %+v", issued)
+				}
+				if another.Name != before.Name || another.Value != "" || another.MaxAge != -1 || !another.Expires.Equal(time.Unix(0, 0)) {
+					t.Fatalf("mutating a cookie changed another clearing cookie: %+v", another)
+				}
+			})
+		}
 	}
 }
 

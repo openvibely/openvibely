@@ -3,7 +3,9 @@ package update
 import (
 	"archive/tar"
 	"archive/zip"
+	"bufio"
 	"bytes"
+	"compress/flate"
 	"compress/gzip"
 	"context"
 	"encoding/hex"
@@ -1033,15 +1035,17 @@ func packagedBinaryFormat(target Target, goos string) (string, error) {
 	return format, nil
 }
 
-func extractPackagedBinary(reader io.Reader, archiveSize int64, format, destination string) (err error) {
+func extractPackagedBinary(archive *os.File, archiveSize int64, format, destination string) (err error) {
 	if archiveSize <= 0 || archiveSize > maxPackagedBinarySize {
 		return errors.New("binary package size is invalid")
 	}
-	archive, err := io.ReadAll(io.LimitReader(reader, archiveSize+1))
+	// Stat the same opened, verified file used for extraction; do not reopen by
+	// pathname or allocate a buffer proportional to the compressed archive.
+	info, err := archive.Stat()
 	if err != nil {
 		return err
 	}
-	if int64(len(archive)) != archiveSize {
+	if info.Size() != archiveSize {
 		return errors.New("binary package size changed after verification")
 	}
 	partial := destination + ".partial"
@@ -1057,12 +1061,18 @@ func extractPackagedBinary(reader io.Reader, archiveSize int64, format, destinat
 	var payload io.Reader
 	var mode os.FileMode
 	var expectedSize int64
+	var validateRemainder func() error
 	switch format {
 	case "zip":
-		zr, openErr := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+		zr, openErr := zip.NewReader(archive, archiveSize)
 		if openErr != nil {
 			return openErr
 		}
+		// The default inflater buffers only 4 KiB. Amortize file reads while
+		// keeping memory independent of the compressed package size.
+		zr.RegisterDecompressor(zip.Deflate, func(r io.Reader) io.ReadCloser {
+			return flate.NewReader(bufio.NewReaderSize(r, 128<<10))
+		})
 		var entry *zip.File
 		for _, candidate := range zr.File {
 			if ignoredPackagedArchiveEntry(candidate.Name, candidate.FileInfo().IsDir(), 0) {
@@ -1086,7 +1096,7 @@ func extractPackagedBinary(reader io.Reader, archiveSize int64, format, destinat
 		defer rc.Close()
 		payload, mode, expectedSize = rc, entry.Mode(), int64(entry.UncompressedSize64)
 	case "tar.gz":
-		gz, openErr := gzip.NewReader(bytes.NewReader(archive))
+		gz, openErr := gzip.NewReader(bufio.NewReaderSize(io.NewSectionReader(archive, 0, archiveSize), 128<<10))
 		if openErr != nil {
 			return openErr
 		}
@@ -1108,25 +1118,29 @@ func extractPackagedBinary(reader io.Reader, archiveSize int64, format, destinat
 			return errors.New("binary tar package contains an invalid executable entry")
 		}
 		payload, mode, expectedSize = io.LimitReader(tr, header.Size), os.FileMode(header.Mode), header.Size
-		defer func() {
-			if err == nil {
-				for {
-					next, nextErr := tr.Next()
-					if nextErr == io.EOF {
-						return
+		validateRemainder = func() error {
+			for {
+				next, nextErr := tr.Next()
+				if nextErr == io.EOF {
+					// TAR EOF need not consume the gzip trailer. Read through
+					// gzip EOF to check its checksum and detect truncation.
+					n, drainErr := io.Copy(io.Discard, io.LimitReader(gz, maxPackagedBinarySize+1))
+					if drainErr != nil {
+						return drainErr
 					}
-					if nextErr != nil {
-						err = errors.New("binary tar package must contain exactly one executable")
-						return
+					if n > maxPackagedBinarySize {
+						return errors.New("binary package trailing data is too large")
 					}
-					if ignoredPackagedArchiveEntry(next.Name, next.FileInfo().IsDir(), next.Typeflag) {
-						continue
-					}
-					err = errors.New("binary tar package must contain exactly one executable")
-					return
+					return nil
+				}
+				if nextErr != nil {
+					return nextErr
+				}
+				if !ignoredPackagedArchiveEntry(next.Name, next.FileInfo().IsDir(), next.Typeflag) {
+					return errors.New("binary tar package must contain exactly one executable")
 				}
 			}
-		}()
+		}
 	default:
 		return errors.New("unsupported binary package format")
 	}
@@ -1148,6 +1162,11 @@ func extractPackagedBinary(reader io.Reader, archiveSize int64, format, destinat
 	}
 	if closeErr != nil {
 		return closeErr
+	}
+	if validateRemainder != nil {
+		if err := validateRemainder(); err != nil {
+			return err
+		}
 	}
 	if err := os.Rename(partial, destination); err != nil {
 		return err

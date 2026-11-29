@@ -755,3 +755,61 @@ func TestSlugifySkillName(t *testing.T) {
 		})
 	}
 }
+
+func TestIndexEntryUpsert(t *testing.T) {
+	for _, wrapper := range []struct {
+		name    string
+		append  func(string, *SkillDeclaration) string
+		heading string
+		link    string
+	}{
+		{"agent", appendAgentRootIndexEntry, "# Agents", "verify/SKILLS.md"},
+		{"standalone_skill", appendSkillIndexEntry, "# Standalone Skills", "verify/SKILL.md"},
+	} {
+		t.Run(wrapper.name, func(t *testing.T) {
+			decl := &SkillDeclaration{
+				Agent: AgentDeclaration{Key: "verify", Name: "Verify Updated", Description: "new description"},
+				Skill: SkillBlock{Key: "verify", Name: "Verify Updated", Description: "new description"},
+			}
+			section := "## verify\n\n[Verify Updated](" + wrapper.link + ") — new description\n"
+			intro := "# Custom Index\n\nIntroductory text.\n\n"
+			neighbor := "## verify_extended\n\n[Extended](extended.md) — keep me\n"
+			old := "## verify\n\n[Old](old.md) — old description\n"
+			for _, tc := range []struct {
+				name, body, want string
+			}{
+				{"empty", "", wrapper.heading + "\n\n" + section},
+				{"whitespace", " \t\n \n\n", wrapper.heading + "\n\n" + section},
+				{"append_no_newline", "Introduction", "Introduction\n\n" + section},
+				{"append_one_newline", "Introduction\n", "Introduction\n\n" + section},
+				{"append_trailing_blanks", "Introduction\n\n\n", "Introduction\n\n" + section},
+				{"prefix_is_not_match", intro + neighbor, intro + neighbor + "\n" + section},
+				{"replace_with_neighbors", intro + neighbor + "\n" + old + "\n## after\n\nKeep after.\n", intro + neighbor + "\n" + section + "\n## after\n\nKeep after.\n"},
+				{"replace_trailing_blanks", intro + old + "\n\n", intro + section},
+				{"replace_first_duplicate", intro + old + "\n" + old + "\n\n", intro + section + "\n" + old},
+				{"reimport", intro + section, intro + section},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					if got := wrapper.append(tc.body, decl); got != tc.want {
+						t.Fatalf("index body = %q; want %q", got, tc.want)
+					}
+				})
+			}
+			for _, key := range []string{"", " \t"} {
+				empty := &SkillDeclaration{Agent: AgentDeclaration{Key: key}, Skill: SkillBlock{Key: key}}
+				body := intro + old + "\n\n"
+				if got := wrapper.append(body, empty); got != body {
+					t.Fatalf("empty key %q changed body: %q", key, got)
+				}
+			}
+		})
+	}
+}
+
+func TestAppendAgentSkillIndexEntryPreservesExistingEntry(t *testing.T) {
+	body := "# Agent Skills\n\n## backend/verify\n\n[Old](skills/verify/SKILL.md) — old description\n\n\n"
+	decl := &SkillDeclaration{Skill: SkillBlock{Key: "verify", Name: "Updated", Description: "new description"}}
+	if got := appendAgentSkillIndexEntry(body, "backend", decl); got != body {
+		t.Fatalf("existing agent-owned skill changed: %q; want %q", got, body)
+	}
+}
