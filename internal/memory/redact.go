@@ -27,7 +27,8 @@ var redactionPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----`),
 }
 
-// Redact returns a copy of input with likely secrets replaced by "[REDACTED]".
+// Redact returns input with likely secrets replaced by "[REDACTED]".
+// If no patterns match, it returns the original string without copying it.
 // It is intentionally lossy: callers must not rely on round-tripping the
 // redacted text. Memory writers run all extraction output through Redact
 // before persisting.
@@ -37,7 +38,21 @@ func Redact(input string) string {
 	}
 	out := input
 	for _, re := range redactionPatterns {
-		out = re.ReplaceAllString(out, "[REDACTED]")
+		// Skip replacement buffers for patterns that do not match. For late
+		// secrets, start replacement at the first match to avoid scanning
+		// the entire benign prefix twice. These patterns have no
+		// start anchors or empty matches; their first match remains valid
+		// at the beginning of this suffix (including word boundaries).
+		if first := re.FindStringIndex(out); first != nil {
+			if first[0] <= len(out)/16 {
+				// For early matches, avoid copying an almost-full suffix and
+				// then joining it to the prefix. Bound the rescanned prefix
+				// to 1/16 of the input; late matches still skip that scan.
+				out = re.ReplaceAllString(out, "[REDACTED]")
+			} else {
+				out = out[:first[0]] + re.ReplaceAllString(out[first[0]:], "[REDACTED]")
+			}
+		}
 	}
 	return out
 }
