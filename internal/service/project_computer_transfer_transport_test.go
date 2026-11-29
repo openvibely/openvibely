@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/openvibely/openvibely/internal/testutil/transferbench"
 	"github.com/stretchr/testify/require"
 )
 
@@ -64,12 +63,12 @@ func TestComputerDownloadUntrustedLengthAndClose(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			svc.client = &http.Client{Transport: transferRoundTrip(func(r *http.Request) (*http.Response, error) {
-				res := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/octet-stream"}}, ContentLength: 1, Body: io.NopCloser(io.LimitReader(transferbench.Pattern{}, computerTransferLimit+1))}
+				res := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/octet-stream"}}, ContentLength: 1, Body: io.NopCloser(io.LimitReader(transferTestPattern{}, computerTransferLimit+1))}
 				switch kind {
 				case "long header":
 					res.ContentLength = computerTransferLimit + 100
 				case "close":
-					res.Body = transferCloseError{io.LimitReader(transferbench.Pattern{}, 10)}
+					res.Body = transferCloseError{io.LimitReader(transferTestPattern{}, 10)}
 				case "cancel during read":
 					res.Body = io.NopCloser(&transferCancelReader{cancel: cancel})
 				}

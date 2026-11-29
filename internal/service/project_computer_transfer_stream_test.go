@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/openvibely/openvibely/internal/testutil/transferbench"
 	"github.com/stretchr/testify/require"
 )
 
@@ -21,7 +20,7 @@ func TestComputerTransferStreamingBoundaries(t *testing.T) {
 		for _, size := range []int64{0, computerTransferLimit, computerTransferLimit + 1} {
 			t.Run(fmt.Sprintf("%s/%d", direction, size), func(t *testing.T) {
 				expected := sha256.New()
-				_, err := io.CopyN(expected, transferbench.Pattern{}, size)
+				_, err := io.CopyN(expected, transferTestPattern{}, size)
 				require.NoError(t, err)
 				uploaded := make(chan []byte, 1)
 				_, svc, p, _ := computerParityFixture(t, func(w http.ResponseWriter, r *http.Request) {
@@ -38,13 +37,13 @@ func TestComputerTransferStreamingBoundaries(t *testing.T) {
 					w.Header().Set("Content-Type", "application/octet-stream")
 					// Explicit flushing forces chunked encoding, without a trusted size header.
 					w.(http.Flusher).Flush()
-					_, _ = io.CopyN(w, transferbench.Pattern{}, size)
+					_, _ = io.CopyN(w, transferTestPattern{}, size)
 				})
 				local := filepath.Join(p.RepoPath, "payload")
 				if direction == "to_computer" {
 					f, err := os.Create(local)
 					require.NoError(t, err)
-					_, err = io.CopyN(f, transferbench.Pattern{}, size)
+					_, err = io.CopyN(f, transferTestPattern{}, size)
 					require.NoError(t, err)
 					require.NoError(t, f.Close())
 				}
@@ -116,4 +115,14 @@ func TestComputerDownloadFailureLeavesNoDestination(t *testing.T) {
 			}
 		})
 	}
+}
+
+// transferTestPattern supplies deterministic bytes without retaining a payload.
+type transferTestPattern struct{}
+
+func (transferTestPattern) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 0x5a
+	}
+	return len(p), nil
 }

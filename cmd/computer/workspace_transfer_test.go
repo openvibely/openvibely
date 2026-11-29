@@ -17,8 +17,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/openvibely/openvibely/internal/testutil/transferbench"
 )
 
 type closeFailedTransfer struct{ io.Reader }
@@ -36,7 +34,7 @@ func TestWorkspacePUTStreaming(t *testing.T) {
 				t.Setenv("OPENVIBELY_ISOLATED", "")
 				mux := http.NewServeMux()
 				workspaceRoutes(mux)
-				req := httptest.NewRequest(http.MethodPut, "/files?path=Files/out", io.LimitReader(transferbench.Pattern{}, size))
+				req := httptest.NewRequest(http.MethodPut, "/files?path=Files/out", io.LimitReader(transferTestPattern{}, size))
 				req.ContentLength = length
 				res := httptest.NewRecorder()
 				mux.ServeHTTP(res, req)
@@ -63,7 +61,7 @@ func TestWorkspacePUTStreaming(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				_, _ = io.CopyN(want, transferbench.Pattern{}, size)
+				_, _ = io.CopyN(want, transferTestPattern{}, size)
 				if n != size || string(got.Sum(nil)) != string(want.Sum(nil)) {
 					t.Fatal("payload changed")
 				}
@@ -78,10 +76,10 @@ func TestWorkspacePUTFailureCleanup(t *testing.T) {
 			t.Setenv("OPENVIBELY_ISOLATED", "")
 			mux := http.NewServeMux()
 			workspaceRoutes(mux)
-			req := httptest.NewRequest(http.MethodPut, "/files?path=out", io.LimitReader(transferbench.Pattern{}, 100))
+			req := httptest.NewRequest(http.MethodPut, "/files?path=out", io.LimitReader(transferTestPattern{}, 100))
 			switch kind {
 			case "close":
-				req.Body = closeFailedTransfer{io.LimitReader(transferbench.Pattern{}, 100)}
+				req.Body = closeFailedTransfer{io.LimitReader(transferTestPattern{}, 100)}
 			case "interrupted":
 				req.Body = io.NopCloser(interruptedTransfer{})
 			case "cancel":
@@ -165,7 +163,7 @@ func TestWorkspacePUTStalledOverflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := io.CopyN(conn, transferbench.Pattern{}, transferLimit+1); err != nil {
+	if _, err := io.CopyN(conn, transferTestPattern{}, transferLimit+1); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := io.WriteString(conn, "\r\n"); err != nil {
@@ -187,4 +185,14 @@ func TestWorkspacePUTStalledOverflow(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, "Files/out")); !os.IsNotExist(err) {
 		t.Fatal("partial destination", err)
 	}
+}
+
+// transferTestPattern supplies deterministic bytes without retaining a payload.
+type transferTestPattern struct{}
+
+func (transferTestPattern) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 0x5a
+	}
+	return len(p), nil
 }

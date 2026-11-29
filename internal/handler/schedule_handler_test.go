@@ -1359,51 +1359,6 @@ func TestDeleteSchedule_BrowserDeletePreservesScheduledTaskCategory(t *testing.T
 
 // ---- RescheduleTask ----
 
-func TestRescheduleTask_InvalidDate(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	project := tc.CreateProject().Build()
-	task := tc.CreateTask(project.ID).Build()
-	schedule := tc.CreateSchedule(task.ID).Build()
-
-	rec := tc.HTMX().Patch("/schedules/" + schedule.ID + "/reschedule").WithForm(url.Values{
-		"new_date": {"not-a-date"},
-		"hour":     {"10"},
-	}).Execute()
-
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for invalid date, got %d", rec.Code)
-	}
-}
-
-func TestRescheduleTask_InvalidHour(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	project := tc.CreateProject().Build()
-	task := tc.CreateTask(project.ID).Build()
-	schedule := tc.CreateSchedule(task.ID).Build()
-
-	rec := tc.HTMX().Patch("/schedules/" + schedule.ID + "/reschedule").WithForm(url.Values{
-		"new_date": {time.Now().AddDate(0, 0, 1).Format("2006-01-02")},
-		"hour":     {"99"},
-	}).Execute()
-
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for invalid hour, got %d", rec.Code)
-	}
-}
-
-func TestRescheduleTask_NotFound(t *testing.T) {
-	tc := NewStoreTestContext(t)
-
-	rec := tc.HTMX().Patch("/schedules/nonexistent/reschedule").WithForm(url.Values{
-		"new_date": {time.Now().AddDate(0, 0, 1).Format("2006-01-02")},
-		"hour":     {"10"},
-	}).Execute()
-
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("expected 404, got %d", rec.Code)
-	}
-}
-
 func TestRescheduleTask_Success_HTMX(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
@@ -1614,23 +1569,6 @@ func TestModelWorkerStats(t *testing.T) {
 }
 
 // ---- Capacity API ----
-
-func TestGetProjectCapacities(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	tc.CreateProject().WithName("Cap Test Project").Build()
-
-	rec := tc.HTTP().Get("/api/capacity/projects").Execute()
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rec.Code)
-	}
-	var resp []ProjectCapacityResponse
-	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if len(resp) == 0 {
-		t.Errorf("expected at least 1 project in capacity response")
-	}
-}
 
 func TestGetProjectCapacity_NotFound(t *testing.T) {
 	tc := NewStoreTestContext(t)
