@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -40,14 +41,24 @@ type fileVersion struct {
 }
 
 func version(path string) (fileVersion, error) {
-	data, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if os.IsNotExist(err) {
 		return fileVersion{}, nil
 	}
 	if err != nil {
 		return fileVersion{}, err
 	}
-	return fileVersion{true, sha256.Sum256(data)}, nil
+	defer file.Close()
+
+	hash := sha256.New()
+	// Hide File.WriteTo so CopyBuffer always uses this bounded, per-call buffer.
+	buffer := make([]byte, 64*1024)
+	if _, err := io.CopyBuffer(hash, struct{ io.Reader }{file}, buffer); err != nil {
+		return fileVersion{}, err
+	}
+	result := fileVersion{Exists: true}
+	hash.Sum(result.Hash[:0])
+	return result, nil
 }
 
 // FileSession remembers what a maintenance model has actually read. A lock alone

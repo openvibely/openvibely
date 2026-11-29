@@ -254,7 +254,7 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 				// For non-image files, add as text context
 				content = append(content, map[string]interface{}{
 					"type": "text",
-					"text": fmt.Sprintf("--- File: %s ---\n%s\n--- End of %s ---", att.FileName, string(data), att.FileName),
+					"text": attachment.FormatText(att.FileName, data),
 				})
 			}
 		}
