@@ -146,7 +146,7 @@ func TestFinalJPEGResizePreservesTranslucentColor(t *testing.T) {
 	require.NoError(t, err)
 	limits := limitsFor(models.ImageResize2000)
 	limits.bytes = 10_000 // Force the final resize without a multi-megabyte fixture.
-	out, err := prepareImageWithConfig(InputFile{Data: input.Bytes()}, models.ImageResize2000, limits, config, "png")
+	out, _, err := prepareImageWithConfig(InputFile{Data: input.Bytes()}, models.ImageResize2000, limits, config, "png")
 	require.NoError(t, err)
 	require.LessOrEqual(t, len(out.Data), limits.bytes)
 	got, err := jpeg.Decode(bytes.NewReader(out.Data))
@@ -285,7 +285,7 @@ func TestTriangleDownsamplingPreservesDetailAndRGBProfile(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, bytes.Contains(out.Data, iccp))
 	out.Data = append(out.Data, make([]byte, softImageByteLimit)...)
-	out = applyCompressionTarget(out)
+	out = applyCompressionTarget(out, nil)
 	require.Equal(t, "image/jpeg", out.MediaType)
 	require.Contains(t, string(jpegProfileSegments(out.Data, false)), string(append(make([]byte, 16), "RGB "...)))
 }
@@ -467,7 +467,7 @@ func TestPreparedJPEGKeepsMultipartRGBProfile(t *testing.T) {
 		require.Equal(t, image.Rect(0, 0, tc.width, tc.height), decoded.Bounds())
 		if tc.profile == models.ImageResize2000 {
 			out.Data = append(out.Data, make([]byte, softImageByteLimit)...)
-			out = applyCompressionTarget(out)
+			out = applyCompressionTarget(out, nil)
 			require.LessOrEqual(t, len(out.Data), softImageByteLimit)
 			require.Equal(t, expected, jpegProfileSegments(out.Data, false))
 		}

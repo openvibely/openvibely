@@ -414,3 +414,57 @@ func TestInlineTextMediaSerialization(t *testing.T) {
 		})
 	}
 }
+
+func TestTextAttachmentFormatting(t *testing.T) {
+	for _, tt := range []struct{ name, filename, data, want string }{
+		{"ordinary", "notes.txt", "hello\n", "--- File: notes.txt ---\nhello\n\n--- End of notes.txt ---"},
+		{"empty", "empty.txt", "", "--- File: empty.txt ---\n\n--- End of empty.txt ---"},
+		{"unicode and spaces", "日本語 notes.txt", " café 世界\n\"<>&\" ", "--- File: 日本語 notes.txt ---\n café 世界\n\"<>&\" \n--- End of 日本語 notes.txt ---"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			att := &FileAttachment{FileName: tt.filename, MediaType: "text/plain", Data: []byte(tt.data)}
+			block, err := att.toInputContent()
+			if err != nil || len(block) != 2 || block["type"] != "input_text" || block["text"] != tt.want {
+				t.Fatalf("block = %#v, error = %v; want exact text %q", block, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestTextAttachmentLoadingAndLimit(t *testing.T) {
+	for _, size := range []int{100 * 1024, 100*1024 + 1} {
+		data := make([]byte, size)
+		for i := range data {
+			data[i] = 'x'
+		}
+		att := &FileAttachment{FileName: "limit.txt", MediaType: "text/plain", Data: data}
+		block, err := att.toInputContent()
+		if size > 100*1024 {
+			if err == nil {
+				t.Fatal("expected oversized text error")
+			}
+		} else if err != nil || block["text"] != "--- File: limit.txt ---\n"+string(data)+"\n--- End of limit.txt ---" {
+			t.Fatalf("boundary text was rejected or changed: %v", err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "on disk.txt")
+	if err := os.WriteFile(path, []byte("disk contents"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	att := &FileAttachment{FileName: "display name.txt", MediaType: "text/plain", FilePath: path}
+	block, err := att.toInputContent()
+	if err != nil || block["text"] != "--- File: display name.txt ---\ndisk contents\n--- End of display name.txt ---" {
+		t.Fatalf("disk block = %#v, error = %v", block, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := att.toInputContent(); err == nil {
+		t.Fatal("expected missing file error")
+	}
+	att.Data = []byte{}
+	block, err = att.toInputContent()
+	if err != nil || block["text"] != "--- File: display name.txt ---\n\n--- End of display name.txt ---" {
+		t.Fatalf("in-memory data did not take precedence: %#v, %v", block, err)
+	}
+}

@@ -79,13 +79,15 @@ func HashTree(fsys fs.FS) (string, error) {
 	h := sha256.New()
 	h.Write([]byte("openvibely-page-plugin-tree-v2\x00"))
 	var n [8]byte
+	buf := make([]byte, 32<<10)
 	for _, p := range files {
 		f, err := fsys.Open(p)
 		if err != nil {
 			return "", err
 		}
 		fh := sha256.New()
-		_, err = io.Copy(fh, f)
+		// Hide optional WriterTo methods so every file uses the same transfer buffer.
+		_, err = io.CopyBuffer(fh, struct{ io.Reader }{f}, buf)
 		f.Close()
 		if err != nil {
 			return "", err

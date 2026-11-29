@@ -167,18 +167,18 @@ func TestComputerToolRoutingAndAttachments(t *testing.T) {
 	source := NewTaskAttachmentContextSource(db.Attachments, db.Tasks, *task)
 	require.NoError(t, source.Load(t.Context()))
 	require.NotContains(t, source.References(t.Context()), "reply.txt")
-	published := false
+	published := 0
 	s.onFilePublished = func(ctx context.Context, projectID, executionID string) {
 		require.Equal(t, p.ID, projectID)
 		require.Equal(t, running.ID, executionID)
-		published = true
+		published++
 	}
 	rt := s.runtimeTools(llmcontracts.WithArtifactExecutionID(t.Context(), running.ID), p.ID, task.ID)
 	exported, handled, bad, err := rt.Executor(t.Context(), "computer_attachment", json.RawMessage(`{"action":"from_computer","computer_path":"reply.txt"}`))
 	require.NoError(t, err)
 	require.True(t, handled)
 	require.False(t, bad)
-	require.True(t, published)
+	require.Equal(t, 1, published)
 	require.Contains(t, exported, "/files/")
 	files, err := db.Attachments.ListGeneratedFiles(t.Context(), p.ID, task.ID)
 	require.NoError(t, err)
