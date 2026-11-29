@@ -20,71 +20,56 @@ func docxNotes(z *zip.Reader, numbering map[string]map[int]docxListLevel, styles
 	result := map[string][]DocumentBlock{}
 	for _, kind := range []string{"footnote", "endnote"} {
 		part := "word/" + kind + "s.xml"
-		seen := false
-		for _, file := range z.File {
-			if file.Name != part {
+		data, err := readDocxOptionalPart(z, part, 2<<20, "Office notes exceed preview limit")
+		if err != nil {
+			return nil, err
+		}
+		if data == nil {
+			continue
+		}
+		links, err := docxHyperlinkTargets(z, "word/_rels/"+kind+"s.xml.rels")
+		if err != nil {
+			return nil, err
+		}
+		dec := xml.NewDecoder(strings.NewReader(string(data)))
+		for {
+			token, err := dec.Token()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				return nil, invalid("Could not read Office notes")
+			}
+			start, ok := token.(xml.StartElement)
+			if !ok || start.Name.Local != kind {
 				continue
 			}
-			if seen || file.UncompressedSize64 > 2<<20 {
+			var content struct {
+				Inner string `xml:",innerxml"`
+			}
+			if err := dec.DecodeElement(&content, &start); err != nil {
+				return nil, invalid("Could not read Office notes")
+			}
+			noteType := docxAttribute(start.Attr, "type")
+			if noteType != "" && noteType != "normal" {
+				continue
+			}
+			id, err := strconv.Atoi(docxAttribute(start.Attr, "id"))
+			if err != nil || id < 0 {
+				continue
+			}
+			key := kind + ":" + strconv.Itoa(id)
+			if _, ok := result[key]; ok {
+				return nil, invalid("Duplicate Office note")
+			}
+			if len(result) >= 1000 {
 				return nil, invalid("Office notes exceed preview limit")
 			}
-			seen = true
-			r, err := file.Open()
+			preview, _, err := parseDocxPreview(strings.NewReader("<document>"+content.Inner+"</document>"), links, numbering, nil, styles)
 			if err != nil {
 				return nil, err
 			}
-			data, err := io.ReadAll(io.LimitReader(r, (2<<20)+1))
-			r.Close()
-			if err != nil {
-				return nil, err
-			}
-			if len(data) > 2<<20 {
-				return nil, invalid("Office notes exceed preview limit")
-			}
-			links, err := docxHyperlinkTargets(z, "word/_rels/"+kind+"s.xml.rels")
-			if err != nil {
-				return nil, err
-			}
-			dec := xml.NewDecoder(strings.NewReader(string(data)))
-			for {
-				token, err := dec.Token()
-				if err == io.EOF {
-					break
-				}
-				if err != nil {
-					return nil, invalid("Could not read Office notes")
-				}
-				start, ok := token.(xml.StartElement)
-				if !ok || start.Name.Local != kind {
-					continue
-				}
-				var content struct {
-					Inner string `xml:",innerxml"`
-				}
-				if err := dec.DecodeElement(&content, &start); err != nil {
-					return nil, invalid("Could not read Office notes")
-				}
-				noteType := docxAttribute(start.Attr, "type")
-				if noteType != "" && noteType != "normal" {
-					continue
-				}
-				id, err := strconv.Atoi(docxAttribute(start.Attr, "id"))
-				if err != nil || id < 0 {
-					continue
-				}
-				key := kind + ":" + strconv.Itoa(id)
-				if _, ok := result[key]; ok {
-					return nil, invalid("Duplicate Office note")
-				}
-				if len(result) >= 1000 {
-					return nil, invalid("Office notes exceed preview limit")
-				}
-				preview, _, err := parseDocxPreview(strings.NewReader("<document>"+content.Inner+"</document>"), links, numbering, nil, styles)
-				if err != nil {
-					return nil, err
-				}
-				result[key] = preview.Blocks
-			}
+			result[key] = preview.Blocks
 		}
 	}
 	return result, nil
