@@ -5,15 +5,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/openvibely/openvibely/internal/computertransfer"
 )
-
-const computerTransferLimit = 25 << 20
 
 func safeTransferPath(path string) bool {
 	if !filepath.IsLocal(path) || path == "." {
@@ -45,7 +42,6 @@ func (s *ProjectComputerService) transfer(ctx context.Context, id, direction, lo
 	if err != nil {
 		return "", err
 	}
-	target := conn.Endpoint + "/files?path=" + url.QueryEscape("Files/"+filepath.ToSlash(remote))
 	var body io.Reader
 	var upload *computertransfer.UploadBody
 	method := http.MethodGet
@@ -66,12 +62,7 @@ func (s *ProjectComputerService) transfer(ctx context.Context, id, direction, lo
 	} else if direction != "from_computer" {
 		return "", errors.New("invalid transfer direction")
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, body)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+conn.Token)
-	res, err := s.client.Do(req)
+	res, err := s.openComputerFile(ctx, conn, method, filepath.ToSlash(remote), body)
 	if upload != nil {
 		// An early response must also release the source and fail the upload.
 		_ = upload.Close()
@@ -84,17 +75,10 @@ func (s *ProjectComputerService) transfer(ctx context.Context, id, direction, lo
 		}
 	}
 	if err != nil {
-		return "", errors.New("computer transfer failed")
+		return "", err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return "", errors.New("computer transfer failed; check paths and choose a new destination filename")
-	}
 	if direction == "from_computer" {
-		if !strings.HasPrefix(res.Header.Get("Content-Type"), "application/octet-stream") {
-			return "", errors.New("choose a file, not a directory")
-		}
-
 		if err = root.MkdirAll(filepath.Dir(local), 0700); err != nil {
 			return "", err
 		}
