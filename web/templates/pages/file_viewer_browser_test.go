@@ -2,12 +2,15 @@ package pages
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
@@ -88,7 +91,7 @@ func TestBrowserFunctional_FileViewers(t *testing.T) {
 		if strings.HasPrefix(r.URL.Path, "/fixture/") {
 			name := strings.TrimPrefix(r.URL.Path, "/fixture/")
 			kind := components.FilePreviewKind(name)
-			text := map[string]string{"data.json": `{"amount":12345678901234567890,"nested":{"ok":true}}`, "table.csv": "Name,Value\nAlpha,42\n,\nBeta,84", "wide.csv": strings.Repeat("value,", 100) + "outside preview", "unicode.csv": "Name,City\nJosé,Zürich\n李雷,東京\n","demo.html": "<button id='demo' onclick='this.textContent=\"Clicked\"'>Click</button>", "math.md": "# Report\n\nMath: $x^2$\n\nA readable paragraph."}[name]
+			text := map[string]string{"data.json": `{"amount":12345678901234567890,"nested":{"ok":true}}`, "table.csv": "Name,Value\nAlpha,42\n,\nBeta,84", "wide.csv": strings.Repeat("value,", 100) + "outside preview", "unicode.csv": "Name,City\nJosé,Zürich\n李雷,東京\n", "demo.html": "<button id='demo' onclick='this.textContent=\"Clicked\"'>Click</button>", "math.md": "# Report\n\nMath: $x^2$\n\nA readable paragraph."}[name]
 			if r.URL.Query().Get("view") == "1" {
 				w.Header().Set("Content-Type", "text/html")
 				if name == "document.docx" {
@@ -350,5 +353,73 @@ window.renderChatMarkdownAsync=function(text){
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": 90, "y": 450, "button": "left", "clickCount": 1}, nil)
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": 90, "y": 450, "button": "left", "clickCount": 1}, nil)
 		b.waitFor("empty gallery space closes document without pointer focus", `String(!document.getElementById('image-gallery').open && !document.querySelector('[data-gallery-download]').hasAttribute('href') && document.activeElement.id!=='math')`, "true")
+	})
+}
+
+// Every supported format uses worksheet coordinates, even when row 1 is data.
+func TestBrowserFunctional_SpreadsheetFirstRow(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal("node is required to create spreadsheet fixtures")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, node, "-e", `
+const XLSX=require('../../assets/file-vendor/xlsx.full.min.js');
+const book=XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([['Alice',42],['Bob',55]]),'Data');
+const fixtures={};
+for(const format of ['xlsx','xls','xlsb','ods','csv','tsv']) {
+ const bytes=format==='tsv'?Buffer.from('Alice\t42\nBob\t55'):XLSX.write(book,{type:'buffer',bookType:format});
+ fixtures[format]=Buffer.from(bytes).toString('base64');
+}
+console.log(JSON.stringify(fixtures));`).Output()
+	if err != nil {
+		t.Fatalf("create workbook fixtures: %v", err)
+	}
+	var fixtures map[string][]byte
+	if err := json.Unmarshal(output, &fixtures); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/fixture/data.") {
+			format := strings.TrimPrefix(r.URL.Path, "/fixture/data.")
+			if r.URL.Query().Get("view") == "1" {
+				_ = components.FilePreview("data."+format, components.FilePreviewKind("data."+format), "", r.URL.String()).Render(r.Context(), w)
+			} else {
+				w.Write(fixtures[format])
+			}
+			return
+		}
+		if r.URL.Path != "/sheets" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_ = layout.Base("Sheets", []models.Project{{ID: "p", Name: "P"}}, "p").Render(r.Context(), w)
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/sheets", "spreadsheet-first-row", func(b *composerFocusCDP) {
+		b.waitFor("viewer ready", `String(!!window.OVFileViewer)`, "true")
+		for _, format := range []string{"xlsx", "xls", "xlsb", "ods", "csv", "tsv"} {
+			t.Logf("checking %s worksheet coordinates and copy", format)
+			b.evaluate(fmt.Sprintf(`window.OVFileViewer.open('/fixture/data.%s'); 'ok'`, format))
+			b.waitFor(format+" neutral headers", `JSON.stringify(Array.from(document.querySelectorAll('[data-sheet-grid] [role=columnheader]'),c=>c.textContent))`, `["A","B"]`)
+			b.waitFor(format+" original cell coordinates", `JSON.stringify(Array.from(document.querySelectorAll('[data-sheet-grid] tbody [role=gridcell]'),c=>[c.getAttribute('aria-label'),c.textContent]))`, `[["A1","Alice"],["B1","42"],["A2","Bob"],["B2","55"]]`)
+			b.waitFor(format+" row numbers", `JSON.stringify(Array.from(document.querySelectorAll('[data-sheet-grid] [role=rowheader]'),c=>c.textContent))`, `["1","2"]`)
+			b.evaluate(`window.__copiedText=''; navigator.clipboard.writeText=text=>{window.__copiedText=text;return Promise.resolve()}; 'ok'`)
+			b.click("[data-sheet-grid] [aria-label=A1]")
+			b.waitFor(format+" selected address", `document.querySelector('[data-sheet-address]').textContent`, "A1")
+			b.waitFor(format+" selected first cell", `document.querySelector('[data-sheet-grid] [aria-label=A1]').getAttribute('aria-selected')`, "true")
+			b.click("[data-sheet-copy]")
+			b.waitFor(format+" copy A1", `window.__copiedText`, "Alice")
+			b.evaluate(`document.querySelector('[data-sheet-grid]').dispatchEvent(new KeyboardEvent('keydown',{key:'a',ctrlKey:true,bubbles:true})); 'ok'`)
+			b.click("[data-sheet-copy]")
+			b.waitFor(format+" copy all includes first row", `window.__copiedText`, "Alice\t42\nBob\t55")
+			b.click("[data-file-close]")
+		}
 	})
 }

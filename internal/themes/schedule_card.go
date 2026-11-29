@@ -16,11 +16,11 @@ func scheduleTaskBackground(theme Theme) string {
 	if !okRaised || !okAccent || !okText {
 		return theme.CSS["--ov-surface-raised"]
 	}
-	floor := min(4.5, contrastRatio(text, raised)-0.15)
+	floor := min(4.5, ContrastRatio(text, raised)-0.15)
 	for amount := 0.30; amount > 0; amount -= 0.02 {
 		card := hexColor(mixRGB(raised, accent, amount))
 		rgb, _, _ := parseThemeHexColor(card)
-		if contrastRatio(text, rgb) >= floor {
+		if ContrastRatio(text, rgb) >= floor {
 			return card
 		}
 	}

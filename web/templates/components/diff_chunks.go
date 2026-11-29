@@ -110,29 +110,6 @@ func DiffFileChunks(file DiffFile, view string) []DiffFile {
 		}
 	}
 	for _, hunk := range file.Hunks {
-		var units [][]DiffLine
-		var pairs []SplitPair
-		if view == "split" {
-			pairs = buildSplitLines(hunk.Lines)
-			for _, pair := range pairs {
-				var lines []DiffLine
-				if pair.Left.Type == "ctx" {
-					lines = append(lines, pair.Left)
-				} else {
-					if pair.Left.Type != "empty" {
-						lines = append(lines, pair.Left)
-					}
-					if pair.Right.Type != "empty" {
-						lines = append(lines, pair.Right)
-					}
-				}
-				units = append(units, lines)
-			}
-		} else {
-			for _, line := range hunk.Lines {
-				units = append(units, []DiffLine{line})
-			}
-		}
 		part := DiffHunk{Header: hunk.Header}
 		appendPart := func() {
 			if len(part.Lines) > 0 {
@@ -140,21 +117,47 @@ func DiffFileChunks(file DiffFile, view string) []DiffFile {
 				part = DiffHunk{Header: hunk.Header}
 			}
 		}
-		for index, unit := range units {
+		// A row is one inline line or an indivisible split pair. Append directly
+		// to the output instead of allocating temporary per-row slices.
+		appendRow := func(lines []DiffLine, pair *SplitPair) {
 			size := 0
-			for _, line := range unit {
+			for _, line := range lines {
 				size += len(line.Content)
 			}
 			if rows >= diffChunkRows || (bytes+size > 64*1024 && rows > 0) {
 				appendPart()
 				flush()
 			}
-			part.Lines = append(part.Lines, unit...)
-			if view == "split" {
-				part.SplitPairs = append(part.SplitPairs, pairs[index])
+			part.Lines = append(part.Lines, lines...)
+			if pair != nil {
+				part.SplitPairs = append(part.SplitPairs, *pair)
 			}
 			rows++
 			bytes += size
+		}
+		if view == "split" {
+			for _, pair := range buildSplitLines(hunk.Lines) {
+				var lines [2]DiffLine
+				n := 0
+				if pair.Left.Type == "ctx" {
+					lines[n] = pair.Left
+					n++
+				} else {
+					if pair.Left.Type != "empty" {
+						lines[n] = pair.Left
+						n++
+					}
+					if pair.Right.Type != "empty" {
+						lines[n] = pair.Right
+						n++
+					}
+				}
+				appendRow(lines[:n], &pair)
+			}
+		} else {
+			for i := range hunk.Lines {
+				appendRow(hunk.Lines[i:i+1], nil)
+			}
 		}
 		appendPart()
 	}
