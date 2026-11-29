@@ -796,6 +796,7 @@ function isOpenAICompatibleProvider(provider) { return provider === 'openai_comp
 function openAICompatiblePresetForProvider(provider) { return 'custom'; }
 function presetFallbackModelOptions(provider) { return []; }
 function modelOptionsForProvider(provider) { return catalog[provider] || []; }
+function presetFallbackModelOptions(provider) { return []; }
 ` + source[start:end] + `
 try {
   [

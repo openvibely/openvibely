@@ -353,6 +353,8 @@ func TestBrowserFunctional_AlertsInspectMarkdownAndHTMXDetailLoadingInChrome(t *
 	}
 	page := strings.Replace(renderedPage.String(), static.URL("vendor/htmx.min.js"), "/htmx-2.0.11.min.js", 1)
 	page = strings.Replace(page, static.URL("vendor/marked.min.js"), "/marked.min.js", 1)
+	// This fixture deliberately supplies the legacy Marked interface without extensions.
+	page = strings.Replace(page, static.URL("file-math-parser.js"), "/empty-math.js", 1)
 	expectedBody, err := json.Marshal(body)
 	if err != nil {
 		t.Fatalf("marshal expected Markdown body: %v", err)
@@ -506,6 +508,9 @@ window.addEventListener('DOMContentLoaded', function() {
 		case r.URL.Path == "/htmx-2.0.11.min.js":
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			_, _ = w.Write(htmxJS)
+		case r.URL.Path == "/empty-math.js":
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			w.Write([]byte(""))
 		case r.URL.Path == "/marked.min.js":
 			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			_, _ = w.Write([]byte(markedScript))

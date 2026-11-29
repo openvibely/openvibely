@@ -220,16 +220,14 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 			if (typeof window.refreshGlobalSystemUpdateIndicators === 'function') window.refreshGlobalSystemUpdateIndicators();
 			else refreshSystemUpdateCard();
 
-			function hydrateAlertMarkdown(container) {
+			async function hydrateAlertMarkdown(container) {
 				if (!container) return;
 				var markdown = container.querySelector('[data-alert-markdown][data-raw-content]');
 				if (!markdown) return;
 				var raw = markdown.getAttribute('data-raw-content') || '';
 				if (!raw) return;
-				if (typeof window.renderChatMarkdown !== 'function') {
-					markdown.textContent = raw;
-					return;
-				}
+				await window.ensureConversationRenderer();
+				if (!markdown.isConnected) return;
 				markdown.classList.add('chat-markdown');
 				markdown.innerHTML = window.renderChatMarkdown(raw);
 				if (window.addCodeCopyButtons) window.addCodeCopyButtons(markdown);
@@ -238,22 +236,34 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 			function loadAlertDetail(details) {
 				if (!details || !details.open) return;
 				var container = details.querySelector('[data-alert-detail-container]');
-				if (!container || container.dataset.alertDetailState === 'loaded' || container.dataset.alertDetailState === 'loading') return;
+				if (!container || container.dataset.alertDetailState === 'loaded' || container.alertDetailPromise) return;
 				var url = details.dataset.alertDetailUrl || '';
 				if (!url) return;
 				container.dataset.alertDetailState = 'loading';
-				fetch(url, {headers: {'Accept': 'text/html'}}).then(function(response) {
+				// History snapshots preserve attributes but not live requests. Resume
+				// hydration on the restored node, reusing fetched detail when present.
+				var detail = container.querySelector('[data-alert-detail-loaded]')
+					? Promise.resolve(null)
+					: fetch(url, {headers: {'Accept': 'text/html'}}).then(function(response) {
 					if (!response.ok) throw new Error('detail request failed');
 					return response.text();
-				}).then(function(html) {
-					container.innerHTML = html;
-					hydrateAlertMarkdown(container);
-					container.dataset.alertDetailState = 'loaded';
+				});
+				container.alertDetailPromise = detail.then(async function(html) {
+					if (!container.isConnected) return;
+					if (html !== null) container.innerHTML = html;
+					await hydrateAlertMarkdown(container);
+					if (container.isConnected) container.dataset.alertDetailState = 'loaded';
 				}).catch(function() {
+					if (!container.isConnected) return;
 					container.dataset.alertDetailState = '';
 					container.innerHTML = '<p class="text-sm text-error">Could not load detail. Close and reopen to retry.</p>';
-				});
+				}).finally(function() { container.alertDetailPromise = null; });
 			}
+			if (window.restoreAlertDetails) document.body.removeEventListener('htmx:historyRestore', window.restoreAlertDetails);
+			window.restoreAlertDetails = function() {
+				document.querySelectorAll('details[open][data-alert-detail-url]').forEach(loadAlertDetail);
+			};
+			document.body.addEventListener('htmx:historyRestore', window.restoreAlertDetails);
 			function decodeAlertCopyText(copyText) {
 				if (!copyText) return '';
 				var encoded = copyText.getAttribute('data-alert-copy-base64') || '';

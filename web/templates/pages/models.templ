@@ -1271,6 +1271,8 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 							{ value: 'llama-3.3-70b-versatile', label: 'Groq Llama 3.3 70B', efforts: [] }
 						],
 						openai_compatible_mistral: [
+							{ value: 'mistral-large-4', label: 'Mistral Large 4', efforts: ['low', 'medium', 'high'], defaultEffort: 'high' },
+							{ value: 'mistral-large-4-0', label: 'Mistral Large 4.0', efforts: ['low', 'medium', 'high'], defaultEffort: 'high' },
 							{ value: 'mistral-large-latest', label: 'Mistral Large', efforts: [] },
 							{ value: 'codestral-latest', label: 'Codestral', efforts: [] }
 						],
@@ -1457,6 +1459,9 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 					} else if (isOpenAICompatibleProvider(provider) && (model || '').trim().toLowerCase() === 'qwen4-max') {
 						reasoningLabel.textContent = 'Default Qwen reasoning effort';
 						reasoningHelp.dataset.modelSettingHelp = 'Qwen4-Max supports low, high, or xhigh; defaults to high. Output includes reasoning and answer tokens.';
+					} else if (provider === 'openai_compatible_mistral') {
+						reasoningLabel.textContent = 'Default Mistral reasoning effort';
+						reasoningHelp.dataset.modelSettingHelp = 'Controls Mistral Large 4 reasoning effort: low, medium, or high (default). Reasoning consumes the output-token budget.';
 					} else if (isOpenAICompatibleProvider(provider) && (model || '').trim().toLowerCase() === 'kimi-k3') {
 						reasoningLabel.textContent = 'Default Kimi reasoning effort';
 						reasoningHelp.dataset.modelSettingHelp = 'Controls Kimi K3 reasoning effort: low, high, or max.';

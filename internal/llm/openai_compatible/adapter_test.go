@@ -1513,6 +1513,49 @@ func TestQwen4MaxEfforts(t *testing.T) {
 	}
 }
 
+func TestCompatibleRequestExtrasMistralLarge4Reasoning(t *testing.T) {
+	for _, model := range []string{"mistral-large-4", "mistral-large-4-0", "mistral-large-4-preview", "mistral-small-2603"} {
+		for _, preset := range []string{"mistral", "custom", "openrouter", ""} {
+			for _, effort := range []string{"low", "medium", "high", "", "none", "minimal", "xhigh", "max", "invalid"} {
+				t.Run(model+"/"+preset+"/"+effort, func(t *testing.T) {
+					_, body, err := compatibleRequestExtras(models.LLMConfig{Model: model, PresetSlug: preset, ReasoningEffort: effort})
+					require.NoError(t, err)
+					supported := preset == "mistral" && (model == "mistral-large-4" || model == "mistral-large-4-0") && (effort == "low" || effort == "medium" || effort == "high")
+					if supported {
+						require.Equal(t, effort, body["reasoning_effort"])
+					} else {
+						require.NotContains(t, body, "reasoning_effort")
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestAdapterMistralLarge4ReasoningRequest(t *testing.T) {
+	for _, model := range []string{"mistral-large-4", "mistral-large-4-0"} {
+		t.Run(model, func(t *testing.T) {
+			var gotBody map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				require.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"answer\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+			}))
+			defer srv.Close()
+			adapter := New(nil, nil)
+			_, err := adapter.Call(context.Background(), llmcontracts.AgentRequest{
+				Operation: llmcontracts.OperationDirect, Message: "question",
+				Agent: models.LLMConfig{Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey,
+					Model: model, APIKey: "test-key", BaseURL: srv.URL + "/v1/", PresetSlug: "mistral", Transport: "chat_completions", ReasoningEffort: "high", CustomAuthConfigJSON: `{"allow_private_endpoints":true}`},
+			}, ".")
+			require.NoError(t, err)
+			require.Equal(t, model, gotBody["model"])
+			require.Equal(t, "high", gotBody["reasoning_effort"])
+			require.NotContains(t, gotBody, "reasoning")
+		})
+	}
+}
+
 // Contract coverage for the Coding Plan Chat Completions image schema documented at
 // https://docs.z.ai/devpack/latest-model and https://docs.z.ai/api-reference/llm/chat-completion.
 // This mock exercises our wire format and tool loop, not live provider availability.

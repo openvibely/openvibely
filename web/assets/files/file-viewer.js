@@ -115,6 +115,13 @@
    const html=await response.text();if(id!==ticket||!dialog.open)return;
    // Parse off-document so the replacement iframe never starts a second load.
    const template=document.createElement('template');template.innerHTML=html;
+   // Keep the loading view visible until detached Markdown/code is formatted.
+   if(template.content.querySelector('[data-file-code],[data-file-markdown]')) {
+    await window.ensureConversationRenderer();
+    if(id!==ticket||!dialog.open)return;
+   }
+   template.content.querySelectorAll('[data-file-code]').forEach(code=>window.hljs?.highlightElement(code));
+   template.content.querySelectorAll('[data-file-markdown]').forEach(node=>{node.innerHTML=window.renderChatMarkdown(node.textContent)});
    const canvas=item.element?.closest('.file-html-canvas')||item.element?.nextElementSibling;
    const liveFrame=canvas?.classList.contains('file-html-canvas')?canvas.querySelector('iframe'):null;
    const replacement=template.content.querySelector('[data-file-viewer="html"] iframe');
@@ -136,8 +143,6 @@
    if(media){currentKind=media.tagName==='VIDEO'?'video':'image';previewKind(currentKind);const rendered={...item,name:title.textContent,kind:currentKind,url:media.src};content.replaceChildren();content.hidden=true;stage.hidden=false;imageControls.hidden=false;window.OVFileImage.render(rendered);return}
    if(content.querySelector('[data-files-list]')){title.textContent='Files';download.hidden=true}
    window.OVFilesPDF?.render(content);
-   content.querySelectorAll('[data-file-code]').forEach(code=>window.hljs?.highlightElement(code));
-   content.querySelectorAll('[data-file-markdown]').forEach(node=>{node.innerHTML=window.renderChatMarkdown?window.renderChatMarkdown(node.textContent):window.sanitizeChatHTML(window.marked.parse(node.textContent))});
   }catch(err){
    if(err.name==='AbortError'||id!==ticket)return;
    content.replaceChildren();const status=document.createElement('p');status.role='status';status.textContent=err.message;
@@ -154,6 +159,7 @@
   const pending=extractionQueue.then(()=>new Promise(resolve=>setTimeout(resolve,0))).then(async()=>{
    const source=model.segments.filter(segment=>segment.type==='text'||segment.type==='thinking').map(segment=>segment.content||'').join('');
    if(!source.includes('/files/'))return [];
+   await window.ensureConversationRenderer();
    // The async renderer uses a worker and incremental sanitization for large rows.
    const rendered=window.renderChatMarkdownAsync?await window.renderChatMarkdownAsync(source):source.length<64*1024?window.renderChatMarkdown?.(source):null;
    if(!rendered)return [];
