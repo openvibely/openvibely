@@ -1,6 +1,6 @@
 # Frontend renderer benchmarks
 
-Manual Chrome benchmarks for a single growing running execution, in Compact and Full modes. These use the production renderer and bundled assets from each selected Git revision, with synthetic local data. No provider, database, or external service is needed.
+Manual Chrome benchmarks for individual renderer updates and sustained streaming in a single growing running execution, in Compact and Full modes. These use the production renderer and bundled assets from each selected Git revision, with synthetic local data. No provider, database, or external service is needed.
 
 These measure renderer updates, **not end-to-end page loading or scrolling**. Normal virtualization stays enabled. There is no fully materialized preview stress case in this harness.
 
@@ -32,15 +32,53 @@ Options:
 - `--suite timing`: ordinary output without previews; tools, earlier unmatched tool, repeated thinking, unfinished result.
 - `--suite memory`: ordinary output without previews; heap, DOM counts, Chrome process RSS, transcript reopen cycles, and page reload cycles.
 - `--suite preview`: one real HTML preview near the live tail, inline and expanded; streaming time, heap, process RSS, removal and reload.
-- `--suite all`: all three, reported separately.
+- `--suite streaming`: sustained text-only, tools-only, and mixed streaming, reported separately.
+- `--suite all`: all four suites, reported separately.
 - `--mode compact|full|both` (default both).
 - `--runs N` (default five). Use five for comparisons; one only verifies the runner.
 
-All suites use 200, 1,000 and 5,000 calls. The full five-run comparison takes many minutes. Builds finish before browser measurements. Browser runs are sequential, with baseline/candidate order alternating between repetitions. Each leaf case starts a fresh Chrome process/profile. Temporary source archives and binaries are deleted on exit; original worktrees remain untouched. Missing Chrome, skipped cases, failed assertions, and missing results fail the run. On failure, completed samples and logs remain in the output directory; rerun with a new output directory.
+Timing, memory and preview suites use 200, 1,000 and 5,000 calls/sections. Streaming uses 64, 256 and 1,024 KiB of source. The full five-run comparison takes many minutes. Builds finish before browser measurements. Browser runs are sequential, with baseline/candidate order alternating between repetitions. Each leaf case starts a fresh Chrome process/profile. Temporary source archives and binaries are deleted on exit; original worktrees remain untouched. Missing Chrome, skipped cases, failed assertions, and missing results fail the run. On failure, completed samples and logs remain in the output directory; rerun with a new output directory.
 
-The `.go.txt` files are manual fixtures, injected as `_test.go` files only into temporary archives. They do not add slow performance benchmarks to ordinary CI. Existing committed browser regressions provide deterministic correctness coverage.
+The `.go.txt` files are manual fixtures, injected as `_test.go` files only into temporary archives. The runner also copies the shared `chat_streaming_benchmark_test.go` helper used by the existing regression test. The new workload matrix runs only through the manual runner; it does not add slow benchmarks to ordinary CI.
 
 ## What is measured
+
+### Sustained streaming: text, tools, mixed
+
+```sh
+python3 scripts/replay-memory-bench/frontend/run.py \
+  --baseline main --candidate HEAD --suite streaming --cpu --runs 5 \
+  --output /tmp/ov-streaming-cpu
+```
+
+Each content type gets a separate browser/test process per size and display mode:
+
+- `text-only`: plain assistant prose, without tool or thinking markers.
+- `tools-only`: repeated tool calls and their results, without assistant prose.
+- `mixed`: formatted prose, fenced code, thinking, tool calls and results.
+
+All receive 1 KiB chunks every 50 ms, scheduled independently of rendering, through
+`makeMeasuredStream`, which extracts the production stream coalescer. This is a
+repeatable accelerated stream, not a model-speed estimate or a network benchmark.
+The fixture is shared with `TestBrowserPerformance_IncrementalChatRendering`;
+that regression test retains its original mixed, 8 KiB/50 ms baseline comparison.
+The manual runner uses each selected Git revision's production incremental renderer.
+The same current workload helper is injected into both revision archives.
+
+Filter a quick run with `--scenario text-only --size-kib 64 --mode compact --runs 1`.
+Full runs include all three content types, 64/256/1024 KiB, and Compact/Full modes.
+Sizes are **KiB**, not tool counts. The final source may end mid-record, like a
+response still streaming; all source bytes must be received and rendered. The test
+checks tool-card presence/absence and records a visibility latency for every chunk.
+
+Reports include p95 chunk-to-paint-proxy latency, instrumented renderer/worker
+elapsed time (not CPU time), processed characters, chunk size and arrival span.
+The paint proxy waits two animation frames after a successful renderer commit;
+it is not a screen capture. With `--cpu`, each case also records browser process
+CPU seconds, average CPU percent and sampled peak CPU percent. CPU covers the
+whole observed browser case, including setup, draining and final reconciliation,
+not only the arrival interval. Results stay separate by content, mode and size
+(the size is part of the case name even in whole-case CPU rows).
 
 ### Ordinary output: timing
 
@@ -66,8 +104,8 @@ Short reopen cycles can reveal retained growth but do not establish leak freedom
 
 ## Chrome CPU usage
 
-Add `--cpu` to the renderer runner for CPU measurements in timing, memory, and
-preview suites:
+Add `--cpu` to the renderer runner for CPU measurements in timing, memory,
+preview, and streaming suites:
 
 ```sh
 python3 scripts/replay-memory-bench/frontend/run.py \
@@ -84,7 +122,7 @@ and multiple browser processes can exceed 100%. The average is duration-weighted
 Each `*.cpu.json` contains raw interval samples, observed CPU seconds, observed
 wall seconds, average CPU percent, and peak sampled CPU percent. The same data
 is attached to each case in `samples.json`. Summary tables aggregate CPU metrics
-across repetitions in `whole-case-cpu` rows (Calls=0 means the whole case, not an
+across repetitions in `whole-case-cpu` rows (Size=0 means the whole case, not an
 empty transcript). These cover observed browser lifetime, including setup, GC,
 waits, and teardown, rather than a specific size or renderer call. They are not
 JavaScript profiles and do not identify individual functions.

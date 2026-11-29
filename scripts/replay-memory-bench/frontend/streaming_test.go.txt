@@ -1,0 +1,41 @@
+package components
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+)
+
+// Use the same sustained-arrival workload as the incremental rendering benchmark,
+// with a separate browser/process case for each content type, size and UI mode.
+func TestFrontendBenchmarkStreaming(t *testing.T) {
+	for _, mode := range []string{"compact", "full"} {
+		t.Run(mode, func(t *testing.T) {
+			for _, scenario := range []string{"text-only", "tools-only", "mixed"} {
+				t.Run(scenario, func(t *testing.T) {
+					for _, kib := range []int{64, 256, 1024} {
+						t.Run(fmt.Sprint(kib), func(t *testing.T) {
+							report := measureStreamingWorkload(t, scenario, mode, []int{kib * 1024}, []string{"incremental"}, 1024)
+							var metrics map[string]map[string]map[string]any
+							if err := json.Unmarshal(report, &metrics); err != nil {
+								t.Fatal(err)
+							}
+							row := metrics[fmt.Sprint(kib*1024)]["incremental"]
+							if row == nil {
+								t.Fatal("missing streaming metrics")
+							}
+							row["size"] = kib
+							row["scenario"] = scenario
+							row["label"] = "streaming"
+							data, err := json.Marshal([]map[string]any{row})
+							if err != nil {
+								t.Fatal(err)
+							}
+							t.Log("FRONTEND_RESULT", string(data))
+						})
+					}
+				})
+			}
+		})
+	}
+}
