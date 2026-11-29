@@ -765,7 +765,7 @@ func TestViewPulseRuntimeToolReturnsUpcomingAgenda(t *testing.T) {
 
 	now := time.Now().Local()
 	todayLateLocal := time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 0, 0, time.Local).UTC()
-	scheduled := &models.Schedule{TaskID: scheduledTask.ID, RunAt: todayLateLocal, RepeatType: models.RepeatDaily, RepeatInterval: 1, Enabled: true, ClearContextOnStart: true}
+	scheduled := &models.Schedule{TaskID: scheduledTask.ID, RunAt: todayLateLocal, RepeatType: models.RepeatDaily, RepeatInterval: 3, Enabled: true, ClearContextOnStart: true}
 	require.NoError(t, h.scheduleRepo.Create(ctx, scheduled))
 	future := &models.Schedule{TaskID: futureTask.ID, RunAt: now.UTC().AddDate(0, 0, 8), RepeatType: models.RepeatWeekly, RepeatInterval: 1, Enabled: true, ClearContextOnStart: true}
 	require.NoError(t, h.scheduleRepo.Create(ctx, future))
@@ -807,7 +807,7 @@ func TestViewPulseRuntimeToolReturnsUpcomingAgenda(t *testing.T) {
 	require.Len(t, got.ScheduledTasks, 1)
 	require.Equal(t, scheduledTask.ID, got.ScheduledTasks[0].TaskID)
 	require.Equal(t, scheduled.ID, got.ScheduledTasks[0].ScheduleID)
-	require.Equal(t, "daily", got.ScheduledTasks[0].RepeatLabel)
+	require.Equal(t, "every 3 days", got.ScheduledTasks[0].RepeatLabel)
 	require.NotNil(t, got.ScheduledTasks[0].NextRun)
 	require.Equal(t, 5, got.TaskSummary.TotalPending)
 	require.Equal(t, 1, got.TaskSummary.Priority.Urgent)
@@ -1460,6 +1460,30 @@ func TestScheduleTaskRuntimeToolExecutesTypedRequest(t *testing.T) {
 			updated, err = h.taskRepo.GetByID(ctx, task.ID)
 			require.NoError(t, err)
 			require.Equal(t, models.CategoryBacklog, updated.Category)
+		})
+	}
+}
+
+func TestExecuteChatScheduleRequestsWeeklyLabels(t *testing.T) {
+	for _, tc := range []struct {
+		interval int
+		days     []string
+		want     string
+	}{
+		{1, []string{"wed"}, "weekly on wed"},
+		{3, []string{"wed"}, "every 3 weeks on wed"},
+		{1, nil, "weekly"},
+		{3, nil, "every 3 weeks"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			h, _, _, _ := setupTestHandlerWithStores(t)
+			ctx := context.Background()
+			project := createProject(t, h, "Weekly label project")
+			task := createTask(t, h, project.ID, "Weekly label task")
+			out := h.executeChatScheduleRequests(ctx, project.ID, []service.ScheduleTaskRequest{{
+				TaskID: task.ID, Time: "09:30", Repeat: "weekly", Interval: tc.interval, Days: tc.days,
+			}})
+			require.Contains(t, out, "at 09:30 ("+tc.want+")")
 		})
 	}
 }
