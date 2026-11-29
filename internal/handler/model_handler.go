@@ -1440,6 +1440,14 @@ func normalizeProviderReasoningEffort(provider models.LLMProvider, model, value 
 	case models.ProviderAnthropic:
 		return models.NormalizeModelEffort(models.ProviderAnthropic, model, value)
 	case models.ProviderOpenAICompatible:
+		if strings.EqualFold(strings.TrimSpace(model), "qwen4-max") {
+			switch effort := strings.ToLower(strings.TrimSpace(value)); effort {
+			case "low", "high", "xhigh":
+				return effort
+			default:
+				return "high"
+			}
+		}
 		if effort := normalizeKimiReasoningEffort(model, value); effort != "" {
 			return effort
 		}

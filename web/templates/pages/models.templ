@@ -1298,11 +1298,13 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 						openai_compatible_dashscope: [
 							{ value: 'qwen-plus', label: 'Qwen Plus', efforts: [] },
 							{ value: 'qwen-max', label: 'Qwen Max', efforts: [] },
+							{ value: 'qwen4-max', label: 'Qwen4-Max', efforts: ['low', 'high', 'xhigh'], defaultEffort: 'high', presetFallback: true },
 							{ value: 'qwen-coder-plus', label: 'Qwen Coder Plus', efforts: [] }
 						],
 						openai_compatible_dashscope_intl: [
 							{ value: 'qwen-plus', label: 'Qwen Plus', efforts: [] },
 							{ value: 'qwen-max', label: 'Qwen Max', efforts: [] },
+							{ value: 'qwen4-max', label: 'Qwen4-Max', efforts: ['low', 'high', 'xhigh'], defaultEffort: 'high', presetFallback: true },
 							{ value: 'qwen-coder-plus', label: 'Qwen Coder Plus', efforts: [] }
 						],
 						openai_compatible_alibaba_coding_plan: [
@@ -1395,6 +1397,11 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 					return options.filter(function(option) { return option.oauthOnly !== true; });
 				}
 
+				// Only explicitly supported preset fallbacks supplement live discovery.
+				function presetFallbackModelOptions(provider) {
+					return modelOptionsForProvider(provider).filter(function(option) { return option.presetFallback === true; });
+				}
+
 				function selectedModelOption(provider, model) {				var options = modelOptionsForProvider(provider);
 				for (var i = 0; i < options.length; i++) {
 					if (options[i].value === model) {
@@ -1447,6 +1454,9 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 					if (provider === 'anthropic') {
 						reasoningLabel.textContent = 'Default Claude effort';
 						reasoningHelp.dataset.modelSettingHelp = 'Matches Claude Code effort: low, medium, high, xhigh, or max. Availability varies by model. Blank saved configs keep the provider default.';
+					} else if (isOpenAICompatibleProvider(provider) && (model || '').trim().toLowerCase() === 'qwen4-max') {
+						reasoningLabel.textContent = 'Default Qwen reasoning effort';
+						reasoningHelp.dataset.modelSettingHelp = 'Qwen4-Max supports low, high, or xhigh; defaults to high. Output includes reasoning and answer tokens.';
 					} else if (isOpenAICompatibleProvider(provider) && (model || '').trim().toLowerCase() === 'kimi-k3') {
 						reasoningLabel.textContent = 'Default Kimi reasoning effort';
 						reasoningHelp.dataset.modelSettingHelp = 'Controls Kimi K3 reasoning effort: low, high, or max.';
@@ -1477,7 +1487,8 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 				function setModelOptions(provider, selectedModel) {
 					var modelSelect = document.getElementById('model_id');
 					var options = modelOptionsForProvider(provider);
-							if ((isOpenAICompatibleProvider(provider) && openAICompatiblePresetForProvider(provider) !== 'zai_coding_plan') || provider === 'ollama') options = [];
+							if (isOpenAICompatibleProvider(provider) && openAICompatiblePresetForProvider(provider) !== 'zai_coding_plan') options = presetFallbackModelOptions(provider);
+							if (provider === 'ollama') options = [];
 							modelSelect.innerHTML = '';
 				var hasSelected = false;
 				for (var i = 0; i < options.length; i++) {
@@ -2215,8 +2226,8 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 						function clearDiscoveredModelLimits() {
 							resetModelOAuthSetup();
 							if (isOpenAICompatibleProvider(document.getElementById('model_provider').value) && isDiscoverableOpenAICompatiblePreset()) {
-								document.getElementById('model_id').replaceChildren(new Option('Loading models…', ''));
-								document.getElementById('model_openai_compatible_custom_model').value = '';
+								setModelOptions(document.getElementById('model_provider').value);
+								handleModelChange();
 							}
 							openAICompatibleDiscoveredModels = {};
 							applyDiscoveredModelLimits(null);
@@ -2355,6 +2366,12 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 										if (openAICompatibleDiscoveryGeneration !== discoveryGeneration ||
 											currentOpenAICompatibleDiscoveryIdentity() !== discoveryIdentity) return;
 										var models = (data.models || []).filter(function(model) {return !!model.id;});
+										var discoveredCount = models.length;
+										presetFallbackModelOptions(provider).forEach(function(option) {
+											if (!models.some(function(model) { return model.id === option.value; })) {
+												models.push({id: option.value});
+											}
+										});
 										var select = document.getElementById('model_id');
 										var previous = select.value;
 										select.innerHTML = '';
@@ -2376,7 +2393,7 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 										handleModelChange();
 									}
 									status.classList.toggle('text-error', !models.length);
-									status.textContent = models.length ? ('Loaded ' + models.length + ' model' + (models.length === 1 ? '.' : 's.')) : 'The server returned no models. Check the server and refresh.';
+									status.textContent = discoveredCount ? ('Loaded ' + discoveredCount + ' model' + (discoveredCount === 1 ? '.' : 's.')) : (models.length ? 'The server returned no models. Preset choices remain available; verify access with your provider.' : 'The server returned no models. Check the server and refresh.');
 								})
 									.catch(function(err) {
 										if (err && err.name === 'AbortError') return;
