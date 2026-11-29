@@ -28,6 +28,7 @@ python3 scripts/replay-memory-bench/frontend/run.py \
 
 Options:
 
+- `--cpu`: sample Chrome process CPU usage once per second; use a separate diagnostic run.
 - `--suite timing`: ordinary output without previews; tools, earlier unmatched tool, repeated thinking, unfinished result.
 - `--suite memory`: ordinary output without previews; heap, DOM counts, Chrome process RSS, transcript reopen cycles, and page reload cycles.
 - `--suite preview`: one real HTML preview near the live tail, inline and expanded; streaming time, heap, process RSS, removal and reload.
@@ -62,6 +63,40 @@ Heap is Chrome's `performance.memory.usedJSHeapSize`, with precise-memory-info e
 The summary subtracts each browser's empty-page heap/RSS from corresponding snapshots and expresses memory in MiB. Peak counters span the process lifetime for RSS; heap peak counters reset on page reload, so inspect phases rather than interpreting the last heap sample as the whole-run maximum. Process peak deltas subtract baseline RSS, not baseline peak. Memory polling and forced GC perturb timing; compare `timing` suite values separately from memory/preview runs.
 
 Short reopen cycles can reveal retained growth but do not establish leak freedom. Process memory is noisy: keep the machine idle and compare medians and ranges, not isolated samples.
+
+## Chrome CPU usage
+
+Add `--cpu` to the renderer runner for CPU measurements in timing, memory, and
+preview suites:
+
+```sh
+python3 scripts/replay-memory-bench/frontend/run.py \
+  --baseline main --candidate HEAD --suite all --runs 5 --cpu \
+  --output /tmp/openvibely-frontend-cpu
+```
+
+The sampler reads cumulative user+system CPU time using macOS/Linux `ps`, only
+for Chrome/Chromium descendants of the current test binary. Other open browsers,
+the Go test server, and the Python sampler are excluded. Each interval reports
+CPU-time deltas divided by elapsed wall time: 100% means one fully occupied core,
+and multiple browser processes can exceed 100%. The average is duration-weighted.
+
+Each `*.cpu.json` contains raw interval samples, observed CPU seconds, observed
+wall seconds, average CPU percent, and peak sampled CPU percent. The same data
+is attached to each case in `samples.json`. Summary tables aggregate CPU metrics
+across repetitions in `whole-case-cpu` rows (Calls=0 means the whole case, not an
+empty transcript). These cover observed browser lifetime, including setup, GC,
+waits, and teardown, rather than a specific size or renderer call. They are not
+JavaScript profiles and do not identify individual functions.
+
+Polling is approximately once per second plus `ps` overhead. CPU-time precision
+is platform dependent (`ps` on Linux commonly rounds to whole seconds), so short
+interval peaks can be coarse. New processes establish a baseline; CPU before
+first observation, after last observation, and in processes that start and exit
+between polls is missed. Results are sampled estimates, not exact totals or
+instantaneous peaks. No observed Chrome intervals fails the run rather than
+reporting a misleading zero. Keep `--cpu` runs separate from uninstrumented timing
+comparisons. This option applies to `run.py`; `mixed_loading.py` is unchanged.
 
 ## Outputs
 

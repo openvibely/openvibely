@@ -11,6 +11,8 @@ import statistics
 import subprocess
 import tempfile
 
+from cpu_usage import run_sampled
+
 HERE = Path(__file__).resolve().parent
 SUITES = {"timing": "Timing", "memory": "Memory", "preview": "Preview"}
 
@@ -23,7 +25,11 @@ def summarize(samples):
     groups = {}
     for sample in samples:
         baseline = next((r for r in sample["rows"] if r.get("label") == "empty"), {})
-        for row in sample["rows"]:
+        rows = list(sample["rows"])
+        if "cpu" in sample:
+            rows.append(dict(size=0, label="whole-case-cpu",
+                             **{key: value for key, value in sample["cpu"].items() if key != "samples"}))
+        for row in rows:
             key = (sample["variant"], sample["case"], row.get("scenario", ""),
                    row.get("label", "update"), row["size"])
             group = groups.setdefault(key, {})
@@ -51,6 +57,7 @@ def main():
     parser.add_argument("--mode", choices=["compact", "full", "both"], default="both")
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--cpu", action="store_true", help="Sample Chrome process CPU usage in separate diagnostic runs")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
@@ -72,7 +79,7 @@ def main():
     manifest = {"revisions": revisions, "arguments": vars(args), "platform": platform.platform(),
                 "go": command(["go", "version"], capture_output=True).stdout.strip(),
                 "chrome": command([chrome, "--version"], capture_output=True).stdout.strip(),
-                "harness_sha256": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in [Path(__file__), *sources]}}
+                "harness_sha256": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in [Path(__file__), HERE / "cpu_usage.py", *sources]}}
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     cases = []
     for suite in (SUITES if args.suite == "all" else [args.suite]):
@@ -102,10 +109,15 @@ def main():
                     print(name, flush=True)
                     pattern = "/".join("^" + part + "$" for part in case.split("/"))
                     env = dict(os.environ, OPENVIBELY_SKIP_BROWSER_TESTS="0")
+                    cpu = None
                     with (output / (name + ".log")).open("w") as log:
-                        result = subprocess.run([str(root / "benchmark.test"), "-test.v", "-test.run=" + pattern,
+                        execute = run_sampled if args.cpu else subprocess.run
+                        extra = {"cpu_output": output / (name + ".cpu.json")} if args.cpu else {}
+                        result = execute([str(root / "benchmark.test"), "-test.v", "-test.run=" + pattern,
                                                  "-test.timeout=4m"], cwd=root / "web/templates/components",
-                                                env=env, stdout=log, stderr=subprocess.STDOUT, timeout=250)
+                                                env=env, stdout=log, stderr=subprocess.STDOUT, timeout=250, **extra)
+                        if args.cpu:
+                            result, cpu = result
                     text = (output / (name + ".log")).read_text()
                     reports = [json.loads(line.split("FRONTEND_RESULT ", 1)[1])
                                for line in text.splitlines() if "FRONTEND_RESULT " in line]
@@ -114,11 +126,14 @@ def main():
                     if {200, 1000, 5000} - {row.get("size") for row in reports[0]}:
                         raise RuntimeError(f"Incomplete sizes: {name}")
                     samples.append({"variant": variant, "run": run, "case": case, "rows": reports[0]})
+                    if cpu is not None:
+                        samples[-1]["cpu"] = cpu
                     (output / "samples.json").write_text(json.dumps(samples, indent=2) + "\n")
     summary = summarize(samples)
     (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     lines = ["# Frontend benchmark results", "", "Pinned revisions and environment: manifest.json. Raw samples: samples.json.",
              "Memory columns are MiB above the empty-page baseline. RSS sums processes and may double-count shared pages.",
+             "CPU rows cover whole browser cases (Calls=0), including setup, waits and cleanup; 100% is one core. Peak is a sampled interval, not instantaneous.",
              "Preview and ordinary-output cases are separate. These are renderer updates, not page-load or scrolling timings.", "",
              "| Revision | Case | Scenario | Phase | Calls | Metric | Median | Min | Max | Runs |",
              "|---|---|---|---|---:|---|---:|---:|---:|---:|"]
