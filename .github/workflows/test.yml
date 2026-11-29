@@ -192,7 +192,8 @@ jobs:
       - name: Run all tests with coverage
         env:
           OPENVIBELY_SKIP_BROWSER_TESTS: "1"
-        run: go test ./... -count=1 -timeout 600s -coverpkg=./... -coverprofile=coverage.txt
+        # The handler package also runs its Chrome integration tests under coverage.
+        run: go test ./... -count=1 -timeout 20m -coverpkg=./... -coverprofile=coverage.txt
 
       - name: Run component functional browser tests
         # Aggregate budget for sequential fixtures; each browser session keeps
@@ -202,7 +203,7 @@ jobs:
       - name: Run page functional browser tests
         # This is the aggregate budget for all sequential browser fixtures;
         # individual browser sessions and condition waits remain bounded.
-        run: go test ./web/templates/pages -run '^TestBrowserFunctional_' -count=1 -timeout 1200s
+        run: go test ./web/templates/pages -run '^TestBrowserFunctional_' -count=1 -timeout 40m -v
 
       - name: Compile and test the Linux GTK3 desktop path
         run: go test -tags gtk3 ./cmd/desktop -count=1 -timeout 120s
