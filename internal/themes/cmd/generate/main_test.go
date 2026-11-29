@@ -1,9 +1,12 @@
 package main
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/openvibely/openvibely/internal/themes"
 )
 
 func TestNormalizeSemanticUsesEditorBackgroundForAppContent(t *testing.T) {
@@ -227,5 +230,59 @@ func TestNormalizeSemanticFallbackBorderStaysSoft(t *testing.T) {
 	})
 	if got := contrastRatio(semantic["border"], semantic["bg"]); got > 1.6 {
 		t.Fatalf("fallback border %s contrast = %.2f, want a soft divider", semantic["border"], got)
+	}
+}
+
+func TestCSSVarsMatchesCatalogRoleNames(t *testing.T) {
+	for _, theme := range themes.Catalog() {
+		t.Run(theme.ID, func(t *testing.T) {
+			got := cssVars(theme.Semantic, theme.Syntax)
+			if len(got) != len(theme.Semantic)+len(theme.Syntax) {
+				t.Fatal("CSS variables lost a semantic or syntax role")
+			}
+			for name, value := range got {
+				if want := theme.CSS[name]; value != want {
+					t.Errorf("%s = %q, catalog has %q", name, value, want)
+				}
+			}
+		})
+	}
+}
+
+func TestCSSVarsPrefixesAndValidation(t *testing.T) {
+	roles := map[string]string{
+		"textMuted": "#111111", "automationNodeBorder": "#222222", "yamlIndentRail": "#333333",
+		"bad role": "invalid", "bad;role": "invalid", "ÉColor": "invalid",
+	}
+	got := cssVars(roles, roles)
+	if len(got) != 6 {
+		t.Fatalf("got %d CSS variables, want 6 valid names: %v", len(got), got)
+	}
+	for _, prefix := range []string{"--ov-", "--ov-syntax-"} {
+		for name, want := range map[string]string{"text-muted": "#111111", "automation-node-border": "#222222", "yaml-indent-rail": "#333333"} {
+			if value := got[prefix+name]; value != want {
+				t.Errorf("%s%s = %q, want %q", prefix, name, value, want)
+			}
+		}
+	}
+}
+
+func TestContrastRatioAlphaComposition(t *testing.T) {
+	tests := []struct {
+		name, foreground, background string
+		want                         float64
+	}{
+		{"transparent foreground", "#FFFFFF00", "#28507880", 1},
+		{"partial foreground", "#FFFFFF80", "#000000", 5.317210002277984},
+		{"partial background over black", "#FFFFFF", "#FFFFFF80", 3.9494396480491156},
+		{"both partial with fractional channels", "#4080C080", "#80402080", 1.7942814211632803},
+		{"transparent background", "#0A141E", "#FFFFFF00", 1.1317158133612386},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := contrastRatio(tt.foreground, tt.background); math.Abs(got-tt.want) > 1e-12 {
+				t.Errorf("contrastRatio(%q, %q) = %.16g, want %.16g", tt.foreground, tt.background, got, tt.want)
+			}
+		})
 	}
 }
