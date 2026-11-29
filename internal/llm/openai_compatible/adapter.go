@@ -578,6 +578,9 @@ func compatibleRequestExtras(agent models.LLMConfig) (map[string]string, map[str
 		}
 		body["reasoning_effort"] = effort
 	}
+	if openaiclient.IsQwen4Max(agent.Model) {
+		delete(body, "thinking_budget")
+	}
 	if strings.EqualFold(strings.TrimSpace(agent.Model), "kimi-k2.6") {
 		if body == nil {
 			body = make(map[string]interface{})
@@ -612,6 +615,19 @@ func compatibleReasoningEffort(agent models.LLMConfig) string {
 	model := strings.ToLower(strings.TrimSpace(agent.Model))
 	effort := strings.ToLower(strings.TrimSpace(agent.ReasoningEffort))
 	switch model {
+	case "qwen4-max":
+		switch effort {
+		case "low", "high", "xhigh":
+			return effort
+		}
+		return "high"
+	case "mistral-large-4", "mistral-large-4-0":
+		if agent.PresetSlug == "mistral" {
+			switch effort {
+			case "low", "medium", "high":
+				return effort
+			}
+		}
 	case "kimi-k3":
 		switch effort {
 		case "low", "high", "max":

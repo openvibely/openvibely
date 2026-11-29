@@ -12,6 +12,8 @@ func ConversationEfforts(c LLMConfig) []string {
 			return []string{"instant", "reasoning"}
 		}
 		switch strings.ToLower(strings.TrimSpace(c.Model)) {
+		case "qwen4-max":
+			return []string{"low", "high", "xhigh"}
 		case "kimi-k3":
 			return []string{"low", "high", "max"}
 		case "glm-5.2":

@@ -156,6 +156,28 @@ func TestGPTSolTerraCatalogContextBudget(t *testing.T) {
 	}
 }
 
+func TestQwen4MaxLimits(t *testing.T) {
+	for _, budget := range []int{0, 8192, 262144, 9999999} {
+		agent := models.LLMConfig{Provider: models.ProviderOpenAICompatible, Model: "qwen4-max", DefaultMaxTokens: budget, ProviderContextWindow: 2000000, ProviderMaxOutputTokens: 9999999}
+		got := Resolve(agent)
+		want := budget
+		if want == 0 {
+			want = 16384
+		}
+		if want > 262144 {
+			want = 262144
+		}
+		if got.EffectiveInputWindow != 1000000 || got.EffectiveOutputCap != want {
+			t.Fatalf("budget %d: %+v", budget, got)
+		}
+	}
+	agent := models.LLMConfig{Provider: models.ProviderOpenAICompatible, Model: "qwen4-max", ContextWindow: 32000, DefaultMaxTokens: 9999999}
+	got := Resolve(agent)
+	if got.EffectiveInputWindow != 32000 || got.EffectiveOutputCap >= 32000 {
+		t.Fatalf("manual lower cap: %+v", got)
+	}
+}
+
 func TestGigaChat4ContextLimits(t *testing.T) {
 	for _, model := range []string{"ai-sage/GigaChat4-37B-A4B", "ai-sage/GigaChat4-708B-A41B"} {
 		for _, cap := range []int{0, 65536, 2097152} {
