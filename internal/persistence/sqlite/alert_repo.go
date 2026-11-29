@@ -570,7 +570,9 @@ func (r *AlertRepo) MarkRead(ctx context.Context, projectID, id string) error {
 	return requireAffected(result)
 }
 
-func (r *AlertRepo) MarkReadBulk(ctx context.Context, projectID string, ids []string) error {
+// withSelectedAlertMutation validates the complete editable selection and mutates it
+// on the same locked connection. Duplicate IDs intentionally fail the exact-count check.
+func (r *AlertRepo) withSelectedAlertMutation(ctx context.Context, projectID string, ids []string, mutate func(*sql.Conn, string, []any) error) error {
 	if len(ids) == 0 {
 		return fmt.Errorf("at least one alert is required")
 	}
@@ -581,19 +583,26 @@ func (r *AlertRepo) MarkReadBulk(ctx context.Context, projectID string, ids []st
 		args = append(args, id)
 	}
 	return r.withImmediateAlertMutation(ctx, func(conn *sql.Conn) error {
+		predicate := editableProjectPredicate(ctx, "project_id", projectID) + ` AND id IN (` + placeholders + `)`
 		var count int
-		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM alerts WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND id IN (`+placeholders+`)`, args...).Scan(&count); err != nil {
+		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM alerts WHERE `+predicate, args...).Scan(&count); err != nil {
 			return err
 		}
 		if count != len(ids) {
 			return persistence.ErrAlertNotFound
 		}
-		_, err := conn.ExecContext(ctx, `UPDATE alerts SET is_read = 1, updated_at = CURRENT_TIMESTAMP WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND id IN (`+placeholders+`)`, args...)
+		return mutate(conn, predicate, args)
+	}, nil)
+}
+
+func (r *AlertRepo) MarkReadBulk(ctx context.Context, projectID string, ids []string) error {
+	return r.withSelectedAlertMutation(ctx, projectID, ids, func(conn *sql.Conn, predicate string, args []any) error {
+		_, err := conn.ExecContext(ctx, `UPDATE alerts SET is_read = 1, updated_at = CURRENT_TIMESTAMP WHERE `+predicate, args...)
 		if err != nil {
 			return fmt.Errorf("marking alerts read: %w", err)
 		}
 		return nil
-	}, nil)
+	})
 }
 
 func (r *AlertRepo) MarkAllRead(ctx context.Context, projectID string) error {
@@ -613,28 +622,12 @@ func (r *AlertRepo) Delete(ctx context.Context, projectID, id string) error {
 }
 
 func (r *AlertRepo) DeleteBulk(ctx context.Context, projectID string, ids []string) error {
-	if len(ids) == 0 {
-		return fmt.Errorf("at least one alert is required")
-	}
-	placeholders := strings.TrimRight(strings.Repeat("?,", len(ids)), ",")
-	args := make([]any, 0, len(ids)+1)
-	args = append(args, projectID)
-	for _, id := range ids {
-		args = append(args, id)
-	}
-	return r.withImmediateAlertMutation(ctx, func(conn *sql.Conn) error {
-		var count int
-		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM alerts WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND id IN (`+placeholders+`)`, args...).Scan(&count); err != nil {
-			return err
-		}
-		if count != len(ids) {
-			return persistence.ErrAlertNotFound
-		}
-		if _, err := conn.ExecContext(ctx, `DELETE FROM alerts WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND id IN (`+placeholders+`)`, args...); err != nil {
+	return r.withSelectedAlertMutation(ctx, projectID, ids, func(conn *sql.Conn, predicate string, args []any) error {
+		if _, err := conn.ExecContext(ctx, `DELETE FROM alerts WHERE `+predicate, args...); err != nil {
 			return fmt.Errorf("deleting alerts: %w", err)
 		}
 		return nil
-	}, nil)
+	})
 }
 
 func (r *AlertRepo) DeleteAll(ctx context.Context, projectID string) error {

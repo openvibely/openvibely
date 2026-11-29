@@ -168,17 +168,10 @@ func (c Config) SessionCookie(token string, secure bool) *http.Cookie {
 }
 
 func (c Config) ClearSessionCookie(secure bool) *http.Cookie {
-	cfg := c.Normalized()
-	return &http.Cookie{
-		Name:     cfg.CookieName,
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   secure,
-		MaxAge:   -1,
-		Expires:  time.Unix(0, 0),
-	}
+	cookie := c.SessionCookie("", secure)
+	cookie.MaxAge = -1
+	cookie.Expires = time.Unix(0, 0)
+	return cookie
 }
 
 func UserFromRequest(r *http.Request, cfg Config, now time.Time) (*User, error) {

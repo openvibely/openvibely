@@ -1,18 +1,16 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
-)
 
-const computerTransferLimit = 25 << 20
+	"github.com/openvibely/openvibely/internal/computertransfer"
+)
 
 func safeTransferPath(path string) bool {
 	if !filepath.IsLocal(path) || path == "." {
@@ -44,8 +42,8 @@ func (s *ProjectComputerService) transfer(ctx context.Context, id, direction, lo
 	if err != nil {
 		return "", err
 	}
-	target := conn.Endpoint + "/files?path=" + url.QueryEscape("Files/"+filepath.ToSlash(remote))
-	var data []byte
+	var body io.Reader
+	var upload *computertransfer.UploadBody
 	method := http.MethodGet
 	if direction == "to_computer" {
 		file, err := openComputerTransferSource(root, local)
@@ -57,53 +55,35 @@ func (s *ProjectComputerService) transfer(ctx context.Context, id, direction, lo
 		if err != nil || !info.Mode().IsRegular() || info.Size() > computerTransferLimit {
 			return "", errors.New("choose a regular file up to 25 MB")
 		}
-		data, err = io.ReadAll(io.LimitReader(file, computerTransferLimit+1))
-		if err != nil {
-			return "", err
-		}
-		if len(data) > computerTransferLimit {
-			return "", errors.New("file exceeds 25 MB")
-		}
+		upload = computertransfer.Upload(ctx, file, computerTransferLimit)
+		defer upload.Close()
+		body = upload
 		method = http.MethodPut
 	} else if direction != "from_computer" {
 		return "", errors.New("invalid transfer direction")
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(data))
+	res, err := s.openComputerFile(ctx, conn, method, filepath.ToSlash(remote), body)
+	if upload != nil {
+		// An early response must also release the source and fail the upload.
+		_ = upload.Close()
+		uploadErr := upload.Err()
+		if uploadErr != nil {
+			if res != nil {
+				res.Body.Close()
+			}
+			return "", uploadErr
+		}
+	}
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Authorization", "Bearer "+conn.Token)
-	res, err := s.client.Do(req)
-	if err != nil {
-		return "", errors.New("computer transfer failed")
-	}
 	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return "", errors.New("computer transfer failed; check paths and choose a new destination filename")
-	}
 	if direction == "from_computer" {
-		if !strings.HasPrefix(res.Header.Get("Content-Type"), "application/octet-stream") {
-			return "", errors.New("choose a file, not a directory")
-		}
-		data, err = io.ReadAll(io.LimitReader(res.Body, computerTransferLimit+1))
-		if err != nil {
-			return "", err
-		}
-		if len(data) > computerTransferLimit {
-			return "", errors.New("file exceeds 25 MB")
-		}
 		if err = root.MkdirAll(filepath.Dir(local), 0700); err != nil {
 			return "", err
 		}
-		file, err := root.OpenFile(local, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if err != nil {
-			return "", errors.New("destination already exists or is unavailable")
-		}
-		_, err = file.Write(data)
-		closeErr := file.Close()
-		if err != nil || closeErr != nil {
-			root.Remove(local)
-			return "", errors.New("could not save transferred file")
+		if _, err = computertransfer.Receive(ctx, root, local, res.Body, computerTransferLimit, nil); err != nil {
+			return "", err
 		}
 	}
 	return "File transferred", nil

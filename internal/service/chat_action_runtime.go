@@ -2622,10 +2622,7 @@ func runChannelModifySchedule(ctx context.Context, opts channelUtilityActionHand
 
 func channelScheduleRepeatDescription(repeatType models.RepeatType, interval int, days []string) string {
 	if repeatType == models.RepeatWeekly && len(days) > 0 {
-		if interval > 1 {
-			return fmt.Sprintf("every %d weeks on %s", interval, strings.Join(days, ", "))
-		}
-		return fmt.Sprintf("weekly on %s", strings.Join(days, ", "))
+		return fmt.Sprintf("%s on %s", FormatRepeatPattern(repeatType, interval), strings.Join(days, ", "))
 	}
 	return FormatRepeatPattern(repeatType, interval)
 }
