@@ -266,7 +266,7 @@ func withAlpha(color string, alpha float64) string {
 func readableOn(background string) string {
 	rgb, _, _ := parseThemeHexColor(background)
 	white, black := [3]float64{255, 255, 255}, [3]float64{}
-	if contrastRatio(rgb, white) >= 4.5 || contrastRatio(rgb, white) >= contrastRatio(rgb, black) {
+	if ContrastRatio(rgb, white) >= 4.5 || ContrastRatio(rgb, white) >= ContrastRatio(rgb, black) {
 		return "#FFFFFF"
 	}
 	return "#000000"
@@ -281,7 +281,7 @@ func ensureContrast(color string, backgrounds []string, ratio float64, target st
 		ok := true
 		for _, background := range backgrounds {
 			bg, _, _ := parseThemeHexColor(background)
-			if contrastRatio(candidate, bg) < ratio {
+			if ContrastRatio(candidate, bg) < ratio {
 				ok = false
 				break
 			}

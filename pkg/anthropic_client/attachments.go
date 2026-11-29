@@ -117,7 +117,7 @@ func (f *FileAttachment) toContentBlock() (map[string]interface{}, error) {
 
 	return map[string]interface{}{
 		"type": "text",
-		"text": fmt.Sprintf("--- File: %s ---\n%s\n--- End of %s ---", f.FileName, string(data), f.FileName),
+		"text": attachment.FormatText(f.FileName, data),
 	}, nil
 }
 

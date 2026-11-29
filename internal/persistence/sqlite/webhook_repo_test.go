@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -298,14 +299,58 @@ func TestWebhookRepo_EndpointAgents(t *testing.T) {
 		t.Errorf("second position = %d, want 1", agents[1].Position)
 	}
 
-	// Replace agents
-	if err := repo.SetEndpointAgents(context.Background(), w.ID, []string{agent1.ID}); err != nil {
-		t.Fatalf("SetEndpointAgents replace: %v", err)
+	assertAssignments := func(t *testing.T, wantIDs ...string) {
+		t.Helper()
+		got, err := repo.GetEndpointAgents(context.Background(), w.ID)
+		if err != nil {
+			t.Fatalf("GetEndpointAgents: %v", err)
+		}
+		if len(got) != len(wantIDs) {
+			t.Fatalf("assignments = %+v, want agents %v", got, wantIDs)
+		}
+		for i, id := range wantIDs {
+			if got[i].WebhookEndpointID != w.ID || got[i].AgentDefinitionID != id || got[i].Position != i {
+				t.Errorf("assignment %d = %+v, want owner %q, agent %q, position %d", i, got[i], w.ID, id, i)
+			}
+		}
 	}
-	agents, _ = repo.GetEndpointAgents(context.Background(), w.ID)
-	if len(agents) != 1 {
-		t.Fatalf("expected 1 agent after replace, got %d", len(agents))
+
+	t.Run("reordered replacement", func(t *testing.T) {
+		if err := repo.SetEndpointAgents(context.Background(), w.ID, []string{agent1.ID, agent2.ID}); err != nil {
+			t.Fatalf("reorder: %v", err)
+		}
+		assertAssignments(t, agent1.ID, agent2.ID)
+	})
+
+	for _, tc := range []struct {
+		name string
+		ids  []string
+	}{
+		{"duplicate rolls back", []string{agent2.ID, agent2.ID}},
+		{"foreign key rolls back", []string{agent2.ID, "missing-agent"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := repo.SetEndpointAgents(context.Background(), w.ID, tc.ids)
+			if err == nil || !strings.HasPrefix(err.Error(), "inserting endpoint agent: ") || errors.Unwrap(err) == nil {
+				t.Fatalf("expected wrapped insertion error, got %v", err)
+			}
+			assertAssignments(t, agent1.ID, agent2.ID)
+		})
 	}
+
+	t.Run("shorter replacement", func(t *testing.T) {
+		if err := repo.SetEndpointAgents(context.Background(), w.ID, []string{agent1.ID}); err != nil {
+			t.Fatalf("replace: %v", err)
+		}
+		assertAssignments(t, agent1.ID)
+	})
+
+	t.Run("empty replacement", func(t *testing.T) {
+		if err := repo.SetEndpointAgents(context.Background(), w.ID, nil); err != nil {
+			t.Fatalf("clear: %v", err)
+		}
+		assertAssignments(t)
+	})
 }
 
 func TestWebhookRepo_TaskAgentAssignments(t *testing.T) {
@@ -347,6 +392,58 @@ func TestWebhookRepo_TaskAgentAssignments(t *testing.T) {
 	if assignments[1].AgentDefinitionID != agent2.ID {
 		t.Errorf("second assignment agent = %q, want %q", assignments[1].AgentDefinitionID, agent2.ID)
 	}
+	assertAssignments := func(t *testing.T, wantIDs ...string) {
+		t.Helper()
+		got, err := repo.GetTaskAgentAssignments(context.Background(), task.ID)
+		if err != nil {
+			t.Fatalf("GetTaskAgentAssignments: %v", err)
+		}
+		if len(got) != len(wantIDs) {
+			t.Fatalf("assignments = %+v, want agents %v", got, wantIDs)
+		}
+		for i, id := range wantIDs {
+			if got[i].TaskID != task.ID || got[i].AgentDefinitionID != id || got[i].Position != i {
+				t.Errorf("assignment %d = %+v, want owner %q, agent %q, position %d", i, got[i], task.ID, id, i)
+			}
+		}
+	}
+
+	t.Run("reordered replacement", func(t *testing.T) {
+		if err := repo.SetTaskAgentAssignments(context.Background(), task.ID, []string{agent2.ID, agent1.ID}); err != nil {
+			t.Fatalf("reorder: %v", err)
+		}
+		assertAssignments(t, agent2.ID, agent1.ID)
+	})
+
+	for _, tc := range []struct {
+		name string
+		ids  []string
+	}{
+		{"duplicate rolls back", []string{agent1.ID, agent1.ID}},
+		{"foreign key rolls back", []string{agent1.ID, "missing-agent"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := repo.SetTaskAgentAssignments(context.Background(), task.ID, tc.ids)
+			if err == nil || !strings.HasPrefix(err.Error(), "inserting task agent assignment: ") || errors.Unwrap(err) == nil {
+				t.Fatalf("expected wrapped insertion error, got %v", err)
+			}
+			assertAssignments(t, agent2.ID, agent1.ID)
+		})
+	}
+
+	t.Run("shorter replacement", func(t *testing.T) {
+		if err := repo.SetTaskAgentAssignments(context.Background(), task.ID, []string{agent1.ID}); err != nil {
+			t.Fatalf("replace: %v", err)
+		}
+		assertAssignments(t, agent1.ID)
+	})
+
+	t.Run("empty replacement", func(t *testing.T) {
+		if err := repo.SetTaskAgentAssignments(context.Background(), task.ID, nil); err != nil {
+			t.Fatalf("clear: %v", err)
+		}
+		assertAssignments(t)
+	})
 }
 
 func TestWebhookRepo_GetByPathToken_NotFound(t *testing.T) {

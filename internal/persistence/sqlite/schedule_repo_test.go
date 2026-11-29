@@ -1322,3 +1322,154 @@ func TestConversationSchedulesCanBeSavedAndResumed(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduleRepo_FieldParityAcrossDecoders(t *testing.T) {
+	for _, populated := range []bool{false, true} {
+		t.Run(fmt.Sprintf("populated_times_%t", populated), func(t *testing.T) {
+			db := testutil.NewTestDB(t)
+			ctx := context.Background()
+			repo := NewScheduleRepo(db)
+			task := createTestTask(t, NewTaskRepo(db, nil))
+			at := time.Date(2025, 3, 8, 14, 23, 45, 123456789, time.FixedZone("IST", 19800))
+			want := models.Schedule{
+				ID: "parity", TaskID: task.ID, RunAt: at, RepeatType: models.RepeatHours,
+				RepeatInterval: 7, Enabled: false, ClearContextOnStart: populated,
+				CreatedAt: at.Add(-48 * time.Hour), UpdatedAt: at.Add(-time.Hour),
+			}
+			if populated {
+				next, last := at.Add(7*time.Hour), at.Add(-7*time.Hour)
+				want.NextRun, want.LastRun = &next, &last
+			}
+			// Seed every column independently of the decoder and Create's next-run default.
+			_, err := db.ExecContext(ctx, `INSERT INTO schedules
+				(id, task_id, run_at, repeat_type, repeat_interval, enabled, clear_context_on_start,
+				 next_run, last_run, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				want.ID, want.TaskID, want.RunAt, want.RepeatType, want.RepeatInterval, want.Enabled,
+				want.ClearContextOnStart, want.NextRun, want.LastRun, want.CreatedAt, want.UpdatedAt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func(got *models.Schedule, expected models.Schedule) {
+				t.Helper()
+				if got == nil {
+					t.Fatal("missing schedule")
+				}
+				// Formatting checks both the instant and persisted timezone offset without
+				// depending on time.Location pointer identity.
+				stamp := func(v *time.Time) string {
+					if v == nil {
+						return "NULL"
+					}
+					return v.Format(time.RFC3339Nano)
+				}
+				if got.ID != expected.ID || got.TaskID != expected.TaskID ||
+					got.RepeatType != expected.RepeatType || got.RepeatInterval != expected.RepeatInterval ||
+					got.Enabled != expected.Enabled || got.ClearContextOnStart != expected.ClearContextOnStart ||
+					stamp(&got.RunAt) != stamp(&expected.RunAt) || stamp(got.NextRun) != stamp(expected.NextRun) ||
+					stamp(got.LastRun) != stamp(expected.LastRun) || stamp(&got.CreatedAt) != stamp(&expected.CreatedAt) ||
+					stamp(&got.UpdatedAt) != stamp(&expected.UpdatedAt) {
+					t.Fatalf("schedule mismatch:\n got %#v\nwant %#v", got, expected)
+				}
+			}
+			got, err := repo.GetByID(ctx, want.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(got, want)
+			for _, list := range []func() ([]models.Schedule, error){
+				func() ([]models.Schedule, error) { return repo.ListByTask(ctx, task.ID) },
+				func() ([]models.Schedule, error) { return repo.ListByProject(ctx, task.ProjectID) },
+			} {
+				rows, err := list()
+				if err != nil || len(rows) != 1 {
+					t.Fatalf("list: %v, rows=%v", err, rows)
+				}
+				check(&rows[0], want)
+			}
+			grouped, err := repo.ListByTaskIDs(ctx, []string{task.ID, "missing"})
+			if err != nil || len(grouped) != 1 || len(grouped[task.ID]) != 1 {
+				t.Fatalf("batch list: %v, rows=%v", err, grouped)
+			}
+			check(&grouped[task.ID][0], want)
+			discovery, total, err := repo.ListSchedulesForDiscovery(ctx, task.ProjectID, persistence.ScheduleDiscoveryFilter{})
+			if err != nil || total != 1 || len(discovery) != 1 || discovery[0].TaskTitle != task.Title {
+				t.Fatalf("discovery: %v, total=%d, rows=%v", err, total, discovery)
+			}
+			check(&discovery[0].Schedule, want)
+			loaded := false
+			if err := repo.UpdateBatchForProject(ctx, task.ProjectID, []string{want.ID}, func(s *models.Schedule) error {
+				check(s, want)
+				loaded = true
+				return nil
+			}); err != nil || !loaded {
+				t.Fatalf("batch movement: %v, loaded=%t", err, loaded)
+			}
+			for _, mutate := range []func() (*models.Schedule, error){
+				func() (*models.Schedule, error) { return repo.SetEnabledForTask(ctx, want.ID, task.ID, true) },
+				func() (*models.Schedule, error) { return repo.ToggleEnabledForTask(ctx, want.ID, task.ID) },
+			} {
+				got, err := mutate()
+				if err != nil || got == nil {
+					t.Fatalf("mutation: %v, row=%v", err, got)
+				}
+				want.Enabled = !want.Enabled
+				// Mutations replace updated_at; verify it against the persisted row.
+				persisted, err := repo.GetByID(ctx, want.ID)
+				if err != nil || persisted == nil {
+					t.Fatalf("read mutation: %v", err)
+				}
+				want.UpdatedAt = persisted.UpdatedAt
+				check(got, want)
+			}
+		})
+	}
+}
+
+func TestScheduleRepo_DecoderMissingRowsAndOwnership(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	repo := NewScheduleRepo(db)
+	taskRepo := NewTaskRepo(db, nil)
+	owner := createTestTask(t, taskRepo)
+	foreign := &models.Task{ProjectID: owner.ProjectID, Title: "Foreign task", Category: models.CategoryScheduled, Status: models.StatusPending}
+	if err := taskRepo.Create(ctx, foreign); err != nil {
+		t.Fatal(err)
+	}
+	schedule := &models.Schedule{TaskID: owner.ID, RunAt: time.Now().UTC(), RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}
+	if err := repo.Create(ctx, schedule); err != nil {
+		t.Fatal(err)
+	}
+	for _, read := range []func() (*models.Schedule, error){
+		func() (*models.Schedule, error) { return repo.GetByID(ctx, "missing") },
+		func() (*models.Schedule, error) { return repo.SetEnabledForTask(ctx, "missing", owner.ID, false) },
+		func() (*models.Schedule, error) { return repo.ToggleEnabledForTask(ctx, "missing", owner.ID) },
+		func() (*models.Schedule, error) { return repo.SetEnabledForTask(ctx, schedule.ID, foreign.ID, false) },
+	} {
+		if got, err := read(); err != nil || got != nil {
+			t.Fatalf("expected nil missing/foreign row, got %v, %v", got, err)
+		}
+	}
+	for _, projectID := range []string{owner.ProjectID, "foreign-project"} {
+		ids := []string{schedule.ID, "missing"}
+		err := repo.UpdateBatchForProject(ctx, projectID, ids, func(s *models.Schedule) error {
+			s.RunAt = s.RunAt.Add(time.Hour)
+			return nil
+		})
+		if err == nil || !strings.Contains(err.Error(), "schedule not owned by project") {
+			t.Fatalf("expected batch ownership error, got %v", err)
+		}
+		got, err := repo.GetByID(ctx, schedule.ID)
+		if err != nil || got == nil || !got.RunAt.Equal(schedule.RunAt) || !got.Enabled {
+			t.Fatalf("rejected operations changed schedule: %v, %v", got, err)
+		}
+	}
+	if err := repo.MarkRan(ctx, schedule.ID, time.Now().UTC(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SetEnabledForTask(ctx, schedule.ID, owner.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := repo.SetEnabledForTask(ctx, schedule.ID, owner.ID, true); err != nil || got != nil {
+		t.Fatalf("fired one-time schedule must not resume: %v, %v", got, err)
+	}
+}

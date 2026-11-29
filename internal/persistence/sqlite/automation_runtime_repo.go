@@ -720,6 +720,21 @@ func loadInvocationForOccurrence(ctx context.Context, exec sqlExecutor, schedule
 	return invocation, dispatch, nil
 }
 
+// Walk outstanding dispatches in dequeue order, stopping at the first eligible
+// row. Pin this access path so the status index retained for recovery queries
+// cannot reintroduce an OR scan and sort. Keep the predicate aligned with the
+// partial index in migration 242.
+const nextAutomationDispatchSQL = `SELECT id FROM automation_dispatch_outbox INDEXED BY idx_automation_dispatch_order
+    WHERE status IN ('pending', 'processing') AND next_attempt_at <= ?
+      AND (status = 'pending' OR (status = 'processing' AND claim_expires_at <= ?))
+    ORDER BY next_attempt_at, created_at, id LIMIT 1`
+
+const leaseAutomationDispatchSQL = `UPDATE automation_dispatch_outbox
+    SET status = 'processing', claimed_by = ?, claim_expires_at = ?, attempts = attempts + 1, updated_at = CURRENT_TIMESTAMP
+    WHERE id = (` + nextAutomationDispatchSQL + `)
+    RETURNING id, invocation_id, task_id, COALESCE(execution_id, ''), status, attempts, claimed_by,
+    claim_expires_at, next_attempt_at, last_error, created_at, updated_at`
+
 func (r *AutomationRepo) LeaseNextDispatch(ctx context.Context, claimant string, now time.Time, lease time.Duration) (*models.AutomationDispatch, error) {
 	claimant = strings.TrimSpace(claimant)
 	if claimant == "" {
@@ -731,13 +746,7 @@ func (r *AutomationRepo) LeaseNextDispatch(ctx context.Context, claimant string,
 	var dispatch *models.AutomationDispatch
 	err := withBoundSQLiteConn(ctx, r.db, func(conn *sql.Conn) error {
 		var err error
-		dispatch, err = scanAutomationDispatch(conn.QueryRowContext(ctx, `UPDATE automation_dispatch_outbox
-			SET status = 'processing', claimed_by = ?, claim_expires_at = ?, attempts = attempts + 1, updated_at = CURRENT_TIMESTAMP
-			WHERE id = (SELECT id FROM automation_dispatch_outbox
-				WHERE next_attempt_at <= ? AND (status = 'pending' OR (status = 'processing' AND claim_expires_at <= ?))
-				ORDER BY next_attempt_at, created_at, id LIMIT 1)
-			RETURNING id, invocation_id, task_id, COALESCE(execution_id, ''), status, attempts, claimed_by,
-			claim_expires_at, next_attempt_at, last_error, created_at, updated_at`, claimant, now.UTC().Add(lease), now.UTC(), now.UTC()))
+		dispatch, err = scanAutomationDispatch(conn.QueryRowContext(ctx, leaseAutomationDispatchSQL, claimant, now.UTC().Add(lease), now.UTC(), now.UTC()))
 		return err
 	})
 	if errors.Is(err, sql.ErrNoRows) {
