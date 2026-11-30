@@ -94,7 +94,7 @@ templ searchableSelectorScript() {
  </style>
 	<script>
 		(function() {
-			var controllerVersion = 32;
+			var controllerVersion = 33;
 			var previousController = window.openVibelySearchableSelectorController;
 			document.querySelectorAll('[data-searchable-selector-search]').forEach(function(input) { input.type = 'text'; });
 			document.querySelectorAll('[data-project-selector-clear]').forEach(function(control) { control.remove(); });
@@ -256,8 +256,8 @@ templ searchableSelectorScript() {
                     if (state.dialog && state.dialog.open) close(root, false);
                 });
             }
-            listen(document, 'openvibely-project-catalog-updated', invalidateBreadcrumbs);
-            listen(document, 'openvibely-workspace-scope-changed', invalidateBreadcrumbs);
+            listen(window, 'openvibely-project-catalog-updated', invalidateBreadcrumbs);
+            listen(window, 'openvibely-workspace-scope-changed', invalidateBreadcrumbs);
 			function showSelector(root, event) {
 				var state = nodes(root); if (!state.button || !state.dialog || !state.search || state.button.disabled || state.dialog.open) return;
 				if (root.hasAttribute('data-searchable-selector-pointer-x-anchor') && event && typeof event.clientX === 'number' && event.clientX > 0) root.__openVibelySearchableSelectorAnchorX = event.clientX;

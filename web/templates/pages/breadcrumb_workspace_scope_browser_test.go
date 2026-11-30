@@ -40,7 +40,7 @@ window.addEventListener('DOMContentLoaded', async function() {
  grouped=phase!=='initial';
  var scope=phase==='initial'?'remote-owner':phase;
  select.value=scope;
- document.dispatchEvent(new CustomEvent('openvibely-project-catalog-updated'));
+ window.dispatchEvent(new CustomEvent('openvibely-project-catalog-updated'));
  for(var root of document.querySelectorAll('[data-breadcrumb-selector]')) {
  var expected=!grouped?'remote-owner':scope==='all'?'all':'group';
  var search=root.querySelector('[data-searchable-selector-search]');
@@ -54,7 +54,7 @@ window.addEventListener('DOMContentLoaded', async function() {
  check(new URL(root.querySelector('a[data-searchable-selector-action]').href).searchParams.get('project_id')===expected,'wrong create scope');
  search.value='needle'; results.innerHTML=''; htmx.trigger(search,'search');
  await waitFor(()=>results.querySelector('[data-search="needle"]'));
- document.dispatchEvent(new CustomEvent('openvibely-workspace-scope-changed'));
+ window.dispatchEvent(new CustomEvent('openvibely-workspace-scope-changed'));
  check(!root.querySelector('dialog').open,'old workspace menu remains open');
  }
  }
