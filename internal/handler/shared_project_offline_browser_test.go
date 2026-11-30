@@ -37,6 +37,15 @@ func TestSharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Box"}, "url": {box.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	remoteID := remoteid.ID(savedServerID(t, h), remoteProject.ID)
+	backend2, _, owner2 := fakeRemoteOV(t, "secret")
+	box2 := newSwitchableRemote(t, backend2.URL)
+	project2 := createProject(t, owner2, "Foo")
+	setRepoURL(t, owner2, project2.ID, repo)
+	createTask(t, owner2, project2.ID, "Second remote task")
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Box2"}, "url": {box2.URL}, "username": {"alice"}, "password": {"secret"}}))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	ctx := context.Background()
 	require.Eventually(t, func() bool { return len(h.sharedProjects(ctx, h.remoteServerGroups(ctx))) == 1 }, 5*time.Second, 50*time.Millisecond)
 	sharedID := h.sharedProjects(ctx, h.remoteServerGroups(ctx))[0].ID
@@ -47,15 +56,32 @@ func TestSharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
  function wait(predicate,ms){return new Promise((resolve,reject)=>{let deadline=Date.now()+(ms||15000);(function poll(){if(predicate())return resolve();if(Date.now()>deadline)return reject(Error('timeout: '+predicate));setTimeout(poll,50)})();})}
  const text=()=>document.body.innerText;
  try {
- await wait(()=>text().includes('Remote shared task') && text().includes('Local shared task'));
- history.replaceState({},'', '/tasks/new?project_id=` + remoteid.ID(savedServerID(t, h), remoteProject.ID) + `');
+ await wait(()=>text().includes('Remote shared task') && text().includes('Local shared task') && text().includes('Second remote task'));
+ const draft=document.querySelector('textarea[name="message"]');
+ draft.value='keep this draft';
+ history.replaceState({},'', '/tasks/new?project_id=` + remoteID + `');
  const marker=document.createElement('span');marker.id='no-reload-marker';document.body.appendChild(marker);
+ window.dispatchEvent(new Event('openvibely-servers-changed'));
+ await wait(()=>new URL(location.href).searchParams.get('project_id') === '` + sharedID + `');
  await fetch('/box?offline=1',{method:'POST'});
  await wait(()=>!text().includes('Remote shared task'),25000);
+ if(!text().includes('Local shared task') || !text().includes('Second remote task')) throw Error('reachable tasks gone');
+ if(new URL(location.href).searchParams.get('project_id') !== '` + sharedID + `') throw Error('group URL lost');
+ await fetch('/box2?offline=1',{method:'POST'});
+ await wait(()=>!text().includes('Second remote task') && new URL(location.href).searchParams.get('project_id') === '` + localProject.ID + `',25000);
  if(!text().includes('Local shared task')) throw Error('local task gone');
+ const refreshed=await fetch(location.href).then(r=>r.text());
+ const refreshedDoc=new DOMParser().parseFromString(refreshed,'text/html');
+ if(!refreshedDoc.querySelector('#task-thread-form')) throw Error('refresh lost local workspace');
+ const refreshedSidebar=await fetch('/tasks/sidebar'+location.search,{headers:{'HX-Request':'true'}}).then(r=>r.text());
+ if(!refreshedSidebar.includes('Local shared task')) throw Error('refreshed sidebar lost local task');
+ if(document.querySelector('textarea[name="message"]') !== draft || draft.value !== 'keep this draft') throw Error('draft replaced');
  if(!document.getElementById('no-reload-marker')) throw Error('page reloaded');
  await fetch('/box?offline=0',{method:'POST'});
- await wait(()=>text().includes('Remote shared task'),40000);
+ await wait(()=>text().includes('Remote shared task') && new URL(location.href).searchParams.get('project_id') === '` + sharedID + `',40000);
+ await fetch('/box2?offline=0',{method:'POST'});
+ await wait(()=>text().includes('Second remote task'),40000);
+ if(document.querySelector('textarea[name="message"]') !== draft || draft.value !== 'keep this draft') throw Error('draft replaced on reconnect');
  if(!document.getElementById('no-reload-marker')) throw Error('page reloaded');
  await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)+' url='+location.href})}
@@ -72,6 +98,10 @@ func TestSharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
 			case result <- string(body):
 			default:
 			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case "/box2":
+			box2.setOffline(r.URL.Query().Get("offline") == "1")
 			w.WriteHeader(http.StatusNoContent)
 			return
 		case "/box":
@@ -93,13 +123,13 @@ func TestSharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
 		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
 	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+"/tasks?project_id="+url.QueryEscape(sharedID))
+	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+"/tasks/new?project_id="+url.QueryEscape(sharedID))
 	require.NoError(t, startHandlerBrowserProcess(t, cmd))
 	defer stopHandlerBrowserProcess(t, cmd)
 	select {
 	case outcome := <-result:
 		require.Equal(t, "pass", outcome)
-	case <-time.After(90 * time.Second):
+	case <-time.After(150 * time.Second):
 		t.Fatal("browser timed out")
 	}
 }

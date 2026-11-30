@@ -522,19 +522,22 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         syncProjectSelector();
                         window.dispatchEvent(new Event('openvibely-project-catalog-updated'));
                         const target = window.openVibelyProjectPage(window.openVibelyProjectTab(current));
-                        if (target === current || !Array.from(sel.options).some(function(option) { return option.value === target; })) return;
+                        if (!Array.from(sel.options).some(function(option) { return option.value === target; })) return;
+                        const url = new URL(location.href);
+                        const settings = window.isSettingsWorkspaceURL && window.isSettingsWorkspaceURL(url.href);
+                        const listPage = ['/tasks', '/analytics', '/automations'].includes(url.pathname);
+                        // A draft's URL names its workspace, not its send destination.
+                        // Repair stale URLs even when navigation already has the right scope.
+                        if ((settings || listPage || url.pathname === '/tasks/new') && url.searchParams.get('project_id') !== target) {
+                            url.searchParams.set('project_id', target);
+                            history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+                        }
+                        if (target === current) return;
                         // Navigation scope is independent of the mounted page's owner.
                         sel.value = target;
                         previousProjectID = target;
                         syncProjectSelector();
                         persistSelectedProject(target);
-                        const url = new URL(location.href);
-                        const settings = window.isSettingsWorkspaceURL && window.isSettingsWorkspaceURL(url.href);
-                        const listPage = ['/tasks', '/analytics', '/automations'].includes(url.pathname);
-                        if (settings || listPage) {
-                            url.searchParams.set('project_id', target);
-                            history.replaceState(history.state, '', url.pathname + url.search + url.hash);
-                        }
                         // Preserve item/chat URLs and their streams; the sidebar reads
                         // the grouped navigation scope separately.
                         window.dispatchEvent(new CustomEvent('openvibely-workspace-scope-changed', {detail: {projectID: target, previousProjectID: current}}));
