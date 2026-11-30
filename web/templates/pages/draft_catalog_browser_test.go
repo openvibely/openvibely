@@ -67,6 +67,14 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 					_ = NewTaskContent(&models.Project{ID: group.ID}, nil, nil, projects...).Render(ctx, w)
 					return
 				}
+				if r.Header.Get("HX-Request") == "true" {
+					owner := 0
+					if r.URL.Query().Get("project_id") == projects[1].ID {
+						owner = 1
+					}
+					_ = NewTaskContent(&projects[owner], nil, nil, projects[owner]).Render(ctx, w)
+					return
+				}
 				if chat {
 					_ = SharedChat(projects, projects[initial].ID, nil, projects[initial:initial+1]).Render(ctx, w)
 				} else {
@@ -139,6 +147,15 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 				if scenario.agent {
 					b.waitFor("Agent preserved", `document.querySelector('[data-draft-property="agent_definition_id"]').value`, "chosen-agent")
 					b.waitFor("Agent label preserved", `document.querySelector('#tab-details [data-detail-property="agent_definition_id"] [data-property-label]').textContent`, "Chosen Agent")
+				}
+				if scenario.remote && scenario.dirty {
+					b.evaluate(`window.originalCatalogFetch=window.fetch;window.fetch=async function(url,opts){var response=await window.originalCatalogFetch(url,opts);if(String(url).startsWith('/tasks/new?project_id=')){var doc=new DOMParser().parseFromString(await response.text(),'text/html');doc.querySelectorAll('[data-value="r-1234567890abcdef-remote-one"]').forEach(function(el){el.remove()});return new Response(doc.documentElement.outerHTML,{status:200});}return response;};window.openVibelySharedProjects.__repo_1234567890abcdef=['local-one'];window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'disconnected'`)
+					b.waitFor("offline destination blocks sending", `String(document.querySelector('form[data-destination-offline="true"]')?.querySelector('[id$="-primary-action"] button[type="submit"]').disabled)`, "true")
+					b.waitFor("offline label", `String(document.querySelector('[data-project-input] .chat-custom-select-label').textContent.includes('Offline'))`, "true")
+					b.waitFor("offline draft preserved", `document.querySelector('textarea[name="message"]').value`, "keep this draft")
+					b.evaluate(`window.fetch=window.originalCatalogFetch;window.openVibelySharedProjects.__repo_1234567890abcdef=['local-one','r-1234567890abcdef-remote-one'];window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'reconnected'`)
+					b.waitFor("reconnected destination enables sending", `String(document.querySelector('form[data-destination-offline="false"]')?.querySelector('[id$="-primary-action"] button[type="submit"]').disabled === false)`, "true")
+					b.waitFor("remote remains selected", `document.getElementById(document.querySelector('[data-project-input]').dataset.projectInput).value`, projects[1].ID)
 				}
 				if attachmentCase {
 					b.waitFor("attachment draft migrated", `String(!!sessionStorage.getItem('openvibely-page-attachments-shared-chat-__repo_1234567890abcdef') && !sessionStorage.getItem('openvibely-page-attachments-shared-chat-local-one'))`, "true")

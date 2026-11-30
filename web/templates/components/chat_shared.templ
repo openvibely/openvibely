@@ -2514,7 +2514,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							form.dispatchEvent(submitEvent);
 						}
 							function submitComposer(endpoint, intent, payload) {
-								if (!endpoint || (form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true')) return;
+								if (!endpoint || (form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true')) return;
 								var submittedMessage = payload && typeof payload.message === 'string' ? payload.message : composerMessage();
 								if (submittedMessage.trim() === '') return;
 								if (intent === 'steer' && typeof htmx !== 'undefined') {
@@ -2966,7 +2966,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 function setAttachmentsPending(pending) {
                     form.dataset.destinationAttachmentsPending = String(pending);
                     var send = form.querySelector('button[type="submit"]');
-                    if (send) send.disabled = pending || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationCatalogPending === 'true';
+                    if (send) send.disabled = pending || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true';
                 }
                 // This guard also covers task drafts that do not use Chat model preferences.
                 form.addEventListener('submit', function(event) {
@@ -3209,7 +3209,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 function setDestinationPending(pending) {
                     form.dataset.destinationModelsPending = String(pending);
                     var send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
-                    if (send) send.disabled = pending || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true';
+                    if (send) send.disabled = pending || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true';
                 }
                 async function refreshProjectModels() {
                     var token = ++modelRequest;
@@ -3248,6 +3248,8 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				var uploadedForProject = form.dataset.attachmentProject || projectInput.value;
                 if (uploadedForProject !== projectInput.value) transferDestinationAttachments();
 				projectInput.addEventListener('change', function() {
+                    form.dataset.destinationOffline = String(!!projectInput.value && !usableDestination(projectInput.value));
+                    setCatalogPending(form.dataset.destinationCatalogPending === 'true');
 					syncProjectLabel();
                     if (projectSelect.getAttribute('data-project-send-url')) refreshProjectModels();
 					// Re-stage attachments on the new owner without discarding the draft.
@@ -3258,7 +3260,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 function usableDestination(value) {
                     var options = projectSelect.parentElement.querySelector('.chat-custom-select-options');
                     var option = Array.from(options.querySelectorAll('li[data-value]')).find(function(item) { return item.dataset.value === value; });
-                    return option && (option.dataset.remote === 'true' || projectSelect.dataset.localEnabled !== 'false');
+                    return option && option.dataset.offline !== 'true' && (option.dataset.remote === 'true' || projectSelect.dataset.localEnabled !== 'false');
                 }
                 projectSelect.addEventListener('chat-select-change', function(e) {
                     if (destinationStorageKey && usableDestination(e.detail.value)) {
@@ -3272,7 +3274,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     var readyObserver = new MutationObserver(resumeDestinationSend);
                     function resumeDestinationSend() {
                         if (!form.isConnected || projectInput.value !== sendDestination) { readyObserver.disconnect(); return; }
-                        if (form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true') return;
+                        if (form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true') return;
                         readyObserver.disconnect();
                         submitComposer(normalPostEndpoint, 'normal');
                     }
@@ -3301,7 +3303,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 function setCatalogPending(pending) {
                     form.dataset.destinationCatalogPending = String(pending);
                     var send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
-                    if (send) send.disabled = pending || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true';
+                    if (send) send.disabled = pending || form.dataset.destinationOffline === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true';
                 }
                 var explicitDestination = false;
                 projectSelect.addEventListener('chat-select-change', function() { explicitDestination = true; });
@@ -3312,20 +3314,32 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 async function updateDraftDestinations() {
                     if (!form.isConnected) return;
                     var currentScope = projectSelect.dataset.destinationScope;
-                    var scope = window.openVibelyProjectPage?.(window.openVibelyProjectTab?.(currentScope) || currentScope) || currentScope;
-                    if (!scope || scope === '__all_projects__' || !window.openVibelySharedProjectMachines?.[scope]) return;
+                    var scope = window.openVibelyProjectTab?.(currentScope) || currentScope;
+                    if (!scope) return;
                     var token = ++catalogRequest;
                     setCatalogPending(true);
                     try {
-                        var response = await fetch('/tasks/new?project_id=' + encodeURIComponent(scope), {headers: {'HX-Request':'true'}});
+                        var response = await fetch('/tasks/new?project_id=' + encodeURIComponent(window.openVibelyProjectPage?.(scope) || scope), {headers: {'HX-Request':'true'}});
                         if (!response.ok) throw new Error('Destinations unavailable');
                         var doc = new DOMParser().parseFromString(await response.text(), 'text/html');
                         if (token !== catalogRequest || !form.isConnected) return;
                         var source = doc.querySelector('#task-thread-form-project-select');
                         if (!source) return;
                         var options = projectSelect.parentElement.querySelector('.chat-custom-select-options');
+                        var previous = Array.from(options.children).find(function(item) { return item.dataset.value === projectInput.value; });
+                        var wasOffline = form.dataset.destinationOffline === 'true';
                         options.innerHTML = source.parentElement.querySelector('.chat-custom-select-options').innerHTML;
-                        projectSelect.parentElement.hidden = false;
+                        var available = Array.from(options.children).some(function(item) { return item.dataset.value === projectInput.value; });
+                        var offline = !!projectInput.value && !available;
+                        form.dataset.destinationOffline = String(offline);
+                        if (offline && previous) {
+                            var retained = previous.cloneNode(true);
+                            retained.dataset.offline = 'true';
+                            retained.setAttribute('aria-disabled', 'true');
+                            if (!wasOffline) retained.appendChild(document.createTextNode(' (Offline)'));
+                            options.appendChild(retained);
+                        }
+                        projectSelect.parentElement.hidden = source.parentElement.hidden && !offline;
                         ['placeholder','defaultDestination','localEnabled'].forEach(function(key) { projectSelect.dataset[key] = source.dataset[key]; });
                         // A blank Chat draft follows the grouped workspace across reopening.
                         // Update both the DOM key and the keys captured by save/clear handlers.
@@ -3367,13 +3381,20 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         if (root) {
                             var row = root.querySelector('[data-detail-property="destination_project"]');
                             var sourceRow = doc.querySelector('[data-detail-property="destination_project"]');
-                            row.hidden = false;
+                            row.hidden = sourceRow.hidden && !offline;
                             row.dataset.placeholder = sourceRow.dataset.placeholder;
                             // Keep the input and its listeners; only update the row's caption.
                             var caption = row.querySelector('span');
-                            if (caption) caption.textContent = 'Server:';
+                            if (caption) caption.textContent = sourceRow.querySelector('span').textContent;
                             var detailOptions = root.querySelector('[data-options="destination_project"]');
+                            var previousDetail = Array.from(detailOptions.querySelectorAll('[data-value]')).find(function(item) { return item.dataset.value === projectInput.value; });
                             detailOptions.innerHTML = doc.querySelector('[data-options="destination_project"]').innerHTML;
+                            if (offline && previousDetail) {
+                                var retainedDetail = previousDetail.cloneNode(true);
+                                retainedDetail.disabled = true;
+                                if (!wasOffline) retainedDetail.appendChild(document.createTextNode(' (Offline)'));
+                                detailOptions.appendChild(retainedDetail);
+                            }
                             var endpoint = new URL(normalPostEndpoint, location.href);
                             endpoint.searchParams.set('project_id', scope);
                             endpoint.searchParams.delete('destination_project');
@@ -3383,7 +3404,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         }
                         var hasDraft = explicitDestination || !!root?.querySelector('[data-draft-property="agent_definition_id"]')?.value || !['', 'auto', 'default'].includes(form.querySelector('[name="agent_id"]')?.value || '') || !!composerMessage().trim() || !!form.querySelector('[data-pending-attachment]') || !!root?.querySelector('input[name="title"]')?.value.trim();
                         var next = projectInput.value;
-                        if (!hasDraft && scope !== currentScope) {
+                        if (!offline && !hasDraft && scope !== currentScope) {
                             var saved = '';
                             try { saved = localStorage.getItem(destinationStorageKey) || ''; } catch (_) {}
                             next = usableDestination(saved) ? saved : source.dataset.defaultDestination || '';
@@ -3416,7 +3437,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				}).observe(projectSelect, {attributes: true, attributeFilter: ['aria-expanded']});
 				form.addEventListener('htmx:configRequest', function(event) {
 					if (event.detail.elt !== form || event.detail.path !== normalPostEndpoint) return;
-                    if ((form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true')) { event.preventDefault(); return; }
+                    if ((form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true')) { event.preventDefault(); return; }
 					if (!chosenProject()) {
 						event.preventDefault();
 						openProjectPicker();
