@@ -28,6 +28,7 @@ import (
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	"github.com/openvibely/openvibely/internal/update"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/openvibely/openvibely/web/templates/pages"
@@ -764,6 +765,11 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 	var out createdTask
 	category := a.Category
 	draft := a.Draft
+	if category == models.CategoryActive && h.localServicesAllowed != nil && !h.localServicesAllowed() {
+		if _, _, remote := remoteid.Split(a.ProjectID); !remote {
+			return out, statusErr(http.StatusServiceUnavailable, update.ErrLocalServicesDisabled.Error())
+		}
+	}
 	if draft != nil {
 		// Sending immediately needs a model; saving a backlog or scheduled draft does not.
 		if !draft.Scheduled && category == models.CategoryActive {

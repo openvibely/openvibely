@@ -311,8 +311,8 @@ func (h *Handler) startStreamingResponse(params streamingResponseParams) error {
 	if params.updateWorkDone == nil && h.updateWorkTracker != nil {
 		done, err := h.updateWorkTracker.Start(class)
 		if err != nil {
-			h.completeWithFailure(context.Background(), params.ExecID, params.TaskID, update.ErrDraining.Error(), 0, params.ChannelReply)
-			return update.ErrDraining
+			h.completeWithFailure(context.Background(), params.ExecID, params.TaskID, err.Error(), 0, params.ChannelReply)
+			return err
 		}
 		params.updateWorkDone = done
 	}

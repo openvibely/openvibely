@@ -63,7 +63,7 @@ func ProjectServerName(ctx context.Context, projectID string) string {
 	return projectServerDisplay(ctx, projectID).Name
 }
 
-// WithLocalComposerEnabled controls automatic destination selection, not visibility.
+// WithLocalComposerEnabled controls availability of local composer destinations.
 func WithLocalComposerEnabled(ctx context.Context, enabled bool) context.Context {
 	return context.WithValue(ctx, localComposerEnabledKey{}, enabled)
 }
@@ -73,4 +73,10 @@ type localComposerEnabledKey struct{}
 func LocalComposerEnabled(ctx context.Context) bool {
 	enabled, ok := ctx.Value(localComposerEnabledKey{}).(bool)
 	return !ok || enabled
+}
+
+// ComposerDestinationEnabled keeps remote destinations available while local services are paused.
+func ComposerDestinationEnabled(ctx context.Context, projectID string) bool {
+	_, _, remote := remoteid.Split(projectID)
+	return remote || LocalComposerEnabled(ctx)
 }

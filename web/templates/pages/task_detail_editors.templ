@@ -67,7 +67,9 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    if task.ID == "" {
     <div data-options="destination_project">
      for _, project := range templateui.ProjectOptions(ctx) {
+     if templateui.ComposerDestinationEnabled(ctx, project.ID) {
       <button type="button" data-value={ project.ID } class="ov-menu-option w-full">{ components.ComposerDestinationLabel(ctx, project, models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, task.ProjectID))) }</button>
+     }
      }
     </div>
    }

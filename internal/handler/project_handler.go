@@ -654,7 +654,7 @@ func render(c echo.Context, status int, component templ.Component) error {
 	ctx := c.Request().Context()
 	if h, ok := c.Get("handler").(*Handler); ok {
 		ctx = templateui.WithMessageAuthors(ctx, h.authEnabled())
-		if h.desktopMode && h.localBackend != nil {
+		if h.localBackend != nil {
 			ctx = templateui.WithLocalComposerEnabled(ctx, h.localBackend.Mode() == "on")
 		}
 		ctx = h.withTaskMachineContext(ctx)

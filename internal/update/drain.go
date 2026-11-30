@@ -23,6 +23,9 @@ const (
 
 var ErrDraining = errors.New("OpenVibely is preparing for an update; retry later")
 
+// ErrLocalServicesDisabled distinguishes a user pause from an update drain.
+var ErrLocalServicesDisabled = errors.New("Local services are disabled. Enable Run Local services in Servers settings or choose a remote server.")
+
 type ActiveWork struct {
 	TaskExecutions       int `json:"task_executions"`
 	ChatExecutions       int `json:"chat_executions"`
@@ -64,8 +67,11 @@ func (t *WorkTracker) Start(class WorkClass) (func(), error) { return t.start(cl
 func (t *WorkTracker) start(class WorkClass, admitted bool) (func(), error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if !t.open || (!admitted && t.admissionGate != nil && !t.admissionGate()) {
+	if !t.open {
 		return nil, ErrDraining
+	}
+	if !admitted && t.admissionGate != nil && !t.admissionGate() {
+		return nil, ErrLocalServicesDisabled
 	}
 	switch class {
 	case WorkTask:

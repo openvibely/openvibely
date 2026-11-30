@@ -293,3 +293,15 @@ func TestLocalPauseAllowsAlreadyAdmittedWorkToFinishNestedCalls(t *testing.T) {
 		t.Fatal("lost active parent")
 	}
 }
+
+func TestLocalPauseAndUpdateHaveDistinctErrors(t *testing.T) {
+	tracker := NewWorkTracker()
+	tracker.SetAdmissionGate(func() bool { return false })
+	if _, err := tracker.Start(WorkChat); !errors.Is(err, ErrLocalServicesDisabled) {
+		t.Fatalf("local pause: got %v", err)
+	}
+	tracker.Close()
+	if _, err := tracker.Start(WorkChat); !errors.Is(err, ErrDraining) {
+		t.Fatalf("update drain: got %v", err)
+	}
+}
