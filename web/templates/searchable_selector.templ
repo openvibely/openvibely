@@ -94,7 +94,7 @@ templ searchableSelectorScript() {
  </style>
 	<script>
 		(function() {
-			var controllerVersion = 31;
+			var controllerVersion = 32;
 			var previousController = window.openVibelySearchableSelectorController;
 			document.querySelectorAll('[data-searchable-selector-search]').forEach(function(input) { input.type = 'text'; });
 			document.querySelectorAll('[data-project-selector-clear]').forEach(function(control) { control.remove(); });
@@ -232,10 +232,38 @@ templ searchableSelectorScript() {
 				}
 				if (state.button) state.button.setAttribute('aria-expanded', 'false');
 			}
+            // Breadcrumbs browse the selected workspace, not the current item's owner.
+            function workspaceURL(root, path) {
+                var url = new URL(path, location.href);
+                var select = document.getElementById('project-selector');
+                if (!root || !root.hasAttribute('data-breadcrumb-selector') || !select || !select.value || url.origin !== location.origin) return url;
+                var project = select.value;
+                if (window.openVibelyProjectPage && window.openVibelyProjectTab) project = window.openVibelyProjectPage(window.openVibelyProjectTab(project));
+                url.searchParams.set('project_id', project);
+                return url;
+            }
+            listen(document, 'htmx:configRequest', function(event) {
+                var detail = event.detail, root = rootFor(detail && detail.elt);
+                if (!root || !root.hasAttribute('data-breadcrumb-selector') || detail.verb !== 'get') return;
+                var url = workspaceURL(root, detail.path);
+                detail.path = url.pathname + url.search;
+                if (detail.parameters) delete detail.parameters.project_id;
+            });
+            function invalidateBreadcrumbs() {
+                document.querySelectorAll('[data-breadcrumb-selector]').forEach(function(root) {
+                    var state = nodes(root);
+                    if (state.search && window.htmx) htmx.trigger(state.search, 'htmx:abort');
+                    if (state.dialog && state.dialog.open) close(root, false);
+                });
+            }
+            listen(document, 'openvibely-project-catalog-updated', invalidateBreadcrumbs);
+            listen(document, 'openvibely-workspace-scope-changed', invalidateBreadcrumbs);
 			function showSelector(root, event) {
 				var state = nodes(root); if (!state.button || !state.dialog || !state.search || state.button.disabled || state.dialog.open) return;
 				if (root.hasAttribute('data-searchable-selector-pointer-x-anchor') && event && typeof event.clientX === 'number' && event.clientX > 0) root.__openVibelySearchableSelectorAnchorX = event.clientX;
 				else delete root.__openVibelySearchableSelectorAnchorX;
+                var create = root.querySelector('a[data-searchable-selector-action]');
+                if (create) { var destination = workspaceURL(root, create.getAttribute('href')); create.setAttribute('href', destination.pathname + destination.search); }
 				state.dialog.showModal(); state.button.setAttribute('aria-expanded', 'true');
 				if (root.hasAttribute('data-searchable-selector-local')) syncLocal(root, state.value && state.value.value);
 				reconcileHighlight(root, true);
@@ -269,7 +297,7 @@ templ searchableSelectorScript() {
                 var root = document.querySelector('[data-breadcrumb-selector][data-searchable-selector-kind="Automation"]');
                 var search = root && root.querySelector('[data-breadcrumb-selector-search]');
                 if (!search) return null;
-                var url = new URL(search.getAttribute('hx-get'), location.href);
+                var url = workspaceURL(root, search.getAttribute('hx-get'));
                 var id = url.searchParams.get('current_id'), project = url.searchParams.get('project_id');
                 if (!id || !project) return null;
                 var key = 'automation-shortcuts-' + project, visits = {};
