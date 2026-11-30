@@ -2952,7 +2952,12 @@ func (h *Handler) TaskThreadSend(c echo.Context) error {
 		}
 		var status *echo.HTTPError
 		if errors.As(err, &status) && status.Code == http.StatusServiceUnavailable {
-			c.Response().Header().Set("Retry-After", "30")
+			message := fmt.Sprint(status.Message)
+			if message != update.ErrLocalServicesDisabled.Error() {
+				c.Response().Header().Set("Retry-After", "30")
+			}
+			c.Response().Header().Set("HX-Reswap", "none")
+			setHTMXToast(c, message, "failed")
 		}
 		return err
 	}
@@ -3035,6 +3040,25 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 			applog.Infof("[handler] TaskThreadSend error cleaning unpublished attachment session %s for missing task: %v", sessionID, cleanupErr)
 		}
 		return threadSendResult{}, echo.NewHTTPError(http.StatusNotFound, "task not found")
+	}
+	// Refuse before model selection, task mutation, attachments, or queue admission.
+	if h.localServicesAllowed != nil && !h.localServicesAllowed() {
+		return threadSendResult{}, echo.NewHTTPError(http.StatusServiceUnavailable, update.ErrLocalServicesDisabled.Error())
+	}
+	// Reserve admission before creating an execution. An accepted send may finish
+	// if local services are switched off while this request is in flight.
+	var updateWorkDone func()
+	if h.updateWorkTracker != nil {
+		updateWorkDone, err = h.updateWorkTracker.Start(update.WorkTask)
+		if err != nil {
+			return threadSendResult{}, echo.NewHTTPError(http.StatusServiceUnavailable, err.Error())
+		}
+		defer func() {
+			if updateWorkDone != nil {
+				updateWorkDone()
+			}
+		}()
+		ctx = h.updateWorkTracker.AdmittedContext(ctx)
 	}
 	if h.swarmSvc != nil && task.SwarmRole == models.SwarmRoleParent {
 		var modelSelection []service.SwarmFollowupModelSelection
@@ -3184,6 +3208,7 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 	// HTTP handler and into the background goroutine, eliminating the per-execution O(N) block
 	// that caused visible UI hangs on tasks with many prior executions.
 	if err := h.startStreamingResponse(streamingResponseParams{
+		updateWorkDone:    updateWorkDone,
 		PrincipalID:       principalIDFromContext(ctx),
 		ExecID:            exec.ID,
 		TaskID:            taskID,
@@ -3199,6 +3224,8 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 	}); err != nil {
 		return threadSendResult{}, echo.NewHTTPError(http.StatusServiceUnavailable, err.Error())
 	}
+
+	updateWorkDone = nil // The streaming response now owns the reservation.
 
 	return threadSendResult{Task: task, Execution: exec, Message: message, Attachments: chatAttachments}, nil
 })
