@@ -75,20 +75,20 @@ func (h *Handler) GetBreadcrumbSelectorResults(c echo.Context) error {
 	if models.IsAggregateProject(projectID) || kind == "Custom page" {
 		sortBreadcrumbItems(items, currentID, search, kind)
 	}
-	items, hasMore := trimBreadcrumbSelectorItems(items, breadcrumbSelectorLimit, currentID, true)
+	items, hasMore := trimBreadcrumbSelectorItems(items, breadcrumbSelectorLimit, currentID)
 	for i := range items {
 		items[i].URL = breadcrumbSelectorItemURL(c.Param("resource"), items[i].ID, projectID, c.QueryParam("tab"), c.QueryParam("view"), c.QueryParam("from"), c.QueryParam("automation_id"), c.QueryParam("automation_name"))
 	}
 	return render(c, http.StatusOK, components.BreadcrumbSelectorResults(kind, currentID, items, hasMore, search != "", projectID))
 }
 
-func trimBreadcrumbSelectorItems(items []models.BreadcrumbSelectorItem, limit int, currentID string, preserveCurrent bool) ([]models.BreadcrumbSelectorItem, bool) {
+func trimBreadcrumbSelectorItems(items []models.BreadcrumbSelectorItem, limit int, currentID string) ([]models.BreadcrumbSelectorItem, bool) {
 	if limit <= 0 || len(items) <= limit {
 		return items, false
 	}
 	hasMore := true
 	visible := items[:limit]
-	if !preserveCurrent || currentID == "" || breadcrumbSelectorItemsContainID(visible, currentID) {
+	if currentID == "" || breadcrumbSelectorItemsContainID(visible, currentID) {
 		return visible, hasMore
 	}
 	for _, item := range items[limit:] {

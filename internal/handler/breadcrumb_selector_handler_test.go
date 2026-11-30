@@ -329,7 +329,7 @@ func TestBreadcrumbCombinedRankingBeforeLimit(t *testing.T) {
 				models.BreadcrumbSelectorItem{ID: "remote-recent", Name: "Alpha item", UpdatedAt: time.Unix(200, 0)},
 			)
 			sortBreadcrumbItems(items, "remote-selected", "", kind)
-			visible, more := trimBreadcrumbSelectorItems(items, 20, "remote-selected", true)
+			visible, more := trimBreadcrumbSelectorItems(items, 20, "remote-selected")
 			require.True(t, more)
 			require.Equal(t, "remote-selected", visible[0].ID)
 			require.Equal(t, "remote-recent", visible[1].ID)
