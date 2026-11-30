@@ -134,7 +134,10 @@ func (h *Handler) workspacePage(next echo.HandlerFunc) echo.HandlerFunc {
 				if !isHTMX(c) {
 					return c.Redirect(http.StatusFound, r.URL.RequestURI())
 				}
-				c.SetRequest(r.WithContext(remote.WithServer(r.Context(), "")))
+				// Instance-wide reads (models, for example) must follow the
+				// reachable copy. Local and aggregate targets have no server.
+				targetServer, _ := remoteid.ServerOf(target)
+				c.SetRequest(r.WithContext(remote.WithServer(r.Context(), targetServer)))
 				return next(c)
 			}
 			return h.serverWaiting(c, server)
