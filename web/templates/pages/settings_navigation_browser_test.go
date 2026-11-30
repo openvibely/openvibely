@@ -68,7 +68,7 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=first", "settings-entry", func(b *composerFocusCDP) {
-		b.waitFor("entry ready", `String(!!window.syncAppearanceSettings && !!window.htmx)`, "true")
+		b.waitFor("entry ready", `String(document.readyState === 'complete' && !!document.querySelector('[data-settings-entry]') && !!window.syncAppearanceSettings && !!window.htmx)`, "true")
 		b.evaluate(`history.replaceState(history.state,'','/tasks?project_id=first');localStorage.removeItem('openvibely.lastSettingsSection');window.syncAppearanceSettings();document.querySelector('[data-settings-entry]').click();'open default'`)
 		b.waitFor("first settings item", `location.pathname+location.search+"|"+!!document.getElementById('agents-container')`, "/agents?project_id=first|true")
 		b.waitFor("agents settled", `String(!document.querySelector('.htmx-settling, .htmx-swapping'))`, "true")
