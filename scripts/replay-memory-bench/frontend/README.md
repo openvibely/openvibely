@@ -33,7 +33,7 @@ Options:
 - `--suite timing`: ordinary output without previews; tools, earlier unmatched tool, repeated thinking, unfinished result.
 - `--suite memory`: ordinary output without previews; heap, DOM counts, Chrome process RSS, transcript reopen cycles, and page reload cycles.
 - `--suite preview`: one real HTML preview near the live tail, inline and expanded; streaming time, heap, process RSS, removal and reload.
-- `--suite streaming`: sustained text-only, tools-only, and mixed streaming, reported separately.
+- `--suite streaming`: sustained prose, tools, mixed content, and individual Markdown block workloads, reported separately.
 - `--suite all`: all four suites, reported separately.
 - `--mode compact|full|both` (default both).
 - `--runs N` (default five). Use five for comparisons; one only verifies the runner.
@@ -44,7 +44,7 @@ The `.go.txt` files are manual fixtures, injected as `_test.go` files only into 
 
 ## What is measured
 
-### Sustained streaming: text, tools, mixed
+### Sustained streaming: prose, tools, and Markdown blocks
 
 ```sh
 python3 scripts/replay-memory-bench/frontend/run.py \
@@ -57,6 +57,18 @@ Each content type gets a separate browser/test process per size and display mode
 - `text-only`: plain assistant prose, without tool or thinking markers.
 - `tools-only`: repeated tool calls and their results, without assistant prose.
 - `mixed`: formatted prose, fenced code, thinking, tool calls and results.
+- `headings`, `lists`, `tables`, `blockquotes`, `rules`, `code-blocks`: workloads dominated by that Markdown block type. Lists and quotes include paragraph separators to keep successive records as distinct blocks; rules include prose between dividers.
+- `markdown-mixed`: all six Markdown types plus paragraphs, without tools or thinking.
+
+Use `--scenario markdown-all` to run just the seven Markdown cases, or select one by name. For example:
+
+```sh
+python3 scripts/replay-memory-bench/frontend/run.py \
+  --baseline main --candidate HEAD --suite streaming --scenario markdown-all \
+  --size-kib 64 --mode full --cpu --runs 3 --output /tmp/ov-markdown-cpu
+```
+
+Run the same selection separately with `--profile` instead of `--cpu` to compare layout, allocation, and retained-heap measurements. Faster rendering can process more intermediate updates under the same arrivals; compare processed-character counts alongside cumulative allocations. The 64 KiB cases are short and whole-browser CPU samples are especially sensitive to startup and sampling boundaries; use 256 KiB or larger for follow-up CPU comparisons.
 
 All receive 1 KiB chunks every 50 ms, scheduled independently of rendering, through
 `makeMeasuredStream`, which extracts the production stream coalescer. This is a
@@ -67,7 +79,7 @@ The manual runner uses each selected Git revision's production incremental rende
 The same current workload helper is injected into both revision archives.
 
 Filter a quick run with `--scenario text-only --size-kib 64 --mode compact --runs 1`.
-Full runs include all three content types, 64/256/1024 KiB, and Compact/Full modes.
+Full runs include all ten content types, 64/256/1024 KiB, and Compact/Full modes.
 Sizes are **KiB**, not tool counts. The final source may end mid-record, like a
 response still streaming; all source bytes must be received and rendered. The test
 checks tool-card presence/absence and records a visibility latency for every chunk.

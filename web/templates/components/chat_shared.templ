@@ -7232,11 +7232,11 @@ templ ChatAutoScrollScript() {
                 window.OVFileViewer?.prepareStream(renderFragment, container);
                 var focusedToggle = document.activeElement;
                 var focusedFoldKey = focusedToggle && container.contains(focusedToggle) && focusedToggle.matches('.stream-activity-summary') ? focusedToggle.parentElement.getAttribute('data-tool-disclosure-key') : null;
-                // Keep equal paragraph prefixes connected. Reparse the entire Markdown
+                // Keep equal Markdown block prefixes connected. Reparse the entire Markdown
                 // source first: later input (including reference definitions) can change
-                // earlier formatting. Only reuse simple, structurally identical output;
+                // earlier formatting. Only reuse supported, structurally identical output;
                 // previews, diagrams and other stateful content keep their normal commit.
-                function reuseParagraphPrefix() {
+                function reuseMarkdownPrefix() {
                     if (!options?.virtualRow || renderFragment._fileStreamMoves?.length) return false;
                     var oldRoot = container, newRoot = renderFragment;
                     if (!container.matches('.chat-markdown')) {
@@ -7245,13 +7245,32 @@ templ ChatAutoScrollScript() {
                         if (!oldRoot.matches?.('.chat-markdown') || !newRoot.matches?.('.chat-markdown') ||
                             !oldRoot.cloneNode(false).isEqualNode(newRoot.cloneNode(false))) return false;
                     }
+                    function reusable(node) {
+                        if (node.nodeType === Node.TEXT_NODE) return true;
+                        if (node.nodeType !== Node.ELEMENT_NODE ||
+                            !/^(P|H[1-6]|UL|OL|LI|TABLE|THEAD|TBODY|TFOOT|TR|TH|TD|BLOCKQUOTE|HR|STRONG|EM|DEL|S|CODE|BR)$/.test(node.nodeName)) return false;
+                        for (var child = node.firstChild; child; child = child.nextSibling) if (!reusable(child)) return false;
+                        return true;
+                    }
+                    function equalBlock(oldNode, newNode) {
+                        // Copy feedback and horizontal scroll are live UI state, not
+                        // Markdown. Compare code separately and keep its bound button.
+                        if (oldNode.nodeName === 'PRE' && newNode.nodeName === 'PRE') {
+                            var code = oldNode.firstElementChild, freshCode = newNode.firstElementChild;
+                            var button = code?.nextElementSibling, freshButton = freshCode?.nextElementSibling;
+                            if (oldNode.childNodes.length !== 2 || newNode.childNodes.length !== 2 ||
+                                code?.nodeName !== 'CODE' || freshCode?.nodeName !== 'CODE' ||
+                                !button?.matches('button.code-copy-btn') || !button._codeCopyBound ||
+                                !freshButton?.matches('button.code-copy-btn') || !freshButton._codeCopyBound ||
+                                code.matches('.language-mermaid, .language-svg') ||
+                                code.querySelector(':not(span)') || freshCode.querySelector(':not(span)')) return false;
+                            return oldNode.cloneNode(false).isEqualNode(newNode.cloneNode(false)) && code.isEqualNode(freshCode);
+                        }
+                        return (oldNode.nodeType !== Node.TEXT_NODE || !oldNode.textContent.trim()) &&
+                            reusable(oldNode) && oldNode.isEqualNode(newNode);
+                    }
                     var oldNode = oldRoot.firstChild, newNode = newRoot.firstChild, retained = 0;
-                    while (oldNode && newNode && oldNode.isEqualNode(newNode)) {
-                        var simple = oldNode.nodeType === Node.TEXT_NODE ? !oldNode.textContent.trim() :
-                            oldNode.nodeName === 'P' && Array.from(oldNode.querySelectorAll('*')).every(function(node) {
-                                return /^(STRONG|EM|DEL|S|CODE|BR)$/.test(node.nodeName);
-                            });
-                        if (!simple) break;
+                    while (oldNode && newNode && equalBlock(oldNode, newNode)) {
                         oldNode = oldNode.nextSibling;
                         var next = newNode.nextSibling; newNode.remove(); newNode = next;
                         retained++;
@@ -7263,7 +7282,7 @@ templ ChatAutoScrollScript() {
                     return true;
                 }
 				function commitContent() {
-                    if (reuseParagraphPrefix()) return;
+                    if (reuseMarkdownPrefix()) return;
                     if (window.OVFileViewer?.commitStream) window.OVFileViewer.commitStream(renderFragment, container);
                     else {
                         retainedThinking.forEach(function(entry) {

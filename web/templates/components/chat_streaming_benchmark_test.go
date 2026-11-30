@@ -30,7 +30,17 @@ func measureStreamingWorkload(t *testing.T, scenario, displayMode string, sizes 
  }
  const chunkBytes = CHUNK_BYTES;
  const scenario = SCENARIO;
- const record = scenario === 'text-only' ? textRecord : scenario === 'tools-only' ? toolRecord : mixedRecord;
+ const markdownRecords = {
+  headings: Array.from({length:20},(_,i)=>'## Heading '+i+' '+('heading text '.repeat(12))).join('\n\n')+'\n\n',
+  lists: '- First item with **bold** text\n- Second item\n  - Nested item\n\nEnd of list.\n\n',
+  tables: '| Column A | Column B |\n|---|---|\n| First value | Second value |\n| Third value | Fourth value |\n\n',
+  blockquotes: '> A quoted explanation.\n> '+('More quoted text. '.repeat(30))+'\n\nEnd of quote.\n\n',
+  rules: '---\n\n'+('Section text. '.repeat(30))+'\n\n',
+  'code-blocks': fence+'js\n'+('const answer = 42; // code example\n'.repeat(30))+fence+'\n\n'
+ };
+ markdownRecords['markdown-mixed'] = Object.values(markdownRecords).join('A short paragraph.\n\n');
+ const record = scenario === 'text-only' ? textRecord : scenario === 'tools-only' ? toolRecord : scenario === 'mixed' ? mixedRecord : markdownRecords[scenario];
+ assert(record, 'unknown streaming scenario');
  document.documentElement.setAttribute('data-output-detail', DISPLAY_MODE);
  const original = window.renderStreamingContent;
  const live = window.renderLiveChatContent;
@@ -88,7 +98,7 @@ func measureStreamingWorkload(t *testing.T, scenario, displayMode string, sizes 
    if (productionViewport) assert(stream._chatVirtualData, 'production virtualization was bypassed');
    const models = stream._chatVirtualData?.sourceModels || stream._chatVirtualData?.models || [];
    const hasTools = productionViewport ? models.some(row=>row.segments.some(segment=>segment.type==='using')) : !!stream.querySelector('.stream-tool');
-   assert(scenario === 'text-only' ? !hasTools : hasTools, 'wrong tool content for workload');
+   assert((scenario === 'tools-only' || scenario === 'mixed') ? hasTools : !hasTools, 'wrong tool content for workload');
    latencies.sort((a,b)=>a-b);
    report[size][mode] = {renderMS:window.streamRenderMS,characters:chars,p95MS:latencies[Math.ceil(latencies.length*.95)-1],yieldedRenders:yielded,workerReplies:window.streamWorkerReplies,chunkBytes, chunkIntervalMS:50, arrivalSpanMS:arrivals.at(-1).received-start};
    // Preserve the original large-batch regression checks. Smaller streaming

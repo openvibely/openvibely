@@ -15,6 +15,8 @@ from cpu_usage import run_sampled
 from profile_report import summarize_profile
 
 HERE = Path(__file__).resolve().parent
+MARKDOWN_SCENARIOS = ["headings", "lists", "tables", "blockquotes", "rules", "code-blocks", "markdown-mixed"]
+STREAMING_SCENARIOS = ["text-only", "tools-only", "mixed", *MARKDOWN_SCENARIOS]
 SUITES = {"timing": "Timing", "memory": "Memory", "preview": "Preview", "streaming": "Streaming"}
 
 
@@ -55,7 +57,7 @@ def benchmark_cases(suite, mode, scenario="all", size_kib=None):
     for selected in (SUITES if suite == "all" else [suite]):
         for display in (["compact", "full"] if mode == "both" else [mode]):
             if selected == "streaming":
-                scenarios = ["text-only", "tools-only", "mixed"] if scenario == "all" else [scenario]
+                scenarios = STREAMING_SCENARIOS if scenario == "all" else MARKDOWN_SCENARIOS if scenario == "markdown-all" else [scenario]
                 sizes = [size_kib] if size_kib else [64, 256, 1024]
             else:
                 scenarios = ["tools", "unmatched", "thinking", "unfinished"] if selected == "memory" else [None]
@@ -76,7 +78,7 @@ def main():
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--output", required=True)
     parser.add_argument("--cpu", action="store_true", help="Sample Chrome process CPU usage in separate diagnostic runs")
-    parser.add_argument("--scenario", choices=["all", "text-only", "tools-only", "mixed"], default="all", help="Streaming content type")
+    parser.add_argument("--scenario", choices=["all", "markdown-all", *STREAMING_SCENARIOS], default="all", help="Streaming content type")
     parser.add_argument("--size-kib", type=int, choices=[64, 256, 1024], help="Streaming source size")
     parser.add_argument("--profile", action="store_true", help="Streaming-only CPU trace, allocation profiles and heap snapshots (Node 22+)")
     args = parser.parse_args()
