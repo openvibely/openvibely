@@ -1,9 +1,18 @@
 package components
 
-import templateui "github.com/openvibely/openvibely/web/templates"
+import (
+ "strings"
+ "github.com/openvibely/openvibely/internal/remoteid"
+ templateui "github.com/openvibely/openvibely/web/templates"
+)
 
 templ ProjectBadge(projectID string) {
  if label := templateui.ProjectLabel(ctx, projectID); label != "" {
-  <span class="badge badge-outline badge-sm" data-project-label>{ label }</span>
+  <span class="badge badge-outline badge-sm" data-project-label>{ strings.TrimSuffix(label, " · "+templateui.ProjectServerName(ctx, projectID)) }</span>
+ }
+ if _, _, remote := remoteid.Split(projectID); remote {
+  <span class="inline-flex items-center self-center shrink-0 [&_svg]:w-3.5 [&_svg]:h-3.5" tabindex="0" aria-label={ templateui.ProjectServerName(ctx, projectID) } data-tip={ templateui.ProjectServerName(ctx, projectID) }>
+   @templateui.ProjectServerIcon(ctx, projectID)
+  </span>
  }
 }
