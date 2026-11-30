@@ -99,10 +99,10 @@ func (a *automaticAppE2E) start() {
 		"DISABLE_UPDATE_NOTIFICATIONS=false", "OPENVIBELY_DISABLE_INSTALL_ID=1", "AUTH_ENABLED=false",
 		"OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS=true", packagedE2EValidationTimeoutEnv(a.validationOutcome),
 		updateIntegrationHelperLogEnv+"="+filepath.Join(a.root, "helper.log"))
+	port := freeTCPPort(a.t)
+	cmd.Env = append(cmd.Env, "PORT="+port)
 	if a.distribution == "binary" {
-		port := freeTCPPort(a.t)
 		a.baseURL = "http://127.0.0.1:" + port
-		cmd.Env = append(cmd.Env, "PORT="+port)
 	} else {
 		config := writeRealDesktopConfig(a.t, a.root, a.data, a.service, a.key)
 		cmd.Env = append(cmd.Env, "OPENVIBELY_DESKTOP_CONFIG_FILE="+config)
@@ -261,6 +261,12 @@ func (a *automaticAppE2E) advance(duration time.Duration) {
 	if err := atomicReplace(filepath.Join(a.root, "clock.next"), filepath.Join(a.root, "clock")); err != nil {
 		a.t.Fatal(err)
 	}
+	a.waitForClockAck()
+}
+
+func (a *automaticAppE2E) waitForClockAck() {
+	a.t.Helper()
+	value := fmt.Sprint(int64(a.clockOffset))
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		raw, err := os.ReadFile(filepath.Join(a.root, "clock.ack"))
@@ -269,7 +275,7 @@ func (a *automaticAppE2E) advance(duration time.Duration) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	a.t.Fatal("update clock advancement was not acknowledged")
+	a.t.Fatalf("update clock offset %s was not acknowledged", a.clockOffset)
 }
 
 func (a *automaticAppE2E) quiet(downloads *atomic.Int32, want int32) {
@@ -487,7 +493,8 @@ func runAutomaticPackagedScenario(t *testing.T, distribution string, builds map[
 		a.stop()
 		// Advance expiry while stopped; startup recovery reads this clock.
 		a.clockOffset += 3 * time.Minute
-		expiry.Store(0)
+		renewedExpiry := time.Now().Add(time.Hour).Unix()
+		expiry.Store(renewedExpiry)
 		// Simulate the daily check becoming due while the app was closed. Preserve
 		// rollback protection, signature metadata and the automatic-attempt guard.
 		path := filepath.Join(a.data, "update-state.json")
@@ -509,7 +516,12 @@ func runAutomaticPackagedScenario(t *testing.T, distribution string, builds map[
 			t.Fatal(err)
 		}
 		a.start()
-		a.wait(func(s CoordinatorSnapshot) bool { return s.State == StateAvailable && s.Release != nil }, "renewed metadata")
+		// The test clock issues a tick after the startup check. Wait for both
+		// checks to finish so manual apply cannot race the second one.
+		a.waitForClockAck()
+		a.wait(func(s CoordinatorSnapshot) bool {
+			return s.State == StateAvailable && s.Release != nil && s.Release.Metadata.ExpiresAt.Unix() == renewedExpiry
+		}, "renewed metadata")
 	}
 	if scenario == "retry_download_failure" {
 		failDownload.Store(true)
