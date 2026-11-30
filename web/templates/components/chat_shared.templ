@@ -7232,7 +7232,38 @@ templ ChatAutoScrollScript() {
                 window.OVFileViewer?.prepareStream(renderFragment, container);
                 var focusedToggle = document.activeElement;
                 var focusedFoldKey = focusedToggle && container.contains(focusedToggle) && focusedToggle.matches('.stream-activity-summary') ? focusedToggle.parentElement.getAttribute('data-tool-disclosure-key') : null;
+                // Keep equal paragraph prefixes connected. Reparse the entire Markdown
+                // source first: later input (including reference definitions) can change
+                // earlier formatting. Only reuse simple, structurally identical output;
+                // previews, diagrams and other stateful content keep their normal commit.
+                function reuseParagraphPrefix() {
+                    if (!options?.virtualRow || renderFragment._fileStreamMoves?.length) return false;
+                    var oldRoot = container, newRoot = renderFragment;
+                    if (!container.matches('.chat-markdown')) {
+                        if (container.childNodes.length !== 1 || renderFragment.childNodes.length !== 1) return false;
+                        oldRoot = container.firstChild; newRoot = renderFragment.firstChild;
+                        if (!oldRoot.matches?.('.chat-markdown') || !newRoot.matches?.('.chat-markdown') ||
+                            !oldRoot.cloneNode(false).isEqualNode(newRoot.cloneNode(false))) return false;
+                    }
+                    var oldNode = oldRoot.firstChild, newNode = newRoot.firstChild, retained = 0;
+                    while (oldNode && newNode && oldNode.isEqualNode(newNode)) {
+                        var simple = oldNode.nodeType === Node.TEXT_NODE ? !oldNode.textContent.trim() :
+                            oldNode.nodeName === 'P' && Array.from(oldNode.querySelectorAll('*')).every(function(node) {
+                                return /^(STRONG|EM|DEL|S|CODE|BR)$/.test(node.nodeName);
+                            });
+                        if (!simple) break;
+                        oldNode = oldNode.nextSibling;
+                        var next = newNode.nextSibling; newNode.remove(); newNode = next;
+                        retained++;
+                    }
+                    if (!retained) return false;
+                    while (oldNode) { var nextOld = oldNode.nextSibling; oldNode.remove(); oldNode = nextOld; }
+                    while (newRoot.firstChild) oldRoot.appendChild(newRoot.firstChild);
+                    if (newRoot._chatMarkdownSource !== undefined) oldRoot._chatMarkdownSource = newRoot._chatMarkdownSource;
+                    return true;
+                }
 				function commitContent() {
+                    if (reuseParagraphPrefix()) return;
                     if (window.OVFileViewer?.commitStream) window.OVFileViewer.commitStream(renderFragment, container);
                     else {
                         retainedThinking.forEach(function(entry) {
