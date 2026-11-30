@@ -25,7 +25,7 @@ import (
 func TestEveryToolOptionalArgumentContract(t *testing.T) {
 	required := map[string]string{
 		"request_user_input": "questions", "create_task": "title prompt", "create_swarm_task": "title prompt", "edit_task": "id",
-		"execute_tasks": "", "cancel_task": "", "list_tasks": "", "view_swarm": "", "view_task_thread": "", "send_to_task": "message", "merge_task": "",
+		"list_task_servers": "", "execute_tasks": "", "cancel_task": "", "list_tasks": "", "view_swarm": "", "view_task_thread": "", "send_to_task": "message", "merge_task": "",
 		"set_task_goal": "goal", "clear_task_goal": "", "get_task_goal": "", "pause_task_goal": "", "resume_task_goal": "",
 		"mark_task_goal_achieved": "goal_id reason", "report_task_goal_blocked": "goal_id blocker_key reason",
 		"send_message": "", "github_create_issue": "title", "github_get_issue": "issue_number", "github_get_project_inbox": "",
@@ -298,7 +298,27 @@ func TestToolSchemasMatchDecodedRequestFields(t *testing.T) {
 		inputs[name] = GitHubIssueActionRequest{}
 	}
 	for name, input := range inputs {
-		t.Run(name, func(t *testing.T) { checkDecodedSchemaFields(t, chatcontrol.Get(name).Schema, reflect.TypeOf(input)) })
+		t.Run(name, func(t *testing.T) {
+			schema := chatcontrol.Get(name).Schema
+			if name == "create_task" || name == "create_swarm_task" {
+				// installTaskServerTools consumes server_id before forwarding to
+				// these service request types. TestTaskToolsCreateOnSelectedServer
+				// covers that routing layer for both task and swarm creation.
+				server, ok := schema.Properties["server_id"]
+				if !ok || server.Type != "string" || slices.Contains(schema.Required, "server_id") {
+					t.Fatal("routing handler requires an optional string server_id")
+				}
+				serviceSchema := *schema
+				serviceSchema.Properties = make(map[string]*toolschema.Schema, len(schema.Properties)-1)
+				for key, property := range schema.Properties {
+					if key != "server_id" {
+						serviceSchema.Properties[key] = property
+					}
+				}
+				schema = &serviceSchema
+			}
+			checkDecodedSchemaFields(t, schema, reflect.TypeOf(input))
+		})
 	}
 	checkDecodedSchemaFields(t, automationRegistrationDefinition.Schema, reflect.TypeOf(AutomationRegistrationRequest{}))
 }
