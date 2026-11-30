@@ -335,6 +335,16 @@ func (s *TaskGoalService) ClearBlockedReport(ctx context.Context, taskID string,
 }
 
 func (s *TaskGoalService) GetEvaluableGoal(ctx context.Context, taskID string) (*models.TaskGoal, error) {
+	return s.authorizedGoal(ctx, taskID, true)
+}
+
+// GetContinuationGoal checks the caller and saved goal owner without treating
+// goal status as execution permission. Pause only gates the Goal Agent hook.
+func (s *TaskGoalService) GetContinuationGoal(ctx context.Context, taskID string) (*models.TaskGoal, error) {
+	return s.authorizedGoal(ctx, taskID, false)
+}
+
+func (s *TaskGoalService) authorizedGoal(ctx context.Context, taskID string, evaluableOnly bool) (*models.TaskGoal, error) {
 	var accessErr error
 	ctx, accessErr = s.authorizeGoal(ctx, taskID, authz.Edit)
 	if err := accessErr; err != nil {
@@ -342,7 +352,7 @@ func (s *TaskGoalService) GetEvaluableGoal(ctx context.Context, taskID string) (
 	}
 
 	goal, err := s.repo.GetByTaskID(ctx, taskID)
-	if err != nil || goal == nil || !goal.IsEvaluable() {
+	if err != nil || goal == nil || (evaluableOnly && !goal.IsEvaluable()) {
 		return nil, err
 	}
 	if err := s.authorizeGoalRun(ctx, goal); err != nil {

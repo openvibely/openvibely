@@ -40,6 +40,7 @@ func TestGoalServiceCurrentPermissions(t *testing.T) {
 		"pause":    func() error { return svc.PauseGoal(caller, task.ID, "assistant") },
 		"resume":   func() error { return svc.ResumeGoal(caller, task.ID, "assistant") },
 		"evaluate": func() error { _, e := svc.GetEvaluableGoal(caller, task.ID); return e },
+		"continue": func() error { _, e := svc.GetContinuationGoal(caller, task.ID); return e },
 		"achieve":  func() error { _, e := svc.MarkAchieved(caller, task.ID, goal.GoalID, "done"); return e },
 		"block": func() error {
 			_, e := svc.RecordBlockedReport(caller, task.ID, goal.GoalID, "test", "blocked")

@@ -486,35 +486,35 @@ func TestTaskGoalContext_StatusToolGuidanceMatchesAgentGrants(t *testing.T) {
 	}
 }
 
-func TestGoalAgentSendToTaskSkipsContinuationWhenGoalPausedByUserStop(t *testing.T) {
+func TestGoalAgentSendToTaskQueuesWhenGoalPaused(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	ctx := context.Background()
 	project := tc.CreateProject().Build()
 	agent := tc.CreateLLMConfig().Build()
-	task := &models.Task{ProjectID: project.ID, Title: "Paused goal continuation", Category: models.CategoryActive, Status: models.StatusCompleted, Prompt: "prompt", Priority: 2, AgentID: &agent.ID}
+	task := &models.Task{ProjectID: project.ID, Title: "Paused goal continuation", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "prompt", Priority: 2, AgentID: &agent.ID}
 	if err := tc.taskRepo.Create(ctx, task); err != nil {
 		t.Fatalf("create task: %v", err)
 	}
 	if _, err := tc.handler.taskGoalSvc.SetGoal(ctx, task.ID, "Keep going", service.GoalOptions{}); err != nil {
 		t.Fatalf("set goal: %v", err)
 	}
-	if err := tc.handler.taskGoalSvc.PauseActiveGoalStoppedByUser(ctx, task.ID); err != nil {
-		t.Fatalf("pause after user stop: %v", err)
+	if err := tc.handler.taskGoalSvc.PauseGoal(ctx, task.ID, "user"); err != nil {
+		t.Fatalf("pause goal: %v", err)
 	}
 
 	params := streamingResponseParams{TaskID: task.ID, ProjectID: project.ID, IsTaskFollowup: true, AgentDefinition: &models.Agent{Tools: []string{"send_to_task"}}}
 	handlers := tc.handler.chatActionHandlers(params, nil, models.ChatModeOrchestrate, "web")
 	goalCtx := lifecycle.WithHookAgent(context.Background(), lifecycle.HookAgent{AgentID: "goal-hook", SystemKind: models.AgentSystemKindGoal})
 	out, err := handlers["send_to_task"](goalCtx, []byte(`{"task_id":"current","message":"Continue from stale evaluator"}`))
-	if err == nil || !strings.Contains(err.Error(), "task goal is not active") {
-		t.Fatalf("expected paused goal continuation to be rejected, out=%q err=%v", out, err)
+	if err != nil {
+		t.Fatalf("pause must not block submission from a running Goal Agent, out=%q err=%v", out, err)
 	}
 	pending, err := tc.handler.threadInputRepo.ListPendingForTask(ctx, task.ID)
 	if err != nil {
 		t.Fatalf("list pending: %v", err)
 	}
-	if len(pending) != 0 {
-		t.Fatalf("paused goal continuation queued pending inputs: %+v", pending)
+	if len(pending) != 1 {
+		t.Fatalf("expected continuation to be queued despite pause: %+v", pending)
 	}
 }
 
@@ -837,14 +837,14 @@ func TestLifecycleSendToTaskAllowsCrossTaskWhenDestinationHasNewerRuns(t *testin
 	}
 }
 
-func TestGoalAgentSendToTaskRejectsNonActiveGoalStates(t *testing.T) {
+func TestGoalAgentSendToTaskIgnoresGoalStatus(t *testing.T) {
 	for _, status := range []models.TaskGoalStatus{models.TaskGoalStatusAchieved, models.TaskGoalStatusPaused, models.TaskGoalStatusBlocked, models.TaskGoalStatusCleared, models.TaskGoalStatusFailed} {
 		t.Run(string(status), func(t *testing.T) {
 			tc := NewStoreTestContext(t)
 			ctx := context.Background()
 			project := tc.CreateProject().Build()
 			agent := tc.CreateLLMConfig().Build()
-			task := &models.Task{ProjectID: project.ID, Title: "Protected goal " + string(status), Category: models.CategoryActive, Status: models.StatusCompleted, Prompt: "prompt", Priority: 2, AgentID: &agent.ID}
+			task := &models.Task{ProjectID: project.ID, Title: "Protected goal " + string(status), Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "prompt", Priority: 2, AgentID: &agent.ID}
 			if err := tc.taskRepo.Create(ctx, task); err != nil {
 				t.Fatalf("create task: %v", err)
 			}
@@ -880,16 +880,20 @@ func TestGoalAgentSendToTaskRejectsNonActiveGoalStates(t *testing.T) {
 			params := streamingResponseParams{TaskID: task.ID, ProjectID: project.ID, IsTaskFollowup: true, AgentDefinition: &models.Agent{Tools: []string{"send_to_task"}}}
 			handlers := tc.handler.chatActionHandlers(params, nil, models.ChatModeOrchestrate, "web")
 			goalCtx := lifecycle.WithHookAgent(context.Background(), lifecycle.HookAgent{AgentID: "goal-hook", SystemKind: models.AgentSystemKindGoal, TaskID: task.ID, TaskRunID: "run-current"})
-			out, err := handlers["send_to_task"](goalCtx, []byte(`{"task_id":"current","message":"Do not restart protected goal"}`))
-			if err == nil || !strings.Contains(err.Error(), "task goal is not active") {
-				t.Fatalf("expected %s goal continuation to be rejected, out=%q err=%v", status, out, err)
+			out, err := handlers["send_to_task"](goalCtx, []byte(`{"task_id":"current","message":"Finish submitting work"}`))
+			if err != nil {
+				t.Fatalf("goal status %s must not block submission, out=%q err=%v", status, out, err)
 			}
 			pending, err := tc.handler.threadInputRepo.ListPendingForTask(ctx, task.ID)
 			if err != nil {
 				t.Fatalf("list pending: %v", err)
 			}
-			if len(pending) != 0 {
-				t.Fatalf("%s goal continuation queued pending inputs: %+v", status, pending)
+			if len(pending) != 1 {
+				t.Fatalf("expected one continuation for goal status %s: %+v", status, pending)
+			}
+			evaluable, err := tc.handler.taskGoalSvc.GetEvaluableGoal(ctx, task.ID)
+			if err != nil || evaluable != nil {
+				t.Fatalf("goal status %s must still skip evaluation: goal=%+v err=%v", status, evaluable, err)
 			}
 		})
 	}

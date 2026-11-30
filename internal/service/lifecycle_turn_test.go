@@ -1416,6 +1416,19 @@ func TestAfterCompleteEligibilityRunsProtectedGoalAgentOnlyForActiveGoal(t *test
 	if !w.afterCompleteHookEligible(taskThreadCtx, task)(goalHook) {
 		t.Fatal("protected Goal Agent hook must run through generic after_complete for task-thread turns with an active goal")
 	}
+	// A pause alone leaves task execution alone and only skips the Goal Agent.
+	if err := goalSvc.PauseGoal(ctx, task.ID, "user"); err != nil {
+		t.Fatal(err)
+	}
+	if w.afterCompleteHookEligible(ctx, task)(goalHook) || w.afterCompleteHookEligible(taskThreadCtx, task)(goalHook) {
+		t.Fatal("paused goal must skip the Goal Agent for ordinary and follow-up turns")
+	}
+	if !w.afterCompleteHookEligible(taskThreadCtx, task)(otherHook) {
+		t.Fatal("pausing must not skip other completion hooks")
+	}
+	if err := goalSvc.ResumeGoal(ctx, task.ID, "user"); err != nil {
+		t.Fatal(err)
+	}
 	if err := goalSvc.PauseActiveGoalStoppedByUser(ctx, task.ID); err != nil {
 		t.Fatalf("pause after user stop: %v", err)
 	}
