@@ -19,7 +19,12 @@ func TestModelSupportsTemperature(t *testing.T) {
 		{name: "Kimi", provider: ProviderOpenAICompatible, model: "kimi-k3", want: false},
 		{name: "other compatible", provider: ProviderOpenAICompatible, model: "glm-5.2", want: true},
 		{name: "mixture", provider: ProviderMixture, model: "default", want: false},
-		{name: "Anthropic", provider: ProviderAnthropic, model: "claude-opus-5", want: true},
+		{name: "Anthropic", provider: ProviderAnthropic, model: "claude-opus-4-6", want: true},
+	}
+	for _, model := range []string{"claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5", "claude-sonnet-5-5", "claude-fable-5", "claude-fable-5-1", "claude-mythos-5", "claude-mythos-5-1"} {
+		if ModelSupportsTemperature(ProviderAnthropic, model) {
+			t.Errorf("%s exposes configurable temperature", model)
+		}
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

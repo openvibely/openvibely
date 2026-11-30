@@ -318,7 +318,7 @@ func TestBuiltInModelOAuthConnectBeforeSave(t *testing.T) {
 				}
 				form.Set("oauth_setup_session", flow.Session)
 				form.Set("name", "Connected model")
-				model := "claude-sonnet-4-5-20250929"
+				model := "claude-sonnet-4-6"
 				if providerName == "openai" {
 					model = "gpt-6.1-sol"
 				}

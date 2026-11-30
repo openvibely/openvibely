@@ -363,7 +363,7 @@ func seedNewTaskSelectionModels(tb testing.TB, repo persistence.LLMConfigStore, 
 		if includeVisionModel && i == count-1 {
 			config.Name = "Vision selection model"
 			config.Provider = models.ProviderAnthropic
-			config.Model = "claude-sonnet-4-5-20250929"
+			config.Model = "claude-sonnet-5-5"
 			config.APIKey = "test-api-key"
 			config.AuthMethod = models.AuthMethodAPIKey
 		}

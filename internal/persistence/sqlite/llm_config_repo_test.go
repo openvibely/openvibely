@@ -1258,7 +1258,7 @@ func TestLLMConfigRepo_ListVisionSelectionOptionsUsesBoundedProjection(t *testin
 		Name:                 "Anthropic API",
 		Provider:             models.ProviderAnthropic,
 		AuthMethod:           models.AuthMethodAPIKey,
-		Model:                "claude-sonnet-4-5-20250929",
+		Model:                "claude-sonnet-5-5",
 		APIKey:               "api-secret",
 		OAuthRefreshToken:    "refresh-secret",
 		OAuthClientSecret:    "client-secret",
@@ -2641,7 +2641,7 @@ func TestLLMConfigRepo_TransferDefaultAndDelete(t *testing.T) {
 	second := &models.LLMConfig{
 		Name:      "Second Model",
 		Provider:  models.ProviderAnthropic,
-		Model:     "claude-sonnet-4-5-20250929",
+		Model:     "claude-sonnet-5-5",
 		MaxTokens: 4096,
 		IsDefault: false,
 	}
@@ -2855,7 +2855,7 @@ func TestLLMConfigRepo_TransferDefaultAndDelete_PreservesOtherModels(t *testing.
 	second := &models.LLMConfig{
 		Name:     "Second",
 		Provider: models.ProviderAnthropic,
-		Model:    "claude-sonnet-4-5-20250929",
+		Model:    "claude-sonnet-5-5",
 	}
 	third := &models.LLMConfig{
 		Name:     "Third",

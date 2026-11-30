@@ -457,7 +457,7 @@ Return ONLY one JSON object with exactly these keys:
   "name": "string",
   "description": "string",
   "system_prompt": "string",
-  "model": "inherit|configured model id from /models (e.g., claude-sonnet-4-5-20250929, gpt-5.4)",
+  "model": "inherit|configured model id from /models (e.g., claude-sonnet-5-5, gpt-5.4)",
   "tools": ["Read","Write","Edit","Bash","Glob","Grep","WebFetch","WebSearch","NotebookEdit"],
   "skills": [
     {"name":"string","description":"string","tools":"comma-separated tools","content":"string"}

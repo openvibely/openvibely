@@ -67,8 +67,11 @@ func TestClaudeSonnet55CatalogPolicy(t *testing.T) {
 		t.Fatalf("Sonnet 5.5 output tokens = (%d, %d), want default 64000 and max 128000", spec.DefaultOutputTokens, spec.MaxOutputTokens)
 	}
 	defaultModel, ok := DefaultModel(ProviderAnthropic)
-	if !ok || defaultModel.ID != "claude-sonnet-4-5-20250929" {
-		t.Fatalf("Anthropic default = %q, want unchanged default claude-sonnet-4-5-20250929", defaultModel.ID)
+	if !ok || defaultModel.ID != spec.ID {
+		t.Fatalf("Anthropic default = %q, want claude-sonnet-5-5", defaultModel.ID)
+	}
+	if vision, ok := VisionDefaultModel(ProviderAnthropic); !ok || vision.ID != spec.ID {
+		t.Fatalf("Anthropic vision default = %q, want %s", vision.ID, spec.ID)
 	}
 	providerModels := ProviderModels(ProviderAnthropic)
 	if len(providerModels) == 0 || providerModels[0].ID != "claude-haiku-5-5" {
@@ -121,6 +124,7 @@ func TestRetiredBuiltInModelsAreUnsupported(t *testing.T) {
 		{ProviderOpenAI, "gpt-5.2-codex"},
 		{ProviderOpenAI, "gpt-5-codex-mini"},
 		{ProviderAnthropic, "claude-opus-4-5"},
+		{ProviderAnthropic, "claude-sonnet-4-5-20250929"},
 	} {
 		if BuiltInModelSupported(tc.provider, tc.model) {
 			t.Errorf("%s/%s remains supported", tc.provider, tc.model)
@@ -172,7 +176,7 @@ func TestProviderModelsReturnsDefensiveEffortCopies(t *testing.T) {
 }
 
 func TestAnthropicChoicesOrderedByVersionThenName(t *testing.T) {
-	want := []string{"claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-mythos-5-2", "claude-fable-5-1", "claude-mythos-5-1", "claude-fable-5", "claude-mythos-5", "claude-opus-5", "claude-sonnet-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5-20251001", "claude-sonnet-4-5-20250929"}
+	want := []string{"claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-mythos-5-2", "claude-fable-5-1", "claude-mythos-5-1", "claude-fable-5", "claude-mythos-5", "claude-opus-5", "claude-sonnet-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5-20251001"}
 	got := ProviderModels(ProviderAnthropic)
 	if len(got) != len(want) {
 		t.Fatalf("choices = %d, want %d", len(got), len(want))

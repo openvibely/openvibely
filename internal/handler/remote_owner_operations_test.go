@@ -52,7 +52,7 @@ func TestRemoteOwnerOperationsPreserveLocalState(t *testing.T) {
 	projectID := remoteid.ID(sid, project.ID)
 
 	t.Run("model create edit secret preservation default and deletion", func(t *testing.T) {
-		values := url.Values{"name": {"Remote model"}, "provider": {"anthropic"}, "anthropic_auth_type": {"api_key"}, "model": {"claude-sonnet-4-5-20250929"}, "api_key": {"remote-test-key"}}
+		values := url.Values{"name": {"Remote model"}, "provider": {"anthropic"}, "anthropic_auth_type": {"api_key"}, "model": {"claude-sonnet-4-6"}, "api_key": {"remote-test-key"}}
 		result, err := actModelSave(h, caller, modelSaveArgs{ProjectID: projectID, Values: values})
 		require.NoError(t, err)
 		require.True(t, strings.HasPrefix(result.ID, "r-"))
@@ -165,7 +165,7 @@ func TestRemoteOwnerOperationsPreserveLocalState(t *testing.T) {
 
 	t.Run("HTTP model management stays local and remote task model reads remain available", func(t *testing.T) {
 		response := httptest.NewRecorder()
-		request := serversRequest(http.MethodPost, "/models?project_id="+url.QueryEscape(projectID), url.Values{"name": {"HTTP local model"}, "provider": {"anthropic"}, "anthropic_auth_type": {"api_key"}, "model": {"claude-sonnet-4-5-20250929"}, "api_key": {"test-key"}})
+		request := serversRequest(http.MethodPost, "/models?project_id="+url.QueryEscape(projectID), url.Values{"name": {"HTTP local model"}, "provider": {"anthropic"}, "anthropic_auth_type": {"api_key"}, "model": {"claude-sonnet-4-6"}, "api_key": {"test-key"}})
 		request.Header.Set("HX-Request", "true")
 		e.ServeHTTP(response, request)
 		require.Less(t, response.Code, 400, response.Body.String())
@@ -183,7 +183,7 @@ func TestRemoteOwnerOperationsPreserveLocalState(t *testing.T) {
 		for _, config := range configs {
 			require.NotEqual(t, "HTTP local model", config.Name)
 		}
-		oauth := &models.LLMConfig{Name: "Remote connected model", Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodOAuth, Model: "claude-sonnet-4-5-20250929", OAuthAccessToken: "never-send-this", OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
+		oauth := &models.LLMConfig{Name: "Remote connected model", Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodOAuth, Model: "claude-sonnet-4-6", OAuthAccessToken: "never-send-this", OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
 		require.NoError(t, owner.llmConfigRepo.Create(ctx, oauth))
 		remoteAccounts, err := owner.llmConfigRepo.ListOAuthConnections(ctx, "")
 		require.NoError(t, err)

@@ -235,7 +235,7 @@ func TestClaudeCodeMaxOutputTokensOverrideUsesParseIntSemantics(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv(claudeCodeMaxOutputTokensEnv, tt.raw)
-			if got := claudeCodeMaxOutputTokens("claude-sonnet-4-5-20250929"); got != tt.want {
+			if got := claudeCodeMaxOutputTokens("claude-sonnet-4-6"); got != tt.want {
 				t.Fatalf("override %q = %d, want %d", tt.raw, got, tt.want)
 			}
 		})
