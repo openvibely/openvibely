@@ -239,7 +239,7 @@ func (h *Handler) ProjectCatalog(c echo.Context) error {
 	ctx = layout.WithSharedProjects(ctx, h.repoGroups(ctx, servers))
 	c.Response().Header().Set("Content-Type", "text/html; charset=utf-8")
 	c.Response().Header().Set("Cache-Control", "no-store")
-	return layout.ProjectCatalog(projects, c.QueryParam("current")).Render(ctx, c.Response().Writer)
+	return layout.ProjectCatalog(projects, c.QueryParam("current")).Render(h.withTaskMachineContext(ctx), c.Response().Writer)
 }
 
 func (h *Handler) pinnedProjectIDs(ctx context.Context) []string {

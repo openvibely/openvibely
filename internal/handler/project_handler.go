@@ -630,6 +630,23 @@ func (h *Handler) ViewSchedule(c echo.Context) error {
 	return render(c, http.StatusOK, pages.Schedule(projects, currentProject, tasks, weekOffset, agents, agentDefs, calendarState))
 }
 
+// withTaskMachineContext supplies the same server labels and chosen icons to
+// full pages and independently rendered navigation fragments.
+func (h *Handler) withTaskMachineContext(ctx context.Context) context.Context {
+	return layout.WithTaskMachineLoader(ctx, func() map[string]layout.TaskMachine {
+		machines := map[string]layout.TaskMachine{}
+		saved, _ := h.loadSavedServers(ctx)
+		for _, server := range saved {
+			kind := "server"
+			if conn := h.remoteHub().Get(principalUserID(ctx), server.ID); conn != nil {
+				kind = conn.MachineType()
+			}
+			machines[server.ID] = layout.TaskMachine{Name: server.Name, Kind: kind, Icon: server.Icon}
+		}
+		return machines
+	})
+}
+
 func render(c echo.Context, status int, component templ.Component) error {
 	if s := cardcursor.From(c.Request().Context()); s != nil && s.Err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, s.Err.Error())
@@ -640,19 +657,7 @@ func render(c echo.Context, status int, component templ.Component) error {
 		if h.desktopMode && h.localBackend != nil {
 			ctx = templateui.WithLocalComposerEnabled(ctx, h.localBackend.Mode() == "on")
 		}
-		machineCtx := ctx
-		ctx = layout.WithTaskMachineLoader(ctx, func() map[string]layout.TaskMachine {
-			machines := map[string]layout.TaskMachine{}
-			saved, _ := h.loadSavedServers(machineCtx)
-			for _, server := range saved {
-				kind := "server"
-				if conn := h.remoteHub().Get(principalUserID(machineCtx), server.ID); conn != nil {
-					kind = conn.MachineType()
-				}
-				machines[server.ID] = layout.TaskMachine{Name: server.Name, Kind: kind, Icon: server.Icon}
-			}
-			return machines
-		})
+		ctx = h.withTaskMachineContext(ctx)
 
 		var servers []layout.RemoteServer
 		workspace := layout.WorkspaceProjectID(ctx, c.QueryParam("project_id"))
