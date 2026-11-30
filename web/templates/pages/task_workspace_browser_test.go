@@ -1133,7 +1133,7 @@ func TestBrowserFunctional_BreadcrumbStationaryPointerDistinguishesSelection(t *
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if r.URL.Path == "/breadcrumb-selectors/tasks" {
-			_ = components.BreadcrumbSelectorResults("Task", task.ID, []models.BreadcrumbSelectorItem{{ID: task.ID, Name: "Current task", URL: "/tasks/hover-task"}, {ID: "other", Name: "Other task", URL: "/tasks/other"}}, false, false, "project-1").Render(r.Context(), w)
+			_ = components.BreadcrumbSelectorResults("Task", task.ID, []models.BreadcrumbSelectorItem{{ID: task.ID, Name: "Current task", URL: "/tasks/hover-task"}, {ID: "other", Name: "Other task", URL: "/tasks/other"}}, false, false, task.ProjectID).Render(r.Context(), w)
 			return
 		}
 		if r.URL.Path == "/tasks/new" {
@@ -1144,7 +1144,7 @@ func TestBrowserFunctional_BreadcrumbStationaryPointerDistinguishesSelection(t *
 		if r.URL.Path != "/tasks/hover-task" {
 			return
 		}
-		_ = TaskDetailPage(nil, task, nil, nil, nil, nil, nil, nil, "details", nil).Render(r.Context(), w)
+		_ = TaskDetailPage([]models.Project{{ID: task.ProjectID, Name: "Project"}}, task, nil, nil, nil, nil, nil, nil, "details", nil).Render(r.Context(), w)
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks/hover-task", "breadcrumb-pointer", func(b *composerFocusCDP) {

@@ -62,7 +62,12 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 			}
 			return
 		}
-		if err := layout.Base("Settings", []models.Project{{ID: "project", Name: "Project"}}, "project").Render(templ.WithChildren(r.Context(), content), w); err != nil {
+		projects := []models.Project{{ID: "first", Name: "First"}, {ID: "second", Name: "Second"}}
+		projectID := r.URL.Query().Get("project_id")
+		if projectID == "" {
+			projectID = "first"
+		}
+		if err := layout.Base("Settings", projects, projectID).Render(templ.WithChildren(r.Context(), content), w); err != nil {
 			t.Error(err)
 		}
 	}))

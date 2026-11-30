@@ -50,6 +50,10 @@ func TestBrowserFunctional_ProjectSwitchFailures(t *testing.T) {
 		}
 		id := r.URL.Query().Get("project_id")
 		if r.Header.Get("HX-Request") == "true" {
+			if r.Header.Get("HX-Target") != "main-content" {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			if id == "b" && failB.Load() {
 				time.Sleep(300 * time.Millisecond)
 				http.Error(w, "failed", 500)
