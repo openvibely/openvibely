@@ -1487,7 +1487,9 @@ func (w *WorkerService) acquireWorkerSlots(ctx context.Context, projectID, agent
 // available or the context is cancelled. Reserving all pools together avoids
 // holding global/project capacity while waiting on a model pool.
 func (w *WorkerService) AcquireWorkerSlots(ctx context.Context, projectID, agentConfigID string) error {
-	return w.acquireWorkerSlots(ctx, projectID, agentConfigID, true)
+	// Already-counted work must be able to finish draining after admission closes.
+	// It still waits for capacity and remains cancellable, like dispatched tasks.
+	return w.acquireWorkerSlots(ctx, projectID, agentConfigID, !w.updateTracker.IsAdmitted(ctx))
 }
 
 // ReleaseWorkerSlots releases the project and model reservations acquired by

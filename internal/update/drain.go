@@ -60,8 +60,14 @@ type admittedWorkKey struct{}
 func (t *WorkTracker) AdmittedContext(ctx context.Context) context.Context {
 	return context.WithValue(ctx, admittedWorkKey{}, t)
 }
+
+// IsAdmitted reports whether ctx belongs to work already counted by this tracker.
+// Capacity waits for this work may proceed while new admission is closed.
+func (t *WorkTracker) IsAdmitted(ctx context.Context) bool {
+	return t != nil && ctx.Value(admittedWorkKey{}) == t
+}
 func (t *WorkTracker) StartWithin(ctx context.Context, class WorkClass) (func(), error) {
-	return t.start(class, ctx.Value(admittedWorkKey{}) == t)
+	return t.start(class, t.IsAdmitted(ctx))
 }
 func (t *WorkTracker) Start(class WorkClass) (func(), error) { return t.start(class, false) }
 func (t *WorkTracker) start(class WorkClass, admitted bool) (func(), error) {
