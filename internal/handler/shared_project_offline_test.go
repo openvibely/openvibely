@@ -117,6 +117,20 @@ func TestSharedProjectTabSurvivesOfflineMachine(t *testing.T) {
 	box.setOffline(true)
 	require.Eventually(t, func() bool { return len(h.remoteServerGroups(ctx)) == 0 }, 10*time.Second, 50*time.Millisecond, "Box should count as offline")
 
+	remoteID := remoteid.ID(savedServerID(t, h), remoteProject.ID)
+	for _, path := range []string{"/tasks", "/tasks/new"} {
+		page := get(path + "?project_id=" + remoteID)
+		require.Equal(t, http.StatusFound, page.Code, page.Body.String())
+		require.Equal(t, path+"?project_id="+localProject.ID, page.Header().Get("Location"))
+	}
+	request := signedIn(httptest.NewRequest(http.MethodGet, "/tasks/sidebar?project_id="+remoteID, nil))
+	request.Header.Set("HX-Request", "true")
+	sidebar := httptest.NewRecorder()
+	e.ServeHTTP(sidebar, request)
+	require.Equal(t, http.StatusOK, sidebar.Code)
+	require.Contains(t, sidebar.Body.String(), "Local shared task")
+	require.NotContains(t, sidebar.Body.String(), "Connecting to")
+
 	redirect := get("/tasks?project_id=" + sharedID)
 	require.Equal(t, http.StatusFound, redirect.Code, "with one copy left the tab shows that copy")
 	require.Equal(t, "/tasks?project_id="+localProject.ID, redirect.Header().Get("Location"))

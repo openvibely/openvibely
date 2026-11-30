@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/stretchr/testify/require"
 )
@@ -47,6 +48,7 @@ func TestSharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
  const text=()=>document.body.innerText;
  try {
  await wait(()=>text().includes('Remote shared task') && text().includes('Local shared task'));
+ history.replaceState({},'', '/tasks/new?project_id=` + remoteid.ID(savedServerID(t, h), remoteProject.ID) + `');
  const marker=document.createElement('span');marker.id='no-reload-marker';document.body.appendChild(marker);
  await fetch('/box?offline=1',{method:'POST'});
  await wait(()=>!text().includes('Remote shared task'),25000);

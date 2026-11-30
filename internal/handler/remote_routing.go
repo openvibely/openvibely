@@ -89,6 +89,24 @@ func (h *Handler) remoteRouting(next echo.HandlerFunc) echo.HandlerFunc {
 			server, _ = remoteid.ServerOf(r.URL.Query().Get("project_id"))
 		}
 		if server != "" {
+			// Workspace links may still name a remote copy after it disconnects.
+			// Resolve that copy's last known repository to a reachable workspace;
+			// item URLs must retain their original owner.
+			if r.Method == http.MethodGet && h.remoteDown(r.Context(), server) {
+				switch r.URL.Path {
+				case "/tasks", "/tasks/new", "/tasks/sidebar":
+					if target := h.offlineWorkspace(r.Context(), server, c.QueryParam("project_id")); target != "" {
+						q := c.QueryParams()
+						q.Set("project_id", target)
+						r.URL.RawQuery = q.Encode()
+						if !isHTMX(c) {
+							return c.Redirect(http.StatusFound, r.URL.RequestURI())
+						}
+						c.SetRequest(r.WithContext(remote.WithServer(r.Context(), "")))
+						return next(c)
+					}
+				}
+			}
 			page := r.Method == http.MethodGet && (isHTMX(c) || strings.Contains(r.Header.Get("Accept"), "text/html"))
 			signedIn := h.remoteSignedIn(r.Context(), server)
 			if page && (!signedIn && h.restoring() || signedIn && h.remoteDown(r.Context(), server)) {
@@ -197,4 +215,29 @@ func (h *Handler) remoteServerURL(ctx context.Context, entityID string) string {
 
 func modelManagementPath(path string) bool {
 	return path == "/models" || strings.HasPrefix(path, "/models/")
+}
+
+// offlineWorkspace uses cached metadata only as an alias. Membership and access
+// come from the current catalog, never from the disconnected server's cache.
+func (h *Handler) offlineWorkspace(ctx context.Context, server, project string) string {
+	h.remoteSessions.Lock()
+	cached := h.remoteSessions.projects[remoteSessionKey{principalUserID(ctx), server}]
+	key := ""
+	for _, p := range cached.projects {
+		if p.ID == project {
+			key = p.RepoKey
+			break
+		}
+	}
+	h.remoteSessions.Unlock()
+	if key == "" {
+		return ""
+	}
+	id := models.SharedProjectID(key)
+	for _, group := range h.repoGroups(ctx, h.remoteServerGroups(ctx)) {
+		if group.ID == id {
+			return group.PageID()
+		}
+	}
+	return ""
 }

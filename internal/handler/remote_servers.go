@@ -180,10 +180,14 @@ func (r *remoteSessions) watch(userID string) (<-chan struct{}, func()) {
 	}
 }
 
-// serverChanged forgets the server's cached projects and wakes the user's pages.
+// serverChanged invalidates the projection while retaining navigation aliases.
 func (r *remoteSessions) serverChanged(userID, serverID string) {
 	r.Lock()
-	delete(r.projects, remoteSessionKey{userID, serverID})
+	key := remoteSessionKey{userID, serverID}
+	if cached, ok := r.projects[key]; ok {
+		cached.at = time.Time{}
+		r.projects[key] = cached
+	}
 	r.notifyLocked(userID)
 	r.Unlock()
 }
