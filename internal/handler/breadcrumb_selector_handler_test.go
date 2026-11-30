@@ -316,3 +316,46 @@ func TestCustomPageAllProjectsNavigationKeepsScope(t *testing.T) {
 	settings := env.do(t, http.MethodGet, "/settings/plugin-pages?project_id="+scope, "", nil)
 	require.Equal(t, http.StatusOK, settings.Code)
 }
+
+func TestBreadcrumbCombinedRankingBeforeLimit(t *testing.T) {
+	for _, kind := range []string{"Automation", "Custom page"} {
+		t.Run(kind, func(t *testing.T) {
+			var items []models.BreadcrumbSelectorItem
+			for i := 0; i < 25; i++ {
+				items = append(items, models.BreadcrumbSelectorItem{ID: fmt.Sprintf("local-%02d", i), Name: "Zebra item", UpdatedAt: time.Unix(100, 0)})
+			}
+			items = append(items,
+				models.BreadcrumbSelectorItem{ID: "remote-selected", Name: "Selected item", UpdatedAt: time.Unix(50, 0)},
+				models.BreadcrumbSelectorItem{ID: "remote-recent", Name: "Alpha item", UpdatedAt: time.Unix(200, 0)},
+			)
+			sortBreadcrumbItems(items, "remote-selected", "", kind)
+			visible, more := trimBreadcrumbSelectorItems(items, 20, "remote-selected", true)
+			require.True(t, more)
+			require.Equal(t, "remote-selected", visible[0].ID)
+			require.Equal(t, "remote-recent", visible[1].ID)
+			// An exact search match must outrank a newer prefix match on another server.
+			items = []models.BreadcrumbSelectorItem{{ID: "local", Name: "Alpha item", UpdatedAt: time.Unix(300, 0)}, {ID: "remote", Name: "Alpha", UpdatedAt: time.Unix(100, 0)}}
+			sortBreadcrumbItems(items, "", "alpha", kind)
+			require.Equal(t, "remote", items[0].ID)
+		})
+	}
+}
+
+func TestCustomPageBreadcrumbIncludesSelectedItemBeyondFirstProjects(t *testing.T) {
+	env := setupPluginPages(t)
+	for i := 0; i < 22; i++ {
+		p := createProject(t, env.h, fmt.Sprintf("Extra project %02d", i))
+		in, err := env.mgr.CreateInstance(t.Context(), p.ID, env.inA.PackageID, "")
+		require.NoError(t, err)
+		require.NoError(t, env.mgr.Enable(t.Context(), in.ID))
+	}
+	entries, err := env.h.pluginNavigation(t.Context(), models.AllProjectsID)
+	require.NoError(t, err)
+	require.Greater(t, len(entries), 21)
+	selected := entries[len(entries)-1]
+	rec := env.do(t, http.MethodGet, "/breadcrumb-selectors/custom-pages?project_id="+models.AllProjectsID+"&current_id="+selected.InstanceID, "", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "/p/"+selected.InstanceID)
+	require.Contains(t, rec.Body.String(), `aria-selected="true"`)
+	require.Equal(t, 20, strings.Count(rec.Body.String(), "data-breadcrumb-selector-option"))
+}

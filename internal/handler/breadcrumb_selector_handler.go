@@ -58,9 +58,6 @@ func (h *Handler) GetBreadcrumbSelectorResults(c echo.Context) error {
 				continue
 			}
 			items = append(items, models.BreadcrumbSelectorItem{ID: instance.InstanceID, Name: instance.Title, ProjectID: instance.ProjectID})
-			if len(items) > breadcrumbSelectorLimit {
-				break
-			}
 		}
 
 	case "automations":
@@ -75,10 +72,10 @@ func (h *Handler) GetBreadcrumbSelectorResults(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	if kind == "Task" && models.IsAggregateProject(projectID) {
-		sortTaskBreadcrumbItems(items, currentID, search)
+	if models.IsAggregateProject(projectID) || kind == "Custom page" {
+		sortBreadcrumbItems(items, currentID, search, kind)
 	}
-	items, hasMore := trimBreadcrumbSelectorItems(items, breadcrumbSelectorLimit, currentID, kind == "Task")
+	items, hasMore := trimBreadcrumbSelectorItems(items, breadcrumbSelectorLimit, currentID, true)
 	for i := range items {
 		items[i].URL = breadcrumbSelectorItemURL(c.Param("resource"), items[i].ID, projectID, c.QueryParam("tab"), c.QueryParam("view"), c.QueryParam("from"), c.QueryParam("automation_id"), c.QueryParam("automation_name"))
 	}
@@ -146,9 +143,15 @@ func breadcrumbSelectorItemURL(resource, id, projectID, tab, view, from, automat
 }
 
 // Match each store's ranking after combining results from multiple servers.
-func sortTaskBreadcrumbItems(items []models.BreadcrumbSelectorItem, currentID, search string) {
+func sortBreadcrumbItems(items []models.BreadcrumbSelectorItem, currentID, search, kind string) {
 	search = strings.ToLower(strings.TrimSpace(search))
 	rank := func(item models.BreadcrumbSelectorItem) int {
+		if kind != "Task" {
+			if item.ID == currentID {
+				return 0
+			}
+			return 1
+		}
 		if item.Status == models.StatusRunning {
 			if item.ID == currentID {
 				return 0
@@ -177,6 +180,9 @@ func sortTaskBreadcrumbItems(items []models.BreadcrumbSelectorItem, currentID, s
 		}
 		if match(a.Name) != match(b.Name) {
 			return match(a.Name) < match(b.Name)
+		}
+		if kind == "Custom page" && !strings.EqualFold(a.Name, b.Name) {
+			return strings.ToLower(a.Name) < strings.ToLower(b.Name)
 		}
 		if !a.UpdatedAt.Equal(b.UpdatedAt) {
 			return a.UpdatedAt.After(b.UpdatedAt)
