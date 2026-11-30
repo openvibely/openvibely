@@ -57,6 +57,9 @@ func (h *Handler) organizationAuth(c echo.Context, next echo.HandlerFunc) error 
 		}
 	} else {
 		session = h.recognizeSession(c.Request(), time.Now())
+		if err := session.verificationError(); err != nil {
+			return err
+		}
 		principal = session.orgUser
 		if session.localUser != nil {
 			c.Set("auth_user", session.localUser)
@@ -129,6 +132,9 @@ func (h *Handler) organizationMe(c echo.Context) error {
 	c.Response().Header().Set("Cache-Control", "no-store")
 	if h.authMode == auth.AuthModeHostedSSO {
 		session := h.recognizeSession(c.Request(), time.Now())
+		if err := session.verificationError(); err != nil {
+			return err
+		}
 		if session.orgUser == nil || session.hostedClaims == nil {
 			return c.JSON(http.StatusUnauthorized, map[string]any{"authenticated": false})
 		}
@@ -153,6 +159,9 @@ func (h *Handler) organizationMe(c echo.Context) error {
 			}
 		} else {
 			session := h.recognizeSession(c.Request(), time.Now())
+			if err := session.verificationError(); err != nil {
+				return err
+			}
 			if session.orgUser != nil {
 				p = session.orgUser.Principal
 				ok = true

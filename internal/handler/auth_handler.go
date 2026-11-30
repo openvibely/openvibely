@@ -6,7 +6,6 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"html/template"
 	"io"
 	"net/http"
@@ -96,6 +95,15 @@ type sessionRecognition struct {
 	err               error
 }
 
+// verificationError separates unavailable session storage from rejected credentials.
+// A transient lookup failure must not invalidate a remote server's saved login.
+func (s sessionRecognition) verificationError() error {
+	if s.err == nil || errors.Is(s.err, http.ErrNoCookie) || errors.Is(s.err, auth.ErrInvalidToken) || errors.Is(s.err, auth.ErrExpiredToken) {
+		return nil
+	}
+	return echo.NewHTTPError(http.StatusServiceUnavailable, "Session verification temporarily unavailable").SetInternal(s.err)
+}
+
 func (h *Handler) recognizeSession(request *http.Request, now time.Time) sessionRecognition {
 	if h.authMode == auth.AuthModeHostedSSO {
 		cookie, err := request.Cookie(auth.DefaultCookieName)
@@ -171,6 +179,9 @@ func (h *Handler) AuthMiddleware() echo.MiddlewareFunc {
 
 			var authenticated any
 			session := h.recognizeSession(c.Request(), time.Now())
+			if err := session.verificationError(); err != nil {
+				return err
+			}
 			if session.localUser != nil {
 				authenticated = session.localUser
 			} else if session.hostedClaims != nil {
@@ -737,7 +748,7 @@ func (h *Handler) AuthMe(c echo.Context) error {
 		if errors.Is(session.err, http.ErrNoCookie) || errors.Is(session.err, auth.ErrExpiredToken) || errors.Is(session.err, auth.ErrInvalidToken) {
 			return c.JSON(http.StatusUnauthorized, map[string]any{"authenticated": false})
 		}
-		return echo.NewHTTPError(http.StatusUnauthorized, fmt.Sprintf("unauthorized: %v", session.err))
+		return session.verificationError()
 	}
 	user := session.localUser
 
