@@ -1,5 +1,7 @@
 package models
 
+import "time"
+
 // BreadcrumbSelector configures a searchable selector for one selected deep resource.
 type BreadcrumbSelector struct {
 	CreateURL    string
@@ -27,4 +29,5 @@ type BreadcrumbSelectorItem struct {
 	MergeStatus        MergeStatus
 	GoalMet            bool
 	HasOpenPullRequest bool
+	UpdatedAt          time.Time
 }

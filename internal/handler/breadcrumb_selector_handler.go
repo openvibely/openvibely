@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 
 	"github.com/labstack/echo/v4"
@@ -74,6 +75,9 @@ func (h *Handler) GetBreadcrumbSelectorResults(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	if kind == "Task" && models.IsAggregateProject(projectID) {
+		sortTaskBreadcrumbItems(items, currentID, search)
+	}
 	items, hasMore := trimBreadcrumbSelectorItems(items, breadcrumbSelectorLimit, currentID, kind == "Task")
 	for i := range items {
 		items[i].URL = breadcrumbSelectorItemURL(c.Param("resource"), items[i].ID, projectID, c.QueryParam("tab"), c.QueryParam("view"), c.QueryParam("from"), c.QueryParam("automation_id"), c.QueryParam("automation_name"))
@@ -139,4 +143,44 @@ func breadcrumbSelectorItemURL(resource, id, projectID, tab, view, from, automat
 		path += "/builder"
 	}
 	return path + "?" + values.Encode()
+}
+
+// Match each store's ranking after combining results from multiple servers.
+func sortTaskBreadcrumbItems(items []models.BreadcrumbSelectorItem, currentID, search string) {
+	search = strings.ToLower(strings.TrimSpace(search))
+	rank := func(item models.BreadcrumbSelectorItem) int {
+		if item.Status == models.StatusRunning {
+			if item.ID == currentID {
+				return 0
+			}
+			return 1
+		}
+		if item.ID == currentID {
+			return 2
+		}
+		return 3
+	}
+	match := func(name string) int {
+		name = strings.ToLower(name)
+		if search == "" || name == search {
+			return 0
+		}
+		if strings.HasPrefix(name, search) {
+			return 1
+		}
+		return 2
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		a, b := items[i], items[j]
+		if rank(a) != rank(b) {
+			return rank(a) < rank(b)
+		}
+		if match(a.Name) != match(b.Name) {
+			return match(a.Name) < match(b.Name)
+		}
+		if !a.UpdatedAt.Equal(b.UpdatedAt) {
+			return a.UpdatedAt.After(b.UpdatedAt)
+		}
+		return a.ID < b.ID
+	})
 }

@@ -341,6 +341,10 @@ func routingIDs(store, method string, args []any) []any {
 		if i >= len(names) {
 			continue
 		}
+		// The selected row is a ranking hint, not the owner of the list.
+		if method == "ListBreadcrumbSelector" && names[i] == "currentID" {
+			continue
+		}
 		visitResourceIDs(reflect.ValueOf(arg), names[i], 0, func(id string) {
 			if id != "" {
 				ids = append(ids, id)
