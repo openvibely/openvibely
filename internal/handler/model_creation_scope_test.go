@@ -32,7 +32,7 @@ func TestNewModelIgnoresProjectDestination(t *testing.T) {
 		t.Run(project, func(t *testing.T) {
 			name := fmt.Sprintf("Local model %d", index)
 			rec := httptest.NewRecorder()
-			req := serversRequest(http.MethodPost, "/models?project_id="+url.QueryEscape(project), url.Values{"name": {name}, "provider": {"anthropic"}, "anthropic_auth_type": {"api_key"}, "model": {"claude-sonnet-4-5-20250929"}, "api_key": {"test-key"}})
+			req := serversRequest(http.MethodPost, "/models?project_id="+url.QueryEscape(project), url.Values{"name": {name}, "provider": {"anthropic"}, "anthropic_auth_type": {"api_key"}, "model": {"claude-sonnet-4-6"}, "api_key": {"test-key"}})
 			req.Header.Set("Accept", "application/json")
 			e.ServeHTTP(rec, req)
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

@@ -760,7 +760,7 @@ func TestModelsContentKeepsRetiredConfigurationWithError(t *testing.T) {
 		ID:       "retired-model",
 		Name:     "Old Claude",
 		Provider: models.ProviderAnthropic,
-		Model:    "claude-opus-4-5",
+		Model:    "claude-sonnet-4-5-20250929",
 	}
 	var buf bytes.Buffer
 	if err := ModelsContent([]models.LLMConfig{agent}, nil, false).Render(context.Background(), &buf); err != nil {
@@ -798,6 +798,7 @@ function presetFallbackModelOptions(provider) { return []; }
 try {
   [
     ['anthropic', 'claude-opus-4-5', true],
+    ['anthropic', 'claude-sonnet-4-5-20250929', true],
     ['openai', 'gpt-5.2-codex', true],
     ['anthropic', catalog.anthropic[0].value, false],
     ['openai', catalog.openai[0].value, false],

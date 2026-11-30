@@ -84,7 +84,7 @@ func TestLLMService_ImageAttachments_TextOnlyAgentRoutesToVisionAgent(t *testing
 		Provider:   models.ProviderAnthropic,
 		AuthMethod: models.AuthMethodAPIKey,
 		APIKey:     "test-api-key",
-		Model:      "claude-sonnet-4-5-20250929",
+		Model:      "claude-sonnet-5-5",
 		MaxTokens:  4096,
 	}
 	if err := llmConfigRepo.Create(ctx, apiAgent); err != nil {
@@ -419,7 +419,7 @@ func TestLLMService_ImageAttachments_VisionRoutingHydratesStoredConfigForStreami
 		OAuthRefreshToken:    "stored-oauth-refresh",
 		OAuthClientID:        "stored-client-id",
 		OAuthClientSecret:    "stored-client-secret",
-		Model:                "claude-sonnet-4-5-20250929",
+		Model:                "claude-sonnet-5-5",
 		BaseURL:              "https://anthropic.example/v1",
 		Transport:            "messages",
 		ExtraHeadersJSON:     `{"x-provider-secret":"header"}`,
@@ -633,7 +633,7 @@ func TestLLMService_ImageAttachments_VisionRouting_Integration(t *testing.T) {
 		Provider:   models.ProviderAnthropic,
 		AuthMethod: models.AuthMethodAPIKey,
 		APIKey:     "test-key",
-		Model:      "claude-sonnet-4-5-20250929",
+		Model:      "claude-sonnet-5-5",
 		MaxTokens:  4096,
 	}
 	if err := llmConfigRepo.Create(ctx, apiAgent); err != nil {

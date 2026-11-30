@@ -3,6 +3,8 @@ package layout
 import (
 	"context"
 	"strings"
+
+	"github.com/openvibely/openvibely/internal/remoteid"
 )
 
 // RemoteProject is a project owned by a connected remote server.
@@ -150,4 +152,23 @@ func remoteUngrouped(ctx context.Context, projects []RemoteProject) []RemoteProj
 		}
 	}
 	return out
+}
+
+// MachineProjectIDs returns one representative per machine, with Local first.
+func (p SharedProject) MachineProjectIDs() []string {
+	var ids []string
+	seen := map[string]bool{}
+	for _, m := range p.Members {
+		server, _, remote := remoteid.Split(m.ID)
+		if seen[server] {
+			continue
+		}
+		seen[server] = true
+		if !remote {
+			ids = append([]string{m.ID}, ids...)
+		} else {
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids
 }

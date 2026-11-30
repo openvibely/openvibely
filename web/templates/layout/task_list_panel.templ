@@ -1339,7 +1339,8 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 			document.body.addEventListener('htmx:replacedInHistory', syncProject);
 			document.body.addEventListener('htmx:historyRestore', syncProject);
 			document.body.addEventListener('htmx:afterSettle', syncProject);
-			window.addEventListener('popstate', syncProject);
+			// Read the selector after its history listener restores the destination project.
+			window.addEventListener('popstate', function() { setTimeout(syncProject, 0); });
             window.addEventListener('openvibely-workspace-scope-changed', syncProject);
 			document.addEventListener('DOMContentLoaded', syncToggle);
 			syncToggle();

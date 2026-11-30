@@ -1293,6 +1293,22 @@ func TestUpdateModel_PostRejectsBlankNameWithoutMutation(t *testing.T) {
 	}
 }
 
+func TestCreateModelRejectsRetiredAnthropicSonnet45(t *testing.T) {
+	_, e, _ := setupTestHandler(t)
+	for _, auth := range []string{"api_key", "oauth"} {
+		t.Run(auth, func(t *testing.T) {
+			form := modelValidationForm("Sonnet 4.5")
+			form.Set("model", "claude-sonnet-4-5-20250929")
+			form.Set("anthropic_auth_type", auth)
+			form.Set("auth_method", auth)
+			rec := postForm(e, "/models", form)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "claude-sonnet-4-5-20250929") {
+				t.Fatalf("expected model rejection, got %d: %s", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
 func TestUpdateModelRetiredDoesNotSilentlySwitch(t *testing.T) {
 	_, e, repo := setupTestHandler(t)
 	ctx := context.Background()
@@ -1393,7 +1409,7 @@ func TestUpdateModel_HTMXRejectsDuplicateNormalizedNameWithoutMutation(t *testin
 func TestUpdateModel_AllowsOwnNormalizedNameAndPersistsTrimmedName(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
-	agent := &models.LLMConfig{Name: "Stable Name", Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodAPIKey, Model: "claude-sonnet-4-5-20250929"}
+	agent := &models.LLMConfig{Name: "Stable Name", Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodAPIKey, Model: "claude-sonnet-4-6"}
 	if err := llmConfigRepo.Create(ctx, agent); err != nil {
 		t.Fatalf("create model: %v", err)
 	}
@@ -1418,7 +1434,7 @@ func modelValidationForm(name string) url.Values {
 	form.Set("name", name)
 	form.Set("provider", "anthropic")
 	form.Set("anthropic_auth_type", "api_key")
-	form.Set("model", "claude-sonnet-4-5-20250929")
+	form.Set("model", "claude-sonnet-4-6")
 	form.Set("temperature", "0")
 	return form
 }
@@ -2343,7 +2359,7 @@ func TestModelMutations_HTMXReturnRefreshedList(t *testing.T) {
 		"name":                {"Mutation Created Model"},
 		"provider":            {"anthropic"},
 		"anthropic_auth_type": {"api_key"},
-		"model":               {"claude-sonnet-4-5-20250929"},
+		"model":               {"claude-sonnet-4-6"},
 		"temperature":         {"0"},
 		"model_max_workers":   {"2"},
 	}
@@ -2380,7 +2396,7 @@ func TestModelMutations_HTMXReturnRefreshedList(t *testing.T) {
 		"name":                {"Mutation Updated Model"},
 		"provider":            {"anthropic"},
 		"anthropic_auth_type": {"api_key"},
-		"model":               {"claude-sonnet-4-5-20250929"},
+		"model":               {"claude-sonnet-4-6"},
 		"temperature":         {"0"},
 		"model_max_workers":   {"3"},
 	}
@@ -2451,7 +2467,7 @@ func TestNormalizeBrowserModelFormNewOAuthConnectionDoesNotCopyExistingCredentia
 		"anthropic_auth_type": {"subscription"},
 		"auth_method":         {"oauth"},
 		"oauth_connection_id": {"new"},
-		"model":               {"claude-sonnet-4-5-20250929"},
+		"model":               {"claude-sonnet-4-6"},
 	}
 	req := httptest.NewRequest(http.MethodPost, "/models/id", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -2483,7 +2499,7 @@ func TestNormalizeBrowserModelFormCommonWorkerAndCheckboxSettings(t *testing.T) 
 		"name":                {"Worker Create"},
 		"provider":            {"anthropic"},
 		"anthropic_auth_type": {"api_key"},
-		"model":               {"claude-sonnet-4-5-20250929"},
+		"model":               {"claude-sonnet-4-6"},
 		"temperature":         {"0.2"},
 		"model_max_workers":   {"99"},
 		"worker_timeout":      {"-5"},
@@ -2504,7 +2520,7 @@ func TestNormalizeBrowserModelFormCommonWorkerAndCheckboxSettings(t *testing.T) 
 		"name":                {"Worker Update"},
 		"provider":            {"anthropic"},
 		"anthropic_auth_type": {"api_key"},
-		"model":               {"claude-sonnet-4-5-20250929"},
+		"model":               {"claude-sonnet-4-6"},
 		"temperature":         {"not-a-number"},
 		"model_max_workers":   {"not-a-number"},
 		"worker_timeout":      {"25"},
@@ -2528,7 +2544,7 @@ func TestCreateModel_SubscriptionUnsupportedAuthNormalizesOAuth(t *testing.T) {
 	form.Set("provider", "anthropic")
 	form.Set("anthropic_auth_type", "subscription")
 	form.Set("auth_method", "unsupported")
-	form.Set("model", "claude-sonnet-4-5-20250929")
+	form.Set("model", "claude-sonnet-4-6")
 	form.Set("max_tokens", "4096")
 	form.Set("temperature", "0")
 
@@ -2567,7 +2583,7 @@ func TestCreateModel_SubscriptionUnsupportedAuthNormalizesOAuth(t *testing.T) {
 func TestCreateModel_SelectsExistingSharedOAuthAccount(t *testing.T) {
 	for _, provider := range []models.LLMProvider{models.ProviderOpenAI, models.ProviderAnthropic} {
 		t.Run(string(provider), func(t *testing.T) {
-			model := "claude-sonnet-4-5-20250929"
+			model := "claude-sonnet-4-6"
 			if provider == models.ProviderOpenAI {
 				model = "gpt-6-astra"
 			}
@@ -2630,7 +2646,7 @@ func TestCreateModel_SelectsExistingSharedOAuthAccount(t *testing.T) {
 func TestUpdateModel_SelectsExistingSharedOAuthAccount(t *testing.T) {
 	for _, provider := range []models.LLMProvider{models.ProviderOpenAI, models.ProviderAnthropic} {
 		t.Run(string(provider), func(t *testing.T) {
-			model := "claude-sonnet-4-5-20250929"
+			model := "claude-sonnet-4-6"
 			if provider == models.ProviderOpenAI {
 				model = "gpt-6-astra"
 			}
@@ -3339,7 +3355,7 @@ func TestUpdateModel_SwitchAwayFromOpenAICompatibleClearsEndpointFields(t *testi
 	form.Set("name", "Compatible")
 	form.Set("provider", "anthropic")
 	form.Set("anthropic_auth_type", "api_key")
-	form.Set("model", "claude-sonnet-4-5-20250929")
+	form.Set("model", "claude-sonnet-4-6")
 	form.Set("api_key", "sk-ant-new")
 	form.Set("temperature", "0")
 
@@ -3419,7 +3435,7 @@ func TestUpdateModel_SwitchFromAPIKeyToSubscription(t *testing.T) {
 	agent := &models.LLMConfig{
 		Name:      "Switch Test",
 		Provider:  models.ProviderAnthropic,
-		Model:     "claude-sonnet-4-5-20250929",
+		Model:     "claude-sonnet-4-6",
 		APIKey:    "sk-ant-old-key",
 		MaxTokens: 4096,
 		IsDefault: true,
@@ -3435,7 +3451,7 @@ func TestUpdateModel_SwitchFromAPIKeyToSubscription(t *testing.T) {
 	form.Set("provider", "anthropic")
 	form.Set("anthropic_auth_type", "subscription")
 	form.Set("auth_method", "oauth")
-	form.Set("model", "claude-sonnet-4-5-20250929")
+	form.Set("model", "claude-sonnet-4-6")
 	form.Set("max_tokens", "4096")
 	form.Set("temperature", "0")
 
@@ -3469,7 +3485,7 @@ func TestUpdateModel_ChangeAuthMethod_OAuthUnsupportedAuthFormNormalizesOAuth(t 
 	agent := &models.LLMConfig{
 		Name:       "Sonnet OAuth",
 		Provider:   models.ProviderAnthropic,
-		Model:      "claude-sonnet-4-5-20250929",
+		Model:      "claude-sonnet-4-6",
 		AuthMethod: models.AuthMethodOAuth,
 		MaxTokens:  4096,
 		IsDefault:  true,
@@ -3484,7 +3500,7 @@ func TestUpdateModel_ChangeAuthMethod_OAuthUnsupportedAuthFormNormalizesOAuth(t 
 	form.Set("provider", "anthropic")
 	form.Set("anthropic_auth_type", "subscription")
 	form.Set("auth_method", "unsupported")
-	form.Set("model", "claude-sonnet-4-5-20250929")
+	form.Set("model", "claude-sonnet-4-6")
 	form.Set("max_tokens", "4096")
 	form.Set("temperature", "0")
 
@@ -3593,7 +3609,7 @@ func TestUpdateModel_DuplicateAuthMethodFormFields(t *testing.T) {
 	agent := &models.LLMConfig{
 		Name:       "Dup Auth Test",
 		Provider:   models.ProviderAnthropic,
-		Model:      "claude-sonnet-4-5-20250929",
+		Model:      "claude-sonnet-4-6",
 		AuthMethod: models.AuthMethodOAuth,
 		MaxTokens:  4096,
 		IsDefault:  true,
@@ -3610,7 +3626,7 @@ func TestUpdateModel_DuplicateAuthMethodFormFields(t *testing.T) {
 		"name":                {"Dup Auth Test"},
 		"provider":            {"anthropic"},
 		"anthropic_auth_type": {"subscription"},
-		"model":               {"claude-sonnet-4-5-20250929"},
+		"model":               {"claude-sonnet-4-6"},
 		"max_tokens":          {"4096"},
 		"temperature":         {"0"},
 		"auth_method":         {"unsupported", "oauth"}, // first=hidden OpenAI, second=visible Anthropic
@@ -3720,7 +3736,7 @@ func TestCreateModel_OAuthUnsupportedAuthNormalizesOAuth(t *testing.T) {
 	form.Set("provider", "anthropic")
 	form.Set("anthropic_auth_type", "oauth")
 	form.Set("auth_method", "unsupported")
-	form.Set("model", "claude-sonnet-4-5-20250929")
+	form.Set("model", "claude-sonnet-4-6")
 	form.Set("max_tokens", "4096")
 	form.Set("temperature", "0")
 
@@ -4339,7 +4355,7 @@ func TestUpdateModel_SwitchFromSubscriptionToAPIKey(t *testing.T) {
 	agent := &models.LLMConfig{
 		Name:       "Sub to API",
 		Provider:   models.ProviderAnthropic,
-		Model:      "claude-sonnet-4-5-20250929",
+		Model:      "claude-sonnet-4-6",
 		AuthMethod: models.AuthMethodOAuth,
 		MaxTokens:  4096,
 		IsDefault:  true,
@@ -4354,7 +4370,7 @@ func TestUpdateModel_SwitchFromSubscriptionToAPIKey(t *testing.T) {
 	form.Set("name", "Sub to API")
 	form.Set("provider", "anthropic")
 	form.Set("anthropic_auth_type", "api_key")
-	form.Set("model", "claude-sonnet-4-5-20250929")
+	form.Set("model", "claude-sonnet-4-6")
 	form.Set("api_key", "sk-ant-new-key")
 	form.Set("max_tokens", "4096")
 	form.Set("temperature", "0")
@@ -4391,7 +4407,7 @@ func TestCreateModel_PreservesProjectIDInRedirect(t *testing.T) {
 	form.Set("name", "Project Context Model")
 	form.Set("provider", "anthropic")
 	form.Set("anthropic_auth_type", "api_key")
-	form.Set("model", "claude-sonnet-4-5-20250929")
+	form.Set("model", "claude-sonnet-4-6")
 	form.Set("api_key", "sk-ant-proj-key")
 	form.Set("temperature", "0")
 
@@ -4421,7 +4437,7 @@ func TestCreateModel_HTMX_NoNavigationPreservesProjectContext(t *testing.T) {
 	form.Set("name", "HTMX Project Context Model")
 	form.Set("provider", "anthropic")
 	form.Set("anthropic_auth_type", "api_key")
-	form.Set("model", "claude-sonnet-4-5-20250929")
+	form.Set("model", "claude-sonnet-4-6")
 	form.Set("api_key", "sk-ant-htmx-proj-key")
 	form.Set("temperature", "0")
 
@@ -4455,7 +4471,7 @@ func TestUpdateModel_PreservesProjectIDInRedirect(t *testing.T) {
 	agent := &models.LLMConfig{
 		Name:      "Update Redirect Model",
 		Provider:  models.ProviderAnthropic,
-		Model:     "claude-sonnet-4-5-20250929",
+		Model:     "claude-sonnet-4-6",
 		APIKey:    "sk-ant-update-key",
 		IsDefault: false,
 	}
@@ -4467,7 +4483,7 @@ func TestUpdateModel_PreservesProjectIDInRedirect(t *testing.T) {
 	form.Set("name", "Update Redirect Model Renamed")
 	form.Set("provider", "anthropic")
 	form.Set("anthropic_auth_type", "api_key")
-	form.Set("model", "claude-sonnet-4-5-20250929")
+	form.Set("model", "claude-sonnet-4-6")
 	form.Set("temperature", "0")
 
 	req := httptest.NewRequest(http.MethodPost, "/models/"+agent.ID+"?project_id=proj-xyz", strings.NewReader(form.Encode()))

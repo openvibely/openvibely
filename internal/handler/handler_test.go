@@ -1608,7 +1608,7 @@ func TestHandler_CreateModel(t *testing.T) {
 	form := url.Values{}
 	form.Set("name", "Test Agent")
 	form.Set("provider", "anthropic")
-	form.Set("model", "claude-sonnet-4-5-20250929")
+	form.Set("model", "claude-sonnet-4-6")
 	form.Set("max_tokens", "4096")
 	form.Set("temperature", "0")
 	form.Set("is_default", "on")
@@ -2461,7 +2461,7 @@ func TestHandler_CreateModel_PreservesExistingDefault(t *testing.T) {
 	form := url.Values{}
 	form.Set("name", "Non-Default Agent")
 	form.Set("provider", "anthropic")
-	form.Set("model", "claude-sonnet-4-5-20250929")
+	form.Set("model", "claude-sonnet-4-6")
 	form.Set("max_tokens", "4096")
 	form.Set("temperature", "0")
 	rec := postForm(e, "/models", form)

@@ -164,7 +164,7 @@ func TestCreateModel_AnthropicAPIKey_Refactored(t *testing.T) {
 		"name":                {"My Anthropic Model"},
 		"provider":            {"anthropic"},
 		"anthropic_auth_type": {"api_key"},
-		"model":               {"claude-sonnet-4-5-20250929"},
+		"model":               {"claude-sonnet-4-6"},
 		"api_key":             {"sk-ant-test-key"},
 		"max_tokens":          {"4096"},
 		"temperature":         {"0"},

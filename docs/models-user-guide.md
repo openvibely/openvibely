@@ -40,6 +40,10 @@ For lower cost, use `gpt-5.6-terra`; for efficient high-volume work, use `gpt-5.
 
 OpenVibely currently budgets Anthropic requests with a 200k context window. Claude Code's separate `[1m]` model selections are not exposed; provider support for 1M context does not enable that mode in OpenVibely.
 
+Add Model opens with Haiku 5.5 selected. Sonnet 5.5 is the direct Anthropic text fallback. If the selected model cannot process an image, OpenVibely first looks for a saved vision-capable model. If none qualifies and `ANTHROPIC_API_KEY` is set, it uses Sonnet 5.5 for the image. The Generation tab hides Temperature for Claude 4.7 and later.
+
+Anthropic retired Sonnet 4.5 on November 30, 2026. If you have a saved direct Anthropic configuration using Sonnet 4.5, open it in Models, select Sonnet 5.5, and save.
+
 | Model | Effort Options | Notes |
 |---|---|---|
 | Claude Opus 5.5 (`claude-opus-5-5`) | low / medium / high / xhigh / max | Latest Opus generation. 128k max output; adaptive thinking is always on. |
@@ -55,7 +59,6 @@ OpenVibely currently budgets Anthropic requests with a 200k context window. Clau
 | Claude Opus 4.8 (`claude-opus-4-8`) | low / medium / high / xhigh / max | 128k max output. |
 | Claude Opus 4.7 (`claude-opus-4-7`) | low / medium / high / xhigh / max | 128k max output. |
 | Claude Sonnet 4.6 (`claude-sonnet-4-6`) | low / medium / high / max | 64k max output. |
-| Claude Sonnet 4.5 (`claude-sonnet-4-5-20250929`) | none | Supports manual extended thinking, but not the newer effort parameter. Legacy. |
 | Claude Haiku 4.5 (`claude-haiku-4-5-20251001`) | none | No reasoning effort support. Legacy. |
 | Claude Haiku 5.5 (`claude-haiku-5-5`) | low / medium (default) / high / xhigh / max | Available with an Anthropic API key or OAuth. 128k max output; adaptive thinking is always on; `temperature`, `top_p`, and `top_k` are unsupported. OpenVibely keeps its standard 200k context budget and does not enable Anthropic's 1M context mode. |
 | Claude Opus 4.6 (`claude-opus-4-6`) | low / medium / high / max | Legacy. |

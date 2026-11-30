@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/openvibely/openvibely/internal/models"
+ "github.com/openvibely/openvibely/internal/remoteid"
 	templateui "github.com/openvibely/openvibely/web/templates"
 )
 
@@ -1354,7 +1355,7 @@ templ remoteProjectGroups(servers []RemoteServer, currentProjectID string) {
 					data-searchable-selector-name={ p.Name + " " + server.Name }
 				>
 					<span class="min-w-0 break-words">{ p.Name }</span>
-					<span class="ml-auto shrink-0 badge badge-ghost badge-sm">{ server.Name }</span>
+					@projectSelectorMachines([]string{p.ID}, false)
 				</button>
 			}
 		</div>
@@ -1365,8 +1366,8 @@ templ remoteProjectGroups(servers []RemoteServer, currentProjectID string) {
 // sharedProjectGroup lists repositories kept on several machines once each.
 templ sharedProjectGroup(shared []SharedProject, currentProjectID string) {
 	if len(shared) > 0 {
-		<div role="listbox" aria-label="Several copies" class={ templateui.SearchableSelectorMenuClass } data-shared-project-group>
-			<div class="px-3 pt-2 pb-1 text-xs uppercase tracking-wider opacity-60 truncate" aria-hidden="true">Several copies</div>
+		<div role="listbox" aria-label="Multiple servers" class={ templateui.SearchableSelectorMenuClass } data-shared-project-group>
+			<div class="px-3 pt-2 pb-1 text-xs uppercase tracking-wider opacity-60 truncate" aria-hidden="true">Multiple servers</div>
 			for _, p := range shared {
 				<button
 					class={ templateui.SearchableSelectorOptionClass }
@@ -1382,11 +1383,26 @@ templ sharedProjectGroup(shared []SharedProject, currentProjectID string) {
 					data-searchable-selector-name={ p.Name + " " + p.Machines() }
 				>
 					<span class="min-w-0 break-words">{ p.Name }</span>
-					<span class="ml-auto shrink-0 badge badge-ghost badge-sm truncate max-w-[50%]" title={ p.Machines() }>{ p.Machines() }</span>
+					@projectSelectorMachines(p.MachineProjectIDs(), true)
 				</button>
 			}
 		</div>
 	}
+}
+
+// Project-menu machine indicators use the shared server icon renderer.
+templ projectSelectorMachines(projectIDs []string, showLocal bool) {
+ <span class="ml-auto inline-flex items-center gap-2 shrink-0">
+  for _, id := range projectIDs {
+   if _, _, remote := remoteid.Split(id); remote {
+    <span class="inline-flex items-center [&_svg]:w-3.5 [&_svg]:h-3.5" aria-label={ templateui.ProjectServerName(ctx, id) }>
+     @templateui.ProjectServerIcon(ctx, id)
+    </span>
+   } else if showLocal {
+    <span class="badge badge-ghost badge-sm">Local</span>
+   }
+  }
+ </span>
 }
 
 templ SidebarToggle() {
