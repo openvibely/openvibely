@@ -88,7 +88,7 @@ func TestBrowserFunctional_BreadcrumbSelectorKeyboardFocusAndContainmentInChrome
 		t.Fatal(err)
 	}
 	var results bytes.Buffer
-	if err := BreadcrumbSelectorResults("Task", "one", []models.BreadcrumbSelectorItem{{ID: "one", Name: "Current", URL: "/tasks/one"}, {ID: "two", Name: "Other", URL: "/tasks/two"}}, false, false).Render(context.Background(), &results); err != nil {
+	if err := BreadcrumbSelectorResults("Task", "one", []models.BreadcrumbSelectorItem{{ID: "one", Name: "Current", URL: "/tasks/one"}, {ID: "two", Name: "Other", URL: "/tasks/two"}}, false, false, "project-1").Render(context.Background(), &results); err != nil {
 		t.Fatal(err)
 	}
 	runner := `<script>
@@ -154,7 +154,7 @@ func TestBrowserFunctional_BreadcrumbSelectorKeepsOpenResultsStableOnTaskSSEInCh
 	renderResults := func(name string) string {
 		t.Helper()
 		var out bytes.Buffer
-		if err := BreadcrumbSelectorResults("Task", "one", []models.BreadcrumbSelectorItem{{ID: "one", Name: name, URL: "/tasks/one", Status: models.StatusPending, Category: models.CategoryActive}, {ID: "two", Name: "Other task", URL: "/tasks/two"}}, false, false).Render(context.Background(), &out); err != nil {
+		if err := BreadcrumbSelectorResults("Task", "one", []models.BreadcrumbSelectorItem{{ID: "one", Name: name, URL: "/tasks/one", Status: models.StatusPending, Category: models.CategoryActive}, {ID: "two", Name: "Other task", URL: "/tasks/two"}}, false, false, "project-1").Render(context.Background(), &out); err != nil {
 			t.Fatalf("render selector results: %v", err)
 		}
 		return out.String()
@@ -436,7 +436,7 @@ func TestBreadcrumbSelectorResultsMarksCurrentAndUsesAuthoritativeURLs(t *testin
 		{ID: "task-4", Name: "Merge Failed", URL: "/tasks/task-4?project_id=project-1&tab=changes", Status: models.StatusCompleted, Category: models.CategoryCompleted, MergeStatus: models.MergeStatusFailed},
 		{ID: "task-pr", Name: "Review", URL: "/tasks/task-pr", Status: models.StatusCompleted, HasOpenPullRequest: true},
 		{ID: "task-5", Name: "Merge Conflict", URL: "/tasks/task-5?project_id=project-1&tab=changes", Status: models.StatusCompleted, Category: models.CategoryCompleted, MergeStatus: models.MergeStatusConflict},
-	}, false, false).Render(context.Background(), &out)
+	}, false, false, "project-1").Render(context.Background(), &out)
 	if err != nil {
 		t.Fatal(err)
 	}

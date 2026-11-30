@@ -78,7 +78,7 @@ func (h *Handler) GetBreadcrumbSelectorResults(c echo.Context) error {
 	for i := range items {
 		items[i].URL = breadcrumbSelectorItemURL(c.Param("resource"), items[i].ID, projectID, c.QueryParam("tab"), c.QueryParam("view"), c.QueryParam("from"), c.QueryParam("automation_id"), c.QueryParam("automation_name"))
 	}
-	return render(c, http.StatusOK, components.BreadcrumbSelectorResults(kind, currentID, items, hasMore, search != ""))
+	return render(c, http.StatusOK, components.BreadcrumbSelectorResults(kind, currentID, items, hasMore, search != "", projectID))
 }
 
 func trimBreadcrumbSelectorItems(items []models.BreadcrumbSelectorItem, limit int, currentID string, preserveCurrent bool) ([]models.BreadcrumbSelectorItem, bool) {

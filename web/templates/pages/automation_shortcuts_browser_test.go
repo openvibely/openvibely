@@ -29,7 +29,7 @@ func TestBrowserFunctional_AutomationBreadcrumbShortcuts(t *testing.T) {
 					for _, id := range []string{"a", "b", "c"} {
 						items = append(items, models.BreadcrumbSelectorItem{ID: id, Name: id, URL: "/automations/" + id + suffix + "?project_id=p"})
 					}
-					_ = components.BreadcrumbSelectorResults("Automation", r.URL.Query().Get("current_id"), items, false, false).Render(r.Context(), w)
+					_ = components.BreadcrumbSelectorResults("Automation", r.URL.Query().Get("current_id"), items, false, false, "project-1").Render(r.Context(), w)
 					return
 				}
 				if !strings.HasPrefix(r.URL.Path, "/automations/") {

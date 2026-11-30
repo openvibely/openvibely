@@ -50,7 +50,7 @@ func testTaskShortcuts(t *testing.T, threadDelay time.Duration) {
 			for _, id := range []string{"a", "b", "c"} {
 				items = append(items, models.BreadcrumbSelectorItem{ID: id, Name: id, URL: "/tasks/" + id + "?project_id=shortcuts"})
 			}
-			component = components.BreadcrumbSelectorResults("Task", r.URL.Query().Get("current_id"), items, false, false)
+			component = components.BreadcrumbSelectorResults("Task", r.URL.Query().Get("current_id"), items, false, false, "project-1")
 		case strings.HasSuffix(r.URL.Path, "/changes/summary"):
 			fmt.Fprint(w, `{"files":0,"insertions":0,"deletions":0,"review_comments":0}`)
 			return

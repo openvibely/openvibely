@@ -1133,7 +1133,7 @@ func TestBrowserFunctional_BreadcrumbStationaryPointerDistinguishesSelection(t *
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if r.URL.Path == "/breadcrumb-selectors/tasks" {
-			_ = components.BreadcrumbSelectorResults("Task", task.ID, []models.BreadcrumbSelectorItem{{ID: task.ID, Name: "Current task", URL: "/tasks/hover-task"}, {ID: "other", Name: "Other task", URL: "/tasks/other"}}, false, false).Render(r.Context(), w)
+			_ = components.BreadcrumbSelectorResults("Task", task.ID, []models.BreadcrumbSelectorItem{{ID: task.ID, Name: "Current task", URL: "/tasks/hover-task"}, {ID: "other", Name: "Other task", URL: "/tasks/other"}}, false, false, "project-1").Render(r.Context(), w)
 			return
 		}
 		if r.URL.Path == "/tasks/new" {
@@ -1221,7 +1221,7 @@ func TestBrowserFunctional_BreadcrumbOpensBeforeHTMXInitialization(t *testing.T)
 			w.Header().Set("Content-Type", "text/javascript")
 			_, _ = fmt.Fprint(w, `window.selectorOpenState=document.readyState;document.querySelector('[data-breadcrumb-selector-button]').click();`)
 		case "/results":
-			_ = components.BreadcrumbSelectorResults("Task", "one", []models.BreadcrumbSelectorItem{{ID: "one", Name: "Current", URL: "/tasks/one"}}, false, false).Render(r.Context(), w)
+			_ = components.BreadcrumbSelectorResults("Task", "one", []models.BreadcrumbSelectorItem{{ID: "one", Name: "Current", URL: "/tasks/one"}}, false, false, "project-1").Render(r.Context(), w)
 		default:
 			http.NotFound(w, r)
 		}

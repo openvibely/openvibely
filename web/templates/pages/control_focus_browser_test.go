@@ -19,7 +19,7 @@ func TestBrowserFunctional_NeutralControlFocus(t *testing.T) {
 			return
 		}
 		if r.URL.Path == "/breadcrumb-selectors/tasks" {
-			_ = components.BreadcrumbSelectorResults("Task", "audit", []models.BreadcrumbSelectorItem{{ID: "audit", Name: "Audit task", URL: "/tasks/audit"}}, false, false).Render(r.Context(), w)
+			_ = components.BreadcrumbSelectorResults("Task", "audit", []models.BreadcrumbSelectorItem{{ID: "audit", Name: "Audit task", URL: "/tasks/audit"}}, false, false, "project-1").Render(r.Context(), w)
 			return
 		}
 		if r.URL.Path != "/tasks/audit" {

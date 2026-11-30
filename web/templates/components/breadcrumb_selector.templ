@@ -2,6 +2,8 @@ package components
 
 import (
 	"fmt"
+ "strings"
+ "github.com/openvibely/openvibely/internal/remoteid"
 
 	"github.com/openvibely/openvibely/internal/models"
 	templateui "github.com/openvibely/openvibely/web/templates"
@@ -63,7 +65,7 @@ templ BreadcrumbSelector(config models.BreadcrumbSelector) {
 	</div>
 }
 
-templ BreadcrumbSelectorResults(kind string, currentID string, items []models.BreadcrumbSelectorItem, hasMore bool, searchActive bool) {
+templ BreadcrumbSelectorResults(kind string, currentID string, items []models.BreadcrumbSelectorItem, hasMore bool, searchActive bool, projectID string) {
 	if len(items) == 0 {
 		<div class="px-3 py-8 text-center" data-breadcrumb-selector-empty data-searchable-selector-empty>
 			<p class="font-medium">No { kind }s found</p>
@@ -90,7 +92,18 @@ templ BreadcrumbSelectorResults(kind string, currentID string, items []models.Br
 								@TaskStateIcon(models.Task{Status: item.Status, Category: item.Category, MergeStatus: item.MergeStatus, GoalMet: item.GoalMet, HasOpenPullRequest: item.HasOpenPullRequest})
 							}
 							<span class="min-w-0 flex-1 truncate">{ item.Name }</span>
- @ProjectBadge(item.ProjectID)
+if kind == "Task" {
+                                if label := templateui.ProjectLabel(ctx, item.ProjectID); label != "" && projectID == models.AllProjectsID {
+                                    <span class="badge badge-outline badge-sm" data-project-label>{ strings.TrimSuffix(label, " · "+templateui.ProjectServerName(ctx, item.ProjectID)) }</span>
+                                }
+                                if _, _, remote := remoteid.Split(item.ProjectID); remote {
+                                    <span class="inline-flex items-center shrink-0 [&_svg]:w-3.5 [&_svg]:h-3.5" aria-label={ templateui.ProjectServerName(ctx, item.ProjectID) } data-tip={ templateui.ProjectServerName(ctx, item.ProjectID) } data-task-server-icon>
+                                        @templateui.ProjectServerIcon(ctx, item.ProjectID)
+                                    </span>
+                                }
+                            } else {
+                                @ProjectBadge(item.ProjectID)
+                            }
 					</a>
 				}
 			</div>
