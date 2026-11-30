@@ -677,7 +677,14 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 		taskMissed = h.broadcaster.Missed(tasks)
 	}
 	if h.chatBroadcaster != nil && cmd.Op != "account_usage" {
-		chats, err = h.chatBroadcaster.SubscribeProject(cmd.ProjectID)
+		// Repository tabs can cover multiple copies while Chat belongs to one
+		// concrete project. Receive those copies' events and filter below, just
+		// as for task events, instead of subscribing to the synthetic tab ID.
+		if models.IsSharedProjectID(cmd.ProjectID) {
+			chats, err = h.chatBroadcaster.Subscribe()
+		} else {
+			chats, err = h.chatBroadcaster.SubscribeProject(cmd.ProjectID)
+		}
 		if err != nil {
 			send(liveFrame{Event: "retry", Data: "live subscription unavailable"})
 			return
@@ -746,6 +753,9 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				return
 			}
 			if cmd.LocalOnly && ev.RemoteUserID != "" {
+				continue
+			}
+			if models.IsSharedProjectID(cmd.ProjectID) && !members[ev.ProjectID] {
 				continue
 			}
 			if !send(liveFrame{Event: string(ev.Type), Data: ev}) {
