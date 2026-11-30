@@ -99,3 +99,49 @@ func TestTaskServerModelIDsPreserveText(t *testing.T) {
 	require.JSONEq(t, string(want), string(chain["child_prompt_prefix"]))
 	require.Error(t, normalizeTaskServerModelIDs(map[string]json.RawMessage{"agent_id": want}, "different-server"))
 }
+
+func TestTaskToolsUngroupedRemoteProject(t *testing.T) {
+	h, e := setupHubHandler(t)
+	srv, _, owner := fakeRemoteOV(t, "secret")
+	project := createProject(t, owner, "No repository")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Oldmac"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	sid := savedServerID(t, h)
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+	projectID := remoteid.ID(sid, project.ID)
+	require.Eventually(t, func() bool {
+		for _, server := range h.remoteServerGroups(ctx) {
+			for _, candidate := range server.Projects {
+				if candidate.ID == projectID {
+					return true
+				}
+			}
+		}
+		return false
+	}, 5*time.Second, 20*time.Millisecond)
+	require.Empty(t, h.repoGroups(ctx, h.remoteServerGroups(ctx)))
+	handlers := h.chatActionHandlers(streamingResponseParams{ProjectID: projectID}, nil, models.ChatModeOrchestrate, chatcontrol.SurfaceWeb)
+	result, err := handlers["list_task_servers"](ctx, json.RawMessage(`{}`))
+	require.NoError(t, err)
+	var choices []taskServerChoice
+	require.NoError(t, json.Unmarshal([]byte(result), &choices))
+	require.Len(t, choices, 1)
+	require.Equal(t, sid, choices[0].ServerID)
+	require.Equal(t, "Oldmac", choices[0].Name)
+	require.Equal(t, projectID, choices[0].ProjectID)
+	input, _ := json.Marshal(map[string]any{"server_id": sid, "title": "Ungrouped remote task", "prompt": "work", "category": "backlog"})
+	result, err = handlers["create_task"](ctx, input)
+	require.NoError(t, err)
+	ids := extractTaskIDsFromOutput(result)
+	require.Len(t, ids, 1)
+	task, err := owner.taskRepo.GetByID(ctx, remoteid.Strip(sid, ids[0]))
+	require.NoError(t, err)
+	require.NotNil(t, task)
+	require.Equal(t, project.ID, task.ProjectID)
+	require.Empty(t, h.taskServerChoices(ctx, remoteid.ID(sid, "missing-project")))
+	h.remoteHub().Shutdown()
+	require.Empty(t, h.taskServerChoices(ctx, projectID))
+	_, err = handlers["create_task"](ctx, input)
+	require.ErrorContains(t, err, "unavailable")
+}

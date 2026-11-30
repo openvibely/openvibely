@@ -41,7 +41,8 @@ func (h *Handler) taskServerChoices(ctx context.Context, projectID string) []tas
 		}
 		choices = append(choices, taskServerChoice{ServerID: server, Name: name, ProjectID: id})
 	}
-	for _, group := range h.repoGroups(ctx, h.remoteServerGroups(ctx)) {
+	servers := h.remoteServerGroups(ctx)
+	for _, group := range h.repoGroups(ctx, servers) {
 		if group.ID != projectID && !sharedHasMember(&group, projectID) {
 			continue
 		}
@@ -51,8 +52,22 @@ func (h *Handler) taskServerChoices(ctx context.Context, projectID string) []tas
 		return choices
 	}
 	if projectID != "" && !models.IsAggregateProject(projectID) {
-		if _, ok := remoteid.ServerOf(projectID); !ok {
+		if serverID, ok := remoteid.ServerOf(projectID); !ok {
 			add(projectID, "Local")
+		} else {
+			// The connected server catalog contains only accessible projects.
+			// A project without repository metadata still has its own destination.
+			for _, server := range servers {
+				if server.ID != serverID {
+					continue
+				}
+				for _, project := range server.Projects {
+					if project.ID == projectID {
+						add(projectID, server.Name)
+						return choices
+					}
+				}
+			}
 		}
 	}
 	return choices
