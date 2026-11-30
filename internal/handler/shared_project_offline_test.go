@@ -461,3 +461,33 @@ func TestSharedProjectOfflineFallbackUsesRemainingRemoteModels(t *testing.T) {
 	require.Contains(t, rec.Body.String(), remoteid.ID(targetServer, model.ID), "remaining remote's model must be present")
 	require.NotContains(t, rec.Body.String(), localModel.ID, "local models must not leak into the remote form")
 }
+
+func TestSharedLiveDeliversChatInputRequestsFromMemberProjects(t *testing.T) {
+	h, e := setupHubHandler(t)
+	h.chatBroadcaster = events.NewChatBroadcaster()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.ServeHTTP(w, signedIn(r))
+	}))
+	t.Cleanup(server.Close)
+	a := createProject(t, h, "Foo local")
+	b := createProject(t, h, "Foo copy")
+	other := createProject(t, h, "Unrelated")
+	for _, id := range []string{a.ID, b.ID} {
+		setRepoURL(t, h, id, "https://github.com/acme/foo.git")
+	}
+	client := dialLive(t, server.URL)
+	client.send(t, liveCommand{Op: "live", ID: "live", ProjectID: models.SharedProjectID("github.com/acme/foo")})
+	client.next(t, "live", "subscribed")
+
+	for _, eventType := range []events.ChatEventType{events.ChatUserInputRequested, events.ChatUserInputResolved} {
+		// An unrelated event must not leak through the aggregate subscription.
+		h.chatBroadcaster.Publish(events.ChatEvent{Type: eventType, ProjectID: other.ID})
+		for _, projectID := range []string{a.ID, b.ID} {
+			h.chatBroadcaster.Publish(events.ChatEvent{Type: eventType, ProjectID: projectID, ExecID: "exec-question", InputRequest: &events.ChatInputRequestEvent{ID: "question", Completed: eventType == events.ChatUserInputResolved}})
+			frame := client.next(t, "live", string(eventType))
+			data := frame.Data.(map[string]any)
+			require.Equal(t, projectID, data["project_id"])
+			require.Equal(t, "question", data["input_request"].(map[string]any)["id"])
+		}
+	}
+}
