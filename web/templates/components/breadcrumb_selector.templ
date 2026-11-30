@@ -97,7 +97,7 @@ if kind == "Task" {
                                     <span class="badge badge-outline badge-sm" data-project-label>{ strings.TrimSuffix(label, " · "+templateui.ProjectServerName(ctx, item.ProjectID)) }</span>
                                 }
                                 if _, _, remote := remoteid.Split(item.ProjectID); remote {
-                                    <span class="inline-flex items-center shrink-0 [&_svg]:w-3.5 [&_svg]:h-3.5" aria-label={ templateui.ProjectServerName(ctx, item.ProjectID) } data-tip={ templateui.ProjectServerName(ctx, item.ProjectID) } data-task-server-icon>
+                                    <span class="inline-flex items-center shrink-0 [&_svg]:w-3.5 [&_svg]:h-3.5" aria-label={ templateui.ProjectServerName(ctx, item.ProjectID) } data-tip={ templateui.ProjectServerName(ctx, item.ProjectID) }>
                                         @templateui.ProjectServerIcon(ctx, item.ProjectID)
                                     </span>
                                 }
