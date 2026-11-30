@@ -16,15 +16,21 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"local", "remote", "empty", "switch", "reconnect", "draft", "loading", "error"} {
+	for _, mode := range []string{"local", "remote", "empty", "switch", "reconnect", "draft", "loading", "error", "disconnect"} {
 		t.Run(mode, func(t *testing.T) {
 			var probes atomic.Int32
 			release := make(chan struct{}, 1)
+			finishNavigation := make(chan struct{}, 1)
 			const groupID = "__repo_1234567890abcdef"
 			const remoteID = "r-1234567890abcdef-remote-one"
 			projects := []models.Project{{ID: "local-one", Name: "Project"}, {ID: remoteID, Name: "Project"}}
 			group := layout.SharedProject{ID: groupID, Name: "Project", Members: []layout.SharedMember{{ID: "local-one", Name: "Project", Machine: "Local"}, {ID: remoteID, Name: "Project", Machine: "Oldmac"}}}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/release-navigation" {
+					finishNavigation <- struct{}{}
+					w.WriteHeader(204)
+					return
+				}
 				if static.ServeAsset(w, r) {
 					return
 				}
@@ -59,7 +65,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					return
 				}
 				id := r.URL.Query().Get("project_id")
-				if id != groupID && (mode == "loading" || mode == "error") && probes.Add(1) == 1 {
+				if id != groupID && ((mode == "loading" || mode == "disconnect") || mode == "error") && probes.Add(1) == 1 {
 					if mode == "error" {
 						w.WriteHeader(http.StatusServiceUnavailable)
 						return
@@ -69,7 +75,13 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					case <-time.After(10 * time.Second):
 					}
 				}
-				hasHistory := mode == "loading" || mode == "error" || mode == "local" || mode == "remote" || id == remoteID
+				if mode == "disconnect" && id != groupID && probes.Load() == 2 {
+					select {
+					case <-finishNavigation:
+					case <-time.After(10 * time.Second):
+					}
+				}
+				hasHistory := (mode == "loading" || mode == "disconnect") || mode == "error" || mode == "local" || mode == "remote" || id == remoteID
 				if id != groupID && hasHistory {
 					fmt.Fprintf(w, `<div id="chat-page-root" data-project-id="%s">Existing conversation</div>`, id)
 					return
@@ -78,7 +90,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 			}))
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+"/seed", "chat-resume", func(b *composerFocusCDP) {
-				if mode == "loading" || mode == "error" {
+				if (mode == "loading" || mode == "disconnect") || mode == "error" {
 					if mode == "error" {
 						b.waitFor("retry visible", `String(document.querySelector('#shared-chat-retry')?.hidden === false)`, "true")
 					} else {
@@ -86,6 +98,16 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					}
 					b.waitFor("composer unavailable during resolution", `String(document.querySelector('#shared-chat-composer')?.inert && document.querySelector('#shared-chat-form textarea')?.getClientRects().length === 0)`, "true")
 					b.evaluate(`document.body.addEventListener('htmx:beforeRequest',function(e){if(String(e.detail.requestConfig.path).includes('/chat?')) window.composerHiddenDuringNavigation=document.querySelector('#shared-chat-composer').inert;});'installed'`)
+					if mode == "disconnect" {
+						b.evaluate(`document.body.addEventListener('htmx:beforeRequest',function(e){if(String(e.detail.requestConfig.path).includes('/chat?')) setTimeout(function(){document.getElementById('shared-chat-form').dataset.destinationOffline='true';},20);});'installed'`)
+						release <- struct{}{}
+						b.waitFor("offline composer editable", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
+						b.evaluate(`document.querySelector('#shared-chat-form textarea').value='keep text after disconnect';'typed'`)
+						b.evaluate(`fetch('/release-navigation').then(function(){setTimeout(function(){window.lateNavigationSettled=true;},300);});'released'`)
+						b.waitFor("late response settled", `String(window.lateNavigationSettled)`, "true")
+						b.waitFor("late navigation discarded", `String(!document.querySelector('#chat-page-root') && document.querySelector('#shared-chat-form textarea')?.value === 'keep text after disconnect')`, "true")
+						return
+					}
 					if mode == "error" {
 						b.evaluate(`document.getElementById('shared-chat-retry').click();'retry'`)
 					} else {

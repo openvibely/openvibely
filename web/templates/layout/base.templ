@@ -4692,7 +4692,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                             event.preventDefault();
                         }
                     });
-					window.openVibelyNavigate = function(url, historyURL) {
+					window.openVibelyNavigate = function(url, historyURL, signal) {
+                        if (signal?.aborted) return Promise.reject(new DOMException('Navigation cancelled', 'AbortError'));
 						var source = document.createElement('a');
 						source.className = 'hidden';
 						source.setAttribute('aria-hidden', 'true');
@@ -4704,14 +4705,34 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						source.setAttribute('hx-push-url', historyURL || 'true');
 						document.body.appendChild(source);
                         let response = null;
+                        let navigationXHR = null;
+                        function cancelNavigation() { navigationXHR?.abort(); }
+                        function guardNavigation(event) {
+                            if (signal?.aborted && event.detail.xhr === navigationXHR) {
+                                event.detail.shouldSwap = false;
+                                event.preventDefault();
+                            }
+                        }
+                        source.addEventListener('htmx:beforeRequest', function(event) {
+                            navigationXHR = event.detail.xhr;
+                            if (signal?.aborted) event.preventDefault();
+                        });
+                        signal?.addEventListener('abort', cancelNavigation, {once: true});
+                        document.body.addEventListener('htmx:beforeSwap', guardNavigation);
+                        function cleanupNavigation() {
+                            signal?.removeEventListener('abort', cancelNavigation);
+                            document.body.removeEventListener('htmx:beforeSwap', guardNavigation);
+                            source.remove();
+                        }
                         source.addEventListener('htmx:afterRequest', function(event) { response = event.detail.xhr; });
 						var request = htmx.ajax('GET', url, {
 							source: source,
 							target: '#main-content',
 							swap: 'innerHTML'
 						});
-						request.then(function() { source.remove(); }, function() { source.remove(); });
+						request.then(cleanupNavigation, cleanupNavigation);
 						return request.then(function() {
+                            if (signal?.aborted) throw new DOMException('Navigation cancelled', 'AbortError');
                             if (!response || response.status < 200 || response.status >= 300) {
                                 const error = new Error('Navigation failed');
                                 error.status = response ? response.status : 0;

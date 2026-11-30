@@ -1694,7 +1694,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         // an existing conversation; never replace the draft with another draft.
                         var doc = new DOMParser().parseFromString(html, 'text/html');
                         if (doc.querySelector('#chat-page-root')) {
-                            await window.openVibelyNavigate(url);
+                            await window.openVibelyNavigate(url, undefined, request.signal);
                         } else if (doc.querySelector('#shared-chat-root')) {
                             showComposer();
                         } else {
