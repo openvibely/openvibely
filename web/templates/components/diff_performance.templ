@@ -144,6 +144,13 @@ templ diffViewerPerformanceScript() {
      if (measured > 0) chunk._height = measured;
      // Layout switches can invalidate queued observer entries before delivery.
      chunk._near = measured > 0 && rect.bottom >= bounds.top-600 && rect.top <= bounds.bottom+600;
+     // Live geometry can disagree with a queued sample after a scroll or a
+     // layout change. Resample so returning to the sampled position cannot
+     // leave our visibility state stuck without another threshold crossing.
+     if (chunk._near !== entry.isIntersecting &&
+         (rect.top !== entry.boundingClientRect.top || rect.bottom !== entry.boundingClientRect.bottom)) {
+      chunkObserver.unobserve(chunk); chunkObserver.observe(chunk);
+     }
      if (chunk._near) {
       if (chunk._saved) { chunk.appendChild(chunk._saved); chunk._saved = null; chunk.style.minHeight = ''; changed = true; }
       if (!chunk.firstElementChild) { visible.add(chunk); }

@@ -79,6 +79,9 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 				path = "/chat"
 			}
 			runComposerFocusCDP(t, chrome, server.URL+path+"?project_id="+projects[initial].ID, "draft-catalog", func(b *composerFocusCDP) {
+				// The main content exposes composer APIs before the workspace and
+				// sidebar scripts install the Details and server-change handlers.
+				b.waitFor("page ready", `document.readyState`, "complete")
 				b.waitFor("composer ready", `String(!!document.querySelector('[data-project-input]') && typeof window.restoreChatPendingAttachmentState === 'function')`, "true")
 				b.waitFor("single-server picker hidden", `String(document.querySelector('[data-project-input]').getClientRects().length === 0)`, "true")
 				if !chat {

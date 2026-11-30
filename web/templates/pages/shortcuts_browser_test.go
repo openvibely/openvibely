@@ -25,6 +25,9 @@ func TestBrowserFunctional_Shortcuts(t *testing.T) {
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/shortcuts?project_id=p", "shortcuts", func(b *composerFocusCDP) {
+		// Finish the initial response before reloading so navigation does not
+		// cancel the fixture while it is still rendering the page.
+		b.waitFor("initial page loaded", `document.readyState`, "complete")
 		for _, platform := range []string{"MacIntel", "Win32"} {
 			// Reload to exercise initial OS detection, not an artificial display selector.
 			b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `Object.defineProperty(navigator,'platform',{configurable:true,get:()=> '` + platform + `'});`}, nil)

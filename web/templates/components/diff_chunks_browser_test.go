@@ -29,7 +29,7 @@ func TestBrowserFunctional_DiffChunkLayoutAnchors(t *testing.T) {
 }
 
 func TestBrowserFunctional_DiffChunkRetryAfterEviction(t *testing.T) {
-	for _, kind := range []string{"retry-recovered", "retry-fails-again"} {
+	for _, kind := range []string{"retry-recovered", "retry-fails-again", "retry-recovered-delayed", "retry-fails-again-delayed"} {
 		t.Run(kind, func(t *testing.T) { runProgressiveDiffBrowser(t, kind) })
 	}
 }
@@ -41,6 +41,8 @@ func TestBrowserFunctional_DiffChunkLateReviewResponse(t *testing.T) {
 }
 
 func runProgressiveDiffBrowser(t *testing.T, kind string) {
+	delayedObserver := strings.HasSuffix(kind, "-delayed")
+	kind = strings.TrimSuffix(kind, "-delayed")
 	chrome := testChromePath(t)
 	diff := "diff --git a/big.txt b/big.txt\n--- a/big.txt\n+++ b/big.txt\n@@ -0,0 +1,30000 @@\n" + strings.Repeat("+line\n", 30000)
 	if kind == "mixed" {
@@ -180,6 +182,15 @@ func runProgressiveDiffBrowser(t *testing.T, kind string) {
 	}
 	if strings.HasPrefix(kind, "retry-") {
 		script = `<script>
+ // Exercise queued samples whose geometry becomes stale before delivery.
+ if (` + strconv.FormatBool(delayedObserver) + `) {
+  const NativeObserver=window.IntersectionObserver;
+  window.IntersectionObserver=class extends NativeObserver {
+   constructor(callback,options){super((entries,observer)=>{
+    setTimeout(()=>callback(entries,observer),20);
+   },options);}
+  };
+ }
  window.addEventListener('load',async()=>{
  const wait=async(fn)=>{for(let i=0;i<400;i++){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('timeout: '+fn);};
  const assert=(v,m)=>{if(!v)throw Error(m);};

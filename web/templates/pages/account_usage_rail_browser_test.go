@@ -120,9 +120,12 @@ func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
 		b.evaluate(`window.testUsageHandlers.listeners.account_usage_updated(); 'usage available'`)
 		b.waitFor("meters appear when delayed usage arrives", `String(document.querySelectorAll('#rail-accounts .rail-account').length)`, "3")
 
+		// Finish the initial load before waiting for the reload's load event.
+		b.waitFor("initial document loaded", "document.readyState", "complete")
+
 		// Start a fresh document with the same missing API as the macOS 12 webview.
 		b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `Object.defineProperty(AbortSignal, "timeout", { value: undefined, configurable: true })`}, nil)
-		b.call("Page.reload", map[string]any{}, nil)
+		b.reload()
 		b.waitFor("OpenAI meter on startup without AbortSignal.timeout", `String(typeof AbortSignal.timeout==='undefined' && !!document.querySelector('#rail-accounts .rail-account[data-key="personal"] svg'))`, "true")
 		b.waitFor("sorted account rings", `JSON.stringify([...document.querySelectorAll('.rail-account')].map(b=>[b.dataset.key,b.querySelectorAll('circle').length]))`, `[["personal",1],["work",2],["anthropic",2]]`)
 		b.waitFor("weekly ring shows 15 percent remaining", `(()=>{const svg=document.querySelector('[data-key="personal"] svg');return String(Math.round(100*svg.querySelector('path[stroke]').getTotalLength()/svg.querySelector('circle').getTotalLength()))})()`, "15")
