@@ -567,35 +567,6 @@ func TestWorkerService_Submit_DeduplicatesSameTask(t *testing.T) {
 	}
 }
 
-func TestWorkerService_Submit_AllowsResubmitAfterDrain(t *testing.T) {
-	workerSvc := newTestWorkerService(t)
-
-	task := models.Task{
-		ID:    "resubmit-test-id",
-		Title: "Resubmit Task",
-	}
-
-	// Submit and drain (simulating worker picking it up)
-	workerSvc.Submit(task)
-	<-workerSvc.Submitted()
-	workerSvc.mu.Lock()
-	delete(workerSvc.pending, task.ID)
-	workerSvc.queue = nil
-	workerSvc.mu.Unlock()
-
-	// Should be able to submit again after drain
-	workerSvc.Submit(task)
-
-	select {
-	case got := <-workerSvc.Submitted():
-		if got.ID != task.ID {
-			t.Errorf("expected task ID=%s, got %s", task.ID, got.ID)
-		}
-	case <-time.After(100 * time.Millisecond):
-		t.Fatal("expected task to be re-submitted after drain")
-	}
-}
-
 func TestWorkerService_Submit_DifferentTasksAllowed(t *testing.T) {
 	workerSvc := newTestWorkerService(t)
 

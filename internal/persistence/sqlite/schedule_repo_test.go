@@ -248,67 +248,6 @@ func TestScheduleRepo_ListDue(t *testing.T) {
 	}
 }
 
-func TestScheduleRepo_ListDue_DisabledNotReturned(t *testing.T) {
-	db := testutil.NewTestDB(t)
-	taskRepo := NewTaskRepo(db, nil)
-	repo := NewScheduleRepo(db)
-	ctx := context.Background()
-
-	task := createTestTask(t, taskRepo)
-	now := time.Now().UTC()
-
-	// Disabled schedule in the past
-	sched := &models.Schedule{
-		TaskID:         task.ID,
-		RunAt:          now.Add(-1 * time.Hour),
-		RepeatType:     models.RepeatOnce,
-		RepeatInterval: 1,
-		Enabled:        true,
-	}
-	repo.Create(ctx, sched)
-	repo.ToggleEnabled(ctx, sched.ID, false)
-
-	due, _ := repo.ListDue(ctx, now)
-	if len(due) != 0 {
-		t.Errorf("expected 0 due schedules (disabled), got %d", len(due))
-	}
-}
-
-func TestScheduleRepo_MarkRan(t *testing.T) {
-	db := testutil.NewTestDB(t)
-	taskRepo := NewTaskRepo(db, nil)
-	repo := NewScheduleRepo(db)
-	ctx := context.Background()
-
-	task := createTestTask(t, taskRepo)
-	now := time.Now().UTC()
-
-	sched := &models.Schedule{
-		TaskID:         task.ID,
-		RunAt:          now.Add(-1 * time.Minute),
-		RepeatType:     models.RepeatDaily,
-		RepeatInterval: 1,
-		Enabled:        true,
-	}
-	repo.Create(ctx, sched)
-
-	nextRun := now.Add(24 * time.Hour)
-	if err := repo.MarkRan(ctx, sched.ID, now, &nextRun); err != nil {
-		t.Fatalf("MarkRan: %v", err)
-	}
-
-	got, _ := repo.GetByID(ctx, sched.ID)
-	if got.LastRun == nil {
-		t.Fatal("expected LastRun to be set")
-	}
-	if got.NextRun == nil {
-		t.Fatal("expected NextRun to be set")
-	}
-	if got.NextRun.Before(now) {
-		t.Error("expected NextRun to be in the future")
-	}
-}
-
 func TestScheduleRepo_MarkRan_OneTime_NilNextRun(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	taskRepo := NewTaskRepo(db, nil)

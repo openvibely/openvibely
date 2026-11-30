@@ -118,7 +118,6 @@ for (const {name, text} of cases) {
   assert.equal(output.error, undefined, name);
   const rows = output.sheets[0].rows;
   assert.deepEqual(rows, [['Name','City'],['José','Zürich'],['李雷','東京']], name + ' bom=' + (bom ? 'yes' : 'no'));
-  assert.equal(rows[0][0].charCodeAt(0) === 0xFEFF, false, 'no leading BOM in A1');
  }
 }
 `

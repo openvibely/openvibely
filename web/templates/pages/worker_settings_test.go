@@ -83,7 +83,6 @@ func TestWorkerSettingsContentSupportsHighLimitsAndReportsStaleProjectCaps(t *te
 		`value="50"`,
 		`max="25"`,
 		"Exceeds global limit; lower this cap",
-		"Exceeds global",
 	} {
 		if !strings.Contains(html, required) {
 			t.Fatalf("high-limit UI contract missing %q", required)

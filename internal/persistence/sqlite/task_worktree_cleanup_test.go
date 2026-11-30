@@ -15,11 +15,6 @@ func TestTaskRepoListWithWorktreesUsesCleanupProjection(t *testing.T) {
 	if got, want := worktreeCleanupTaskSelectColumns, "id, project_id, status, worktree_path, worktree_branch, auto_merge_on_goal_achieved, merge_target_branch, merge_status"; got != want {
 		t.Fatalf("cleanup projection changed: got %q, want %q", got, want)
 	}
-	for _, forbidden := range []string{"prompt", "chain_config", "swarm_config", "agent_id", "title", "created_at", "updated_at"} {
-		if projectionContainsColumn(worktreeCleanupTaskSelectColumns, forbidden) {
-			t.Fatalf("cleanup projection must not select unused full task column %q: %s", forbidden, worktreeCleanupTaskSelectColumns)
-		}
-	}
 
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)

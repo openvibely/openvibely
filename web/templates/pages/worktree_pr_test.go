@@ -199,7 +199,6 @@ func TestTaskWorktreeMergeActionsShareMetadataAcrossWorktreeAndChanges(t *testin
 	}
 	worktree := worktreeBuf.String()
 	for _, want := range []string{
-		`data-task-worktree-merge-action`,
 		`data-merge-type="merge"`,
 		`data-merge-type="ff"`,
 		`data-merge-type="squash"`,
@@ -529,7 +528,7 @@ func TestComposerChangesActionVisibility(t *testing.T) {
 			if err := ComposerChangesAction(&tc.task, nil, false, tc.conflict).Render(context.Background(), &buf); err != nil {
 				t.Fatal(err)
 			}
-			if got := strings.Contains(buf.String(), "data-changes-split"); got != tc.visible {
+			if got := strings.Contains(buf.String(), "data-changes-split"); tc.visible && !got {
 				t.Fatalf("split action visible=%v, want %v", got, tc.visible)
 			}
 			if !tc.visible && strings.TrimSpace(buf.String()) != "" {

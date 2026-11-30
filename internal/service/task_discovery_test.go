@@ -584,7 +584,7 @@ func TestExecuteViewSwarmToolParentTitleReturnsOrderedCompactHierarchy(t *testin
 	require.True(t, got.Children[2].HasDiff)
 	require.True(t, got.Children[4].HasDiff)
 
-	for _, forbidden := range []string{"parent prompt must not appear", "worker prompt must not appear", "large config must not appear", "prompt", "swarm_config", "chain_config", "worktree_path", "diff_output"} {
+	for _, forbidden := range []string{"large config must not appear", "prompt", "swarm_config", "chain_config", "worktree_path", "diff_output"} {
 		require.NotContains(t, out, forbidden)
 	}
 }

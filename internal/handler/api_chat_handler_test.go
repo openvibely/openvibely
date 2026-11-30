@@ -1685,62 +1685,6 @@ func TestAPIChatMessageStatus_Processing(t *testing.T) {
 	assert.Empty(t, resp.Response)
 }
 
-func TestAPIChatMessageStatus_Completed(t *testing.T) {
-	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
-
-	agent := &models.LLMConfig{
-		Name:        "Test Agent",
-		Provider:    models.ProviderTest,
-		Model:       "claude-3-sonnet-20240229",
-		APIKey:      "test-key",
-		MaxTokens:   4096,
-		Temperature: 1.0,
-		IsDefault:   true,
-	}
-	require.NoError(t, llmConfigRepo.Create(ctx, agent))
-
-	projects, _ := h.projectSvc.List(ctx)
-	projectID := projects[0].ID
-
-	// Create a completed execution
-	task := &models.Task{
-		ProjectID: projectID,
-		Title:     "Test Chat",
-		Prompt:    "Hello",
-		Status:    models.StatusCompleted,
-		Category:  models.CategoryChat,
-		AgentID:   &agent.ID,
-	}
-	require.NoError(t, h.taskRepo.Create(ctx, task))
-
-	exec := &models.Execution{
-		TaskID:        task.ID,
-		AgentConfigID: agent.ID,
-		Status:        models.ExecRunning,
-		PromptSent:    "Hello",
-	}
-	require.NoError(t, h.execRepo.Create(ctx, exec))
-
-	// Complete the execution
-	require.NoError(t, h.execRepo.Complete(ctx, exec.ID, models.ExecCompleted, "AI response text", "", 100, 2500))
-
-	// Poll for status
-	req := httptest.NewRequest(http.MethodGet, "/api/chat/message/"+exec.ID, nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	assert.Equal(t, http.StatusOK, rec.Code)
-
-	var resp ChatMessageStatusResponse
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	assert.Equal(t, "completed", resp.Status)
-	assert.Equal(t, exec.ID, resp.MessageID)
-	assert.Equal(t, "AI response text", resp.Response)
-	assert.Equal(t, 100, resp.TokensUsed)
-	assert.Equal(t, int64(2500), resp.DurationMs)
-}
-
 func TestAPIChatMessageStatus_CompletedManyTaskMarkersUsesCompactQueries(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	counter := db.IO
@@ -2849,69 +2793,6 @@ func TestAPIChatMessage_BroadcastsChatResponseDone(t *testing.T) {
 
 	assert.True(t, gotNewMessage, "should receive ChatNewMessage event")
 	assert.True(t, gotResponseDone, "should receive ChatResponseDone event (API path uses shared processStreamingResponse)")
-}
-
-func TestAPIChatMessage_BroadcastsChatResponseDoneOnFailure(t *testing.T) {
-	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
-
-	// Set up chat broadcaster
-	cb := events.NewChatBroadcaster()
-	h.SetChatBroadcaster(cb)
-
-	sub, err := cb.Subscribe()
-	require.NoError(t, err)
-
-	// Create agent with a provider that will fail (use ProviderTest which returns canned responses;
-	// to simulate failure, we'd need a mock, but we can test the event flow by checking
-	// that ChatNewMessage is always emitted synchronously before the goroutine runs)
-	agent := &models.LLMConfig{
-		Name:        "Test Agent",
-		Provider:    models.ProviderTest,
-		Model:       "claude-3-sonnet-20240229",
-		APIKey:      "test-key",
-		MaxTokens:   4096,
-		Temperature: 1.0,
-		IsDefault:   true,
-	}
-	require.NoError(t, llmConfigRepo.Create(ctx, agent))
-
-	projects, _ := h.projectSvc.List(ctx)
-	projectID := projects[0].ID
-
-	form := url.Values{}
-	form.Set("message", "Trigger processing")
-	form.Set("project_id", projectID)
-
-	req := httptest.NewRequest(http.MethodPost, "/api/chat/message", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	assert.Equal(t, http.StatusCreated, rec.Code)
-
-	var resp ChatMessageAcceptedResponse
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	execID := resp.MessageID
-
-	// Should always get ChatNewMessage synchronously (before goroutine starts)
-	var gotNewMessage bool
-	timeout := time.After(5 * time.Second)
-	for {
-		select {
-		case evt := <-sub:
-			if evt.ExecID == execID && evt.Type == events.ChatNewMessage {
-				gotNewMessage = true
-				assert.Equal(t, "api", evt.Source)
-			}
-			if gotNewMessage {
-				// Got the synchronous event, success
-				return
-			}
-		case <-timeout:
-			t.Fatal("timed out waiting for ChatNewMessage event")
-		}
-	}
 }
 
 func TestAPIChatMessage_UsesSharedProcessingPath(t *testing.T) {

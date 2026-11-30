@@ -454,7 +454,7 @@ window.addEventListener('DOMContentLoaded', function() {
     var inlineStyle = getComputedStyle(inlineCode);
     var inlineContrast = contrast(inlineStyle.color, inlineStyle.backgroundColor);
     if (inlineContrast < 4.5) fail('light-mode inline code contrast was ' + inlineContrast.toFixed(2) + ': ' + inlineStyle.color + ' on ' + inlineStyle.backgroundColor);
-    if (!markdown.querySelectorAll('ul > li') || markdown.querySelectorAll('ul > li').length !== 2) fail('list did not render');
+    if (markdown.querySelectorAll('ul > li').length !== 2) fail('list did not render');
     var external = markdown.querySelector('a[data-case="external"]');
     if (!external || external.getAttribute('target') !== '_blank' || external.getAttribute('rel') !== 'noopener noreferrer' || external.getAttribute('data-openvibely-chat-external-link') !== 'true') fail('safe external link was not marked for outside-app opening');
     var internal = markdown.querySelector('a[data-case="internal"]');

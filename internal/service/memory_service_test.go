@@ -23,17 +23,6 @@ func newTestMemoryResolver(t *testing.T) (*memory.PathResolver, string) {
 	return resolver, dir
 }
 
-// TestNewMemoryService verifies the constructor returns a non-nil service.
-func TestNewMemoryService(t *testing.T) {
-	resolver, _ := newTestMemoryResolver(t)
-	store := memory.NewFileStore(resolver)
-
-	svc := NewMemoryService(nil, nil, nil, nil, store, resolver)
-	if svc == nil {
-		t.Fatal("expected non-nil MemoryService")
-	}
-}
-
 // TestMemoryService_SetLifecycleRepo verifies nil safety on a nil service receiver.
 func TestMemoryService_SetLifecycleRepo_NilSafe(t *testing.T) {
 	var svc *MemoryService
@@ -455,9 +444,5 @@ func TestMemoryService_EnsureGlobalAgentsRepairsLegacyMemoryAliasInPlace(t *test
 	if len(hooks) != 0 {
 		t.Fatalf("expected only declared Memory hooks after legacy cleanup, got %#v", hooks)
 	}
-	for _, hook := range hooks {
-		if hook.When == models.LifecycleBeforeRun || hook.When == models.LifecycleScheduled {
-			t.Fatalf("legacy Memory hook was not deleted: %#v", hook)
-		}
-	}
+
 }

@@ -1072,21 +1072,6 @@ func TestCreateScheduledTask_PersistsPrimaryAgentAndExplicitNoAgent(t *testing.T
 
 // ---- UpdateSchedule ----
 
-func TestUpdateSchedule_NotFound(t *testing.T) {
-	tc := NewStoreTestContext(t)
-
-	runAt := futureScheduleFormTime().Format("2006-01-02T15:04")
-	rec := tc.HTTP().Put("/schedules/nonexistent-id").WithForm(url.Values{
-		"run_at":          {runAt},
-		"repeat_type":     {"once"},
-		"repeat_interval": {"1"},
-	}).Execute()
-
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("expected 404, got %d", rec.Code)
-	}
-}
-
 func TestUpdateSchedule_InvalidDate(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
@@ -1474,60 +1459,7 @@ func TestWorkerSettings_HTMX(t *testing.T) {
 
 // ---- UpdateWorkerSettings ----
 
-func TestUpdateWorkerSettings_HTMX(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	rec := tc.HTMX().Post("/workers").WithForm(url.Values{
-		"max_workers": {"3"},
-	}).Execute()
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for HTMX update, got %d", rec.Code)
-	}
-}
-
-func TestUpdateWorkerSettings_Redirect(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	rec := tc.HTTP().Post("/workers").WithForm(url.Values{
-		"max_workers": {"2"},
-	}).Execute()
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("expected 303 for non-HTMX update, got %d", rec.Code)
-	}
-}
-
-func TestUpdateWorkerSettings_Clamps(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	// Value of 99 should be clamped to 10
-	rec := tc.HTTP().Post("/workers").WithForm(url.Values{
-		"max_workers": {"99"},
-	}).Execute()
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("expected 303, got %d", rec.Code)
-	}
-}
-
 // ---- UpdateProjectWorkerLimit ----
-
-func TestUpdateProjectWorkerLimit_NotFound(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	rec := tc.HTMX().Post("/workers/projects/nonexistent/limit").WithForm(url.Values{
-		"max_workers": {"2"},
-	}).Execute()
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("expected 404, got %d", rec.Code)
-	}
-}
-
-func TestUpdateProjectWorkerLimit_Success(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	project := tc.CreateProject().Build()
-
-	rec := tc.HTMX().Post("/workers/projects/" + project.ID + "/limit").WithForm(url.Values{
-		"max_workers": {"3"},
-	}).Execute()
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
-	}
-}
 
 func TestUpdateProjectWorkerLimit_Zero_RemovesLimit(t *testing.T) {
 	tc := NewStoreTestContext(t)
@@ -1575,23 +1507,6 @@ func TestGetProjectCapacity_NotFound(t *testing.T) {
 	rec := tc.HTTP().Get("/api/capacity/projects/nonexistent").Execute()
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404, got %d", rec.Code)
-	}
-}
-
-func TestGetProjectCapacity_Success(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	project := tc.CreateProject().Build()
-
-	rec := tc.HTTP().Get("/api/capacity/projects/" + project.ID).Execute()
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rec.Code)
-	}
-	var resp ProjectCapacityResponse
-	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if resp.ID != project.ID {
-		t.Errorf("expected project ID %q, got %q", project.ID, resp.ID)
 	}
 }
 
@@ -1790,30 +1705,6 @@ func TestToggleScheduleEnabled_NonHTMX_RedirectContainsTaskID(t *testing.T) {
 	expected := "/tasks/" + task.ID + "?tab=schedules&project_id=" + project.ID
 	if loc != expected {
 		t.Errorf("expected redirect to %q, got %q", expected, loc)
-	}
-}
-
-func TestToggleScheduleEnabled_StaleNextRunRecomputed(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	project := tc.CreateProject().Build()
-	task := tc.CreateTask(project.ID).Build()
-	// Schedule started yesterday and is daily
-	past := time.Now().Add(-25 * time.Hour)
-	s := tc.CreateSchedule(task.ID).WithRunAt(past).WithRepeatType("daily").Disabled().Build()
-
-	rec := tc.HTTP().Post("/schedules/" + s.ID + "/toggle").Execute()
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("expected 303, got %d", rec.Code)
-	}
-	got, _ := tc.scheduleRepo.GetByID(context.Background(), s.ID)
-	if !got.Enabled {
-		t.Error("expected schedule to be re-enabled")
-	}
-	if got.NextRun == nil {
-		t.Fatal("expected NextRun to be set after re-enable")
-	}
-	if !got.NextRun.After(time.Now()) {
-		t.Errorf("expected NextRun to be in the future after re-enable, got %v", got.NextRun)
 	}
 }
 

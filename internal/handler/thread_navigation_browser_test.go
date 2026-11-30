@@ -58,10 +58,6 @@ func TestHandler_GetTaskCachedRefreshIncludesBoundedThread(t *testing.T) {
 }
 
 // Exercise the real task endpoint rather than a fixture-built navigation response.
-func TestTaskCachedNavigationRefreshInChrome(t *testing.T) {
-	testTaskCachedNavigationRefresh(t, false)
-}
-
 func TestTaskLazyCachedNavigationInChrome(t *testing.T) {
 	testTaskCachedNavigationRefresh(t, true)
 }

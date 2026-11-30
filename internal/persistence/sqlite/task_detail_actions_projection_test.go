@@ -37,12 +37,5 @@ func assertTaskDetailActionsProjectionQuery(t *testing.T, counter *testutil.SQLS
 	if projection != "select id, status" {
 		t.Fatalf("task metadata projection = %q, want only id and status", projection)
 	}
-	for _, forbidden := range []string{
-		"prompt", "chain_config", "swarm_config", "worktree_path", "worktree_branch",
-		"auto_merge", "merge_target_branch", "merge_status", "base_branch", "base_commit_sha", "lineage_depth",
-	} {
-		if strings.Contains(projection, forbidden) {
-			t.Fatalf("task metadata query selected forbidden field %q: %s", forbidden, taskStatements[0])
-		}
-	}
+
 }

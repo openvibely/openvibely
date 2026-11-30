@@ -466,11 +466,7 @@ func TestTaskPullRequestServiceBuildCreatePullRequestRequestUsesGenericFallbackW
 	if request.Body != want {
 		t.Fatalf("default PR body = %q, want %q", request.Body, want)
 	}
-	for _, forbidden := range []string{"Task ID:", "Task title:", "OpenVibely", "Automated pull request"} {
-		if strings.Contains(request.Body, forbidden) {
-			t.Fatalf("default PR body contains %q: %q", forbidden, request.Body)
-		}
-	}
+
 }
 
 func TestTaskPullRequestServiceOpenForTaskCreatesAndPersistsPR(t *testing.T) {

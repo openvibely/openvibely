@@ -384,14 +384,6 @@ func TestGetDefaultBranch(t *testing.T) {
 	}
 }
 
-func TestGetCurrentBranch(t *testing.T) {
-	repoDir := createTestGitRepo(t)
-	branch := GetCurrentBranch(repoDir)
-	if branch == "" {
-		t.Error("expected non-empty branch name")
-	}
-}
-
 func TestSlugify(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -1684,12 +1676,6 @@ func TestBuildWorktreeCommitMessage_DiffSummaryBeatsUnrelatedContext(t *testing.
 	if message != "Render model usage breakdown on analytics page" {
 		t.Fatalf("expected semantic diff summary, got: %q", message)
 	}
-	if strings.Contains(message, "worker") || strings.Contains(message, "follow") {
-		t.Fatalf("unrelated execution context should not override diff summary: %q", message)
-	}
-	if strings.Contains(message, "Execution phase") || strings.Contains(message, "task turn") || strings.Contains(message, "Changed files") || strings.Contains(message, "fix(") || strings.HasPrefix(message, "chore:") || strings.HasPrefix(message, "docs:") || strings.Contains(message, "\n") {
-		t.Fatalf("did not expect process metadata, prefix, or file inventory in commit message, got: %q", message)
-	}
 }
 
 func TestBuildWorktreeCommitMessage_FallsBackToPathSummaryWithoutDiffSummary(t *testing.T) {
@@ -1711,9 +1697,6 @@ func TestBuildWorktreeCommitMessage_FallsBackToPathSummaryWithoutDiffSummary(t *
 	if message != "Add worker" {
 		t.Fatalf("expected deterministic diff fallback instead of stored context, got: %q", message)
 	}
-	if strings.Contains(message, "queued") || strings.Contains(message, "Execution phase") || strings.Contains(message, "task turn") || strings.Contains(message, "Changed files") || strings.Contains(message, "fix(") || strings.HasPrefix(message, "chore:") || strings.HasPrefix(message, "docs:") || strings.Contains(message, "\n") {
-		t.Fatalf("did not expect stored context, process metadata, prefix, or file inventory in commit message, got: %q", message)
-	}
 }
 
 func TestBuildWorktreeCommitMessage_LaterExecutionFromDiff(t *testing.T) {
@@ -1733,9 +1716,6 @@ func TestBuildWorktreeCommitMessage_LaterExecutionFromDiff(t *testing.T) {
 
 	if message != "Add worktree service tests" {
 		t.Fatalf("expected later execution subject from changed test file, got: %q", message)
-	}
-	if strings.Contains(message, "analytics") || strings.Contains(message, "Execution phase") || strings.Contains(message, "task turn") || strings.Contains(message, "follow-up") || strings.Contains(message, "Followup") || strings.Contains(message, "\n") {
-		t.Fatalf("did not expect unrelated context or lifecycle metadata in commit message, got: %q", message)
 	}
 }
 
@@ -1769,9 +1749,6 @@ func TestSummarizeWorktreeCommitDiff_UsesActualDiffHunks(t *testing.T) {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("expected prompt to contain %q, got:\n%s", want, prompt)
 		}
-	}
-	if strings.Contains(summary, "docs:") || strings.Contains(summary, "worker") || strings.Contains(summary, "\n") {
-		t.Fatalf("summary should be plain one-line diff summary, got %q", summary)
 	}
 }
 
@@ -1908,9 +1885,6 @@ func TestBuildWorktreeCommitMessage_UntrackedNestedFileSummary(t *testing.T) {
 	if message != "Add analytics template" {
 		t.Fatalf("unexpected subject: %q", strings.Split(message, "\n")[0])
 	}
-	if strings.Contains(message, "Changed files") || strings.Contains(message, "\n") || strings.HasPrefix(message, "chore:") {
-		t.Fatalf("did not expect file inventory body, got: %q", message)
-	}
 }
 
 func TestBuildWorktreeCommitMessage_SkipsStatusMarkerSummary(t *testing.T) {
@@ -1925,9 +1899,6 @@ func TestBuildWorktreeCommitMessage_SkipsStatusMarkerSummary(t *testing.T) {
 
 	if message != "Add app" {
 		t.Fatalf("unexpected subject: %q", strings.Split(message, "\n")[0])
-	}
-	if strings.Contains(message, "STATUS") {
-		t.Fatalf("status marker leaked into commit message: %q", message)
 	}
 }
 
@@ -1959,9 +1930,6 @@ func TestBuildWorktreeCommitMessage_SkipsLLMBodyAndFileListBoilerplate(t *testin
 	if message != "Document analytics usage" {
 		t.Fatalf("expected capitalized subject without conventional prefix or body, got %q", message)
 	}
-	if strings.Contains(message, "docs:") || strings.Contains(message, "Changed files") || strings.Contains(message, "analytics.templ") || strings.Contains(message, "\n") {
-		t.Fatalf("did not expect conventional prefix, file list, or body in subject: %q", message)
-	}
 }
 
 func TestBuildWorktreeCommitMessage_EmptyNoSummaryFallback(t *testing.T) {
@@ -1969,18 +1937,12 @@ func TestBuildWorktreeCommitMessage_EmptyNoSummaryFallback(t *testing.T) {
 	if message != "Update changes" {
 		t.Fatalf("unexpected fallback message: %q", message)
 	}
-	if strings.Contains(message, "Execution phase") || strings.Contains(message, "task turn") || strings.Contains(message, "follow-up") || strings.Contains(message, "Followup") {
-		t.Fatalf("did not expect lifecycle wording in fallback message: %q", message)
-	}
 }
 
 func TestBuildWorktreeCommitMessage_LaterExecutionNoSummaryFallback(t *testing.T) {
 	message := BuildWorktreeCommitMessage("", WorktreeCommitMessageContext{Phase: WorktreeCommitPhaseFollowup})
 	if message != "Refine changes" {
 		t.Fatalf("unexpected later-execution fallback message: %q", message)
-	}
-	if strings.Contains(message, "Execution phase") || strings.Contains(message, "task turn") || strings.Contains(message, "follow-up") || strings.Contains(message, "Followup") {
-		t.Fatalf("did not expect lifecycle wording in later-execution fallback message: %q", message)
 	}
 }
 
@@ -2146,40 +2108,6 @@ func TestCommitWorktreeChanges_AutoConfigSetupMissingName(t *testing.T) {
 		t.Fatalf("wrong process identity: %s: %v", out, err)
 	}
 
-}
-
-func TestWorktreeDiff(t *testing.T) {
-	repoDir := createTestGitRepo(t)
-	defaultBranch := GetCurrentBranch(repoDir)
-
-	// Create a new branch and make changes
-	cmd := exec.Command("git", "checkout", "-b", "test-branch")
-	cmd.Dir = repoDir
-	cmd.Run()
-
-	if err := os.WriteFile(filepath.Join(repoDir, "new_file.txt"), []byte("hello from branch\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	cmd = exec.Command("git", "add", ".")
-	cmd.Dir = repoDir
-	cmd.Run()
-	cmd = exec.Command("git", "commit", "-m", "branch commit")
-	cmd.Dir = repoDir
-	cmd.Run()
-
-	// Switch back to default branch
-	cmd = exec.Command("git", "checkout", defaultBranch)
-	cmd.Dir = repoDir
-	cmd.Run()
-
-	// Get diff
-	diff := GetWorktreeDiff(repoDir, "test-branch", defaultBranch)
-	if diff == "" {
-		t.Error("expected non-empty diff")
-	}
-	if !strings.Contains(diff, "new_file.txt") {
-		t.Error("expected diff to contain new_file.txt")
-	}
 }
 
 func TestWorktreeFileStats(t *testing.T) {
@@ -5092,32 +5020,6 @@ func TestAutoMergeNoOpPreservesStatus(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestCreateTaskWithAutoMerge(t *testing.T) {
-	storeEnv := teststores.New(t)
-	repo := storeEnv.Stores.Tasks
-	ctx := context.Background()
-
-	task := &models.Task{
-		ProjectID:         "default",
-		Title:             "Auto Merge Task",
-		Category:          models.CategoryActive,
-		Status:            models.StatusPending,
-		AutoMerge:         true,
-		MergeTargetBranch: "develop",
-	}
-	if err := repo.Create(ctx, task); err != nil {
-		t.Fatal(err)
-	}
-
-	got, _ := repo.GetByID(ctx, task.ID)
-	if !got.AutoMerge {
-		t.Error("expected auto_merge=true")
-	}
-	if got.MergeTargetBranch != "develop" {
-		t.Errorf("expected merge_target_branch=develop, got %q", got.MergeTargetBranch)
 	}
 }
 

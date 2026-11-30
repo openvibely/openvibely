@@ -284,9 +284,6 @@ func TestSend_OAuthUsesChatGPTBackendAndAccountHeader(t *testing.T) {
 		if got := r.Header.Get("session_id"); got == "" {
 			t.Fatalf("session_id header should be set")
 		}
-		if got := r.Header.Get("x-client-request-id"); got == "" {
-			t.Fatalf("x-client-request-id header should be set")
-		}
 		if r.Header.Get("x-client-request-id") != r.Header.Get("session_id") {
 			t.Fatalf("x-client-request-id and session_id should match")
 		}

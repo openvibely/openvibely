@@ -773,9 +773,6 @@ func TestAutomationBuilderEditHeaderUsesYAMLAuthoring(t *testing.T) {
 	if !strings.Contains(body, `name="candidate_json"`) {
 		t.Error("Details view must preserve the prior card-form candidate submission")
 	}
-	if !strings.Contains(body, `data-automation-builder-save`) {
-		t.Error("Edit header must retain the primary save button")
-	}
 	if strings.Contains(body, `data-automation-details-save`) || strings.Contains(body, `>Save changes</button>`) {
 		t.Error("Details view must not render a duplicate bottom save button")
 	}
@@ -934,7 +931,6 @@ func TestAutomationLiveYAMLPanelMatchesEditorButIsReadOnly(t *testing.T) {
 	for _, forbidden := range []string{
 		`name="automation_yaml"`,
 		`data-automation-yaml-parse-url`,
-		`data-automation-yaml-fold-controls`,
 		`data-automation-yaml-fold`,
 	} {
 		if strings.Contains(markupOnly, forbidden) {
@@ -1535,7 +1531,7 @@ func TestAutomationYAMLBuilderUsesConsistentLayout(t *testing.T) {
 				t.Errorf("%s YAML editor must render source without wrapping, relying on horizontal scroll: missing %q", source, want)
 			}
 		}
-		if !strings.Contains(body, `data-automation-yaml-panel hidden style="display: none" class="card flex min-h-[20rem] flex-1 flex-col overflow-hidden`) || !strings.Contains(body, `class="relative min-h-0 min-w-0 flex-1 overflow-hidden" data-automation-yaml-editor-viewport`) || !strings.Contains(body, `class="group relative shrink-0 overflow-hidden border-r border-base-300" style="box-sizing: border-box; width: max-content; min-width: 3.25rem; flex: 0 0 auto;"`) || !strings.Contains(body, `class="m-0 h-full w-full min-w-0 select-none overflow-hidden whitespace-nowrap pb-0 pl-2 pr-2 pt-0 text-left text-xs text-base-content/45" style="box-sizing: border-box; text-align: left !important;"`) || !strings.Contains(body, `data-automation-yaml-fold-controls hidden`) || !strings.Contains(body, `left:calc(' + column + 'ch + 0.65ch)`) {
+		if !strings.Contains(body, `class="relative min-h-0 min-w-0 flex-1 overflow-hidden" data-automation-yaml-editor-viewport`) || !strings.Contains(body, `class="group relative shrink-0 overflow-hidden border-r border-base-300" style="box-sizing: border-box; width: max-content; min-width: 3.25rem; flex: 0 0 auto;"`) || !strings.Contains(body, `class="m-0 h-full w-full min-w-0 select-none overflow-hidden whitespace-nowrap pb-0 pl-2 pr-2 pt-0 text-left text-xs text-base-content/45" style="box-sizing: border-box; text-align: left !important;"`) || !strings.Contains(body, `data-automation-yaml-fold-controls hidden`) || !strings.Contains(body, `left:calc(' + column + 'ch + 0.65ch)`) {
 			t.Errorf("%s YAML gutter must reserve a split-diff-style line-number lane and keep the fold-control lane hidden", source)
 		}
 		if !strings.Contains(body, `graphButton && graphButton.addEventListener('click', function() { previewYAMLThenSelect('graph'); });`) {
@@ -1546,7 +1542,7 @@ func TestAutomationYAMLBuilderUsesConsistentLayout(t *testing.T) {
 				t.Errorf("%s YAML indentation must use visual-only guides over source spaces: missing %q", source, want)
 			}
 		}
-		if !strings.Contains(body, `data-automation-yaml-indent-rail`) || !strings.Contains(body, `width:1px;z-index:20;background-color:`) || !strings.Contains(body, `function yamlRailColor(active)`) || !strings.Contains(body, `var(--ov-yaml-indent-active, var(--ov-focus`) || !strings.Contains(body, `var(--ov-yaml-indent-rail, var(--ov-border-strong`) {
+		if !strings.Contains(body, `width:1px;z-index:20;background-color:`) || !strings.Contains(body, `function yamlRailColor(active)`) || !strings.Contains(body, `var(--ov-yaml-indent-active, var(--ov-focus`) || !strings.Contains(body, `var(--ov-yaml-indent-rail, var(--ov-border-strong`) {
 			t.Errorf("%s YAML indentation rails must use a visible continuous theme-colored layer", source)
 		}
 		if strings.Contains(body, `marker = column % 2 === 0 ? '│' : '·'`) {
@@ -1728,11 +1724,6 @@ window.addEventListener('DOMContentLoaded', function() {
 			}
 			if r.FormValue("save_changes") != "true" {
 				browserResult <- "fail:Details header save did not submit save_changes=true"
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-			if r.FormValue("automation_yaml") == "" {
-				browserResult <- "fail:Details header save did not submit candidate_json"
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}

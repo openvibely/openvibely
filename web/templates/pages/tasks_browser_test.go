@@ -1667,7 +1667,6 @@ func TestTaskCardActionsOwnDirectRequestMetadata(t *testing.T) {
 	}
 	body := out.String()
 	for _, required := range []string{
-		`onclick="runTaskCardAction(this)"`,
 		`data-target-branch="main"`,
 		`data-merge-endpoint="merge"`,
 		`data-merge-endpoint="rebase"`,

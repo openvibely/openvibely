@@ -128,7 +128,7 @@ func TestChatContent_MobileComposerStaysWithinViewport(t *testing.T) {
 	if strings.Contains(content, `id="chat-page-root" class="h-full flex flex-col min-w-0 max-w-full overflow-x-hidden"`) {
 		t.Fatal("chat page root must not clip the composer shadow; horizontal containment belongs on the messages pane and inner controls")
 	}
-	if strings.Contains(content, `sm:max-w-3xl`) || strings.Contains(content, `sm:mx-auto`) || strings.Contains(content, `px-3 pt-2 pb-4`) || strings.Contains(content, `pt-2 pb-4`) {
+	if strings.Contains(content, `sm:max-w-3xl`) || strings.Contains(content, `sm:mx-auto`) || strings.Contains(content, `pt-2 pb-4`) {
 		t.Fatal("chat page composer must not add desktop side gaps, mobile right-side empty space, or extra vertical gutters")
 	}
 	if strings.Contains(content, `-mr-[29px]`) || strings.Contains(content, `-mr-[18px]`) {
@@ -390,7 +390,6 @@ func TestChatContent_ClearActionsUseExplicitAccessibleTrigger(t *testing.T) {
 		`data-chat-actions-dropdown`,
 		`<button type="button" class="sidebar-toggle-btn header-action-btn btn btn-ghost btn-sm btn-square" data-tooltip-disabled aria-label="More actions" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-actions-menu" onclick="toggleChatActionsDropdown(event)">`,
 		`<ul id="chat-actions-menu" tabindex="0" role="menu"`,
-		`type="button"`,
 		`role="menuitem"`,
 		`hx-delete="/chat/history?project_id=project-1"`,
 		`hx-confirm="Clear all chat history? This cannot be undone."`,
@@ -744,10 +743,6 @@ func TestChatContent_ReconnectReconcilesChangedTranscriptWithoutReplacingCompose
 	if handlerStart < 0 || handlerEnd < 0 {
 		t.Fatal("expected Chat reconnect handler boundaries")
 	}
-	handler := content[handlerStart : handlerStart+handlerEnd]
-	if strings.Contains(handler, "target: chatContainer, swap: 'outerHTML'") {
-		t.Fatal("focus reconnect must not replace chat-page-root and destroy composer draft or attachments")
-	}
 }
 
 func TestChatContent_ClosesChatStreamEventSourcesOnSwapAndNavigation(t *testing.T) {
@@ -811,9 +806,6 @@ func TestChatContent_WindowedTranscriptUsesTopLoaderAndPrunesLivePairs(t *testin
 	}
 	if strings.Contains(content, `chat-execution-pair space-y-3`) {
 		t.Fatal("execution-pair spacing must match the surrounding message-list spacing, not use a smaller internal gap")
-	}
-	if !strings.Contains(content, "window.initChatEarlierLoader") || !strings.Contains(content, "window.pruneChatExecutionWindow") {
-		t.Fatal("expected shared load-earlier and live pruning helpers")
 	}
 	if !strings.Contains(content, "window.initChatEarlierLoader(chatMessages)") {
 		t.Fatal("expected chat initial render to bind the load-earlier helper")

@@ -750,9 +750,6 @@ func TestExecutionRepo_AnalyticsEmptyResults(t *testing.T) {
 		if err != nil {
 			t.Fatalf("json.Marshal(%s) error: %v", tc.name, err)
 		}
-		if string(jsonBytes) == "null" {
-			t.Errorf("%s marshals to 'null', expected '[]'", tc.name)
-		}
 		if string(jsonBytes) != "[]" {
 			t.Errorf("%s marshals to %q, expected '[]'", tc.name, string(jsonBytes))
 		}

@@ -1237,13 +1237,6 @@ func TestExecutionRepo_TaskExecutionWindowUsesRowIDForEqualStartTimes(t *testing
 	if want := []string{"equal-start-0", "equal-start-1", "equal-start-2"}; !reflect.DeepEqual(earlierIDs, want) {
 		t.Fatalf("earlier IDs = %#v, want %#v", earlierIDs, want)
 	}
-	for _, execution := range earlier {
-		for _, latestExecution := range latest {
-			if execution.ID == latestExecution.ID {
-				t.Fatalf("cursor page overlaps latest page at execution %s", execution.ID)
-			}
-		}
-	}
 }
 
 func TestExecutionRepo_TaskExecutionWindowRejectsNonpositiveLimits(t *testing.T) {

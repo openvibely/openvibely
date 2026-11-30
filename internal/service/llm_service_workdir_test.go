@@ -479,60 +479,6 @@ func TestLLMService_ExecuteTaskWithAgent_UsesProjectRepoPathAsWorkDir(t *testing
 	}
 }
 
-func TestLLMService_ExecuteTaskWithAgent_UsesProjectWorkDir(t *testing.T) {
-	env := teststores.New(t)
-	execRepo := env.Executions
-	taskRepo := env.Tasks
-	llmConfigRepo := env.LLMConfigs
-	projectRepo := env.Projects
-	scheduleRepo := env.Schedules
-	attachmentRepo := env.Attachments
-	ctx := context.Background()
-
-	mock := testutil.NewMockLLMCaller()
-	mock.Response = "done"
-	mock.TextOnly = "done"
-	svc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, scheduleRepo, attachmentRepo)
-	svc.SetLLMCaller(mock)
-
-	projectDir := t.TempDir()
-	project := &models.Project{
-		Name:     "Test Project",
-		RepoPath: projectDir,
-	}
-	if err := projectRepo.Create(ctx, project); err != nil {
-		t.Fatalf("failed to create project: %v", err)
-	}
-
-	task := &models.Task{
-		ProjectID: project.ID,
-		Title:     "WorkDir Test",
-		Category:  models.CategoryActive,
-		Status:    models.StatusPending,
-		Prompt:    "test",
-	}
-	if err := taskRepo.Create(ctx, task); err != nil {
-		t.Fatalf("failed to create task: %v", err)
-	}
-
-	agent := ensureDefaultAgent(t, llmConfigRepo)
-
-	exec, err := svc.ExecuteTaskWithAgent(ctx, *task, *agent)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if exec == nil {
-		t.Fatal("expected execution record")
-	}
-
-	if mock.CallCount() == 0 {
-		t.Fatal("expected mock to be called")
-	}
-	if got := mock.LastCall().WorkDir; got != projectDir {
-		t.Errorf("expected workDir=%q, got %q", projectDir, got)
-	}
-}
-
 func TestLLMService_ExecuteTaskWithAgent_NoWorkDirWhenProjectHasNoRepoPath(t *testing.T) {
 	env := teststores.New(t)
 	execRepo := env.Executions

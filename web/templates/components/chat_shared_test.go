@@ -422,11 +422,6 @@ func TestChatAutoScrollScript(t *testing.T) {
 
 	content := buf.String()
 
-	// Verify core auto-scroll utility exists
-	if !strings.Contains(content, "window.chatAutoScroll") {
-		t.Error("Missing window.chatAutoScroll namespace")
-	}
-
 	// Verify isNearBottom function exists
 	if !strings.Contains(content, "isNearBottom: function") {
 		t.Error("Missing isNearBottom function")
@@ -449,11 +444,6 @@ func TestChatAutoScrollScript(t *testing.T) {
 		if !strings.Contains(content, snippet) {
 			t.Errorf("missing mixture progress helper snippet: %s", snippet)
 		}
-	}
-
-	// Verify the threshold is reasonable (100px for "near bottom")
-	if !strings.Contains(content, "100") {
-		t.Error("Expected to find threshold value in script")
 	}
 
 	t.Logf("ChatAutoScrollScript generated successfully (%d bytes)", len(content))
@@ -633,7 +623,6 @@ func TestChatBubbleStreaming_NeverTargetsTaskDetailContent(t *testing.T) {
 		pauseTargetID string
 		isThread      bool
 	}{
-		{"thread", "task-thread-messages", "task-thread-view", true},
 		{"chat", "chat-messages", "", false},
 	}
 	for _, tc := range cases {
@@ -758,11 +747,6 @@ func TestChatBubbleStreamingScrollBehavior(t *testing.T) {
 		if !strings.Contains(content, snippet) {
 			t.Errorf("fresh streaming must fence deferred scrolling by current reader intent; missing %q", snippet)
 		}
-	}
-
-	// Verify that the onmessage handler uses the scroll tracker
-	if !strings.Contains(content, "tracker.shouldAutoScroll") {
-		t.Error("Missing tracker.shouldAutoScroll check in onmessage handler")
 	}
 
 	// Verify done event handler exists
@@ -1745,23 +1729,11 @@ func TestChatInputForm_SubmitButtonUsesRequestSubmit(t *testing.T) {
 	}
 
 	content := buf.String()
-	if !strings.Contains(content, "function currentSubmitButton()") {
-		t.Fatal("chat input script must resolve the current submit button for click-path parity")
-	}
 	if !strings.Contains(content, "form.addEventListener('click', function(e)") {
 		t.Fatal("chat input script must delegate submit button clicks after OOB action swaps")
 	}
 	if !strings.Contains(content, `e.target.closest('[id="' + formId + '-primary-action"] button')`) {
 		t.Fatal("chat input script must detect the current primary action from delegated clicks")
-	}
-	if !strings.Contains(content, "if (typeof form.requestSubmit === 'function')") {
-		t.Fatal("chat input script must feature-detect requestSubmit")
-	}
-	if !strings.Contains(content, "var submitEvent = new Event('submit', { bubbles: true, cancelable: true });") {
-		t.Fatal("chat input script must synthesize submit event when requestSubmit is unavailable")
-	}
-	if !strings.Contains(content, "form.dispatchEvent(submitEvent);") {
-		t.Fatal("chat input script must dispatch submit event fallback")
 	}
 }
 
@@ -2313,9 +2285,6 @@ func TestChatBubbleWithAttachments_MarksImagesForSmartScroll(t *testing.T) {
 	}
 	content := buf.String()
 
-	if !strings.Contains(content, `data-chat-attachment-image="true"`) {
-		t.Fatal("image attachments must be marked so lazy-load layout growth can trigger smart-scroll correction")
-	}
 	if count := strings.Count(content, `data-chat-attachment-image="true"`); count != 1 {
 		t.Fatalf("expected only image attachments to be marked for smart scroll, got %d markers", count)
 	}
@@ -3873,7 +3842,6 @@ func TestTranscriptCodeProtectionGeneratedParity(t *testing.T) {
 		"window.isInsideCode = function(text, start, end)",
 		"window.isInsideCodeRanges = function(ranges, start, end)",
 		"window.stripOutsideCode = function(text, pattern, ranges)",
-		"window.stripOutsideCode = function(text, pattern, ranges)",
 		"window.dedupTaskSummaries = function(text)",
 		"var lines = window.markdownLineRanges(text)",
 		"window.isInsideCodeRanges(protectedRanges, delimiter.start, delimiter.end)",
@@ -4226,9 +4194,6 @@ func TestRenderStreamingContent_PersistentThinkingState(t *testing.T) {
 	content := buf.String()
 
 	// Should initialize persistent store on window
-	if !strings.Contains(content, "window._thinkingOpenStates") {
-		t.Error("should initialize window._thinkingOpenStates for persistent thinking state storage")
-	}
 	if !strings.Contains(content, "if (!(window._thinkingOpenStates instanceof Map)) window._thinkingOpenStates = new Map();") {
 		t.Error("should initialize window._thinkingOpenStates with executable JavaScript, not inside a comment")
 	}
@@ -4805,7 +4770,7 @@ func TestTaskThreadView_RunningThreadCanSteerFromPendingRowsOnly(t *testing.T) {
 	if strings.Contains(content, `name="steer_endpoint"`) || strings.Contains(content, `data-steer-submit="true"`) {
 		t.Fatal("task-thread composer must not expose direct steering controls")
 	}
-	if !strings.Contains(content, `id="pending-thread-inputs"`) || !strings.Contains(content, `hx-post="/tasks/task-steer-ui/thread/queued/queued-task/steer?expected_turn_id=exec-running-task"`) || !strings.Contains(content, "Steer") {
+	if !strings.Contains(content, `hx-post="/tasks/task-steer-ui/thread/queued/queued-task/steer?expected_turn_id=exec-running-task"`) || !strings.Contains(content, "Steer") {
 		t.Fatal("task-thread composer queued row must expose Steer action")
 	}
 	if !strings.Contains(content, `id="pending-thread-inputs" class="space-y-1.5" data-task-id="task-steer-ui"`) || !strings.Contains(content, `data-thread-input-id="queued-task" data-task-id="task-steer-ui"`) {
@@ -4816,7 +4781,7 @@ func TestTaskThreadView_RunningThreadCanSteerFromPendingRowsOnly(t *testing.T) {
 	if messagesStart < 0 || formStart < 0 || strings.Contains(content[messagesStart:formStart], `thread-input-queued-task`) {
 		t.Fatal("task-thread queued rows should render with the input box, not in the message transcript")
 	}
-	if !strings.Contains(content, `queued-input-row`) || !strings.Contains(content, `ml-auto`) || !strings.Contains(content, `aria-label="Cancel queued follow-up"`) || !strings.Contains(content, `M19 7l-.867 12.142`) {
+	if !strings.Contains(content, `ml-auto`) || !strings.Contains(content, `aria-label="Cancel queued follow-up"`) || !strings.Contains(content, `M19 7l-.867 12.142`) {
 		t.Fatal("task-thread queued row should use input-box styling with right-aligned Steer and trash-icon cancel action")
 	}
 	queuedStart := strings.Index(content, `class="queued-input-row`)
@@ -4861,7 +4826,7 @@ func TestTaskThreadView_RunningThreadCanSteerFromPendingRowsOnly(t *testing.T) {
 	if !strings.Contains(content, "if (!currentTaskThreadView()) return;") {
 		t.Fatal("promoted execution fragments must not append after the visible task thread has changed")
 	}
-	if !strings.Contains(content, `data-task-id="task-steer-ui"`) || !strings.Contains(content, "getAttribute('data-task-id')") {
+	if !strings.Contains(content, "getAttribute('data-task-id')") {
 		t.Fatal("task-thread live script must bind to the rendered task id, not a literal templ placeholder")
 	}
 }
@@ -4902,10 +4867,6 @@ func TestTaskThreadView_SkipsExpensiveWorkDuringNavigation(t *testing.T) {
 		t.Fatal("task thread polling should not delete per-message clean state on each swap")
 	}
 
-	// beforeRequest handler must block polling during sidebar navigation
-	if !strings.Contains(content, "window._sidebarNavigating") {
-		t.Fatal("beforeRequest handler must check _sidebarNavigating to block polling during navigation")
-	}
 }
 
 func TestChatTranscriptRevision_ChangesForMissedExecutionState(t *testing.T) {

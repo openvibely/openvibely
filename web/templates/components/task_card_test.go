@@ -141,10 +141,6 @@ func TestTaskThreadStatusIndicator_Failed(t *testing.T) {
 		t.Fatalf("render failed: %v", err)
 	}
 
-	body := buf.String()
-	if body == "" {
-		t.Fatal("expected non-empty output for failed task")
-	}
 	if !bytes.Contains(buf.Bytes(), []byte("Task failed")) {
 		t.Error("expected 'Task failed' text in output")
 	}
@@ -782,8 +778,6 @@ func TestTaskCard_HasMobileSafeActionsAndReadableText(t *testing.T) {
 
 	for _, want := range []string{
 		"min-w-0",
-		"overflow-visible",
-		"min-h-11",
 		"h-11",
 		"w-11",
 		"pt-14",

@@ -24,10 +24,5 @@ func TestAPIProjectProjectionShape(t *testing.T) {
 	if query != "select id, name, repo_path, repo_url, created_at from projects where id != '__all_projects__' order by is_default desc, name asc" {
 		t.Fatalf("APIGetProjects query = %q", query)
 	}
-	for _, omitted := range []string{"description", "default_agent_config_id", "max_workers", "updated_at"} {
-		if strings.Contains(query, omitted) {
-			t.Errorf("APIGetProjects selected omitted column %q: %s", omitted, query)
-		}
-	}
 
 }

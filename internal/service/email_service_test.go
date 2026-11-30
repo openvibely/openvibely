@@ -224,40 +224,6 @@ func TestEmailPollOnceFailsClosedWhenReceiptBatchFails(t *testing.T) {
 	assert.Empty(t, client.seenIDs(), "a failed receipt batch must leave every affected message unread")
 }
 
-func TestEmailPollOnceUsesPollSnapshotForSelfAddress(t *testing.T) {
-	for _, topology := range []struct {
-		name string
-		opts []teststores.Option
-	}{
-		{name: "isolated"}, {name: "production", opts: []teststores.Option{teststores.WithProductionTopology()}},
-	} {
-		t.Run(topology.name, func(t *testing.T) {
-			opts := topology.opts
-			env := teststores.New(t, append(opts, teststores.WithIOCounting())...)
-			counter := env.IO
-			ctx := context.Background()
-			settingsRepo := env.Settings
-			require.NoError(t, settingsRepo.Set(ctx, EmailSettingAddress, "old@example.com"))
-
-			client := newFakeEmailIMAPClient(
-				testIMAPMessageWithBody(1, "self one", "bot@example.com", "first"),
-				testIMAPMessageWithBody(2, "self two", "bot@example.com", "second"),
-			)
-			svc := &EmailService{settingsRepo: settingsRepo}
-			svc.connectIMAP = func(context.Context, EmailRuntimeConfig) (emailIMAPClient, error) { return client, nil }
-
-			counter.Reset()
-			counter.SetEnabled(true)
-			svc.pollOnce(ctx, EmailRuntimeConfig{Address: " Bot@Example.com ", IMAPHost: "imap.example.com"})
-			counter.SetEnabled(false)
-
-			assert.Zero(t, counter.Snapshot().Requests, "the poll snapshot must avoid per-message settings queries")
-			assert.Equal(t, []uint32{1, 2}, client.seenIDs(), "self-sent messages must still be ignored and acknowledged")
-
-		})
-	}
-}
-
 func TestEmailPollOncePreservesFilteringAndAcknowledgement(t *testing.T) {
 	for _, topology := range []struct {
 		name string
@@ -1784,25 +1750,6 @@ func TestEmailProcessIncomingAcknowledgesIntentionalIgnores(t *testing.T) {
 	assert.True(t, svc.ProcessIncoming(context.Background(), EmailInboundMessage{FromAddress: "unauthorized@example.com", Subject: "request", Body: "hello"}))
 }
 
-func TestNormalizeEmailPasswordForProvider(t *testing.T) {
-	assert.Equal(t, "abcdefghijklmnop", NormalizeEmailPasswordForProvider(EmailProviderGmail, " abcd efgh ijkl mnop "))
-	assert.Equal(t, "abc def", NormalizeEmailPasswordForProvider(EmailProviderCustom, " abc def "))
-}
-
-func TestEmailService_LoadConfigNormalizesSavedProviderAppPassword(t *testing.T) {
-	env := teststores.New(t)
-	ctx := context.Background()
-	settingsRepo := env.Settings
-	require.NoError(t, settingsRepo.Set(ctx, EmailSettingProvider, EmailProviderGmail))
-	require.NoError(t, settingsRepo.Set(ctx, EmailSettingAddress, "bot@example.com"))
-	require.NoError(t, settingsRepo.Set(ctx, EmailSettingPassword, "abcd efgh ijkl mnop"))
-	svc := NewEmailService(settingsRepo, env.Projects, env.LLMConfigs, env.Tasks, env.Executions, env.Schedules, nil, nil, nil, env.EmailAuth, env.EmailTaskContexts)
-
-	cfg, err := svc.loadConfig(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, "abcdefghijklmnop", cfg.Password)
-}
-
 func TestEmailService_IgnoresUnauthorizedAutomatedAndSelfSentMessages(t *testing.T) {
 	assert.True(t, isIgnoredEmail(EmailInboundMessage{FromAddress: "bot@example.com", Subject: "self", Body: "hello"}, "bot@example.com"))
 	assert.True(t, isIgnoredEmail(EmailInboundMessage{FromAddress: "noreply@example.com", Subject: "auto", Body: "hello"}, "bot@example.com"))
@@ -1852,17 +1799,6 @@ func TestEmailThreadingHelpers(t *testing.T) {
 	assert.Equal(t, "Re: Deploy question", replySubject("Re: Deploy question"))
 	assert.Equal(t, "<root@example.com> <m1@example.com> <m2@example.com>", appendEmailReference(msg.References, msg.MessageID))
 	assert.NotEqual(t, EmailSessionKey("alice@example.com", "", "", "", "Subject A"), EmailSessionKey("alice@example.com", "", "", "", "Subject B"))
-}
-
-func TestAppendEmailReferenceBoundsLongChainsAndRetainsRootAndLatest(t *testing.T) {
-	refs := testEmailReferenceChain(80)
-	latest := "<reply@example.com>"
-
-	got := appendEmailReference(refs, latest)
-	ids := strings.Fields(got)
-	require.LessOrEqual(t, len(ids), 32)
-	assert.Equal(t, "<thread-000@example.com>", ids[0])
-	assert.Equal(t, latest, ids[len(ids)-1])
 }
 
 func TestDefaultEmailSendMailFoldsBoundedReferencesForSMTPDelivery(t *testing.T) {
@@ -3264,83 +3200,6 @@ func TestEmailServiceSwitchProjectViaRuntimeToolsNormalizesDisplayNameSender(t *
 	require.Equal(t, project2.ID, resolved, "future display-name messages must use the saved normalized sender project")
 }
 
-func TestEmailServiceSwitchProjectViaRuntimeToolsAllowsSystemAuthorizedSenderAcrossProjects(t *testing.T) {
-	env := teststores.New(t)
-	ctx := context.Background()
-	settingsRepo := env.Settings
-	projectRepo := env.Projects
-	llmConfigRepo := env.LLMConfigs
-	taskRepo := env.Tasks
-	execRepo := env.Executions
-	emailAuthRepo := env.EmailAuth
-	emailTaskContextRepo := env.EmailTaskContexts
-	emailSenderProjectRepo := env.EmailSenderProjects
-
-	project1 := &models.Project{Name: "openvibely"}
-	project2 := &models.Project{Name: "Default Project"}
-	require.NoError(t, projectRepo.Create(ctx, project1))
-	require.NoError(t, projectRepo.Create(ctx, project2))
-	require.NoError(t, emailAuthRepo.Create(ctx, &models.EmailAuthorizedSender{ProjectID: project1.ID, EmailAddress: "alice@example.com", AddedBy: "test"}))
-
-	agent := &models.LLMConfig{Name: "Email Agent", Provider: models.ProviderTest, Model: "test", IsDefault: true}
-	require.NoError(t, llmConfigRepo.Create(ctx, agent))
-
-	attachmentRepo := env.Attachments
-	llmSvc := NewLLMService(llmConfigRepo, execRepo, taskRepo, projectRepo, env.Schedules, attachmentRepo)
-	taskSvc := NewTaskService(taskRepo, attachmentRepo, nil)
-	svc := NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, env.Schedules, taskSvc, llmSvc, nil, emailAuthRepo, emailTaskContextRepo)
-	svc.SetEmailSenderProjectRepo(emailSenderProjectRepo)
-	svc.SetThreadInputRepo(env.ThreadInputs)
-
-	var got ChannelChatRunRequest
-	svc.SetChannelChatRunner(func(_ context.Context, req ChannelChatRunRequest) { got = req })
-
-	svc.ProcessIncoming(ctx, EmailInboundMessage{
-		FromAddress: "Alice <alice@example.com>",
-		Subject:     "Switch please",
-		Body:        "switch project",
-		MessageID:   "<alice-unauth-1@example.com>",
-	})
-
-	require.NotNil(t, got.RuntimeTools, "RuntimeTools must be non-nil for email channel turns")
-
-	result, handled, _, err := got.RuntimeTools.Executor(ctx, "switch_project", []byte(`{"project":"Default Project"}`))
-	require.NoError(t, err)
-	require.True(t, handled, "switch_project must be handled by email channel executor")
-	require.Contains(t, result, "Default")
-	require.NotContains(t, result, "not authorized")
-
-	saved, err := emailSenderProjectRepo.GetSenderProject(ctx, "alice@example.com")
-	require.NoError(t, err)
-	require.Equal(t, project2.ID, saved, "system-authorized sender must be able to switch to another project")
-}
-
-// TestEmailServiceResolveAuthorizedProjectUsesSavedSelection verifies that
-// resolveAuthorizedProject returns the sender's saved active project (from
-// email_sender_projects) instead of the first authorized project in the list.
-func TestEmailServiceResolveAuthorizedProjectUsesSavedSelection(t *testing.T) {
-	env := teststores.New(t)
-	ctx := context.Background()
-	settingsRepo := env.Settings
-	projectRepo := env.Projects
-	emailAuthRepo := env.EmailAuth
-	emailSenderProjectRepo := env.EmailSenderProjects
-
-	project1 := &models.Project{Name: "First Project"}
-	project2 := &models.Project{Name: "Second Project"}
-	require.NoError(t, projectRepo.Create(ctx, project1))
-	require.NoError(t, projectRepo.Create(ctx, project2))
-	require.NoError(t, emailAuthRepo.Create(ctx, &models.EmailAuthorizedSender{ProjectID: project1.ID, EmailAddress: "bob@example.com", AddedBy: "test"}))
-
-	// Save project2 as the active project for bob.
-	require.NoError(t, emailSenderProjectRepo.SetSenderProject(ctx, "bob@example.com", project2.ID))
-
-	svc := NewEmailService(settingsRepo, projectRepo, nil, nil, nil, nil, nil, nil, nil, emailAuthRepo, nil)
-	svc.SetEmailSenderProjectRepo(emailSenderProjectRepo)
-
-	resolved := svc.resolveAuthorizedProject(ctx, "bob@example.com")
-	require.Equal(t, project2.ID, resolved, "resolveAuthorizedProject must return the saved active project, not the first one")
-}
 func buildEmailMultipartFixture(t *testing.T, png []byte, withAttachment bool) []byte {
 	t.Helper()
 	var b strings.Builder

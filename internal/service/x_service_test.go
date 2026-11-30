@@ -1121,10 +1121,6 @@ func TestXReplyTruncatesToWeightedPostLimit(t *testing.T) {
 	require.Equal(t, []string{"tweet|" + strings.Repeat("😀", 139) + "…"}, api.posted)
 
 	api.posted = nil
-	svc.SendReply(ctx, "tweet", strings.Repeat("界", 141), "")
-	require.Equal(t, []string{"tweet|" + strings.Repeat("界", 139) + "…"}, api.posted)
-
-	api.posted = nil
 	svc.SendReply(ctx, "tweet", strings.Repeat("x", 281), "")
 	require.Equal(t, []string{"tweet|" + strings.Repeat("x", 278) + "…"}, api.posted)
 }

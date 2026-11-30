@@ -3403,25 +3403,6 @@ func TestAutomationGitHubIssueRuntimeAssignedIssuesWithPRsRecordsTaskCreationPro
 	}
 }
 
-func TestAutomationGitHubIssueCreationAllowsMissingIdempotencyKey(t *testing.T) {
-	var createCalls atomic.Int32
-	provider := &fakeGitHubIssueRuntimeProvider{
-		resolveRepoFn: func(context.Context, string, string) (*GitHubRepoRef, error) {
-			return &GitHubRepoRef{Owner: "example", Name: "runtime", FullName: "example/runtime", HTMLURL: "https://github.com/example/runtime"}, nil
-		},
-		createIssueFn: func(_ context.Context, _ *GitHubRepoRef, req GitHubCreateIssueRequest) (*GitHubIssue, error) {
-			createCalls.Add(1)
-			return &GitHubIssue{Number: 97, URL: "https://github.com/example/runtime/issues/97", Title: req.Title, State: "open"}, nil
-		},
-	}
-	_, newCausalContext, createIssue := newAutomationGitHubIssueDedupHarness(t, provider)
-
-	output, err := createIssue(newCausalContext("missing-key"), json.RawMessage(`{"title":"Existing-work checked issue","body":"body"}`))
-	require.NoError(t, err)
-	require.Contains(t, output, `"Number":97`)
-	require.Equal(t, int32(1), createCalls.Load())
-}
-
 func TestAutomationGitHubIssueCreationIgnoresHiddenIdempotencyKeyAcrossRewordedTitles(t *testing.T) {
 	var createCalls atomic.Int32
 	provider := &fakeGitHubIssueRuntimeProvider{

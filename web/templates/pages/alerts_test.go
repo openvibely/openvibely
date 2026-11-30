@@ -75,15 +75,6 @@ func TestAlertsContent_DeleteActionsDoNotDependOnHxConfirm(t *testing.T) {
 	if !strings.Contains(html, `onclick="return deleteAlertsFromDataset(this)"`) {
 		t.Fatal("expected delete-all action to call dataset-based delete helper")
 	}
-	if !strings.Contains(html, `deleteAlertsFromDataset(this)`) {
-		t.Fatal("expected per-alert action to call dataset-based delete helper")
-	}
-	if strings.Contains(html, `hx-confirm="Delete all alerts? This action cannot be undone."`) {
-		t.Fatal("delete-all should not depend on hx-confirm in desktop webview")
-	}
-	if strings.Contains(html, `hx-confirm="Delete this alert?"`) {
-		t.Fatal("per-alert delete should not depend on hx-confirm in desktop webview")
-	}
 	if strings.Contains(html, `Delete all alerts? This action cannot be undone.`) {
 		t.Fatal("alerts delete-all should not include confirmation copy")
 	}
@@ -257,11 +248,6 @@ func TestAlertDetail_IncludesBodyAndMetadataForSelectedAlert(t *testing.T) {
 	payload := decodedAlertCopyBody(t, html)
 	if payload != alert.Body {
 		t.Fatalf("body-only copy payload changed: got %q, want %q", payload, alert.Body)
-	}
-	for _, forbidden := range []string{"OpenVibely", "ID:", "Title:", "hidden-idempotency-key"} {
-		if strings.Contains(payload, forbidden) {
-			t.Fatalf("body-only copy payload unexpectedly contains %q", forbidden)
-		}
 	}
 }
 

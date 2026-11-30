@@ -326,14 +326,8 @@ func TestFormatSelectionSummary(t *testing.T) {
 	}
 
 	summary := FormatSelectionSummary(result)
-	if summary == "" {
-		t.Error("expected non-empty summary")
-	}
 	if !containsString(summary, "Claude Opus") {
 		t.Errorf("expected summary to contain model name, got %q", summary)
-	}
-	if !containsString(summary, "complex") {
-		t.Errorf("expected summary to contain complexity level, got %q", summary)
 	}
 	if !containsString(summary, "complex task matched to advanced model") {
 		t.Errorf("expected summary to contain reason, got %q", summary)

@@ -4773,59 +4773,6 @@ func TestProcessStreamingResponse_RequeuesUncommittedSteeringWithCancelledContex
 	require.Empty(t, requeued.ExpectedTurnID)
 }
 
-func TestProcessStreamingResponse_AppliesPreparedSteeringAfterSuccessfulProviderCall(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
-	h.workerSvc = nil
-	ctx := context.Background()
-	mock := testutil.NewMockLLMCaller()
-	mock.Response = "steered output"
-	mock.TextOnly = "steered output"
-	h.llmSvc.SetLLMCaller(mock)
-
-	agent := createAgent(t, llmConfigRepo)
-	project := createProject(t, h, "Prepared Successful Steering Project")
-	task := createTask(t, h, project.ID, "Prepared Successful Steering Task", func(tk *models.Task) {
-		tk.Category = models.CategoryActive
-		tk.Status = models.StatusRunning
-		tk.AgentID = &agent.ID
-	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
-		ex.PromptSent = "active prompt"
-		ex.IsFollowup = true
-	})
-	steering := &models.ThreadInput{
-		Scope:          models.ThreadInputScopeTask,
-		ProjectID:      project.ID,
-		TaskID:         task.ID,
-		RunExecutionID: exec.ID,
-		InputMode:      models.ThreadInputModeSteering,
-		InputStatus:    models.ThreadInputPending,
-		TurnID:         exec.ID,
-		ExpectedTurnID: exec.ID,
-		Content:        "apply this steering",
-	}
-	require.NoError(t, h.threadInputRepo.CreateSteeringForActiveExecution(ctx, steering, exec.ID))
-
-	h.processStreamingResponse(streamingResponseParams{
-		ExecID:         exec.ID,
-		TaskID:         task.ID,
-		Message:        "active prompt",
-		Agent:          *agent,
-		ProjectID:      project.ID,
-		IsTaskFollowup: true,
-	})
-
-	require.Equal(t, 1, mock.CallCount())
-	require.Contains(t, mock.LastCall().Prompt, "apply this steering")
-	require.NotContains(t, mock.LastCall().Prompt, "latest user instruction")
-	require.NotContains(t, mock.LastCall().Prompt, "Start the next visible assistant text")
-	applied, err := h.threadInputRepo.GetByID(ctx, steering.ID)
-	require.NoError(t, err)
-	require.NotNil(t, applied)
-	require.Equal(t, models.ThreadInputApplied, applied.InputStatus)
-}
-
 func TestProcessStreamingResponse_InterruptsForLateAttachmentSteeringAndCommitsIt(t *testing.T) {
 	h, _, llmConfigRepo, db := setupTestHandlerWithStores(t)
 	h.workerSvc = nil
@@ -5070,68 +5017,6 @@ func TestProcessStreamingResponse_DoesNotMovePreparedSteeringAttachmentsWhenProv
 	require.Equal(t, models.ThreadInputModeQueued, stillPending.InputMode)
 	require.FileExists(t, filepath.Join(pendingDir, "notes.txt"))
 	require.FileExists(t, filepath.Join(pendingDir, "screen.png"))
-}
-
-func TestProcessStreamingResponse_RequeuesPreparedSteeringWhenPublicationFailsBeforeSend(t *testing.T) {
-	h, _, llmConfigRepo := setupTestHandler(t)
-	h.workerSvc = nil
-	ctx := context.Background()
-	tmpDir := t.TempDir()
-	originalUploadsDir := uploadsDir
-	uploadsDir = tmpDir
-	t.Cleanup(func() { uploadsDir = originalUploadsDir })
-	mock := testutil.NewMockLLMCaller()
-	mock.Response = "model used steering"
-	mock.TextOnly = "model used steering"
-	h.llmSvc.SetLLMCaller(mock)
-
-	agent := createAgent(t, llmConfigRepo)
-	project := createProject(t, h, "Prepared Commit Failed Steering Project")
-	task := createTask(t, h, project.ID, "Prepared Commit Failed Steering Task", func(tk *models.Task) {
-		tk.Category = models.CategoryActive
-		tk.Status = models.StatusRunning
-		tk.AgentID = &agent.ID
-	})
-	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
-		ex.Status = models.ExecRunning
-		ex.PromptSent = "active prompt"
-		ex.IsFollowup = true
-	})
-	sessionID := "00000000000000000000000000000019"
-	pendingDir := filepath.Join(tmpDir, "chat", "pending", sessionID)
-	require.NoError(t, os.MkdirAll(pendingDir, 0755))
-	require.NoError(t, os.WriteFile(filepath.Join(pendingDir, "notes.txt"), []byte("steering notes"), 0644))
-	h.attachmentRepo = nil
-	steering := &models.ThreadInput{
-		Scope:               models.ThreadInputScopeTask,
-		ProjectID:           project.ID,
-		TaskID:              task.ID,
-		RunExecutionID:      exec.ID,
-		InputMode:           models.ThreadInputModeSteering,
-		InputStatus:         models.ThreadInputPending,
-		TurnID:              exec.ID,
-		ExpectedTurnID:      exec.ID,
-		Content:             "commit should not strand me",
-		AttachmentSessionID: sessionID,
-	}
-	require.NoError(t, h.threadInputRepo.CreateSteeringForActiveExecution(ctx, steering, exec.ID))
-	h.processStreamingResponse(streamingResponseParams{
-		ExecID:                      exec.ID,
-		TaskID:                      task.ID,
-		Message:                     "active prompt",
-		Agent:                       *agent,
-		ProjectID:                   project.ID,
-		IsTaskFollowup:              true,
-		suppressQueuedTurnPromotion: true,
-	})
-
-	require.Zero(t, mock.CallCount(), "attachments must be ready before sending steering")
-	requeued, err := h.threadInputRepo.GetByID(ctx, steering.ID)
-	require.NoError(t, err)
-	require.NotNil(t, requeued)
-	require.Equal(t, models.ThreadInputPending, requeued.InputStatus)
-	require.Equal(t, models.ThreadInputModeQueued, requeued.InputMode)
-	require.Empty(t, requeued.TurnID)
 }
 
 func TestProcessStreamingResponse_RequeuesEntireSteeringBatchWhenPublicationFailsBeforeSend(t *testing.T) {

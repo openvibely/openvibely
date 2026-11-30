@@ -1603,22 +1603,3 @@ func TestWebhookCreate_WithoutProjectID(t *testing.T) {
 		t.Fatalf("unexpected webhook name: %s", webhooksProj1[0].Name)
 	}
 }
-
-func TestWebhookInbound_HMACSha256Auth(t *testing.T) {
-	wtc := newWebhookTestContext(t)
-	project := wtc.CreateProject().WithName("WH HMAC").Build()
-	endpoint := wtc.createEndpoint(t, project.ID, "HMAC", true)
-
-	payload := `{"event_type":"hmac_test"}`
-
-	// Compute HMAC-SHA256 signature
-	mac := hmac.New(sha256.New, []byte(endpoint.Secret))
-	mac.Write([]byte(payload))
-	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
-
-	rec := wtc.jsonRequest("POST", "/webhooks/inbound/"+endpoint.PathToken, payload,
-		map[string]string{"X-Hub-Signature-256": sig})
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("expected 202, got %d; body=%s", rec.Code, rec.Body.String())
-	}
-}

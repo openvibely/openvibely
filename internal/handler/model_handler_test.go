@@ -2323,55 +2323,6 @@ func TestCreateModel_OpenAICompatibleRejectsLocalURLWithoutServerPolicy(t *testi
 	}
 }
 
-func TestCreateModel_HTMX_ReturnsContentInsteadOfRedirect(t *testing.T) {
-	_, e, llmConfigRepo := setupTestHandler(t)
-
-	form := url.Values{}
-	form.Set("name", "HTMX Create Model")
-	form.Set("provider", "anthropic")
-	form.Set("anthropic_auth_type", "api_key")
-	form.Set("model", "claude-sonnet-4-5-20250929")
-	form.Set("api_key", "sk-ant-htmx-key")
-	form.Set("max_tokens", "4096")
-	form.Set("temperature", "0")
-
-	req := httptest.NewRequest(http.MethodPost, "/models", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("HX-Request", "true")
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	// HTMX request should return 200 with content, not a 303 redirect
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for HTMX request, got %d: %s", rec.Code, rec.Body.String())
-	}
-
-	// Verify the response contains the model list HTML (models-container)
-	body := rec.Body.String()
-	if !strings.Contains(body, "models-container") {
-		t.Errorf("response should contain models-container div")
-	}
-	if !strings.Contains(body, "HTMX Create Model") {
-		t.Errorf("response should contain the newly created model name")
-	}
-
-	// Verify model was actually created
-	configs, err := llmConfigRepo.List(context.Background())
-	if err != nil {
-		t.Fatalf("list error: %v", err)
-	}
-	var found bool
-	for _, c := range configs {
-		if c.Name == "HTMX Create Model" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatal("created model not found in DB")
-	}
-}
-
 func TestModelMutations_HTMXReturnRefreshedList(t *testing.T) {
 	_, e, llmConfigRepo, env := setupTestHandlerWithStores(t, teststores.WithIOCounting())
 	statementCounter := env.IO

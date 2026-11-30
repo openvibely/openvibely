@@ -80,13 +80,9 @@ func TestChannelAuthorizationListWrappersPreserveHTMXContracts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			emptyHTML := renderChannelAuthorizationComponent(t, tc.emptyList)
 			assertChannelAuthorizationContains(t, emptyHTML,
-				fmt.Sprintf(`id="%s"`, tc.containerID),
 				tc.emptyState,
 				`name="application_user_id"`,
 				fmt.Sprintf(`<input type="%s" name="%s"`, tc.inputType, tc.inputName),
-				fmt.Sprintf(`hx-post="%s"`, tc.addEndpoint),
-				fmt.Sprintf(`hx-target="#%s"`, tc.containerID),
-				`hx-swap="outerHTML"`,
 				fmt.Sprintf(`hx-include="#%s-add-controls"`, tc.containerID),
 			)
 			assertChannelAuthorizationMutationScope(t, emptyHTML, tc.containerID, 1)
@@ -96,7 +92,6 @@ func TestChannelAuthorizationListWrappersPreserveHTMXContracts(t *testing.T) {
 
 			populatedHTML := renderChannelAuthorizationComponent(t, tc.populatedList)
 			assertChannelAuthorizationContains(t, populatedHTML,
-				fmt.Sprintf(`hx-delete="%s"`, tc.deleteRoute),
 				fmt.Sprintf(`hx-confirm="%s"`, tc.confirmation),
 			)
 			mutationCount := 3

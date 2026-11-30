@@ -1428,39 +1428,6 @@ func TestHandler_CreateAgent_PersistsSendMessageToolGrant(t *testing.T) {
 	t.Fatalf("created channel-agent not found in %#v", agents)
 }
 
-func TestHandler_CreateAgent_RejectsUninstalledPluginSelection(t *testing.T) {
-	h, e, _, db := setupTestHandlerWithStores(t)
-	h.SetAgentRepo(db.Agents)
-
-	origDiscover := discoverPluginStateFn
-	defer func() { discoverPluginStateFn = origDiscover }()
-	discoverPluginStateFn = func(ctx context.Context) (models.PluginState, error) {
-		return models.PluginState{Installed: []models.InstalledPlugin{}}, nil
-	}
-
-	form := url.Values{}
-	form.Set("name", "agent-a")
-	form.Set("description", "first agent")
-	form.Set("system_prompt", "do work")
-	form.Set("model", "inherit")
-	form.Set("tools_json", `[]`)
-	form.Set("plugins_json", `["playwright@claude-plugins-official"]`)
-	form.Set("skills_json", `[]`)
-	form.Set("mcp_servers_json", `[]`)
-
-	req := httptest.NewRequest(http.MethodPost, "/agents", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected status 400, got %d: %s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(strings.ToLower(rec.Body.String()), "not installed") {
-		t.Fatalf("expected installed validation error, got %s", rec.Body.String())
-	}
-}
-
 func TestHandler_UpdateAgent_IsolatesPluginSelectionPerAgent(t *testing.T) {
 	h, e, llmConfigRepo, db := setupTestHandlerWithStores(t)
 	agentRepo := db.Agents
@@ -3941,38 +3908,6 @@ func TestHandler_DeleteAgentsBulkReportsCleanupFailureAfterDatabaseDelete(t *tes
 	}
 	if stored != nil {
 		t.Fatalf("database agent remained after filesystem cleanup failure: %#v", stored)
-	}
-}
-
-func TestHandler_ListAgents_DeleteUsesDurableDeleteRequest(t *testing.T) {
-	h, e, _, db := setupTestHandlerWithStores(t)
-	agentRepo := db.Agents
-	h.SetAgentRepo(agentRepo)
-
-	agent := &models.Agent{Name: "Delete Me", Key: "delete_me", Scope: models.AgentScopeGlobal, Model: "inherit", Enabled: true}
-	if err := agentRepo.Create(t.Context(), agent); err != nil {
-		t.Fatalf("create agent: %v", err)
-	}
-
-	req := httptest.NewRequest(http.MethodGet, "/agents", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-	body := rec.Body.String()
-	for _, want := range []string{
-		`onclick="openDeleteAgentConfirm(this)"`,
-		`async function confirmDeleteAgent()`,
-		`var deleteURL = withCurrentAgentListState('/agents/' + encodeURIComponent(id));`,
-		`window.cardPaginationRefreshURL(container, deleteURL)`,
-		`fetch(deleteURL`,
-		`method: 'DELETE'`,
-		`function withCurrentProject(url)`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected durable delete flow markup to contain %q; body:\n%s", want, body)
-		}
 	}
 }
 

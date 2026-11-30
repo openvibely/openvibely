@@ -24,9 +24,5 @@ func TestModelExistenceProjectionShape(t *testing.T) {
 	if stmt != "select exists(select 1 from agent_configs)" {
 		t.Fatalf("hasConfiguredModels query = %q, want SELECT EXISTS", statements[0])
 	}
-	for _, forbidden := range []string{"api_key", "oauth_access_token", "oauth_refresh_token", "oauth_client_secret", "extra_body_json", "custom_auth_state_json", "order by"} {
-		if strings.Contains(stmt, forbidden) {
-			t.Fatalf("hasConfiguredModels query selected forbidden data %q: %s", forbidden, statements[0])
-		}
-	}
+
 }

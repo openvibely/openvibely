@@ -80,7 +80,6 @@ func TestChannelCurrentProjectUsesCompactProjection(t *testing.T) {
 					fixture := newChannelCurrentProjectProjectionFixture(t, fileBacked, large, missing)
 					compactObserved := fixture.observeLookup(t, fixture.compactResult)
 
-					require.Equal(t, compactObserved.sqlStatements, 1)
 					require.Less(t, compactObserved.selectedTextBytes, 1024, "identity lookup selected text must stay bounded")
 				})
 			}

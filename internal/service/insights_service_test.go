@@ -12,7 +12,6 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
-	"github.com/openvibely/openvibely/internal/util"
 )
 
 func TestInsightsService_DetectBugPatterns(t *testing.T) {
@@ -491,72 +490,6 @@ func TestInsightsService_ProjectScopedMutations(t *testing.T) {
 
 	if err := svc.DeleteInsight(ctx, projectB.ID, insight.ID); err != nil {
 		t.Fatalf("same-project insight delete: %v", err)
-	}
-}
-
-func TestInsightsService_ExtractJSONArray(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{
-			name:  "clean array",
-			input: `[{"title": "test"}]`,
-			want:  `[{"title": "test"}]`,
-		},
-		{
-			name:  "with markdown fences",
-			input: "```json\n[{\"title\": \"test\"}]\n```",
-			want:  `[{"title": "test"}]`,
-		},
-		{
-			name:  "with surrounding text",
-			input: "Here are the suggestions:\n[{\"title\": \"test\"}]\nEnd of suggestions.",
-			want:  `[{"title": "test"}]`,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got := util.ExtractJSONArray(tc.input)
-			if got != tc.want {
-				t.Errorf("got %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestInsightsService_ExtractJSONObject(t *testing.T) {
-	tests := []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{
-			name:  "clean object",
-			input: `{"grade": "A"}`,
-			want:  `{"grade": "A"}`,
-		},
-		{
-			name:  "with markdown fences",
-			input: "```json\n{\"grade\": \"B\"}\n```",
-			want:  `{"grade": "B"}`,
-		},
-		{
-			name:  "with surrounding text",
-			input: "Here is the result:\n{\"grade\": \"C\"}\nEnd.",
-			want:  `{"grade": "C"}`,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got := util.ExtractJSONObject(tc.input)
-			if got != tc.want {
-				t.Errorf("got %q, want %q", got, tc.want)
-			}
-		})
 	}
 }
 

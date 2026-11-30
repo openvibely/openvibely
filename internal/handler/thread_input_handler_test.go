@@ -183,13 +183,6 @@ func TestCancelThreadInput_PreparedSteeringReturnsRemovedRow(t *testing.T) {
 	}
 }
 
-func TestChatQueuedInputSteer_NonExistentID(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	// GetByID returns (nil, nil) for missing ID → 409 "queued input is no longer pending"
-	rec := tc.HTTP().Post("/chat/queued/nonexistent-input/steer").Execute()
-	tc.Assert(rec).StatusCode(http.StatusConflict)
-}
-
 func TestChatQueuedInputSteer_WithAttachmentsShowsSteeringAttachmentIndicator(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	ctx := context.Background()
@@ -229,15 +222,6 @@ func TestChatQueuedInputSteer_WithAttachmentsShowsSteeringAttachmentIndicator(t 
 	if stored == nil || stored.InputMode != models.ThreadInputModeSteering || stored.AttachmentSessionID != "chat-convert-session" {
 		t.Fatalf("converted row = %#v, want steering with attachment session", stored)
 	}
-}
-
-func TestTaskThreadQueuedInputSteer_NonExistentInput(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	p := tc.CreateProject().Build()
-	task := tc.CreateTask(p.ID).Build()
-	// Input doesn't exist → GetByID returns nil → 409
-	rec := tc.HTTP().Post("/tasks/" + task.ID + "/thread/queued/nonexistent-input/steer").Execute()
-	tc.Assert(rec).StatusCode(http.StatusConflict)
 }
 
 func TestPublishThreadInputCancelledEvent_NilInput(t *testing.T) {

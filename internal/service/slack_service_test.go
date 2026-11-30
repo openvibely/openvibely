@@ -2103,37 +2103,6 @@ func TestSlackService_SendToTask_QueuesDuringStartingFirstTurnBeforeExecutionExi
 	require.Equal(t, "C1", inputs[0].SlackChannelID)
 }
 
-func TestSlackService_CompleteExecution_FailurePromotesQueuedChat(t *testing.T) {
-	env := teststores.New(t)
-	ctx := context.Background()
-	projectRepo := env.Projects
-	taskRepo := env.Tasks
-	execRepo := env.Executions
-	llmConfigRepo := env.LLMConfigs
-	project := &models.Project{Name: "Slack Failed Promotion Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
-	agents, err := llmConfigRepo.List(ctx)
-	require.NoError(t, err)
-	require.NotEmpty(t, agents)
-	task := &models.Task{ProjectID: project.ID, Title: "chat", Category: models.CategoryChat, Status: models.StatusRunning, Prompt: "prompt", CreatedVia: models.TaskOriginSlack}
-	require.NoError(t, taskRepo.Create(ctx, task))
-	exec := &models.Execution{TaskID: task.ID, AgentConfigID: agents[0].ID, Status: models.ExecRunning, PromptSent: "prompt"}
-	require.NoError(t, execRepo.Create(ctx, exec))
-
-	promotedProject := ""
-	completeExecution := channelCompletionFunc("slack", execRepo, taskRepo, nil, func(projectID string) { promotedProject = projectID })
-
-	completeExecution(ctx, exec.ID, task.ID, "", "boom", 0, 10)
-
-	updatedExec, err := execRepo.GetByID(ctx, exec.ID)
-	require.NoError(t, err)
-	require.Equal(t, models.ExecFailed, updatedExec.Status)
-	updatedTask, err := taskRepo.GetByID(ctx, task.ID)
-	require.NoError(t, err)
-	require.Equal(t, models.StatusFailed, updatedTask.Status)
-	require.Equal(t, project.ID, promotedProject, "failed chat executions should still promote queued follow-ups")
-}
-
 func TestSlackService_SendChatResponse_SendsChatTaskOutput(t *testing.T) {
 	env := teststores.New(t)
 	ctx := context.Background()

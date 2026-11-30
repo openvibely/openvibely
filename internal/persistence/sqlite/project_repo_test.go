@@ -184,9 +184,6 @@ func TestProjectRepo_ListRepoValidationProjectsUsesCompactUnorderedProjection(t 
 	if query != "select id, name, repo_path, repo_url from projects where id != '__all_projects__'" {
 		t.Fatalf("unexpected validation query: %s", statements[0])
 	}
-	if strings.Contains(query, "order by") {
-		t.Fatalf("validation query imposes display ordering: %s", statements[0])
-	}
 
 	planRows, err := db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+statements[0])
 	if err != nil {

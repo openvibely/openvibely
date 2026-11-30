@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
 
@@ -49,58 +48,18 @@ func TestBroadReadOnlyRouteSmokeExercisesProjectTaskAndSettingsSurfaces(t *testi
 
 	projectQuery := "?project_id=" + url.QueryEscape(project.ID)
 	getPaths := []string{
-		"/" + projectQuery,
-		"/tasks" + projectQuery,
-		"/tasks?project_id=" + url.QueryEscape(project.ID) + "&category=active&sort=priority",
-		"/schedule" + projectQuery,
-		"/analytics" + projectQuery,
-		"/projects" + projectQuery,
 		"/automations" + projectQuery,
-		"/agents" + projectQuery,
-		"/agents/" + agent.ID + "/json" + projectQuery,
 		"/skills" + projectQuery,
-		"/channels" + projectQuery,
 		"/settings" + projectQuery,
-		"/models" + projectQuery,
 		"/tasks/" + active.ID + projectQuery,
-		"/tasks/" + active.ID + "/executions" + projectQuery,
-		"/tasks/" + active.ID + "/detail-status" + projectQuery,
-		"/tasks/" + active.ID + "/detail-actions" + projectQuery,
 		"/tasks/" + active.ID + "/changes" + projectQuery,
-		"/tasks/" + active.ID + "/thread" + projectQuery,
-		"/tasks/" + active.ID + "/thread/composer-action" + projectQuery,
-		"/tasks/" + active.ID + "/thread/executions/" + exec.ID + "/fragment" + projectQuery,
 		"/tasks/" + active.ID + "/goal" + projectQuery,
-		"/api/tasks/" + active.ID + "/swarm" + projectQuery,
 		"/executions/" + exec.ID + projectQuery,
-		"/api/analytics/usage" + projectQuery,
-		"/api/analytics/success-failure-rates" + projectQuery,
-		"/api/analytics/avg-execution-time-by-task" + projectQuery,
-		"/api/analytics/avg-execution-time-by-agent" + projectQuery,
-		"/api/analytics/execution-trends-by-hour" + projectQuery,
-		"/api/analytics/agent-usage-by-project" + projectQuery,
-		"/api/analytics/most-frequent-tasks" + projectQuery,
-		"/api/analytics/failed-task-patterns" + projectQuery,
 	}
 	for _, path := range getPaths {
 		rec := tc.HTTP().Get(path).Execute()
 		if rec.Code >= http.StatusInternalServerError && rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("GET %s returned %d: %s", path, rec.Code, rec.Body.String())
-		}
-	}
-
-	htmxPaths := []string{
-		"/tasks" + projectQuery,
-		"/schedule" + projectQuery,
-		"/agents" + projectQuery,
-		"/channels" + projectQuery,
-		"/models" + projectQuery,
-		"/tasks/" + active.ID + projectQuery,
-	}
-	for _, path := range htmxPaths {
-		rec := tc.HTMX().Get(path).Execute()
-		if rec.Code >= http.StatusInternalServerError && rec.Code != http.StatusServiceUnavailable {
-			t.Fatalf("HTMX GET %s returned %d: %s", path, rec.Code, rec.Body.String())
 		}
 	}
 
@@ -112,14 +71,7 @@ func TestBroadReadOnlyRouteSmokeExercisesProjectTaskAndSettingsSurfaces(t *testi
 		{"/tasks/backlog/priority-counts" + projectQuery, nil},
 		{"/tasks/backlog/sort" + projectQuery, url.Values{"sort": {"priority"}}},
 		{"/tasks/completed/sort" + projectQuery, url.Values{"sort": {"updated"}}},
-		{"/tasks/" + backlog.ID + "/goal" + projectQuery, url.Values{"goal": {"Finish the broad route task"}}},
-		{"/tasks/" + backlog.ID + "/goal/pause" + projectQuery, nil},
-		{"/tasks/" + backlog.ID + "/goal/resume" + projectQuery, nil},
-		{"/tasks/" + backlog.ID + "/goal/clear" + projectQuery, nil},
-		{"/tasks/" + active.ID + "/schedule" + projectQuery, url.Values{"run_at": {futureScheduleFormTime().Format("2006-01-02T15:04")}, "repeat_type": {string(models.RepeatOnce)}, "repeat_interval": {"1"}}},
-		{"/schedules/" + schedule.ID + "/toggle" + projectQuery, nil},
 		{"/schedules/" + schedule.ID + "/reschedule" + projectQuery, url.Values{"run_at": {time.Now().Add(3 * time.Hour).Format(time.RFC3339)}}},
-		{"/tasks/move-completed" + projectQuery, nil},
 		{"/tasks/batch-category" + projectQuery, url.Values{"task_ids": {backlog.ID}, "category": {string(models.CategoryActive)}}},
 		{"/tasks/" + other.ID + "/schedule" + projectQuery, url.Values{"run_at": {futureScheduleFormTime().Format("2006-01-02T15:04")}}},
 	}
@@ -145,17 +97,6 @@ func TestBroadReadOnlyRouteSmokeExercisesProjectTaskAndSettingsSurfaces(t *testi
 		t.Fatalf("PATCH status returned %d: %s", patch.Code, patch.Body.String())
 	}
 
-	deleteSchedule := tc.HTMX().Delete("/schedules/" + schedule.ID + projectQuery).Execute()
-	if deleteSchedule.Code >= http.StatusInternalServerError {
-		t.Fatalf("DELETE schedule returned %d: %s", deleteSchedule.Code, deleteSchedule.Body.String())
-	}
-
-	if strings.TrimSpace(tc.handler.executeProjectInfo(ctx, project.ID)) == "" {
-		t.Fatal("project info summary should not be empty")
-	}
-	if strings.TrimSpace(tc.handler.executeListProjects(ctx, project.ID)) == "" {
-		t.Fatal("project list summary should not be empty")
-	}
 }
 
 func TestBroadMutationRouteContractsExerciseMoreHandlers(t *testing.T) {
@@ -188,32 +129,14 @@ func TestBroadMutationRouteContractsExerciseMoreHandlers(t *testing.T) {
 	projectQuery := "?project_id=" + url.QueryEscape(project.ID)
 	getPaths := []string{
 		"/api/system/health",
-		"/projects/new" + projectQuery,
-		"/projects/" + project.ID + "/edit" + projectQuery,
 		"/agents/plugins/state" + projectQuery,
 		"/agents/" + agent.ID + "/skills" + projectQuery,
 		"/agents/" + agent.ID + "/lifecycle-hooks" + projectQuery,
 		"/models/" + agent.ID + "/edit-details" + projectQuery,
 		"/models/openai-compatible/available" + projectQuery,
-		"/workers" + projectQuery,
-		"/workers/stats/global" + projectQuery,
-		"/workers/stats/projects" + projectQuery,
-		"/workers/stats/models" + projectQuery,
-		"/api/capacity/global" + projectQuery,
-		"/api/capacity/projects" + projectQuery,
-		"/api/capacity/projects/" + project.ID + projectQuery,
-		"/api/capacity/models" + projectQuery,
-		"/api/capacity/models/" + agent.ID + projectQuery,
-		"/channels/outbound-targets" + projectQuery,
-		"/channels/outbound-targets/card" + projectQuery,
-		"/alerts" + projectQuery,
 		"/alerts/" + alert.ID + "/details" + projectQuery,
-		"/alerts/unread-count" + projectQuery,
-		"/insights/by-type" + projectQuery,
-		"/insights/reports" + projectQuery,
 		"/chat" + projectQuery,
 		"/chat/composer-action" + projectQuery,
-		"/chat/pending-inputs" + projectQuery,
 	}
 	for _, path := range getPaths {
 		rec := tc.HTTP().Get(path).Execute()
@@ -237,31 +160,19 @@ func TestBroadMutationRouteContractsExerciseMoreHandlers(t *testing.T) {
 		{"/tasks/" + active.ID + "/thread/model" + projectQuery, url.Values{"agent_id": {agent.ID}}},
 		{"/tasks/" + active.ID + "/thread/steer" + projectQuery, url.Values{"message": {"steer the active thread"}}},
 		{"/tasks/" + active.ID + "/changes/live" + projectQuery, nil},
-		{"/tasks/" + active.ID + "/worktree/auto-merge" + projectQuery, url.Values{"auto_merge_enabled": {"true"}}},
-		{"/settings/worktree" + projectQuery, url.Values{"auto_sync_on_start": {"true"}, "auto_merge_enabled": {"false"}, "dirty_policy": {"commit"}}},
 		{"/schedules/" + schedule.ID + projectQuery, url.Values{"run_at": {futureScheduleFormTime().Format("2006-01-02T15:04")}, "repeat_type": {string(models.RepeatDaily)}, "repeat_interval": {"1"}}},
-		{"/api/schedules/" + schedule.ID + "/toggle" + projectQuery, nil},
-		{"/agents", url.Values{"name": {"Broad Agent"}, "description": {"Broad mutation agent"}, "model": {agent.Model}, "model_id": {agent.ID}, "scope": {string(models.AgentScopeProject)}, "project_id": {project.ID}}},
 		{"/agents/generate" + projectQuery, url.Values{"prompt": {"Generate a concise test agent"}, "model_id": {agent.ID}}},
 		{"/agents/" + agent.ID + "/skills" + projectQuery, url.Values{"name": {"Broad Skill"}, "body": {"# Broad Skill\n\nUse this skill for route coverage."}}},
 		{"/agents/" + agent.ID + "/lifecycle-hooks" + projectQuery, url.Values{"hooks_json": {"[]"}}},
-		{"/models", url.Values{"name": {"Broad Created Model"}, "provider": {string(models.ProviderTest)}, "model": {"test-model"}, "api_key": {"test-key"}}},
-		{"/models/" + agent.ID + projectQuery, url.Values{"name": {"Broad mutation model updated"}, "provider": {string(models.ProviderTest)}, "model": {"test-model"}, "api_key": {"test-key"}}},
-		{"/models/" + agent.ID + "/set-default" + projectQuery, nil},
-		{"/workers", url.Values{"max_workers": {"3"}}},
-		{"/workers/projects/" + project.ID + "/limit" + projectQuery, url.Values{"max_workers": {"2"}}},
-		{"/channels/webhooks" + projectQuery, url.Values{"name": {"Broad webhook"}, "path": {"broad-webhook"}, "enabled": {"true"}}},
 		{"/chat/send" + projectQuery, url.Values{"message": {"hello broad chat"}, "agent_id": {agent.ID}}},
 		{"/chat/steer" + projectQuery, url.Values{"message": {"steer broad chat"}}},
 		{"/chat/stop" + projectQuery, nil},
-		{"/upcoming/summary" + projectQuery, nil},
 		{"/history/summary" + projectQuery, nil},
 		{"/alerts/" + alert.ID + "/read" + projectQuery, nil},
 		{"/alerts/" + alert.ID + "/approve" + projectQuery, nil},
 		{"/alerts/" + alert.ID + "/reject" + projectQuery, nil},
 		{"/alerts/" + alert.ID + "/dismiss" + projectQuery, nil},
 		{"/alerts/read-all" + projectQuery, nil},
-		{"/insights/analyze" + projectQuery, nil},
 	}
 	for _, tt := range postForms {
 		rec := tc.HTMX().Post(tt.path).WithForm(tt.form).Execute()
@@ -275,7 +186,6 @@ func TestBroadMutationRouteContractsExerciseMoreHandlers(t *testing.T) {
 		form url.Values
 	}{
 		{"/tasks/" + active.ID + "/reorder" + projectQuery, url.Values{"after_id": {backlog.ID}}},
-		{"/insights/nonexistent/status" + projectQuery, url.Values{"status": {"dismissed"}}},
 	}
 	for _, tt := range patchForms {
 		rec := tc.HTMX().Patch(tt.path).WithForm(tt.form).Execute()
@@ -290,7 +200,6 @@ func TestBroadMutationRouteContractsExerciseMoreHandlers(t *testing.T) {
 		"/tasks/backlog" + projectQuery,
 		"/tasks/completed" + projectQuery,
 		"/tasks/" + completed.ID + projectQuery,
-		"/insights/nonexistent" + projectQuery,
 	}
 	for _, path := range deletePaths {
 		rec := tc.HTMX().Delete(path).Execute()

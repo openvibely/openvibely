@@ -3642,29 +3642,6 @@ func TestLLMService_ExecuteTaskWithAgent_NoOverrideForTextAttachments(t *testing
 	}
 }
 
-func TestLLMService_CallAgentDirectStreaming_VisionAwareOverride(t *testing.T) {
-
-	unsupportedOnly := []models.LLMConfig{
-		{Name: "Unsupported auth", Provider: models.ProviderAnthropic, AuthMethod: "unsupported", Model: "claude-sonnet-5"},
-	}
-	complexity := AnalyzeComplexity("What do you see?")
-	result := SelectLLMWithVision(complexity, unsupportedOnly, true)
-	if result != nil {
-		t.Errorf("expected nil when no vision-capable agent available, got %+v", result.LLMConfig)
-	}
-
-	withAnthropic := append(unsupportedOnly, models.LLMConfig{
-		Name: "Anthropic", Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodAPIKey, Model: "claude-sonnet-5",
-	})
-	result = SelectLLMWithVision(complexity, withAnthropic, true)
-	if result == nil {
-		t.Fatal("expected vision-capable agent to be selected")
-	}
-	if result.LLMConfig.Provider != models.ProviderAnthropic {
-		t.Errorf("expected anthropic, got %s", result.LLMConfig.Provider)
-	}
-}
-
 func TestLLMService_CallAgentDirectStreaming_NoOverrideWithoutImages(t *testing.T) {
 	env := teststores.New(t)
 	llmConfigRepo := env.LLMConfigs

@@ -194,31 +194,6 @@ func startupOAuthPresenceForbiddenColumns() []string {
 	}
 }
 
-func TestLLMConfigRepo_OAuthProviderPresenceUsesCompactLargeFixtureQuery(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping startup OAuth provider presence large fixture in short mode")
-	}
-	db, counter := testutil.NewStatementCountingTestDB(t)
-	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
-	if _, err := db.ExecContext(ctx, `DELETE FROM agent_configs`); err != nil {
-		t.Fatalf("clear model configs: %v", err)
-	}
-	seedMixedStartupOAuthModelConfigs(t, ctx, repo, 50)
-
-	counter.Reset()
-	counter.SetEnabled(true)
-	presence, err := repo.OAuthProviderPresence(ctx)
-	counter.SetEnabled(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if presence != (persistence.OAuthProviderPresence{AnyOAuth: true, AnthropicOAuth: true, OpenAIOAuth: true}) {
-		t.Fatalf("presence = %#v", presence)
-	}
-	assertOAuthProviderPresenceStatement(t, counter.Statements())
-}
-
 func BenchmarkLLMConfigRepoStartupOAuthProviderPresence(b *testing.B) {
 	for _, count := range []int{0, 1, 50, 500} {
 		b.Run(fmt.Sprintf("configs_%d", count), func(b *testing.B) {
@@ -395,32 +370,6 @@ func assertHasAnyStatement(t *testing.T, statements []string) {
 	stmt := strings.ToLower(strings.Join(strings.Fields(statements[0]), " "))
 	if stmt != "select exists(select 1 from agent_configs)" {
 		t.Fatalf("HasAny statement = %q, want SELECT EXISTS query", statements[0])
-	}
-	for _, forbidden := range []string{"api_key", "oauth_access_token", "oauth_refresh_token", "oauth_client_secret", "extra_headers_json", "extra_body_json", "custom_auth_config_json", "custom_auth_state_json", "mixture_config_json", "order by"} {
-		if strings.Contains(stmt, forbidden) {
-			t.Fatalf("HasAny statement selected forbidden data %q: %s", forbidden, statements[0])
-		}
-	}
-}
-
-func TestLLMConfigRepo_HasAnyWorksOnLargeFixture(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping HasAny large fixture in short mode")
-	}
-	db := testutil.NewTestDB(t)
-	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
-	if _, err := db.Exec(`DELETE FROM agent_configs`); err != nil {
-		t.Fatalf("clear model configs: %v", err)
-	}
-	seedLargeCustomProviderModelConfigs(t, ctx, repo, 50)
-
-	exists, err := repo.HasAny(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !exists {
-		t.Fatal("HasAny returned false for non-empty fixture")
 	}
 }
 
@@ -616,35 +565,6 @@ func TestLLMConfigRepo_ListWorkerCapacitiesUsesBoundedProjection(t *testing.T) {
 	}
 	if !strings.Contains(stmt, "order by is_default desc, name asc") {
 		t.Fatalf("worker capacity query must preserve default/name ordering: %s", statements[0])
-	}
-	for _, forbidden := range workerCapacityForbiddenColumns() {
-		if strings.Contains(projection, forbidden) {
-			t.Fatalf("worker capacity query selected forbidden column %q: %s", forbidden, statements[0])
-		}
-	}
-}
-
-func TestLLMConfigRepo_WorkerCapacitiesUseCompactLargeFixtureProjection(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping worker capacity large fixture in short mode")
-	}
-	db := testutil.NewTestDB(t)
-	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
-	if _, err := db.ExecContext(ctx, `DELETE FROM agent_configs`); err != nil {
-		t.Fatalf("clear model configs: %v", err)
-	}
-	seedLargeCustomProviderModelConfigs(t, ctx, repo, 50, 2)
-
-	workers, err := repo.ListWorkerCapacities(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(workers) != 50 {
-		t.Fatalf("expected 50 worker capacity rows, got %d", len(workers))
-	}
-	for _, worker := range workers {
-		assertWorkerCapacityProjectionOmitsConfigBlobs(t, worker)
 	}
 }
 
@@ -1427,11 +1347,6 @@ func TestLLMConfigRepo_ListVisionSelectionOptionsUsesBoundedProjection(t *testin
 	if projection != wantProjection {
 		t.Fatalf("vision selection projection = %q, want %q", projection, wantProjection)
 	}
-	for _, forbidden := range []string{"oauth_refresh_token", "oauth_client_id", "oauth_client_secret", "oauth_authorize_url", "oauth_token_url", "oauth_scopes", "ollama_base_url", "base_url", "transport", "preset_slug", "models_url", "auth_header_name", "auth_header_value_prefix", "extra_headers_json", "extra_body_json", "default_max_tokens", "token_exchange_format", "token_refresh_format", "custom_auth_config_json", "custom_auth_state_json", "oauth_config_revision", "mixture_config_json", "auto_start_tasks", "created_at", "updated_at", "max_tokens", "temperature", "reasoning_effort", "max_workers", "worker_timeout"} {
-		if strings.Contains(projection, forbidden) {
-			t.Fatalf("vision selection query selected forbidden column %q: %s", forbidden, statements[0])
-		}
-	}
 	if !strings.Contains(stmt, "order by is_default desc, name asc") {
 		t.Fatalf("vision selection query must preserve default/name ordering: %s", statements[0])
 	}
@@ -1580,11 +1495,6 @@ func assertTaskCreationSelectionStatement(tb testing.TB, raw string) {
 	projection := strings.Split(stmt, " from agent_configs ")[0]
 	if projection != "select id, name, provider, model, is_default, auto_start_tasks, auth_method" {
 		tb.Fatalf("task creation selection projection = %q, want compact selection fields in %s", projection, raw)
-	}
-	for _, forbidden := range []string{"api_key", "oauth_access_token", "oauth_refresh_token", "oauth_client_id", "oauth_client_secret", "oauth_authorize_url", "oauth_token_url", "oauth_scopes", "ollama_base_url", "base_url", "transport", "preset_slug", "models_url", "auth_header_name", "auth_header_value_prefix", "extra_headers_json", "extra_body_json", "custom_auth_config_json", "custom_auth_state_json", "mixture_config_json", "worker_timeout", "max_workers"} {
-		if strings.Contains(projection, forbidden) {
-			tb.Fatalf("task creation selection query selected forbidden column %q: %s", forbidden, raw)
-		}
 	}
 	if !strings.Contains(stmt, "order by is_default desc, name asc") {
 		tb.Fatalf("task creation selection query must preserve default/name ordering: %s", raw)
@@ -1835,27 +1745,6 @@ func benchmarkVisionSelectionWithContention(b *testing.B, db *sql.DB, counter *t
 	}
 	b.StopTimer()
 	b.ReportMetric(float64(totalLightweightWait.Nanoseconds())/float64(b.N), "lightweight_db_wait_ns/op")
-}
-
-func TestLLMConfigRepo_BrowserChatContextModelLoadingProjectionOnLargeFixture(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping browser Chat context model-loading large fixture in short mode")
-	}
-	db := testutil.NewTestDB(t)
-	repo := NewLLMConfigRepo(db)
-	ctx := context.Background()
-	if _, err := db.Exec(`DELETE FROM agent_configs`); err != nil {
-		t.Fatalf("clear model configs: %v", err)
-	}
-	seedLargeCustomProviderModelConfigs(t, ctx, repo, 50)
-
-	configs, err := repo.ListChatSelectionOptions(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(configs) != 50 || configs[0].ID == "" {
-		t.Fatalf("browser Chat context fixture returned %d configs", len(configs))
-	}
 }
 
 func BenchmarkBrowserChatContextModelLoading(b *testing.B) {

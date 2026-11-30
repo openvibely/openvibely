@@ -55,11 +55,6 @@ func TestMaintainedSDLCTemplatesTreatEveryTemplateNodeAsOptional(t *testing.T) {
 				require.NotContains(t, issueCodes(drafts.ValidateCandidateWithCapabilities(customizedProducer, models.AutomationCapabilitySnapshot{})), "github_unavailable")
 			}
 
-			for _, key := range []string{"vision_suggestions", "bug_finder", "optimization_finder", "redundancy_finder"} {
-				withoutOneTemplateNode := automationCandidateWithoutNode(candidate, key)
-				require.Empty(t, drafts.ValidateCandidate(withoutOneTemplateNode), key)
-			}
-
 			for _, producerKey := range []string{"vision_suggestions", "bug_finder", "optimization_finder", "redundancy_finder"} {
 				producerOnly := candidate
 				for _, node := range append([]models.AutomationDraftNode(nil), candidate.Nodes...) {

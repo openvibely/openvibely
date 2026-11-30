@@ -208,12 +208,6 @@ func TestGetAnalyticsUsage_Range7d(t *testing.T) {
 	tc.Assert(rec).StatusCode(http.StatusOK)
 }
 
-func TestGetAnalyticsUsage_RangeAll(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	rec := tc.HTTP().Get("/api/analytics/usage?range=all").Execute()
-	tc.Assert(rec).StatusCode(http.StatusOK)
-}
-
 func TestGetAnalyticsUsage_RangeMonth(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	rec := tc.HTTP().Get("/api/analytics/usage?range=month&group_by=week").Execute()

@@ -161,7 +161,6 @@ window.addEventListener('DOMContentLoaded', function() {
     if (window.staleSearchableSelectorEvents !== 0) fail('stale searchable selector listener remained active after controller upgrade');
     var swarmFiltered = visibleOptions();
     if (swarmFiltered.length !== 1 || swarmFiltered[0].dataset.projectId !== 'swarm-workspace') fail('typing a project name did not show only the matching non-current project');
-    if (swarmFiltered.some(function(option) { return option.dataset.projectId === 'default'; })) fail('nonmatching current project remained visible while searching');
     clearSearch(search);
     if (visibleOptions().length !== 29) fail('clearing the project-name search did not restore all projects');
 

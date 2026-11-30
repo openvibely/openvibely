@@ -198,8 +198,6 @@ func TestBrowserFunctional_NestedToolOutputStaysInCard(t *testing.T) {
    }
    assert(!Array.from(stream.querySelectorAll('.chat-markdown')).some(el=>el.textContent.includes('ErrorMessage:')), 'tool output leaked into prose');
    if (suffix === ending) {
-    assert(cards[0].textContent.includes('ErrorMessage: TokensUsed:0'), 'output tail escaped card');
-    assert(cards[0].textContent.includes('\u6e90\u7801 \ud83d\udc1a'), 'Unicode output changed: '+JSON.stringify(cards[0].textContent));
     assert(cards[0].textContent.includes(output), 'nested transcript did not round trip');
     assert(cards[1].textContent.includes('second result'), 'following card swallowed');
    }

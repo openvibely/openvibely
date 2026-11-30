@@ -2684,14 +2684,6 @@ func TestHandler_UpdateWorkerSettings(t *testing.T) {
 		}
 	})
 
-	t.Run("HTMX request returns content", func(t *testing.T) {
-		_, e, _ := setupTestHandler(t)
-		form := url.Values{}
-		form.Set("max_workers", "5")
-		rec := htmxPost(e, "/workers", form)
-		assertCode(t, rec, http.StatusOK)
-	})
-
 	t.Run("unlimited round-trips through settings", func(t *testing.T) {
 		h, e, _ := setupTestHandler(t)
 		ctx := context.Background()
@@ -3443,40 +3435,6 @@ func TestHandler_UpdateTask_AppendsMetadataMoveToActiveOrder(t *testing.T) {
 	require.NotNil(t, updated)
 	assert.Equal(t, models.CategoryActive, updated.Category)
 	assert.Greater(t, updated.DisplayOrder, existing.DisplayOrder)
-}
-
-func TestHandler_UpdateTask_NonRunningOnly(t *testing.T) {
-	h, e, _ := setupTestHandler(t)
-	ctx := context.Background()
-	task := createTask(t, h, "default", "Test Task")
-
-	form := url.Values{}
-	form.Set("title", "Updated While Pending")
-	form.Set("category", "active")
-	form.Set("priority", "2")
-	form.Set("prompt", "test")
-	rec := htmxPut(e, "/tasks/"+task.ID, form)
-	assertCode(t, rec, http.StatusOK)
-
-	updated, _ := h.taskSvc.GetByID(ctx, task.ID)
-	if updated.Title != "Updated While Pending" {
-		t.Errorf("expected title update to succeed for pending task")
-	}
-}
-
-func TestHandler_UpdateTask_DuplicateTitle(t *testing.T) {
-	h, e, _ := setupTestHandler(t)
-	createTask(t, h, "default", "Existing Task", func(tk *models.Task) { tk.Category = models.CategoryBacklog })
-	task2 := createTask(t, h, "default", "Task to Update", func(tk *models.Task) { tk.Category = models.CategoryBacklog })
-
-	form := url.Values{}
-	form.Set("title", "Existing Task")
-	form.Set("category", "backlog")
-	form.Set("priority", "2")
-	form.Set("prompt", "test prompt 2")
-	rec := htmxPut(e, "/tasks/"+task2.ID, form)
-	assertCode(t, rec, http.StatusConflict)
-	assertContains(t, rec, "task with this name already exists")
 }
 
 func TestHandler_UpdateTaskCategory_RemovesFromCurrentView(t *testing.T) {
@@ -6061,41 +6019,6 @@ func TestSidebar_AlertsThenAnalyticsAfterSchedule(t *testing.T) {
 		if !strings.Contains(body, snippet) {
 			t.Fatalf("alerts nav item must preserve route/badge behavior snippet: %s", snippet)
 		}
-	}
-}
-
-func TestHandler_TaskThreadSend(t *testing.T) {
-	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
-	agent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) { a.Temperature = 1.0 })
-	project := createProject(t, h, "Chat Test Project")
-	task := createTask(t, h, project.ID, "Chat Test Task", func(tk *models.Task) {
-		tk.Category = models.CategoryCompleted
-		tk.Status = models.StatusCompleted
-		tk.Priority = 2
-		tk.AgentID = &agent.ID
-	})
-
-	form := url.Values{}
-	form.Set("message", "Can you explain that in more detail?")
-	rec := htmxPost(e, "/tasks/"+task.ID+"/thread", form)
-	assertCode(t, rec, http.StatusOK)
-	assertContains(t, rec, "Can you explain that in more detail?")
-	assertContains(t, rec, "chat-bubble-assistant-msg")
-
-	execs, _ := h.execRepo.ListByTaskChronological(ctx, task.ID)
-	if len(execs) != 1 {
-		t.Fatalf("expected 1 execution, got %d", len(execs))
-	}
-	if !execs[0].IsFollowup {
-		t.Error("expected execution to be marked as followup")
-	}
-	updatedTask, _ := h.taskSvc.GetByID(ctx, task.ID)
-	if updatedTask.Status == models.StatusPending {
-		t.Errorf("expected follow-up task to leave pending state, got %s", updatedTask.Status)
-	}
-	if updatedTask.Category != models.CategoryActive {
-		t.Errorf("expected category active, got %s", updatedTask.Category)
 	}
 }
 

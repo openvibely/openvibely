@@ -117,36 +117,6 @@ func TestRunChannelViewTaskThreadPreservesChannelFormattingContract(t *testing.T
 	require.Contains(t, transcript, "[Thinking]")
 }
 
-func TestChannelContextModeActionHandlers(t *testing.T) {
-	env := teststores.New(t)
-	ctx := context.Background()
-	projectRepo := env.Projects
-	project := &models.Project{Name: "Channel Runtime Project"}
-	require.NoError(t, projectRepo.Create(ctx, project))
-
-	for _, channelName := range []string{"Slack", "Telegram", "Discord", "Email"} {
-		t.Run(channelName, func(t *testing.T) {
-			handlers := buildChannelContextModeActionHandlers(channelContextModeActionHandlerOptions{
-				ChannelDisplayName: channelName,
-				ProjectID:          project.ID,
-				ProjectRepo:        projectRepo,
-			})
-
-			currentProject, err := handlers["get_current_project"](ctx, nil)
-			require.NoError(t, err)
-			require.Equal(t, "Current project: Channel Runtime Project (id: "+project.ID+")", currentProject)
-
-			chatMode, err := handlers["get_chat_mode"](ctx, nil)
-			require.NoError(t, err)
-			require.Equal(t, "Current chat mode: orchestrate", chatMode)
-
-			setMode, err := handlers["set_chat_mode"](ctx, json.RawMessage(`{"mode":"plan"}`))
-			require.NoError(t, err)
-			require.Equal(t, "Chat mode changes are not supported on "+channelName+". "+channelName+" always uses orchestrate mode.", setMode)
-		})
-	}
-}
-
 func TestChannelRuntimeHandlerMapsCoverAdvertisedTools(t *testing.T) {
 	env := teststores.New(t)
 	ctx := context.Background()

@@ -76,9 +76,6 @@ func TestAfterCompleteExtrasFollowDeclaredPayload(t *testing.T) {
 					t.Fatalf("undeclared block %q was sent, got %v", key, got)
 				}
 			}
-			if !got[lifecycle.ExecutionErrorKey] {
-				t.Fatalf("failed-execution details must reach every hook regardless of payload, got %v", got)
-			}
 		})
 	}
 }

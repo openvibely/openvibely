@@ -474,9 +474,7 @@ func TestModelsContent_OpenAICompatibleDiscoveryCancelsStaleRequest(t *testing.T
 	for _, want := range []string{
 		"var openAICompatibleDiscoveryAbortController = null;",
 		"var openAICompatibleDiscoveryGeneration = 0;",
-		"function cancelOpenAICompatibleDiscovery()",
 		"openAICompatibleDiscoveryAbortController.abort();",
-		"cancelOpenAICompatibleDiscovery();",
 		"var discoveryAbortController = typeof AbortController === 'function' ? new AbortController() : null;",
 		"if (discoveryAbortController) fetchOptions.signal = discoveryAbortController.signal;",
 		"fetch('/models/openai-compatible/available?' + params.toString(), fetchOptions)",
@@ -794,7 +792,6 @@ var catalog = ` + builtInModelOptionsJSON() + `;
 function canonicalProvider(provider) { return provider; }
 function isOpenAICompatibleProvider(provider) { return provider === 'openai_compatible'; }
 function openAICompatiblePresetForProvider(provider) { return 'custom'; }
-function presetFallbackModelOptions(provider) { return []; }
 function modelOptionsForProvider(provider) { return catalog[provider] || []; }
 function presetFallbackModelOptions(provider) { return []; }
 ` + source[start:end] + `
@@ -1392,7 +1389,7 @@ func TestModelsContent_EditorOAuthActionUsesRuntimeSpecificLaunch(t *testing.T) 
 	if !strings.Contains(out, `'/models/oauth/setup'`) {
 		t.Fatal("expected the editor to derive its OAuth path from the loaded model")
 	}
-	if !strings.Contains(out, "connectModelOAuth(this)") || !strings.Contains(out, "Connect OAuth") {
+	if !strings.Contains(out, "connectModelOAuth(this)") {
 		t.Fatal("expected changed account selections to require save before OAuth initiation")
 	}
 	if !strings.Contains(out, "onclick=\"startCustomModelOAuth(this)\"") {

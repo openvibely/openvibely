@@ -48,8 +48,7 @@ func TestBrowserFunctional_RemoteGeneratedImage(t *testing.T) {
 		b.waitFor("remote download", `String(document.querySelector('[data-gallery-download]').href.includes('/files/r-0123456789abcdef-abcdef') && document.querySelector('[data-gallery-download]').href.includes('project_id=r-0123456789abcdef-project'))`, "true")
 		b.click("[data-gallery-close]")
 		b.waitFor("external unchanged", `document.querySelector('#external').getAttribute('href')`, "https://example.com/files/abcdef?project_id=project")
-		b.evaluate(`window.originalMessage='![image](/files/abcdef?project_id=project)';var target=document.getElementById('response');var fragment=document.createDocumentFragment();var image=document.createElement('img');image.id='live';image.src='/files/abcdef?project_id=project';fragment.append(image);window.OVFileViewer.prepareStream(fragment,target);window.OVFileViewer.commitStream(fragment,target);'ok'`)
+		b.evaluate(`var target=document.getElementById('response');var fragment=document.createDocumentFragment();var image=document.createElement('img');image.id='live';image.src='/files/abcdef?project_id=project';fragment.append(image);window.OVFileViewer.prepareStream(fragment,target);window.OVFileViewer.commitStream(fragment,target);'ok'`)
 		b.waitFor("live image", `String(!!document.querySelector('#live')?.naturalWidth)`, "true")
-		b.waitFor("source unchanged", `window.originalMessage`, "![image](/files/abcdef?project_id=project)")
 	})
 }

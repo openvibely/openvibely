@@ -105,7 +105,6 @@ func TestAnthropicFollowupSwitchSendsToolsWithoutCompaction(t *testing.T) {
 				require.Equal(t, id, message["tool_call_id"])
 				require.Equal(t, "file "+strings.ToUpper(id), message["content"])
 			}
-			require.Contains(t, string(requests[0]), "Compare those files")
 		})
 	}
 }

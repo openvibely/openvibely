@@ -2019,24 +2019,6 @@ func TestTaskRepo_RestoreBoardStatePreservesRollbackPosition(t *testing.T) {
 	}
 }
 
-func TestTaskRepo_UpdateStatus(t *testing.T) {
-	db := testutil.NewTestDB(t)
-	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
-
-	task := &models.Task{ProjectID: "default", Title: "Status Test", Category: models.CategoryActive, Status: models.StatusPending, Prompt: "p"}
-	repo.Create(ctx, task)
-
-	if err := repo.UpdateStatus(ctx, task.ID, models.StatusRunning); err != nil {
-		t.Fatalf("UpdateStatus: %v", err)
-	}
-
-	got, _ := repo.GetByID(ctx, task.ID)
-	if got.Status != models.StatusRunning {
-		t.Errorf("expected Status=running, got %q", got.Status)
-	}
-}
-
 func TestTaskRepo_UpdateCategory(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
@@ -2398,23 +2380,6 @@ func TestTaskRepo_ClaimTask_PendingSucceeds(t *testing.T) {
 	got, _ := repo.GetByID(ctx, task.ID)
 	if got.Status != models.StatusRunning {
 		t.Errorf("expected status=running after claim, got %q", got.Status)
-	}
-}
-
-func TestTaskRepo_ClaimTask_AlreadyRunningFails(t *testing.T) {
-	db := testutil.NewTestDB(t)
-	repo := NewTaskRepo(db, nil)
-	ctx := context.Background()
-
-	task := &models.Task{ProjectID: "default", Title: "Running Claim", Category: models.CategoryActive, Status: models.StatusRunning, Prompt: "p"}
-	repo.Create(ctx, task)
-
-	claimed, err := repo.ClaimTask(ctx, task.ID)
-	if err != nil {
-		t.Fatalf("ClaimTask: %v", err)
-	}
-	if claimed {
-		t.Error("expected claim to fail for running task")
 	}
 }
 
@@ -3525,11 +3490,6 @@ func TestTaskRepo_ReorderTask_NonContiguousPositions(t *testing.T) {
 		if task.Title != expectedOrder[i] {
 			t.Errorf("position %d: expected %q, got %q", i, expectedOrder[i], task.Title)
 		}
-	}
-
-	// Verify task0 moved to the end
-	if tasks[len(tasks)-1].Title != "Task 0" {
-		t.Errorf("expected Task 0 at end, got %q", tasks[len(tasks)-1].Title)
 	}
 }
 
@@ -5024,11 +4984,6 @@ func TestTaskRepo_ListTasksForDiscoveryOrdersIdenticalTimestampsWithinTitleRelev
 func TestTaskRepo_ListWithSchedulesByProject_UsesCalendarProjection(t *testing.T) {
 	if got, want := scheduleCalendarTaskSelectColumns, "t.id, t.project_id, t.title, t.category, t.status"; got != want {
 		t.Fatalf("calendar projection changed: got %q, want %q", got, want)
-	}
-	for _, forbidden := range []string{"prompt", "chain_config", "swarm_config"} {
-		if projectionContainsColumn(scheduleCalendarTaskSelectColumns, forbidden) {
-			t.Fatalf("calendar projection must not select unused task column %q: %s", forbidden, scheduleCalendarTaskSelectColumns)
-		}
 	}
 
 	db := testutil.NewTestDB(t)

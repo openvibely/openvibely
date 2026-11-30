@@ -79,26 +79,6 @@ func TestAuthorizedUserCRUDOrchestration(t *testing.T) {
 		assertHTTPError(t, crud.listUsers(c, "project-1"), http.StatusInternalServerError, "Failed to load authorized users")
 	})
 
-	t.Run("create mutates then reloads", func(t *testing.T) {
-		c, rec := newContext()
-		created := false
-		crud := newCRUD(func(_ context.Context, projectID string) ([]string, error) {
-			if !created {
-				t.Fatal("list called before create")
-			}
-			return []string{"user-1"}, nil
-		})
-		if err := crud.createUser(c, "project-1", func(context.Context) error {
-			created = true
-			return nil
-		}); err != nil {
-			t.Fatalf("createUser failed: %v", err)
-		}
-		if rec.Code != http.StatusOK || rec.Body.String() != "project-1:user-1" {
-			t.Fatalf("unexpected create response: %d %q", rec.Code, rec.Body.String())
-		}
-	})
-
 	t.Run("create validates and maps mutation and reload failures", func(t *testing.T) {
 		c, _ := newContext()
 		crud := newCRUD(func(context.Context, string) ([]string, error) { return nil, nil })

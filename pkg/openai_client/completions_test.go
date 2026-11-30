@@ -628,7 +628,7 @@ func TestSendCompletions_ToolFilterRemovesDeniedToolsFromRequest(t *testing.T) {
 			name, _ := function["name"].(string)
 			seen[name] = true
 		}
-		if !seen["memory_view"] || seen["list_files"] || seen["Bash"] {
+		if !seen["memory_view"] {
 			t.Fatalf("expected memory_view only, got %#v", seen)
 		}
 

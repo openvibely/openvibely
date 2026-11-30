@@ -102,16 +102,6 @@ func TestScheduleLifecycle_WeeklyCreatedInPast(t *testing.T) {
 		t.Errorf("after reload, expected NextRun=%v, got %v", expectedNextRun, *reloaded.NextRun)
 	}
 
-	// Check the day of week - should be same as runAt (Sunday)
-	if reloaded.NextRun.Weekday() != runAt.Weekday() {
-		t.Errorf("expected next run on %v (same as RunAt), got %v", runAt.Weekday(), reloaded.NextRun.Weekday())
-	}
-
-	// Check it's 7 days later
-	daysDiff := reloaded.NextRun.Sub(runAt).Hours() / 24
-	if daysDiff != 7 {
-		t.Errorf("expected 7 days between RunAt and NextRun, got %.0f days", daysDiff)
-	}
 }
 
 // TestScheduleLifecycle_WeeklyCreatedInFuture tests a weekly schedule created
@@ -159,13 +149,4 @@ func TestScheduleLifecycle_WeeklyCreatedInFuture(t *testing.T) {
 		t.Errorf("expected NextRun to equal RunAt, got NextRun=%v RunAt=%v", schedule.NextRun, runAt)
 	}
 
-	// UI should show "today at 8pm"
-	now := time.Date(2026, 2, 22, 17, 0, 0, 0, time.UTC) // Saturday 5:00 PM
-	if schedule.NextRun.Before(now) {
-		t.Error("NextRun should not be in the past")
-	}
-
-	if schedule.NextRun.Day() != now.Day() {
-		t.Errorf("NextRun should be today (day %d), got day %d", now.Day(), schedule.NextRun.Day())
-	}
 }

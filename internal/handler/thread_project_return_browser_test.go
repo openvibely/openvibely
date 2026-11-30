@@ -18,7 +18,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestTaskCompletedWhileProjectAwayInChrome(t *testing.T) { testTaskProjectReturn(t, "normal") }
 func TestTaskProjectReturnIgnoresLateFragmentInChrome(t *testing.T) {
 	testTaskProjectReturn(t, "fragment")
 }

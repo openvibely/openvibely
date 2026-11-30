@@ -246,13 +246,6 @@ func TestUpdateProjectSettingsCapabilityAndInheritedDefaultModel(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestFormatCapabilitiesIncludesSelectedMemoryHandles(t *testing.T) {
-	out := formatCapabilities([]chatcontrol.ActionSummary{{Domain: "memory", Name: "memory_view", Description: "Load selected memory.", Access: "read"}}, []string{"usage_analytics.md"})
-	if !strings.Contains(out, "Available memories for this turn") || !strings.Contains(out, "usage_analytics.md") {
-		t.Fatalf("expected selected memory handles in capabilities output, got:\n%s", out)
-	}
-}
-
 func TestListCapabilitiesExecutorIncludesSelectedMemoryHandles(t *testing.T) {
 	h, _, _ := setupTestHandler(t)
 	rt := h.buildChatActionToolRuntimeFromDefs(

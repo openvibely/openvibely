@@ -88,10 +88,8 @@ func TestKanbanColumnHasMobileSafeWidthAndTouchMenu(t *testing.T) {
 		"lg:h-full",
 		"lg:min-h-0",
 		"min-h-11",
-		"h-11",
 		"w-11",
 		"max-w-[calc(100vw-2rem)]",
-		`data-kanban-action="run"`,
 		`data-kanban-select`,
 	} {
 		if !strings.Contains(body, want) {

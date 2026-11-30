@@ -454,9 +454,6 @@ config.yaml
 README.md
 `
 	fts := parseFileTypes(input)
-	if len(fts) == 0 {
-		t.Fatal("expected file types, got none")
-	}
 
 	// Build a map for easy lookup
 	ftMap := map[string]int{}
@@ -846,9 +843,6 @@ func TestFormatGitSinceUsesTimezoneSafeRFC3339(t *testing.T) {
 	if got != "2026-08-17T12:30:15Z" {
 		t.Fatalf("formatGitSince = %q, want UTC RFC3339 timestamp with timezone", got)
 	}
-	if _, err := time.Parse(time.RFC3339, got); err != nil {
-		t.Fatalf("formatGitSince output is not RFC3339: %v", err)
-	}
 }
 
 func TestCategorizeCommits(t *testing.T) {
@@ -897,21 +891,6 @@ func TestGetProjectChanges_RealRepo(t *testing.T) {
 	// We know the repo has commits, so there should be at least some
 	if pc.TotalCommits == 0 {
 		t.Log("warning: no commits found in last week (this is OK in CI)")
-	}
-}
-
-func TestParseShortStat(t *testing.T) {
-	commit := &models.GitCommit{}
-	parseShortStat(" 3 files changed, 15 insertions(+), 2 deletions(-)", commit)
-
-	if commit.FilesChanged != 3 {
-		t.Errorf("expected 3 files changed, got %d", commit.FilesChanged)
-	}
-	if commit.Insertions != 15 {
-		t.Errorf("expected 15 insertions, got %d", commit.Insertions)
-	}
-	if commit.Deletions != 2 {
-		t.Errorf("expected 2 deletions, got %d", commit.Deletions)
 	}
 }
 

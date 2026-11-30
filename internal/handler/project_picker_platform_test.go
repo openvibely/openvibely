@@ -68,13 +68,4 @@ func TestNormalizePickedProjectFolderPath(t *testing.T) {
 		}
 	})
 
-	t.Run("reject non absolute", func(t *testing.T) {
-		_, err := normalizePickedProjectFolderPath("relative/path")
-		if err == nil {
-			t.Fatal("expected non-absolute path error")
-		}
-		if !strings.Contains(err.Error(), "non-absolute") {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	})
 }

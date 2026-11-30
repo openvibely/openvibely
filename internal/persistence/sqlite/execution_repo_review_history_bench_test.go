@@ -61,10 +61,6 @@ func TestExecutionRepo_ReviewFollowupHistoryUsesBoundedIndexedWindow(t *testing.
 	if len(filtered) > taskThreadHistoryLimitForBenchmark {
 		t.Fatalf("bounded review history rows = %d, want at most %d", len(filtered), taskThreadHistoryLimitForBenchmark)
 	}
-	payloadRows, _ := reviewFollowupHistoryPayload(filtered)
-	if payloadRows > taskThreadHistoryLimitForBenchmark {
-		t.Fatalf("bounded historic payload rows = %d, want at most %d", payloadRows, taskThreadHistoryLimitForBenchmark)
-	}
 	filtered = filterReviewFollowupHistory(filtered, fixture.currentID)
 	if len(filtered) != 14 {
 		t.Fatalf("filtered bounded review history rows = %d, want 14 after current/running exclusion and context boundary", len(filtered))

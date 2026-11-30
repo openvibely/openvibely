@@ -52,54 +52,6 @@ func TestAttachmentRepo_CreateUsesDedicatedWriter(t *testing.T) {
 	}
 }
 
-func TestAttachmentRepo_Create(t *testing.T) {
-	db := testutil.NewTestDB(t)
-	repo := NewAttachmentRepo(db)
-	taskRepo := NewTaskRepo(db, nil)
-	projectRepo := NewProjectRepo(db)
-
-	// Create a project first
-	project := &models.Project{
-		Name: "Test Project",
-	}
-	if err := projectRepo.Create(context.Background(), project); err != nil {
-		t.Fatalf("failed to create project: %v", err)
-	}
-
-	// Create a task
-	task := &models.Task{
-		ProjectID: project.ID,
-		Title:     "Test Task",
-		Category:  models.CategoryActive,
-		Priority:  1,
-		Status:    models.StatusPending,
-		Prompt:    "Do something",
-	}
-	if err := taskRepo.Create(context.Background(), task); err != nil {
-		t.Fatalf("failed to create task: %v", err)
-	}
-
-	att := &models.Attachment{
-		TaskID:    task.ID,
-		FileName:  "screenshot.png",
-		FilePath:  "/tmp/screenshot.png",
-		MediaType: "image/png",
-		FileSize:  1024,
-	}
-
-	err := repo.Create(context.Background(), att)
-	if err != nil {
-		t.Fatalf("Create() error: %v", err)
-	}
-
-	if att.ID == "" {
-		t.Error("expected ID to be set")
-	}
-	if att.CreatedAt.IsZero() {
-		t.Error("expected CreatedAt to be set")
-	}
-}
-
 func TestAttachmentRepo_GetByID(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewAttachmentRepo(db)

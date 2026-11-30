@@ -617,27 +617,6 @@ func TestHandler_ProjectCapacityPendingCountFailureFallsBackToEmptyCounts(t *tes
 	assert.Equal(t, *listed, detail)
 }
 
-func TestProjectCapacityResponse(t *testing.T) {
-	h, _, _ := setupTestHandler(t)
-	ctx := context.Background()
-	maxWorkers := 1
-	project := &models.Project{Name: "Canonical Builder", MaxWorkers: &maxWorkers}
-	require.NoError(t, h.projectSvc.Create(ctx, project))
-	h.workerSvc.SetProjectRepo(h.projectRepo)
-	require.True(t, h.workerSvc.TryAcquireProjectSlot(project.ID))
-	defer h.workerSvc.ReleaseProjectSlot(project.ID)
-
-	resp := h.projectCapacityResponse(project, 4)
-	assert.Equal(t, project.ID, resp.ID)
-	assert.Equal(t, project.Name, resp.Name)
-	assert.Equal(t, 1, resp.Running)
-	assert.Equal(t, 4, resp.QueueSize)
-	assert.Equal(t, project.MaxWorkers, resp.MaxWorkers)
-	assert.False(t, resp.HasCapacity)
-	require.NotNil(t, resp.AvailableSlots)
-	assert.Zero(t, *resp.AvailableSlots)
-}
-
 func TestHandler_GetModelCapacities(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()

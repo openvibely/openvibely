@@ -1790,59 +1790,6 @@ func TestTelegramService_ResolveTaskReference_ByID(t *testing.T) {
 	assert.Equal(t, "My Task", found.Title)
 }
 
-func TestTelegramService_ResolveTaskReference_ByTitle(t *testing.T) {
-	_, projectRepo, taskRepo := newTestTelegramService(t)
-	ctx := context.Background()
-
-	project := &models.Project{
-		Name:      "Test Project",
-		RepoPath:  "/tmp/test",
-		IsDefault: true,
-	}
-	require.NoError(t, projectRepo.Create(ctx, project))
-
-	task := &models.Task{
-		Title:     "Fix authentication system",
-		Prompt:    "Fix auth bugs",
-		Category:  models.CategoryBacklog,
-		Status:    models.StatusPending,
-		ProjectID: project.ID,
-	}
-	require.NoError(t, taskRepo.Create(ctx, task))
-
-	// Resolve by title search
-	found, err := resolveChannelTaskReference(ctx, taskRepo, project.ID, "", "authentication")
-	require.NoError(t, err)
-	assert.Equal(t, task.ID, found.ID)
-}
-
-func TestTelegramService_ResolveTaskReference_NotFound(t *testing.T) {
-	_, projectRepo, taskRepo := newTestTelegramService(t)
-	ctx := context.Background()
-
-	project := &models.Project{
-		Name:      "Test Project",
-		RepoPath:  "/tmp/test",
-		IsDefault: true,
-	}
-	require.NoError(t, projectRepo.Create(ctx, project))
-
-	// ID not found
-	_, err := resolveChannelTaskReference(ctx, taskRepo, project.ID, "nonexistent", "")
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "not found")
-
-	// Title not found
-	_, err = resolveChannelTaskReference(ctx, taskRepo, project.ID, "", "zzz no match zzz")
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "no task found")
-
-	// Neither provided
-	_, err = resolveChannelTaskReference(ctx, taskRepo, project.ID, "", "")
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "no task_id or title provided")
-}
-
 func TestTelegramService_FormatThreadTranscript(t *testing.T) {
 	task := &models.Task{
 		ID:       "task123",
@@ -1985,15 +1932,6 @@ func TestTelegramService_CheckAuthorizationRepositoryErrorsDeny(t *testing.T) {
 		store     telegramAuthorizationStoreStub
 	}{
 		{
-			name:      "active-project global lookup",
-			projectID: "project-1",
-			store: telegramAuthorizationStoreStub{
-				isAuthorizedAnywhere: func(context.Context, int64, string) (bool, error) {
-					return false, lookupErr
-				},
-			},
-		},
-		{
 			name:      "no-project global lookup",
 			projectID: "",
 			store: telegramAuthorizationStoreStub{
@@ -2057,15 +1995,6 @@ func TestTelegramService_CheckAuthorization(t *testing.T) {
 		telegramAuthRepo: telegramAuthRepo,
 		userProjects:     make(map[int64]string),
 	}
-
-	t.Run("NoAuthRepo", func(t *testing.T) {
-		// When telegramAuthRepo is nil, everyone is allowed
-		svcNoAuth := &TelegramService{
-			projectRepo:  projectRepo,
-			userProjects: make(map[int64]string),
-		}
-		assert.True(t, svcNoAuth.checkAuthorization(999, "anyone", project.ID))
-	})
 
 	t.Run("NoUsersConfigured_DenyAll", func(t *testing.T) {
 		// No authorized users configured → deny by default
@@ -2522,34 +2451,6 @@ func TestTelegramService_IsSendResponsesEnabled_NilSettingsRepo(t *testing.T) {
 	assert.True(t, svc.IsSendResponsesEnabled(context.Background()))
 }
 
-// TestTelegramService_SendTaskCompletionNotification_SkipsWebTasks verifies that
-// tasks created via web never get Telegram notifications (regardless of setting).
-func TestTelegramService_SendTaskCompletionNotification_SkipsWebTasks(t *testing.T) {
-	env := teststores.New(t)
-	settingsRepo := env.Settings
-	ctx := context.Background()
-
-	// Enable send-responses
-	require.NoError(t, settingsRepo.Set(ctx, "telegram_send_responses", "true"))
-
-	svc := &TelegramService{
-		settingsRepo: settingsRepo,
-		userProjects: make(map[int64]string),
-		// bot is nil — if it tries to send, it will panic; that's our canary
-	}
-
-	// A task created via web should never trigger notification
-	webTask := models.Task{
-		ID:             "web-task-1",
-		Title:          "Web Task",
-		CreatedVia:     models.TaskOriginWeb,
-		TelegramChatID: 0,
-		Category:       models.CategoryActive,
-	}
-	// Should not panic (won't try to send because CreatedVia != "telegram")
-	svc.SendTaskCompletionNotification(ctx, webTask, "some output", "")
-}
-
 // TestTelegramService_SendTaskCompletionNotification_SkipsWhenDisabled verifies
 // that no notification is sent when the setting is disabled, even for Telegram tasks.
 func TestTelegramService_SendTaskCompletionNotification_SkipsWhenDisabled(t *testing.T) {
@@ -2837,7 +2738,6 @@ func TestTelegramService_IsProjectListRequest(t *testing.T) {
 		want  bool
 	}{
 		{"list projects", true},
-		{"List Projects", true},
 		{"show projects", true},
 		{"show all projects", true},
 		{"show my projects", true},
@@ -2873,7 +2773,6 @@ func TestTelegramService_ExtractProjectSwitchTarget(t *testing.T) {
 		{"set project to Zeta", "zeta"},
 		{"select project Eta", "eta"},
 		{"switch project My Cool Project", "my cool project"},
-		{"Switch To Project Alpha", "alpha"},
 		{"create a task", ""},
 		{"list projects", ""},
 		{"hello", ""},

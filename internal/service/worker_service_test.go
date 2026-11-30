@@ -536,27 +536,6 @@ func TestWorkerService_ScheduledTaskNotDroppedOnRequeue(t *testing.T) {
 	ws.releaseProjectSlot(project.ID)
 }
 
-func TestWorkerService_SubmitSkipsChatTasks(t *testing.T) {
-	ws := &WorkerService{
-		pending:     make(map[string]bool),
-		numWorkers:  0,
-		submitted:   make(chan models.Task, 100),
-		cancelFuncs: make(map[string]context.CancelFunc),
-	}
-
-	chatTask := models.Task{
-		ID:        "chat-1",
-		Category:  models.CategoryChat,
-		ProjectID: "default",
-	}
-
-	ws.Submit(chatTask)
-
-	if ws.QueueSize() != 0 {
-		t.Errorf("expected queue size=0 (chat tasks bypass), got %d", ws.QueueSize())
-	}
-}
-
 func TestWorkerService_SubmitDeduplicates(t *testing.T) {
 	ws := &WorkerService{
 		pending:     make(map[string]bool),

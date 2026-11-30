@@ -264,51 +264,6 @@ func TestChatImageAnalysis_SupportedImageFormats(t *testing.T) {
 	}
 }
 
-func TestChatImageAnalysis_ImageSizeValidation(t *testing.T) {
-	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
-
-	agent := &models.LLMConfig{
-		Name:        "Test Agent",
-		Provider:    models.ProviderTest,
-		Model:       "claude-3-sonnet-20240229",
-		APIKey:      "test-key",
-		MaxTokens:   4096,
-		Temperature: 1.0,
-		IsDefault:   true,
-	}
-	require.NoError(t, llmConfigRepo.Create(ctx, agent))
-
-	projects, _ := h.projectSvc.List(ctx)
-	projectID := projects[0].ID
-
-	tmpDir := t.TempDir()
-	oldUploadsDir := uploadsDir
-	uploadsDir = tmpDir
-	defer func() { uploadsDir = oldUploadsDir }()
-
-	// Create a file that exceeds the size limit
-	largeData := make([]byte, apiMaxFileSize+1)
-
-	var buf bytes.Buffer
-	writer := multipart.NewWriter(&buf)
-	writer.WriteField("message", "Analyze this large image")
-	writer.WriteField("project_id", projectID)
-
-	part, err := writer.CreateFormFile("attachments", "large-image.png")
-	require.NoError(t, err)
-	part.Write(largeData)
-	writer.Close()
-
-	req := httptest.NewRequest(http.MethodPost, "/api/chat/message", &buf)
-	req.Header.Set("Content-Type", writer.FormDataContentType())
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	// Should reject with 413 Request Entity Too Large
-	assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
-}
-
 func TestChatImageAnalysis_MixedAttachments(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()

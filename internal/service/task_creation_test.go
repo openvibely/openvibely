@@ -42,16 +42,8 @@ func TestExecuteTaskCreations(t *testing.T) {
 
 	summary := ExecuteTaskCreations(context.Background(), requests, project.ID, taskSvc)
 
-	if summary == "" {
-		t.Fatal("expected non-empty summary")
-	}
 	if !strings.Contains(summary, "Created 2 task(s)") {
 		t.Errorf("expected summary to contain 'Created 2 task(s)', got %q", summary)
-	}
-
-	// Verify summary includes task IDs for clickable links
-	if !strings.Contains(summary, "[TASK_ID:") {
-		t.Errorf("expected summary to contain [TASK_ID: markers for clickable links, got %q", summary)
 	}
 
 	// Verify tasks were actually created in the database
@@ -299,9 +291,6 @@ func TestExecuteTaskEdits(t *testing.T) {
 
 	summary := ExecuteTaskEdits(context.Background(), requests, project.ID, taskSvc, nil, "")
 
-	if summary == "" {
-		t.Fatal("expected non-empty summary")
-	}
 	if !strings.Contains(summary, "Edited 1 task(s)") {
 		t.Errorf("expected summary to contain 'Edited 1 task(s)', got %q", summary)
 	}
@@ -805,9 +794,6 @@ func TestExecuteTaskEdits_AgentReassignment(t *testing.T) {
 
 	summary := ExecuteTaskEdits(context.Background(), requests, project.ID, taskSvc, nil, "")
 
-	if summary == "" {
-		t.Fatal("expected non-empty summary")
-	}
 	if !strings.Contains(summary, "Edited 1 task(s)") {
 		t.Errorf("expected summary to contain 'Edited 1 task(s)', got %q", summary)
 	}
@@ -920,9 +906,6 @@ func TestExecuteTaskEdits_AgentConfigIDAlias(t *testing.T) {
 
 	summary := ExecuteTaskEdits(context.Background(), requests, project.ID, taskSvc, nil, "")
 
-	if summary == "" {
-		t.Fatal("expected non-empty summary")
-	}
 	if !strings.Contains(summary, "Edited 1 task(s)") {
 		t.Errorf("expected summary to contain 'Edited 1 task(s)', got %q", summary)
 	}
@@ -1322,9 +1305,6 @@ func TestExecuteTaskEdits_WithAttachments(t *testing.T) {
 
 	summary := ExecuteTaskEdits(context.Background(), requests, project.ID, taskSvc, attachmentRepo, uploadsDir)
 
-	if summary == "" {
-		t.Fatal("expected non-empty summary")
-	}
 	if !strings.Contains(summary, "Edited 1 task(s)") {
 		t.Errorf("expected summary to contain 'Edited 1 task(s)', got %q", summary)
 	}
@@ -1476,9 +1456,6 @@ func TestExecuteTaskExecutions(t *testing.T) {
 
 	summary := ExecuteTaskExecutions(context.Background(), requests, project.ID, taskSvc)
 
-	if summary == "" {
-		t.Fatal("expected non-empty summary")
-	}
 	if !strings.Contains(summary, "Executed 2 task(s)") {
 		t.Errorf("expected summary to contain 'Executed 2 task(s)', got %q", summary)
 	}
@@ -1966,9 +1943,6 @@ func TestExecuteTaskExecutions_PriorityOnly(t *testing.T) {
 
 	summary := ExecuteTaskExecutions(context.Background(), requests, project.ID, taskSvc)
 
-	if summary == "" {
-		t.Fatal("expected non-empty summary")
-	}
 	if !strings.Contains(summary, "Executed 3 task(s)") {
 		t.Errorf("expected summary to contain 'Executed 3 task(s)', got %q", summary)
 	}

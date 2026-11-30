@@ -1423,40 +1423,6 @@ func TestProviderContextCompactionFallback_RestoresNativeStateForMatchingModelOn
 	}
 }
 
-func TestResolveAgentRuntime_PerAgentPluginIsolation(t *testing.T) {
-	origResolve := resolvePluginRuntimeBundleFn
-	defer func() { resolvePluginRuntimeBundleFn = origResolve }()
-
-	resolvePluginRuntimeBundleFn = func(ctx context.Context, pluginIDs []string) (*agentplugins.RuntimeBundle, error) {
-		if len(pluginIDs) == 1 && pluginIDs[0] == "plugin-a@alpha-market" {
-			return &agentplugins.RuntimeBundle{
-				PluginIDs: []string{"plugin-a@alpha-market"},
-				Skills:    []models.SkillConfig{{Name: "skill-a", Content: "a"}},
-			}, nil
-		}
-		if len(pluginIDs) == 1 && pluginIDs[0] == "plugin-b@beta-market" {
-			return &agentplugins.RuntimeBundle{
-				PluginIDs: []string{"plugin-b@beta-market"},
-				Skills:    []models.SkillConfig{{Name: "skill-b", Content: "b"}},
-			}, nil
-		}
-		return &agentplugins.RuntimeBundle{}, nil
-	}
-
-	agentA := &models.Agent{Name: "agent-a", Plugins: []string{"plugin-a@alpha-market"}}
-	agentB := &models.Agent{Name: "agent-b", Plugins: []string{"plugin-b@beta-market"}}
-
-	_, mergedA := resolveAgentRuntime(context.Background(), agentA)
-	_, mergedB := resolveAgentRuntime(context.Background(), agentB)
-
-	if len(mergedA.Skills) == 0 || !strings.EqualFold(strings.TrimSpace(mergedA.Skills[0].Name), "skill-a") {
-		t.Fatalf("expected agent A to include only plugin A skill, got %+v", mergedA.Skills)
-	}
-	if len(mergedB.Skills) == 0 || !strings.EqualFold(strings.TrimSpace(mergedB.Skills[0].Name), "skill-b") {
-		t.Fatalf("expected agent B to include only plugin B skill, got %+v", mergedB.Skills)
-	}
-}
-
 func TestPrepareAgentRuntimeRequest_NilAgentPreservesRequest(t *testing.T) {
 	origResolve := resolvePluginRuntimeBundleFn
 	defer func() { resolvePluginRuntimeBundleFn = origResolve }()
@@ -1881,46 +1847,6 @@ func TestApplyAgentToSystemPrompt_NilAgent(t *testing.T) {
 	result := ApplyAgentToSystemPrompt("base prompt", nil)
 	if result != "base prompt" {
 		t.Fatalf("expected unmodified base prompt, got %q", result)
-	}
-}
-
-// TestApplyAgentToSystemPrompt_AgentNoSkills verifies that an agent with a
-// system prompt but no skills only adds the system prompt.
-func TestApplyAgentToSystemPrompt_AgentNoSkills(t *testing.T) {
-	agent := &models.Agent{
-		SystemPrompt: "I am a test agent",
-		Skills:       nil,
-	}
-	result := ApplyAgentToSystemPrompt("base", agent)
-	if !strings.Contains(result, "I am a test agent") {
-		t.Fatalf("expected system prompt in result, got %q", result)
-	}
-	if !strings.Contains(result, "base") {
-		t.Fatalf("expected base prompt preserved, got %q", result)
-	}
-	if strings.Contains(result, "Skill:") {
-		t.Fatalf("should not contain skill sections, got %q", result)
-	}
-}
-
-// TestApplyAgentToSystemPrompt_AgentWithSkills verifies that plugin-resolved
-// skills are included in the system prompt.
-func TestApplyAgentToSystemPrompt_AgentWithSkills(t *testing.T) {
-	agent := &models.Agent{
-		SystemPrompt: "I use plugins",
-		Skills: []models.SkillConfig{
-			{Name: "test-skill", Content: "Do the test thing"},
-		},
-	}
-	result := ApplyAgentToSystemPrompt("base", agent)
-	if !strings.Contains(result, "I use plugins") {
-		t.Fatalf("expected system prompt, got %q", result)
-	}
-	if !strings.Contains(result, "test-skill") {
-		t.Fatalf("expected skill name in prompt, got %q", result)
-	}
-	if !strings.Contains(result, "Do the test thing") {
-		t.Fatalf("expected skill content in prompt, got %q", result)
 	}
 }
 

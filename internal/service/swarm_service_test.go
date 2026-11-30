@@ -1504,18 +1504,6 @@ Here is the bounded plan:
 	}
 }
 
-func TestParsePlannerOutputJSONExtractsFencedPlannerObject(t *testing.T) {
-	raw := "Planner output:\n```json\n{" + `"workers":[{"title":"Backend worker","prompt":"Do backend","worker_kind":"backend","ownership":["internal/service"],"isolation":"worktree","write_scope":["internal/service"],"required":true}],"reviewer_prompt":"Review","merger_prompt":"Integrate"` + "}\n```"
-
-	out, err := ParsePlannerOutputJSON(raw)
-	if err != nil {
-		t.Fatalf("ParsePlannerOutputJSON: %v", err)
-	}
-	if len(out.Workers) != 1 || out.Workers[0].Title != "Backend worker" {
-		t.Fatalf("parsed wrong planner output: %#v", out)
-	}
-}
-
 func TestParsePlannerOutputJSONPrefersFinalPlannerObject(t *testing.T) {
 	raw := "Earlier transcript contained a stale candidate:\n" +
 		`{"workers":[{"title":"Stale worker","prompt":"Do the old plan","worker_kind":"backend","ownership":["old"],"isolation":"worktree","write_scope":["old"],"required":true}],"reviewer_prompt":"Review stale","merger_prompt":"Integrate stale"}` +

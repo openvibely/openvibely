@@ -52,17 +52,6 @@ func TestCreateProject_EnterpriseRepositoryRequiresGlobalAPIEndpoint(t *testing.
 	}
 }
 
-func TestHome_Redirect(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	rec := tc.HTTP().Get("/").Execute()
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("expected 303, got %d", rec.Code)
-	}
-	if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, "/tasks/new") {
-		t.Errorf("expected redirect to /tasks/new, got %q", loc)
-	}
-}
-
 func TestHome_WithProjectID(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	rec := tc.HTTP().Get("/?project_id=abc123").Execute()
@@ -260,19 +249,6 @@ func TestUpdateProject_Success_HTMX(t *testing.T) {
 	}
 	if rec.Header().Get("HX-Refresh") != "true" {
 		t.Errorf("expected HX-Refresh header to be set")
-	}
-}
-
-func TestUpdateProject_Success_Redirect(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	project := tc.CreateProject().WithName("Old Name").Build()
-
-	rec := tc.HTTP().Put("/projects/" + project.ID).WithForm(url.Values{
-		"name":        {"New Name"},
-		"repo_source": {"local"},
-	}).Execute()
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("expected 303, got %d body=%s", rec.Code, rec.Body.String())
 	}
 }
 

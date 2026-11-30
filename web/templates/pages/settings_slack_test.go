@@ -29,9 +29,6 @@ func TestSettingsContent_RendersSlackMenuCardAndModal(t *testing.T) {
 	}
 
 	out := buf.String()
-	if !strings.Contains(out, "Slack") {
-		t.Fatal("expected Slack label to render")
-	}
 	if !strings.Contains(out, `data-channel-type="slack"`) {
 		t.Fatal("expected active Slack card")
 	}

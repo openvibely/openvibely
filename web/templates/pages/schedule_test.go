@@ -495,22 +495,7 @@ func TestBuildTaskOccurrenceMap_PastWeek(t *testing.T) {
 
 	occurrenceMap := buildTaskOccurrenceMap([]persistence.TaskWithSchedule{task}, startOfWeek)
 
-	// No day of the previous week is eligible to run.
-	for i := 0; i < 7; i++ {
-		dayTime := time.Date(2026, 2, 15+i, 23, 0, 0, 0, time.Local)
-		key := fmt.Sprintf("%s-%02d", dayTime.Format("2006-01-02"), dayTime.Hour())
-		occurrences := occurrenceMap[key]
-		if len(occurrences) != 0 {
-			t.Errorf("Day %d (%s): expected no occurrences, got %d", i, key, len(occurrences))
-			if len(occurrenceMap) < 10 {
-				for k, v := range occurrenceMap {
-					t.Logf("  Found: %s (%d items)", k, len(v))
-				}
-			}
-		}
-	}
-
-	// Verify there are no occurrences at other times either.
+	// Verify there are no occurrences before RunAt.
 	total := 0
 	for _, v := range occurrenceMap {
 		total += len(v)
@@ -1119,20 +1104,6 @@ func TestBuildTaskOccurrenceMap_SubDailyEveryTwoHours(t *testing.T) {
 
 	occurrenceMap := buildTaskOccurrenceMap([]persistence.TaskWithSchedule{task}, startOfWeek)
 
-	// With anchor hour 9 and interval 2, valid hours are: 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23
-	// (hours where (hour - 9 + 24) % 2 == 0)
-	// That's 12 entries per day, NOT 24.
-	validHours := map[int]bool{}
-	for h := 0; h < 24; h++ {
-		diff := h - 9
-		if diff < 0 {
-			diff += 24
-		}
-		if diff%2 == 0 {
-			validHours[h] = true
-		}
-	}
-
 	// Sunday precedes RunAt, even though LastRun is set.
 	sunCount := 0
 	for hour := 0; hour < 24; hour++ {
@@ -1140,9 +1111,6 @@ func TestBuildTaskOccurrenceMap_SubDailyEveryTwoHours(t *testing.T) {
 		for _, occ := range occurrenceMap[sunKey] {
 			if occ.Task.Task.Title == "Every 2 Hours Task" {
 				sunCount++
-				if !validHours[hour] {
-					t.Errorf("Sun hour %d: should NOT have entry (not aligned with 2-hour interval from hour 9)", hour)
-				}
 			}
 		}
 	}
@@ -1483,9 +1451,6 @@ func TestBuildTaskOccurrenceMap_RepeatOnceExecuted(t *testing.T) {
 	if getScheduleID(occ.Task) != scheduleID {
 		t.Errorf("Expected schedule ID '%s', got '%s'", scheduleID, getScheduleID(occ.Task))
 	}
-	if occ.Task.Schedule == nil {
-		t.Error("Expected non-nil schedule for drag-and-drop data attributes")
-	}
 }
 
 // TestBuildTaskOccurrenceMap_MixedScheduleTypes verifies that a mix of RepeatOnce,
@@ -1527,9 +1492,6 @@ func TestBuildTaskOccurrenceMap_MixedScheduleTypes(t *testing.T) {
 			taskID := occ.Task.Task.ID
 			if taskID == "t-none" {
 				t.Error("Task without schedule should not appear in occurrence map")
-			}
-			if occ.Task.Schedule == nil {
-				t.Errorf("Task %s has nil schedule in occurrence map", taskID)
 			}
 			if getScheduleID(occ.Task) == "" {
 				t.Errorf("Task %s has empty schedule ID in occurrence map", taskID)

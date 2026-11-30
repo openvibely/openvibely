@@ -268,11 +268,7 @@ func TestPrepareLifecycleTurn_AfterCompleteDoesNotRebuildFromExecutions(t *testi
 	if string(encoded) != `{"messages":[{"role":"user","content":"current compacted request"}]}` {
 		t.Fatalf("expected only provided chat context, got %s", encoded)
 	}
-	for _, forbidden := range []string{"diff_output", "error_message", "status", "execution_id", "task_id", "truncated", "initial user request"} {
-		if strings.Contains(string(encoded), forbidden) {
-			t.Fatalf("chat context should not include %q: %s", forbidden, encoded)
-		}
-	}
+
 }
 
 func TestPrepareLifecycleTurn_AfterCompleteSkipsHooksForCancellation(t *testing.T) {

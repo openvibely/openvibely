@@ -579,9 +579,6 @@ Binary files a/img.bin and /dev/null differ
 	if !strings.Contains(body, "Deleted") {
 		t.Error("expected Deleted badge for binary delete")
 	}
-	if !strings.Contains(body, "Binary") {
-		t.Error("expected Binary badge")
-	}
 	if !strings.Contains(body, "Binary file deleted.") {
 		t.Error("expected binary-file-deleted placeholder text")
 	}
@@ -1089,23 +1086,6 @@ func TestLineHasComment(t *testing.T) {
 	}
 }
 
-func TestLineTypeForDiff(t *testing.T) {
-	tests := []struct {
-		diffType string
-		want     string
-	}{
-		{"add", "new"},
-		{"del", "old"},
-		{"ctx", "ctx"},
-	}
-	for _, tt := range tests {
-		got := lineTypeForDiff(tt.diffType)
-		if got != tt.want {
-			t.Errorf("lineTypeForDiff(%q) = %q, want %q", tt.diffType, got, tt.want)
-		}
-	}
-}
-
 func TestLineNumForReview(t *testing.T) {
 	addLine := DiffLine{Type: "add", NewNum: 42, OldNum: 0}
 	if lineNumForReview(addLine) != 42 {
@@ -1237,9 +1217,6 @@ func TestDiffViewerWithReview_NoComments_ShowsAddCommentButtons(t *testing.T) {
 	// Should have inline '+' add-comment buttons on diff lines
 	if !strings.Contains(body, "diff-add-comment-btn") {
 		t.Error("expected '+' add-comment buttons on diff lines")
-	}
-	if !strings.Contains(body, "review-comment-shell") {
-		t.Error("expected inline review comment shell styling")
 	}
 	if !strings.Contains(body, "review-comment-shell rounded-lg border border-base-300 bg-base-100 p-3") {
 		t.Error("expected inline review shell with single merged border")

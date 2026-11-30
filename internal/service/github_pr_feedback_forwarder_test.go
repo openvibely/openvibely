@@ -749,31 +749,6 @@ func TestGitHubPRFeedbackForwarderConcurrentPassesKeepCachesIndependentAndQueueO
 	}
 }
 
-func TestGitHubPRFeedbackForwarderCachesLookupButRechecksEachAdmission(t *testing.T) {
-	for _, itemCount := range []int{1, 10, 100} {
-		t.Run(fmt.Sprintf("feedback_items=%d", itemCount), func(t *testing.T) {
-			fixture := newGitHubPRFeedbackForwarderFixture(t, []string{"alice"}, nil)
-			fixture.provider.itemsFn = func() []GitHubPullRequestFeedback {
-				return realisticGitHubPRFeedbackItems(itemCount, []string{"Alice", "alice"}, "query-count")
-			}
-			fixture.counter.Reset()
-			fixture.counter.SetEnabled(true)
-			result, err := fixture.forwarder.ForwardAuthorizedFeedback(context.Background(), fixture.project.ID, githubPRFeedbackTestRepo())
-			fixture.counter.SetEnabled(false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(result.Forwarded) != itemCount {
-				t.Fatalf("forwarded = %d, want %d", len(result.Forwarded), itemCount)
-			}
-			// One cached service lookup plus one current check per queue transaction.
-			if got := fixture.counter.Snapshot().GitHubAuthorizationReads; got != 1+itemCount {
-				t.Fatalf("authorization selects = %d, want %d", got, 1+itemCount)
-			}
-		})
-	}
-}
-
 func BenchmarkGitHubPRFeedbackForwarderAuthorizationCache(b *testing.B) {
 	for _, itemCount := range []int{1, 10, 100} {
 		b.Run(fmt.Sprintf("feedback_items=%d/current", itemCount), func(b *testing.B) {

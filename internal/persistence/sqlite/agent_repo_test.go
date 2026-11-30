@@ -405,7 +405,4 @@ func TestAgentRepoGetByIDsReturnsOnlyRequestedExistingAgents(t *testing.T) {
 	if len(agents) != 2 || agents[first.ID].Name != "Batch One" || agents[second.ID].Name != "Batch Two" {
 		t.Fatalf("agents = %#v", agents)
 	}
-	if _, ok := agents["missing"]; ok {
-		t.Fatalf("missing ID should not be present: %#v", agents)
-	}
 }

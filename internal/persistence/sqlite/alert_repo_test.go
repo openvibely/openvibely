@@ -50,36 +50,6 @@ func TestAlertRepo_Create(t *testing.T) {
 	}
 }
 
-func TestAlertRepo_ListByProject(t *testing.T) {
-	db := testutil.NewTestDB(t)
-	alertRepo := NewAlertRepo(db)
-	projectRepo := NewProjectRepo(db)
-
-	project := createTestProject(t, projectRepo)
-
-	// Create two alerts
-	for i := 0; i < 2; i++ {
-		a := &models.Alert{
-			ProjectID: project.ID,
-			Type:      models.AlertTaskFailed,
-			Severity:  models.SeverityError,
-			Title:     "Task failed",
-			Message:   "Error details",
-		}
-		if err := alertRepo.Create(context.Background(), a); err != nil {
-			t.Fatalf("creating alert: %v", err)
-		}
-	}
-
-	alerts, err := alertRepo.ListByProject(context.Background(), project.ID, 50)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(alerts) != 2 {
-		t.Fatalf("expected 2 alerts, got %d", len(alerts))
-	}
-}
-
 func TestAlertRepo_CountUnread(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	alertRepo := NewAlertRepo(db)

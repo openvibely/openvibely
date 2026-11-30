@@ -577,9 +577,6 @@ func TestAutomationSavePreviewExcludesCustomNativeImplementationPlaceholderTask(
 		{Operation: "create", ResourceType: "task", Name: "Approved inbox"},
 		{Operation: "create", ResourceType: "schedule", Name: "Approved inbox"},
 	}, plan.Effects)
-	for _, effect := range plan.Effects {
-		require.False(t, effect.Name == "Implementation" && effect.ResourceType == "task", "Native implementation is projection-only")
-	}
 }
 
 func TestAutomationCompiledCustomNativeInboxScopeIsLimitedToItsApprovalBranch(t *testing.T) {

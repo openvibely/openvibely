@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 )
@@ -216,33 +215,6 @@ func TestHandler_TasksPage_NoDialogContainer_Refactored(t *testing.T) {
 		StatusCode(http.StatusOK).
 		NotContains(`id="task-dialog-container"`).
 		NotContains(`task_detail_modal`)
-}
-
-// TestHandler_ScheduleCreation_Refactored demonstrates schedule testing
-func TestHandler_ScheduleCreation_Refactored(t *testing.T) {
-	tc := NewStoreTestContext(t)
-
-	project := tc.CreateProject().Build()
-	task := tc.CreateTask(project.ID).
-		WithCategory(models.CategoryScheduled).
-		Build()
-
-	// Create schedule for tomorrow at 3 PM
-	runAt := time.Now().Add(24 * time.Hour).Round(time.Hour).Add(15 * time.Hour)
-
-	schedule := tc.CreateSchedule(task.ID).
-		WithRunAt(runAt).
-		WithRepeatType(models.RepeatDaily).
-		WithRepeatInterval(2).
-		Build()
-
-	// Verify schedule properties
-	if schedule.RepeatType != models.RepeatDaily {
-		t.Errorf("expected daily repeat, got %v", schedule.RepeatType)
-	}
-	if schedule.RepeatInterval != 2 {
-		t.Errorf("expected interval 2, got %d", schedule.RepeatInterval)
-	}
 }
 
 // TestHandler_TaskThreadFollowup_Refactored shows complex interaction test

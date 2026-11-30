@@ -405,9 +405,6 @@ func TestLLMService_TriggerTaskChain_BlockedChildPreCreatedAndActivated(t *testi
 	if activatedChild.Status != models.StatusPending {
 		t.Errorf("Expected activated child status=pending, got %s", activatedChild.Status)
 	}
-	if activatedChild.Prompt == "Waiting for parent task to complete..." {
-		t.Error("Expected child prompt to be updated with parent output, but still has placeholder")
-	}
 	expectedPrompt := "Continue with:\n\nThe result is 42"
 	if activatedChild.Prompt != expectedPrompt {
 		t.Errorf("Expected prompt=%q, got %q", expectedPrompt, activatedChild.Prompt)

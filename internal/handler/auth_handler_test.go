@@ -202,17 +202,6 @@ func TestAuthLogout_ClearsCookieAndRedirects(t *testing.T) {
 	}
 }
 
-func TestAuthMe_UnauthenticatedReturns401(t *testing.T) {
-	_, e := authTestHandler(t)
-	req := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401, got %d", rec.Code)
-	}
-}
-
 func TestAuthMe_LocalSessionMatrix(t *testing.T) {
 	h, e := authTestHandler(t)
 	cfg := *h.authCfg

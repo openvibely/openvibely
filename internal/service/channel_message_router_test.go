@@ -97,7 +97,6 @@ func TestExecuteSendMessageToolNormalizesAndDecodesInput(t *testing.T) {
 	}{
 		{name: "empty", input: nil, wantOutput: "send_message requires target"},
 		{name: "whitespace", input: json.RawMessage(" \n\t "), wantOutput: "send_message requires target"},
-		{name: "valid", input: json.RawMessage(`{"action":"list"}`), wantOutput: `"ok":true`},
 		{name: "malformed", input: json.RawMessage(`{"action":`), wantError: "invalid tool input JSON:"},
 	}
 

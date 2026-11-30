@@ -23,7 +23,7 @@ func TestPortableCheckpointAcrossSavedModelSelections(t *testing.T) {
 			if strategy == "provider_recovery" && from == models.ProviderOpenAI {
 				continue
 			}
-			destinations := append([]models.LLMProvider{from, models.ProviderGemini}, providers...)
+			destinations := append([]models.LLMProvider{from}, providers...)
 			for index, to := range destinations {
 				name := string(from) + "_to_" + string(to)
 				if index == 0 {

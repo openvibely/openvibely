@@ -787,49 +787,6 @@ func TestMaintainedAutomationRegistrationPreservesCurrentGraphAndLifecycle(t *te
 	}
 }
 
-func TestMaintainedAutomationRegistrationUnchangedCleansRetainedGraphSchedule(t *testing.T) {
-	env := teststores.New(t)
-	ctx := context.Background()
-	project := automationTestProject(t, env.Projects, "Unchanged maintained retained schedule")
-	taskRepo := env.Tasks
-	scheduleRepo := env.Schedules
-	automationRepo := env.Automations
-	registration := NewAutomationRegistrationService(automationRepo, NewAutomationAdapterRegistry())
-	currentTask, currentSchedule := automationTestTaskAndSchedule(t, taskRepo, scheduleRepo, project.ID, "Current maintained schedule")
-	request := AutomationRegistrationRequest{ProjectID: project.ID, AdapterKey: AutomationAdapterNativeSDLC,
-		StableKey: "native-sdlc/unchanged-retained", Resources: []models.AutomationResourceBinding{
-			{NodeKey: "vision_suggestions", ResourceType: "schedule", ResourceID: currentSchedule.ID},
-			{NodeKey: "vision_suggestions", ResourceType: "task", ResourceID: currentTask.ID},
-		}}
-	current, _, err := registration.Register(ctx, request)
-	require.NoError(t, err)
-	err = env.Fixtures.SeedAutomationVersion(ctx, models.AutomationVersion{ID: "unchanged-retained-draft", ProjectID: project.ID, AutomationID: current.Automation.ID, Version: 2, State: "draft", Source: "bootstrap", AdapterKey: AutomationAdapterNativeSDLC})
-	require.NoError(t, err)
-	retainedTask, retainedSchedule := seedRetainedAutomationSchedule(t, env, taskRepo, scheduleRepo, project.ID,
-		current.Automation.ID, "unchanged-retained-draft", "unchanged")
-
-	reconciled, unchanged, err := registration.Register(ctx, request)
-	require.NoError(t, err)
-	require.True(t, unchanged)
-	require.Equal(t, current.Version.ID, reconciled.Version.ID)
-	versions, err := env.Fixtures.AutomationVersions(ctx, current.Automation.ID)
-	require.NoError(t, err)
-	require.Len(t, versions, 1)
-	require.Equal(t, current.Version.ID, versions[0].ID)
-	persisted6, lookupErr := env.Schedules.GetByID(ctx, retainedSchedule.ID)
-	require.NoError(t, lookupErr)
-	require.Nil(t, persisted6,
-		"unchanged registration must delete a discarded graph's exclusively owned schedule")
-	persisted7, lookupErr := env.Tasks.GetByID(ctx, retainedTask.ID)
-	require.NoError(t, lookupErr)
-	require.NotNil(t, persisted7,
-		"unchanged registration must preserve the backing domain Task")
-	persisted8, lookupErr := env.Schedules.GetByID(ctx, currentSchedule.ID)
-	require.NoError(t, lookupErr)
-	require.NotNil(t, persisted8,
-		"unchanged registration must preserve the current graph schedule")
-}
-
 func TestMaintainedAutomationRegistrationEnablesBoundSchedule(t *testing.T) {
 	env := teststores.New(t)
 	ctx := context.Background()

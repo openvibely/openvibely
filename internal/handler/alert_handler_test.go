@@ -552,21 +552,6 @@ func TestHandler_MarkAlertRead(t *testing.T) {
 		assertContains(t, rec, "2 unread")
 	})
 
-	t.Run("triggers alert update", func(t *testing.T) {
-		h, e, _ := setupTestHandler(t)
-		project := createProject(t, h, "Test Project")
-		alert := createAlert(t, h, project.ID, "Alert")
-
-		req := httptest.NewRequest(http.MethodPatch, "/alerts/"+alert.ID+"/read?project_id="+project.ID, nil)
-		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
-		c.SetParamNames("id")
-		c.SetParamValues(alert.ID)
-
-		err := h.MarkAlertRead(c)
-		require.NoError(t, err)
-		assertAlertBadgeUpdate(t, rec)
-	})
 }
 
 func TestHandler_MarkAllAlertsRead(t *testing.T) {
@@ -735,22 +720,6 @@ func TestHandler_DeleteAlert(t *testing.T) {
 		assertContains(t, rec, alert2.Title)
 	})
 
-	t.Run("triggers alert update", func(t *testing.T) {
-		h, e, _ := setupTestHandler(t)
-		project := createProject(t, h, "Test Project")
-		alert := createAlert(t, h, project.ID, "Alert")
-
-		req := httptest.NewRequest(http.MethodDelete, "/alerts/"+alert.ID+"?project_id="+project.ID, nil)
-		req.Header.Set("HX-Request", "true")
-		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
-		c.SetParamNames("id")
-		c.SetParamValues(alert.ID)
-
-		err := h.DeleteAlert(c)
-		require.NoError(t, err)
-		assertAlertBadgeUpdate(t, rec)
-	})
 }
 
 func TestHandler_GetPendingAlertCountIsProjectScoped(t *testing.T) {

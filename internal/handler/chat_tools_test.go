@@ -173,13 +173,6 @@ func TestExecuteChatTaskCreations_InvalidCategory(t *testing.T) {
 	}
 }
 
-func TestExecuteChatTaskCreations_Empty(t *testing.T) {
-	_, summary := service.ExecuteTaskCreationsWithReturn(context.Background(), nil, "proj1", nil)
-	if summary != "" {
-		t.Errorf("expected empty summary for nil requests, got %q", summary)
-	}
-}
-
 func TestBuildTaskContextString(t *testing.T) {
 	tasks := []models.Task{
 		{ID: "abc123", Title: "Auth system", Category: models.CategoryActive, Status: models.StatusRunning, Priority: 2, Prompt: "Implement auth"},
@@ -240,13 +233,6 @@ func TestBuildTaskContextString_VeryLongPromptTruncated(t *testing.T) {
 	// Should contain the first 500 chars
 	if !contains(result, longPrompt[:500]) {
 		t.Errorf("expected first 500 chars of prompt to be included")
-	}
-}
-
-func TestBuildTaskContextString_Empty(t *testing.T) {
-	result := service.BuildTaskContextString(nil)
-	if !contains(result, "No tasks exist") {
-		t.Errorf("expected empty message, got %q", result)
 	}
 }
 
@@ -363,13 +349,6 @@ func TestExecuteChatTaskEdits_TaskNotFound(t *testing.T) {
 
 	if !contains(summary, "Failed to edit 1 task(s)") {
 		t.Errorf("expected failure summary, got %q", summary)
-	}
-}
-
-func TestExecuteChatTaskEdits_Empty(t *testing.T) {
-	summary := executeChatTaskEdits(context.Background(), nil, "proj1", nil, nil, "")
-	if summary != "" {
-		t.Errorf("expected empty summary for nil requests, got %q", summary)
 	}
 }
 

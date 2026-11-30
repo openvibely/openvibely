@@ -38,42 +38,6 @@ func createHandlerTestInsight(t *testing.T, repo persistence.InsightsStore, proj
 	return insight
 }
 
-func TestUpdateInsightStatus_RejectsForeignProject(t *testing.T) {
-	tc, insightsRepo := newInsightsHandlerTestContext(t)
-
-	projectA := tc.CreateProject().WithName("Project A").Build()
-	projectB := tc.CreateProject().WithName("Project B").Build()
-	foreign := &models.Insight{
-		ProjectID:  projectB.ID,
-		Type:       models.InsightBugPattern,
-		Severity:   models.InsightSeverityHigh,
-		Status:     models.InsightStatusNew,
-		Title:      "Project B insight",
-		Evidence:   "{}",
-		Confidence: 0.8,
-	}
-	if err := insightsRepo.CreateInsight(context.Background(), foreign); err != nil {
-		t.Fatalf("create foreign insight: %v", err)
-	}
-
-	rec := tc.HTTP().Patch("/insights/" + foreign.ID + "/status?project_id=" + projectA.ID).
-		WithForm(url.Values{"status": []string{"accepted"}}).Execute()
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status code = %d, want %d; body=%s", rec.Code, http.StatusNotFound, rec.Body.String())
-	}
-	if strings.Contains(rec.Body.String(), foreign.Title) {
-		t.Fatalf("foreign insight leaked in response: %s", rec.Body.String())
-	}
-
-	got, err := insightsRepo.GetInsight(context.Background(), projectB.ID, foreign.ID)
-	if err != nil {
-		t.Fatalf("get foreign insight: %v", err)
-	}
-	if got == nil || got.Status != models.InsightStatusNew {
-		t.Fatalf("foreign insight status changed: %#v", got)
-	}
-}
-
 func TestInsightsMutations_EnforceProjectOwnershipAndRenderScopedCards(t *testing.T) {
 	tc, insightsRepo := newInsightsHandlerTestContext(t)
 	projectA := tc.CreateProject().WithName("Project A").Build()

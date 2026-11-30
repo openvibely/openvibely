@@ -36,11 +36,6 @@ func TestProjectRepo_ListAPIProjectsUsesCompactProjection(t *testing.T) {
 	if query != "select id, name, repo_path, repo_url, created_at from projects where id != '__all_projects__' order by is_default desc, name asc" {
 		t.Fatalf("ListAPIProjects query = %q", query)
 	}
-	for _, omitted := range []string{"description", "default_agent_config_id", "max_workers", "updated_at"} {
-		if strings.Contains(query, omitted) {
-			t.Errorf("compact API query selected omitted column %q: %s", omitted, query)
-		}
-	}
 
 	var compactFound bool
 	for _, project := range projects {

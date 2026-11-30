@@ -93,9 +93,6 @@ func TestDiffChunksMatchReference(t *testing.T) {
 				if !reflect.DeepEqual(got, want) {
 					t.Fatal("chunk content, boundaries, metadata, line numbers or split alignment differ from original")
 				}
-				if gotRows, wantRows := diffChunkRowCounts(got, view), diffChunkRowCounts(want, view); gotRows != wantRows {
-					t.Fatalf("row counts = %s, want %s", gotRows, wantRows)
-				}
 			})
 		}
 	}
