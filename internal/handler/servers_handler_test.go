@@ -473,3 +473,41 @@ func TestServerIconPersistence(t *testing.T) {
 	require.Equal(t, http.StatusOK, save(id, "", true))
 	require.Empty(t, get())
 }
+
+type testLocalBackend struct{ enabled bool }
+
+func (l *testLocalBackend) Mode() string {
+	if l.enabled {
+		return "on"
+	}
+	return "off"
+}
+func (l *testLocalBackend) SetEnabled(enabled bool) error { l.enabled = enabled; return nil }
+
+func TestServersLocalServicesAvailableInWebAndDesktop(t *testing.T) {
+	for _, desktop := range []bool{false, true} {
+		t.Run(fmt.Sprintf("desktop=%t", desktop), func(t *testing.T) {
+			h, e := setupHubHandler(t)
+			h.desktopMode = desktop
+			local := &testLocalBackend{enabled: true}
+			h.SetLocalBackendController(local)
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, serversRequest(http.MethodGet, "/servers", nil))
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), `aria-label="Run Local services" checked`)
+			for _, enabled := range []bool{false, true} {
+				rec = httptest.NewRecorder()
+				e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers/local-backend", url.Values{"enabled": {fmt.Sprint(enabled)}}))
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				require.Equal(t, enabled, local.enabled)
+				require.Contains(t, rec.Body.String(), "Run Local services")
+			}
+			req := serversRequest(http.MethodPost, "/servers/local-backend", url.Values{})
+			req.Header.Set("Origin", "https://other.example")
+			rec = httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusForbidden, rec.Code)
+			require.True(t, local.enabled)
+		})
+	}
+}

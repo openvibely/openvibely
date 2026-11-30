@@ -613,7 +613,10 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	workerSvc.SetUpdateWorkTracker(updateTracker)
 	llmSvc.SetUpdateWorkTracker(updateTracker)
 	local := &localBackend{worker: workerSvc}
-	local.enabled.Store(cfg.Mode != config.ModeDesktop || localBackendEnabledFromEnv())
+	if err := local.configure(context.Background(), cfg.Mode, stores.Settings); err != nil {
+		closeDatabase()
+		return nil, fmt.Errorf("loading local services setting: %w", err)
+	}
 	workerSvc.SetAdmissionGate(func() bool { return updateDrain.Admit() && local.Enabled() })
 	updateTracker.SetAdmissionGate(local.Enabled)
 	local.active = func() int { return updateTracker.Active().Total() }
@@ -1367,10 +1370,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	// have been offered for promotion. Repository admission guards remain authoritative
 	// if recovery and a later scan overlap.
 	local.ctx, local.scheduler = srvCtx, schedulerSvc
-	if cfg.Mode == config.ModeDesktop {
-		local.persist = persistDesktopLocalBackend
-		h.SetLocalBackendController(local)
-	}
+	h.SetLocalBackendController(local)
 	local.start()
 	h.RegisterRoutes(e)
 

@@ -28,7 +28,7 @@ func (h *Handler) serversPageData(c echo.Context) (pages.ServersPageData, error)
 		Reconnect:   c.QueryParam("reconnect"),
 		DesktopMode: h.desktopMode,
 	}
-	if h.desktopMode && h.localBackend != nil {
+	if h.localBackend != nil {
 		data.LocalBackend = h.localBackend.Mode()
 	}
 	return data, nil
@@ -171,7 +171,7 @@ func (h *Handler) SaveServer(c echo.Context) error {
 		h.remoteSessions.dropServer(servers[index].ID)
 	}
 	saved := servers[index]
-	if form.enabled && (form.password != "" || form.username == "") {
+	if form.enabled && form.password != "" {
 		if err := h.connectServer(c, saved, form.password); err != nil {
 			c.Response().Header().Set("HX-Retarget", "#servers-card-list")
 			c.Response().Header().Set("HX-Reswap", "outerHTML")
@@ -220,7 +220,7 @@ func (h *Handler) ConnectServer(c echo.Context) error {
 	if !server.Enabled {
 		return serverFormError(c, "This server is disabled.")
 	}
-	if server.Username != "" && c.FormValue("password") == "" {
+	if c.FormValue("password") == "" {
 		return serverFormError(c, "Enter the password to sign in.")
 	}
 	if err := h.connectServer(c, *server, c.FormValue("password")); err != nil {
@@ -299,12 +299,12 @@ func (h *Handler) ServerSSOStart(c echo.Context) error {
 	return c.Redirect(http.StatusFound, server.URL+"/auth/sso/start")
 }
 
-// UpdateLocalBackend persists the desktop local-backend mode.
+// UpdateLocalBackend persists the local service mode.
 func (h *Handler) UpdateLocalBackend(c echo.Context) error {
 	if err := h.requireServersAdmin(c); err != nil {
 		return err
 	}
-	if !h.desktopMode || h.localBackend == nil {
+	if h.localBackend == nil {
 		return echo.NewHTTPError(http.StatusNotFound)
 	}
 	enabled := c.FormValue("enabled") == "true"

@@ -3,10 +3,14 @@ package server
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/config"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
 
@@ -58,4 +62,42 @@ func TestLocalServicesPersistenceFailureLeavesServicesRunning(t *testing.T) {
 	require.True(t, l.Enabled())
 	require.Zero(t, scheduler.stops.Load())
 	l.shutdown()
+}
+
+func TestLocalServicesServerSettingSurvivesRestart(t *testing.T) {
+	settings := teststores.New(t).Stores.Settings
+	// The desktop-only environment setting must not affect the web server.
+	t.Setenv(localBackendEnv, "off")
+	l := &localBackend{}
+	require.NoError(t, l.configure(t.Context(), config.ModeServer, settings))
+	require.True(t, l.Enabled())
+	require.NoError(t, l.persist(false))
+	restored := &localBackend{}
+	require.NoError(t, restored.configure(t.Context(), config.ModeServer, settings))
+	require.False(t, restored.Enabled())
+	restored.scheduler = &localTestScheduler{}
+	restored.ctx = t.Context()
+	restored.start()
+	require.Zero(t, restored.scheduler.(*localTestScheduler).starts.Load())
+	require.NoError(t, restored.SetEnabled(true))
+	restarted := &localBackend{}
+	require.NoError(t, restarted.configure(t.Context(), config.ModeServer, settings))
+	require.True(t, restarted.Enabled())
+	restored.shutdown()
+}
+
+func TestLocalServicesDesktopKeepsConfigPersistence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.env")
+	t.Setenv("OPENVIBELY_DESKTOP_CONFIG_FILE", path)
+	t.Setenv(localBackendEnv, "off")
+	l := &localBackend{}
+	require.NoError(t, l.configure(t.Context(), config.ModeDesktop, nil))
+	require.False(t, l.Enabled())
+	require.NoError(t, l.persist(true))
+	contents, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Contains(t, string(contents), localBackendEnv+"=on")
+	restored := &localBackend{}
+	require.NoError(t, restored.configure(t.Context(), config.ModeDesktop, nil))
+	require.True(t, restored.Enabled())
 }
