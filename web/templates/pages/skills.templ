@@ -188,9 +188,8 @@ templ skillsContent(skills []SkillCard, canManage bool, currentProjectID string,
 									<p class="text-sm opacity-60 mt-1 line-clamp-2">{ skill.Description }</p>
 								}
 								<div class="flex flex-wrap gap-2 mt-2">
-									if templateui.ProjectLabel(ctx, skill.ProjectID) != "" {
- @components.ProjectBadge(skill.ProjectID, true)
- } else {
+									@components.ProjectBadge(skill.ProjectID, true)
+ if templateui.ProjectLabel(ctx, skill.ProjectID) == "" {
  <span class="badge badge-outline badge-sm">{ skill.Scope }</span>
  }
 									if skill.RequiresExternalTools {

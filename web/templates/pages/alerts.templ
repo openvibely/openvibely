@@ -626,9 +626,8 @@ templ alertRow(alert models.AlertSummary, currentProjectID string, state CardLis
 						{ alert.Title }
 					</p>
 					<div class="mt-2 flex min-w-0 flex-wrap gap-2">
-						if label := templateui.ProjectLabel(ctx, alert.ProjectID); label != "" {
-                            @components.ProjectBadge(alert.ProjectID, true)
-                        } else {
+						@components.ProjectBadge(alert.ProjectID, true)
+                        if templateui.ProjectLabel(ctx, alert.ProjectID) == "" {
                             <span class="badge badge-outline badge-sm">Project scoped</span>
                         }
 						<span class="badge badge-ghost badge-sm">{ string(alert.Type) }</span>
