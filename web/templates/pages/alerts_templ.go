@@ -955,7 +955,7 @@ func alertRow(alert models.AlertSummary, currentProjectID string, state CardList
 			return templ_7745c5c3_Err
 		}
 		if label := templateui.ProjectLabel(ctx, alert.ProjectID); label != "" {
-			templ_7745c5c3_Err = components.ProjectBadge(alert.ProjectID).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = components.ProjectBadge(alert.ProjectID, true).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

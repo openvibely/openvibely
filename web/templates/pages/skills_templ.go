@@ -832,7 +832,7 @@ func skillsContent(skills []SkillCard, canManage bool, currentProjectID string, 
 					return templ_7745c5c3_Err
 				}
 				if templateui.ProjectLabel(ctx, skill.ProjectID) != "" {
-					templ_7745c5c3_Err = components.ProjectBadge(skill.ProjectID).Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = components.ProjectBadge(skill.ProjectID, true).Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}

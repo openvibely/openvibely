@@ -753,7 +753,7 @@ func agentsContent(agents []models.Agent, modelOptions []models.AgentModelOption
 					return templ_7745c5c3_Err
 				}
 				if agent.ProjectID != "" && agent.Scope == models.AgentScopeProject {
-					templ_7745c5c3_Err = components.ProjectBadge(agent.ProjectID).Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = components.ProjectBadge(agent.ProjectID, true).Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}

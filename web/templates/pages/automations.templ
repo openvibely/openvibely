@@ -220,7 +220,7 @@ templ automationsContent(cards []models.AutomationCard, currentProjectID string,
 									<p class="text-sm opacity-60 mt-1 line-clamp-2">{ card.Automation.Description }</p>
 								}
 								<div class="flex flex-wrap gap-2 mt-2 max-w-full overflow-x-hidden">
- @components.ProjectBadge(card.Automation.ProjectID)
+ @components.ProjectBadge(card.Automation.ProjectID, true)
 									<span class="badge badge-outline badge-sm max-w-full truncate">{ automationAdapterLabel(card.Version.AdapterKey) }</span>
 									<span class="badge badge-outline badge-sm">{ string(card.Automation.LifecycleState) }</span>
 									<span class="badge badge-outline badge-sm">{ string(card.Automation.HealthState) }</span>

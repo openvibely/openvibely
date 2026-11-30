@@ -247,7 +247,7 @@ templ PluginSettingsContent(v PluginSettingsView) {
  <p class="text-sm opacity-60">{ r.Description }</p>
  }
 						<div class="flex flex-wrap gap-2">
-                            @components.ProjectBadge(r.Instance.ProjectID)
+                            @components.ProjectBadge(r.Instance.ProjectID, true)
 							if r.Instance.Enabled {
 								<span class="badge badge-success badge-sm">Enabled</span>
 							} else {

@@ -2,8 +2,6 @@ package components
 
 import (
 	"fmt"
- "strings"
- "github.com/openvibely/openvibely/internal/remoteid"
 
 	"github.com/openvibely/openvibely/internal/models"
 	templateui "github.com/openvibely/openvibely/web/templates"
@@ -92,18 +90,7 @@ templ BreadcrumbSelectorResults(kind string, currentID string, items []models.Br
 								@TaskStateIcon(models.Task{Status: item.Status, Category: item.Category, MergeStatus: item.MergeStatus, GoalMet: item.GoalMet, HasOpenPullRequest: item.HasOpenPullRequest})
 							}
 							<span class="min-w-0 flex-1 truncate">{ item.Name }</span>
-if kind == "Task" {
-                                if label := templateui.ProjectLabel(ctx, item.ProjectID); label != "" && projectID == models.AllProjectsID {
-                                    <span class="badge badge-outline badge-sm" data-project-label>{ strings.TrimSuffix(label, " · "+templateui.ProjectServerName(ctx, item.ProjectID)) }</span>
-                                }
-                                if _, _, remote := remoteid.Split(item.ProjectID); remote {
-                                    <span class="inline-flex items-center shrink-0 [&_svg]:w-3.5 [&_svg]:h-3.5" aria-label={ templateui.ProjectServerName(ctx, item.ProjectID) } data-tip={ templateui.ProjectServerName(ctx, item.ProjectID) }>
-                                        @templateui.ProjectServerIcon(ctx, item.ProjectID)
-                                    </span>
-                                }
-                            } else {
-                                @ProjectBadge(item.ProjectID)
-                            }
+@ProjectBadge(item.ProjectID, kind != "Task" || projectID == models.AllProjectsID)
 					</a>
 				}
 			</div>

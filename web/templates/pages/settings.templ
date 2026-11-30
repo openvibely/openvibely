@@ -781,7 +781,7 @@ templ settingsContent(view ChannelsSettingsView) {
 								{ wh.Name }
 								</h3>
 								<div class="mt-2 flex items-center gap-2">
-									@components.ProjectBadge(wh.ProjectID)
+									@components.ProjectBadge(wh.ProjectID, true)
  if wh.Enabled {
 										<span class="badge badge-sm badge-success">Active</span>
 									} else {
@@ -875,7 +875,7 @@ templ settingsContent(view ChannelsSettingsView) {
 									<span>{ "@" + user.Username + " " }</span>
 								}
 								<span class="opacity-60">ID { user.XUserID }</span>
- @components.ProjectBadge(user.ProjectID)
+ @components.ProjectBadge(user.ProjectID, true)
  if user.ApplicationUserID != "" {
  <span class="ml-2 text-xs">Application user: { user.ApplicationUserID }</span>
  } else {
@@ -2650,7 +2650,7 @@ templ OutboundTargetsSection(currentProjectID string, targets []models.ChannelTa
 								}
 								for _, target := range targets {
 									<tr data-outbound-target-draft-key={ target.ID } data-platform={ target.Platform }>
-									<td>@components.ProjectBadge(target.ProjectID)<span>{ target.Platform }</span></td>
+									<td>@components.ProjectBadge(target.ProjectID, true)<span>{ target.Platform }</span></td>
 									<td>
 										if target.TargetKind == "user" {
 											<span class="badge badge-sm badge-outline">User DM</span>

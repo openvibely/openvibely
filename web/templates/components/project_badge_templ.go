@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-func ProjectBadge(projectID string) templ.Component {
+func ProjectBadge(projectID string, showProject bool) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -32,7 +32,7 @@ func ProjectBadge(projectID string) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		if label := templateui.ProjectLabel(ctx, projectID); label != "" {
+		if label := templateui.ProjectLabel(ctx, projectID); label != "" && showProject {
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<span class=\"badge badge-outline badge-sm\" data-project-label>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err

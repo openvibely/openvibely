@@ -164,7 +164,7 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 								}
 								<div class="flex flex-wrap gap-2 mt-2 max-w-full overflow-x-hidden">
  if agent.ProjectID != "" && agent.Scope == models.AgentScopeProject {
- @components.ProjectBadge(agent.ProjectID)
+ @components.ProjectBadge(agent.ProjectID, true)
  } else {
  <span class="badge badge-outline badge-sm">Global</span>
  }

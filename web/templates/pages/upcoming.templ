@@ -347,7 +347,7 @@ templ upcomingTaskCardWithOrder(bt models.UpcomingTask, currentProjectID string,
 						} else {
 							<span class="badge badge-warning badge-sm badge-outline">Pending</span>
 						}
-					@components.ProjectBadge(bt.Task.ProjectID)
+					@components.ProjectBadge(bt.Task.ProjectID, true)
  <span class="font-medium text-sm truncate">{ bt.Task.Title }</span>
 				</div>
 				<div class="flex items-center gap-2 flex-shrink-0">
@@ -391,7 +391,7 @@ templ upcomingScheduledCard(bt models.UpcomingTask, currentProjectID string) {
 			<div class="flex items-center justify-between">
 				<div class="flex items-center gap-3 flex-1 min-w-0">
 					<span class="badge badge-info badge-sm badge-outline">Scheduled</span>
-					@components.ProjectBadge(bt.Task.ProjectID)
+					@components.ProjectBadge(bt.Task.ProjectID, true)
  <span class="font-medium text-sm truncate">{ bt.Task.Title }</span>
 				</div>
 				<div class="flex items-center gap-2 flex-shrink-0">

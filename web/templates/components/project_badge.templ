@@ -6,8 +6,8 @@ import (
  templateui "github.com/openvibely/openvibely/web/templates"
 )
 
-templ ProjectBadge(projectID string) {
- if label := templateui.ProjectLabel(ctx, projectID); label != "" {
+templ ProjectBadge(projectID string, showProject bool) {
+ if label := templateui.ProjectLabel(ctx, projectID); label != "" && showProject {
   <span class="badge badge-outline badge-sm" data-project-label>{ strings.TrimSuffix(label, " · "+templateui.ProjectServerName(ctx, projectID)) }</span>
  }
  if _, _, remote := remoteid.Split(projectID); remote {
