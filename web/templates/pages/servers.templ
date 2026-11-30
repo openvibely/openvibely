@@ -214,7 +214,7 @@ templ ServersCardList(data ServersPageData) {
  if data.LocalBackend == "stopping" {
   <p role="status" hx-get="/servers" hx-trigger="every 2s" hx-select="#servers-card-list" hx-target="#servers-card-list" hx-swap="outerHTML">Stopping Local services… Waiting for Local work and listeners to stop.</p>
  }
-		if data.DesktopMode && data.LocalBackend != "" {
+		if data.LocalBackend != "" {
 			<div class="card bg-base-100 shadow-sm border border-base-300 mb-4">
 				<div class="card-body py-4"><div class="flex items-center justify-between gap-4">
 					<div>

@@ -256,7 +256,7 @@ func ServersCardList(data ServersPageData) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		}
-		if data.DesktopMode && data.LocalBackend != "" {
+		if data.LocalBackend != "" {
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "<div class=\"card bg-base-100 shadow-sm border border-base-300 mb-4\"><div class=\"card-body py-4\"><div class=\"flex items-center justify-between gap-4\"><div><h3 class=\"font-bold\">Run Local services</h3><p class=\"text-sm opacity-60\">Run Local tasks, schedules, automations, and channel listeners. Turning off lets active work finish; remote servers stay connected.</p></div><input type=\"checkbox\" name=\"enabled\" value=\"true\" class=\"toggle toggle-primary\" aria-label=\"Run Local services\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err

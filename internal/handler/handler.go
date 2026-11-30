@@ -650,7 +650,7 @@ func (h *Handler) SetDesktopMode(desktop bool) {
 	h.desktopMode = desktop
 }
 
-// LocalBackendController switches the desktop's local task execution on or off.
+// LocalBackendController switches local task execution on or off.
 type LocalBackendController interface {
 	Mode() string
 	SetEnabled(enabled bool) error

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/config"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 )
 
@@ -35,6 +36,30 @@ type localBackend struct {
 	running        bool
 	stopping       atomic.Bool
 	generation     uint64
+}
+
+// configure restores the setting before any work can be admitted. Desktop keeps
+// its external config file; standalone servers persist in their own database.
+func (l *localBackend) configure(ctx context.Context, mode config.RuntimeMode, settings persistence.SettingsStore) error {
+	if mode == config.ModeDesktop {
+		l.enabled.Store(localBackendEnabledFromEnv())
+		l.persist = persistDesktopLocalBackend
+		return nil
+	}
+	const key = "server_local_services_enabled"
+	value, err := settings.Get(ctx, key)
+	if err != nil {
+		return err
+	}
+	l.enabled.Store(value != "off")
+	l.persist = func(enabled bool) error {
+		value := "on"
+		if !enabled {
+			value = "off"
+		}
+		return settings.Set(ctx, key, value)
+	}
+	return nil
 }
 
 func localBackendEnabledFromEnv() bool {

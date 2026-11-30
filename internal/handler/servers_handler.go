@@ -28,7 +28,7 @@ func (h *Handler) serversPageData(c echo.Context) (pages.ServersPageData, error)
 		Reconnect:   c.QueryParam("reconnect"),
 		DesktopMode: h.desktopMode,
 	}
-	if h.desktopMode && h.localBackend != nil {
+	if h.localBackend != nil {
 		data.LocalBackend = h.localBackend.Mode()
 	}
 	return data, nil
@@ -299,12 +299,12 @@ func (h *Handler) ServerSSOStart(c echo.Context) error {
 	return c.Redirect(http.StatusFound, server.URL+"/auth/sso/start")
 }
 
-// UpdateLocalBackend persists the desktop local-backend mode.
+// UpdateLocalBackend persists the local service mode.
 func (h *Handler) UpdateLocalBackend(c echo.Context) error {
 	if err := h.requireServersAdmin(c); err != nil {
 		return err
 	}
-	if !h.desktopMode || h.localBackend == nil {
+	if h.localBackend == nil {
 		return echo.NewHTTPError(http.StatusNotFound)
 	}
 	enabled := c.FormValue("enabled") == "true"
