@@ -1636,5 +1636,67 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
 			ProjectSendURL:    "/chat/send?project_id=",
 			ProjectOpenURL:    "/chat?project_id=",
 		})
+        <script>
+            (function() {
+                var form = document.getElementById('shared-chat-form');
+                var destination = document.getElementById('shared-chat-project');
+                if (!form || !destination) return;
+                var request = null;
+                var generation = 0;
+                var checked = '';
+                function hasDraft() {
+                    return !!form.querySelector('textarea')?.value.trim() ||
+                        !!form.querySelector('[data-pending-attachment]') ||
+                        !!form.querySelector('[data-pasted-text-cards]')?.children.length ||
+                        form.dataset.destinationAttachmentsPending === 'true';
+                }
+                async function resumeConversation() {
+                    if (!form.isConnected) return;
+                    var project = destination.value;
+                    if (!project || hasDraft() || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true') {
+                        ++generation;
+                        request?.abort();
+                        checked = '';
+                        return;
+                    }
+                    if (checked === project) return;
+                    checked = project;
+                    var token = ++generation;
+                    request?.abort();
+                    request = new AbortController();
+                    var url = '/chat?project_id=' + encodeURIComponent(project);
+                    try {
+                        var response = await fetch(url, {headers: {'HX-Request': 'true'}, signal: request.signal});
+                        if (!response.ok) throw new Error('Chat unavailable');
+                        var html = await response.text();
+                        if (token !== generation || !form.isConnected || destination.value !== project || hasDraft()) return;
+                        // Empty destinations render the shared composer again. Only resume
+                        // an existing conversation; never replace the draft with another draft.
+                        var doc = new DOMParser().parseFromString(html, 'text/html');
+                        if (doc.querySelector('#chat-page-root')) window.openVibelyNavigate(url);
+                    } catch (_) {
+                        if (token === generation) checked = '';
+                    }
+                }
+                destination.addEventListener('change', resumeConversation);
+                var observer = new MutationObserver(function() {
+                    if (!form.isConnected) {
+                        request?.abort();
+                        observer.disconnect();
+                        return;
+                    }
+                    resumeConversation();
+                });
+                observer.observe(form, {attributes: true, attributeFilter: ['data-destination-catalog-pending', 'data-destination-offline']});
+                var cleanup = new MutationObserver(function() {
+                    if (form.isConnected) return;
+                    request?.abort();
+                    observer.disconnect();
+                    cleanup.disconnect();
+                });
+                cleanup.observe(document.body, {childList: true, subtree: true});
+                setTimeout(resumeConversation);
+            })();
+        </script>
 	</div>
 }
