@@ -130,11 +130,11 @@ func (r *RunIdentityRepo) CheckExecutionGoal(ctx context.Context, executionID, t
 }
 
 func checkExecutionGoal(ctx context.Context, tx sqlExecutor, executionID, taskID string) error {
-	// Goal state controls admission, not an execution that has already started.
-	// Keep checking ownership and provenance below throughout the execution.
+	// Queued continuations retain their goal identity, regardless of goal status.
+	// Keep checking ownership and provenance throughout the execution.
 	var valid bool
 	err := tx.QueryRowContext(ctx, `SELECT CASE WHEN e.task_id<>? THEN 0 WHEN e.status<>'queued' OR r.execution_id IS NULL OR r.goal_continuation=0 THEN 1 ELSE EXISTS(
- SELECT 1 FROM task_goals g WHERE g.task_id=? AND g.goal_id=r.goal_id AND g.run_as_user_id=r.user_id AND g.status='active' AND r.goal_id<>''
+ SELECT 1 FROM task_goals g WHERE g.task_id=? AND g.goal_id=r.goal_id AND g.run_as_user_id=r.user_id AND r.goal_id<>''
  ) END FROM executions e LEFT JOIN execution_run_identities r ON e.id=r.execution_id WHERE e.id=?`, taskID, taskID, executionID).Scan(&valid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return persistence.ErrProjectDenied

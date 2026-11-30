@@ -23,7 +23,7 @@ func (h *Handler) resolveGoalContinuation(ctx context.Context, taskID, expectedU
 	if h.taskGoalSvc == nil {
 		return ctx, authz.ErrDenied
 	}
-	goal, err := h.taskGoalSvc.GetEvaluableGoal(ctx, taskID)
+	goal, err := h.taskGoalSvc.GetContinuationGoal(ctx, taskID)
 	if err != nil {
 		return ctx, err
 	}

@@ -407,11 +407,11 @@ func (r *ExecutionRepo) MarkRunning(ctx context.Context, id string) error {
 				return err
 			}
 		}
-		// Recovery of an already-running execution must survive a goal pause.
-		// Only admission of a queued continuation requires an active goal.
+		// Validate the queued continuation's goal identity, not its status.
+		// Pausing only gates the end-of-task Goal Agent hook.
 		if goal && status == models.ExecQueued {
 			var valid bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_goals WHERE task_id=? AND goal_id=? AND goal_id<>'' AND run_as_user_id=? AND status='active')`, taskID, goalID, userID).Scan(&valid); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_goals WHERE task_id=? AND goal_id=? AND goal_id<>'' AND run_as_user_id=?)`, taskID, goalID, userID).Scan(&valid); err != nil {
 				return err
 			}
 			if !valid {
@@ -485,7 +485,7 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 			}
 			if input.Source == models.TaskOriginSystemAgent && input.OriginAgent == models.AgentSystemKindGoal {
 				var valid bool
-				if err := dbexec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_goals WHERE task_id=? AND goal_id=? AND goal_id<>'' AND run_as_user_id=? AND status='active')`, e.TaskID, input.GoalID, actor.UserID).Scan(&valid); err != nil {
+				if err := dbexec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_goals WHERE task_id=? AND goal_id=? AND goal_id<>'' AND run_as_user_id=?)`, e.TaskID, input.GoalID, actor.UserID).Scan(&valid); err != nil {
 					return err
 				}
 				if !valid {

@@ -3995,6 +3995,8 @@ func testGoalAgentAutomationContinuation(t *testing.T, mode auth.AuthMode) {
 	require.Equal(t, 1, portfolioCounts[definition.Automation.ID].Running)
 	require.Zero(t, portfolioCounts[definition.Automation.ID].CompletedRecently)
 
+	// Pause while this continuation is queued behind the current execution.
+	require.NoError(t, tc.handler.taskGoalSvc.PauseGoal(ctx, task.ID, "user"))
 	require.NoError(t, tc.execRepo.Complete(ctx, active.ID, models.ExecCompleted, "", "", 0, 0))
 	// Completing an execution directly bypasses the normal LLM-service completion
 	// callback, so explicitly run the same promotion hook. The enqueue path also
@@ -4035,12 +4037,21 @@ func testGoalAgentAutomationContinuation(t *testing.T, mode auth.AuthMode) {
 		updatedTask, getErr := tc.taskRepo.GetByID(ctx, task.ID)
 		return getErr == nil && updatedTask != nil && updatedTask.Status == models.StatusCompleted
 	}, 2*time.Second, 10*time.Millisecond)
-	// Recovery of this execution must remain tied to this exact goal, even when
-	// the same user replaces the task's goal after completion.
+	paused, err := tc.handler.taskGoalSvc.GetGoal(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.TaskGoalStatusPaused, paused.Status)
+	evaluable, err := tc.handler.taskGoalSvc.GetEvaluableGoal(ctx, task.ID)
+	require.NoError(t, err)
+	require.Nil(t, evaluable)
+	// Goal edits do not invalidate execution that has already finished.
+	// Its queued input still records the original goal identity.
 	replacement, err := tc.handler.taskGoalSvc.SetGoal(ctx, task.ID, "A different objective", service.GoalOptions{})
 	require.NoError(t, err)
 	require.NotEqual(t, goal.GoalID, replacement.GoalID)
-	require.ErrorIs(t, tc.stores.RunIdentities.CheckExecutionGoal(ctx, promotedExecID, task.ID), persistence.ErrProjectDenied)
+	require.NoError(t, tc.stores.RunIdentities.CheckExecutionGoal(ctx, promotedExecID, task.ID))
+	original, err := tc.handler.threadInputRepo.GetByID(ctx, result.QueuedMessageID)
+	require.NoError(t, err)
+	require.Equal(t, goal.GoalID, original.GoalID)
 
 }
 

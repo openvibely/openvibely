@@ -49,36 +49,57 @@ func TestGoalChangesDoNotInterruptRunningContinuation(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, models.ExecRunning, stored.Status)
 
-			// The old goal cannot admit another continuation, even while this run
-			// keeps working. Rejection must leave the running execution intact.
+			// Status changes do not block work submitted by the existing goal.
+			// A replaced goal still cannot impersonate the new goal identity.
 			next := models.Execution{TaskID: task.ID, IsFollowup: true}
 			nextInput := models.ThreadInput{Content: "Continue again", Source: models.TaskOriginSystemAgent, OriginAgent: models.AgentSystemKindGoal, GoalID: goal.GoalID}
 			started, err = executions.CreateDirectTaskFollowupOrQueue(ctx, &next, &nextInput)
-			require.ErrorIs(t, err, persistence.ErrProjectDenied)
+			if change == "replace" {
+				require.ErrorIs(t, err, persistence.ErrProjectDenied)
+			} else {
+				require.NoError(t, err)
+				require.NotEmpty(t, nextInput.ID)
+			}
 			require.False(t, started)
 		})
 	}
 }
 
-func TestPausedGoalBlocksQueuedContinuationStartup(t *testing.T) {
-	db := testutil.NewTestDB(t)
-	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
-	task := createThreadInputTask(t, ctx, db, "default")
-	require.NoError(t, NewTaskRepo(db, nil).UpdateStatus(ctx, task.ID, models.StatusCompleted))
-	goals := NewTaskGoalRepo(db)
-	goal := models.TaskGoal{TaskID: task.ID, GoalID: "queued-goal", Objective: "Finish"}
-	require.NoError(t, goals.CreateOrReplace(ctx, &goal))
-	input := models.ThreadInput{Content: "Continue", Source: models.TaskOriginSystemAgent, OriginAgent: models.AgentSystemKindGoal, GoalID: goal.GoalID}
-	execution := models.Execution{TaskID: task.ID, IsFollowup: true}
-	executions := NewExecutionRepo(db)
-	started, err := executions.CreateDirectTaskFollowupOrQueue(ctx, &execution, &input)
-	require.NoError(t, err)
-	require.True(t, started)
-	_, err = goals.UpdateStatus(ctx, task.ID, goal.GoalID, models.TaskGoalStatusPaused, "paused by user", false)
-	require.NoError(t, err)
-	require.ErrorIs(t, NewRunIdentityRepo(db).CheckExecutionGoal(ctx, execution.ID, task.ID), persistence.ErrProjectDenied)
-	require.ErrorIs(t, executions.MarkRunning(ctx, execution.ID), persistence.ErrProjectDenied)
-	stored, err := executions.GetByID(ctx, execution.ID)
-	require.NoError(t, err)
-	require.Equal(t, models.ExecQueued, stored.Status)
+func TestPausedGoalAllowsQueuedContinuationStartup(t *testing.T) {
+	for _, timing := range []string{"before admission", "while queued"} {
+		t.Run(timing, func(t *testing.T) {
+			db := testutil.NewTestDB(t)
+			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+			task := createThreadInputTask(t, ctx, db, "default")
+			require.NoError(t, NewTaskRepo(db, nil).UpdateStatus(ctx, task.ID, models.StatusCompleted))
+			goals := NewTaskGoalRepo(db)
+			goal := models.TaskGoal{TaskID: task.ID, GoalID: "queued-goal", Objective: "Finish"}
+			require.NoError(t, goals.CreateOrReplace(ctx, &goal))
+			pause := func() {
+				_, err := goals.UpdateStatus(ctx, task.ID, goal.GoalID, models.TaskGoalStatusPaused, "paused by user", false)
+				require.NoError(t, err)
+			}
+			if timing == "before admission" {
+				pause()
+			}
+			input := models.ThreadInput{Content: "Continue", Source: models.TaskOriginSystemAgent, OriginAgent: models.AgentSystemKindGoal, GoalID: goal.GoalID}
+			execution := models.Execution{TaskID: task.ID, IsFollowup: true}
+			executions := NewExecutionRepo(db)
+			started, err := executions.CreateDirectTaskFollowupOrQueue(ctx, &execution, &input)
+			require.NoError(t, err)
+			require.True(t, started)
+			if timing == "while queued" {
+				pause()
+			}
+			require.NoError(t, NewRunIdentityRepo(db).CheckExecutionGoal(ctx, execution.ID, task.ID))
+			require.NoError(t, executions.MarkRunning(ctx, execution.ID))
+			require.NoError(t, NewThreadInputRepo(db).CheckSteeringDelivery(ctx, execution.ID, nil))
+			stored, err := executions.GetByID(ctx, execution.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.ExecRunning, stored.Status)
+			storedGoal, err := goals.GetByTaskID(ctx, task.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.TaskGoalStatusPaused, storedGoal.Status)
+		})
+	}
 }

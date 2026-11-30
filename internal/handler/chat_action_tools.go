@@ -1177,12 +1177,12 @@ func (h *Handler) executeSendToTaskTool(ctx context.Context, params streamingRes
 		return "", err
 	}
 	if origin == models.TaskOriginSystemAgent && originAgent == models.AgentSystemKindGoal && h.taskGoalSvc != nil {
-		goal, goalErr := h.taskGoalSvc.GetEvaluableGoal(ctx, taskID)
+		goal, goalErr := h.taskGoalSvc.GetContinuationGoal(ctx, taskID)
 		if goalErr != nil {
 			return "", goalErr
 		}
 		if goal == nil {
-			return "", fmt.Errorf("task goal is not active; continuation was not queued")
+			return "", fmt.Errorf("task goal is unavailable; continuation was not queued")
 		}
 	}
 	queued, err := h.enqueueTaskThreadInput(ctx, taskID, req.Message, origin, originAgent, params.ChannelReply)
