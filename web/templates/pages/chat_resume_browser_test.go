@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
@@ -14,8 +16,10 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"local", "remote", "empty", "switch", "reconnect", "draft"} {
+	for _, mode := range []string{"local", "remote", "empty", "switch", "reconnect", "draft", "loading", "error"} {
 		t.Run(mode, func(t *testing.T) {
+			var probes atomic.Int32
+			release := make(chan struct{}, 1)
 			const groupID = "__repo_1234567890abcdef"
 			const remoteID = "r-1234567890abcdef-remote-one"
 			projects := []models.Project{{ID: "local-one", Name: "Project"}, {ID: remoteID, Name: "Project"}}
@@ -55,7 +59,17 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					return
 				}
 				id := r.URL.Query().Get("project_id")
-				hasHistory := mode == "local" || mode == "remote" || id == remoteID
+				if id != groupID && (mode == "loading" || mode == "error") && probes.Add(1) == 1 {
+					if mode == "error" {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						return
+					}
+					select {
+					case <-release:
+					case <-time.After(10 * time.Second):
+					}
+				}
+				hasHistory := mode == "loading" || mode == "error" || mode == "local" || mode == "remote" || id == remoteID
 				if id != groupID && hasHistory {
 					fmt.Fprintf(w, `<div id="chat-page-root" data-project-id="%s">Existing conversation</div>`, id)
 					return
@@ -64,6 +78,23 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 			}))
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+"/seed", "chat-resume", func(b *composerFocusCDP) {
+				if mode == "loading" || mode == "error" {
+					if mode == "error" {
+						b.waitFor("retry visible", `String(document.querySelector('#shared-chat-retry')?.hidden === false)`, "true")
+					} else {
+						b.waitFor("probe started", `document.querySelector('#shared-chat-form')?.dataset.destinationCatalogPending || ''`, "false")
+					}
+					b.waitFor("composer unavailable during resolution", `String(document.querySelector('#shared-chat-composer')?.inert && document.querySelector('#shared-chat-form textarea')?.getClientRects().length === 0)`, "true")
+					b.evaluate(`document.body.addEventListener('htmx:beforeRequest',function(e){if(String(e.detail.requestConfig.path).includes('/chat?')) window.composerHiddenDuringNavigation=document.querySelector('#shared-chat-composer').inert;});'installed'`)
+					if mode == "error" {
+						b.evaluate(`document.getElementById('shared-chat-retry').click();'retry'`)
+					} else {
+						release <- struct{}{}
+					}
+					b.waitFor("conversation restored", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, "local-one")
+					b.waitFor("composer hidden through navigation", `String(window.composerHiddenDuringNavigation)`, "true")
+					return
+				}
 				if mode == "local" || mode == "remote" {
 					expected := "local-one"
 					if mode == "remote" {
@@ -74,6 +105,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				}
 				b.waitFor("empty destination selected", `document.getElementById('shared-chat-project')?.value || ''`, "local-one")
 				b.waitFor("catalog settled", `document.getElementById('shared-chat-form')?.dataset.destinationCatalogPending || ''`, "false")
+				b.waitFor("empty composer ready", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
 				if mode == "empty" {
 					return
 				}

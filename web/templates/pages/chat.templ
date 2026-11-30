@@ -1619,6 +1619,8 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
 			@components.ChatEmptyStage("Choose which computer's copy to chat in, then send a message")
 		</div>
 		<input type="hidden" id="shared-chat-project" value={ newTaskDestinationValue(&models.Project{ID:sharedID}) }/>
+		<div id="shared-chat-resolution" role="status">Loading conversation… <button type="button" id="shared-chat-retry" hidden>Retry</button></div>
+		<div id="shared-chat-composer" style="display: none" inert>
 		@components.ChatInputForm(components.ChatInputFormConfig{
 			FormID:            "shared-chat-form",
 			InputID:           "shared-chat-input",
@@ -1636,11 +1638,27 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
 			ProjectSendURL:    "/chat/send?project_id=",
 			ProjectOpenURL:    "/chat?project_id=",
 		})
+        </div>
         <script>
             (function() {
                 var form = document.getElementById('shared-chat-form');
                 var destination = document.getElementById('shared-chat-project');
                 if (!form || !destination) return;
+                var composer = document.getElementById('shared-chat-composer');
+                var status = document.getElementById('shared-chat-resolution');
+                var retry = document.getElementById('shared-chat-retry');
+                function showComposer() {
+                    status.hidden = true;
+                    composer.style.display = 'contents';
+                    composer.inert = false;
+                }
+                function showLoading() {
+                    composer.style.display = 'none';
+                    composer.inert = true;
+                    status.hidden = false;
+                    status.firstChild.textContent = 'Loading conversation… ';
+                    retry.hidden = true;
+                }
                 var request = null;
                 var generation = 0;
                 var checked = '';
@@ -1657,9 +1675,11 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         ++generation;
                         request?.abort();
                         checked = '';
+                        if (hasDraft() || form.dataset.destinationCatalogPending !== 'true') showComposer();
                         return;
                     }
                     if (checked === project) return;
+                    showLoading();
                     checked = project;
                     var token = ++generation;
                     request?.abort();
@@ -1673,11 +1693,23 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         // Empty destinations render the shared composer again. Only resume
                         // an existing conversation; never replace the draft with another draft.
                         var doc = new DOMParser().parseFromString(html, 'text/html');
-                        if (doc.querySelector('#chat-page-root')) window.openVibelyNavigate(url);
+                        if (doc.querySelector('#chat-page-root')) {
+                            await window.openVibelyNavigate(url);
+                        } else if (doc.querySelector('#shared-chat-root')) {
+                            showComposer();
+                        } else {
+                            throw new Error('Unexpected Chat response');
+                        }
                     } catch (_) {
-                        if (token === generation) checked = '';
+                        if (token === generation && form.isConnected) {
+                            checked = '';
+                            status.hidden = false;
+                            status.firstChild.textContent = 'Could not load conversation. ';
+                            retry.hidden = false;
+                        }
                     }
                 }
+                retry.addEventListener('click', resumeConversation);
                 destination.addEventListener('change', resumeConversation);
                 var observer = new MutationObserver(function() {
                     if (!form.isConnected) {

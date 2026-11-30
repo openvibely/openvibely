@@ -72,6 +72,10 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 					if r.URL.Query().Get("project_id") == projects[1].ID {
 						owner = 1
 					}
+					if r.URL.Path == "/chat" {
+						_ = SharedChatContent(nil, projects[owner].ID, projects[owner:owner+1]).Render(ctx, w)
+						return
+					}
 					_ = NewTaskContent(&projects[owner], nil, nil, projects[owner]).Render(ctx, w)
 					return
 				}
