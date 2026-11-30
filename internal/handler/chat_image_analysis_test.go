@@ -3,7 +3,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"image"
 	"image/color"
 	"image/png"
@@ -263,20 +262,6 @@ func TestChatImageAnalysis_SupportedImageFormats(t *testing.T) {
 			assert.Equal(t, tc.mediaType, attachments[0].MediaType)
 		})
 	}
-}
-
-func TestChatImageAnalysis_Base64Encoding(t *testing.T) {
-	// This test verifies that images are properly base64-encoded for the Anthropic API
-	imgData := createTestImage(10, 10, color.RGBA{255, 128, 0, 255})
-
-	// Verify the image can be base64-encoded
-	encoded := base64.StdEncoding.EncodeToString(imgData)
-	assert.NotEmpty(t, encoded)
-
-	// Verify it can be decoded
-	decoded, err := base64.StdEncoding.DecodeString(encoded)
-	require.NoError(t, err)
-	assert.Equal(t, imgData, decoded)
 }
 
 func TestChatImageAnalysis_ImageSizeValidation(t *testing.T) {

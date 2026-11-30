@@ -1,0 +1,30 @@
+package layout
+
+// Retain sign-in only until the splash (or destination without a splash) can paint.
+templ DesktopNavigation(platform string) {
+ if platform == "darwin" {
+  <script type="module" id="desktop-login-transition">
+   import * as runtime from '/wails/runtime.js';
+   window.openVibelyLoginNavigate = async function(destination) {
+    await runtime.Events.Emit('desktop:login-navigate', destination);
+   };
+   async function revealDestination() {
+    // The sign-in document must not clear its own navigation cover.
+    if (document.querySelector('form[action="/login"]')) return;
+    const splash = document.getElementById('ov-splash');
+    if (!splash && document.readyState !== 'complete') {
+     await new Promise(resolve => window.addEventListener('load', resolve, {once: true}));
+    }
+    const avatar = splash?.querySelector('img');
+    if (avatar && avatar.src) {
+     try { await avatar.decode(); } catch (_) {}
+    }
+    // Allow layout and the first painted frame before removing the native cover.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+     runtime.Events.Emit('desktop:login-page-ready');
+    }));
+   }
+   revealDestination();
+  </script>
+ }
+}

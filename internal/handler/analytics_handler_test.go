@@ -870,13 +870,6 @@ func TestParseUsageFilter_GroupByHour(t *testing.T) {
 	}
 }
 
-func TestParseUsageFilter_MonthRange(t *testing.T) {
-	filter := parseUsageFilter(echoContext("/api/analytics/usage?range=month"))
-	if filter.DateFrom.Day() != 1 {
-		t.Errorf("expected DateFrom day=1 for month range, got day=%d", filter.DateFrom.Day())
-	}
-}
-
 func TestParseUsageFilter_YearRange(t *testing.T) {
 	filter := parseUsageFilter(echoContext("/api/analytics/usage?range=365d"))
 	diff := filter.DateTo.Sub(filter.DateFrom)

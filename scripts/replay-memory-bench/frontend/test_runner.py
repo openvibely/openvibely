@@ -1,11 +1,22 @@
 """Small checks for report aggregation; no browser or output files required."""
 import unittest
 
-from run import summarize
+from run import benchmark_cases, summarize
 from mixed_loading import summarize_rows
 
 
 class SummaryTests(unittest.TestCase):
+    def test_streaming_cases_are_separate_by_content_mode_and_size(self):
+        cases = benchmark_cases("streaming", "both")
+        self.assertEqual(len(cases), 60)
+        self.assertEqual(len(set(cases)), 60)
+        self.assertIn("TestFrontendBenchmarkStreaming/full/mixed/1024", cases)
+        self.assertEqual(benchmark_cases("streaming", "compact", "text-only", 64),
+                         ["TestFrontendBenchmarkStreaming/compact/text-only/64"])
+        self.assertEqual(len(benchmark_cases("memory", "both")), 8)
+        self.assertEqual(len(benchmark_cases("streaming", "full", "markdown-all", 64)), 7)
+
+
     def test_http_render_outcomes_are_not_numeric_medians(self):
         summary = summarize_rows([
             {"updateMS": 50, "updateRenderOutcome": "rendered", "splitRenderOutcome": "rendered"},

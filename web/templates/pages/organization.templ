@@ -63,7 +63,7 @@ templ OrganizationContent(content templ.Component) {
                 if (button) button.setAttribute('aria-label', 'Copy invite link');
             }
             if (window.addCodeCopyButtons) initInviteCopy();
-            else document.addEventListener('DOMContentLoaded', initInviteCopy, {once: true});
+            else if (document.getElementById('organization-invite-link')) window.ensureCodeCopyButtons().then(initInviteCopy).catch(function(error) { console.error(error); });
         })();
     </script>
 }

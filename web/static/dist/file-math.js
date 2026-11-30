@@ -1,14 +1,23 @@
 (()=>{
+ if(customElements.get('ov-math'))return;
  let load,ready=false;
- const pending=new Set(),selector='[data-math-tex]:not([data-math-ready])';
+ const pending=new Set(),queued=new WeakMap(),selector='[data-math-tex]:not([data-math-ready])';
+ // Initial legacy markup has no disconnect callback. Weak references let a
+ // failed load retain retry state without keeping removed transcripts alive.
+ function enqueue(node){
+  let ref=queued.get(node);
+  if(!ref){ref=new WeakRef(node);queued.set(node,ref)}
+  pending.add(ref);
+ }
  function library(){
   if(load)return load;
+  for(const ref of pending){const node=ref.deref();if(!node?.isConnected)pending.delete(ref)}
   load=Promise.all([
    new Promise((resolve,reject)=>{const css=document.createElement('link');css.rel='stylesheet';css.href='/static/vendor/katex.min.css';css.onload=resolve;css.onerror=reject;document.head.append(css)}),
    window.katex?Promise.resolve():new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='/static/vendor/katex.min.js';script.onload=resolve;script.onerror=reject;document.head.append(script)})
   ]).then(()=>{
    ready=true;
-   for(const node of pending)if(node.isConnected)typeset(node);
+   for(const ref of pending){const node=ref.deref();if(node?.isConnected)typeset(node)}
    pending.clear();
   }).catch(()=>{load=null});
   return load;
@@ -57,22 +66,24 @@
  function discover(node){
   if(node.dataset.mathReady||node.closest('[data-thread-refresh-preview]'))return;
   if(ready)typeset(node);
-  else{pending.add(node);library()}
+  else{enqueue(node);library()}
  }
- function scan(root){
-  if(root.nodeType===1){
-   if(!root.isConnected)return;
-   if(root.hasAttribute('data-math-tex')&&!root.hasAttribute('data-math-ready'))discover(root);
-   if(!root.childElementCount)return;
-  }
-  root.querySelectorAll(selector).forEach(discover);
+ // Native connection callbacks avoid running discovery on unrelated DOM changes.
+ // Defer parser-created elements until their fallback text has been parsed.
+ const parsing=new Set();
+ function connected(node){
+  if(!node.isConnected||!node.hasAttribute('data-math-tex'))return;
+  if(document.readyState==='loading')parsing.add(node);else discover(node);
  }
- // Mutation observers run before paint; do not defer math to another animation frame.
- new MutationObserver(records=>{
-  // Keep failed/in-flight loads retryable without retaining discarded chat rows.
-  for(const node of pending)if(!node.isConnected)pending.delete(node);
-  for(const record of records)for(const node of record.addedNodes)if(node.nodeType===1)scan(node);
- }).observe(document.body,{subtree:true,childList:true});
- // Existing markup is the only discovery that needs a document-wide query.
- scan(document);
+ customElements.define('ov-math',class extends HTMLElement{
+  connectedCallback(){connected(this)}
+  connectedMoveCallback(){connected(this)}
+  disconnectedCallback(){pending.delete(queued.get(this));parsing.delete(this)}
+ });
+ document.addEventListener('DOMContentLoaded',()=>{
+  for(const node of parsing)if(node.isConnected)discover(node);
+  parsing.clear();
+ },{once:true});
+ // Keep initial legacy span/div markup working as well as native math elements.
+ document.querySelectorAll(selector).forEach(discover);
 })();

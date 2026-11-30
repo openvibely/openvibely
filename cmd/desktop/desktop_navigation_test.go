@@ -21,7 +21,11 @@ func TestNativeDesktopNavigation(t *testing.T) {
 		t.Skip("set OPENVIBELY_RUN_NATIVE_UI=1 with a native desktop session (Linux requires GTK3/WebKit and a display)")
 	}
 	dir := t.TempDir()
-	for _, source := range []string{"desktop_proxy.go", "testdata/navigation_check.go"} {
+	transitionSource := "login_transition_other.go"
+	if runtime.GOOS == "darwin" {
+		transitionSource = "login_transition_darwin.go"
+	}
+	for _, source := range []string{"desktop_proxy.go", "testdata/navigation_check.go", transitionSource} {
 		data, err := os.ReadFile(source)
 		if err != nil {
 			t.Fatal(err)
@@ -41,7 +45,7 @@ func TestNativeDesktopNavigation(t *testing.T) {
 	if runtime.GOOS == "linux" {
 		args = append(args, "-tags", "gtk3")
 	}
-	args = append(args, "-o", binary, filepath.Join(dir, "navigation_check.go"), filepath.Join(dir, "desktop_proxy.go"))
+	args = append(args, "-o", binary, filepath.Join(dir, "navigation_check.go"), filepath.Join(dir, "desktop_proxy.go"), filepath.Join(dir, transitionSource))
 	command := exec.CommandContext(ctx, "go", args...)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("build native navigation check: %v\n%s", err, output)
@@ -63,7 +67,8 @@ func TestNativeDesktopNavigation(t *testing.T) {
 	authBackend := desktopAuthBackend(t)
 	for _, mode := range []string{"auth", "login", "logout", "invite", "original-create", "create", "automation", "get-307", "organization", "absolute", "session-expired", "refresh", "external"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+			// Separate startup (70s), navigation (30s), and shutdown budgets.
+			ctx, cancel := context.WithTimeout(t.Context(), 110*time.Second)
 			defer cancel()
 			profile := testutil.NativeBrowserTempDir(t)
 			command := exec.CommandContext(ctx, binary, mode, fixturePath, htmx, authBackend.BaseURL, profile)

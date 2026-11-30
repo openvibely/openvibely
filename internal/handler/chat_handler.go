@@ -53,6 +53,7 @@ func (h *Handler) Chat(c echo.Context) error {
 	limit := parseThreadWindowLimit(c.QueryParam("limit"), chatUIWindowLimitDefault, chatUIWindowLimitMax)
 	beforeExecID := strings.TrimSpace(c.QueryParam("before"))
 	chatHistory, hasEarlier, err := h.loadChatExecutionWindow(c.Request().Context(), currentProjectID, beforeExecID, limit)
+	historyLoaded := err == nil
 	if err != nil {
 		applog.Infof("[handler] Chat error loading chat history: %v", err)
 		// Continue even if history load fails - just show empty chat
@@ -76,10 +77,12 @@ func (h *Handler) Chat(c echo.Context) error {
 	chatAttachmentsByExec := h.loadChatAttachmentsForExecutions(c.Request().Context(), chatHistory, "Chat")
 
 	pendingInputs := []models.ThreadInput{}
+	pendingLoaded := true
 	if h.threadInputRepo != nil && currentProjectID != "" {
 		if inputs, inputErr := h.threadInputRepo.ListPendingForChat(c.Request().Context(), currentProjectID); inputErr == nil {
 			pendingInputs = inputs
 		} else {
+			pendingLoaded = false
 			applog.Infof("[handler] Chat error loading pending inputs: %v", inputErr)
 		}
 	}
@@ -103,6 +106,14 @@ func (h *Handler) Chat(c echo.Context) error {
 		inputRequests = nil
 	}
 
+	// Empty desktop Chat is a destination-aware draft, even before remote
+	// repository identities arrive. Existing conversations never enter this path.
+	if h.desktopMode && historyLoaded && pendingLoaded && !hasEarlier && len(chatHistory) == 0 && len(pendingInputs) == 0 && len(inputRequests) == 0 && err == nil {
+		if handled, renderErr := h.renderEmptyDesktopChat(c, currentProjectID, agents); handled {
+			return renderErr
+		}
+	}
+
 	// For HTMX requests, return just the chat content
 	if isHTMX {
 		return render(c, http.StatusOK, pages.ChatContent(agents, chatHistory, currentProjectID, chatAttachmentsByExec, pendingInputs, inputRequests, latestPlanComplete, hasEarlier, limit, optionalString(defaultAgentID)))
@@ -110,6 +121,31 @@ func (h *Handler) Chat(c echo.Context) error {
 
 	projects, _ := h.projectSvc.ListSelectorOptions(c.Request().Context())
 	return render(c, http.StatusOK, pages.Chat(projects, currentProjectID, agents, chatHistory, chatAttachmentsByExec, pendingInputs, inputRequests, latestPlanComplete, hasEarlier, limit, optionalString(defaultAgentID)))
+}
+
+// renderEmptyDesktopChat is shared by page loads and Clear Chat so both create
+// a draft that can receive destination catalog updates.
+func (h *Handler) renderEmptyDesktopChat(c echo.Context, currentProjectID string, agents []models.LLMConfig) (bool, error) {
+	if !h.desktopMode {
+		return false, nil
+	}
+	project, projectErr := h.projectSvc.GetByID(c.Request().Context(), currentProjectID)
+	if projectErr == nil && project != nil {
+		for _, group := range h.sharedProjects(c.Request().Context(), h.remoteServerGroups(c.Request().Context())) {
+			for _, member := range group.Members {
+				if member.ID == currentProjectID {
+					return true, h.sharedProjectChat(c, &group)
+				}
+			}
+		}
+		choices := []models.Project{*project}
+		if isHTMX(c) {
+			return true, render(c, http.StatusOK, pages.SharedChatContent(agents, currentProjectID, choices))
+		}
+		projects, _ := h.projectSvc.ListSelectorOptions(c.Request().Context())
+		return true, render(c, http.StatusOK, pages.SharedChat(projects, currentProjectID, agents, choices))
+	}
+	return false, nil
 }
 
 func parseThreadWindowLimit(raw string, defaultLimit, maxLimit int) int {
@@ -895,6 +931,10 @@ func (h *Handler) ClearChat(c echo.Context) error {
 	if err != nil {
 		applog.Infof("[handler] ClearChat error listing model picker options: %v", err)
 		return err
+	}
+
+	if handled, renderErr := h.renderEmptyDesktopChat(c, projectID, agents); handled {
+		return renderErr
 	}
 
 	// Return empty chat content

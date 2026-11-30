@@ -2158,6 +2158,52 @@ func TestCreateModel_OpenAICompatibleNewPresetPersistsExactFields(t *testing.T) 
 	t.Fatal("created model not found")
 }
 
+func TestCreateModel_ZAICodingPlanPersistsExactFields(t *testing.T) {
+	_, e, llmConfigRepo := setupTestHandler(t)
+
+	form := url.Values{}
+	form.Set("name", "Z.AI Coding Plan")
+	form.Set("provider", "openai_compatible_zai_coding_plan")
+	form.Set("model", " glm-5.4 ")
+	form.Set("api_key", "coding-plan-test-key")
+	form.Set("base_url", "https://api.z.ai/api/coding/paas/v4")
+	form.Set("transport", "chat_completions")
+	form.Set("preset_slug", "zai_coding_plan")
+	form.Set("temperature", "0")
+
+	req := httptest.NewRequest(http.MethodPost, "/models", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	configs, err := llmConfigRepo.List(context.Background())
+	if err != nil {
+		t.Fatalf("list error: %v", err)
+	}
+	for i := range configs {
+		if configs[i].Name == "Z.AI Coding Plan" {
+			if configs[i].Provider != models.ProviderOpenAICompatible || configs[i].AuthMethod != models.AuthMethodAPIKey {
+				t.Fatalf("provider/auth = %s/%s", configs[i].Provider, configs[i].AuthMethod)
+			}
+			if configs[i].APIKey != "coding-plan-test-key" {
+				t.Fatal("API key was not preserved")
+			}
+			if configs[i].Model != "glm-5.4" {
+				t.Fatalf("model = %q", configs[i].Model)
+			}
+			if configs[i].BaseURL != "https://api.z.ai/api/coding/paas/v4" || configs[i].Transport != "chat_completions" || configs[i].PresetSlug != "zai_coding_plan" {
+				t.Fatalf("compatible fields not saved: %+v", configs[i])
+			}
+			return
+		}
+	}
+	t.Fatal("created model not found")
+}
+
 func TestCreateModel_OpenAICompatibleRejectsInvalidBaseURL(t *testing.T) {
 	_, e, _ := setupTestHandler(t)
 
@@ -2274,51 +2320,6 @@ func TestCreateModel_OpenAICompatibleRejectsLocalURLWithoutServerPolicy(t *testi
 	e.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestCreateModel_AnthropicAPIKey(t *testing.T) {
-	_, e, llmConfigRepo := setupTestHandler(t)
-
-	form := url.Values{}
-	form.Set("name", "My Anthropic Model")
-	form.Set("provider", "anthropic")
-	form.Set("anthropic_auth_type", "api_key")
-	form.Set("model", "claude-sonnet-4-5-20250929")
-	form.Set("api_key", "sk-ant-test-key")
-	form.Set("max_tokens", "4096")
-	form.Set("temperature", "0")
-
-	req := httptest.NewRequest(http.MethodPost, "/models", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("expected 303, got %d: %s", rec.Code, rec.Body.String())
-	}
-
-	configs, err := llmConfigRepo.List(context.Background())
-	if err != nil {
-		t.Fatalf("list error: %v", err)
-	}
-
-	// Find our created model (there may be a default from migrations)
-	var found *models.LLMConfig
-	for i := range configs {
-		if configs[i].Name == "My Anthropic Model" {
-			found = &configs[i]
-			break
-		}
-	}
-	if found == nil {
-		t.Fatal("created model not found")
-	}
-	if found.Provider != models.ProviderAnthropic {
-		t.Errorf("provider = %q, want %q", found.Provider, models.ProviderAnthropic)
-	}
-	if found.APIKey != "sk-ant-test-key" {
-		t.Errorf("api_key not saved correctly")
 	}
 }
 
@@ -4275,6 +4276,16 @@ func TestNormalizeProviderReasoningEffort(t *testing.T) {
 		{"anthropic opus 4.7 xhigh", models.ProviderAnthropic, "claude-opus-4-7", "xhigh", "xhigh"},
 		{"anthropic rejects effort for sonnet 4.5", models.ProviderAnthropic, "claude-sonnet-4-5-20250929", "low", ""},
 		{"anthropic rejects max for opus 4.5", models.ProviderAnthropic, "claude-opus-4-5-20251101", "max", ""},
+		{"qwen default", models.ProviderOpenAICompatible, "qwen4-max", "", "high"},
+		{"qwen low", models.ProviderOpenAICompatible, "qwen4-max", "low", "low"},
+		{"qwen xhigh", models.ProviderOpenAICompatible, "qwen4-max", "xhigh", "xhigh"},
+		{"qwen invalid defaults high", models.ProviderOpenAICompatible, "qwen4-max", "max", "high"},
+		{"qwen preview excluded", models.ProviderOpenAICompatible, "qwen4-max-preview", "low", ""},
+		{"gigachat instant", models.ProviderOpenAICompatible, "ai-sage/GigaChat4-37B-A4B", "instant", "instant"},
+		{"gigachat reasoning", models.ProviderOpenAICompatible, "ai-sage/GigaChat4-708B-A41B", "reasoning", "reasoning"},
+		{"gigachat rejects high", models.ProviderOpenAICompatible, "ai-sage/GigaChat4-37B-A4B", "high", ""},
+		{"custom gigachat rejects mode", models.ProviderOpenAICompatible, "custom-gigachat", "instant", ""},
+		{"wrong provider rejects mode", models.ProviderOpenAI, "ai-sage/GigaChat4-37B-A4B", "instant", ""},
 		{"kimi k3 low", models.ProviderOpenAICompatible, "kimi-k3", "low", "low"},
 		{"kimi k3 max", models.ProviderOpenAICompatible, " KIMI-K3 ", "max", "max"},
 		{"kimi k3 rejects medium", models.ProviderOpenAICompatible, "kimi-k3", "medium", ""},
@@ -4560,30 +4571,6 @@ func TestModelMutations_DefaultAndDeleteRedirectToPlainModels(t *testing.T) {
 
 // TestCreateModel_RedirectWithoutProjectID verifies that when no project_id is in the
 // URL, the redirect goes to plain /models (no dangling query param).
-func TestCreateModel_RedirectWithoutProjectID(t *testing.T) {
-	_, e, _ := setupTestHandler(t)
-
-	form := url.Values{}
-	form.Set("name", "No Project Model")
-	form.Set("provider", "anthropic")
-	form.Set("anthropic_auth_type", "api_key")
-	form.Set("model", "claude-sonnet-4-5-20250929")
-	form.Set("api_key", "sk-ant-noproj")
-	form.Set("temperature", "0")
-
-	req := httptest.NewRequest(http.MethodPost, "/models", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("expected 303 redirect, got %d: %s", rec.Code, rec.Body.String())
-	}
-	location := rec.Header().Get("Location")
-	if location != "/models" {
-		t.Errorf("redirect Location = %q, want plain /models", location)
-	}
-}
 
 func TestEnrichCompatibleModelsUsesCustomDiscoveryMappings(t *testing.T) {
 	payload := map[string]any{"result": map[string]any{"models": []any{

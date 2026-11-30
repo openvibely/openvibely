@@ -236,6 +236,7 @@ func runBinaryUpdateE2E(t *testing.T, releaseVersion, replacementVersion, wantSt
 func runExecutableRecoveryProcessE2E(t *testing.T, distribution, runningVersion, wantOutcome string) {
 	t.Helper()
 	root := t.TempDir()
+	registerPackagedCleanupDiagnostics(t, root)
 	baseName := "openvibely"
 	build := func(output, version string) {
 		buildGoCommand(t, "./cmd/server", output, map[string]string{
@@ -301,10 +302,14 @@ func runExecutableRecoveryProcessE2E(t *testing.T, distribution, runningVersion,
 	}
 	parent.Stdout = parentStdout
 	parent.Stderr = parentStderr
-	if err := parent.Start(); err != nil {
+	stopTree, err := startPackagedApp(parent)
+	if err != nil {
 		t.Fatalf("start recovery parent: %v", err)
 	}
 	t.Cleanup(func() {
+		if err := stopTree(); err != nil {
+			t.Errorf("close recovery process tree: %v", err)
+		}
 		_ = parent.Process.Kill()
 		_, _ = parent.Process.Wait()
 		if port != "" {
@@ -988,6 +993,8 @@ func buildGoCommand(t *testing.T, pkg, output string, values map[string]string) 
 }
 
 func buildGoCommandWithTags(t *testing.T, pkg, output string, values map[string]string, tags []string) {
+	started := time.Now()
+	defer func() { t.Logf("phase build %s (%s): %s", pkg, output, time.Since(started)) }()
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
 		t.Fatal(err)

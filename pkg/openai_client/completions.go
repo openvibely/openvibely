@@ -119,6 +119,7 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 	if opts.MaxOutputTokens == 0 {
 		opts.MaxOutputTokens = 16384
 	}
+	normalizeQwen4MaxBudget(opts)
 	// MaxTurns=0 means no limit (matches Anthropic/OpenVibely behavior).
 	if opts.MaxTurns == 0 {
 		opts.MaxTurns = math.MaxInt32
@@ -254,7 +255,7 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 				// For non-image files, add as text context
 				content = append(content, map[string]interface{}{
 					"type": "text",
-					"text": fmt.Sprintf("--- File: %s ---\n%s\n--- End of %s ---", att.FileName, string(data), att.FileName),
+					"text": attachment.FormatText(att.FileName, data),
 				})
 			}
 		}
@@ -341,7 +342,7 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 				return nil, prepareErr
 			}
 		}
-		if err := ensureCompletionsRequestFits(messages, tools, &preparedOpts); err != nil && !summarizing {
+		if err := ensureCompletionsRequestFits(messages, tools, &preparedOpts); err != nil && (!summarizing || IsQwen4Max(opts.Model)) {
 			return nil, err
 		}
 		// Keep text actually delivered to the caller if this sampling attempt
@@ -584,6 +585,7 @@ func ensureCompletionsRequestFits(messages []completionsMessage, tools []map[str
 	if opts == nil {
 		return nil
 	}
+	normalizeQwen4MaxBudget(opts)
 	window := opts.ContextWindow
 	if window <= 0 {
 		window = 128000
@@ -687,6 +689,7 @@ func completionsSupportsTemperature(model, reasoningEffort string) bool {
 }
 
 func (c *Client) sendCompletionsTurnOnce(ctx context.Context, messages []completionsMessage, tools []map[string]interface{}, opts *CompletionsOptions) (*completionsTurnResult, error) {
+	normalizeQwen4MaxBudget(opts)
 	selected := make([]int, 0, len(tools))
 	for i := range tools {
 		selected = append(selected, i)
@@ -730,6 +733,16 @@ func (c *Client) sendCompletionsTurnOnce(ctx context.Context, messages []complet
 		payload["tool_choice"] = "auto"
 	}
 	mergeCompletionsExtraBody(payload, opts.ExtraBody)
+	if IsQwen4Max(opts.Model) {
+		delete(payload, "max_tokens")
+		delete(payload, "thinking_budget")
+		payload["max_completion_tokens"] = opts.MaxOutputTokens
+		switch payload["reasoning_effort"] {
+		case "low", "high", "xhigh":
+		default:
+			payload["reasoning_effort"] = "high"
+		}
+	}
 
 	var body []byte
 	var err error
@@ -848,13 +861,19 @@ func (c *Client) parseCompletionsStreamWithMode(body io.Reader, onText func(stri
 		}
 		choice := chunk.Choices[0]
 		delta := choice.Delta
-		if delta.Content != "" {
-			textBuilder.WriteString(delta.Content)
+		if delta.Content.Text != "" {
+			textBuilder.WriteString(delta.Content.Text)
 			if onText != nil {
-				onText(delta.Content)
+				onText(delta.Content.Text)
 			}
 		}
+		reasoning.WriteString(delta.Content.Reasoning)
 		reasoning.WriteString(delta.ReasoningContent)
+		// Compatible runtimes also expose reasoning under the vLLM field name.
+		// Prefer reasoning_content when both aliases are present.
+		if compatible && delta.ReasoningContent == "" {
+			reasoning.WriteString(delta.Reasoning)
+		}
 		for _, tc := range delta.ToolCalls {
 			idx := len(result.toolCalls)
 			if tc.Index != nil && *tc.Index >= 0 {
@@ -920,6 +939,50 @@ func (c *Client) parseCompletionsStreamWithMode(body io.Reader, onText func(stri
 	return result, nil
 }
 
+// completionsStreamContent accepts ordinary text and Mistral's structured chunks.
+// Only top-level text is an answer; nested thinking stays in the reasoning channel.
+type completionsStreamContent struct {
+	Text      string
+	Reasoning string
+}
+
+func (c *completionsStreamContent) UnmarshalJSON(data []byte) error {
+	*c = completionsStreamContent{}
+	data = bytes.TrimSpace(data)
+	if bytes.Equal(data, []byte("null")) {
+		return nil
+	}
+	if len(data) > 0 && data[0] == '"' {
+		return json.Unmarshal(data, &c.Text)
+	}
+	var chunks []struct {
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		Thinking []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"thinking"`
+	}
+	if err := json.Unmarshal(data, &chunks); err != nil {
+		return err
+	}
+	var text, reasoning strings.Builder
+	for _, chunk := range chunks {
+		switch chunk.Type {
+		case "text":
+			text.WriteString(chunk.Text)
+		case "thinking":
+			for _, thought := range chunk.Thinking {
+				if thought.Type == "text" {
+					reasoning.WriteString(thought.Text)
+				}
+			}
+		}
+	}
+	c.Text, c.Reasoning = text.String(), reasoning.String()
+	return nil
+}
+
 // Typed chunks avoid a map and boxed interface value for every text delta.
 type completionsStreamChunk struct {
 	Error      json.RawMessage `json:"error"`
@@ -928,8 +991,9 @@ type completionsStreamChunk struct {
 	Model      string          `json:"model"`
 	Choices    []struct {
 		Delta *struct {
-			Content          string `json:"content"`
-			ReasoningContent string `json:"reasoning_content"`
+			Content          completionsStreamContent `json:"content"`
+			ReasoningContent string                   `json:"reasoning_content"`
+			Reasoning        string                   `json:"reasoning"`
 			ToolCalls        []struct {
 				Index    *float64 `json:"index"`
 				ID       *string  `json:"id"`
@@ -986,4 +1050,25 @@ func prepareCompletionsMessages(messages []completionsMessage) (*requestjson.Fie
 		items = nil
 	}
 	return requestjson.PrepareItems("messages", items)
+}
+
+// Qwen4-Max shares its context between input, reasoning, and answer tokens.
+const Qwen4MaxContextWindow = 1000000
+const Qwen4MaxOutputLimit = 262144
+
+func IsQwen4Max(model string) bool {
+	return strings.EqualFold(strings.TrimSpace(model), "qwen4-max")
+}
+
+func normalizeQwen4MaxBudget(opts *CompletionsOptions) {
+	if !IsQwen4Max(opts.Model) {
+		return
+	}
+	if opts.ContextWindow <= 0 || opts.ContextWindow > Qwen4MaxContextWindow {
+		opts.ContextWindow = Qwen4MaxContextWindow
+	}
+	if opts.MaxOutputTokens <= 0 {
+		opts.MaxOutputTokens = 16384
+	}
+	opts.MaxOutputTokens = min(opts.MaxOutputTokens, Qwen4MaxOutputLimit)
 }

@@ -3,6 +3,7 @@ package contextlimits
 import (
 	"github.com/openvibely/openvibely/internal/models"
 	anthropicclient "github.com/openvibely/openvibely/pkg/anthropic_client"
+	openaiclient "github.com/openvibely/openvibely/pkg/openai_client"
 )
 
 const (
@@ -46,6 +47,9 @@ func openAIContextWindow(model string) int {
 }
 
 func providerInputWindow(agent models.LLMConfig) int {
+	if agent.Provider == models.ProviderOpenAICompatible && openaiclient.IsQwen4Max(agent.Model) {
+		return minPositive(openaiclient.Qwen4MaxContextWindow, agent.ProviderContextWindow)
+	}
 	if agent.Provider != models.ProviderOllama && agent.ProviderContextWindow > 0 {
 		return agent.ProviderContextWindow
 	}
@@ -63,6 +67,9 @@ func providerInputWindow(agent models.LLMConfig) int {
 		}
 		return DefaultGeminiContextWindow
 	case models.ProviderOpenAICompatible:
+		if models.IsGigaChat4(agent.Model) {
+			return 1048576
+		}
 		// Without reported metadata, a saved/manual window is authoritative.
 		if agent.ContextWindow > 0 {
 			return agent.ContextWindow
@@ -80,6 +87,9 @@ func providerInputWindow(agent models.LLMConfig) int {
 }
 
 func providerOutputWindow(agent models.LLMConfig) int {
+	if agent.Provider == models.ProviderOpenAICompatible && openaiclient.IsQwen4Max(agent.Model) {
+		return minPositive(openaiclient.Qwen4MaxOutputLimit, agent.ProviderMaxOutputTokens)
+	}
 	if agent.Provider == models.ProviderOllama {
 		if agent.DefaultMaxTokens > 0 {
 			return agent.DefaultMaxTokens

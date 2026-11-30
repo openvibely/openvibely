@@ -213,12 +213,22 @@ templ PluginSettingsContent(v PluginSettingsView) {
 				<p class="text-sm opacity-60 py-8 text-center">No pages found. Use + to add a page.</p>
 			}
 			for _, r := range v.Instances {
-				<div class="card bg-base-100 shadow-sm border border-base-300 hover:border-primary/40 transition-all min-w-0" data-plugin-instance-row={ r.Instance.ID } data-plugin-card-id={ r.Instance.ID } data-card-sort-name={ r.Instance.Title } data-search-card data-search-text={ r.Instance.Title + " " + r.Instance.PluginID }>
+				<div class="card bg-base-100 shadow-sm border border-base-300 hover:border-primary/40 transition-all min-w-0" data-plugin-instance-row={ r.Instance.ID } data-plugin-card-id={ r.Instance.ID } data-card-sort-name={ r.Instance.Title } data-search-card data-search-text={ r.Instance.Title + " " + r.Instance.PluginID }
+                    if r.Instance.Enabled {
+                        style="cursor: pointer"
+                        role="link"
+                        tabindex="0"
+                        aria-label={ "Open " + r.Instance.Title }
+                        data-plugin-page-url={ "/p/" + r.Instance.ID + "?project_id=" + url.QueryEscape(r.Instance.ProjectID) }
+                        onclick="if (event.target !== this && event.target.closest('button, a, input, select, textarea, summary, details, label')) return; window.openVibelyNavigate(this.dataset.pluginPageUrl)"
+                        onkeydown="if (event.target !== this || event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return; event.preventDefault(); window.openVibelyNavigate(this.dataset.pluginPageUrl)"
+                    }
+                >
 					<div class="card-body relative">
-						<div class="absolute top-4 right-4">
+						<div class="absolute top-4 right-4" onclick="event.stopPropagation()">
 							@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for " + r.Instance.Title}) {
 								if r.Instance.Enabled {
-									<li><a href={ templ.SafeURL("/p/" + r.Instance.ID + "?project_id=" + url.QueryEscape(r.Instance.ProjectID)) }>Open</a></li>
+									<li><a href={ templ.SafeURL("/p/" + r.Instance.ID + "?project_id=" + url.QueryEscape(r.Instance.ProjectID)) } hx-get={ "/p/" + r.Instance.ID + "?project_id=" + url.QueryEscape(r.Instance.ProjectID) } hx-target="#main-content" hx-push-url="true">Open</a></li>
 								}
 								if r.Instance.Enabled {
 									<li><button hx-post={ v.URL("/instances/" + r.Instance.ID + "/disable") } hx-target="#plugin-settings" hx-swap="outerHTML">Disable</button></li>

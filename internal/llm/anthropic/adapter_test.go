@@ -582,19 +582,6 @@ func TestShouldSkipDefaultToolsForChatMode(t *testing.T) {
 	}
 }
 
-func TestDirectRuntimeToolsDoNotRequestSkippingDefaultsByDefault(t *testing.T) {
-	rt := &llmcontracts.RuntimeTools{
-		Definitions: []llmcontracts.RuntimeToolDefinition{{Name: "write_file"}},
-	}
-	if rt.SkipDefaultTools {
-		t.Fatalf("runtime tools should not skip defaults unless explicitly requested")
-	}
-	rt.SkipDefaultTools = true
-	if !rt.SkipDefaultTools {
-		t.Fatalf("expected explicit skip-default flag to be settable for scoped tool sessions")
-	}
-}
-
 func TestResolveChatToolPolicy(t *testing.T) {
 	rt := &llmcontracts.RuntimeTools{
 		Definitions: []llmcontracts.RuntimeToolDefinition{

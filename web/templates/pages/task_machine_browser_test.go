@@ -30,5 +30,6 @@ func TestBrowserFunctional_TaskMachineTooltips(t *testing.T) {
 		b.waitFor("remote focus tooltip", `String(!document.getElementById('ov-shared-tooltip').hidden&&document.getElementById('ov-shared-tooltip').textContent==='oldmac')`, "true")
 		b.evaluate(`document.querySelector('[aria-label="oldmac"]').blur();window.openVibelyTooltip.close();document.querySelector('[aria-label="oldmac"]').dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));'hover'`)
 		b.waitFor("remote hover tooltip", `String(!document.getElementById('ov-shared-tooltip').hidden&&document.getElementById('ov-shared-tooltip').textContent==='oldmac')`, "true")
+		b.waitFor("no local machine badge", `String(document.querySelector('[aria-label="This computer"]') === null)`, "true")
 	})
 }

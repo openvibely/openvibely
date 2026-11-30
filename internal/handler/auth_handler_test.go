@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -55,6 +56,30 @@ func TestAuthLoginPage_Render(t *testing.T) {
 	}
 }
 
+func TestAuthLogin_NativeTransition(t *testing.T) {
+	h, e := authTestHandler(t)
+	h.SetDesktopMode(true)
+	for _, theme := range []string{"openvibely-dark", "openvibely-light"} {
+		if err := h.settingsRepo.Set(t.Context(), uiPreferenceThemeKey, theme); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/login", nil)
+		req.Header.Set("X-OpenVibely-Native-Window", "1")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		html := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(html, "await window.openVibelyLoginNavigate(result.destination)") {
+			t.Fatalf("%s: native login must await transition capture", theme)
+		}
+		if strings.Contains(html, `id="desktop-login-transition"`) != (runtime.GOOS == "darwin") {
+			t.Fatalf("%s: incorrect transition platform scope", theme)
+		}
+		if strings.Contains(html, "SetBackgroundColour") {
+			t.Fatal("login must not paint the native window")
+		}
+	}
+}
+
 func TestAuthLogin_SuccessSetsCookieAndRedirects(t *testing.T) {
 	_, e := authTestHandler(t)
 	form := url.Values{}
@@ -97,11 +122,30 @@ func TestAuthLogin_SuccessSetsCookieAndRedirects(t *testing.T) {
 	}
 }
 
+func TestAuthLogin_UsesSavedThemePreference(t *testing.T) {
+	h, e := authTestHandler(t)
+	req := httptest.NewRequest(http.MethodGet, "/login", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `data-theme="dark"`) || strings.Contains(rec.Body.String(), `ov-avatar`) {
+		t.Fatalf("expected default dark login theme without avatar, got status %d", rec.Code)
+	}
+
+	if err := h.settingsRepo.Set(t.Context(), uiPreferenceThemeKey, "openvibely-light"); err != nil {
+		t.Fatalf("set theme pref: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/login", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `data-theme="light"`) || strings.Contains(rec.Body.String(), `ov-avatar`) {
+		t.Fatalf("expected light login theme without avatar, got status %d", rec.Code)
+	}
+}
+
 func TestAuthLogin_DesktopNavigatesDirectly(t *testing.T) {
 	h, e := authTestHandler(t)
 	h.SetDesktopMode(true)
 	for _, test := range []struct{ next, destination string }{
-		{"", "/chat"},
+		{"", "/tasks/new"},
 		{"/tasks?project_id=one", "/tasks?project_id=one"},
 	} {
 		form := url.Values{"username": {"admin"}, "password": {"secret"}, "next": {base64.RawURLEncoding.EncodeToString([]byte(test.next))}}

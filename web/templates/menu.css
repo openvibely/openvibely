@@ -1,3 +1,7 @@
+/* Hidden controls must not be exposed by flex/grid display utilities. */
+[data-composer-options] > [hidden],
+.inspector-property-row[hidden] { display: none !important; }
+
 /* Focus never opens a popup. Explicit lifecycle state is authoritative. */
 .dropdown:not([data-kanban-menu-key]):not([data-menu-open="true"]):not(.dropdown-open) > .dropdown-content:not([popover]) {
   visibility: hidden !important; opacity: 0 !important; pointer-events: none !important;
@@ -63,7 +67,7 @@
    distinct from pointer/keyboard navigation, including on the selected row. */
 .ov-menu :is([data-searchable-selector-option], [data-breadcrumb-selector-option], [data-project-selector-option]):is(:hover, [data-selector-active]),
 .ov-menu .ov-mp-row:is(:hover, [data-picker-active]),
-.ov-menu .ov-mp-provider:is(:hover, [data-picker-active]),
+.ov-menu .ov-mp-rail-btn:hover,
 .ov-menu :is(.ov-menu-choice, :where(.inspector-picker [data-options]:not(.ov-menu-create-row)) > button[data-value]):not(:disabled):is(:hover, :focus-visible, [data-active]),
 .ov-menu.ov-menu-actions > li > .ov-menu-choice:not(:disabled):is(:hover, :focus-visible) {
   background: var(--ov-menu-active);
@@ -71,7 +75,7 @@
 @supports (color: oklch(0 0 0)) {
   .ov-menu :is([data-searchable-selector-option], [data-breadcrumb-selector-option], [data-project-selector-option]):is(:hover, [data-selector-active]),
   .ov-menu .ov-mp-row:is(:hover, [data-picker-active]),
-  .ov-menu .ov-mp-provider:is(:hover, [data-picker-active]),
+  .ov-menu .ov-mp-rail-btn:hover,
   .ov-menu :is(.ov-menu-choice, :where(.inspector-picker [data-options]:not(.ov-menu-create-row)) > button[data-value]):not(:disabled):is(:hover, :focus-visible, [data-active]),
   .ov-menu.ov-menu-actions > li > .ov-menu-choice:not(:disabled):is(:hover, :focus-visible) {
     background: oklch(var(--bc) / .06);
@@ -79,6 +83,7 @@
 }
 .ov-menu :is([data-breadcrumb-selector-option], [data-project-selector-option])[aria-selected="true"],
 .ov-menu .ov-mp-row[data-selected="true"],
+.ov-menu .ov-mp-rail-btn[aria-selected="true"],
 .ov-menu :is(.ov-menu-choice, :where(.inspector-picker [data-options]:not(.ov-menu-create-row)) > button[data-value]):not(:disabled)[aria-pressed="true"],
 .ov-menu.ov-menu-actions > li > .ov-menu-choice[aria-pressed="true"] {
   background: var(--ov-menu-active);
@@ -86,6 +91,7 @@
 @supports (color: color-mix(in srgb, oklch(0 0 0) 10%, transparent)) {
   .ov-menu :is([data-breadcrumb-selector-option], [data-project-selector-option])[aria-selected="true"],
   .ov-menu .ov-mp-row[data-selected="true"],
+  .ov-menu .ov-mp-rail-btn[aria-selected="true"],
   .ov-menu :is(.ov-menu-choice, :where(.inspector-picker [data-options]:not(.ov-menu-create-row)) > button[data-value]):not(:disabled)[aria-pressed="true"],
   .ov-menu.ov-menu-actions > li > .ov-menu-choice[aria-pressed="true"] {
     background: var(--shell-row-selected, color-mix(in srgb, oklch(var(--bc)) 10%, transparent));
@@ -147,6 +153,13 @@
   padding: 6px;
   border-bottom: 1px solid var(--ov-border-subtle, #414753);
   flex-shrink: 0;
+}
+/* No separator or empty results padding when only the create action remains. */
+.inspector-picker:not(:has(.ov-menu-list [data-options]:not([hidden]) button[data-value]:not([hidden]))) > .ov-menu-create-row {
+  border-bottom: 0;
+}
+.inspector-picker:has(> .ov-menu-create-row:not([hidden])) > .ov-menu-list:not(:has([data-options]:not([hidden]) button[data-value]:not([hidden]))):not(:has([data-tag-loading]:not([hidden]))) {
+  padding-block: 0;
 }
 .ov-menu-create-row svg { width: 16px; height: 16px; flex-shrink: 0; }
 

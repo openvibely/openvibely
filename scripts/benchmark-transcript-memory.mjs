@@ -23,17 +23,23 @@ const sources = {
     current: await readFile(new URL('../web/assets/chat-virtual-list.js', import.meta.url), 'utf8'),
 };
 const fixture = version => `<!doctype html><style>
-body{margin:0}#messages{height:900px;overflow:auto;width:800px}
+body{margin:0}#messages{height:900px;overflow:auto;scrollbar-gutter:stable;width:800px;box-sizing:border-box;border-right:15px solid transparent}
 [data-chat-lazy-row]{box-sizing:border-box}
 </style><div id="messages" data-chat-transcript><div id="owner"></div></div>
 <script src="/${version}.js"></script><script>
 window.paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
 window.setup=async count=>{
- const owner=document.getElementById('owner');
+ const messages=document.getElementById('messages'),owner=document.getElementById('owner');
+ // Reserve scrollbar space before measuring. The border also exercises a usable
+ // width different from CSS width on machines with overlay scrollbars.
+ const width=messages.clientWidth;
+ if(width>=800||width<=0)throw Error('Fixture must exercise a usable-width mismatch');
  await installChatVirtualRows(owner,{ungrouped:true,models:Array.from({length:count},(_,i)=>({
-  kind:'text',height:100,width:800,segments:[{content:'Row '+i}]
+  kind:'text',height:100,width,segments:[{content:'Row '+i}]
  }))},(node,model,index)=>{node.style.height='100px';node.textContent='Row '+index});
  await paint();await paint();
+ if(messages.clientWidth!==width)throw Error('Scrollbar allocation changed fixture width');
+ if(messages.clientHeight!==900||messages.scrollHeight!==count*100)throw Error('Fixture row geometry changed');
 };
 window.scrollFixture=async count=>{
  const messages=document.getElementById('messages'),owner=document.getElementById('owner');

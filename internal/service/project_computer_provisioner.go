@@ -77,10 +77,7 @@ func (p *LocalComputerProvisioner) Current(ctx context.Context, id string) bool 
 	if json.Unmarshal(raw, &rows) != nil || len(rows) != 1 {
 		return false
 	}
-	image := os.Getenv("OPENVIBELY_COMPUTER_IMAGE")
-	if image == "" {
-		image = computerImageTag()
-	}
+	image := configuredComputerImage()
 	return rows[0].Config.Image == image && rows[0].Config.Labels["openvibely.project"] == id && rows[0].Config.Labels["openvibely.computer-isolation"] == "1"
 }
 
@@ -117,10 +114,7 @@ func (p *LocalComputerProvisioner) resolve(ctx context.Context, id string, curre
 		return ComputerConnection{}, errors.New("computer ownership mismatch")
 	}
 	if current {
-		image := os.Getenv("OPENVIBELY_COMPUTER_IMAGE")
-		if image == "" {
-			image = computerImageTag()
-		}
+		image := configuredComputerImage()
 		if rows[0].Config.Image != image || rows[0].Config.Labels["openvibely.computer-isolation"] != "1" {
 			return ComputerConnection{}, errors.New("project computer image is outdated")
 		}
@@ -156,6 +150,13 @@ func (p *LocalComputerProvisioner) resolve(ctx context.Context, id string, curre
 	}
 	return c, nil
 }
+func configuredComputerImage() string {
+	if image := os.Getenv("OPENVIBELY_COMPUTER_IMAGE"); image != "" {
+		return image
+	}
+	return computerImageTag()
+}
+
 func computerImageTag() string {
 	h := sha256.New()
 	_ = fs.WalkDir(computerassets.Source, ".", func(path string, d fs.DirEntry, err error) error {
@@ -186,10 +187,7 @@ func (p *LocalComputerProvisioner) StartWithTimeZone(ctx context.Context, id, zo
 		return ComputerConnection{}, err
 	}
 	name := computerContainerName(id)
-	image := os.Getenv("OPENVIBELY_COMPUTER_IMAGE")
-	if image == "" {
-		image = computerImageTag()
-	}
+	image := configuredComputerImage()
 	replace := false
 	if raw, err := p.docker(ctx, nil, "inspect", name); err == nil {
 		var rows []struct {

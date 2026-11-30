@@ -1,5 +1,5 @@
 // Command desktop launches OpenVibely as a Wails desktop application.
-// It starts the shared Go backend on a localhost ephemeral port and loads
+// It starts the shared Go backend on port 3001 by default (overridable with PORT) and loads
 // the UI in a native WebView window.
 package main
 
@@ -265,7 +265,7 @@ func launchNativeWindow(baseURL string, onShutdown func(), coordinator *update.C
 		Name:           "main",
 		Title:          "OpenVibely",
 		// Open the workspace directly instead of taking an extra redirect through root.
-		URL:       "/chat",
+		URL:       "/tasks/new",
 		Width:     1280,
 		Height:    820,
 		MinWidth:  desktopMinWidth,
@@ -281,6 +281,7 @@ func launchNativeWindow(baseURL string, onShutdown func(), coordinator *update.C
 	})
 	window.SetMenu(nil) // Windows/Linux: explicitly disable the window menu bar.
 	registerPlatformWindowControls(app, window)
+	registerLoginTransition(app, window)
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		application.InvokeAsync(func() {
 			installFullscreenPresentation()

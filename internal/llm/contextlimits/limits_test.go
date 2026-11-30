@@ -155,3 +155,62 @@ func TestGPTSolTerraCatalogContextBudget(t *testing.T) {
 		})
 	}
 }
+
+func TestQwen4MaxLimits(t *testing.T) {
+	for _, budget := range []int{0, 8192, 262144, 9999999} {
+		agent := models.LLMConfig{Provider: models.ProviderOpenAICompatible, Model: "qwen4-max", DefaultMaxTokens: budget, ProviderContextWindow: 2000000, ProviderMaxOutputTokens: 9999999}
+		got := Resolve(agent)
+		want := budget
+		if want == 0 {
+			want = 16384
+		}
+		if want > 262144 {
+			want = 262144
+		}
+		if got.EffectiveInputWindow != 1000000 || got.EffectiveOutputCap != want {
+			t.Fatalf("budget %d: %+v", budget, got)
+		}
+	}
+	agent := models.LLMConfig{Provider: models.ProviderOpenAICompatible, Model: "qwen4-max", ContextWindow: 32000, DefaultMaxTokens: 9999999}
+	got := Resolve(agent)
+	if got.EffectiveInputWindow != 32000 || got.EffectiveOutputCap >= 32000 {
+		t.Fatalf("manual lower cap: %+v", got)
+	}
+}
+
+func TestGigaChat4ContextLimits(t *testing.T) {
+	for _, model := range []string{"ai-sage/GigaChat4-37B-A4B", "ai-sage/GigaChat4-708B-A41B"} {
+		for _, cap := range []int{0, 65536, 2097152} {
+			agent := models.LLMConfig{Provider: models.ProviderOpenAICompatible, Model: model, ContextWindow: cap}
+			got := Resolve(agent)
+			want := 1048576
+			if cap > 0 && cap < want {
+				want = cap
+			}
+			if got.ProviderInputWindow != 1048576 || got.EffectiveInputWindow != want {
+				t.Fatalf("%s cap %d: %+v", model, cap, got)
+			}
+			if got.ProviderOutputWindow != DefaultReservedOutputTokens || got.EffectiveOutputCap != DefaultReservedOutputTokens {
+				t.Fatalf("inferred output limit: %+v", got)
+			}
+			SyncProviderFromCatalog(&agent)
+			if agent.ProviderMaxOutputTokens != 0 {
+				t.Fatal("inferred provider output maximum")
+			}
+			agent.ProviderMaxOutputTokens = 32768
+			agent.DefaultMaxTokens = 24576
+			if got := Resolve(agent); got.EffectiveOutputCap != 24576 {
+				t.Fatalf("configured output cap ignored: %+v", got)
+			}
+			agent.ProviderContextWindow = 32768
+			if got := Resolve(agent); got.EffectiveInputWindow != 32768 {
+				t.Fatalf("server limit ignored: %+v", got)
+			}
+		}
+	}
+	for _, model := range []string{"custom-gigachat", "GigaChat4-37B-A4B", "ai-sage/GigaChat4-other"} {
+		if got := Resolve(models.LLMConfig{Provider: models.ProviderOpenAICompatible, Model: model}); got.EffectiveInputWindow != DefaultOpenAICompatibleContextWindow {
+			t.Fatalf("alias received special context: %+v", got)
+		}
+	}
+}

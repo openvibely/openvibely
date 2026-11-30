@@ -248,7 +248,7 @@ func isKnownOpenAICompatibleUIProvider(provider string) bool {
 		return false
 	}
 	switch strings.TrimPrefix(provider, prefix) {
-	case "openrouter", "nvidia_nim", "vllm", "lm_studio", "sglang", "litellm", "deepinfra", "fireworks", "groq", "mistral", "cerebras", "together", "huggingface_router", "deepseek", "moonshot", "dashscope", "dashscope_intl", "alibaba_coding_plan", "zai_glm", "novita", "venice", "qianfan", "kilo_code", "arcee", "stepfun", "stepfun_step_plan", "gmi_cloud", "chutes", "tokenhub", "tokenhub_intl", "xiaomi_mimo", "inferrs", "ds4", "custom":
+	case "openrouter", "nvidia_nim", "vllm", "lm_studio", "sglang", "litellm", "deepinfra", "fireworks", "groq", "mistral", "cerebras", "together", "huggingface_router", "deepseek", "moonshot", "dashscope", "dashscope_intl", "alibaba_coding_plan", "zai_glm", "zai_coding_plan", "novita", "venice", "qianfan", "kilo_code", "arcee", "stepfun", "stepfun_step_plan", "gmi_cloud", "chutes", "tokenhub", "tokenhub_intl", "xiaomi_mimo", "inferrs", "ds4", "custom":
 		return true
 	default:
 		return false
@@ -1440,6 +1440,21 @@ func normalizeProviderReasoningEffort(provider models.LLMProvider, model, value 
 	case models.ProviderAnthropic:
 		return models.NormalizeModelEffort(models.ProviderAnthropic, model, value)
 	case models.ProviderOpenAICompatible:
+		if strings.EqualFold(strings.TrimSpace(model), "qwen4-max") {
+			switch effort := strings.ToLower(strings.TrimSpace(value)); effort {
+			case "low", "high", "xhigh":
+				return effort
+			default:
+				return "high"
+			}
+		}
+		if models.IsGigaChat4(model) {
+			effort := strings.ToLower(strings.TrimSpace(value))
+			if models.ValidConversationEffort(models.LLMConfig{Provider: provider, Model: model}, effort) {
+				return effort
+			}
+			return ""
+		}
 		if effort := normalizeKimiReasoningEffort(model, value); effort != "" {
 			return effort
 		}

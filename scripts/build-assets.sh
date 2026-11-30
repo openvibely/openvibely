@@ -102,7 +102,11 @@ cp "$assets/panel-scroll.js" "$dist/panel-scroll.js"
 cp "$assets/permission-errors.js" "$dist/permission-errors.js"
 cp "$assets/plugin-nav-overflow.js" "$dist/plugin-nav-overflow.js"
 cp "$assets/page-chat.js" "$dist/page-chat.js"
+cp "$assets/model-provider-icons.js" "$dist/model-provider-icons.js"
 cp "$assets/chat-input-requests.js" "$dist/chat-input-requests.js"
+cp "$assets/thread-empty-stage.js" "$dist/thread-empty-stage.js"
+cp "$assets/ov-avatar.png" "$dist/ov-avatar.png"
+cp "$assets/ov-avatar-light.png" "$dist/ov-avatar-light.png"
 # Desktop viewer code is embedded, never served as executable JS from an agent's computer.
 NOVNC_VERSION=1.6.0
 novnc=$(fetch "https://codeload.github.com/novnc/noVNC/tar.gz/refs/tags/v${NOVNC_VERSION}" "5066103959ef4e9b10f37e5a148627360dd8414e4cf8a7db92bdbd022e728aaa")
@@ -122,6 +126,8 @@ cp "$assets/thread-navigation.js" "$dist/thread-navigation.js"
 cp "$assets/thread-output-window.js" "$dist/thread-output-window.js"
 cp "$assets/live-transport.js" "$dist/live-transport.js"
 cp "$assets/thread-snapshots.js" "$dist/thread-snapshots.js"
+cp "$assets/code-copy.js" "$dist/code-copy.js"
+cp "$assets/conversation-renderer.js" "$dist/conversation-renderer.js"
 cp "$assets/chat-virtual-list.js" "$dist/chat-virtual-list.js"
 for entry in "${FILES[@]}"; do
   IFS='|' read -r dest url sha <<<"$entry"

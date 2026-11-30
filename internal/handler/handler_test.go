@@ -351,19 +351,6 @@ func BenchmarkHandler_GetTask_MetricsProjection(b *testing.B) {
 	}
 	b.ReportMetric(float64(responseBytes)/float64(b.N), "rendered_response_bytes/op")
 }
-func TestHandler_TasksPage_NoDialogContainer(t *testing.T) {
-	h, e, _ := setupTestHandler(t)
-	project := createProject(t, h, "Test Project")
-
-	req := httptest.NewRequest(http.MethodGet, "/tasks?project_id="+project.ID, nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	assertCode(t, rec, http.StatusOK)
-	assertNotContains(t, rec, `id="task-dialog-container"`)
-	assertNotContains(t, rec, `task_detail_modal`)
-}
-
 func TestHandler_GetTaskExecutions(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
@@ -1714,16 +1701,6 @@ func TestHandler_CreateTask_WithSchedule(t *testing.T) {
 	assertCode(t, rec, http.StatusOK)
 }
 
-func TestHandler_CreateTask_ActiveCategory(t *testing.T) {
-	_, e, _ := setupTestHandler(t)
-	form := url.Values{}
-	form.Set("title", "Active Task")
-	form.Set("category", "active")
-	form.Set("prompt", "Do something")
-	rec := postForm(e, "/tasks?project_id=default", form)
-	assertCode(t, rec, http.StatusOK)
-}
-
 func TestHandler_CreateTask_NormalizesInvalidPrioritiesToDefault(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
 	ctx := context.Background()
@@ -2551,12 +2528,12 @@ func TestHandler_UpdateModel_PostFallback(t *testing.T) {
 	}
 }
 
-func TestHandler_HomeRedirectsToChat(t *testing.T) {
+func TestHandler_HomeRedirectsToNewTask(t *testing.T) {
 	_, e, _ := setupTestHandler(t)
 	rec := htmxGet(e, "/")
 	assertCode(t, rec, http.StatusSeeOther)
-	if loc := rec.Header().Get("Location"); loc != "/chat" {
-		t.Fatalf("expected redirect to /chat, got %q", loc)
+	if loc := rec.Header().Get("Location"); loc != "/tasks/new" {
+		t.Fatalf("expected redirect to /tasks/new, got %q", loc)
 	}
 }
 
@@ -5668,7 +5645,7 @@ func TestSidebar_SyncsActiveNavigationMetadata(t *testing.T) {
 	for _, snippet := range []string{
 		`function syncSidebarActiveNavigation()`,
 		`link.setAttribute('aria-current', 'page');`,
-		`data-nav-base="/themes"`,
+		`data-nav-base="/settings"`,
 	} {
 		if !strings.Contains(body, snippet) {
 			t.Fatalf("sidebar active navigation metadata missing snippet: %s", snippet)

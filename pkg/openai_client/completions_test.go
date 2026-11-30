@@ -665,20 +665,6 @@ func TestSendCompletions_ToolFilterRemovesDeniedToolsFromRequest(t *testing.T) {
 	}
 }
 
-func TestCompletionsTurnResult_Structure(t *testing.T) {
-	// Just a compilation test
-	result := &completionsTurnResult{
-		text:        "test",
-		stopReason:  "stop",
-		model:       "gpt-4",
-		inputTokens: 10,
-	}
-
-	if result.text != "test" {
-		t.Errorf("expected text=test, got %s", result.text)
-	}
-}
-
 func TestSendCompletions_ImageAttachment(t *testing.T) {
 	for _, fromFile := range []bool{false, true} {
 		name := "bytes"
@@ -896,5 +882,132 @@ func TestSendCompletions_InlineTextMedia(t *testing.T) {
 				t.Fatalf("SendCompletions error = %v, requests = %d; want nil, 1", err, calls)
 			}
 		})
+	}
+}
+
+func TestSendCompletions_TextAttachmentFormatting(t *testing.T) {
+	for _, tt := range []struct{ name, filename, data, want string }{
+		{"ordinary", "notes.txt", "hello\n", "--- File: notes.txt ---\nhello\n\n--- End of notes.txt ---"},
+		{"empty", "empty.txt", "", "--- File: empty.txt ---\n\n--- End of empty.txt ---"},
+		{"unicode and spaces", "日本語 notes.txt", " café 世界\n\"<>&\" ", "--- File: 日本語 notes.txt ---\n café 世界\n\"<>&\" \n--- End of 日本語 notes.txt ---"},
+		{"over 100KB", "large.txt", strings.Repeat("x", 100*1024+1), "--- File: large.txt ---\n" + strings.Repeat("x", 100*1024+1) + "\n--- End of large.txt ---"},
+		{"disk", "display name.txt", "disk contents", "--- File: display name.txt ---\ndisk contents\n--- End of display name.txt ---"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			att := &FileAttachment{FileName: tt.filename, MediaType: "text/plain", Data: []byte(tt.data)}
+			if tt.name == "disk" {
+				att.FilePath = filepath.Join(t.TempDir(), "source.txt")
+				if err := os.WriteFile(att.FilePath, att.Data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				att.Data = nil
+			}
+			client := NewWithCompatibleAPIKey("test-key", "https://compatible.test/v1", "", "")
+			calls := 0
+			client.httpClient = &http.Client{Transport: completionsRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+				calls++
+				var body struct {
+					Messages []struct {
+						Role    string
+						Content []map[string]any
+					}
+				}
+				if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+					t.Fatal(err)
+				}
+				want := []map[string]any{{"type": "text", "text": "read attachment"}, {"type": "text", "text": tt.want}}
+				if len(body.Messages) != 1 || body.Messages[0].Role != "user" || !reflect.DeepEqual(body.Messages[0].Content, want) {
+					t.Fatalf("unexpected messages: %#v", body.Messages)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("data: [DONE]\n\n"))}, nil
+			})}
+			_, err := client.SendCompletions(context.Background(), "read attachment", &CompletionsOptions{DisableTools: true, OmitExecutionEnvironment: true, Attachments: []*FileAttachment{att}})
+			if err != nil || calls != 1 {
+				t.Fatalf("error = %v, requests = %d; want nil, 1", err, calls)
+			}
+		})
+	}
+}
+
+func TestSendCompletions_TextAttachmentLoadError(t *testing.T) {
+	client := NewWithCompatibleAPIKey("test-key", "https://compatible.test/v1", "", "")
+	client.httpClient = &http.Client{Transport: completionsRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Fatal("request sent despite attachment load failure")
+		return nil, nil
+	})}
+	att := &FileAttachment{FileName: "missing.txt", MediaType: "text/plain", FilePath: filepath.Join(t.TempDir(), "missing.txt")}
+	_, err := client.SendCompletions(context.Background(), "read attachment", &CompletionsOptions{DisableTools: true, Attachments: []*FileAttachment{att}})
+	if err == nil || !strings.Contains(err.Error(), "load attachment missing.txt: read attachment "+att.FilePath) {
+		t.Fatalf("expected contextual loading error, got %v", err)
+	}
+}
+
+func TestSendCompletionsMistralHighStructuredStream(t *testing.T) {
+	fixture, err := os.ReadFile("testdata/mistral_large_4_high.sse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write(fixture)
+	}))
+	defer srv.Close()
+	client := NewWithCompatibleAPIKey("test-key", srv.URL+"/v1", "", "")
+	var visible strings.Builder
+	_, err = client.SendCompletions(context.Background(), "What is 2+2?", &CompletionsOptions{DisableTools: true, OnText: func(text string) { visible.WriteString(text) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := visible.String(); got != "The answer is 4." {
+		t.Fatalf("visible answer = %q", got)
+	}
+	if got := client.LastCompletionsReasoningContent(); got != "Check the sum. Confirmed." {
+		t.Fatalf("reasoning = %q", got)
+	}
+	transcript := client.LastCompletionsTranscript()
+	last := transcript[len(transcript)-1]
+	if last.Content != "The answer is 4." || last.ReasoningContent != "Check the sum. Confirmed." {
+		t.Fatalf("assistant history = %#v", last)
+	}
+}
+
+func TestCompletionsStructuredContentKeepsUnknownChunksOutOfAnswer(t *testing.T) {
+	client := NewWithCompatibleAPIKey("test-key", "https://example.com/v1", "", "")
+	stream := `data: {"choices":[{"delta":{"content":"Answer: ","reasoning_content":"Legacy thought. "}}]}
+
+data: {"choices":[{"delta":{"content":[{"type":"thinking","text":"not an answer","thinking":[{"type":"text","text":"Structured thought."},{"type":"unknown","text":"ignore"}]},{"type":"unknown","text":"ignore"},{"type":"text","text":"done"}]},"finish_reason":"stop"}]}
+
+data: [DONE]
+
+`
+	var visible strings.Builder
+	result, err := client.parseCompletionsStream(strings.NewReader(stream), func(text string) { visible.WriteString(text) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if visible.String() != "Answer: done" || result.text != "Answer: done" {
+		t.Fatalf("answer: streamed=%q result=%q", visible.String(), result.text)
+	}
+	if result.reasoningContent != "Legacy thought. Structured thought." {
+		t.Fatalf("reasoning=%q", result.reasoningContent)
+	}
+}
+
+func TestCompatibleReasoningAliasesStaySeparate(t *testing.T) {
+	for _, compatible := range []bool{false, true} {
+		stream := "data: {\"choices\":[{\"delta\":{\"reasoning\":\"alias\"}}]}\n\n" +
+			"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"preferred\",\"reasoning\":\"duplicate\",\"content\":\"answer\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+		var text strings.Builder
+		result, err := (&Client{}).parseCompletionsStreamWithMode(strings.NewReader(stream), func(s string) { text.WriteString(s) }, nil, compatible)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "preferred"
+		if compatible {
+			want = "aliaspreferred"
+		}
+		if result.reasoningContent != want || text.String() != "answer" {
+			t.Fatalf("compatible %v: reasoning=%q text=%q", compatible, result.reasoningContent, text.String())
+		}
 	}
 }

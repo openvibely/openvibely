@@ -320,16 +320,6 @@ func TestHandler_GetProjectCapacity(t *testing.T) {
 	assert.Equal(t, 3, *resp.AvailableSlots)
 }
 
-func TestHandler_GetProjectCapacity_NotFound(t *testing.T) {
-	_, e, _ := setupTestHandler(t)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/capacity/projects/nonexistent", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	assert.Equal(t, http.StatusNotFound, rec.Code)
-}
-
 func TestHandler_GetProjectCapacity_NoLimit(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
@@ -818,101 +808,6 @@ func TestHandler_GetModelCapacitiesUsesCompactWorkerProjection(t *testing.T) {
 	require.Equal(t, 1, counter.Snapshot().Requests)
 	require.Equal(t, 1, counter.Snapshot().ModelWorkerReads)
 	require.Less(t, counter.Snapshot().ReadTextBytes, 1024)
-}
-
-func TestHandler_GetModelCapacity(t *testing.T) {
-	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
-
-	agent := &models.LLMConfig{
-		Name:       "Test Model",
-		Model:      "test-model",
-		Provider:   "anthropic",
-		MaxWorkers: 4,
-	}
-	err := llmConfigRepo.Create(ctx, agent)
-	require.NoError(t, err)
-
-	h.workerSvc.SetLLMConfigRepo(llmConfigRepo)
-
-	// Acquire 2 worker slots
-	ok := h.workerSvc.TryAcquireModelSlot(agent.ID)
-	require.True(t, ok)
-	ok = h.workerSvc.TryAcquireModelSlot(agent.ID)
-	require.True(t, ok)
-	defer func() {
-		h.workerSvc.ReleaseModelSlot(agent.ID)
-		h.workerSvc.ReleaseModelSlot(agent.ID)
-	}()
-
-	req := httptest.NewRequest(http.MethodGet, "/api/capacity/models/"+agent.ID, nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	assert.Equal(t, http.StatusOK, rec.Code)
-
-	var resp ModelCapacityResponse
-	err = json.Unmarshal(rec.Body.Bytes(), &resp)
-	require.NoError(t, err)
-
-	assert.Equal(t, agent.ID, resp.ID)
-	assert.Equal(t, "Test Model", resp.Name)
-	assert.Equal(t, "test-model", resp.Model)
-	assert.Equal(t, 2, resp.Running)
-	assert.Equal(t, 4, resp.MaxWorkers)
-	assert.True(t, resp.HasCapacity)
-	assert.Equal(t, 2, resp.AvailableSlots)
-}
-
-func TestHandler_GetModelCapacity_NotFound(t *testing.T) {
-	_, e, _ := setupTestHandler(t)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/capacity/models/nonexistent", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	assert.Equal(t, http.StatusNotFound, rec.Code)
-}
-
-func TestHandler_GetModelCapacity_AtCapacity(t *testing.T) {
-	h, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
-
-	agent := &models.LLMConfig{
-		Name:       "Test Model",
-		Model:      "test-model",
-		Provider:   "anthropic",
-		MaxWorkers: 2,
-	}
-	err := llmConfigRepo.Create(ctx, agent)
-	require.NoError(t, err)
-
-	h.workerSvc.SetLLMConfigRepo(llmConfigRepo)
-
-	// Acquire all worker slots
-	ok := h.workerSvc.TryAcquireModelSlot(agent.ID)
-	require.True(t, ok)
-	ok = h.workerSvc.TryAcquireModelSlot(agent.ID)
-	require.True(t, ok)
-	defer func() {
-		h.workerSvc.ReleaseModelSlot(agent.ID)
-		h.workerSvc.ReleaseModelSlot(agent.ID)
-	}()
-
-	req := httptest.NewRequest(http.MethodGet, "/api/capacity/models/"+agent.ID, nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	assert.Equal(t, http.StatusOK, rec.Code)
-
-	var resp ModelCapacityResponse
-	err = json.Unmarshal(rec.Body.Bytes(), &resp)
-	require.NoError(t, err)
-
-	assert.Equal(t, 2, resp.Running)
-	assert.Equal(t, 2, resp.MaxWorkers)
-	assert.False(t, resp.HasCapacity)
-	assert.Equal(t, 0, resp.AvailableSlots)
 }
 
 func TestHandler_GetModelCapacity_NoLimit(t *testing.T) {

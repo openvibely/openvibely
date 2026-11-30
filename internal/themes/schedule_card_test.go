@@ -19,7 +19,7 @@ func TestScheduleCardsAreTintedReadableAndDistinctFromSelection(t *testing.T) {
 		if got := rgbDistance(mixRGB(surface, focus, alpha), bg); got < scheduleCardSelectionDistance {
 			t.Errorf("%s schedule card blends into selected day: distance %.1f", theme.ID, got)
 		}
-		if got, floor := contrastRatio(text, bg), min(4.5, contrastRatio(text, raised)-0.15); got < floor {
+		if got, floor := ContrastRatio(text, bg), min(4.5, ContrastRatio(text, raised)-0.15); got < floor {
 			t.Errorf("%s schedule card text contrast %.2f < %.2f", theme.ID, got, floor)
 		}
 	}

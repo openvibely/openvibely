@@ -573,6 +573,21 @@ func TestSlackService_SocketEventRepeatedAttachmentDownloadFailureRedelivery(t *
 	require.Equal(t, 3, downloads, "durable duplicate must not download or create another turn")
 }
 
+func waitForSlackFirstTurnCleanup(t *testing.T, svc *SlackService, taskRepo persistence.TaskStore, projectID, eventKey string) {
+	t.Helper()
+	// The task deletion is visible before the cleanup goroutine releases the event key.
+	require.Eventually(t, func() bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		_, cleaning := svc.cleanupMessageEvents[eventKey]
+		_, processing := svc.processingMessageEvents[eventKey]
+		return !cleaning && !processing
+	}, 5*time.Second, 10*time.Millisecond, "cleanup must release the event for redelivery")
+	tasks, err := taskRepo.ListByProject(t.Context(), projectID, "")
+	require.NoError(t, err)
+	require.Empty(t, tasks, "cleanup must remove the provisional task before releasing the event")
+}
+
 func TestSlackService_SocketEventFirstTurnPersistenceFailureRedelivery(t *testing.T) {
 	svc, _, taskRepo, execRepo, _, _, projectID := newSlackSocketIngressTestService(t)
 	acks := 0
@@ -589,10 +604,7 @@ func TestSlackService_SocketEventFirstTurnPersistenceFailureRedelivery(t *testin
 	event := slackSocketMessageEvent("E1", "1710000000.100000")
 	svc.handleSocketEvent(context.Background(), nil, event)
 	require.Equal(t, 0, acks)
-	require.Eventually(t, func() bool {
-		tasks, err := taskRepo.ListByProject(context.Background(), projectID, "")
-		return err == nil && len(tasks) == 0
-	}, time.Second, 10*time.Millisecond, "failed first-turn cleanup must finish before retry admission")
+	waitForSlackFirstTurnCleanup(t, svc, taskRepo, projectID, slackIncomingEventKey("T1", "D1", "1710000000.100000", "U1"))
 
 	svc.handleSocketEvent(context.Background(), nil, event)
 	require.Equal(t, 1, acks)
@@ -658,10 +670,7 @@ func TestSlackService_SocketEventAppMentionFailureAllowsMatchingMessageEventHand
 
 	svc.handleSocketEvent(ctx, nil, appMention)
 	require.Equal(t, 0, acks)
-	require.Eventually(t, func() bool {
-		tasks, err := taskRepo.ListByProject(ctx, projectID, "")
-		return err == nil && len(tasks) == 0
-	}, time.Second, 10*time.Millisecond, "failed app-mention handoff must release the shared message key after cleanup")
+	waitForSlackFirstTurnCleanup(t, svc, taskRepo, projectID, slackIncomingEventKey("T1", "C1", timestamp, "U1"))
 
 	svc.handleSocketEvent(ctx, nil, messageEvent)
 	require.Equal(t, 1, acks)
@@ -1068,11 +1077,9 @@ func TestSlackService_SocketEventDeadlineCleanupDoesNotBlockAndRemovesProvisiona
 	require.Equal(t, 1, attempts, "redelivery must not race ahead of provisional-task cleanup")
 
 	require.NoError(t, blockingTx())
-	require.Eventually(t, func() bool {
-		tasks, err := taskRepo.ListByProject(context.Background(), projectID, "")
-		return err == nil && len(tasks) == 0
-	}, 5*time.Second, 10*time.Millisecond, "detached compensation must remove the provisional task")
-
+	waitForSlackFirstTurnCleanup(t, svc, taskRepo, projectID, slackIncomingEventKey("T1", "D1", "1710000000.100000", "U1"))
+	// The short deadline above exercises cancellation, not normal persistence.
+	svc.preACKTimeout = slackPreACKTimeout
 	svc.handleSocketEvent(context.Background(), nil, slackSocketMessageEvent("E1-retry", "1710000000.100000"))
 	require.Equal(t, 1, acks)
 	require.Equal(t, 2, attempts)
@@ -1131,10 +1138,7 @@ func TestSlackService_SocketEventCleanupFailureRetainsRetryAdmissionUntilCompens
 	require.Len(t, tasks, 1, "failed cleanup must not release admission while the provisional task remains")
 
 	close(releaseDelete)
-	require.Eventually(t, func() bool {
-		tasks, err := taskRepo.ListByProject(context.Background(), projectID, "")
-		return err == nil && len(tasks) == 0
-	}, time.Second, 10*time.Millisecond)
+	waitForSlackFirstTurnCleanup(t, svc, taskRepo, projectID, slackIncomingEventKey("T1", "D1", "1710000000.100000", "U1"))
 
 	svc.handleSocketEvent(context.Background(), nil, event)
 	require.Equal(t, 1, acks)

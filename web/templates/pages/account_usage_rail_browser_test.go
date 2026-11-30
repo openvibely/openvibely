@@ -129,7 +129,7 @@ func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
 		b.waitFor("OpenAI meter on startup without AbortSignal.timeout", `String(typeof AbortSignal.timeout==='undefined' && !!document.querySelector('#rail-accounts .rail-account[data-key="personal"] svg'))`, "true")
 		b.waitFor("sorted account rings", `JSON.stringify([...document.querySelectorAll('.rail-account')].map(b=>[b.dataset.key,b.querySelectorAll('circle').length]))`, `[["personal",1],["work",2],["anthropic",2]]`)
 		b.waitFor("weekly ring shows 15 percent remaining", `(()=>{const svg=document.querySelector('[data-key="personal"] svg');return String(Math.round(100*svg.querySelector('path[stroke]').getTotalLength()/svg.querySelector('circle').getTotalLength()))})()`, "15")
-		b.waitFor("standard footer spacing", `String(Math.round(document.querySelector('#sidebar [data-nav-base="/themes"]').getBoundingClientRect().top-document.querySelector('.rail-account:last-child').getBoundingClientRect().bottom))`, "2")
+		b.waitFor("standard footer spacing", `String(Math.round(document.querySelector('#sidebar [data-settings-entry]').getBoundingClientRect().top-document.querySelector('.rail-account:last-child').getBoundingClientRect().bottom))`, "2")
 		b.click(`[data-key="personal"]`)
 		b.waitFor("provider reset", `String(document.querySelector('#rail-account-popup button[data-action="reset-grant"]')!==null)`, "true")
 		b.waitFor("meter popup receives pointer input", `(()=>{const panel=document.getElementById('rail-account-popup'), refresh=panel.querySelector('[data-action="refresh"]'), r=refresh.getBoundingClientRect();return String(panel.parentElement===document.body && refresh.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)))})()`, "true")
@@ -228,12 +228,12 @@ func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
 		b.evaluate(`document.querySelector('[data-key="personal"]').click(); 'toggle'`)
 		b.waitFor("second click closes popup", `String(!document.getElementById('rail-account-popup').matches(':popover-open'))`, "true")
 		// Provider failure marks usage stale without replacing the provider identity.
-		b.evaluate(`window.openVibelyDisplay.set("meters", "letters"); "letters selected"`)
+		b.evaluate(`window.meterLogos = new Map([...document.querySelectorAll('.rail-account')].map(b=>[b.dataset.key,b.querySelector('svg g').innerHTML])); 'logos recorded'`)
 		mu.Lock()
 		failed = true
 		mu.Unlock()
 		b.evaluate(`document.body.dispatchEvent(new CustomEvent('accountUsageChanged')); 'failed refresh'`)
-		b.waitFor("failed meters", `String([...document.querySelectorAll('.rail-account')].every(b=>b.getAttribute('aria-label').includes('stale')&&b.querySelector('text').textContent===(b.dataset.key==='anthropic'?'A':'O')))`, "true")
+		b.waitFor("failed meters", `String([...document.querySelectorAll('.rail-account')].every(b=>b.getAttribute('aria-label').includes('stale')&&b.querySelector('svg g').innerHTML===window.meterLogos.get(b.dataset.key)))`, "true")
 		b.evaluate(`document.querySelector('[data-key="personal"]').click(); 'error popup'`)
 		b.waitFor("failure retains marked stale bars", `String(document.getElementById('rail-account-popup').querySelectorAll('[role="meter"]').length)`, "1")
 		b.waitFor("malformed grants retain refresh control", `String(document.querySelector('#rail-account-popup [data-action="refresh"]')!==null)`, "true")

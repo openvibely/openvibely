@@ -280,13 +280,12 @@ func TestTelegramServiceWaitsForStoppedPollerBeforeRestart(t *testing.T) {
 	}()
 
 	select {
-	case <-stopped:
-		t.Fatal("blocking stop returned before the old long-poll request drained")
-	case <-time.After(50 * time.Millisecond):
+	case ok := <-stopped:
+		assert.True(t, ok)
+	case <-time.After(time.Second):
+		t.Fatal("blocking stop did not cancel the old long-poll request")
 	}
-
-	client.unblock()
-	assert.True(t, <-stopped)
+	assert.Equal(t, int32(0), atomic.LoadInt32(&client.activeUpdates))
 }
 
 func TestTelegramServiceConflictClassifierMatchesTypedTelegramError(t *testing.T) {
@@ -533,15 +532,6 @@ func TestTelegramServiceConcurrentUpdateTokenIsSerialized(t *testing.T) {
 	svc.Start()
 	waitForTelegramPoller(t, started, "initial-token")
 
-	releaseClient := func(token string) {
-		t.Helper()
-		clientsMu.Lock()
-		client := clients[token]
-		clientsMu.Unlock()
-		require.NotNil(t, client, "missing client for %s", token)
-		client.releaseOne()
-	}
-
 	type updateResult struct {
 		token string
 		err   error
@@ -550,13 +540,6 @@ func TestTelegramServiceConcurrentUpdateTokenIsSerialized(t *testing.T) {
 	go func() { results <- updateResult{token: "token-a", err: svc.UpdateToken("token-a")} }()
 	go func() { results <- updateResult{token: "token-b", err: svc.UpdateToken("token-b")} }()
 
-	select {
-	case result := <-results:
-		t.Fatalf("UpdateToken(%s) returned before the initial poller drained: %v", result.token, result.err)
-	case <-time.After(50 * time.Millisecond):
-	}
-
-	releaseClient("initial-token")
 	completedUpdates := 0
 	lastCompletedToken := ""
 	for completedUpdates < 2 {
@@ -565,12 +548,6 @@ func TestTelegramServiceConcurrentUpdateTokenIsSerialized(t *testing.T) {
 			require.NoError(t, result.err)
 			completedUpdates++
 			lastCompletedToken = result.token
-		case path := <-started:
-			for _, token := range []string{"token-a", "token-b"} {
-				if strings.Contains(path, "/bot"+token+"/getUpdates") {
-					releaseClient(token)
-				}
-			}
 		case <-time.After(time.Second):
 			t.Fatal("timed out waiting for concurrent UpdateToken calls to finish")
 		}
@@ -3642,6 +3619,7 @@ func TestTelegramService_SendMessageRichFallbackSendsMarkdownV2ThenPlain(t *test
 	require.Len(t, sent, 2)
 	require.Equal(t, "MarkdownV2", sent[0].ParseMode)
 	require.Equal(t, "", sent[1].ParseMode)
+	require.Equal(t, `Hello \*world\*\!`, sent[0].Text)
 	require.Equal(t, "Hello *world*!", sent[1].Text)
 }
 
@@ -3990,54 +3968,6 @@ func TestTelegramService_SendChatResponse_RichDraftPersistsFinalRichMessageBefor
 				t.Fatal("final delivery must persist with sendRichMessage, not another draft update")
 			case "editMessageText":
 				t.Fatal("final delivery must not edit the placeholder with final content when a rich draft is already visible")
-			}
-			return nil, fmt.Errorf("unexpected endpoint %s", endpoint)
-		},
-		sendConfigFunc: func(c tgbotapi.Chattable) (tgbotapi.Message, error) {
-			edit, ok := c.(tgbotapi.EditMessageTextConfig)
-			require.True(t, ok, "expected placeholder cleanup edit after final rich send")
-			require.Equal(t, int64(42), edit.ChatID)
-			require.Equal(t, 99, edit.MessageID)
-			clearedPlaceholder = edit.Text
-			return tgbotapi.Message{MessageID: 99}, nil
-		},
-	}
-	done := svc.beginTelegramPreview(42, 99)
-	require.True(t, svc.withActiveTelegramPreview(42, 99, done, func(state *telegramPreviewState) bool {
-		state.richDraftID = 123
-		state.richDraftVisible = true
-		return true
-	}))
-	t.Cleanup(func() {
-		select {
-		case <-done:
-		default:
-			svc.finishTelegramPreview(42, 99)
-		}
-	})
-	task := models.Task{ID: "task-1", Category: models.CategoryChat, CreatedVia: models.TaskOriginTelegram, TelegramChatID: 42}
-
-	svc.SendChatResponse(context.Background(), task, "final rich response", "", 99)
-
-	require.Equal(t, []string{"sendRichMessage"}, endpoints)
-	require.Equal(t, "✅ Response sent.", clearedPlaceholder)
-}
-
-func TestTelegramService_SendChatResponse_RichDraftSendsFinalRichMessageInsteadOfEditingPlaceholder(t *testing.T) {
-	var endpoints []string
-	var clearedPlaceholder string
-	svc := &TelegramService{
-		makeRequestFunc: func(endpoint string, params tgbotapi.Params) (*tgbotapi.APIResponse, error) {
-			endpoints = append(endpoints, endpoint)
-			require.Equal(t, "42", params["chat_id"])
-			require.Contains(t, params["rich_message"], "final rich response")
-			switch endpoint {
-			case "editMessageText":
-				t.Fatal("final delivery must not edit the placeholder with final content when a rich draft is already visible")
-			case "sendRichMessageDraft":
-				t.Fatal("final delivery must persist with sendRichMessage, not another draft update")
-			case "sendRichMessage":
-				return &tgbotapi.APIResponse{Ok: true}, nil
 			}
 			return nil, fmt.Errorf("unexpected endpoint %s", endpoint)
 		},
@@ -4453,13 +4383,16 @@ func TestTelegramService_SendOutboundMessage_AppliesThreadIDAndSplits(t *testing
 		sent = append(sent, params)
 		return &tgbotapi.APIResponse{Ok: true}, nil
 	}
-	res := svc.SendOutboundMessage(context.Background(), -100123, 42, strings.Repeat("a", maxMessageLength+10))
+	res := svc.SendOutboundMessage(context.Background(), -100123, 42, strings.Repeat("a", maxMessageLength-1)+"*"+"Hello_!")
 	require.True(t, res.OK)
 	require.Len(t, sent, 2)
 	for _, params := range sent {
 		require.Equal(t, "42", params["message_thread_id"])
 		require.Equal(t, "-100123", params["chat_id"])
+		require.Equal(t, "MarkdownV2", params["parse_mode"])
 	}
+	require.Equal(t, strings.Repeat("a", maxMessageLength-1)+`\*`, sent[0]["text"])
+	require.Equal(t, `Hello\_\!`, sent[1]["text"])
 }
 
 func TestTelegramService_RuntimeSwitchProject_PersistsToRepo(t *testing.T) {
@@ -4658,4 +4591,91 @@ func TestTelegramInboundUpdateResolvesProjectWhilePriorTurnSwitchesProject(t *te
 	cachedProjectID, ok, _ := svc.cachedTelegramActiveProject(userID)
 	require.True(t, ok)
 	require.Equal(t, persistedProjectID, cachedProjectID)
+}
+
+func TestTelegramStopAndWaitCancelsLongPollAndAllowsRestart(t *testing.T) {
+	started := make(chan struct{}, 2)
+	cancelled := make(chan struct{}, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/getMe") {
+			fmt.Fprint(w, `{"ok":true,"result":{"id":1,"is_bot":true,"first_name":"test"}}`)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/getUpdates") {
+			_, _ = io.Copy(io.Discard, r.Body)
+			started <- struct{}{}
+			<-r.Context().Done()
+			cancelled <- struct{}{}
+		}
+	}))
+	defer server.Close()
+	bot, err := tgbotapi.NewBotAPIWithClient("test-token", server.URL+"/bot%s/%s", server.Client())
+	require.NoError(t, err)
+	svc := &TelegramService{bot: bot}
+	defer svc.Stop()
+	for i := 0; i < 2; i++ {
+		svc.Start()
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("poll did not start")
+		}
+		done := make(chan struct{})
+		go func() { svc.StopAndWait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("shutdown did not cancel the active long poll")
+		}
+		select {
+		case <-cancelled:
+		case <-time.After(2 * time.Second):
+			t.Fatal("server did not observe request cancellation")
+		}
+		assert.False(t, svc.IsRunning())
+		assert.Same(t, server.Client(), bot.Client, "polling must not replace the shared message client")
+	}
+}
+
+func TestTelegramService_EditMessageLegacyFallbackAndPlainRetry(t *testing.T) {
+	for _, retry := range []bool{false, true} {
+		t.Run(fmt.Sprint(retry), func(t *testing.T) {
+			var edits []tgbotapi.EditMessageTextConfig
+			richCalls := 0
+			svc := &TelegramService{
+				makeRequestFunc: func(endpoint string, params tgbotapi.Params) (*tgbotapi.APIResponse, error) {
+					richCalls++
+					require.Equal(t, "editMessageText", endpoint)
+					require.Equal(t, "42", params["chat_id"])
+					require.Equal(t, "99", params["message_id"])
+					return nil, fmt.Errorf("Bad Request: rich_message unavailable")
+				},
+				sendConfigFunc: func(c tgbotapi.Chattable) (tgbotapi.Message, error) {
+					edit := c.(tgbotapi.EditMessageTextConfig)
+					edits = append(edits, edit)
+					if retry && len(edits) == 1 {
+						return tgbotapi.Message{}, fmt.Errorf("can't parse entities")
+					}
+					return tgbotapi.Message{}, nil
+				},
+			}
+			svc.editMessage(context.Background(), 42, 99, `Hello *世界*! \_`)
+			require.Equal(t, 1, richCalls)
+			count := 1
+			if retry {
+				count++
+			}
+			require.Len(t, edits, count)
+			require.Equal(t, "MarkdownV2", edits[0].ParseMode)
+			require.Equal(t, `Hello \*世界\*\! \\\_`, edits[0].Text)
+			for _, edit := range edits {
+				require.Equal(t, int64(42), edit.ChatID)
+				require.Equal(t, 99, edit.MessageID)
+			}
+			if retry {
+				require.Empty(t, edits[1].ParseMode)
+				require.Equal(t, `Hello *世界*! \_`, edits[1].Text)
+			}
+		})
+	}
 }

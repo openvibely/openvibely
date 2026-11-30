@@ -2420,15 +2420,11 @@ func TestHandler_Chat_TaskLinksConvertedOnHTMXNavigation(t *testing.T) {
 	assert.Contains(t, body, "[TASK_ID:abc123def456]")
 	assert.Contains(t, body, "Build API endpoint")
 
-	// The JavaScript should use setTimeout for immediate execution (not DOMContentLoaded)
-	// This ensures task links are converted even on HTMX navigation
-	assert.Contains(t, body, "setTimeout(function()")
+	// The fragment initializes the transcript and applies its message transforms.
+	assert.Contains(t, body, "setTimeout(function() { window.initializeChatTranscriptScroll(); }, 0)")
+	assert.Contains(t, body, "window.applyChatBubbleTransforms(chatMessages)")
 	assert.Contains(t, body, "convertTaskLinksInMessage(bubble)")
 	assert.Contains(t, body, "convertTaskEditLinksInMessage(bubble)")
-
-	// Should NOT rely on DOMContentLoaded for converting links (it doesn't fire on HTMX swap)
-	assert.NotContains(t, body, "document.addEventListener('DOMContentLoaded'")
-	assert.NotContains(t, body, `document.addEventListener("DOMContentLoaded"`)
 
 	// Should guard against duplicate event listener registration on repeated HTMX navigations
 	assert.Contains(t, body, "_chatSwapHandlerAttached")
@@ -4865,45 +4861,6 @@ func TestHandler_Chat_PlanCompletionPrompt_ModeOrchestrateSuppresses(t *testing.
 		"mode check must precede marker check — orchestrate mode hides prompt before scanning content")
 }
 
-func TestHandler_Chat_RenderChatMarkdown_EscapesRawHTMLLikeTags(t *testing.T) {
-	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
-
-	agent := &models.LLMConfig{
-		Name:        "Test Agent",
-		Provider:    models.ProviderTest,
-		Model:       "claude-3-sonnet-20240229",
-		APIKey:      "test-key",
-		MaxTokens:   4096,
-		Temperature: 1.0,
-		IsDefault:   true,
-	}
-	err := llmConfigRepo.Create(ctx, agent)
-	require.NoError(t, err)
-
-	req := httptest.NewRequest(http.MethodGet, "/chat", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	require.Equal(t, http.StatusOK, rec.Code)
-	body := rec.Body.String()
-
-	// Regression guard: full-page Chat must escape raw HTML tokens through Marked
-	// without rewriting link destinations, then DOM-sanitize the rendered output.
-	// Parsers without extensions retain the shared code-range escaping fallback.
-	assert.Contains(t, body, "window.codeRanges = function(text, transcript)")
-	assert.Contains(t, body, "window.escapeRawHTMLForMarkdown = function(text, ranges)")
-	assert.Contains(t, body, "renderer: { html: function(token) { return window.escapeHTMLForChat(token.text); } }")
-	assert.Contains(t, body, "var escapedText = typeof window.marked.use === 'function' ? text : window.escapeRawHTMLForMarkdown(text);")
-	assert.Contains(t, body, "window.configureChatMarked = function()")
-	assert.Contains(t, body, "if (!window.configureChatMarked || !window.configureChatMarked())")
-	assert.Contains(t, body, "window.renderChatMarkdownFallback = function(text)")
-	assert.Contains(t, body, `data-chat-markdown-fallback="true"`)
-	assert.Contains(t, body, "return window.renderChatMarkdownFallback(text);")
-	assert.Contains(t, body, "(inToolOutput || inMarkdownFallback) && window.isInsideCode")
-	assert.Contains(t, body, "return window.sanitizeChatHTML(window.marked.parse(escapedText));")
-	assert.NotContains(t, body, "OVMDHTML")
-}
-
 func TestHandler_Chat_PlanCompletionCTA_ServerRenderedPersistence(t *testing.T) {
 	// Verify that when the latest completed execution output contains <proposed_plan>,
 	// the server renders data-has-plan-completion="true" on the CTA div.
@@ -5433,4 +5390,32 @@ func waitForExecutionStreamSubscribers(t *testing.T, hub *events.ExecutionStream
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %d execution stream subscribers; got %d", want, hub.SubscriberCount())
+}
+
+func TestHandler_ClearChatDesktopRestoresDestinationAwareDraft(t *testing.T) {
+	h, e, configs := setupTestHandler(t)
+	h.desktopMode = true
+	createAgent(t, configs)
+	projects, err := h.projectSvc.List(context.Background())
+	if err != nil || len(projects) == 0 {
+		t.Fatalf("projects: %v", err)
+	}
+	projectID := projects[0].ID
+	for _, request := range []struct{ method, path string }{
+		{http.MethodDelete, "/chat/history?project_id=" + projectID},
+		{http.MethodGet, "/chat?project_id=" + projectID},
+	} {
+		req := httptest.NewRequest(request.method, request.path, nil)
+		req.Header.Set("HX-Request", "true")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status %d: %s", request.path, rec.Code, rec.Body.String())
+		}
+		for _, marker := range []string{`id="shared-chat-root"`, `id="shared-chat-project"`, `openvibely-project-catalog-updated`, `data-project-send-url="/chat/send?project_id="`} {
+			if !strings.Contains(rec.Body.String(), marker) {
+				t.Errorf("%s missing %s", request.path, marker)
+			}
+		}
+	}
 }

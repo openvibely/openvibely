@@ -2,6 +2,7 @@ package openai_compatible
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -671,27 +672,53 @@ func TestAdapterToolCallReplaysToolResult(t *testing.T) {
 }
 
 func TestChatStreamingSeparatesToolOutputFromAssistantText(t *testing.T) {
+	testStreamingToolRoundtrip(t, "provider/model", "vllm", "reasoning_content", "")
+}
+
+func TestGigaChat4StreamingToolRoundtrip(t *testing.T) {
+	for _, model := range []string{"ai-sage/GigaChat4-37B-A4B", "ai-sage/GigaChat4-708B-A41B"} {
+		for _, preset := range []string{"vllm", "sglang"} {
+			for _, mode := range []string{"instant", "reasoning"} {
+				t.Run(model+"/"+preset+"/"+mode, func(t *testing.T) {
+					field := "reasoning_content"
+					if preset == "vllm" {
+						field = "reasoning"
+					}
+					testStreamingToolRoundtrip(t, model, preset, field, mode)
+				})
+			}
+		}
+	}
+}
+
+func testStreamingToolRoundtrip(t *testing.T, model, preset, reasoningField, mode string) {
 	requests := 0
 	var secondMessages []any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
 		body, _ := io.ReadAll(r.Body)
 		var reqBody map[string]any
-		_ = json.Unmarshal(body, &reqBody)
+		require.NoError(t, json.Unmarshal(body, &reqBody))
+		require.Equal(t, "/v1/chat/completions", r.URL.Path)
+		if mode != "" {
+			require.NotContains(t, reqBody, "reasoning_effort")
+			require.Equal(t, map[string]any{"reasoning": mode == "reasoning", "custom": "preserved"}, reqBody["chat_template_kwargs"])
+			require.Equal(t, 0.9, reqBody["top_p"])
+		}
 		if requests == 2 {
 			secondMessages, _ = reqBody["messages"].([]any)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		if requests == 1 {
 			_, _ = w.Write([]byte(
-				"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Need memory.\",\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"memory_view\",\"arguments\":\"{\\\"handle\\\":\"}}]}}]}\n\n" +
+				"data: {\"choices\":[{\"delta\":{\"" + reasoningField + "\":\"Need memory.\",\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"memory_view\",\"arguments\":\"{\\\"handle\\\":\"}}]}}]}\n\n" +
 					"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"usage.md\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
 					"data: [DONE]\n\n",
 			))
 			return
 		}
 		_, _ = w.Write([]byte(
-			"data: {\"choices\":[{\"delta\":{\"content\":\"Read it. The literal marker is [Tool example done].\"}}]}\n\n" +
+			"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Final thought.\",\"content\":\"Read it. The literal marker is [Tool example done].\"}}]}\n\n" +
 				"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}\n\n" +
 				"data: [DONE]\n\n",
 		))
@@ -715,14 +742,16 @@ func TestChatStreamingSeparatesToolOutputFromAssistantText(t *testing.T) {
 		Followup:  true,
 		Message:   "Use memory",
 		Agent: models.LLMConfig{
-			Name:       "Compatible",
-			Provider:   models.ProviderOpenAICompatible,
-			AuthMethod: models.AuthMethodAPIKey,
-			Model:      "provider/model",
-			APIKey:     "sk-compatible",
-			BaseURL:    srv.URL + "/v1/",
-			PresetSlug: "vllm",
-			Transport:  "chat_completions",
+			Name:            "Compatible",
+			Provider:        models.ProviderOpenAICompatible,
+			AuthMethod:      models.AuthMethodAPIKey,
+			Model:           model,
+			ReasoningEffort: mode,
+			ExtraBodyJSON:   `{"top_p":0.9,"reasoning_effort":"high","chat_template_kwargs":{"custom":"preserved","reasoning":false}}`,
+			APIKey:          "sk-compatible",
+			BaseURL:         srv.URL + "/v1/",
+			PresetSlug:      preset,
+			Transport:       "chat_completions",
 		},
 	}, ".")
 	if err != nil {
@@ -736,6 +765,7 @@ func TestChatStreamingSeparatesToolOutputFromAssistantText(t *testing.T) {
 	require.Contains(t, res.Output, "[Using tool:")
 	require.Equal(t, "Read it. The literal marker is [Tool example done].", res.TextOnlyOutput)
 	require.NotContains(t, res.TextOnlyOutput, "Need memory.")
+	require.NotContains(t, res.TextOnlyOutput, "Final thought.")
 	foundToolMessage := false
 	foundReasoningMessage := false
 	for _, raw := range secondMessages {
@@ -1386,4 +1416,275 @@ func assertEmptyToolMessage(t *testing.T, raw string) {
 		require.Equal(t, []any{map[string]any{"id": "skill-call", "type": "function", "function": map[string]any{"name": "skill_view", "arguments": "{}"}}}, calls)
 	}
 	require.True(t, found, "empty assistant tool message must survive persistence and replay")
+}
+
+func TestQwen4MaxToolRoundTripAndHistory(t *testing.T) {
+	requests := 0
+	var secondMessages []any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		body, _ := io.ReadAll(r.Body)
+		var reqBody map[string]any
+		_ = json.Unmarshal(body, &reqBody)
+		require.Equal(t, "qwen4-max", reqBody["model"])
+		require.Equal(t, "high", reqBody["reasoning_effort"])
+		require.Equal(t, float64(262144), reqBody["max_completion_tokens"])
+		require.NotContains(t, reqBody, "max_tokens")
+		require.NotContains(t, reqBody, "thinking_budget")
+		if requests == 2 {
+			secondMessages, _ = reqBody["messages"].([]any)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		if requests == 1 {
+			_, _ = w.Write([]byte(
+				"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"  Need memory.\\n\\t思考  \",\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"memory_view\",\"arguments\":\"{\\\"handle\\\":\"}}]}}]}\n\n" +
+					"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"usage.md\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n" +
+					"data: [DONE]\n\n",
+			))
+			return
+		}
+		_, _ = w.Write([]byte(
+			"data: {\"choices\":[{\"delta\":{\"content\":\"Read it.\"}}]}\n\n" +
+				"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}\n\n" +
+				"data: [DONE]\n\n",
+		))
+	}))
+	defer srv.Close()
+
+	ctx := llmcontracts.WithRuntimeTools(context.Background(), &llmcontracts.RuntimeTools{
+		Definitions: []llmcontracts.RuntimeToolDefinition{{Name: "memory_view", Description: "read memory", Parameters: json.RawMessage(`{"type":"object"}`), Access: llmcontracts.RuntimeToolAccessRead}},
+		Executor: func(ctx context.Context, name string, input json.RawMessage) (string, bool, bool, error) {
+			if name != "memory_view" {
+				t.Fatalf("unexpected tool name %q", name)
+			}
+			return "memory contents", true, false, nil
+		},
+	})
+
+	adapter := New(nil, nil)
+	res, err := adapter.Call(ctx, llmcontracts.AgentRequest{
+		Ctx:         ctx,
+		Operation:   llmcontracts.OperationStreaming,
+		Message:     "Use memory",
+		Followup:    true,
+		ChatHistory: []models.Execution{{Status: models.ExecCompleted, PromptSent: "Earlier", Output: "Answer", ReasoningContent: "  earlier\n\t推理  "}},
+		Agent: models.LLMConfig{
+			Name:             "Compatible",
+			DefaultMaxTokens: 999999,
+			ExtraBodyJSON:    `{"thinking_budget":123,"max_tokens":9999999,"max_completion_tokens":9999999}`,
+			Provider:         models.ProviderOpenAICompatible,
+			AuthMethod:       models.AuthMethodAPIKey,
+			Model:            "qwen4-max",
+			APIKey:           "sk-compatible",
+			BaseURL:          srv.URL + "/v1/",
+			PresetSlug:       "vllm",
+			Transport:        "chat_completions",
+		},
+	}, ".")
+	if err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	if requests != 2 {
+		t.Fatalf("requests = %d, want 2", requests)
+	}
+	if res.TextOnlyOutput != "Read it." {
+		t.Fatalf("output = %q", res.Output)
+	}
+	foundHistory := false
+	foundToolMessage := false
+	foundReasoningMessage := false
+	for _, raw := range secondMessages {
+		msg, _ := raw.(map[string]any)
+		if msg["reasoning_content"] == "  earlier\n\t推理  " {
+			foundHistory = true
+		}
+		if msg["role"] == "tool" && msg["tool_call_id"] == "call_1" && msg["content"] == "memory contents" {
+			foundToolMessage = true
+		}
+		if msg["role"] == "assistant" && msg["reasoning_content"] == "  Need memory.\n\t思考  " {
+			foundReasoningMessage = true
+		}
+	}
+	require.True(t, foundHistory)
+	if !foundToolMessage {
+		t.Fatalf("tool result message not replayed: %#v", secondMessages)
+	}
+	if !foundReasoningMessage {
+		t.Fatalf("assistant reasoning content not replayed: %#v", secondMessages)
+	}
+}
+
+func TestQwen4MaxEfforts(t *testing.T) {
+	for _, effort := range []string{"", "low", "high", "xhigh", "medium", "max", "none"} {
+		t.Run(effort, func(t *testing.T) {
+			var payload map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				require.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+			}))
+			defer srv.Close()
+			_, err := New(nil, nil).Call(context.Background(), llmcontracts.AgentRequest{
+				Operation: llmcontracts.OperationDirect, Message: "hello", DisableTools: true,
+				Agent: models.LLMConfig{Provider: models.ProviderOpenAICompatible, Model: "qwen4-max", ReasoningEffort: effort, AuthMethod: models.AuthMethodAPIKey, APIKey: "test", BaseURL: srv.URL, PresetSlug: "vllm", ExtraBodyJSON: `{"thinking_budget":100,"reasoning_effort":"max"}`},
+			}, ".")
+			require.NoError(t, err)
+			want := effort
+			if want != "low" && want != "high" && want != "xhigh" {
+				want = "high"
+			}
+			require.Equal(t, want, payload["reasoning_effort"])
+			require.Equal(t, "qwen4-max", payload["model"])
+			require.Equal(t, float64(16384), payload["max_completion_tokens"])
+			require.NotContains(t, payload, "thinking_budget")
+			require.NotContains(t, payload, "max_tokens")
+		})
+	}
+}
+
+func TestCompatibleRequestExtrasMistralLarge4Reasoning(t *testing.T) {
+	for _, model := range []string{"mistral-large-4", "mistral-large-4-0", "mistral-large-4-preview", "mistral-small-2603"} {
+		for _, preset := range []string{"mistral", "custom", "openrouter", ""} {
+			for _, effort := range []string{"low", "medium", "high", "", "none", "minimal", "xhigh", "max", "invalid"} {
+				t.Run(model+"/"+preset+"/"+effort, func(t *testing.T) {
+					_, body, err := compatibleRequestExtras(models.LLMConfig{Model: model, PresetSlug: preset, ReasoningEffort: effort})
+					require.NoError(t, err)
+					supported := preset == "mistral" && (model == "mistral-large-4" || model == "mistral-large-4-0") && (effort == "low" || effort == "medium" || effort == "high")
+					if supported {
+						require.Equal(t, effort, body["reasoning_effort"])
+					} else {
+						require.NotContains(t, body, "reasoning_effort")
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestAdapterMistralLarge4ReasoningRequest(t *testing.T) {
+	for _, model := range []string{"mistral-large-4", "mistral-large-4-0"} {
+		t.Run(model, func(t *testing.T) {
+			var gotBody map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				require.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"answer\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+			}))
+			defer srv.Close()
+			adapter := New(nil, nil)
+			_, err := adapter.Call(context.Background(), llmcontracts.AgentRequest{
+				Operation: llmcontracts.OperationDirect, Message: "question",
+				Agent: models.LLMConfig{Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey,
+					Model: model, APIKey: "test-key", BaseURL: srv.URL + "/v1/", PresetSlug: "mistral", Transport: "chat_completions", ReasoningEffort: "high", CustomAuthConfigJSON: `{"allow_private_endpoints":true}`},
+			}, ".")
+			require.NoError(t, err)
+			require.Equal(t, model, gotBody["model"])
+			require.Equal(t, "high", gotBody["reasoning_effort"])
+			require.NotContains(t, gotBody, "reasoning")
+		})
+	}
+}
+
+// Contract coverage for the Coding Plan Chat Completions image schema documented at
+// https://docs.z.ai/devpack/latest-model and https://docs.z.ai/api-reference/llm/chat-completion.
+// This mock exercises our wire format and tool loop, not live provider availability.
+func TestZAICodingPlanImageStreamingToolRoundTrip(t *testing.T) {
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/coding/paas/v4/chat/completions" || r.Header.Get("Authorization") != "Bearer coding-plan-test-key" {
+			t.Errorf("unexpected endpoint/auth: %s", r.URL.Path)
+			http.Error(w, "bad endpoint/auth", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		bodies = append(bodies, body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if len(bodies) == 1 {
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Inspecting image.\"}}]}\n\n")
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_read\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"file_path\\\":\\\"note.txt\\\"}\"}}]}}]}\n\n")
+			fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n")
+			return
+		}
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Image and note checked.\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	workDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "note.txt"), []byte("coding vision fixture"), 0600))
+	// A valid 1x1 PNG, sent through the normal attachment reader.
+	const pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII="
+	imageBytes, err := base64.StdEncoding.DecodeString(pngBase64)
+	require.NoError(t, err)
+	imagePath := filepath.Join(workDir, "pixel.png")
+	require.NoError(t, os.WriteFile(imagePath, imageBytes, 0600))
+	res, err := New(nil, nil).Call(context.Background(), llmcontracts.AgentRequest{
+		Operation: llmcontracts.OperationStreaming, Message: "Inspect the image and read note.txt",
+		Attachments: []models.Attachment{{FileName: "pixel.png", FilePath: imagePath, MediaType: "image/png"}},
+		Agent: models.LLMConfig{Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey,
+			Model: "glm-5.4", APIKey: "coding-plan-test-key", BaseURL: srv.URL + "/api/coding/paas/v4", PresetSlug: "zai_coding_plan", Transport: "chat_completions",
+			CustomAuthConfigJSON: `{"allow_private_endpoints":true}`}, // Allow only the local mock in this test.
+	}, workDir)
+	require.NoError(t, err)
+	require.Contains(t, res.Output, "Image and note checked.")
+	require.Len(t, bodies, 2)
+	for _, body := range bodies {
+		require.Equal(t, "glm-5.4", body["model"])
+		require.Equal(t, true, body["stream"])
+		require.NotContains(t, body, "reasoning_effort")
+		foundImage, foundTool := false, false
+		for _, raw := range body["messages"].([]any) {
+			msg := raw.(map[string]any)
+			if parts, ok := msg["content"].([]any); ok {
+				for _, part := range parts {
+					p := part.(map[string]any)
+					if p["type"] == "image_url" {
+						require.Equal(t, "data:image/png;base64,"+pngBase64, p["image_url"].(map[string]any)["url"])
+						foundImage = true
+					}
+				}
+			}
+		}
+		for _, raw := range body["tools"].([]any) {
+			tool := raw.(map[string]any)
+			if tool["function"].(map[string]any)["name"] == "read_file" {
+				require.Equal(t, "function", tool["type"])
+				foundTool = true
+			}
+		}
+		require.True(t, foundImage, "image missing from request")
+		require.True(t, foundTool, "read_file missing from tools")
+	}
+	messages := bodies[1]["messages"].([]any)
+	result := messages[len(messages)-1].(map[string]any)
+	require.Equal(t, "tool", result["role"])
+	require.Equal(t, "call_read", result["tool_call_id"])
+	require.Contains(t, result["content"], "coding vision fixture")
+	assistant := messages[len(messages)-2].(map[string]any)
+	require.Equal(t, "assistant", assistant["role"])
+	require.Equal(t, "call_read", assistant["tool_calls"].([]any)[0].(map[string]any)["id"])
+}
+
+func TestGigaChat4ExtrasScopeAndDefaults(t *testing.T) {
+	for _, model := range []string{"ai-sage/GigaChat4-37B-A4B", "ai-sage/GigaChat4-708B-A41B", "custom-gigachat", "ai-sage/GigaChat4-other", "unrelated"} {
+		for _, mode := range []string{"", "instant", "reasoning"} {
+			_, body, err := compatibleRequestExtras(models.LLMConfig{Model: model, ReasoningEffort: mode, ExtraBodyJSON: `{"reasoning_effort":"high","chat_template_kwargs":{"reasoning":false,"other":42},"top_p":0.9}`})
+			require.NoError(t, err)
+			kwargs := body["chat_template_kwargs"].(map[string]interface{})
+			require.Equal(t, float64(42), kwargs["other"])
+			require.Equal(t, 0.9, body["top_p"])
+			if models.IsGigaChat4(model) {
+				require.NotContains(t, body, "reasoning_effort")
+				require.Equal(t, mode == "reasoning", kwargs["reasoning"])
+			} else {
+				require.Equal(t, "high", body["reasoning_effort"])
+				require.Equal(t, false, kwargs["reasoning"])
+			}
+		}
+	}
+	_, body, err := compatibleRequestExtras(models.LLMConfig{Model: "ai-sage/GigaChat4-37B-A4B"})
+	require.NoError(t, err)
+	require.NotContains(t, body, "chat_template_kwargs") // Unset mode preserves the server default.
 }

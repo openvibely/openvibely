@@ -127,12 +127,56 @@ GPT-6 workflow behavior is gated to those three exact first-party model IDs:
 
 ### OpenAI-Compatible Chat Completions
 
-- Provider choices in the UI include OpenRouter, NVIDIA NIM, Local vLLM, LM Studio, SGLang, LiteLLM, DeepInfra, Fireworks, Groq, Mistral, Cerebras, Together, Hugging Face Router, DeepSeek, Moonshot, DashScope, DashScope Intl, Alibaba Coding Plan, Z.AI / GLM, NovitaAI, Venice, Qianfan, Kilo Code, Arcee AI, StepFun, StepFun Step Plan, GMI Cloud, Chutes, Tencent TokenHub, Tencent TokenHub Intl, Xiaomi MiMo, Inferrs Local, ds4 Local, and Custom OpenAI-Compatible.
-- Each non-Custom OpenAI-compatible preset sets its default base URL and auto-loads available models when selected. If you enter an API key, discovery retries with the key in a request header.
+- Provider choices in the UI include OpenRouter, NVIDIA NIM, Local vLLM, LM Studio, SGLang, LiteLLM, DeepInfra, Fireworks, Groq, Mistral, Cerebras, Together, Hugging Face Router, DeepSeek, Moonshot, DashScope, DashScope Intl, Alibaba Coding Plan, Z.AI / GLM, Z.AI Coding Plan, NovitaAI, Venice, Qianfan, Kilo Code, Arcee AI, StepFun, StepFun Step Plan, GMI Cloud, Chutes, Tencent TokenHub, Tencent TokenHub Intl, Xiaomi MiMo, Inferrs Local, ds4 Local, and Custom OpenAI-Compatible.
+- Each non-Custom OpenAI-compatible preset sets its default base URL. Presets auto-load available models when selected, except Z.AI Coding Plan, which uses an editable model ID. If you enter an API key, discovery retries with the key in a request header.
 - Local/self-hosted presets such as `Local vLLM`, `LM Studio`, `SGLang`, `LiteLLM`, `Inferrs Local`, and `ds4 Local` allow blank API keys. `Custom OpenAI-Compatible` is manual-entry oriented; enter the base URL and exact model ID expected by your server or gateway.
 - API keys are sent in headers, not URL parameters. Local/self-hosted servers may allow the API key field to remain blank.
 - OpenAI-compatible configs call `base_url + /chat/completions` and store the exact model ID after trimming whitespace.
 - **Context and compaction** (Generation tab): discovery supplies reported limits when available. Set **Context window (tokens)** to match your server, **Max output (tokens)** to reserve output space, and **Compact conversation at (tokens)** to choose when history is compacted. The editor fills suggested positive values; verify them when the endpoint does not report its limits.
+
+- **Mistral Large 4**: on the Mistral preset, `mistral-large-4` and `mistral-large-4-0` offer exactly `low`, `medium`, and `high` reasoning effort. New configurations default to `high`. Supported configured values are sent as `reasoning_effort`; unset or unsupported values are omitted. Reasoning consumes the output-token budget, so allow enough **Max output (tokens)** for both thinking and the final answer. Structured thinking is retained separately from the visible answer. See [Mistral reasoning documentation](https://docs.mistral.ai/inference/conversations/reasoning).
+
+### Qwen4-Max (DashScope)
+
+Choose **Qwen / DashScope** or **Qwen / DashScope Intl**, enter your Model Studio API key, and select `qwen4-max`. These presets use Chat Completions. This entry does not configure Token Plan or `qwen4-max-preview`.
+
+The preset base URLs are `https://dashscope.aliyuncs.com/compatible-mode/v1` and `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`. You can instead enter your workspace endpoint, such as `https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1` or `https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1`. Match the key, region, workspace, and model entitlement; availability and pricing depend on your account. See Alibaba’s [Chat Completions configuration](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions).
+
+Select `low`, `high` (default), or `xhigh` reasoning effort. Requests send `reasoning_effort` and omit conflicting `thinking_budget`. Output uses `max_completion_tokens`, capped at 262,144 combined reasoning and answer tokens. Input and reserved output share a 1,000,000-token context. Preflight estimates the complete request and reserves output plus a safety margin. The automatic output reservation is 16,384 tokens; smaller configured limits remain effective. Extra body fields cannot override the output cap. Large budgets can increase usage costs.
+
+Text, streamed responses, and function tools are supported, with `reasoning_content` preserved unchanged in history. OpenVibely does not encode Qwen video content blocks, so this integration does not support video attachments. See the [Qwen4-Max specification](https://help.aliyun.com/en/model-studio/qwen4-max) and [November 16, 2026 announcement](https://www.alibabacloud.com/en/press-room/alibaba-unveils-qwen4-max).
+
+### Z.AI Coding Plan (GLM-5.4)
+
+Select **Z.AI Coding Plan**, enter an eligible Coding Plan API key, and save the prefilled exact model ID `glm-5.4`. The preset supplies `https://api.z.ai/api/coding/paas/v4` and uses Chat Completions. The model ID remains editable without model discovery. The separate **Z.AI / GLM** preset retains `https://api.z.ai/api/paas/v4/` and its existing standard API behavior.
+
+An active eligible GLM Coding Plan is required. Obtain a Personal Coding Plan API key or Team Plan key for your subscription; an endpoint change does not change a Standard key's billing type. See Z.AI's [key management guide](https://docs.z.ai/devpack/notice/api-key-management) and [supported tool eligibility](https://docs.z.ai/devpack/tool/others). Protocol compatibility does not establish subscription eligibility for every tool; verify your permitted use with Z.AI.
+
+Z.AI's [Coding Plan model guide](https://docs.z.ai/devpack/latest-model) explicitly enables images for `glm-5.4` on this endpoint. The [Chat Completions schema](https://docs.z.ai/api-reference/llm/chat-completion) specifies `image_url` content parts with a URL or Base64 image. OpenVibely reuses its existing Base64 image attachment path, streaming, and function-tool loop. Mocked adapter tests cover a PNG request, streamed text, and a `read_file` call with its result sent back; they do not verify live account access.
+
+The [GLM-5.4 model page](https://docs.z.ai/guides/llm/glm-5.4) now publishes a 1M context length and 128K maximum output, plus streaming and function calling. This preset adds no model-specific context/output defaults, pricing, or reasoning-effort choices. Review the Generation tab against your account's limits. The vision exception applies only to exact `glm-5.4` at the Coding Plan URL (with an optional trailing slash); GLM-5.3 and other compatible configurations retain their existing capability classification.
+
+### GigaChat 4 through vLLM or SGLang
+
+Use **Local vLLM** or **SGLang** with Chat Completions. Set the base URL to your server's `/v1` endpoint (for example, `http://localhost:8000/v1` for vLLM or `http://localhost:30000/v1` for SGLang), then select or enter the exact served ID:
+
+- `ai-sage/GigaChat4-37B-A4B`
+- `ai-sage/GigaChat4-708B-A41B`
+
+In Generation settings, **GigaChat 4 mode** offers **Instant** and **Reasoning**, sending `chat_template_kwargs.reasoning` as `false` and `true`, respectively. The editor defaults to Reasoning; existing configurations without a mode retain the server/extra-body setting. No `reasoning_effort` is sent for these IDs. Other extra-body fields, including other template arguments, are preserved.
+
+Both IDs default to **1,048,576 input-context tokens** when the server supplies no limit. Smaller user or reported server limits take precedence. Set a smaller context window to match your deployment. This does not infer an output maximum; configured/reported output limits and the normal output reservation still apply.
+
+Install a runtime build with GigaChat 4 support using the official model-card instructions. Enable its reasoning and function-tool parsers: the vLLM examples use `--reasoning-parser gigachat4 --tool-call-parser gigachat4 --enable-auto-tool-choice`; SGLang examples use automatic parsers. Streamed `reasoning`/`reasoning_content` is kept separate from final answer text. Tool calls use the existing function-tool flow.
+
+Custom served names do not receive automatic mode choices or context defaults. Set the context manually and use **Extra body JSON**, for example `{"chat_template_kwargs":{"reasoning":false}}` for Instant or `true` for Reasoning. This integration targets self-hosted OpenAI-compatible servers; it does not configure Sber's separately authenticated hosted API.
+
+Deployment and licensing differ:
+
+- **37B-A4B:** the [official 37B card](https://huggingface.co/ai-sage/GigaChat4-37B-A4B) specifies a noncommercial individual license. Its FP8 example uses one H100 80GB; weights need about 40GB, plus runtime/cache memory.
+- **708B-A41B:** the [official 708B card](https://huggingface.co/ai-sage/GigaChat4-708B-A41B) specifies MIT. Deployment requires substantial multi-GPU hardware; follow its serving instructions and memory requirements.
+
+The [release announcement](https://giga.chat/blog/en/posts/gigachat-4) and [technical report](https://giga.chat/blog/en/posts/gigachat-4-tech-report) are dated November 26, 2026 and describe the hybrid modes and million-token context.
 
 ### Ollama
 

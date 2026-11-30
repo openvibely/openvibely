@@ -25,6 +25,12 @@ func ForAgent(agent models.LLMConfig) Features {
 		f.Vision = agent.IsOpenAIAPIKey() || agent.IsOpenAIOAuth()
 	case models.ProviderGemini:
 		f.Vision = true
+	case models.ProviderOpenAICompatible:
+		// Z.AI documents GLM-5.4 images via Coding Plan Chat Completions:
+		// https://docs.z.ai/devpack/latest-model
+		// Keep standard API access and other compatible models conservative.
+		f.Vision = strings.TrimSpace(agent.Model) == "glm-5.4" &&
+			strings.TrimRight(strings.TrimSpace(agent.BaseURL), "/") == "https://api.z.ai/api/coding/paas/v4"
 	case models.ProviderOllama:
 		// Image attachments use the shared Chat Completions content parts.
 		f.Vision = true

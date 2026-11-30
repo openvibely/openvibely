@@ -107,7 +107,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 					@components.ChatEarlierMessagesLoader("chat-messages", "/chat?project_id="+currentProjectID+"&before="+chatHistory[0].ID+"&limit="+fmt.Sprintf("%d", windowLimit), windowLimit)
 				}
 				if len(chatHistory) == 0 && len(pendingInputs) == 0 && len(pendingChatInputRequests(inputRequests)) == 0 {
-					@components.ChatEmptyState("Start a conversation by typing a message below")
+					@components.ChatEmptyStage("Start a conversation by typing a message below")
 				} else {
 					for _, exec := range chatHistory {
 						<div
@@ -1205,7 +1205,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 							var executionPair = execId ? document.getElementById('chat-execution-' + execId) : null;
 							var parent = executionPair || chatMessages;
 							if (card.parentElement === parent) return;
-							var emptyState = chatMessages.querySelector('.flex.flex-col.items-center.justify-center');
+							var emptyState = chatMessages.querySelector('[data-chat-empty-state]');
 							if (emptyState) emptyState.remove();
 							parent.appendChild(card);
 							var tracker = window._chatPageTracker;
@@ -1399,7 +1399,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 								}
 
 							// Remove empty state if present
-							var emptyState = chatMessages.querySelector('.flex.flex-col.items-center.justify-center');
+							var emptyState = chatMessages.querySelector('[data-chat-empty-state]');
 							if (emptyState) emptyState.remove();
 
 									// Append user bubble and streaming assistant for a real running turn.
@@ -1616,9 +1616,9 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
 			<h2 class="text-2xl font-bold">Chat</h2>
 		</div>
 		<div id="shared-chat-messages" class="relative flex-1 min-h-0 min-w-0">
-			@components.ChatEmptyState("Choose which computer's copy to chat in, then send a message")
+			@components.ChatEmptyStage("Choose which computer's copy to chat in, then send a message")
 		</div>
-		<input type="hidden" id="shared-chat-project" value=""/>
+		<input type="hidden" id="shared-chat-project" value={ newTaskDestinationValue(&models.Project{ID:sharedID}) }/>
 		@components.ChatInputForm(components.ChatInputFormConfig{
 			FormID:            "shared-chat-form",
 			InputID:           "shared-chat-input",
@@ -1631,6 +1631,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
 			ChatMode:          models.ChatModeOrchestrate,
 			ProjectChoices:    choices,
             ProjectServerOnly: models.IsSharedProjectID(sharedID),
+            DestinationScope: sharedID,
 			ProjectInputID:    "shared-chat-project",
 			ProjectSendURL:    "/chat/send?project_id=",
 			ProjectOpenURL:    "/chat?project_id=",

@@ -530,7 +530,7 @@ func testAutomationRuntimeAtomicRecovery(t *testing.T, opts ...teststores.Option
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			leased, leaseErr := fixture.repo.LeaseNextDispatch(ctx, fmt.Sprintf("poller-%d", i), now, time.Minute)
+			leased, leaseErr := fixture.repo.LeaseNextDispatch(ctx, fmt.Sprintf("poller-%d", i), dispatch.NextAttemptAt, time.Minute)
 			require.NoError(t, leaseErr)
 			if leased != nil {
 				winners.Add(1)
@@ -541,7 +541,7 @@ func testAutomationRuntimeAtomicRecovery(t *testing.T, opts ...teststores.Option
 	wg.Wait()
 	require.Equal(t, int32(1), winners.Load())
 
-	leased, err := fixture.repo.LeaseNextDispatch(ctx, "owner", now.Add(2*time.Minute), time.Minute)
+	leased, err := fixture.repo.LeaseNextDispatch(ctx, "owner", dispatch.NextAttemptAt.Add(2*time.Minute), time.Minute)
 	require.NoError(t, err)
 	require.NotNil(t, leased, "expired processing lease must recover")
 	execution, err := fixture.taskRepo.ClaimAutomationDispatch(ctx, dispatch.ID, "owner")
@@ -678,8 +678,9 @@ func TestAutomationDeleteAllowsOrphanedRunningInvocationAfterTaskDeletion(t *tes
 			invocation, dispatch, err := fixture.repo.ClaimScheduledOccurrence(ctx, fixture.schedule, now, fixture.schedule.ComputeNextRun(now))
 			require.NoError(t, err)
 			require.NotNil(t, dispatch)
-			leased, err := fixture.repo.LeaseNextDispatch(ctx, "task-deleting-process", now, time.Minute)
+			leased, err := fixture.repo.LeaseNextDispatch(ctx, "task-deleting-process", dispatch.NextAttemptAt, time.Minute)
 			require.NoError(t, err)
+			require.NotNil(t, leased)
 			require.Equal(t, dispatch.ID, leased.ID)
 			_, err = fixture.taskRepo.ClaimAutomationDispatch(ctx, dispatch.ID, "task-deleting-process")
 			require.NoError(t, err)
@@ -711,8 +712,9 @@ func TestAutomationDeleteRejectsInFlightDispatchAndPreservesRestartRecovery(t *t
 	_, dispatch, err := fixture.repo.ClaimScheduledOccurrence(ctx, fixture.schedule, now, fixture.schedule.ComputeNextRun(now))
 	require.NoError(t, err)
 	require.NotNil(t, dispatch)
-	leased, err := fixture.repo.LeaseNextDispatch(ctx, "deleting-process", now, time.Minute)
+	leased, err := fixture.repo.LeaseNextDispatch(ctx, "deleting-process", dispatch.NextAttemptAt, time.Minute)
 	require.NoError(t, err)
+	require.NotNil(t, leased)
 	require.Equal(t, dispatch.ID, leased.ID)
 	execution, err := fixture.taskRepo.ClaimAutomationDispatch(ctx, dispatch.ID, "deleting-process")
 	require.NoError(t, err)

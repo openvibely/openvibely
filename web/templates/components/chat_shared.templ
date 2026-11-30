@@ -7,6 +7,8 @@ import (
 	llmoutput "github.com/openvibely/openvibely/internal/llm/output"
 
 	"github.com/openvibely/openvibely/internal/models"
+ "github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/web/static"
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"net/url"
 	"regexp"
@@ -129,6 +131,7 @@ type ChatInputFormConfig struct {
 	// ProjectChoices adds a composer project picker; sending waits until one is chosen.
 	ProjectChoices []models.Project
  ProjectServerOnly bool
+ DestinationScope string // shared workspace whose explicit destination choice is remembered
 	ProjectInputID string // hidden input that holds the chosen project ID
 	ProjectSendURL string // optional send URL prefix; the chosen project ID is appended
 	ProjectOpenURL string // optional URL prefix opened with the chosen project ID after a successful send
@@ -1524,6 +1527,14 @@ templ ChatEmptyState(message string) {
 	</div>
 }
 
+// ChatEmptyStage is the dither backdrop for empty Chat and New Task threads.
+templ ChatEmptyStage(message string) {
+	<div data-chat-empty-state>
+		<div data-thread-empty-stage data-src={ static.URL("ov-avatar.png") } data-src-light={ static.URL("ov-avatar-light.png") } class="ov-thread-empty-stage" aria-hidden="true"><canvas></canvas></div>
+		<span class="sr-only">{ message }</span>
+	</div>
+}
+
 templ ChatComposerActionButtonOOB(targetID, stopEndpoint string, isRunning bool, activeTurnID string) {
 	<div
 		id={ targetID }
@@ -1695,23 +1706,26 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			<div class="flex items-center justify-between gap-2 pt-2 min-w-0 max-w-full overflow-hidden">
 				<div data-composer-options class="flex items-center gap-1 min-w-0 flex-1">
 					if len(config.ProjectChoices) > 0 {
-						<div class="relative inline-flex min-w-0">
+						<div class="relative inline-flex min-w-0" hidden?={ !models.IsAggregateProject(config.DestinationScope) }>
 							<button
 								type="button"
 								id={ config.FormID + "-project-select" }
 								class="chat-project-select chat-custom-select-btn btn btn-ghost btn-xs h-7 min-h-0 text-xs font-normal opacity-50 hover:opacity-100 w-auto min-w-0 max-w-[8rem] sm:max-w-[200px] rounded-lg flex items-center gap-1 px-2"
 								data-project-input={ config.ProjectInputID }
+                                data-default-destination={ composerDefaultDestination(ctx, config.ProjectChoices, config.ProjectServerOnly) }
+                                data-destination-scope={ config.DestinationScope }
+                                data-local-enabled={ fmt.Sprint(templateui.LocalComposerEnabled(ctx)) }
 								data-project-send-url={ config.ProjectSendURL }
 								data-project-open-url={ config.ProjectOpenURL }
-								data-placeholder="Choose a project"
+								data-placeholder={ composerDestinationPrompt(config.ProjectServerOnly) }
 								data-current-value=""
-								aria-label="Project"
+								aria-label={ composerDestinationPrompt(config.ProjectServerOnly) }
 								aria-haspopup="listbox"
 								aria-expanded="false"
-							><span class="chat-custom-select-label truncate flex-1 min-w-0 pointer-events-none">Choose a project</span><svg class="flex-shrink-0 pointer-events-none" xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
+							><span class="chat-custom-select-label truncate flex-1 min-w-0 pointer-events-none">{ composerDestinationPrompt(config.ProjectServerOnly) }</span><svg class="flex-shrink-0 pointer-events-none" xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
 							<ul class="chat-custom-select-options" aria-hidden="true" style="display:none">
 								for _, project := range config.ProjectChoices {
-									<li data-value={ project.ID }><span data-server-icon class="inline-flex shrink-0 [&_svg]:w-4 [&_svg]:h-4">@templateui.ProjectServerIcon(ctx, project.ID)</span>{ composerDestinationLabel(ctx, project, config.ProjectServerOnly) }</li>
+									<li data-value={ project.ID } data-remote={ fmt.Sprint(composerRemoteDestination(project.ID)) }><span data-server-icon class="inline-flex shrink-0 [&_svg]:w-4 [&_svg]:h-4">@templateui.ProjectServerIcon(ctx, project.ID)</span>{ composerDestinationLabel(ctx, project, config.ProjectServerOnly) }</li>
 								}
 							</ul>
 						</div>
@@ -2354,8 +2368,8 @@ templ ChatInputForm(config ChatInputFormConfig) {
 						}
 						function shortcutHint() {
 							return usesAppleShortcuts
-								? '⏎ sends or queues · ⌘+⏎ steers'
-								: 'Enter sends or queues · Ctrl+Enter steers';
+								? '⏎ sends or queues, ⌘+⏎ steers'
+								: 'Enter sends or queues, Ctrl+Enter steers';
 						}
 						window.refreshChatComposerShortcutHint = function(textarea) {
 							if (!textarea) return;
@@ -2500,7 +2514,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							form.dispatchEvent(submitEvent);
 						}
 							function submitComposer(endpoint, intent, payload) {
-								if (!endpoint) return;
+								if (!endpoint || (form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true')) return;
 								var submittedMessage = payload && typeof payload.message === 'string' ? payload.message : composerMessage();
 								if (submittedMessage.trim() === '') return;
 								if (intent === 'steer' && typeof htmx !== 'undefined') {
@@ -2873,7 +2887,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							});
 						});
 					}
-					return { sessionID: sessionID, attachments: attachments };
+					return { sessionID: sessionID, attachments: attachments, projectID: targetForm.dataset.attachmentProject || '' };
 				}
 
 				window.saveChatPendingAttachmentState = function(formOrID) {
@@ -2907,6 +2921,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					var targetPreview = targetForm.querySelector('[id$="-attachments-preview"]');
 					var targetList = targetForm.querySelector('[id$="-attachments-list"]');
 					if (!targetSession || !targetList) return false;
+					targetForm.dataset.attachmentProject = state.projectID || '';
 					targetSession.value = state.sessionID;
 					targetSession.setAttribute('value', state.sessionID);
 					targetList.innerHTML = '';
@@ -2919,6 +2934,10 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			// Clear attachments function (registered on window for onclick handlers)
 				window[clearFuncName] = function() {
 					attachmentUploadGeneration++;
+                    if (destinationAttachmentController) destinationAttachmentController.abort();
+                    destinationAttachments = [];
+                    attachmentRetry.hidden = true;
+                    setAttachmentsPending(false);
 					if (preview) preview.classList.add('hidden');
 					if (listContainer) listContainer.innerHTML = '';
 					if (sessionInput) {
@@ -2932,6 +2951,89 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					}
 				};
 				window.restoreChatPendingAttachmentState(form);
+                var destinationAttachmentController = null;
+                var destinationAttachments = Array.from(listContainer ? listContainer.querySelectorAll('[data-pending-attachment]') : []).map(function(row) {
+                    return {filename: row.dataset.pendingAttachmentFilename, size: Number(row.dataset.pendingAttachmentSize), media_type: row.dataset.pendingAttachmentMediaType,
+                        session_id: row.dataset.pendingAttachmentSession || sessionInput.value};
+                });
+                var attachmentRetry = document.createElement('button');
+                attachmentRetry.type = 'button';
+                attachmentRetry.className = 'btn btn-ghost btn-xs';
+                attachmentRetry.hidden = true;
+                attachmentRetry.textContent = 'Attachments unavailable — Retry';
+                attachmentRetry.addEventListener('click', transferDestinationAttachments);
+                if (preview) preview.appendChild(attachmentRetry);
+                function setAttachmentsPending(pending) {
+                    form.dataset.destinationAttachmentsPending = String(pending);
+                    var send = form.querySelector('button[type="submit"]');
+                    if (send) send.disabled = pending || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationCatalogPending === 'true';
+                }
+                // This guard also covers task drafts that do not use Chat model preferences.
+                form.addEventListener('submit', function(event) {
+                    if (form.dataset.destinationAttachmentsPending === 'true') {
+                        event.preventDefault(); event.stopImmediatePropagation();
+                    }
+                }, true);
+                function addDestinationAttachments(files) {
+                    if (destinationAttachments.length + files.length > 3) { alert('Maximum 3 files allowed'); return; }
+                    for (var file of files) {
+                        if (file.size > (/\.(mp4|m4v|mov|webm|ogv)$/i.test(file.name) ? 200 : 25) * 1024 * 1024) {
+                            alert('File "' + file.name + '" exceeds the upload size limit'); return;
+                        }
+                    }
+                    files.forEach(function(file) {
+                        var attachment = {filename: file.name, size: file.size, media_type: file.type, file: file};
+                        destinationAttachments.push(attachment);
+                        appendPendingAttachmentRow(listContainer, attachment);
+                    });
+                    if (preview) preview.classList.remove('hidden');
+                    transferDestinationAttachments();
+                }
+                async function transferDestinationAttachments() {
+                    if (!destinationAttachments.length) return;
+                    var generation = ++attachmentUploadGeneration;
+                    if (destinationAttachmentController) destinationAttachmentController.abort();
+                    var controller = destinationAttachmentController = new AbortController();
+                    var entries = destinationAttachments.slice();
+                    var destination = chosenProject();
+                    setAttachmentsPending(true);
+                    attachmentRetry.hidden = true;
+                    // Never submit the previous server's session, even while a transfer fails.
+                    sessionInput.value = '';
+                    sessionInput.setAttribute('value', '');
+                    if (!destination) { openProjectPicker(); return; }
+                    try {
+                        var files = await Promise.all(entries.map(async function(entry) {
+                            if (entry.file) return entry.file;
+                            var source = '/chat/attachments/pending/' + encodeURIComponent(entry.session_id) + '/' + encodeURIComponent(entry.filename);
+                            var response = await fetch(source, {signal: controller.signal});
+                            if (!response.ok) throw new Error('Could not retrieve attachment');
+                            entry.file = new File([await response.blob()], entry.filename, {type: entry.media_type});
+                            return entry.file;
+                        }));
+                        if (generation !== attachmentUploadGeneration) return;
+                        var body = new FormData();
+                        files.forEach(function(file) { body.append('files', file); });
+                        var response = await fetch('/chat/attachments?project_id=' + encodeURIComponent(destination), {method: 'POST', body: body, signal: controller.signal});
+                        if (!response.ok) throw new Error('Could not upload attachments');
+                        var result = await response.json();
+                        if (generation !== attachmentUploadGeneration || !form.isConnected) return;
+                        destinationAttachments = result.attachments.map(function(attachment, index) {
+                            attachment.file = files[index];
+                            return attachment;
+                        });
+                        sessionInput.value = result.session_id;
+                        form.dataset.attachmentProject = destination;
+                        listContainer.innerHTML = '';
+                        destinationAttachments.forEach(function(attachment) { appendPendingAttachmentRow(listContainer, attachment); });
+                        window.saveChatPendingAttachmentState(form);
+                        setAttachmentsPending(false);
+                    } catch (error) {
+                        if (generation !== attachmentUploadGeneration || !form.isConnected) return;
+                        attachmentRetry.hidden = false;
+                    }
+                }
+
 				if (!window._chatPendingAttachmentHistoryBound) {
 					window._chatPendingAttachmentHistoryBound = true;
 					document.body.addEventListener('htmx:beforeHistorySave', function() {
@@ -3097,12 +3199,27 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				};
 				syncProjectLabel();
                 var modelRequest = 0;
+                var retryModels = document.createElement('button');
+                retryModels.type = 'button';
+                retryModels.className = 'btn btn-ghost btn-xs';
+                retryModels.textContent = 'Models unavailable — Retry';
+                retryModels.hidden = true;
+                retryModels.addEventListener('click', refreshProjectModels);
+                projectSelect.parentElement.appendChild(retryModels);
+                function setDestinationPending(pending) {
+                    form.dataset.destinationModelsPending = String(pending);
+                    var send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
+                    if (send) send.disabled = pending || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true';
+                }
                 async function refreshProjectModels() {
                     var token = ++modelRequest;
+                    setDestinationPending(true);
+                    retryModels.hidden = true;
                     var picker = form.querySelector('[id$="-agent-select"]');
                     var input = form.querySelector('[name="agent_id"]');
                     if (!picker || !input) return;
                     window.ovModelPicker?.close();
+                    window.ovModelPicker?.destinationLoading(picker);
                     input.value = 'default';
                     var options = picker.parentElement.querySelector('.chat-custom-select-options');
                     options.innerHTML = '<li data-value="default">Default</li>';
@@ -3115,34 +3232,191 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         var html = await response.text();
                         if (token !== modelRequest || !form.isConnected) return;
                         options.innerHTML = html;
-                        picker.disabled = false;
                         window._setChatCustomSelectValue?.(picker, 'default');
-                        window.ovModelPicker?.changed(picker);
+                        await window.ovModelPicker.restore(picker);
+                        if (token !== modelRequest || !form.isConnected) return;
+                        if (picker._ovModelState.error) throw new Error(picker._ovModelState.error);
+                        picker.disabled = false;
+                        setDestinationPending(false);
                     } catch (_) {
-                        if (token === modelRequest && form.isConnected) picker.querySelector('.chat-custom-select-label').textContent = 'Models unavailable';
+                        if (token === modelRequest && form.isConnected) {
+                            picker.querySelector('.chat-custom-select-label').textContent = 'Models unavailable';
+                            retryModels.hidden = false;
+                        }
                     }
                 }
-				var uploadedForProject = projectInput.value;
+				var uploadedForProject = form.dataset.attachmentProject || projectInput.value;
+                if (uploadedForProject !== projectInput.value) transferDestinationAttachments();
 				projectInput.addEventListener('change', function() {
 					syncProjectLabel();
                     if (projectSelect.getAttribute('data-project-send-url')) refreshProjectModels();
-					// Uploaded files are staged on the previous project's server.
-					if (uploadedForProject !== projectInput.value && window[clearFuncName]) window[clearFuncName]();
+					// Re-stage attachments on the new owner without discarding the draft.
+                    if (uploadedForProject !== projectInput.value) transferDestinationAttachments();
 					uploadedForProject = projectInput.value;
 				});
-				projectSelect.addEventListener('chat-select-change', function(e) {
-					projectInput.value = e.detail.value;
+                var destinationStorageKey = projectSelect.dataset.destinationScope ? 'ov.composer.destination.' + projectSelect.dataset.destinationScope : '';
+                function usableDestination(value) {
+                    var options = projectSelect.parentElement.querySelector('.chat-custom-select-options');
+                    var option = Array.from(options.querySelectorAll('li[data-value]')).find(function(item) { return item.dataset.value === value; });
+                    return option && (option.dataset.remote === 'true' || projectSelect.dataset.localEnabled !== 'false');
+                }
+                projectSelect.addEventListener('chat-select-change', function(e) {
+                    if (destinationStorageKey && usableDestination(e.detail.value)) {
+                        try { localStorage.setItem(destinationStorageKey, e.detail.value); } catch (_) {}
+                    }
+                    projectInput.value = e.detail.value;
 					projectInput.dispatchEvent(new Event('change', {bubbles: true}));
 					if (!projectSendPending) return;
 					projectSendPending = false;
-					submitComposer(normalPostEndpoint, 'normal');
+                    var sendDestination = projectInput.value;
+                    var readyObserver = new MutationObserver(resumeDestinationSend);
+                    function resumeDestinationSend() {
+                        if (!form.isConnected || projectInput.value !== sendDestination) { readyObserver.disconnect(); return; }
+                        if (form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true') return;
+                        readyObserver.disconnect();
+                        submitComposer(normalPostEndpoint, 'normal');
+                    }
+                    readyObserver.observe(form, {attributes:true, attributeFilter:['data-destination-catalog-pending', 'data-destination-models-pending', 'data-destination-attachments-pending']});
+                    resumeDestinationSend();
 				});
+                // Run after page-specific destination listeners and draft restoration are installed.
+                function applyDefaultDestination() {
+                    if (!form.isConnected || projectInput.value) return;
+                    var savedDestination = '';
+                    try { if (destinationStorageKey) savedDestination = localStorage.getItem(destinationStorageKey) || ''; } catch (_) {}
+                    var destination = usableDestination(savedDestination) ? savedDestination : projectSelect.dataset.defaultDestination;
+                    if (!destination) return;
+                    projectInput.value = destination;
+                    projectInput.dispatchEvent(new Event('change', {bubbles: true}));
+                }
+                function scheduleDefaultDestination() { setTimeout(applyDefaultDestination); }
+                if (document.readyState === 'loading') {
+                    document.addEventListener('DOMContentLoaded', scheduleDefaultDestination, {once: true});
+                } else {
+                    scheduleDefaultDestination();
+                }
+
+                // Catalog updates change draft choices, never an existing conversation's owner.
+                var catalogRequest = 0;
+                function setCatalogPending(pending) {
+                    form.dataset.destinationCatalogPending = String(pending);
+                    var send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
+                    if (send) send.disabled = pending || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true';
+                }
+                var explicitDestination = false;
+                projectSelect.addEventListener('chat-select-change', function() { explicitDestination = true; });
+                form.querySelector('[id$="-agent-select"]')?.addEventListener('chat-select-change', function() { explicitDestination = true; });
+                form.closest('#task-detail-content')?.querySelector('#task-property-picker')?.addEventListener('click', function(event) {
+                    if (event.target.closest('[data-options="destination_project"] button[data-value]')) explicitDestination = true;
+                }, true);
+                async function updateDraftDestinations() {
+                    if (!form.isConnected) return;
+                    var currentScope = projectSelect.dataset.destinationScope;
+                    var scope = window.openVibelyProjectPage?.(window.openVibelyProjectTab?.(currentScope) || currentScope) || currentScope;
+                    if (!scope || scope === '__all_projects__' || !window.openVibelySharedProjectMachines?.[scope]) return;
+                    var token = ++catalogRequest;
+                    setCatalogPending(true);
+                    try {
+                        var response = await fetch('/tasks/new?project_id=' + encodeURIComponent(scope), {headers: {'HX-Request':'true'}});
+                        if (!response.ok) throw new Error('Destinations unavailable');
+                        var doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+                        if (token !== catalogRequest || !form.isConnected) return;
+                        var source = doc.querySelector('#task-thread-form-project-select');
+                        if (!source) return;
+                        var options = projectSelect.parentElement.querySelector('.chat-custom-select-options');
+                        options.innerHTML = source.parentElement.querySelector('.chat-custom-select-options').innerHTML;
+                        projectSelect.parentElement.hidden = false;
+                        ['placeholder','defaultDestination','localEnabled'].forEach(function(key) { projectSelect.dataset[key] = source.dataset[key]; });
+                        // A blank Chat draft follows the grouped workspace across reopening.
+                        // Update both the DOM key and the keys captured by save/clear handlers.
+                        if (form.id === 'shared-chat-form' && scope !== currentScope) {
+                            var oldAttachmentKey = attachmentStateKey;
+                            var oldPasteKey = pasteKey;
+                            attachmentStateKey = 'openvibely-page-attachments-shared-chat-' + scope;
+                            form.setAttribute('data-attachment-state-key', attachmentStateKey);
+                            // An in-flight upload clears the form's submit session. Keep the
+                            // last completed upload as the recoverable draft until it finishes.
+                            var savedAttachments = readPendingAttachmentState(form) || window._chatPendingAttachmentStates[oldAttachmentKey];
+                            if (!savedAttachments) {
+                                try { savedAttachments = JSON.parse(sessionStorage.getItem(oldAttachmentKey) || 'null'); } catch (_) {}
+                            }
+                            var attachmentsStored = false;
+                            if (savedAttachments && savedAttachments.sessionID) {
+                                window._chatPendingAttachmentStates[attachmentStateKey] = savedAttachments;
+                                try {
+                                    sessionStorage.setItem(attachmentStateKey, JSON.stringify(savedAttachments));
+                                    attachmentsStored = true;
+                                } catch (_) {}
+                            }
+                            pasteScope = attachmentStateKey;
+                            pasteKey = pasteScope + '-pasted-text';
+                            savePastes();
+                            if (oldAttachmentKey && oldAttachmentKey !== attachmentStateKey) {
+                                if (attachmentsStored) {
+                                    delete window._chatPendingAttachmentStates[oldAttachmentKey];
+                                    try { sessionStorage.removeItem(oldAttachmentKey); } catch (_) {}
+                                }
+                                delete window._ovPasteDrafts[oldPasteKey];
+                                try { sessionStorage.removeItem(oldPasteKey); } catch (_) {}
+                            }
+                        }
+                        projectSelect.dataset.destinationScope = scope;
+                        destinationStorageKey = 'ov.composer.destination.' + scope;
+                        projectSelect.setAttribute('aria-label', source.getAttribute('aria-label'));
+                        var root = form.closest('#task-detail-content');
+                        if (root) {
+                            var row = root.querySelector('[data-detail-property="destination_project"]');
+                            var sourceRow = doc.querySelector('[data-detail-property="destination_project"]');
+                            row.hidden = false;
+                            row.dataset.placeholder = sourceRow.dataset.placeholder;
+                            // Keep the input and its listeners; only update the row's caption.
+                            var caption = row.querySelector('span');
+                            if (caption) caption.textContent = 'Server:';
+                            var detailOptions = root.querySelector('[data-options="destination_project"]');
+                            detailOptions.innerHTML = doc.querySelector('[data-options="destination_project"]').innerHTML;
+                            var endpoint = new URL(normalPostEndpoint, location.href);
+                            endpoint.searchParams.set('project_id', scope);
+                            endpoint.searchParams.delete('destination_project');
+                            normalPostEndpoint = endpoint.pathname + endpoint.search;
+                            form.setAttribute('hx-post', normalPostEndpoint);
+                            htmx.process(form);
+                        }
+                        var hasDraft = explicitDestination || !!root?.querySelector('[data-draft-property="agent_definition_id"]')?.value || !['', 'auto', 'default'].includes(form.querySelector('[name="agent_id"]')?.value || '') || !!composerMessage().trim() || !!form.querySelector('[data-pending-attachment]') || !!root?.querySelector('input[name="title"]')?.value.trim();
+                        var next = projectInput.value;
+                        if (!hasDraft && scope !== currentScope) {
+                            var saved = '';
+                            try { saved = localStorage.getItem(destinationStorageKey) || ''; } catch (_) {}
+                            next = usableDestination(saved) ? saved : source.dataset.defaultDestination || '';
+                        }
+                        if (next !== projectInput.value) {
+                            projectInput.value = next;
+                            projectInput.dispatchEvent(new Event('change', {bubbles:true}));
+                        } else {
+                            syncProjectLabel();
+                            if (root) {
+                                var selected = Array.from(options.children).find(function(item) { return item.dataset.value === next; });
+                                root.querySelector('[data-detail-property="destination_project"] [data-property-label]').textContent = selected ? selected.textContent.trim() : source.dataset.placeholder;
+                            }
+                        }
+                    } catch (_) { /* Keep the current draft and owner when catalog refresh fails. */ }
+                    finally { if (token === catalogRequest && form.isConnected) setCatalogPending(false); }
+                }
+                window.addEventListener('openvibely-project-catalog-updated', updateDraftDestinations);
+                var catalogObserver = new MutationObserver(function() {
+                    if (form.isConnected) return;
+                    window.removeEventListener('openvibely-project-catalog-updated', updateDraftDestinations);
+                    catalogObserver.disconnect();
+                    ++catalogRequest;
+                });
+                catalogObserver.observe(document.body, {childList:true, subtree:true});
+                setTimeout(updateDraftDestinations);
 				// Closing the picker without a choice cancels the waiting Send, not the draft.
 				new MutationObserver(function() {
 					if (projectSelect.getAttribute('aria-expanded') === 'false') projectSendPending = false;
 				}).observe(projectSelect, {attributes: true, attributeFilter: ['aria-expanded']});
 				form.addEventListener('htmx:configRequest', function(event) {
 					if (event.detail.elt !== form || event.detail.path !== normalPostEndpoint) return;
+                    if ((form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true')) { event.preventDefault(); return; }
 					if (!chosenProject()) {
 						event.preventDefault();
 						openProjectPicker();
@@ -3223,6 +3497,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 
 				function handleFiles(files) {
 					if (files.length === 0) return;
+                    if (projectSelect) { addDestinationAttachments(files); return; }
 					var filesToUpload = files.slice();
 					var uploadGeneration = attachmentUploadGeneration;
 					attachmentUploadQueue = attachmentUploadQueue.then(function() {
@@ -5583,6 +5858,12 @@ templ ChatAutoScrollScript() {
 			};
 
 			window.renderStreamingContent = function(container, textBuffer, yieldBetweenBatches, options) {
+                if (!window.renderChatMarkdown && window.ensureConversationRenderer) {
+                    return window.ensureConversationRenderer().then(function() {
+                        if (!container || !container.isConnected) return false;
+                        return window.renderStreamingContent(container, textBuffer, yieldBetweenBatches, options);
+                    });
+                }
 				// Inline thread initialization can run before the deferred virtual-list
 				// script. Wait for it before choosing the rendering path, especially
 				// for hidden workspaces whose first paint needs viewport coordination.
@@ -6957,7 +7238,57 @@ templ ChatAutoScrollScript() {
                 window.OVFileViewer?.prepareStream(renderFragment, container);
                 var focusedToggle = document.activeElement;
                 var focusedFoldKey = focusedToggle && container.contains(focusedToggle) && focusedToggle.matches('.stream-activity-summary') ? focusedToggle.parentElement.getAttribute('data-tool-disclosure-key') : null;
+                // Keep equal Markdown block prefixes connected. Reparse the entire Markdown
+                // source first: later input (including reference definitions) can change
+                // earlier formatting. Only reuse supported, structurally identical output;
+                // previews, diagrams and other stateful content keep their normal commit.
+                function reuseMarkdownPrefix() {
+                    if (!options?.virtualRow || renderFragment._fileStreamMoves?.length) return false;
+                    var oldRoot = container, newRoot = renderFragment;
+                    if (!container.matches('.chat-markdown')) {
+                        if (container.childNodes.length !== 1 || renderFragment.childNodes.length !== 1) return false;
+                        oldRoot = container.firstChild; newRoot = renderFragment.firstChild;
+                        if (!oldRoot.matches?.('.chat-markdown') || !newRoot.matches?.('.chat-markdown') ||
+                            !oldRoot.cloneNode(false).isEqualNode(newRoot.cloneNode(false))) return false;
+                    }
+                    function reusable(node) {
+                        if (node.nodeType === Node.TEXT_NODE) return true;
+                        if (node.nodeType !== Node.ELEMENT_NODE ||
+                            !/^(P|H[1-6]|UL|OL|LI|TABLE|THEAD|TBODY|TFOOT|TR|TH|TD|BLOCKQUOTE|HR|STRONG|EM|DEL|S|CODE|BR)$/.test(node.nodeName)) return false;
+                        for (var child = node.firstChild; child; child = child.nextSibling) if (!reusable(child)) return false;
+                        return true;
+                    }
+                    function equalBlock(oldNode, newNode) {
+                        // Copy feedback and horizontal scroll are live UI state, not
+                        // Markdown. Compare code separately and keep its bound button.
+                        if (oldNode.nodeName === 'PRE' && newNode.nodeName === 'PRE') {
+                            var code = oldNode.firstElementChild, freshCode = newNode.firstElementChild;
+                            var button = code?.nextElementSibling, freshButton = freshCode?.nextElementSibling;
+                            if (oldNode.childNodes.length !== 2 || newNode.childNodes.length !== 2 ||
+                                code?.nodeName !== 'CODE' || freshCode?.nodeName !== 'CODE' ||
+                                !button?.matches('button.code-copy-btn') || !button._codeCopyBound ||
+                                !freshButton?.matches('button.code-copy-btn') || !freshButton._codeCopyBound ||
+                                code.matches('.language-mermaid, .language-svg') ||
+                                code.querySelector(':not(span)') || freshCode.querySelector(':not(span)')) return false;
+                            return oldNode.cloneNode(false).isEqualNode(newNode.cloneNode(false)) && code.isEqualNode(freshCode);
+                        }
+                        return (oldNode.nodeType !== Node.TEXT_NODE || !oldNode.textContent.trim()) &&
+                            reusable(oldNode) && oldNode.isEqualNode(newNode);
+                    }
+                    var oldNode = oldRoot.firstChild, newNode = newRoot.firstChild, retained = 0;
+                    while (oldNode && newNode && equalBlock(oldNode, newNode)) {
+                        oldNode = oldNode.nextSibling;
+                        var next = newNode.nextSibling; newNode.remove(); newNode = next;
+                        retained++;
+                    }
+                    if (!retained) return false;
+                    while (oldNode) { var nextOld = oldNode.nextSibling; oldNode.remove(); oldNode = nextOld; }
+                    while (newRoot.firstChild) oldRoot.appendChild(newRoot.firstChild);
+                    if (newRoot._chatMarkdownSource !== undefined) oldRoot._chatMarkdownSource = newRoot._chatMarkdownSource;
+                    return true;
+                }
 				function commitContent() {
+                    if (reuseMarkdownPrefix()) return;
                     if (window.OVFileViewer?.commitStream) window.OVFileViewer.commitStream(renderFragment, container);
                     else {
                         retainedThinking.forEach(function(entry) {
@@ -7245,6 +7576,11 @@ templ ChatAutoScrollScript() {
 		// Uses noTrim=true to preserve leading/trailing whitespace in individual text nodes,
 		// which is needed for whitespace-pre-wrap to render line breaks between DOM elements.
 		window.cleanBubbleContent = function(bubble) {
+            if (!window.markdownLineRanges && window.ensureConversationRenderer) {
+                return window.ensureConversationRenderer().then(function() {
+                    if (bubble && bubble.isConnected) return window.cleanBubbleContent(bubble);
+                });
+            }
 			var contentDivs = bubble.querySelectorAll('.whitespace-pre-wrap');
 			contentDivs.forEach(function(div) {
 				if (window.stripFinalStatusControlFromElement) window.stripFinalStatusControlFromElement(div);
@@ -7268,6 +7604,12 @@ templ ChatAutoScrollScript() {
 			// Clean all assistant messages in a container.
 			// Uses content signatures to avoid re-processing unchanged bubbles on each poll/morph swap.
 			window.cleanAssistantMessages = function(container) {
+                if (!window.renderChatMarkdown && window.ensureConversationRenderer) {
+                    return window.ensureConversationRenderer().then(function() {
+                        if (!container || !container.isConnected) return false;
+                        return window.cleanAssistantMessages(container);
+                    });
+                }
 				if (!container) return Promise.resolve([]);
 				var renderPromises = [];
 				// Handle chat-stream-content elements with data-raw-content (rendered by ChatBubble for completed assistant messages).
@@ -7609,6 +7951,13 @@ templ ComposerModelOptions(agents []models.LLMConfig, defaultAgentID string) {
 }
 
 func composerDestinationLabel(ctx context.Context, project models.Project, serverOnly bool) string {
+ if _, _, remote := remoteid.Split(project.ID); !remote {
+  if serverOnly {
+   if i := strings.Index(project.Name, " · This computer"); i >= 0 { return "Local" + project.Name[i+len(" · This computer"):] }
+   return "Local"
+  }
+  return strings.Replace(project.Name, " · This computer", " · Local", 1)
+ }
  if serverOnly {
   name := templateui.ProjectServerName(ctx, project.ID)
   if name != "" {
@@ -7617,4 +7966,31 @@ func composerDestinationLabel(ctx context.Context, project models.Project, serve
   }
  }
  return project.Name
+}
+
+func composerDestinationPrompt(serverOnly bool) string {
+ if serverOnly { return "Select a server" }
+ return "Choose a project"
+}
+
+func composerDefaultDestination(ctx context.Context, choices []models.Project, serverOnly bool) string {
+ if !serverOnly || !templateui.LocalComposerEnabled(ctx) { return "" }
+ for _, project := range choices {
+  if _, _, remote := remoteid.Split(project.ID); !remote && !models.IsAggregateProject(project.ID) { return project.ID }
+ }
+ return ""
+}
+
+func composerRemoteDestination(id string) bool {
+ _, _, remote := remoteid.Split(id)
+ return remote
+}
+
+// ComposerDestinationLabel shares destination naming with the task inspector.
+func ComposerDestinationLabel(ctx context.Context, project models.Project, serverOnly bool) string {
+ return composerDestinationLabel(ctx, project, serverOnly)
+}
+
+func ComposerDestinationPrompt(serverOnly bool) string {
+ return composerDestinationPrompt(serverOnly)
 }

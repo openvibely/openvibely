@@ -21,11 +21,11 @@ import (
 
 func renderedBaseMarkdownCodeHelpers(t *testing.T) string {
 	t.Helper()
-	var buf bytes.Buffer
-	if err := layout.Base("Test", nil, "").Render(context.Background(), &buf); err != nil {
-		t.Fatalf("render base Markdown helpers: %v", err)
+	source, err := os.ReadFile("../../static/dist/conversation-renderer.js")
+	if err != nil {
+		t.Fatal(err)
 	}
-	content := buf.String()
+	content := string(source)
 	start := strings.Index(content, "window.markdownLineRanges = function(text)")
 	end := strings.Index(content, "window.escapeRawHTMLForMarkdown = function(text, ranges)")
 	if start == -1 || end == -1 || end <= start {
@@ -1878,8 +1878,12 @@ func TestChatInputForm_AttachmentUploadsAppendToCurrentSession(t *testing.T) {
 					t.Fatalf("attachment upload script missing %q", r)
 				}
 			}
-			if count := strings.Count(content, "listContainer.innerHTML = '';"); count != 1 {
-				t.Fatalf("attachment upload script must not clear previews after upload, while Clear All should still clear intentionally; got %d clear calls", count)
+			// Fixed-destination uploads append to their session. Destination transfers
+			// replace the previews atomically only after re-staging all files.
+			uploadStart := strings.Index(content, "async function uploadFiles(")
+			uploadEnd := strings.Index(content[uploadStart:], "function handleFiles(")
+			if strings.Contains(content[uploadStart:uploadStart+uploadEnd], "listContainer.innerHTML = '';") {
+				t.Fatal("fixed-destination upload must not clear existing previews")
 			}
 		})
 	}
@@ -2073,8 +2077,8 @@ func TestChatInputForm_SharedQueueAndSteerShortcuts(t *testing.T) {
 				"function chatComposerUsesAppleShortcuts()",
 				"navigator.userAgentData && navigator.userAgentData.platform",
 				"/Mac|iPhone|iPad|iPod|iOS/i.test(platform)",
-				"⏎ sends or queues · ⌘+⏎ steers",
-				"Enter sends or queues · Ctrl+Enter steers",
+				"⏎ sends or queues, ⌘+⏎ steers",
+				"Enter sends or queues, Ctrl+Enter steers",
 				`data-composer-running="true"`,
 				"function composerHasActiveTurn()",
 				"new MutationObserver(handleComposerStateMutation).observe(form, { childList: true, subtree: true })",
@@ -3846,11 +3850,11 @@ func TestTranscriptCodeProtectionGeneratedParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read generated shared template: %v", err)
 	}
-	baseGenerated, err := os.ReadFile("../layout/base_templ.go")
+	baseGenerated, err := os.ReadFile("../../static/dist/conversation-renderer.js")
 	if err != nil {
 		t.Fatalf("read generated base template: %v", err)
 	}
-	content := string(baseGenerated) + string(generated)
+	content := strconv.Quote(string(baseGenerated)) + string(generated)
 	for _, snippet := range []string{
 		"window.markdownLineRanges = function(text)",
 		"window.codeRanges = function(text, transcript)",

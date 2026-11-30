@@ -209,6 +209,14 @@ templ ThreadControllerScript() {
 				return messages._initialTranscriptRender;
 			};
 			controller.schedule = window.scheduleChatContentRender = function(container, textBuffer, yieldBetweenBatches) {
+                if (!window.renderChatMarkdown && window.ensureConversationRenderer) {
+                    var sourceRevision = container && (container.getAttribute('data-raw-revision') || container.getAttribute('data-raw-content'));
+                    return window.ensureConversationRenderer().then(function() {
+                        if (!container || !container.isConnected) return false;
+                        if (sourceRevision !== (container.getAttribute('data-raw-revision') || container.getAttribute('data-raw-content'))) return false;
+                        return window.scheduleChatContentRender(container, textBuffer, yieldBetweenBatches);
+                    });
+                }
 				if (!container) return Promise.resolve(false);
 				var initialMessages = container.closest && container.closest('[data-chat-transcript]');
 				var initialRender = window.initialTranscriptRender(initialMessages);
@@ -390,6 +398,12 @@ templ ThreadControllerScript() {
 				restore.initial.clear();
 			};
 			controller.render = window.renderLiveChatContent = function(container, textBuffer, yieldBetweenBatches, final) {
+                if (!window.renderChatMarkdown && window.ensureConversationRenderer) {
+                    return window.ensureConversationRenderer().then(function() {
+                        if (!container || !container.isConnected) return false;
+                        return window.renderLiveChatContent(container, textBuffer, yieldBetweenBatches, final);
+                    });
+                }
 				var initialMessages = container.closest && container.closest('[data-chat-transcript]');
 				var initialRender = window.initialTranscriptRender(initialMessages);
 				if (initialRender) {

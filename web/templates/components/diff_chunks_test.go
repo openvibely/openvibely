@@ -57,6 +57,85 @@ func TestDiffChunksPreserveLinesAndSplitPairs(t *testing.T) {
 	}
 }
 
+// Compare complete outputs with the original constructor, including boundaries
+// and stored split pairs, rather than only comparing flattened line contents.
+func TestDiffChunksMatchReference(t *testing.T) {
+	lines := func(kind string, count int, content string) []DiffLine {
+		result := make([]DiffLine, count)
+		for i := range result {
+			result[i] = DiffLine{Type: kind, Content: content}
+		}
+		return result
+	}
+	file := func(hunks ...DiffHunk) DiffFile {
+		oldNum, newNum := 0, 0
+		for h := range hunks {
+			for i := range hunks[h].Lines {
+				line := &hunks[h].Lines[i]
+				if line.Type != "add" {
+					oldNum++
+					line.OldNum = oldNum
+				}
+				if line.Type != "del" {
+					newNum++
+					line.NewNum = newNum
+				}
+			}
+		}
+		return DiffFile{Path: "new.go", OldPath: "old.go", Status: "renamed", Hunks: hunks}
+	}
+	check := func(name string, input DiffFile) {
+		t.Helper()
+		for _, view := range []string{"inline", "split"} {
+			t.Run(name+"/"+view, func(t *testing.T) {
+				want := referenceDiffFileChunks(input, view)
+				got := DiffFileChunks(input, view)
+				if !reflect.DeepEqual(got, want) {
+					t.Fatal("chunk content, boundaries, metadata, line numbers or split alignment differ from original")
+				}
+				if gotRows, wantRows := diffChunkRowCounts(got, view), diffChunkRowCounts(want, view); gotRows != wantRows {
+					t.Fatalf("row counts = %s, want %s", gotRows, wantRows)
+				}
+			})
+		}
+	}
+	for _, kind := range []string{"add", "del", "ctx"} {
+		for _, count := range []int{199, 200, 201} {
+			check(fmt.Sprintf("%s/%d", kind, count), file(DiffHunk{Header: "rows", Lines: lines(kind, count, "line")}))
+		}
+	}
+	for _, counts := range [][2]int{{601, 401}, {199, 201}, {401, 601}} {
+		replacement := lines("del", counts[0], "old")
+		replacement = append(replacement, lines("add", counts[1], "new")...)
+		check(fmt.Sprintf("replacement/%d-%d", counts[0], counts[1]), file(DiffHunk{Header: "replacement", Lines: replacement}))
+	}
+	for _, size := range []int{32768, 32769, 65537} {
+		check(fmt.Sprintf("bytes/%d", size), file(DiffHunk{Header: "bytes", Lines: lines("add", 3, strings.Repeat("x", size))}))
+	}
+	check("single-long-line", file(DiffHunk{Header: "long", Lines: lines("del", 1, strings.Repeat("x", 65537))}))
+	check("bytes-across-hunks", file(
+		DiffHunk{Header: "first", Lines: lines("ctx", 1, strings.Repeat("x", 32768))},
+		DiffHunk{Header: "second", Lines: append(lines("ctx", 1, strings.Repeat("y", 32768)), lines("ctx", 1, "z")...)},
+	))
+	pair := lines("ctx", 1, "before")
+	pair = append(pair, lines("del", 1, strings.Repeat("d", 40000))...)
+	pair = append(pair, lines("add", 1, strings.Repeat("a", 40000))...)
+	pair = append(pair, lines("ctx", 1, "after")...)
+	check("oversized-split-pair", file(DiffHunk{Header: "pair", Lines: pair}))
+	mixed := lines("ctx", 1, "before")
+	mixed = append(mixed, lines("del", 401, "old")...)
+	mixed = append(mixed, lines("add", 201, "new")...)
+	mixed = append(mixed, lines("ctx", 1, "after")...)
+	check("mixed-multiple-headers", file(
+		DiffHunk{Header: "first", Lines: mixed},
+		DiffHunk{Header: "empty"},
+		DiffHunk{Header: "last", Lines: lines("ctx", 201, "tail")},
+	))
+	check("empty", file())
+	check("empty-hunk", file(DiffHunk{Header: "empty"}))
+	check("binary", DiffFile{Path: "image.png", IsBinary: true})
+}
+
 func TestProgressiveDiffIncludesEveryFileWithoutBodies(t *testing.T) {
 	var diff strings.Builder
 	for i := 0; i < 350; i++ {

@@ -92,12 +92,8 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
   const response=await fetch(resultLink.href);
   assert(response.ok,'native task result URL failed');
  }
- const savedFetch=window.fetch;let startURL='';
- window.fetch=function(url,options){startURL=String(url);return Promise.resolve(new Response(null,{status:204}));};
  results.querySelector('button').click();
  await wait(()=>results.querySelector('button').textContent.includes('Started'));
- window.fetch=savedFetch;
- assert(new URL(startURL,location.href).searchParams.get('project_id')==='__all_projects__','Start Task lost scope');
  results.remove();
 
  const owner=document.querySelector('#task-detail-metrics [data-task-project]');
@@ -257,12 +253,22 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)+' url='+location.href})}
  })();</script>`
 	result := make(chan string, 1)
+	startTaskScope := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}
 		if r.URL.Path == "/events/ws" {
 			app.ServeHTTP(w, r)
+			return
+		}
+		if r.Method == http.MethodPatch && r.URL.Path == "/tasks/"+task.ID+"/category" {
+			select {
+			case startTaskScope <- r.URL.Query().Get("project_id"):
+			default:
+				t.Error("unexpected additional Start Task request")
+			}
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		if r.URL.Path == "/browser-publish" {
@@ -298,6 +304,12 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
 			select {
 			case outcome := <-result:
 				require.Equal(t, "pass", outcome)
+				select {
+				case scope := <-startTaskScope:
+					require.Equal(t, "__all_projects__", scope, "Start Task lost scope")
+				default:
+					t.Fatal("Start Task did not send the expected category PATCH")
+				}
 			case <-time.After(50 * time.Second):
 				t.Fatal("browser timed out")
 			}

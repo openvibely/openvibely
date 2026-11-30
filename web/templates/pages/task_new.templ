@@ -31,7 +31,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
    <nav class="flex min-w-0 flex-1 flex-shrink-0 flex-wrap items-start" aria-label="Breadcrumb" data-page-header>
     <a data-workspace-list-return class="flex-shrink-0 text-2xl text-base-content/50 transition-colors hover:text-base-content/80" href={ templ.URL("/tasks?project_id=" + layout.WorkspaceProjectID(ctx, project.ID)) } hx-get={ "/tasks?project_id=" + layout.WorkspaceProjectID(ctx, project.ID) } hx-target="#main-content" hx-push-url="true">Tasks</a>
     <span class="ml-2 flex-shrink-0 text-2xl text-base-content/30">/</span>
-    <input name="title" form="task-thread-form" aria-label="Task title" placeholder="New task" maxlength="200" class="input input-bordered ml-1 h-8 min-w-0 flex-1 px-[3px] py-0 text-xl font-bold leading-none sm:max-w-xl sm:text-2xl"/>
+    <input name="title" form="task-thread-form" aria-label="Task title" placeholder="New task" maxlength="200" class="ov-breadcrumb-name input input-bordered ml-1 h-8 min-w-0 flex-1 px-[3px] py-0 text-xl font-bold leading-none sm:max-w-xl sm:text-2xl"/>
     @components.BreadcrumbSelector(models.BreadcrumbSelector{ID: "task-resource-selector", Kind: "Task", CurrentName: "New task", SearchURL: fmt.Sprintf("/breadcrumb-selectors/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, project.ID)), CaretOnly: true, ContextName: "tab", ContextValue: "chat", CreateURL: fmt.Sprintf("/tasks/new?project_id=%s", layout.WorkspaceProjectID(ctx, project.ID)), CreateLabel: "Create New Task"})
    </nav>
    <button id="task-workspace-back" type="button" hidden></button>
@@ -74,18 +74,20 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
    }
    <div id="tab-changes" class="hidden"></div>
    <div id="tab-chat" class="flex flex-col flex-1 min-h-0">
-    <div id="task-thread-messages" data-chat-transcript class="flex-1 min-h-0 overflow-y-auto"></div>
+    <div id="task-thread-messages" data-chat-transcript class="flex-1 min-h-0 overflow-y-auto">@components.ChatEmptyStage("Describe the task below")</div>
     <div id="new-task-error" role="alert" class="text-error text-sm"></div>
     @components.ChatInputForm(components.ChatInputFormConfig{
      FormID: "task-thread-form", InputID: "task-message-input",
      PostEndpoint: newTaskPostURL(ctx, project.ID),
      TargetID: "main-content", DiscardDraftOnLeave: true, SelectedAgentID: "default", DefaultAgentID: projectDefaultAgentID(project), Agents: agents, ShowModelSelector: true,
      ProjectServerOnly: models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, project.ID)),
+     DestinationScope: layout.WorkspaceProjectID(ctx, project.ID),
      ProjectChoices: newTaskProjectChoices(ctx, project), ProjectInputID: "new-task-project",
     })
+    @NewTaskOptionsRow()
    </div>
   </div>
-  @TaskDetailEditors(&models.Task{}, agents, agentDefs)
+  @TaskDetailEditors(&models.Task{ProjectID: project.ID}, agents, agentDefs)
   @TaskWorkspaceScript()
   <script>
    (function() {
@@ -120,7 +122,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      async function refreshDestinationAgents() {
       var token = ++agentRequest;
       var menu = root.querySelector('#task-property-picker [data-options="agent_definition_id"]');
-      var row = root.querySelector('[data-detail-property="agent_definition_id"]');
+      var row = root.querySelector('#tab-details [data-detail-property="agent_definition_id"]');
       var input = root.querySelector('[data-draft-property="agent_definition_id"]');
       if (!menu || !row || !input) return;
       input.value = '';
@@ -160,6 +162,10 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      }
      async function refreshDestinationModels() {
       var token = ++modelRequest;
+      var form = root.querySelector('#task-thread-form');
+      form.dataset.destinationModelsPending = 'true';
+      var send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
+      if (send) send.disabled = true;
       var picker = root.querySelector('#task-thread-form-agent-select');
       var input = root.querySelector('#task-thread-form-agent-id');
       if (!picker || !input) return;
@@ -172,7 +178,11 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       root.querySelectorAll('[name="reasoning_effort"], [name="service_tier"]').forEach(function(field) { field.value = ''; });
       picker.disabled = true;
       picker.querySelector('.chat-custom-select-label').textContent = destination.value ? 'Loading models…' : 'Choose a project';
-      if (!destination.value) return;
+      if (!destination.value) {
+       form.dataset.destinationModelsPending = 'false';
+       if (send) send.disabled = form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true';
+       return;
+      }
       try {
        var response = await fetch('/tasks/new?model_options=1&project_id=' + encodeURIComponent(destination.value));
        if (!response.ok) throw new Error('Could not load models');
@@ -183,6 +193,8 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        picker.disabled = false;
        window._setChatCustomSelectValue?.(picker, 'default');
        window.ovModelPicker?.changed(picker);
+       form.dataset.destinationModelsPending = 'false';
+       if (send) send.disabled = form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true';
       } catch (_) {
        if (token !== modelRequest || !root.isConnected) return;
        picker.querySelector('.chat-custom-select-label').textContent = 'Models unavailable';
@@ -196,7 +208,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       var row = destination.closest('[data-detail-property="destination_project"]');
       var option = root.querySelector('#task-property-picker [data-options="destination_project"] button[data-value="' + CSS.escape(destination.value) + '"]');
       row.dataset.value = destination.value;
-      row.querySelector('[data-property-label]').textContent = option ? option.textContent : 'Choose a project';
+      row.querySelector('[data-property-label]').textContent = option ? option.textContent.trim() : row.dataset.placeholder;
      });
     }
     root.querySelectorAll('#tab-details input, #tab-details select, #tab-details textarea').forEach(function(input) {
@@ -418,6 +430,95 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
  @TaskAutoMergeSwitches(&models.Task{})
 }
 
+// Quick controls under the composer; they mirror the Details rows.
+templ NewTaskOptionsRow() {
+ <div class="ov-task-options" data-new-task-options aria-label="Task options">
+  <div class="ov-task-options-group">
+   <button type="button" class="ov-task-option" data-picker-align="auto" data-detail-property="category" data-value="active" aria-haspopup="dialog" aria-label="Category">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+    <span data-property-label class="capitalize">active</span>
+   </button>
+   <button type="button" class="ov-task-option" data-picker-align="auto" data-detail-property="agent_definition_id" data-value="" aria-haspopup="dialog" aria-label="Agent">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg>
+    <span data-property-label>No agent</span>
+   </button>
+   <button type="button" class="ov-task-option" data-picker-align="auto" data-detail-property="tag" data-quick-tag data-value="" aria-haspopup="dialog" aria-label="Tag">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+    <span data-quick-label>No tag</span>
+   </button>
+  </div>
+  <div class="ov-task-options-group">
+   <button type="button" class="ov-task-option" data-quick-auto-merge aria-pressed="false">
+    <span class="ov-task-option-dot" aria-hidden="true"></span><span>Auto-merge</span>
+   </button>
+  </div>
+  <style>
+   #main-content #tab-chat:has([data-new-task-options]) .chat-input-shadow-gutter { padding-bottom:0; }
+   .ov-task-options { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 4px 0; }
+   html[data-thread-width="focused"] .ov-task-options { max-width:820px; width:100%; margin:0 auto; }
+   .ov-task-options-group { display:flex; align-items:center; gap:2px; flex-wrap:wrap; min-width:0; }
+   .ov-task-option { display:inline-flex; align-items:center; gap:5px; height:28px; padding:0 9px; border:0; border-radius:8px; background:transparent; color:oklch(var(--bc)/.52); font-size:12px; line-height:1; white-space:nowrap; cursor:pointer; transition:background .14s ease, color .14s ease; }
+   .ov-task-option:hover, .ov-task-option[data-picker-return-focus] { background:oklch(var(--bc)/.06); color:oklch(var(--bc)/.9); }
+   .ov-task-option:disabled { opacity:.5; cursor:default; }
+   .ov-task-option[data-on="true"] { color:oklch(var(--bc)/.9); }
+   .ov-task-option svg { opacity:.78; flex-shrink:0; }
+   .ov-task-option-dot { width:6px; height:6px; border-radius:50%; background:oklch(var(--bc)/.32); transition:background .15s ease; }
+   .ov-task-option[data-on="true"] .ov-task-option-dot { background:oklch(var(--su)); }
+   #tab-chat:has([data-thread-empty-stage][hidden]) [data-new-task-options] { display:none; }
+  </style>
+  <script>
+   (function() {
+    var root = document.getElementById('task-detail-content');
+    var row = root.querySelector('[data-new-task-options]');
+    var details = root.querySelector('#tab-details');
+    // Keep the quick buttons and Details rows showing the same value.
+    function mirror(from) {
+     var name = from.dataset.detailProperty, source = from.querySelector('[data-property-label]');
+     root.querySelectorAll('[data-detail-property="' + name + '"]').forEach(function(to) {
+      var label = to.querySelector('[data-property-label]');
+      if (to === from || !label || !source || (to.dataset.value === from.dataset.value && label.textContent === source.textContent)) return;
+      to.dataset.value = from.dataset.value;
+      label.textContent = source.textContent;
+     });
+    }
+    var tagRow = details.querySelector('[data-detail-property="tag"]');
+    var quickTag = row.querySelector('[data-quick-tag]');
+    var agentRow = details.querySelector('[data-detail-property="agent_definition_id"]');
+    var quickAgent = row.querySelector('[data-detail-property="agent_definition_id"]');
+    var quickCategory = row.querySelector('[data-detail-property="category"]');
+    function syncState() {
+     quickTag.dataset.value = tagRow.dataset.value;
+     quickTag.querySelector('[data-quick-label]').textContent = tagRow.querySelector('[data-property-label]').textContent;
+     quickTag.dataset.on = String(!!tagRow.dataset.value);
+     if (quickAgent.disabled !== agentRow.disabled) quickAgent.disabled = agentRow.disabled;
+     quickAgent.dataset.on = String(!!quickAgent.dataset.value);
+     quickCategory.dataset.on = String(quickCategory.dataset.value === 'active');
+    }
+    var observer = new MutationObserver(function(records) {
+     if (!root.isConnected) { observer.disconnect(); return; }
+     records.forEach(function(record) {
+      var node = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      var target = node && node.closest('[data-detail-property]');
+      if (target && target.dataset.detailProperty !== 'tag') mirror(target);
+     });
+     syncState();
+    });
+    root.querySelectorAll('[data-detail-property="category"], [data-detail-property="agent_definition_id"]').forEach(function(el) {
+     observer.observe(el, {attributes:true, attributeFilter:['data-value', 'disabled'], childList:true, subtree:true, characterData:true});
+    });
+    observer.observe(tagRow, {attributes:true, attributeFilter:['data-value'], childList:true, subtree:true, characterData:true});
+    syncState();
+    var merge = row.querySelector('[data-quick-auto-merge]');
+    function autoMerge() { return details.querySelector('#task-auto-merge-panel [name="auto_merge"]'); }
+    function syncMerge() { var on = !!autoMerge()?.checked; merge.dataset.on = String(on); merge.setAttribute('aria-pressed', String(on)); }
+    merge.addEventListener('click', function() { var input = autoMerge(); if (!input) return; input.checked = !input.checked; input.dispatchEvent(new Event('change', {bubbles:true})); });
+    details.addEventListener('change', function(event) { if (event.target.name === 'auto_merge') syncMerge(); });
+    syncMerge();
+   })();
+  </script>
+ </div>
+}
+
 templ NewTaskAdvancedOptions() {
 <div class="mt-3">
 									<div class="space-y-3">
@@ -484,16 +585,14 @@ func projectDefaultAgentID(project *models.Project) string {
 
 // Project selection uses the same compact row as the other Task properties.
 templ NewTaskProjectRow(project *models.Project, projects []models.Project) {
- if models.IsAggregateProject(layout.WorkspaceProjectID(ctx, project.ID)) {
-  <button type="button" class="task-property-row inspector-property-row" data-detail-property="destination_project" data-value={ newTaskDestinationValue(project) } aria-haspopup="dialog">
-   @components.InspectorPropertyContent("Project", newTaskDestinationLabel(project))
+  <button hidden?={ !models.IsAggregateProject(layout.WorkspaceProjectID(ctx, project.ID)) } type="button" class="task-property-row inspector-property-row" data-detail-property="destination_project" data-value={ newTaskDestinationValue(project) } aria-haspopup="dialog" data-placeholder={ components.ComposerDestinationPrompt(models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, project.ID))) }>
+   @components.InspectorPropertyContent(newTaskDestinationProperty(ctx, project), newTaskDestinationLabel(ctx, project))
    <input type="hidden" id="new-task-project" name="destination_project" form="task-thread-form" data-draft-property="destination_project" value={ newTaskDestinationValue(project) }/>
   </button>
- }
 }
 
 func newTaskProjectChoices(ctx context.Context, project *models.Project) []models.Project {
- if !models.IsAggregateProject(layout.WorkspaceProjectID(ctx, project.ID)) { return nil }
+ if !models.IsAggregateProject(layout.WorkspaceProjectID(ctx, project.ID)) { return []models.Project{*project} }
  return templateui.ProjectOptions(ctx)
 }
 
@@ -501,7 +600,12 @@ func newTaskDestinationValue(project *models.Project) string {
  if models.IsAggregateProject(project.ID) { return "" }
  return project.ID
 }
-func newTaskDestinationLabel(project *models.Project) string {
- if models.IsAggregateProject(project.ID) { return "Choose a project" }
- return project.Name
+func newTaskDestinationProperty(ctx context.Context, project *models.Project) string {
+ if models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, project.ID)) { return "Server" }
+ return "Project"
+}
+func newTaskDestinationLabel(ctx context.Context, project *models.Project) string {
+ serverOnly := models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, project.ID))
+ if models.IsAggregateProject(project.ID) { return components.ComposerDestinationPrompt(serverOnly) }
+ return components.ComposerDestinationLabel(ctx, *project, serverOnly)
 }

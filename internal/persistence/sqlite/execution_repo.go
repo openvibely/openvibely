@@ -389,8 +389,9 @@ func (r *ExecutionRepo) MarkRunning(ctx context.Context, id string) error {
 	}
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		var taskID, userID, goalID string
+		var status models.ExecutionStatus
 		var goal bool
-		if err := tx.QueryRowContext(ctx, `SELECT e.task_id,COALESCE(r.user_id,''),COALESCE(r.goal_id,''),COALESCE(r.goal_continuation,0) FROM executions e LEFT JOIN execution_run_identities r ON r.execution_id=e.id WHERE e.id=?`, id).Scan(&taskID, &userID, &goalID, &goal); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT e.task_id,COALESCE(r.user_id,''),COALESCE(r.goal_id,''),COALESCE(r.goal_continuation,0),e.status FROM executions e LEFT JOIN execution_run_identities r ON r.execution_id=e.id WHERE e.id=?`, id).Scan(&taskID, &userID, &goalID, &goal, &status); err != nil {
 			return err
 		}
 		if actor, identified := models.PrincipalFromContext(ctx); identified {
@@ -406,9 +407,11 @@ func (r *ExecutionRepo) MarkRunning(ctx context.Context, id string) error {
 				return err
 			}
 		}
-		if goal {
+		// Validate the queued continuation's goal identity, not its status.
+		// Pausing only gates the end-of-task Goal Agent hook.
+		if goal && status == models.ExecQueued {
 			var valid bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_goals WHERE task_id=? AND goal_id=? AND goal_id<>'' AND run_as_user_id=? AND status='active')`, taskID, goalID, userID).Scan(&valid); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_goals WHERE task_id=? AND goal_id=? AND goal_id<>'' AND run_as_user_id=?)`, taskID, goalID, userID).Scan(&valid); err != nil {
 				return err
 			}
 			if !valid {
@@ -482,7 +485,7 @@ func (r *ExecutionRepo) CreateDirectTaskFollowupOrQueue(ctx context.Context, e *
 			}
 			if input.Source == models.TaskOriginSystemAgent && input.OriginAgent == models.AgentSystemKindGoal {
 				var valid bool
-				if err := dbexec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_goals WHERE task_id=? AND goal_id=? AND goal_id<>'' AND run_as_user_id=? AND status='active')`, e.TaskID, input.GoalID, actor.UserID).Scan(&valid); err != nil {
+				if err := dbexec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_goals WHERE task_id=? AND goal_id=? AND goal_id<>'' AND run_as_user_id=?)`, e.TaskID, input.GoalID, actor.UserID).Scan(&valid); err != nil {
 					return err
 				}
 				if !valid {

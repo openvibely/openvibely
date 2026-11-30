@@ -793,7 +793,10 @@ func TestBrowserFunctional_ModelEditorRetiredOptionsInChrome(t *testing.T) {
 var catalog = ` + builtInModelOptionsJSON() + `;
 function canonicalProvider(provider) { return provider; }
 function isOpenAICompatibleProvider(provider) { return provider === 'openai_compatible'; }
+function openAICompatiblePresetForProvider(provider) { return 'custom'; }
+function presetFallbackModelOptions(provider) { return []; }
 function modelOptionsForProvider(provider) { return catalog[provider] || []; }
+function presetFallbackModelOptions(provider) { return []; }
 ` + source[start:end] + `
 try {
   [
@@ -901,6 +904,7 @@ func TestModelsContent_OpenAICompatibleDiscoveryUI(t *testing.T) {
 		"dashscope_intl":      "Qwen / DashScope Intl",
 		"alibaba_coding_plan": "Alibaba Coding Plan",
 		"zai_glm":             "Z.AI / GLM",
+		"zai_coding_plan":     "Z.AI Coding Plan",
 		"novita":              "NovitaAI",
 		"venice":              "Venice",
 		"qianfan":             "Qianfan",
@@ -944,6 +948,7 @@ func TestModelsContent_OpenAICompatibleDiscoveryUI(t *testing.T) {
 		"dashscope_intl":      "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/",
 		"alibaba_coding_plan": "https://coding-intl.dashscope.aliyuncs.com/v1/",
 		"zai_glm":             "https://api.z.ai/api/paas/v4/",
+		"zai_coding_plan":     "https://api.z.ai/api/coding/paas/v4",
 		"novita":              "https://api.novita.ai/openai/v1/",
 		"venice":              "https://api.venice.ai/api/v1/",
 		"qianfan":             "https://qianfan.baidubce.com/v2/",
@@ -1510,5 +1515,29 @@ func TestModelsContent_CustomOAuthEditLoadsRevealableSecretsAndHeaders(t *testin
 		!strings.Contains(out, "cfg.signing_secret || ''") ||
 		!strings.Contains(out, "cfg.static_headers ? JSON.stringify") {
 		t.Fatal("expected edit script to populate all saved custom OAuth secret and header values")
+	}
+}
+
+func TestQwen4MaxPresetChoices(t *testing.T) {
+	var buf bytes.Buffer
+	if err := ModelsContent(nil, nil, false).Render(context.Background(), &buf); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	choice := "{ value: 'qwen4-max', label: 'Qwen4-Max', efforts: ['low', 'high', 'xhigh'], defaultEffort: 'high', presetFallback: true }"
+	for _, preset := range []string{"dashscope", "dashscope_intl"} {
+		_, section, ok := strings.Cut(out, "openai_compatible_"+preset+": [")
+		if !ok {
+			t.Fatalf("missing preset %s", preset)
+		}
+		section, _, _ = strings.Cut(section, "\n\t\t\t\t\t\t],")
+		if !strings.Contains(section, choice) {
+			t.Fatalf("missing exact choice/default for %s", preset)
+		}
+	}
+	_, section, _ := strings.Cut(out, "openai_compatible_alibaba_coding_plan: [")
+	section, _, _ = strings.Cut(section, "],")
+	if strings.Contains(section, "qwen4-max") || strings.Contains(out, "qwen4-max-preview") {
+		t.Fatal("stable model leaked into Token Plan or preview choice")
 	}
 }
