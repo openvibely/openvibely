@@ -75,7 +75,6 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
    <div id="tab-changes" class="hidden"></div>
    <div id="tab-chat" class="flex flex-col flex-1 min-h-0">
     <div id="task-thread-messages" data-chat-transcript class="flex-1 min-h-0 overflow-y-auto">@components.ChatEmptyStage("Describe the task below")</div>
-    <div id="new-task-error" role="alert" class="text-error text-sm"></div>
     @components.ChatInputForm(components.ChatInputFormConfig{
      FormID: "task-thread-form", InputID: "task-message-input",
      PostEndpoint: newTaskPostURL(ctx, project.ID),
@@ -298,13 +297,18 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      // Normal creation acknowledges the ID; swarm creation redirects to its task.
      var succeeded = xhr && xhr.status >= 200 && xhr.status < 300 && typeof xhr.getResponseHeader === 'function' &&
       (xhr.getResponseHeader('X-Created-Task-ID') || (xhr.getResponseHeader('HX-Location') || '').indexOf('/tasks/') === 0);
-     var error = pageRoot.querySelector('#new-task-error');
      if (succeeded) {
       clearTitleDraft(pageRoot);
-      if (error) error.textContent = '';
       return;
      }
-     if (!error || !pageRoot.isConnected) return;
+     if (!pageRoot.isConnected || (xhr && xhr.status >= 200 && xhr.status < 400)) return;
+     // The shared HTMX bridge already displays server-provided toasts.
+     if (xhr && typeof xhr.getResponseHeader === 'function') {
+      try {
+       var triggers = JSON.parse(xhr.getResponseHeader('HX-Trigger') || '{}');
+       if (triggers.openvibelyToast) return;
+      } catch (_) {}
+     }
      var message = 'Unable to create the task. Please try again.';
      if (xhr && typeof xhr.getResponseHeader === 'function') {
       var contentType = xhr.getResponseHeader('Content-Type') || '';
@@ -314,7 +318,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        message = xhr.responseText;
       }
      }
-     error.textContent = message;
+     if (window.showToast) window.showToast(message, 'failed');
     }
     function bindTaskCreationAfterRequest(pageRoot) {
      var pageForm = pageRoot && pageRoot.querySelector('#task-thread-form');
