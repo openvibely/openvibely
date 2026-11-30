@@ -427,6 +427,22 @@ func (h *Handler) GetTaskTags(c echo.Context) error {
 }
 
 func (h *Handler) NewTask(c echo.Context) error {
+	// Option requests belong to the selected destination, not the workspace.
+	if c.QueryParam("agent_options") == "1" || c.QueryParam("model_options") == "1" {
+		if server, remoteProject := remoteid.ServerOf(c.QueryParam("project_id")); remoteProject {
+			if h.remoteDown(c.Request().Context(), server) {
+				return echo.NewHTTPError(http.StatusServiceUnavailable, "Selected server is offline")
+			}
+			if !h.remoteSignedIn(c.Request().Context(), server) {
+				return remoteReconnect(c, server)
+			}
+		}
+		return h.renderNewTask(c)
+	}
+	return h.workspacePage(h.renderNewTask)(c)
+}
+
+func (h *Handler) renderNewTask(c echo.Context) error {
 	ctx := c.Request().Context()
 	projectID := c.QueryParam("project_id")
 	var project *models.Project

@@ -89,22 +89,13 @@ func (h *Handler) remoteRouting(next echo.HandlerFunc) echo.HandlerFunc {
 			server, _ = remoteid.ServerOf(r.URL.Query().Get("project_id"))
 		}
 		if server != "" {
-			// Workspace links may still name a remote copy after it disconnects.
-			// Resolve that copy's last known repository to a reachable workspace;
-			// item URLs must retain their original owner.
-			if r.Method == http.MethodGet && h.remoteDown(r.Context(), server) {
+			// Workspace handlers decide whether this is navigation or a
+			// destination-specific request before applying offline fallback.
+			if r.Method == http.MethodGet {
 				switch r.URL.Path {
 				case "/tasks", "/tasks/new", "/tasks/sidebar":
-					if target := h.offlineWorkspace(r.Context(), server, c.QueryParam("project_id")); target != "" {
-						q := c.QueryParams()
-						q.Set("project_id", target)
-						r.URL.RawQuery = q.Encode()
-						if !isHTMX(c) {
-							return c.Redirect(http.StatusFound, r.URL.RequestURI())
-						}
-						c.SetRequest(r.WithContext(remote.WithServer(r.Context(), "")))
-						return next(c)
-					}
+					c.SetRequest(r.WithContext(remote.WithServer(r.Context(), server)))
+					return next(c)
 				}
 			}
 			page := r.Method == http.MethodGet && (isHTMX(c) || strings.Contains(r.Header.Get("Accept"), "text/html"))
@@ -123,6 +114,38 @@ func (h *Handler) remoteRouting(next echo.HandlerFunc) echo.HandlerFunc {
 			return remoteReconnect(c, reconnect.server)
 		}
 		return err
+	}
+}
+
+// workspacePage applies navigation recovery only after a handler has dispatched
+// any server-specific operations sharing its URL.
+func (h *Handler) workspacePage(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		r := c.Request()
+		server, _ := remoteid.ServerOf(c.QueryParam("project_id"))
+		if server == "" {
+			return next(c)
+		}
+		if h.remoteDown(r.Context(), server) {
+			if target := h.offlineWorkspace(r.Context(), server, c.QueryParam("project_id")); target != "" {
+				q := c.QueryParams()
+				q.Set("project_id", target)
+				r.URL.RawQuery = q.Encode()
+				if !isHTMX(c) {
+					return c.Redirect(http.StatusFound, r.URL.RequestURI())
+				}
+				c.SetRequest(r.WithContext(remote.WithServer(r.Context(), "")))
+				return next(c)
+			}
+			return h.serverWaiting(c, server)
+		}
+		if !h.remoteSignedIn(r.Context(), server) {
+			if h.restoring() {
+				return h.serverWaiting(c, server)
+			}
+			return remoteReconnect(c, server)
+		}
+		return next(c)
 	}
 }
 

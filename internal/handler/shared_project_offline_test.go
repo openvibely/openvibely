@@ -118,6 +118,18 @@ func TestSharedProjectTabSurvivesOfflineMachine(t *testing.T) {
 	require.Eventually(t, func() bool { return len(h.remoteServerGroups(ctx)) == 0 }, 10*time.Second, 50*time.Millisecond, "Box should count as offline")
 
 	remoteID := remoteid.ID(savedServerID(t, h), remoteProject.ID)
+	for _, option := range []string{"model_options", "agent_options"} {
+		for _, htmx := range []bool{false, true} {
+			request := signedIn(httptest.NewRequest(http.MethodGet, "/tasks/new?"+option+"=1&project_id="+remoteID, nil))
+			if htmx {
+				request.Header.Set("HX-Request", "true")
+			}
+			response := httptest.NewRecorder()
+			e.ServeHTTP(response, request)
+			require.Equal(t, http.StatusServiceUnavailable, response.Code, response.Body.String())
+			require.Empty(t, response.Header().Get("Location"), "destination options must never redirect to Local")
+		}
+	}
 	for _, path := range []string{"/tasks", "/tasks/new"} {
 		page := get(path + "?project_id=" + remoteID)
 		require.Equal(t, http.StatusFound, page.Code, page.Body.String())

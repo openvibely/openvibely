@@ -912,10 +912,10 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/chat/input-requests/:id/answer", h.ChatInputRequestAnswer)
 
 	// Tasks (project-scoped via ?project_id= query param)
-	e.GET("/tasks", h.ListTasks)
+	e.GET("/tasks", h.workspacePage(h.ListTasks))
 	e.GET("/tasks/new", h.NewTask)
 	e.GET("/api/tasks/tags", h.GetTaskTags)
-	e.GET("/tasks/sidebar", h.TaskListPanel)
+	e.GET("/tasks/sidebar", h.workspacePage(h.TaskListPanel))
 	e.GET("/api/tasks/reference-catalog", h.GetTaskReferenceCatalog)
 	e.GET("/schedule", h.ViewSchedule)
 	e.POST("/tasks", h.CreateTask)
