@@ -171,7 +171,7 @@ func (h *Handler) SaveServer(c echo.Context) error {
 		h.remoteSessions.dropServer(servers[index].ID)
 	}
 	saved := servers[index]
-	if form.enabled && form.password != "" {
+	if form.enabled && (form.password != "" || form.username == "") {
 		if err := h.connectServer(c, saved, form.password); err != nil {
 			c.Response().Header().Set("HX-Retarget", "#servers-card-list")
 			c.Response().Header().Set("HX-Reswap", "outerHTML")
@@ -220,7 +220,7 @@ func (h *Handler) ConnectServer(c echo.Context) error {
 	if !server.Enabled {
 		return serverFormError(c, "This server is disabled.")
 	}
-	if c.FormValue("password") == "" {
+	if server.Username != "" && c.FormValue("password") == "" {
 		return serverFormError(c, "Enter the password to sign in.")
 	}
 	if err := h.connectServer(c, *server, c.FormValue("password")); err != nil {

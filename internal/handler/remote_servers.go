@@ -670,6 +670,30 @@ func (r *remoteSessions) login(ctx context.Context, server pages.SavedServer, pa
 		return nil, err
 	}
 	jar := newRemoteJar()
+	if server.Username == "" && password == "" {
+		session := &remoteSession{jar: jar, base: base, at: time.Now()}
+		resp, err := r.do(ctx, session, "/auth/me")
+		if err != nil {
+			return nil, fmt.Errorf("could not reach server: %w", err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode/100 == 3 {
+			return nil, errors.New("this server requires a username and password")
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("unexpected response from server (%d)", resp.StatusCode)
+		}
+		var me struct {
+			Authenticated *bool `json:"authenticated"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&me); err != nil || me.Authenticated == nil {
+			return nil, errors.New("this URL is not an OpenVibely server")
+		}
+		return session, nil
+	}
+	if server.Username == "" || password == "" {
+		return nil, errors.New("enter both username and password, or leave both empty for a server without authentication")
+	}
 	client := r.httpClient()
 	form := url.Values{"username": {server.Username}, "password": {password}, "next": {""}}
 	req, err := r.newRequest(ctx, http.MethodPost, base, "/login", strings.NewReader(form.Encode()))
