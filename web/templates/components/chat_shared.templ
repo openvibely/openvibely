@@ -847,9 +847,6 @@ templ ChatBubbleStreamingResume(role, partialContent, execID, messagesContainerI
 				</div>
 			}
 			<div id={ "mixture-progress-" + execID } class="mixture-progress hidden mb-2 text-xs opacity-70" data-exec-id={ execID } role="status" aria-live="polite"></div>
-            if len(tail) > 0 && tail[0] != nil && tail[0].Before > 0 {
-                <div data-output-window-hint class="text-xs opacity-50 mb-2">Showing recent output. Scroll up for earlier activity.</div>
-            }
 			<div id={ "streaming-message-" + execID } class={ "chat-stream-content leading-relaxed text-sm", templ.KV("hidden", partialContent == "") } data-output-window={ displayTailCursor(tail) } data-output-context={ displayTailContext(tail) } data-output-context-offsets={ displayTailContextOffsets(tail) } data-exec-id={ execID } data-initial-byte-length={ displayTailOffset(partialContent, tail) } data-messages-container={ messagesContainerID } data-pause-polling-target={ pausePollingTargetID } data-streaming-resume="true" data-raw-revision={ chatContentRevision(partialContent) } data-raw-content={ partialContent } style="word-wrap: break-word;"></div>
 			<script>
 				(function() {

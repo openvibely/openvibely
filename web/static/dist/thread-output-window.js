@@ -59,8 +59,6 @@
             const rawRevision = window.setChatRawContent(node, text);
             cursor = page.before !== '0' ? page.before + ':' + page.revision : '';
             node.dataset.outputWindow = cursor;
-            const hint = node.parentElement?.querySelector('[data-output-window-hint]');
-            if (hint) hint.hidden = !cursor;
             node.dispatchEvent(new CustomEvent('chat-output-prepend', {detail:{text}}));
             if (replace) {
                 // Invalidate the old navigation seed too; never cache a mixture
