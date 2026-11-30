@@ -652,7 +652,21 @@ func (h *Handler) CreateTask(c echo.Context) error {
 			if created.Agent != nil {
 				c.Set(newTaskThreadSelectedAgentContextKey, created.Agent)
 			}
-			return h.TaskThreadSend(c)
+			err := h.TaskThreadSend(c)
+			// Creation and first-send admission are separate owner actions. If
+			// admission closes between them, undo this request's new task so a
+			// rejected draft cannot leave a backlog task or duplicate on retry.
+			var status *echo.HTTPError
+			if errors.As(err, &status) && status.Code == http.StatusServiceUnavailable &&
+				(status.Message == update.ErrLocalServicesDisabled.Error() || status.Message == update.ErrDraining.Error()) {
+				if _, cleanupErr := actDeleteTask(h, context.WithoutCancel(h.actionCtx(c)), TaskRef{TaskID: t.ID}); cleanupErr != nil {
+					applog.Infof("[handler] CreateTask admission rollback task=%s: %v", t.ID, cleanupErr)
+					message := "The first message was not accepted, but the new task could not be removed. Check Backlog before retrying."
+					setHTMXToast(c, message, "failed")
+					return echo.NewHTTPError(http.StatusInternalServerError, message)
+				}
+			}
+			return err
 		}
 		c.Response().Header().Set("X-Created-Task-ID", t.ID)
 		c.Response().Header().Set("HX-Retarget", "#main-content")

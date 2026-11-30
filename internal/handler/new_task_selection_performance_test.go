@@ -37,7 +37,12 @@ func TestHandler_NewTaskFirstMessageReusesPreflightSelection(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			stores := teststores.New(t)
 			env := wireTestHandler(t, stores.Stores, testHandlerOptions{})
-			env.Handler.startStreamingResponseOverride = func(streamingResponseParams) error { return nil }
+			env.Handler.startStreamingResponseOverride = func(params streamingResponseParams) error {
+				if params.updateWorkDone != nil {
+					params.updateWorkDone()
+				}
+				return nil
+			}
 			project := createProjectTB(t, env.Handler, "New task selection "+scenario.name)
 			clearModelConfigs(t, env.LLMConfigRepo)
 			catalog := seedNewTaskSelectionModels(t, env.LLMConfigRepo, 3, scenario.images)
@@ -97,7 +102,12 @@ func TestHandler_NewTaskSelectionHandoffDoesNotRepeatModelLookups(t *testing.T) 
 			stores := teststores.New(t, teststores.WithIOCounting())
 			counter := stores.IO
 			env := wireTestHandler(t, stores.Stores, testHandlerOptions{})
-			env.Handler.startStreamingResponseOverride = func(streamingResponseParams) error { return nil }
+			env.Handler.startStreamingResponseOverride = func(params streamingResponseParams) error {
+				if params.updateWorkDone != nil {
+					params.updateWorkDone()
+				}
+				return nil
+			}
 			project := createProjectTB(t, env.Handler, "Selection handoff "+scenario.name)
 			clearModelConfigs(t, env.LLMConfigRepo)
 			catalog := seedNewTaskSelectionModels(t, env.LLMConfigRepo, 3, scenario.vision)
@@ -166,7 +176,12 @@ func TestHandler_DirectTaskThreadStillSelectsFromRequest(t *testing.T) {
 	stores := teststores.New(t, teststores.WithIOCounting())
 	counter := stores.IO
 	env := wireTestHandler(t, stores.Stores, testHandlerOptions{})
-	env.Handler.startStreamingResponseOverride = func(streamingResponseParams) error { return nil }
+	env.Handler.startStreamingResponseOverride = func(params streamingResponseParams) error {
+		if params.updateWorkDone != nil {
+			params.updateWorkDone()
+		}
+		return nil
+	}
 	project := createProjectTB(t, env.Handler, "Direct thread selection")
 	clearModelConfigs(t, env.LLMConfigRepo)
 	model := seedNewTaskSelectionModels(t, env.LLMConfigRepo, 1, false)[0]
@@ -203,7 +218,12 @@ func BenchmarkNewTaskFirstSubmitHandlerPath(b *testing.B) {
 			project := createProjectTB(b, h, "New task first-submit benchmark")
 			clearModelConfigs(b, env.LLMConfigRepo)
 			catalog := seedNewTaskSelectionModels(b, env.LLMConfigRepo, catalogSize, true)
-			h.startStreamingResponseOverride = func(streamingResponseParams) error { return nil }
+			h.startStreamingResponseOverride = func(params streamingResponseParams) error {
+				if params.updateWorkDone != nil {
+					params.updateWorkDone()
+				}
+				return nil
+			}
 			h.processTaskThreadAttachmentsOverride = func(context.Context, string, string) (string, []models.Attachment, []models.ChatAttachment, error) {
 				return "", nil, nil, nil
 			}

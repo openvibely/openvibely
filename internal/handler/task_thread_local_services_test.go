@@ -60,3 +60,68 @@ func TestTaskThreadDisabledServicesRejectsWithoutMutation(t *testing.T) {
 		})
 	}
 }
+
+func TestNewTaskAdmissionClosesAfterCreationRollsBack(t *testing.T) {
+	for _, mode := range []string{"local-off", "update-drain"} {
+		t.Run(mode, func(t *testing.T) {
+			h, app, _, stores := setupTestHandlerWithStores(t)
+			project := createProject(t, h, "First send rollback")
+			tracker := update.NewWorkTracker()
+			h.SetUpdateWorkTracker(tracker)
+			checks := 0
+			h.SetLocalServicesGate(func() bool {
+				checks++
+				if checks == 1 {
+					return true // Allow creation; close admission before the first send.
+				}
+				if mode == "update-drain" {
+					tracker.Close()
+					return true
+				}
+				return false
+			})
+			starts := 0
+			h.startStreamingResponseOverride = func(params streamingResponseParams) error {
+				starts++
+				if params.updateWorkDone != nil {
+					params.updateWorkDone()
+				}
+				return nil
+			}
+			before, err := stores.Tasks.CountByProjectAndCategory(t.Context(), project.ID)
+			require.NoError(t, err)
+			submit := func() *httptest.ResponseRecorder {
+				rec := httptest.NewRecorder()
+				app.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks?project_id="+models.AllProjectsID+"&from=new&thread=1", url.Values{
+					"destination_project": {project.ID}, "title": {"First message"}, "message": {"Do the work"}, "category": {"active"}, "agent_id": {"default"},
+				}))
+				return rec
+			}
+			rejected := submit()
+			require.Equal(t, http.StatusServiceUnavailable, rejected.Code, rejected.Body.String())
+			require.Equal(t, "none", rejected.Header().Get("HX-Reswap"))
+			require.Contains(t, rejected.Header().Get("HX-Trigger"), "openvibelyToast")
+			require.Empty(t, rejected.Header().Get("X-Created-Task-ID"))
+			require.Zero(t, starts)
+			require.Zero(t, tracker.Active().Total())
+			after, err := stores.Tasks.CountByProjectAndCategory(t.Context(), project.ID)
+			require.NoError(t, err)
+			require.Equal(t, before, after, "rejected first send must not leave a backlog task")
+
+			h.SetLocalServicesGate(func() bool { return true })
+			tracker.Open()
+			accepted := submit()
+			require.Equal(t, http.StatusOK, accepted.Code, accepted.Body.String())
+			require.NotEmpty(t, accepted.Header().Get("X-Created-Task-ID"))
+			require.Equal(t, 1, starts)
+			task, err := stores.Tasks.GetByID(t.Context(), accepted.Header().Get("X-Created-Task-ID"))
+			require.NoError(t, err)
+			require.Equal(t, models.CategoryActive, task.Category)
+			after, err = stores.Tasks.CountByProjectAndCategory(t.Context(), project.ID)
+			require.NoError(t, err)
+			require.Equal(t, 1, after[string(models.CategoryActive)])
+			require.Zero(t, after[string(models.CategoryBacklog)])
+			require.Zero(t, tracker.Active().Total())
+		})
+	}
+}
