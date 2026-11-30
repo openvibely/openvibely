@@ -522,7 +522,7 @@ func BreadcrumbSelectorResults(kind string, currentID string, items []models.Bre
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = ProjectBadge(item.ProjectID, kind != "Task" || projectID == models.AllProjectsID).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = ProjectBadge(item.ProjectID, projectID == models.AllProjectsID).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
