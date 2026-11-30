@@ -175,7 +175,8 @@ var chainSchemaProperties = &toolschema.Schema{
 var createTaskParams = &toolschema.Schema{
 	Type: "object",
 	Properties: map[string]*toolschema.Schema{
-		"tag": {Type: "string", Description: "One tag, trimmed with custom capitalization preserved, at most 64 Unicode characters without control or formatting characters. Empty clears the tag; feature and bug are defaults."},
+		"server_id": {Type: "string", Description: "Optional destination server ID from list_task_servers (local for this server). Omission uses the conversation owner. Select only a server with a copy of this project; model and Agent IDs must belong to that destination. Interactive web/API only."},
+		"tag":       {Type: "string", Description: "One tag, trimmed with custom capitalization preserved, at most 64 Unicode characters without control or formatting characters. Empty clears the tag; feature and bug are defaults."},
 		"title": {
 			Type: "string"},
 		"prompt": {
@@ -453,6 +454,7 @@ var updateProjectSettingsParams = &toolschema.Schema{
 var createSwarmTaskParams = &toolschema.Schema{
 	Type: "object",
 	Properties: map[string]*toolschema.Schema{
+		"server_id": {Type: "string", Description: "Optional destination server ID from list_task_servers (local for this server). Omission uses the conversation owner. Select only a server with a copy of this project; model and Agent IDs must belong to that destination. Interactive web/API only."},
 		"title": {
 			Type: "string"},
 		"prompt": {
@@ -987,6 +989,14 @@ var registry = []ActionDef{
 		IncludeThreadTools: false,
 		Schema:             requestUserInputParams,
 	},
+	{
+		Name:        "list_task_servers",
+		Description: "List available task-creation servers for the current project. Returns server_id, destination project_id, and available model and Agent IDs; use server_id with create_task or create_swarm_task. Does not change the conversation owner.",
+		Domain:      DomainTasks, Access: AccessRead, Sensitivity: SensitivityNormal,
+		AllowedModes: bothModes(), Surfaces: []Surface{SurfaceWeb, SurfaceAPI},
+		Schema: &toolschema.Schema{Type: "object", Properties: map[string]*toolschema.Schema{}},
+	},
+
 	// --- Tasks domain (RW in orchestrate) ---
 	{
 		Name:               "create_task",
@@ -2658,10 +2668,22 @@ func toolDefsForContext(mode models.ChatMode, surface Surface, includeThreadTool
 		// Include thread-only tools when includeThreadTools is true;
 		// always include non-thread tools.
 		if !a.IncludeThreadTools || includeThreadTools {
+			schema := a.Schema
+			if (a.Name == "create_task" || a.Name == "create_swarm_task") && surface != SurfaceWeb && surface != SurfaceAPI {
+				// Channel and automation runtimes only create on their owning server.
+				copySchema := *schema
+				copySchema.Properties = make(map[string]*toolschema.Schema, len(schema.Properties))
+				for key, value := range schema.Properties {
+					if key != "server_id" {
+						copySchema.Properties[key] = value
+					}
+				}
+				schema = &copySchema
+			}
 			defs = append(defs, llmcontracts.RuntimeToolDefinition{
 				Name:        a.Name,
 				Description: a.Description,
-				Schema:      a.Schema,
+				Schema:      schema,
 				Access:      runtimeToolAccessForAction(a.Access),
 			})
 		}

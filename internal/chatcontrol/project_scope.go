@@ -16,7 +16,7 @@ const projectSelectionHelp = "Optional destination/filter project ID from list_p
 // conversations retain their original project boundary.
 func SupportsProjectSelection(name string) bool {
 	switch name {
-	case "create_task", "create_swarm_task", "edit_task", "execute_tasks", "cancel_task",
+	case "list_task_servers", "create_task", "create_swarm_task", "edit_task", "execute_tasks", "cancel_task",
 		"list_tasks", "view_swarm", "view_task_thread", "send_to_task", "merge_task",
 		"set_task_goal", "clear_task_goal", "get_task_goal", "pause_task_goal", "resume_task_goal",
 		"github_is_actor_authorized", "github_open_pull_request", "github_replace_pull_request_branch", "github_forward_pr_feedback_to_tasks",

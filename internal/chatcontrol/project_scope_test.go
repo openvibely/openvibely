@@ -60,7 +60,18 @@ func TestExistingProjectAssertionsHaveContextualDescriptions(t *testing.T) {
 func TestOrdinarySchemasRetainRegistryFields(t *testing.T) {
 	for _, surface := range AllSurfaces {
 		for _, def := range ToolDefsForContext(models.ChatModeOrchestrate, surface, true) {
-			require.Equal(t, Get(def.Name).Schema, def.Schema)
+			original := Get(def.Name).Schema
+			if (def.Name == "create_task" || def.Name == "create_swarm_task") && surface != SurfaceWeb && surface != SurfaceAPI {
+				require.NotContains(t, def.Schema.Properties, "server_id")
+				require.Contains(t, original.Properties, "server_id", "surface filtering must not mutate the registry")
+				require.Len(t, def.Schema.Properties, len(original.Properties)-1)
+				for key, value := range def.Schema.Properties {
+					require.Equal(t, original.Properties[key], value)
+				}
+				require.Equal(t, original.Required, def.Schema.Required)
+			} else {
+				require.Equal(t, original, def.Schema)
+			}
 			require.Equal(t, Get(def.Name).Description, def.Description)
 		}
 	}
