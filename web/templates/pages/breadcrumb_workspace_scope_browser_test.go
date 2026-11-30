@@ -16,7 +16,7 @@ import (
 	"github.com/openvibely/openvibely/web/templates/components"
 )
 
-func TestBreadcrumbUsesLiveWorkspaceInChrome(t *testing.T) {
+func TestBrowserFunctional_BreadcrumbUsesLiveWorkspace(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	var markup bytes.Buffer
 	for _, kind := range []string{"Task", "Automation", "Custom Page"} {
