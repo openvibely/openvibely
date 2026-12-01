@@ -3503,10 +3503,14 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 });
                 catalogObserver.observe(document.body, {childList:true, subtree:true});
                 setTimeout(updateDraftDestinations);
-				// Closing the picker without a choice cancels the waiting Send, not the draft.
-				new MutationObserver(function() {
-					if (projectSelect.getAttribute('aria-expanded') === 'false') projectSendPending = false;
-				}).observe(projectSelect, {attributes: true, attributeFilter: ['aria-expanded']});
+				// Cancel a waiting Send only after both destination pickers close. Choosing
+                // a server opens the project picker synchronously, preserving that handoff.
+                var destinationPickerObserver = new MutationObserver(function() {
+                    if (projectSelect.getAttribute('aria-expanded') !== 'true' && serverSelect?.getAttribute('aria-expanded') !== 'true') projectSendPending = false;
+                });
+                [serverSelect, projectSelect].filter(Boolean).forEach(function(picker) {
+                    destinationPickerObserver.observe(picker, {attributes: true, attributeFilter: ['aria-expanded']});
+                });
 				form.addEventListener('htmx:configRequest', function(event) {
 					if (event.detail.elt !== form || event.detail.path !== normalPostEndpoint) return;
                     if ((form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true')) { event.preventDefault(); return; }
