@@ -1341,6 +1341,7 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 						openai_compatible_arcee: [
 						],
 						openai_compatible_stepfun: [
+							{ value: 'step-5', label: 'Step 5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'medium', context_length: 1000000, max_output_tokens: 64000, default_output_tokens: 64000, presetFallback: true },
 						],
 						openai_compatible_stepfun_step_plan: [
 						],
@@ -2201,10 +2202,11 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 							var windowSize = Number(input.value);
 							var outputLimit = supportsOutput && windowSize < 32768 ? Math.max(1, Math.floor(windowSize / 4)) : Number.MAX_SAFE_INTEGER;
 							var suggestedOutput = output || defaults.output;
-							if (isOpenAICompatibleProvider(provider)) suggestedOutput = Math.min(suggestedOutput, 16384, outputLimit);
+							var spec = selectedModelOption(provider, document.getElementById('model_id').value) || {};
+							if (isOpenAICompatibleProvider(provider)) suggestedOutput = Math.min(suggestedOutput, spec.default_output_tokens || 16384, outputLimit);
 							fill(maxOutput, Math.min(suggestedOutput, outputLimit), Math.min(output || outputLimit, outputLimit));
 							if (isOpenAICompatibleProvider(provider) && Number(maxOutput.value) >= windowSize - Math.max(1024, Math.floor(windowSize / 50))) {
-								maxOutput.value = String(suggestedOutput);
+								maxOutput.value = String(Math.min(suggestedOutput, Math.max(1, Math.floor(windowSize / 4))));
 								maxOutput.dataset.automaticValue = maxOutput.value;
 							}
 							document.getElementById('model_output_limit_field').classList.toggle('hidden', !supportsOutput);
@@ -2218,8 +2220,9 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 
 						function applyDiscoveredModelLimits(info, preserve) {
 							info = info || {};
-							var context = info.context_length || 0;
-							var output = info.max_output_tokens || 0;
+							var spec = selectedModelOption(document.getElementById('model_provider').value, document.getElementById('model_id').value) || {};
+							var context = info.context_length || spec.context_length || 0;
+							var output = info.max_output_tokens || spec.max_output_tokens || 0;
 							document.getElementById('model_provider_context_window').value = String(context);
 							document.getElementById('model_provider_max_output_tokens').value = String(output);
 							updateContextLimitInputs(context, output, preserve);
