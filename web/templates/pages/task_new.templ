@@ -212,7 +212,8 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        options.innerHTML = html;
        syncDetailModels(options, false);
        picker.disabled = false;
-       var desiredModel = preserve ? previousModel : input.value;
+       var desiredModel = root._pendingDraftModel ?? (preserve ? previousModel : input.value);
+       delete root._pendingDraftModel;
        var selection = Array.from(options.querySelectorAll('li[data-value]')).some(function(option) { return option.dataset.value === desiredModel; }) ? desiredModel : 'default';
        input.value = selection;
        window._setChatCustomSelectValue?.(picker, selection);
@@ -290,6 +291,10 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       message.style.height = Math.min(message.scrollHeight, 200) + 'px';
      }
      if (model && picker && typeof saved.model === 'string') {
+      if (picker.closest('form').dataset.destinationModelsPending === 'true') {
+       pageRoot._pendingDraftModel = saved.model;
+       return;
+      }
       var exists = Array.from(picker.parentElement.querySelectorAll('li[data-value]')).some(function(option) { return option.dataset.value === saved.model; });
       if (exists) {
        model.value = saved.model;
@@ -405,6 +410,10 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       }
      });
     }
+    root.addEventListener('chat-select-change', function(event) {
+     // Explicit choices supersede a saved choice waiting for its catalog.
+     if (event.target.matches('[data-composer-server], .chat-model-select')) delete root._pendingDraftModel;
+    });
     bindTaskCreationAfterRequest(titleDraftRoot(root));
     hydrateTitleDraft(titleDraftRoot(root));
     hydrateComposerDraft(titleDraftRoot(root));

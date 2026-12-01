@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -17,6 +18,7 @@ import (
 func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	projects := []models.Project{{ID: "local", Name: "openvibely"}, {ID: remoteid.ID("0123456789abcdef", "one"), Name: "openvibely"}, {ID: remoteid.ID("fedcba9876543210", "two"), Name: "openvibely"}, {ID: "other", Name: "Other project"}}
+	var omitLocalModel atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -34,7 +36,11 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 			if server, remote := remoteid.ServerOf(r.URL.Query().Get("project_id")); remote {
 				id = remoteid.ID(server, "model")
 			}
-			if err := components.ComposerModelOptions([]models.LLMConfig{{ID: id, Name: "Server model", Provider: models.ProviderTest, Model: "test"}}, "").Render(r.Context(), w); err != nil {
+			choices := []models.LLMConfig{{ID: id, Name: "Server model", Provider: models.ProviderTest, Model: "test"}}
+			if id == "local-model" && omitLocalModel.Load() {
+				choices = nil
+			}
+			if err := components.ComposerModelOptions(choices, "").Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
 			return
@@ -98,6 +104,31 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.click(`[data-composer-destination-picker] button[data-value="local"]`)
 		b.waitFor("different server resets unavailable model", `String(!document.getElementById('task-thread-form-agent-select').disabled)+':'+document.getElementById('task-thread-form-agent-id').value+':'+document.getElementById('new-task-project').value`, "true:default:")
 		b.waitFor("server comes first", `String(!!(document.querySelector('[data-composer-server]').compareDocumentPosition(document.querySelector('#task-thread-form-project-select')) & Node.DOCUMENT_POSITION_FOLLOWING))`, "true")
+		b.click("#task-thread-form-agent-select")
+		b.typeText("Server model")
+		b.waitFor("local model visible", `String(!!document.querySelector('[data-model="local-model"]'))`, "true")
+		b.click(`[data-model="local-model"]`)
+		b.evaluate(`window.ovModelPicker.close(false); 'closed'`)
+		b.waitFor("local model draft saved", `JSON.parse(sessionStorage.getItem('openvibely.new-task-composer.__all_projects__')).model`, "local-model")
+		b.evaluate(`localStorage.removeItem("ov.composer.destination.__all_projects__"); "cleared old destination"`)
+		b.reload()
+		b.waitFor("models loaded after reload", `String(!document.getElementById('task-thread-form-agent-select').disabled && !!document.querySelector('#task-thread-form-agent-select + ul li[data-value="local-model"]'))`, "true")
+		b.waitFor("restore model without project", `document.getElementById('task-thread-form-agent-id').value`, "local-model")
+		omitLocalModel.Store(true)
+		b.reload()
+		b.waitFor("removed saved model falls back to Default", `String(!document.getElementById('task-thread-form-agent-select').disabled)+':'+document.getElementById('task-thread-form-agent-id').value`, "true:default")
+		omitLocalModel.Store(false)
+		b.evaluate(`const modelPicker=document.getElementById('task-thread-form-agent-select');window._setChatCustomSelectValue(modelPicker,'auto');modelPicker.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value:'auto'}})); 'saved Auto'`)
+		b.waitFor("Auto saved", `JSON.parse(sessionStorage.getItem('openvibely.new-task-composer.__all_projects__')).model`, "auto")
+		b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `const originalModelFetch=window.fetch;let firstModels=true;window.fetch=async function(url,options){const response=await originalModelFetch.apply(this,arguments);if(firstModels&&String(url).includes('model_options=1')){firstModels=false;await new Promise(resolve=>window.releaseSavedModels=resolve);}return response;};`}, nil)
+		b.reload()
+		b.waitFor("initial catalog delayed", `typeof window.releaseSavedModels`, "function")
+		b.click("[data-composer-server]")
+		b.click(`[data-composer-destination-picker] button[data-value="0123456789abcdef"]`)
+		b.waitFor("server choice supersedes saved Auto", `String(!document.getElementById('task-thread-form-agent-select').disabled)+':'+document.getElementById('task-thread-form-agent-id').value`, "true:default")
+		b.evaluateAwait(`(async()=>{window.releaseSavedModels();await new Promise(resolve=>setTimeout(resolve,100));return 'released'})()`)
+		b.waitFor("old response cannot restore saved Auto", `document.getElementById('task-thread-form-agent-id').value`, "default")
+
 	})
 }
 
