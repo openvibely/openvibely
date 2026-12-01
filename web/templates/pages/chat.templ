@@ -1693,6 +1693,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                     retry.hidden = true;
                 }
                 var request = null;
+                var navigating = false;
                 var generation = 0;
                 var checked = '';
                 function hasDraft() {
@@ -1746,8 +1747,10 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                             };
                             document.body.addEventListener('htmx:beforeOnLoad', stopEmptyNavigation);
                             try {
+                                navigating = true;
                                 await window.openVibelyNavigate(url, undefined, request.signal);
                             } finally {
+                                navigating = false;
                                 document.body.removeEventListener('htmx:beforeOnLoad', stopEmptyNavigation);
                             }
                         } else if (doc.querySelector('#shared-chat-root')) {
@@ -1771,7 +1774,7 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 destination.addEventListener('change', resumeConversation);
                 var observer = new MutationObserver(function() {
                     if (!form.isConnected) {
-                        request?.abort();
+                        if (!navigating) request?.abort();
                         observer.disconnect();
                         return;
                     }
@@ -1780,7 +1783,10 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 observer.observe(form, {attributes: true, attributeFilter: ['data-destination-catalog-pending', 'data-destination-offline']});
                 var cleanup = new MutationObserver(function() {
                     if (form.isConnected) return;
-                    request?.abort();
+                    // A cached conversation preview removes this shell before its
+                    // navigation finishes. Let the page navigator own cancellation
+                    // once navigation starts, or it rolls back and resumes forever.
+                    if (!navigating) request?.abort();
                     observer.disconnect();
                     cleanup.disconnect();
                 });

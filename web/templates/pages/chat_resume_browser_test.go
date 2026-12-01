@@ -12,12 +12,14 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/layout"
+	"github.com/stretchr/testify/require"
 )
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"local", "remote", "empty", "switch", "reconnect", "draft", "loading", "error", "disconnect", "empty-after-probe"} {
+	for _, mode := range []string{"local", "remote", "cached-local", "cached-remote", "empty", "switch", "reconnect", "draft", "loading", "error", "disconnect", "empty-after-probe"} {
 		t.Run(mode, func(t *testing.T) {
+			cached := mode == "cached-local" || mode == "cached-remote"
 			var probes atomic.Int32
 			release := make(chan struct{}, 1)
 			finishNavigation := make(chan struct{}, 1)
@@ -41,7 +43,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 				}
 				if r.URL.Path == "/seed" {
 					selected := "local-one"
-					if mode == "remote" {
+					if mode == "remote" || mode == "cached-remote" {
 						selected = remoteID
 					}
 					fmt.Fprintf(w, `<script>localStorage.setItem('ov.composer.destination.%s','%s');location.replace('/chat?project_id=%s');</script>`, groupID, selected, groupID)
@@ -89,12 +91,25 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					_ = SharedChatContent(nil, groupID, projects).Render(ctx, w)
 					return
 				}
-				hasHistory := (mode == "loading" || mode == "disconnect") || mode == "error" || mode == "local" || mode == "remote" || id == remoteID
+				hasHistory := (mode == "loading" || mode == "disconnect") || mode == "error" || mode == "local" || mode == "remote" || cached || id == remoteID
+				if cached && id != groupID && r.Header.Get("HX-Target") == "main-content" {
+					probes.Add(1)
+					select {
+					case <-r.Context().Done():
+						return
+					case <-time.After(100 * time.Millisecond):
+					}
+				}
 				if id != groupID && hasHistory {
-					fmt.Fprintf(w, `<div id="chat-page-root" data-project-id="%s">Existing conversation</div>`, id)
+					history := []models.Execution{{ID: "exec-" + id, Status: models.ExecCompleted, PromptSent: "Hello", Output: "History for " + id}}
+					_ = ChatContent(nil, history, id, nil, nil, nil, false, false, 20).Render(ctx, w)
 					return
 				}
-				_ = SharedChat(projects, groupID, nil, projects).Render(ctx, w)
+				if r.Header.Get("HX-Request") == "true" {
+					_ = SharedChatContent(nil, groupID, projects).Render(ctx, w)
+				} else {
+					_ = SharedChat(projects, groupID, nil, projects).Render(ctx, w)
+				}
 			}))
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+"/seed", "chat-resume", func(b *composerFocusCDP) {
@@ -126,6 +141,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					return
 				}
 				if mode == "empty-after-probe" {
+					require.Eventually(t, func() bool { return probes.Load() >= 2 }, 10*time.Second, 20*time.Millisecond)
 					b.waitFor("empty response stops restoration", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
 					b.evaluate(`document.querySelector('#shared-chat-form textarea').value="keep text";'typed'`)
 					if probes.Load() != 2 {
@@ -133,12 +149,23 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					}
 					return
 				}
-				if mode == "local" || mode == "remote" {
+				if mode == "local" || mode == "remote" || cached {
 					expected := "local-one"
-					if mode == "remote" {
+					if mode == "remote" || mode == "cached-remote" {
 						expected = remoteID
 					}
 					b.waitFor("existing conversation restored", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, expected)
+					if cached {
+						b.evaluate(`window.openVibelyNavigate('/chat?project_id=` + groupID + `').then(()=>window.groupReopened=true);'reopen'`)
+						b.waitFor("group page reopened", `String(window.groupReopened)`, "true")
+						b.waitFor("cached conversation commits URL", `new URLSearchParams(location.search).get('project_id')`, expected)
+						b.evaluate(`setTimeout(()=>window.resumeSettled=true,700);'settle'`)
+						b.waitFor("restoration settled", `String(window.resumeSettled)`, "true")
+						b.waitFor("conversation remains mounted", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, expected)
+						if got := probes.Load(); got != 2 {
+							t.Fatalf("expected two conversation navigations, got %d", got)
+						}
+					}
 					return
 				}
 				b.waitFor("empty destination selected", `document.getElementById('shared-chat-project')?.value || ''`, "local-one")
