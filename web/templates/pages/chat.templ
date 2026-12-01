@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -9,6 +10,22 @@ import (
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
+
+// Existing conversations retain their owner while the picker navigates between copies.
+func chatConversationDestinations(ctx context.Context, projectID string) (string, []models.Project) {
+	for _, group := range layout.SharedProjects(ctx) {
+		for _, member := range group.Members {
+			if member.ID == projectID {
+				choices := make([]models.Project, 0, len(group.Members))
+				for _, copy := range group.Members {
+					choices = append(choices, models.Project{ID: copy.ID, Name: copy.Name})
+				}
+				return group.ID, choices
+			}
+		}
+	}
+	return projectID, []models.Project{{ID: projectID}}
+}
 
 func planCompleteDataAttr(b bool) string {
 	if b {
@@ -162,8 +179,14 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 			</div>
 		</div>
 		<!-- Message Input Form (shared component) -->
+		{{ destinationScope, destinationChoices := chatConversationDestinations(ctx, currentProjectID) }}
 		@components.ChatInputForm(components.ChatInputFormConfig{
 			FormID:                 "chat-form",
+			ProjectChoices:         destinationChoices,
+			DestinationScope:       destinationScope,
+			ProjectServerOnly:      true,
+			ProjectInputID:         "chat-form-project-id",
+			ProjectNavigateURL:     "/chat?project_id=",
 			InputID:                "message-input",
 			PostEndpoint:           "/chat/send?project_id=" + currentProjectID,
 			TargetID:               "chat-messages",
@@ -1610,7 +1633,7 @@ templ SharedChat(projects []models.Project, sharedID string, agents []models.LLM
 }
 
 templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []models.Project) {
-	<div id="shared-chat-root" class="h-full flex flex-col min-w-0 max-w-full" data-project-id={ sharedID }>
+	<div id="shared-chat-root" class="relative h-full flex flex-col min-w-0 max-w-full" data-project-id={ sharedID }>
 		@layout.PageTitle("Chat")
 		<div data-page-header class="mb-4 flex items-center justify-between">
 			<h2 class="text-2xl font-bold">Chat</h2>
@@ -1619,7 +1642,11 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
 			@components.ChatEmptyStage("Choose which computer's copy to chat in, then send a message")
 		</div>
 		<input type="hidden" id="shared-chat-project" value={ newTaskDestinationValue(&models.Project{ID:sharedID}) }/>
-		<div id="shared-chat-resolution" role="status">Loading conversation… <button type="button" id="shared-chat-retry" hidden>Retry</button></div>
+		<div id="shared-chat-resolution" class="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-base-100" role="status">
+            <span data-chat-loading-spinner class="loading loading-spinner loading-sm opacity-50" aria-hidden="true"></span>
+            <span data-chat-loading-message class="sr-only">Chat is loading...</span>
+            <button type="button" id="shared-chat-retry" hidden>Retry</button>
+        </div>
 		<div id="shared-chat-composer" style="display: none" inert>
 		@components.ChatInputForm(components.ChatInputFormConfig{
 			FormID:            "shared-chat-form",
@@ -1647,8 +1674,11 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                 var composer = document.getElementById('shared-chat-composer');
                 var status = document.getElementById('shared-chat-resolution');
                 var retry = document.getElementById('shared-chat-retry');
+                var spinner = status.querySelector('[data-chat-loading-spinner]');
+                var message = status.querySelector('[data-chat-loading-message]');
                 function showComposer() {
                     status.hidden = true;
+                    status.style.display = "none";
                     composer.style.display = 'contents';
                     composer.inert = false;
                 }
@@ -1656,7 +1686,10 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                     composer.style.display = 'none';
                     composer.inert = true;
                     status.hidden = false;
-                    status.firstChild.textContent = 'Loading conversation… ';
+                    status.style.display = 'flex';
+                    spinner.style.display = "";
+                    message.className = 'sr-only';
+                    message.textContent = 'Chat is loading...';
                     retry.hidden = true;
                 }
                 var request = null;
@@ -1694,7 +1727,29 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         // an existing conversation; never replace the draft with another draft.
                         var doc = new DOMParser().parseFromString(html, 'text/html');
                         if (doc.querySelector('#chat-page-root')) {
-                            await window.openVibelyNavigate(url, undefined, request.signal);
+                            // The navigation response can differ from the probe (for example,
+                            // history was cleared). Never mount another resolving shell: it
+                            // would start this operation again indefinitely.
+                            var stopEmptyNavigation = function(event) {
+                                var detail = event.detail;
+                                if (token !== generation || !form.isConnected || detail.target?.id !== 'main-content') return;
+                                var path = detail.requestConfig?.path || detail.xhr?.responseURL;
+                                if (!path) return;
+                                var responseURL = new URL(path, location.href);
+                                if (responseURL.pathname !== '/chat' || responseURL.searchParams.get('project_id') !== project) return;
+                                var result = new DOMParser().parseFromString(detail.xhr.responseText || '', 'text/html');
+                                if (!result.querySelector('#shared-chat-root')) return;
+                                event.preventDefault();
+                                ++generation;
+                                request.abort();
+                                showComposer();
+                            };
+                            document.body.addEventListener('htmx:beforeOnLoad', stopEmptyNavigation);
+                            try {
+                                await window.openVibelyNavigate(url, undefined, request.signal);
+                            } finally {
+                                document.body.removeEventListener('htmx:beforeOnLoad', stopEmptyNavigation);
+                            }
                         } else if (doc.querySelector('#shared-chat-root')) {
                             showComposer();
                         } else {
@@ -1704,7 +1759,10 @@ templ SharedChatContent(agents []models.LLMConfig, sharedID string, choices []mo
                         if (token === generation && form.isConnected) {
                             checked = '';
                             status.hidden = false;
-                            status.firstChild.textContent = 'Could not load conversation. ';
+                            status.style.display = 'flex';
+                            spinner.style.display = "none";
+                            message.className = '';
+                            message.textContent = 'Could not load conversation.';
                             retry.hidden = false;
                         }
                     }
