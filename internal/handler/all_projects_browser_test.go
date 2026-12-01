@@ -210,7 +210,7 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
   resumedRequests.push(event.detail.requestConfig.parameters);
  };
  draftForm.addEventListener('htmx:beforeRequest',captureSend);
- const composerOption=()=>document.querySelector('#chat-custom-select-panel li[data-value="` + project.ID + `"]');
+ const composerOption=()=>document.querySelector('[data-composer-destination-picker] button[data-value="` + project.ID + `"]');
  message.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
  await wait(()=>composerOption() && composerOption().getClientRects().length>0);
  assert(resumedRequests.length===0,'request sent before choosing owner');

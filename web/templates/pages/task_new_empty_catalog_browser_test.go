@@ -97,7 +97,7 @@ func TestBrowserFunctional_NewTaskEmptyCatalog(t *testing.T) {
 				if !tc.initiallyEmpty {
 					if tc.all {
 						b.click("#task-thread-form-project-select")
-						b.click(`#chat-custom-select-panel li[data-value="r-0123456789abcdef-one"]`)
+						b.click(`[data-composer-destination-picker] button[data-value="r-0123456789abcdef-one"]`)
 					}
 					b.waitFor("selected", `document.getElementById('new-task-project').value`, projects[0].ID)
 				}
@@ -141,16 +141,16 @@ func TestBrowserFunctional_NewTaskEmptyCatalog(t *testing.T) {
 					b.waitFor("All Projects leaves project unselected", `document.getElementById('new-task-project').value`, "")
 					if tc.multiple {
 						b.click("[data-composer-server]")
-						b.click(`#chat-custom-select-panel li[data-value="0123456789abcdef"]`)
+						b.click(`[data-composer-destination-picker] button[data-value="0123456789abcdef"]`)
 					} else {
 						b.click("#task-thread-form-project-select")
 					}
-					b.click(fmt.Sprintf(`#chat-custom-select-panel li[data-value="%s"]`, returningID))
+					b.click(fmt.Sprintf(`[data-composer-destination-picker] button[data-value="%s"]`, returningID))
 				} else if tc.multiple {
 					b.waitFor("multiple copies require choice", `document.getElementById('new-task-project').value`, "")
 					b.waitFor("server picker visible", `String(document.querySelector('#task-thread-form-project-select').getClientRects().length>0)`, "true")
 					b.click("#task-thread-form-project-select")
-					b.click(fmt.Sprintf(`#chat-custom-select-panel li[data-value="%s"]`, returningID))
+					b.click(fmt.Sprintf(`[data-composer-destination-picker] button[data-value="%s"]`, returningID))
 				} else {
 					b.waitFor("sole project copy selected", `document.getElementById('new-task-project').value`, returningID)
 				}

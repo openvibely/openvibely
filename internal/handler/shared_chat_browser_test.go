@@ -83,7 +83,7 @@ func TestSharedProjectChatPickerInChrome(t *testing.T) {
  await wait(()=>sent.length===1);
  assert(sent[0]==='/chat/send?project_id=` + url.QueryEscape(localProject.ID) + `','initial send did not use Local');
  picker.click();
- const option=id=>document.querySelector('#chat-custom-select-panel li[data-value="'+id+'"]');
+ const option=id=>document.querySelector('[data-composer-destination-picker] button[data-value="'+id+'"]');
  await wait(()=>option('` + remoteCopy + `'));
  assert(sent.length===1,'opening picker submitted another message');
  assert(option('` + localProject.ID + `').textContent.trim()==='Local','local copy label');

@@ -1812,7 +1812,12 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				</div>
 			</div>
 		</form>
-	</div>
+    <div data-composer-destination-picker>
+        @InspectorPicker(config.FormID + "-destination-picker") {
+            <div data-options="destination"></div>
+        }
+    </div>
+    </div>
 	<!-- Shared input form scripts: Enter key, file upload, drag-and-drop -->
 	<script type="text/javascript">
 			// Shared, swap-safe composer focus lifecycle for Chat and task Threads.
@@ -2005,12 +2010,48 @@ templ ChatInputForm(config ChatInputFormConfig) {
             }
             function _csClose() {
                 if (window.ovModelPicker) window.ovModelPicker.close(false);
+                if (window._composerDestinationPicker) window._composerDestinationPicker.close();
                 if (_csActiveBtn) customSelectMenu(_csActiveBtn).close(false);
             }
             function _csOpen(btn) {
                 if (btn.classList.contains('chat-model-select') && window.ovModelPicker) window.ovModelPicker.open(btn);
+                else if (btn.matches('[data-composer-server], .chat-project-select')) openDestinationPicker(btn);
                 else customSelectMenu(btn).open();
             }
+            function openDestinationPicker(btn) {
+                var form = btn.form;
+                var panel = form && document.getElementById(form.id + '-destination-picker');
+                var source = btn.parentElement.querySelector('.chat-custom-select-options');
+                if (!panel || !source) return;
+                var picker = form._destinationPicker;
+                if (!picker) {
+                    picker = form._destinationPicker = window.createInspectorPicker(form, panel);
+                }
+                var options = panel.querySelector('[data-options]');
+                options.replaceChildren();
+                source.querySelectorAll('li[data-value]').forEach(function(option) {
+                    if (option.hidden) return;
+                    var item = document.createElement('button');
+                    item.type = 'button';
+                    item.className = 'ov-menu-option';
+                    item.dataset.value = option.dataset.value;
+                    var content = option.cloneNode(true);
+                    item.append(...Array.from(content.childNodes));
+                    item.addEventListener('click', function() {
+                        picker.close();
+                        window._setChatCustomSelectValue(btn, option.dataset.value);
+                        btn.dispatchEvent(new CustomEvent('chat-select-change', {detail: {value: option.dataset.value}, bubbles: true}));
+                    });
+                    options.appendChild(item);
+                });
+                btn.dataset.value = btn.dataset.currentValue || '';
+                btn.dataset.pickerAlign = 'auto';
+                btn.setAttribute('aria-haspopup', 'dialog');
+                panel.setAttribute('aria-label', btn.getAttribute('aria-label') || 'Choose destination');
+                picker.open(btn);
+                window._composerDestinationPicker = picker;
+            }
+
 			function _csHide() {
 				if (_csActiveBtn) {
 					_csActiveBtn.setAttribute('aria-expanded', 'false');

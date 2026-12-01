@@ -61,14 +61,14 @@ func TestBrowserFunctional_NewTaskDestinationSendCancellation(t *testing.T) {
 					b.waitFor("server picker dismissed", `document.querySelector('[data-composer-server]').getAttribute('aria-expanded')`, "false")
 					b.click("[data-composer-server]")
 				}
-				b.click(`#chat-custom-select-panel li[data-value="0123456789abcdef"]`)
+				b.click(`[data-composer-destination-picker] button[data-value="0123456789abcdef"]`)
 				b.waitFor("project picker open", `document.getElementById('task-thread-form-project-select').getAttribute('aria-expanded')`, "true")
 				if scenario == "project escape" {
 					escape()
 					b.waitFor("project picker dismissed", `document.getElementById('task-thread-form-project-select').getAttribute('aria-expanded')`, "false")
 					b.click("#task-thread-form-project-select")
 				}
-				b.click(`#chat-custom-select-panel li[data-value="r-0123456789abcdef-one"]`)
+				b.click(`[data-composer-destination-picker] button[data-value="r-0123456789abcdef-one"]`)
 				b.waitFor("models ready", `document.getElementById('task-thread-form').dataset.destinationModelsPending`, "false")
 				b.waitFor("draft retained", `document.getElementById('task-message-input').value`, "Keep this draft")
 				if scenario == "continue send" {

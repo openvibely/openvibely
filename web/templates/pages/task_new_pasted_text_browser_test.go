@@ -75,7 +75,7 @@ func TestBrowserFunctional_NewTaskPastedTextProjectSelection(t *testing.T) {
 		}
 		b.waitFor("draft retained", `String(document.getElementById('task-thread-form')._captureChatSubmission().message==='Instructions\n\n'+'pasted context '.repeat(500))`, "true")
 		b.waitFor("project picker", `document.getElementById('task-thread-form-project-select').getAttribute('aria-expanded')`, "true")
-		b.click(`#chat-custom-select-panel li[data-value="paste-project"]`)
+		b.click(`[data-composer-destination-picker] button[data-value="paste-project"]`)
 		b.waitFor("retried submission accepted", `String(!!document.getElementById('accepted-paste'))`, "true")
 		if sends.Load() != 1 {
 			t.Fatalf("expected one send, got %d", sends.Load())
