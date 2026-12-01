@@ -150,3 +150,69 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 		})
 	}
 }
+
+func TestBrowserFunctional_ExistingChatServerPicker(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	const groupID = "__repo_1234567890abcdef"
+	const remoteID = "r-1234567890abcdef-remote-one"
+	projects := []models.Project{{ID: "local-one", Name: "Project"}, {ID: remoteID, Name: "Project"}}
+	group := layout.SharedProject{ID: groupID, Name: "Project", Members: []layout.SharedMember{{ID: "local-one", Name: "Project", Machine: "Local"}, {ID: remoteID, Name: "Project", Machine: "Oldmac"}}}
+	var failNext atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/wails/runtime.js" {
+			w.Header().Set("Content-Type", "application/javascript")
+			fmt.Fprint(w, `export const Window={};`)
+			return
+		}
+		ctx := layout.WithSharedProjects(layout.WithUIPreferences(layout.WithDesktopMode(context.Background(), true), layout.UIPreferences{PinnedProjectIDs: []string{groupID}}), []layout.SharedProject{group})
+		switch r.URL.Path {
+		case "/fail-next":
+			failNext.Store(true)
+			w.WriteHeader(204)
+		case "/ui/project-catalog":
+			_ = layout.ProjectCatalog(projects, groupID).Render(ctx, w)
+		case "/tasks/new":
+			_ = NewTaskContent(&models.Project{ID: groupID}, nil, nil, projects...).Render(ctx, w)
+		case "/chat":
+			if failNext.Swap(false) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			id := r.URL.Query().Get("project_id")
+			history := []models.Execution{{ID: "exec-" + id, Status: models.ExecCompleted, PromptSent: "Hello", Output: "History for " + id}}
+			if r.Header.Get("HX-Request") == "true" {
+				_ = ChatContent(nil, history, id, nil, nil, nil, false, false, 20).Render(ctx, w)
+			} else {
+				_ = Chat(projects, id, nil, history, nil, nil, nil, false, false, 20).Render(ctx, w)
+			}
+		default:
+			w.WriteHeader(204)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id=local-one", "existing-chat-server-picker", func(b *composerFocusCDP) {
+		b.waitFor("local picker initialized", `document.querySelector('#chat-form-project-select')?.dataset.currentValue || ''`, "local-one")
+		b.waitFor("catalog ready", `document.querySelector('#chat-form')?.dataset.destinationCatalogPending || ''`, "false")
+		b.evaluate(`document.querySelector('#message-input').value='Keep this local draft';document.querySelector('#message-input').dispatchEvent(new Event('input',{bubbles:true}));'typed'`)
+		b.waitFor("catalog ready before failed switch", `document.querySelector('#chat-form')?.dataset.destinationCatalogPending || ''`, "false")
+		b.evaluate(`fetch('/fail-next').then(()=>{document.querySelector('#chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'},bubbles:true}));window.failedSwitchStarted=true;});'started'`)
+		b.waitFor("failed switch attempted", `String(window.failedSwitchStarted === true)`, "true")
+		b.waitFor("failed switch unlocks composer", `String(!!document.querySelector('#chat-form') && !document.querySelector('#chat-form').inert)`, "true")
+		b.waitFor("failed switch retains owner", `document.querySelector('#chat-form-project-id').value`, "local-one")
+		b.waitFor("failed switch retains draft", `document.querySelector('#message-input').value`, "Keep this local draft")
+		b.evaluate(`document.querySelector('#chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'},bubbles:true}));'selected'`)
+		b.waitFor("remote conversation", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, remoteID)
+		b.waitFor("remote picker initialized", `document.querySelector('#chat-form-project-select')?.dataset.currentValue || ''`, remoteID)
+		b.waitFor("remote picker visible", `String(document.querySelector('#chat-form-project-select').getClientRects().length > 0)`, "true")
+		b.waitFor("remote send owner", `document.querySelector('#chat-form').getAttribute('hx-post')`, "/chat/send?project_id="+remoteID)
+		b.waitFor("remote composer does not inherit local text", `document.querySelector('#message-input').value`, "")
+		b.waitFor("catalog ready", `document.querySelector('#chat-form')?.dataset.destinationCatalogPending || ''`, "false")
+		b.evaluate(`document.querySelector('#chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'local-one'},bubbles:true}));'selected'`)
+		b.waitFor("local conversation", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, "local-one")
+		b.waitFor("local draft restored", `document.querySelector('#message-input').value`, "Keep this local draft")
+
+	})
+}

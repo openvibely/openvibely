@@ -134,6 +134,7 @@ type ChatInputFormConfig struct {
  DestinationScope string // shared workspace whose explicit destination choice is remembered
 	ProjectInputID string // hidden input that holds the chosen project ID
 	ProjectSendURL string // optional send URL prefix; the chosen project ID is appended
+	ProjectNavigateURL string // Navigate to another conversation without changing the current owner.
 	ProjectOpenURL string // optional URL prefix opened with the chosen project ID after a successful send
 }
 
@@ -1703,7 +1704,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			<div class="flex items-center justify-between gap-2 pt-2 min-w-0 max-w-full overflow-hidden">
 				<div data-composer-options class="flex items-center gap-1 min-w-0 flex-1">
 					if len(config.ProjectChoices) > 0 {
-						<div class="relative inline-flex min-w-0" hidden?={ !models.IsAggregateProject(config.DestinationScope) }>
+						<div class="relative inline-flex min-w-0" hidden?={ !models.IsAggregateProject(config.DestinationScope) && config.ProjectNavigateURL == "" }>
 							<button
 								type="button"
 								id={ config.FormID + "-project-select" }
@@ -1714,6 +1715,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                                 data-local-enabled={ fmt.Sprint(templateui.LocalComposerEnabled(ctx)) }
 								data-project-send-url={ config.ProjectSendURL }
 								data-project-open-url={ config.ProjectOpenURL }
+								data-project-navigate-url={ config.ProjectNavigateURL }
 								data-placeholder={ composerDestinationPrompt(config.ProjectServerOnly) }
 								data-current-value=""
 								aria-label={ composerDestinationPrompt(config.ProjectServerOnly) }
@@ -3182,6 +3184,8 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			var projectSelect = form.querySelector('[id$="-project-select"]');
 			var projectInput = projectSelect ? document.getElementById(projectSelect.getAttribute('data-project-input')) : null;
 			var projectSendPending = false;
+			var conversationNavigation = projectSelect?.dataset.projectNavigateUrl || "";
+			var switchingConversation = false;
 			function chosenProject() { return projectInput ? projectInput.value : ''; }
 			function openProjectPicker() {
 				if (window._closeChatCustomSelectPanel) window._closeChatCustomSelectPanel();
@@ -3263,7 +3267,30 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     var option = Array.from(options.querySelectorAll('li[data-value]')).find(function(item) { return item.dataset.value === value; });
                     return option && option.dataset.offline !== 'true' && (option.dataset.remote === 'true' || projectSelect.dataset.localEnabled !== 'false');
                 }
-                projectSelect.addEventListener('chat-select-change', function(e) {
+                projectSelect.addEventListener('chat-select-change', async function(e) {
+                    if (conversationNavigation) {
+                        var destination = e.detail.value;
+                        syncProjectLabel();
+                        if (switchingConversation || destination === projectInput.value || !usableDestination(destination)) return;
+                        switchingConversation = true;
+                        form.inert = true;
+                        try {
+                            // Finish queued uploads before leaving their owning conversation.
+                            await attachmentUploadQueue;
+                            if (!form.isConnected) return;
+                            window.saveChatDraftState?.(form.closest('#chat-page-root'));
+                            await window.openVibelyNavigate(conversationNavigation + encodeURIComponent(destination));
+                            if (destinationStorageKey) {
+                                try { localStorage.setItem(destinationStorageKey, destination); } catch (_) {}
+                            }
+                        } catch (_) {
+                            window.showToast?.('Could not open that server’s conversation. Try again.', 'error');
+                        } finally {
+                            switchingConversation = false;
+                            form.inert = false;
+                        }
+                        return;
+                    }
                     if (destinationStorageKey && usableDestination(e.detail.value)) {
                         try { localStorage.setItem(destinationStorageKey, e.detail.value); } catch (_) {}
                     }
@@ -3340,7 +3367,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                             if (!wasOffline) retained.appendChild(document.createTextNode(' (Offline)'));
                             options.appendChild(retained);
                         }
-                        projectSelect.parentElement.hidden = source.parentElement.hidden && !offline;
+                        projectSelect.parentElement.hidden = source.parentElement.hidden && !offline && !conversationNavigation;
                         ['placeholder','defaultDestination','localEnabled'].forEach(function(key) { projectSelect.dataset[key] = source.dataset[key]; });
                         // A blank Chat draft follows the grouped workspace across reopening.
                         // Update both the DOM key and the keys captured by save/clear handlers.
@@ -3403,7 +3430,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                             form.setAttribute('hx-post', normalPostEndpoint);
                             htmx.process(form);
                         }
-                        var hasDraft = explicitDestination || !!root?.querySelector('[data-draft-property="agent_definition_id"]')?.value || !['', 'auto', 'default'].includes(form.querySelector('[name="agent_id"]')?.value || '') || !!composerMessage().trim() || !!form.querySelector('[data-pending-attachment]') || !!root?.querySelector('input[name="title"]')?.value.trim();
+                        var hasDraft = !!conversationNavigation || explicitDestination || !!root?.querySelector('[data-draft-property="agent_definition_id"]')?.value || !['', 'auto', 'default'].includes(form.querySelector('[name="agent_id"]')?.value || '') || !!composerMessage().trim() || !!form.querySelector('[data-pending-attachment]') || !!root?.querySelector('input[name="title"]')?.value.trim();
                         var next = projectInput.value;
                         if (!offline && !hasDraft && scope !== currentScope) {
                             var saved = '';

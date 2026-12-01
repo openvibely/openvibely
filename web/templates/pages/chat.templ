@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -9,6 +10,22 @@ import (
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
+
+// Existing conversations retain their owner while the picker navigates between copies.
+func chatConversationDestinations(ctx context.Context, projectID string) (string, []models.Project) {
+	for _, group := range layout.SharedProjects(ctx) {
+		for _, member := range group.Members {
+			if member.ID == projectID {
+				choices := make([]models.Project, 0, len(group.Members))
+				for _, copy := range group.Members {
+					choices = append(choices, models.Project{ID: copy.ID, Name: copy.Name})
+				}
+				return group.ID, choices
+			}
+		}
+	}
+	return projectID, []models.Project{{ID: projectID}}
+}
 
 func planCompleteDataAttr(b bool) string {
 	if b {
@@ -162,8 +179,14 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 			</div>
 		</div>
 		<!-- Message Input Form (shared component) -->
+		{{ destinationScope, destinationChoices := chatConversationDestinations(ctx, currentProjectID) }}
 		@components.ChatInputForm(components.ChatInputFormConfig{
 			FormID:                 "chat-form",
+			ProjectChoices:         destinationChoices,
+			DestinationScope:       destinationScope,
+			ProjectServerOnly:      true,
+			ProjectInputID:         "chat-form-project-id",
+			ProjectNavigateURL:     "/chat?project_id=",
 			InputID:                "message-input",
 			PostEndpoint:           "/chat/send?project_id=" + currentProjectID,
 			TargetID:               "chat-messages",
