@@ -16,7 +16,7 @@ import (
 
 func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, mode := range []string{"local", "remote", "empty", "switch", "reconnect", "draft", "loading", "error", "disconnect"} {
+	for _, mode := range []string{"local", "remote", "empty", "switch", "reconnect", "draft", "loading", "error", "disconnect", "empty-after-probe"} {
 		t.Run(mode, func(t *testing.T) {
 			var probes atomic.Int32
 			release := make(chan struct{}, 1)
@@ -81,6 +81,14 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					case <-time.After(10 * time.Second):
 					}
 				}
+				if mode == "empty-after-probe" && id != groupID {
+					if probes.Add(1)%2 == 1 {
+						fmt.Fprintf(w, `<div id="chat-page-root" data-project-id="%s">Existing conversation</div>`, id)
+						return
+					}
+					_ = SharedChatContent(nil, groupID, projects).Render(ctx, w)
+					return
+				}
 				hasHistory := (mode == "loading" || mode == "disconnect") || mode == "error" || mode == "local" || mode == "remote" || id == remoteID
 				if id != groupID && hasHistory {
 					fmt.Fprintf(w, `<div id="chat-page-root" data-project-id="%s">Existing conversation</div>`, id)
@@ -115,6 +123,14 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					}
 					b.waitFor("conversation restored", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, "local-one")
 					b.waitFor("composer hidden through navigation", `String(window.composerHiddenDuringNavigation)`, "true")
+					return
+				}
+				if mode == "empty-after-probe" {
+					b.waitFor("empty response stops restoration", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
+					b.evaluate(`document.querySelector('#shared-chat-form textarea').value="keep text";'typed'`)
+					if probes.Load() != 2 {
+						t.Fatalf("expected probe and navigation, got %d", probes.Load())
+					}
 					return
 				}
 				if mode == "local" || mode == "remote" {
