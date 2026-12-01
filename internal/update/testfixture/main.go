@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"strconv"
 	"syscall"
 
 	"github.com/openvibely/openvibely/internal/update"
@@ -30,7 +29,6 @@ func main() {
 	}
 	server := &http.Server{Addr: os.Args[3]}
 	mux := http.NewServeMux()
-	healthChecksRemaining := exitAfterHealthChecks()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		reportedVersion := version
 		if override := os.Getenv("OPENVIBELY_UPDATE_INTEGRATION_HEALTH_VERSION"); override != "" {
@@ -38,12 +36,6 @@ func main() {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ready": true, "version": reportedVersion, "actual_version": version})
-		if healthChecksRemaining != nil {
-			*healthChecksRemaining = *healthChecksRemaining - 1
-			if *healthChecksRemaining <= 0 {
-				go func() { _ = server.Shutdown(context.Background()) }()
-			}
-		}
 	})
 	mux.HandleFunc("/apply", func(w http.ResponseWriter, r *http.Request) {
 		staged := update.LocalStagedUpdate{
@@ -85,21 +77,6 @@ func main() {
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		fatal(err)
 	}
-}
-
-func exitAfterHealthChecks() *int {
-	value := os.Getenv("OPENVIBELY_UPDATE_INTEGRATION_EXIT_AFTER_HEALTH")
-	if value == "" {
-		return nil
-	}
-	count, err := strconv.Atoi(value)
-	if err != nil {
-		fatal(err)
-	}
-	if count <= 0 {
-		count = 1
-	}
-	return &count
 }
 
 func fatal(err error) {
