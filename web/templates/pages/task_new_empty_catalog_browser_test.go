@@ -142,6 +142,7 @@ func TestBrowserFunctional_NewTaskEmptyCatalog(t *testing.T) {
 					if tc.multiple {
 						b.click("[data-composer-server]")
 						b.click(`[data-composer-destination-picker] button[data-value="0123456789abcdef"]`)
+						b.click("#task-thread-form-project-select")
 					} else {
 						b.click("#task-thread-form-project-select")
 					}

@@ -3311,7 +3311,9 @@ templ ChatInputForm(config ChatInputFormConfig) {
                             projectInput.dispatchEvent(new Event('change', {bubbles:true}));
                         }
                         syncProjectLabel();
-                        window._openChatCustomSelectPanel(projectSelect);
+                        // Selecting a server finishes this interaction. Let the user
+                        // open Project explicitly, and require a fresh Send afterward.
+                        projectSendPending = false;
                     });
                 }
                 syncProjectLabel();

@@ -15,7 +15,7 @@ import (
 
 func TestBrowserFunctional_NewTaskDestinationSendCancellation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"server escape", "server outside click", "project escape", "continue send"} {
+	for _, scenario := range []string{"server escape", "server outside click", "project escape", "server choice cancels send"} {
 		t.Run(scenario, func(t *testing.T) {
 			projects := []models.Project{{ID: remoteid.ID("0123456789abcdef", "one"), Name: "One"}, {ID: remoteid.ID("fedcba9876543210", "two"), Name: "Two"}}
 			agents := []models.LLMConfig{{ID: "model", Name: "Model", Model: "test", Provider: models.ProviderTest}}
@@ -62,6 +62,8 @@ func TestBrowserFunctional_NewTaskDestinationSendCancellation(t *testing.T) {
 					b.click("[data-composer-server]")
 				}
 				b.click(`[data-composer-destination-picker] button[data-value="0123456789abcdef"]`)
+				b.waitFor("server choice leaves menus closed", `String(!document.querySelector('[data-composer-destination-picker] [popover]').matches(':popover-open'))`, "true")
+				b.click("#task-thread-form-project-select")
 				b.waitFor("project picker open", `document.getElementById('task-thread-form-project-select').getAttribute('aria-expanded')`, "true")
 				if scenario == "project escape" {
 					escape()
@@ -71,15 +73,11 @@ func TestBrowserFunctional_NewTaskDestinationSendCancellation(t *testing.T) {
 				b.click(`[data-composer-destination-picker] button[data-value="r-0123456789abcdef-one"]`)
 				b.waitFor("models ready", `document.getElementById('task-thread-form').dataset.destinationModelsPending`, "false")
 				b.waitFor("draft retained", `document.getElementById('task-message-input').value`, "Keep this draft")
-				if scenario == "continue send" {
-					b.waitFor("pending send continues", `String(window.testSends)`, "1")
-				} else {
-					if got := b.evaluate(`String(window.testSends)`); got != "0" {
-						t.Fatalf("dismissed Send submitted after later selection: %s requests", got)
-					}
-					b.evaluate(`document.getElementById('task-thread-form').requestSubmit();'submitted'`)
-					b.waitFor("fresh send works", `String(window.testSends)`, "1")
+				if got := b.evaluate(`String(window.testSends)`); got != "0" {
+					t.Fatalf("server selection retained pending Send: %s requests", got)
 				}
+				b.evaluate(`document.getElementById('task-thread-form').requestSubmit();'submitted'`)
+				b.waitFor("fresh send works", `String(window.testSends)`, "1")
 			})
 		})
 	}
