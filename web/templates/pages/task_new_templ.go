@@ -239,10 +239,10 @@ func NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDef
 			FormID: "task-thread-form", InputID: "task-message-input",
 			PostEndpoint: newTaskPostURL(ctx, project.ID),
 			TargetID:     "main-content", DiscardDraftOnLeave: true, SelectedAgentID: "default", DefaultAgentID: projectDefaultAgentID(project), Agents: agents, ShowModelSelector: true,
-			ProjectServerOnly: models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, project.ID)),
-			DestinationScope:  layout.WorkspaceProjectID(ctx, project.ID),
-			ProjectGroups:     newTaskProjectGroups(ctx, project),
-			ProjectChoices:    newTaskProjectChoices(ctx, project), ProjectInputID: "new-task-project",
+			ProjectServerOnly:   models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, project.ID)),
+			DestinationScope:    layout.WorkspaceProjectID(ctx, project.ID),
+			ProjectDestinations: newTaskProjectDestinations(ctx, project),
+			ProjectChoices:      newTaskProjectChoices(ctx, project), ProjectInputID: "new-task-project",
 		}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
@@ -740,8 +740,8 @@ func newTaskDestinationLabel(ctx context.Context, project *models.Project) strin
 	return components.ComposerDestinationLabel(ctx, *project, serverOnly)
 }
 
-// Group by repository identity, not name: unrelated projects may share a name.
-func newTaskProjectGroups(ctx context.Context, project *models.Project) map[string]models.Project {
+// Keep concrete destination names and paths, including remote repository copies.
+func newTaskProjectDestinations(ctx context.Context, project *models.Project) map[string]models.Project {
 	if layout.WorkspaceProjectID(ctx, project.ID) != models.AllProjectsID {
 		return nil
 	}
@@ -751,8 +751,14 @@ func newTaskProjectGroups(ctx context.Context, project *models.Project) map[stri
 	}
 	for _, group := range layout.SharedProjects(ctx) {
 		for _, member := range group.Members {
-			if _, ok := groups[member.ID]; ok {
-				groups[member.ID] = models.Project{ID: group.ID, Name: group.Name}
+			if choice, ok := groups[member.ID]; ok {
+				if member.Name != "" {
+					choice.Name = member.Name
+				}
+				if member.Path != "" {
+					choice.RepoPath = member.Path
+				}
+				groups[member.ID] = choice
 			}
 		}
 	}

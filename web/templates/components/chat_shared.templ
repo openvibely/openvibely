@@ -130,7 +130,7 @@ type ChatInputFormConfig struct {
 	QueuedSteerEndpointFor func(models.ThreadInput) string
 	// ProjectChoices adds a composer project picker; sending waits until one is chosen.
 	ProjectChoices []models.Project
- ProjectGroups map[string]models.Project // destination ID to repository group; All Projects only
+ ProjectDestinations map[string]models.Project // concrete destination metadata; All Projects only
  ProjectServerOnly bool
  DestinationScope string // shared workspace whose explicit destination choice is remembered
 	ProjectInputID string // hidden input that holds the chosen project ID
@@ -1704,7 +1704,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			<!-- Bottom controls row -->
 			<div class="flex items-center justify-between gap-2 pt-2 min-w-0 max-w-full overflow-hidden">
 				<div data-composer-options class="flex items-center gap-1 min-w-0 flex-1">
-                    if config.ProjectGroups != nil {
+                    if config.ProjectDestinations != nil {
                         <div class="relative inline-flex min-w-0">
                             <button type="button" data-composer-server class="chat-custom-select-btn btn btn-ghost btn-xs h-7 min-h-0 text-xs font-normal opacity-50 hover:opacity-100 rounded-lg flex items-center gap-1 px-2" data-placeholder="Select a server" aria-label="Select a server" aria-haspopup="listbox" aria-expanded="false"><span class="chat-custom-select-label truncate">Select a server</span><span aria-hidden="true">⌄</span></button>
                             <ul class="chat-custom-select-options" style="display:none" aria-hidden="true">
@@ -8149,8 +8149,22 @@ func composerServers(ctx context.Context, config ChatInputFormConfig) []models.P
 }
 
 func composerProjectChoiceLabel(ctx context.Context, config ChatInputFormConfig, project models.Project) string {
- if config.ProjectGroups != nil {
-  if group, ok := config.ProjectGroups[project.ID]; ok { return group.Name }
+ if config.ProjectDestinations != nil {
+  if choice, ok := config.ProjectDestinations[project.ID]; ok {
+   duplicate := false
+   for id, other := range config.ProjectDestinations {
+    if id != project.ID && other.Name == choice.Name && composerDestinationServer(id) == composerDestinationServer(project.ID) {
+     duplicate = true
+     break
+    }
+   }
+   if duplicate {
+    suffix := choice.RepoPath
+    if suffix == "" { suffix = choice.ID }
+    return choice.Name + " (" + suffix + ")"
+   }
+   return choice.Name
+  }
  }
  return composerDestinationLabel(ctx, project, config.ProjectServerOnly)
 }
