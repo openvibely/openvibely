@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/stretchr/testify/require"
@@ -25,6 +26,7 @@ func TestSharedProjectChatPickerInChrome(t *testing.T) {
 		t.Skip("Chrome unavailable")
 	}
 	h, e := setupHubHandler(t)
+	h.SetDesktopMode(true)
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	const repo = "https://github.com/acme/foo.git"
 	localProject := createProject(t, h, "Foo")
@@ -35,6 +37,7 @@ func TestSharedProjectChatPickerInChrome(t *testing.T) {
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Box"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	remoteCopy := remoteid.ID(savedServerID(t, h), remoteProject.ID)
+	remoteAgent := createAgent(t, owner.llmConfigRepo)
 	ctx := context.Background()
 	require.Eventually(t, func() bool { return len(h.sharedProjects(ctx, h.remoteServerGroups(ctx))) == 1 }, 5*time.Second, 50*time.Millisecond)
 	shared := h.sharedProjects(ctx, h.remoteServerGroups(ctx))[0]
@@ -44,11 +47,12 @@ func TestSharedProjectChatPickerInChrome(t *testing.T) {
  function wait(predicate){return new Promise((resolve,reject)=>{let deadline=Date.now()+15000;(function poll(){if(predicate() && !document.querySelector('.htmx-request, .htmx-settling, .htmx-swapping'))return resolve();if(Date.now()>deadline)return reject(Error('timeout: '+predicate));setTimeout(poll,30)})();})}
  function assert(ok,msg){if(!ok)throw Error(msg)}
  try {
- await wait(()=>window.openVibelyNavigate && document.getElementById('shared-chat-form') && document.getElementById('shared-chat-form')['htmx-internal-data']);
+ await wait(()=>window.openVibelyNavigate && document.getElementById('shared-chat-form') && document.getElementById('shared-chat-form')['htmx-internal-data'] && document.getElementById('shared-chat-form').getBoundingClientRect().height>0);
  assert(document.getElementById('project-selector').value==='` + shared.ID + `','shared project not selected');
  const chatTop=document.querySelector('#shared-chat-form').getBoundingClientRect().top;
  window.openVibelyNavigate('/tasks/new?project_id=` + url.QueryEscape(shared.ID) + `');
  await wait(()=>document.getElementById('task-thread-form'));
+ await wait(()=>document.getElementById('task-thread-form').getBoundingClientRect().height>0);
  const taskTop=document.getElementById('task-thread-form').getBoundingClientRect().top;
  assert(Math.abs(chatTop-taskTop)<2,'composer tops differ: chat='+chatTop+' task='+taskTop);
  window.openVibelyNavigate('/chat?project_id=` + url.QueryEscape(shared.ID) + `');
@@ -91,12 +95,14 @@ func TestSharedProjectChatPickerInChrome(t *testing.T) {
  await wait(()=>sent.length===2);
  assert(sent[1]==='/chat/send?project_id=` + url.QueryEscape(remoteCopy) + `','wrong send URL: '+sent[1]);
  assert(picker.textContent.trim()==='Box','picker label');
+ assert((await fetch('/browser-history',{method:'POST'})).ok,'could not seed sent conversation');
  const xhr={responseText:'<div>ok</div>',status:200,getResponseHeader:()=>null};
  form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,xhr:xhr,successful:true,requestConfig:{}}}));
  await wait(()=>location.pathname==='/chat' && new URLSearchParams(location.search).get('project_id')==='` + remoteCopy + `' && document.getElementById('chat-page-root'));
  assert(document.getElementById('chat-page-root').dataset.projectId==='` + remoteCopy + `','conversation did not use remote copy');
- const regularChatTop=document.getElementById('chat-form').getBoundingClientRect().top;
- assert(Math.abs(regularChatTop-taskTop)<2,'regular Chat composer differs from New Task: '+regularChatTop+' vs '+taskTop);
+ // A conversation with history has a bottom-aligned composer, unlike an empty draft.
+ assert(document.getElementById('chat-form').getBoundingClientRect().height>0,'conversation composer is hidden');
+ assert(document.getElementById('chat-page-root').textContent.includes('hello copy'),'sent conversation history missing');
  assert(document.getElementById('project-selector').value==='` + shared.ID + `','workspace lost shared group');
  window.openVibelyNavigate('/tasks/new?project_id=` + url.QueryEscape(shared.ID) + `');
  await wait(()=>document.getElementById('new-task-project')?.value==='` + remoteCopy + `');
@@ -107,6 +113,7 @@ func TestSharedProjectChatPickerInChrome(t *testing.T) {
  const destinations=Array.from(document.querySelectorAll('#task-property-picker [data-options="destination_project"] button')).map(option=>option.textContent.trim());
  assert(destinations.includes('Local')&&destinations.includes('Box'),'Details choices must use composer server labels: '+destinations);
 
+ assert((await fetch('/browser-history',{method:'DELETE'})).ok,'could not clear conversation');
  window.openVibelyNavigate('/chat?project_id=` + url.QueryEscape(shared.ID) + `');
  await wait(()=>document.getElementById('shared-chat-project')?.value==='` + remoteCopy + `' && document.getElementById('shared-chat-form').dataset.destinationModelsPending==='false');
  assert(document.getElementById('shared-chat-form-project-select').textContent.trim()==='Box','blank Chat did not remember remote');
@@ -116,6 +123,29 @@ func TestSharedProjectChatPickerInChrome(t *testing.T) {
 	result := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/browser-history" {
+			if r.Method == http.MethodPost {
+				task := &models.Task{ProjectID: remoteProject.ID, Title: "Sent conversation", Category: models.CategoryChat, Status: models.StatusCompleted, AgentID: &remoteAgent.ID}
+				if err := owner.taskRepo.Create(ctx, task); err != nil {
+					t.Error(err)
+					w.WriteHeader(500)
+					return
+				}
+				if err := owner.execRepo.Create(ctx, &models.Execution{TaskID: task.ID, AgentConfigID: remoteAgent.ID, Status: models.ExecCompleted, PromptSent: "hello copy", Output: "Hello"}); err != nil {
+					t.Error(err)
+					w.WriteHeader(500)
+					return
+				}
+			} else if r.Method == http.MethodDelete {
+				if _, err := owner.taskSvc.DeleteAllChat(ctx, remoteProject.ID); err != nil {
+					t.Error(err)
+					w.WriteHeader(500)
+					return
+				}
+			}
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		if r.URL.Path == "/browser-result" {
