@@ -204,6 +204,9 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  const draftForm=document.getElementById('task-thread-form');
  const destination=document.getElementById('new-task-project');
  destination.value='';destination.dispatchEvent(new Event('change',{bubbles:true}));
+ // Changing the destination refreshes server models asynchronously. Wait until
+ // Send is enabled before exercising its missing-project picker behavior.
+ await wait(()=>draftForm.dataset.destinationModelsPending==='false' && !draftForm.querySelector('button[type="submit"]').disabled);
  assert(composerProject.textContent.trim()==='Project','composer picker kept cleared project');
  const message=document.getElementById('task-message-input');
  message.value='Run after choosing the project';message.dispatchEvent(new Event('input',{bubbles:true}));
@@ -229,6 +232,9 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  assert(resumedRequests.length===1,'selection sent twice');
  // Closing the picker cancels the pending Send, not the draft.
  destination.value='';destination.dispatchEvent(new Event('change',{bubbles:true}));
+ // Changing the destination refreshes server models asynchronously. Wait until
+ // Send is enabled before exercising its missing-project picker behavior.
+ await wait(()=>draftForm.dataset.destinationModelsPending==='false' && !draftForm.querySelector('button[type="submit"]').disabled);
  message.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
  await wait(()=>composerOption() && composerOption().getClientRects().length>0);
  document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
