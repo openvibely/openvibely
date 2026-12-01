@@ -48,7 +48,8 @@ func TestBrowserFunctional_AllProjectsRestoredTaskFailure(t *testing.T) {
 			}))
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=a", "restore-task-failure", func(b *composerFocusCDP) {
-				b.waitFor("tabs ready", `String(!!document.querySelector('[data-project-tab="__all_projects__"]'))`, "true")
+				// Tabs exist in the server markup before DOMContentLoaded installs their handlers.
+				b.waitFor("tabs ready", `String(document.getElementById('desktop-project-titlebar')?.dataset.installed === 'true' && !!document.querySelector('[data-project-tab="__all_projects__"]'))`, "true")
 				b.evaluate(`window.switchErrors=[];window.showToast=function(message){window.switchErrors.push(message)}; 'ready'`)
 				b.click(`[data-project-tab="__all_projects__"]`)
 				if status == 403 {

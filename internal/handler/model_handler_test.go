@@ -4601,3 +4601,65 @@ func TestCompatibleContextLimitsPersistThroughCreateAndEdit(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateModelStep5RequestBodyPersistence(t *testing.T) {
+	const savedBody = `{"provider_option":true,"nested":{"value":42}}`
+	for _, tc := range []struct {
+		name, preset, model string
+		fields              url.Values
+		want                string
+		status              int
+	}{
+		{name: "omitted preserves saved body", preset: "stepfun", model: "step-5", want: savedBody},
+		{name: "submitted body replaces saved body", preset: "stepfun", model: "step-5", fields: url.Values{"extra_body_json": {`{"replacement":true}`}}, want: `{"replacement":true}`},
+		{name: "empty body explicitly clears", preset: "stepfun", model: "step-5", fields: url.Values{"extra_body_json": {""}}},
+		{name: "clear flag clears omitted body", preset: "stepfun", model: "step-5", fields: url.Values{"clear_extra_body": {"on"}}},
+		{name: "invalid body rejected without losing saved body", preset: "stepfun", model: "step-5", fields: url.Values{"extra_body_json": {`{"broken":`}}, want: savedBody, status: http.StatusBadRequest},
+		{name: "preview still clears", preset: "stepfun", model: "step-5-preview"},
+		{name: "other model still clears", preset: "stepfun", model: "step-3.7-flash"},
+		{name: "case variant still clears", preset: "stepfun", model: "STEP-5"},
+		{name: "step plan still clears", preset: "stepfun_step_plan", model: "step-5"},
+		{name: "other preset still clears", preset: "openrouter", model: "step-5"},
+		{name: "other preset submitted body still clears", preset: "openrouter", model: "step-5", fields: url.Values{"extra_body_json": {savedBody}}},
+		{name: "custom still preserves", preset: "custom", model: "step-5", want: savedBody},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, e, repo := setupTestHandler(t)
+			ctx := context.Background()
+			agent := &models.LLMConfig{Name: "Saved Step 5", Provider: models.ProviderOpenAICompatible,
+				AuthMethod: models.AuthMethodAPIKey, APIKey: "test-key", Model: "step-5", PresetSlug: "stepfun",
+				BaseURL: "https://api.stepfun.ai/v1/", Transport: "chat_completions", ExtraBodyJSON: savedBody}
+			require.NoError(t, repo.Create(ctx, agent))
+			form := url.Values{
+				"name": {agent.Name}, "provider": {"openai_compatible"}, "model": {tc.model},
+				"base_url": {agent.BaseURL}, "preset_slug": {tc.preset}, "transport": {agent.Transport},
+				"reasoning_effort": {"xhigh"}, "context_window": {"128000"}, "default_max_tokens": {"8000"},
+				"extra_headers_json": {`{"X-Custom":"value"}`}, "auth_header_name": {"X-Custom-Key"},
+			}
+			for key, values := range tc.fields {
+				form[key] = values
+			}
+			req := httptest.NewRequest(http.MethodPut, "/models/"+agent.ID, strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+			status := tc.status
+			if status == 0 {
+				status = http.StatusSeeOther
+			}
+			require.Equal(t, status, rec.Code, rec.Body.String())
+			updated, err := repo.GetByID(ctx, agent.ID)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, updated.ExtraBodyJSON)
+			if status == http.StatusSeeOther {
+				require.Equal(t, tc.model, updated.Model)
+				require.Equal(t, 128000, updated.ContextWindow)
+				require.Equal(t, 8000, updated.DefaultMaxTokens)
+				if tc.preset != "custom" {
+					require.Empty(t, updated.ExtraHeadersJSON)
+					require.Empty(t, updated.AuthHeaderName)
+				}
+			}
+		})
+	}
+}

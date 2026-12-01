@@ -512,6 +512,7 @@ func runAppBundleUpdateHelperE2E(t *testing.T, expectedVersion, replacementVersi
 	}
 
 	port := freeTCPPort(t)
+	healthURL := "http://127.0.0.1:" + port + "/health"
 	t.Cleanup(func() {
 		killExecutable(t, installedExecutable)
 		killPort(t, port)
@@ -523,7 +524,7 @@ func runAppBundleUpdateHelperE2E(t *testing.T, expectedVersion, replacementVersi
 		"--current", staged.InstallPath,
 		"--staged", staged.ArtifactPath,
 		"--backup", staged.BackupPath,
-		"--health-url", "http://127.0.0.1:" + port + "/health",
+		"--health-url", healthURL,
 		"--expected-version", staged.Version,
 		"--previous-version", staged.PreviousVersion,
 		"--outcome-id", staged.OutcomeID,
@@ -542,9 +543,6 @@ func runAppBundleUpdateHelperE2E(t *testing.T, expectedVersion, replacementVersi
 		"OPENVIBELY_UPDATE_INTEGRATION_WAIT_TIMEOUT_MS=2000",
 		packagedE2EValidationTimeoutEnv(wantOutcome),
 	)
-	if wantOutcome == packagedUpdateOutcomeSucceeded {
-		cmd.Env = append(cmd.Env, "OPENVIBELY_UPDATE_INTEGRATION_EXIT_AFTER_HEALTH=1")
-	}
 	output, helperErr := cmd.CombinedOutput()
 	if helperErr != nil && wantOutcome != packagedUpdateOutcomeRolledBack {
 		t.Fatalf("app-bundle update helper failed: %v\n%s", helperErr, output)
@@ -556,10 +554,14 @@ func runAppBundleUpdateHelperE2E(t *testing.T, expectedVersion, replacementVersi
 	if outcome.State != wantOutcome {
 		t.Fatalf("desktop outcome = %q, want %q\nhelper err: %v\n%s", outcome.State, wantOutcome, helperErr, output)
 	}
-	if wantOutcome == packagedUpdateOutcomeSucceeded {
-		assertInstalledFixtureVersion(t, installedExecutable, replacementVersion)
-	} else {
-		assertInstalledFixtureVersion(t, installedExecutable, "0.5.0")
+	wantVersion := replacementVersion
+	if wantOutcome == packagedUpdateOutcomeRolledBack {
+		wantVersion = staged.PreviousVersion
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if err := waitForExpectedHealth(ctx, healthURL, wantVersion, nil); err != nil {
+		t.Fatalf("relaunched app bundle did not report version %s: %v\nhelper output:\n%s", wantVersion, err, output)
 	}
 }
 
@@ -1608,42 +1610,6 @@ func copyFile(source, destination string, mode os.FileMode) error {
 		return err
 	}
 	return os.WriteFile(destination, data, mode)
-}
-
-func assertInstalledFixtureVersion(t *testing.T, executable, version string) {
-	t.Helper()
-	port := freeTCPPort(t)
-	cmd := exec.Command(executable, "serve", "--listen", "127.0.0.1:"+port)
-	cmd.Env = append(os.Environ(), "OPENVIBELY_UPDATE_INTEGRATION_EXIT_AFTER_HEALTH=1")
-	var stderr bytes.Buffer
-	cmd.Stdout = io.Discard
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start installed fixture: %v", err)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	var last string
-	for time.Now().Before(deadline) {
-		resp, err := http.Get("http://127.0.0.1:" + port + "/health")
-		if err == nil {
-			var body struct {
-				Version string `json:"version"`
-			}
-			_ = json.NewDecoder(resp.Body).Decode(&body)
-			_ = resp.Body.Close()
-			if resp.StatusCode == http.StatusOK && body.Version == version {
-				_ = cmd.Wait()
-				return
-			}
-			last = fmt.Sprintf("HTTP %d version %q", resp.StatusCode, body.Version)
-		} else {
-			last = err.Error()
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	_ = cmd.Process.Kill()
-	_, _ = cmd.Process.Wait()
-	t.Fatalf("installed fixture did not report version %s: last=%s stderr=%s", version, last, stderr.String())
 }
 
 func assertBinarySymlinkLayoutUpdated(t *testing.T, commandDir, commandPath, targetPath, releaseVersion, wantState string) {
