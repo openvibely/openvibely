@@ -3197,6 +3197,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			var projectInput = projectSelect ? document.getElementById(projectSelect.getAttribute('data-project-input')) : null;
 			var serverSelect = form.querySelector('[data-composer-server]');
             var selectedServer = '';
+            var recoveringDestination = false;
             var projectSendPending = false;
 			var conversationNavigation = projectSelect?.dataset.projectNavigateUrl || "";
 			var switchingConversation = false;
@@ -3213,9 +3214,13 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         var selected = options.find(function(option) { return option.dataset.value === projectInput.value; });
                         if (selected) selectedServer = selected.dataset.destinationServer;
                         var servers = Array.from(serverSelect.parentElement.querySelectorAll('li[data-value]'));
-                        if (!servers.some(function(server) { return server.dataset.value === selectedServer; })) selectedServer = '';
+                        if (selectedServer && !servers.some(function(server) { return server.dataset.value === selectedServer; })) {
+                            selectedServer = '';
+                            recoveringDestination = true;
+                            projectSendPending = false;
+                        }
                         if (!selectedServer) {
-                            if (projectSelect.dataset.localEnabled !== 'false') selectedServer = 'local';
+                            if (!recoveringDestination && projectSelect.dataset.localEnabled !== 'false') selectedServer = 'local';
                             else if (servers.length === 1) selectedServer = servers[0].dataset.value;
                         }
                         options.forEach(function(option) { option.hidden = option.dataset.destinationServer !== selectedServer; });
@@ -3236,6 +3241,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     window._initChatCustomSelect(serverSelect);
                     serverSelect.addEventListener('chat-select-change', function(event) {
                         selectedServer = event.detail.value;
+                        recoveringDestination = false;
                         var current = projectSelect.parentElement.querySelector('li[data-value="' + CSS.escape(projectInput.value) + '"]');
                         if (!current || current.dataset.destinationServer !== selectedServer) {
                             projectInput.value = '';
@@ -3343,6 +3349,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     if (destinationStorageKey && usableDestination(e.detail.value)) {
                         try { localStorage.setItem(destinationStorageKey, e.detail.value); } catch (_) {}
                     }
+                    recoveringDestination = false;
                     projectInput.value = e.detail.value;
 					projectInput.dispatchEvent(new Event('change', {bubbles: true}));
 					if (!projectSendPending) return;
@@ -3398,6 +3405,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     projectSelect.parentElement.querySelector('.chat-custom-select-options').replaceChildren();
                     if (serverSelect) serverSelect.parentElement.querySelector('.chat-custom-select-options').replaceChildren();
                     selectedServer = '';
+                    recoveringDestination = true;
                     projectSelect.dataset.localEnabled = 'false';
                     projectSelect.dataset.defaultDestination = '';
                     var root = form.closest('#task-detail-content');
@@ -3507,13 +3515,16 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         }
                         var hasDraft = !!conversationNavigation || explicitDestination || !!root?.querySelector('[data-draft-property="agent_definition_id"]')?.value || !['', 'auto', 'default'].includes(form.querySelector('[name="agent_id"]')?.value || '') || !!composerMessage().trim() || !!form.querySelector('[data-pending-attachment]') || !!root?.querySelector('input[name="title"]')?.value.trim();
                         var next = projectInput.value;
-                        if (recoverDestination) {
+                        if (recoverDestination || (recoveringDestination && !projectInput.value)) {
                             // A new task can move to an available copy; persisted conversations
                             // keep their owner. Never carry a pending Send across this change.
                             projectSendPending = false;
                             var candidates = Array.from(options.children).filter(function(item) { return usableDestination(item.dataset.value); });
-                            var local = candidates.find(function(item) { return item.dataset.remote !== 'true'; });
-                            next = serverSelect ? '' : (local || (candidates.length === 1 ? candidates[0] : null))?.dataset.value || '';
+                            recoveringDestination = true;
+                            next = !serverSelect && candidates.length === 1 ? candidates[0].dataset.value : '';
+                            if (serverSelect && recoverDestination) selectedServer = '';
+                            // A project tab must expose the choice if several copies return.
+                            if (!serverSelect && !next && candidates.length > 0) projectSelect.parentElement.hidden = false;
                         } else if (!offline && !hasDraft && scope !== currentScope) {
                             var saved = '';
                             try { saved = localStorage.getItem(destinationStorageKey) || ''; } catch (_) {}
