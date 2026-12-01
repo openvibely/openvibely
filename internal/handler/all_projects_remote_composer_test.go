@@ -42,7 +42,7 @@ func TestAllProjectsComposerIncludesRemoteProjects(t *testing.T) {
 		app.ServeHTTP(rec, req)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		require.Contains(t, rec.Body.String(), `data-value="`+local.ID+`"`)
-		require.Contains(t, rec.Body.String(), `data-value="`+serverID+`">Box</li>`)
+		require.Contains(t, rec.Body.String(), `data-value="`+serverID+`">Box<span data-server-icon`)
 		require.Contains(t, rec.Body.String(), `data-value="`+remoteid.ID(serverID, project.ID)+`"`)
 	}
 }

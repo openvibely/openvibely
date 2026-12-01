@@ -34,9 +34,9 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		ctx := templateui.WithLocalComposerEnabled(templateui.WithProjectNames(r.Context(), projects), true)
 		ctx = templateui.WithServerDisplay(ctx, func(id string) templateui.ServerDisplay {
 			if id == "0123456789abcdef" {
-				return templateui.ServerDisplay{Name: "Server one"}
+				return templateui.ServerDisplay{Name: "Server one", Icon: layout.ServerIcon("", "server")}
 			}
-			return templateui.ServerDisplay{Name: "Server two"}
+			return templateui.ServerDisplay{Name: "Server two", Icon: layout.ServerIcon("", "server")}
 		})
 		ctx = layout.WithSharedProjects(ctx, []layout.SharedProject{{ID: "__repo_test", Name: "openvibely", Members: []layout.SharedMember{{ID: projects[0].ID}, {ID: projects[1].ID}, {ID: projects[2].ID}}}})
 		project := models.AllProjectsOption()
@@ -47,13 +47,16 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id="+models.AllProjectsID, "all-project-destinations", func(b *composerFocusCDP) {
 		b.waitFor("ready", `document.readyState`, "complete")
+		b.waitFor("destination arrows match model spacing", `String((()=>{const model=document.querySelector('.chat-model-select');const gap=el=>el.querySelector('svg').getBoundingClientRect().left-el.querySelector('.chat-custom-select-label').getBoundingClientRect().right;return [...document.querySelectorAll('[data-composer-server],.chat-project-select')].every(el=>Math.abs(gap(el)-gap(model))<1)})())`, "true")
 		b.click("[data-composer-server]")
 		b.waitFor("one entry per server", `Array.from(document.querySelectorAll('[data-composer-destination-picker] button[data-value]')).map(el=>el.textContent.trim()).join('|')`, "Local|Server one|Server two")
+		b.waitFor("full width server rows with trailing icons", `String([...document.querySelectorAll('[data-composer-destination-picker] button[data-value]')].every(row=>{const icon=row.querySelector('[data-server-icon]');const r=row.getBoundingClientRect(),p=row.parentElement.getBoundingClientRect();return Math.abs(r.width-p.width)<1&&icon?.querySelector('svg')&&icon.getBoundingClientRect().left>row.firstElementChild.getBoundingClientRect().right}))`, "true")
 		b.typeText("LOCAL")
 		b.waitFor("server search", `Array.from(document.querySelectorAll('[data-composer-destination-picker] button[data-value]:not([hidden])')).map(el=>el.textContent.trim()).join('|')`, "Local")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter"}, nil)
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Enter", "code": "Enter"}, nil)
 		b.waitFor("local projects only", `Array.from(document.querySelectorAll('[data-composer-destination-picker] button[data-value]')).map(el=>el.dataset.value).join('|')`, "local|other")
+		b.waitFor("project rows fill menu", `String([...document.querySelectorAll('[data-composer-destination-picker] button[data-value]')].every(row=>Math.abs(row.getBoundingClientRect().width-row.parentElement.getBoundingClientRect().width)<1))`, "true")
 		b.waitFor("project search reset", `document.querySelector('[data-composer-destination-picker] input').value`, "")
 		b.typeText("other")
 		b.waitFor("project search", `Array.from(document.querySelectorAll('[data-composer-destination-picker] button[data-value]:not([hidden])')).map(el=>el.dataset.value).join('|')`, "other")
