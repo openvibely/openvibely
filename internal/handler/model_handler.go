@@ -373,7 +373,11 @@ func applyOpenAICompatibleForm(c ownerForm, agent *models.LLMConfig) error {
 		agent.AuthHeaderName = ""
 		agent.AuthHeaderValuePrefix = ""
 		agent.ExtraHeadersJSON = ""
-		agent.ExtraBodyJSON = ""
+		// Step 5 supports saved custom body fields alongside its preset controls.
+		// Keep the exception scoped to the exact preset/model pair.
+		if agent.PresetSlug != "stepfun" || agent.Model != "step-5" {
+			agent.ExtraBodyJSON = ""
+		}
 	}
 	if err := validateOpenAICompatibleRequestExtras(agent); err != nil {
 		return err
