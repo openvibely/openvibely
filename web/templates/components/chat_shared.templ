@@ -3212,14 +3212,19 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         var options = Array.from(projectSelect.parentElement.querySelectorAll('li[data-value]'));
                         var selected = options.find(function(option) { return option.dataset.value === projectInput.value; });
                         if (selected) selectedServer = selected.dataset.destinationServer;
+                        var servers = Array.from(serverSelect.parentElement.querySelectorAll('li[data-value]'));
+                        if (!servers.some(function(server) { return server.dataset.value === selectedServer; })) selectedServer = '';
                         if (!selectedServer) {
-                            var servers = Array.from(serverSelect.parentElement.querySelectorAll('li[data-value]'));
                             if (projectSelect.dataset.localEnabled !== 'false') selectedServer = 'local';
                             else if (servers.length === 1) selectedServer = servers[0].dataset.value;
                         }
                         options.forEach(function(option) { option.hidden = option.dataset.destinationServer !== selectedServer; });
                         projectSelect.parentElement.hidden = !selectedServer;
                         if (selectedServer) window._setChatCustomSelectValue(serverSelect, selectedServer);
+                        else {
+                            serverSelect.dataset.currentValue = '';
+                            serverSelect.querySelector('.chat-custom-select-label').textContent = serverSelect.dataset.placeholder;
+                        }
                     }
 					if (projectInput.value) window._setChatCustomSelectValue(projectSelect, projectInput.value);
 					else {
@@ -3402,7 +3407,8 @@ templ ChatInputForm(config ChatInputFormConfig) {
                             if (sourceGroup) serverSelect.parentElement.querySelector('.chat-custom-select-options').innerHTML = sourceGroup.parentElement.querySelector('.chat-custom-select-options').innerHTML;
                         }
                         var available = Array.from(options.children).some(function(item) { return item.dataset.value === projectInput.value; });
-                        var offline = !!projectInput.value && !available;
+                        var recoverDestination = form.id === 'task-thread-form' && !!projectInput.value && !available;
+                        var offline = !!projectInput.value && !available && !recoverDestination;
                         form.dataset.destinationOffline = String(offline);
                         if (offline && previous) {
                             var retained = previous.cloneNode(true);
@@ -3476,7 +3482,14 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         }
                         var hasDraft = !!conversationNavigation || explicitDestination || !!root?.querySelector('[data-draft-property="agent_definition_id"]')?.value || !['', 'auto', 'default'].includes(form.querySelector('[name="agent_id"]')?.value || '') || !!composerMessage().trim() || !!form.querySelector('[data-pending-attachment]') || !!root?.querySelector('input[name="title"]')?.value.trim();
                         var next = projectInput.value;
-                        if (!offline && !hasDraft && scope !== currentScope) {
+                        if (recoverDestination) {
+                            // A new task can move to an available copy; persisted conversations
+                            // keep their owner. Never carry a pending Send across this change.
+                            projectSendPending = false;
+                            var candidates = Array.from(options.children).filter(function(item) { return usableDestination(item.dataset.value); });
+                            var local = candidates.find(function(item) { return item.dataset.remote !== 'true'; });
+                            next = serverSelect ? '' : (local || (candidates.length === 1 ? candidates[0] : null))?.dataset.value || '';
+                        } else if (!offline && !hasDraft && scope !== currentScope) {
                             var saved = '';
                             try { saved = localStorage.getItem(destinationStorageKey) || ''; } catch (_) {}
                             next = usableDestination(saved) ? saved : source.dataset.defaultDestination || '';

@@ -109,3 +109,86 @@ func TestBrowserFunctional_AllProjectsDefaultServer(t *testing.T) {
 		})
 	}
 }
+
+func TestBrowserFunctional_AllProjectsServerAvailability(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	for _, remotes := range []int{1, 2} {
+		t.Run(fmt.Sprint(remotes), func(t *testing.T) {
+			projects := []models.Project{{ID: "local-project", Name: "Local project"}, {ID: remoteid.ID("0123456789abcdef", "one"), Name: "One"}}
+			if remotes == 2 {
+				projects = append(projects, models.Project{ID: remoteid.ID("fedcba9876543210", "two"), Name: "Two"})
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if static.ServeAsset(w, r) {
+					return
+				}
+				if r.URL.Path != "/tasks/new" || r.URL.Query().Get("model_options") != "" || r.URL.Query().Get("agent_options") != "" {
+					w.WriteHeader(204)
+					return
+				}
+				ctx := templateui.WithLocalComposerEnabled(templateui.WithProjectNames(r.Context(), projects), true)
+				all := models.AllProjectsOption()
+				if err := NewTask(projects, &all, nil, nil).Render(ctx, w); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id="+models.AllProjectsID, "server-availability", func(b *composerFocusCDP) {
+				b.waitFor("ready", `document.readyState`, "complete")
+				b.waitFor("initial catalog", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
+				b.waitFor("Local default", `document.querySelector('[data-composer-server]').dataset.currentValue`, "local")
+				b.evaluate(`var originalFetch=window.fetch;window.fetch=async function(url,opts){var response=await originalFetch(url,opts);if(String(url).startsWith('/tasks/new?project_id=')){var doc=new DOMParser().parseFromString(await response.text(),'text/html');doc.querySelector('[data-project-input]').dataset.localEnabled='false';doc.querySelectorAll('li[data-destination-server="local"], [data-composer-server] + ul li[data-value="local"]').forEach(el=>el.remove());return new Response(doc.documentElement.outerHTML,{status:200});}return response;};window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'disabled'`)
+				want := "0123456789abcdef"
+				if remotes == 2 {
+					want = ""
+				}
+				b.waitFor("server recovered", `document.querySelector('[data-composer-server]').dataset.currentValue`, want)
+				b.waitFor("project stays unselected", `document.getElementById('new-task-project').value`, "")
+				if remotes == 1 {
+					b.click("#task-thread-form-project-select")
+					b.waitFor("remote projects available", `Array.from(document.querySelectorAll('#chat-custom-select-panel li[data-value]')).map(el=>el.dataset.value).join('|')`, projects[1].ID)
+				}
+			})
+		})
+	}
+}
+
+func TestBrowserFunctional_ProjectTabServerAvailability(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	for _, remotes := range []int{1, 2} {
+		t.Run(fmt.Sprint(remotes), func(t *testing.T) {
+			projects := []models.Project{{ID: "local-project", Name: "Local project"}, {ID: remoteid.ID("0123456789abcdef", "one"), Name: "One"}}
+			if remotes == 2 {
+				projects = append(projects, models.Project{ID: remoteid.ID("fedcba9876543210", "two"), Name: "Two"})
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if static.ServeAsset(w, r) {
+					return
+				}
+				if r.URL.Path != "/tasks/new" || r.URL.Query().Get("model_options") != "" || r.URL.Query().Get("agent_options") != "" {
+					w.WriteHeader(204)
+					return
+				}
+				ctx := templateui.WithLocalComposerEnabled(templateui.WithProjectNames(r.Context(), projects), true)
+				all := models.Project{ID: "__repo_1234567890abcdef", Name: "Project"}
+				if err := NewTask(projects, &all, nil, nil).Render(ctx, w); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id=__repo_1234567890abcdef", "server-availability", func(b *composerFocusCDP) {
+				b.waitFor("ready", `document.readyState`, "complete")
+				b.waitFor("initial catalog", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
+				b.waitFor("Local default", `document.getElementById("new-task-project").value`, "local-project")
+				b.evaluate(`var originalFetch=window.fetch;window.fetch=async function(url,opts){var response=await originalFetch(url,opts);if(String(url).startsWith('/tasks/new?project_id=')){var doc=new DOMParser().parseFromString(await response.text(),'text/html');doc.querySelector('[data-project-input]').dataset.localEnabled='false';doc.querySelectorAll('li[data-destination-server="local"], [data-composer-server] + ul li[data-value="local"]').forEach(el=>el.remove());return new Response(doc.documentElement.outerHTML,{status:200});}return response;};window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'disabled'`)
+				want := ""
+				if remotes == 1 {
+					want = projects[1].ID
+				}
+				b.waitFor("project server recovered", `document.getElementById('new-task-project').value`, want)
+				b.waitFor("destination available", `document.getElementById('task-thread-form').dataset.destinationOffline`, "false")
+
+			})
+		})
+	}
+}
