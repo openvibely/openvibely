@@ -2205,9 +2205,14 @@ templ TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, 
         for _, row := range projectRows {
             @row
         }
-        if label := templateui.ProjectLabel(ctx, task.ProjectID); task.ID != "" && label != "" {
+        if label := templateui.ProjectLabel(ctx, task.ProjectID); task.ID != "" && label != "" && layout.WorkspaceProjectID(ctx, task.ProjectID) == models.AllProjectsID {
             <section class="inspector-property-row" data-task-project>
                 <span class="opacity-60">Project:</span><span>{ label }</span>
+            </section>
+        }
+        if task.ID != "" && layout.TaskServersConfigured(ctx) {
+            <section class="inspector-property-row" data-task-server>
+                <span class="opacity-60">Server:</span><span>{ layout.TaskServerName(ctx, task.ProjectID) }</span>
             </section>
         }
         @TaskPropertyRow("Model", "agent_id", detailPointerValue(task.AgentID), taskModelLabel(task, agents))

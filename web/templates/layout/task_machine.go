@@ -43,3 +43,19 @@ func taskProjectLabel(ctx context.Context, projectID, name string) string {
 	// Combined selector names can include the machine; the badge owns that label.
 	return strings.TrimSuffix(name, " · "+taskMachine(ctx, projectID).Name)
 }
+
+// TaskServersConfigured also works for polling fragments, where the sidebar's
+// connected-server catalog is not loaded.
+func TaskServersConfigured(ctx context.Context) bool {
+	if machines, ok := ctx.Value(taskMachinesKey{}).(func() map[string]TaskMachine); ok {
+		return len(machines()) > 0
+	}
+	return len(RemoteServers(ctx)) > 0
+}
+
+func TaskServerName(ctx context.Context, projectID string) string {
+	if _, _, remote := remoteid.Split(projectID); !remote {
+		return "Local"
+	}
+	return taskMachine(ctx, projectID).Name
+}
