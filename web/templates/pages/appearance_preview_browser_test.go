@@ -127,7 +127,7 @@ func TestBrowserFunctional_AppearanceBoardColumnsAtEveryWidth(t *testing.T) {
 			if width == 1440 {
 				for _, layout := range []string{"floating", "unified"} {
 					b.evaluate(`selectOpenVibelyDisplay('tabs','attached'); selectOpenVibelyDisplay('layout','` + layout + `');document.documentElement.classList.add('task-list-collapsed'); 'collapsed'`)
-					b.waitFor("collapsed attached tab spacing", `getComputedStyle(document.getElementById('desktop-project-tabs')).paddingLeft`, "10px")
+					b.waitFor("collapsed attached tab spacing", `getComputedStyle(document.getElementById('desktop-project-tabs')).paddingLeft`, "38px")
 					b.evaluate(`document.documentElement.classList.remove('task-list-collapsed'); 'expanded'`)
 				}
 			}

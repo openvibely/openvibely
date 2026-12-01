@@ -13,6 +13,7 @@ import (
 	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
@@ -55,8 +56,23 @@ func TestBrowserFunctional_SharedImageGallery(t *testing.T) {
 			_ = components.AttachmentListOnly(nil, project.ID, []models.ChatAttachment{{ID: "sent", FileName: "draft.svg", MediaType: "image/svg+xml"}}).Render(r.Context(), w)
 			return
 		}
-		if r.URL.Path == "/new" {
-			_ = NewTask([]models.Project{project}, &project, nil, nil).Render(r.Context(), w)
+		if r.URL.Path == "/tasks/new" {
+			projects := []models.Project{project}
+			configs := []models.LLMConfig{{ID: "gallery-model", Name: "Gallery model", Provider: models.ProviderTest, Model: "test"}}
+			ctx := templateui.WithProjectNames(r.Context(), projects)
+			if r.URL.Query().Has("model_options") {
+				_ = components.ComposerModelOptions(configs, "").Render(ctx, w)
+				return
+			}
+			if r.URL.Query().Has("agent_options") {
+				io.WriteString(w, "[]")
+				return
+			}
+			if r.Header.Get("HX-Request") == "true" {
+				_ = NewTaskContent(&project, configs, nil, projects...).Render(ctx, w)
+				return
+			}
+			_ = NewTask(projects, &project, configs, nil).Render(ctx, w)
 			return
 		}
 		if r.URL.Path != "/gallery" {
@@ -75,6 +91,10 @@ func TestBrowserFunctional_SharedImageGallery(t *testing.T) {
 			}
 			return components.ChatBubbleWithAttachments("User", "Message", []models.ChatAttachment{{ID: "three", FileName: "message.svg", MediaType: "image/svg+xml"}}, project.ID).Render(ctx, w)
 		})
+		if r.Header.Get("HX-Request") == "true" {
+			_ = child.Render(r.Context(), w)
+			return
+		}
 		_ = layout.Base("Gallery", []models.Project{project}, project.ID).Render(templ.WithChildren(layout.WithDesktopMode(r.Context(), true), child), w)
 	}))
 	defer server.Close()
@@ -316,7 +336,7 @@ func TestBrowserFunctional_SharedImageGallery(t *testing.T) {
 		b.evaluate(`window.dispatchEvent(new PopStateEvent("popstate")); "away"`)
 		b.waitFor("history navigation closes preview", `String(document.getElementById('image-gallery').open)`, "false")
 	})
-	runComposerFocusCDP(t, chrome, server.URL+"/new?tab=attachments", "draft-gallery", func(b *composerFocusCDP) {
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?tab=attachments", "draft-gallery", func(b *composerFocusCDP) {
 		b.waitFor("composer loaded", `String(!!document.getElementById('task-thread-form-file-input') && typeof window['task-thread-formClearAttachments']==='function')`, "true")
 		// Reinitializing a preserved composer must not duplicate its drop handlers.
 		b.evaluate(`var original=Array.from(document.scripts).find(s=>s.textContent.includes('var attachmentUploadQueue = Promise.resolve()'));var replacement=document.createElement('script');replacement.textContent=original.textContent;original.replaceWith(replacement);window.composerUploadCount=0;var originalFetch=window.fetch;window.fetch=function(url,options){if(String(url).startsWith('/chat/attachments'))window.composerUploadCount++;return originalFetch.apply(this,arguments)};var dropFiles=new DataTransfer();dropFiles.items.add(new File(['image'],'draft.svg',{type:'image/svg+xml'}));document.getElementById('task-thread-form').dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dropFiles}));'dropped'`)
@@ -337,7 +357,7 @@ func TestBrowserFunctional_SharedImageGallery(t *testing.T) {
 		b.evaluate(`window.draftRowSpacing = getComputedStyle(document.querySelector('#draft-panel-attachments .attachment-gallery-open')).gap; 'measured'`)
 		b.evaluate(`htmx.ajax('GET','/gallery',{target:'#main-content',swap:'innerHTML'});'away'`)
 		b.waitFor("left creation page", `String(!document.getElementById('task-message-input'))`, "true")
-		b.evaluate(`htmx.ajax('GET','/new?tab=attachments',{target:'#main-content',select:'#main-content',swap:'innerHTML'});'new'`)
+		b.evaluate(`htmx.ajax('GET','/tasks/new?tab=attachments',{target:'#main-content',swap:'innerHTML'});'new'`)
 		b.waitFor("restored message with fresh attachments", `String(!!document.getElementById('task-message-input') && document.getElementById('task-message-input').value==='Keep my draft' && document.querySelector('#task-thread-form input[name=attachment_session_id]').value==='' && !document.querySelector('#draft-panel-attachments [data-image-gallery-item]') && !document.querySelector('#task-thread-form [data-pending-attachment]') && !document.querySelector('#main-content .htmx-added, #main-content.htmx-settling'))`, "true")
 		b.evaluate(`var dt=new DataTransfer();dt.items.add(new File(['image'],'draft.svg',{type:'image/svg+xml'}));var input=document.getElementById('task-thread-form-file-input');input.files=dt.files;input.dispatchEvent(new Event('change',{bubbles:true}));'uploaded'`)
 		b.waitFor("fresh attachment ready", `String(!!document.querySelector('#draft-panel-attachments [data-image-gallery-item]'))`, "true")

@@ -43,11 +43,7 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					return
 				}
 				if r.URL.Path == "/seed" {
-					selected := "local-one"
-					if mode == "remote" || mode == "cached-remote" {
-						selected = remoteID
-					}
-					fmt.Fprintf(w, `<script>localStorage.setItem('ov.composer.destination.%s','%s');location.replace('/chat?project_id=%s');</script>`, groupID, selected, groupID)
+					fmt.Fprint(w, `<title>Seed conversation</title>`)
 					return
 				}
 				ctx := layout.WithSharedProjects(layout.WithUIPreferences(layout.WithDesktopMode(context.Background(), true), layout.UIPreferences{PinnedProjectIDs: []string{groupID}}), []layout.SharedProject{group})
@@ -116,6 +112,13 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 			}))
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+"/seed", "chat-resume", func(b *composerFocusCDP) {
+				selected := "local-one"
+				if mode == "remote" || mode == "cached-remote" {
+					selected = remoteID
+				}
+				b.waitFor("seed page ready", `document.title`, "Seed conversation")
+				b.evaluate(fmt.Sprintf(`localStorage.setItem(%q, %q); 'seeded'`, "ov.composer.destination."+groupID, selected))
+				b.call("Page.navigate", map[string]any{"url": server.URL + "/chat?project_id=" + groupID}, nil)
 				if (mode == "loading" || mode == "disconnect") || mode == "error" {
 					if mode == "error" {
 						b.waitFor("retry visible", `String(document.querySelector('#shared-chat-retry')?.hidden === false)`, "true")

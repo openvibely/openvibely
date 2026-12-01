@@ -27,6 +27,14 @@ func TestBrowserFunctional_NewTaskProjectMenuScroll(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if r.URL.Query().Has("agent_options") {
+			fmt.Fprint(w, "[]")
+			return
+		}
+		if r.URL.Query().Has("model_options") {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		ctx := templateui.WithProjectNames(r.Context(), projects)
 		all := models.AllProjectsOption()
 		require.NoError(t, NewTask(projects, &all, nil, nil).Render(ctx, w))

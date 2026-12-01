@@ -288,7 +288,9 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      if (message && typeof saved.message === 'string') {
       message.value = saved.message;
       message.style.height = 'auto';
-      message.style.height = Math.min(message.scrollHeight, 200) + 'px';
+      // A draft can be restored before the composer becomes visible.
+      var height = message.scrollHeight;
+      if (height > 0) message.style.height = Math.min(height, 200) + 'px';
      }
      if (model && picker && typeof saved.model === 'string') {
       if (picker.closest('form').dataset.destinationModelsPending === 'true') {
