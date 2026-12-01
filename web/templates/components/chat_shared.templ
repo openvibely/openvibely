@@ -1704,7 +1704,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			<div class="flex items-center justify-between gap-2 pt-2 min-w-0 max-w-full overflow-hidden">
 				<div data-composer-options class="flex items-center gap-1 min-w-0 flex-1">
 					if len(config.ProjectChoices) > 0 {
-						<div class="relative inline-flex min-w-0" hidden?={ !models.IsAggregateProject(config.DestinationScope) && config.ProjectNavigateURL == "" }>
+						<div class={ "relative min-w-0", templ.KV("inline-flex", models.IsAggregateProject(config.DestinationScope) || config.ProjectNavigateURL != "") } hidden?={ !models.IsAggregateProject(config.DestinationScope) && config.ProjectNavigateURL == "" }>
 							<button
 								type="button"
 								id={ config.FormID + "-project-select" }
