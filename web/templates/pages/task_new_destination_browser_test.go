@@ -64,3 +64,48 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.waitFor("server comes first", `String(!!(document.querySelector('[data-composer-server]').compareDocumentPosition(document.querySelector('#task-thread-form-project-select')) & Node.DOCUMENT_POSITION_FOLLOWING))`, "true")
 	})
 }
+
+func TestBrowserFunctional_AllProjectsDefaultServer(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	for _, tc := range []struct {
+		name    string
+		local   bool
+		remotes int
+		want    string
+	}{
+		{"local enabled", true, 2, "local"},
+		{"one remote with several projects", false, 1, "0123456789abcdef"},
+		{"multiple remotes", false, 2, ""},
+		{"no destinations", false, 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			projects := []models.Project{{ID: "local-project", Name: "Local project"}}
+			if tc.remotes > 0 {
+				projects = append(projects, models.Project{ID: remoteid.ID("0123456789abcdef", "one"), Name: "One"}, models.Project{ID: remoteid.ID("0123456789abcdef", "two"), Name: "Two"})
+			}
+			if tc.remotes > 1 {
+				projects = append(projects, models.Project{ID: remoteid.ID("fedcba9876543210", "three"), Name: "Three"})
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if static.ServeAsset(w, r) {
+					return
+				}
+				if r.URL.Path != "/tasks/new" {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				ctx := templateui.WithLocalComposerEnabled(templateui.WithProjectNames(r.Context(), projects), tc.local)
+				all := models.AllProjectsOption()
+				if err := NewTask(projects, &all, nil, nil).Render(ctx, w); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id="+models.AllProjectsID, "default-server", func(b *composerFocusCDP) {
+				b.waitFor("ready", `document.readyState`, "complete")
+				b.waitFor("default server", `document.querySelector('[data-composer-server]').dataset.currentValue || ''`, tc.want)
+				b.waitFor("project requires selection", `document.getElementById('new-task-project').value`, "")
+			})
+		})
+	}
+}

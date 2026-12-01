@@ -3212,6 +3212,11 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         var options = Array.from(projectSelect.parentElement.querySelectorAll('li[data-value]'));
                         var selected = options.find(function(option) { return option.dataset.value === projectInput.value; });
                         if (selected) selectedServer = selected.dataset.destinationServer;
+                        if (!selectedServer) {
+                            var servers = Array.from(serverSelect.parentElement.querySelectorAll('li[data-value]'));
+                            if (projectSelect.dataset.localEnabled !== 'false') selectedServer = 'local';
+                            else if (servers.length === 1) selectedServer = servers[0].dataset.value;
+                        }
                         options.forEach(function(option) { option.hidden = option.dataset.destinationServer !== selectedServer; });
                         projectSelect.parentElement.hidden = !selectedServer;
                         if (selectedServer) window._setChatCustomSelectValue(serverSelect, selectedServer);
@@ -8107,6 +8112,10 @@ func composerDestinationServer(projectID string) string {
 func composerServers(ctx context.Context, config ChatInputFormConfig) []models.Project {
  servers := []models.Project{}
  seen := map[string]bool{}
+ if templateui.LocalComposerEnabled(ctx) {
+  servers = append(servers, models.Project{ID: "local", Name: "Local"})
+  seen["local"] = true
+ }
  for _, project := range config.ProjectChoices {
   if !templateui.ComposerDestinationEnabled(ctx, project.ID) { continue }
   id := composerDestinationServer(project.ID)

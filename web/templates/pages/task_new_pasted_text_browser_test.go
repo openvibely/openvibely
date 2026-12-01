@@ -69,12 +69,11 @@ func TestBrowserFunctional_NewTaskPastedTextProjectSelection(t *testing.T) {
 		b.evaluate(`(function(){const input=document.getElementById('task-message-input'),data=new DataTransfer();input.value='Instructions';data.setData('text/plain','pasted context '.repeat(500));input.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));return 'pasted';})()`)
 		b.waitFor("pasted preview visible", `String((function(){const card=document.querySelector('[aria-label="Edit pasted text"]');return !!card && card.getBoundingClientRect().height>0 && !card.closest('[hidden], .hidden');})())`, "true")
 		b.evaluate(`document.getElementById('task-thread-form').requestSubmit();'submitted'`)
-		b.waitFor("project picker", `String(document.querySelector('[data-composer-server]')?.getAttribute('aria-expanded'))`, "true")
+		b.waitFor("project picker", `String(document.getElementById('task-thread-form-project-select')?.getAttribute('aria-expanded'))`, "true")
 		if sends.Load() != 0 {
 			t.Fatal("sent before selecting project")
 		}
 		b.waitFor("draft retained", `String(document.getElementById('task-thread-form')._captureChatSubmission().message==='Instructions\n\n'+'pasted context '.repeat(500))`, "true")
-		b.click(`#chat-custom-select-panel li[data-value="local"]`)
 		b.waitFor("project picker", `document.getElementById('task-thread-form-project-select').getAttribute('aria-expanded')`, "true")
 		b.click(`#chat-custom-select-panel li[data-value="paste-project"]`)
 		b.waitFor("retried submission accepted", `String(!!document.getElementById('accepted-paste'))`, "true")
