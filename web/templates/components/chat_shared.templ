@@ -130,6 +130,7 @@ type ChatInputFormConfig struct {
 	QueuedSteerEndpointFor func(models.ThreadInput) string
 	// ProjectChoices adds a composer project picker; sending waits until one is chosen.
 	ProjectChoices []models.Project
+ ProjectGroups map[string]models.Project // destination ID to repository group; All Projects only
  ProjectServerOnly bool
  DestinationScope string // shared workspace whose explicit destination choice is remembered
 	ProjectInputID string // hidden input that holds the chosen project ID
@@ -1703,6 +1704,16 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			<!-- Bottom controls row -->
 			<div class="flex items-center justify-between gap-2 pt-2 min-w-0 max-w-full overflow-hidden">
 				<div data-composer-options class="flex items-center gap-1 min-w-0 flex-1">
+                    if config.ProjectGroups != nil {
+                        <div class="relative inline-flex min-w-0">
+                            <button type="button" data-composer-project-group class="chat-custom-select-btn btn btn-ghost btn-xs h-7 min-h-0 text-xs font-normal opacity-50 hover:opacity-100 rounded-lg flex items-center gap-1 px-2" data-placeholder="Choose a project" aria-label="Choose a project" aria-haspopup="listbox" aria-expanded="false"><span class="chat-custom-select-label truncate">Choose a project</span><span aria-hidden="true">⌄</span></button>
+                            <ul class="chat-custom-select-options" style="display:none" aria-hidden="true">
+                                for _, group := range composerProjectGroups(ctx, config) {
+                                    <li data-value={ group.ID }>{ group.Name }</li>
+                                }
+                            </ul>
+                        </div>
+                    }
 					if len(config.ProjectChoices) > 0 {
 						<div class={ "relative min-w-0", templ.KV("inline-flex", models.IsAggregateProject(config.DestinationScope) || config.ProjectNavigateURL != "") } hidden?={ !models.IsAggregateProject(config.DestinationScope) && config.ProjectNavigateURL == "" }>
 							<button
@@ -1716,16 +1727,16 @@ templ ChatInputForm(config ChatInputFormConfig) {
 								data-project-send-url={ config.ProjectSendURL }
 								data-project-open-url={ config.ProjectOpenURL }
 								data-project-navigate-url={ config.ProjectNavigateURL }
-								data-placeholder={ composerDestinationPrompt(config.ProjectServerOnly) }
+								data-placeholder={ composerDestinationPrompt(config.ProjectServerOnly || config.ProjectGroups != nil) }
 								data-current-value=""
-								aria-label={ composerDestinationPrompt(config.ProjectServerOnly) }
+								aria-label={ composerDestinationPrompt(config.ProjectServerOnly || config.ProjectGroups != nil) }
 								aria-haspopup="listbox"
 								aria-expanded="false"
-							><span class="chat-custom-select-label truncate flex-1 min-w-0 pointer-events-none">{ composerDestinationPrompt(config.ProjectServerOnly) }</span><svg class="flex-shrink-0 pointer-events-none" xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
+							><span class="chat-custom-select-label truncate flex-1 min-w-0 pointer-events-none">{ composerDestinationPrompt(config.ProjectServerOnly || config.ProjectGroups != nil) }</span><svg class="flex-shrink-0 pointer-events-none" xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
 							<ul class="chat-custom-select-options" aria-hidden="true" style="display:none">
 								for _, project := range config.ProjectChoices {
                                     if templateui.ComposerDestinationEnabled(ctx, project.ID) {
-									<li data-value={ project.ID } data-remote={ fmt.Sprint(composerRemoteDestination(project.ID)) }><span data-server-icon class="inline-flex shrink-0 [&_svg]:w-4 [&_svg]:h-4">@templateui.ProjectServerIcon(ctx, project.ID)</span>{ composerDestinationLabel(ctx, project, config.ProjectServerOnly) }</li>
+									<li data-value={ project.ID } data-remote={ fmt.Sprint(composerRemoteDestination(project.ID)) } data-project-group={ config.ProjectGroups[project.ID].ID }><span data-server-icon class="inline-flex shrink-0 [&_svg]:w-4 [&_svg]:h-4">@templateui.ProjectServerIcon(ctx, project.ID)</span>{ composerDestinationLabel(ctx, project, config.ProjectServerOnly || config.ProjectGroups != nil) }</li>
                                     }
 								}
 							</ul>
@@ -2008,6 +2019,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				_cspanel.innerHTML = '';
 				var items = optList.querySelectorAll('li[data-value]');
 				items.forEach(function(li) {
+                    if (li.hidden) return;
 					var val = li.dataset.value;
 					var label = li.textContent.trim();
 					var item = document.createElement('li');
@@ -3183,24 +3195,47 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			// Aggregate workspaces send to one chosen project; Send opens the picker until then.
 			var projectSelect = form.querySelector('[id$="-project-select"]');
 			var projectInput = projectSelect ? document.getElementById(projectSelect.getAttribute('data-project-input')) : null;
-			var projectSendPending = false;
+			var projectGroupSelect = form.querySelector('[data-composer-project-group]');
+            var selectedProjectGroup = '';
+            var projectSendPending = false;
 			var conversationNavigation = projectSelect?.dataset.projectNavigateUrl || "";
 			var switchingConversation = false;
 			function chosenProject() { return projectInput ? projectInput.value : ''; }
 			function openProjectPicker() {
 				if (window._closeChatCustomSelectPanel) window._closeChatCustomSelectPanel();
-				if (window._openChatCustomSelectPanel) window._openChatCustomSelectPanel(projectSelect);
+				if (window._openChatCustomSelectPanel) window._openChatCustomSelectPanel(projectGroupSelect && !selectedProjectGroup ? projectGroupSelect : projectSelect);
 			}
 			if (projectSelect && projectInput) {
 				if (window._initChatCustomSelect) window._initChatCustomSelect(projectSelect);
 				var syncProjectLabel = function() {
+                    if (projectGroupSelect) {
+                        var options = Array.from(projectSelect.parentElement.querySelectorAll('li[data-value]'));
+                        var selected = options.find(function(option) { return option.dataset.value === projectInput.value; });
+                        if (selected) selectedProjectGroup = selected.dataset.projectGroup;
+                        options.forEach(function(option) { option.hidden = option.dataset.projectGroup !== selectedProjectGroup; });
+                        projectSelect.parentElement.hidden = !selectedProjectGroup;
+                        if (selectedProjectGroup) window._setChatCustomSelectValue(projectGroupSelect, selectedProjectGroup);
+                    }
 					if (projectInput.value) window._setChatCustomSelectValue(projectSelect, projectInput.value);
 					else {
 						projectSelect.dataset.currentValue = '';
 						projectSelect.querySelector('.chat-custom-select-label').textContent = projectSelect.dataset.placeholder;
 					}
 				};
-				syncProjectLabel();
+                if (projectGroupSelect) {
+                    window._initChatCustomSelect(projectGroupSelect);
+                    projectGroupSelect.addEventListener('chat-select-change', function(event) {
+                        selectedProjectGroup = event.detail.value;
+                        var current = projectSelect.parentElement.querySelector('li[data-value="' + CSS.escape(projectInput.value) + '"]');
+                        if (!current || current.dataset.projectGroup !== selectedProjectGroup) {
+                            projectInput.value = '';
+                            projectInput.dispatchEvent(new Event('change', {bubbles:true}));
+                        }
+                        syncProjectLabel();
+                        window._openChatCustomSelectPanel(projectSelect);
+                    });
+                }
+                syncProjectLabel();
                 form.dataset.destinationOffline = String(!!projectInput.value && !usableDestination(projectInput.value));
                 setCatalogPending(false);
                 var modelRequest = 0;
@@ -3357,6 +3392,10 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         var previous = Array.from(options.children).find(function(item) { return item.dataset.value === projectInput.value; });
                         var wasOffline = form.dataset.destinationOffline === 'true';
                         options.innerHTML = source.parentElement.querySelector('.chat-custom-select-options').innerHTML;
+                        if (projectGroupSelect) {
+                            var sourceGroup = doc.querySelector('[data-composer-project-group]');
+                            if (sourceGroup) projectGroupSelect.parentElement.querySelector('.chat-custom-select-options').innerHTML = sourceGroup.parentElement.querySelector('.chat-custom-select-options').innerHTML;
+                        }
                         var available = Array.from(options.children).some(function(item) { return item.dataset.value === projectInput.value; });
                         var offline = !!projectInput.value && !available;
                         form.dataset.destinationOffline = String(offline);
@@ -8058,4 +8097,15 @@ func ComposerDestinationLabel(ctx context.Context, project models.Project, serve
 
 func ComposerDestinationPrompt(serverOnly bool) string {
  return composerDestinationPrompt(serverOnly)
+}
+
+func composerProjectGroups(ctx context.Context, config ChatInputFormConfig) []models.Project {
+ groups := []models.Project{}
+ seen := map[string]bool{}
+ for _, project := range config.ProjectChoices {
+  if !templateui.ComposerDestinationEnabled(ctx, project.ID) { continue }
+  group, ok := config.ProjectGroups[project.ID]
+  if ok && !seen[group.ID] { seen[group.ID] = true; groups = append(groups, group) }
+ }
+ return groups
 }

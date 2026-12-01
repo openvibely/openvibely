@@ -661,7 +661,7 @@ func render(c echo.Context, status int, component templ.Component) error {
 
 		var servers []layout.RemoteServer
 		workspace := layout.WorkspaceProjectID(ctx, c.QueryParam("project_id"))
-		if !isHTMX(c) || models.IsSharedProjectID(workspace) {
+		if !isHTMX(c) || models.IsAggregateProject(workspace) {
 			servers = h.remoteServerGroups(ctx)
 		}
 		if workspace == models.AllProjectsID {
@@ -670,6 +670,7 @@ func render(c echo.Context, status int, component templ.Component) error {
 				return err
 			}
 			ctx = templateui.WithProjectNames(ctx, projects)
+			ctx = layout.WithSharedProjects(ctx, h.repoGroups(ctx, servers))
 		} else if models.IsSharedProjectID(workspace) {
 			for _, shared := range h.repoGroups(ctx, servers) {
 				if shared.ID == workspace {

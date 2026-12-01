@@ -81,6 +81,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      TargetID: "main-content", DiscardDraftOnLeave: true, SelectedAgentID: "default", DefaultAgentID: projectDefaultAgentID(project), Agents: agents, ShowModelSelector: true,
      ProjectServerOnly: models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, project.ID)),
      DestinationScope: layout.WorkspaceProjectID(ctx, project.ID),
+     ProjectGroups: newTaskProjectGroups(ctx, project),
      ProjectChoices: newTaskProjectChoices(ctx, project), ProjectInputID: "new-task-project",
     })
     @NewTaskOptionsRow()
@@ -612,4 +613,17 @@ func newTaskDestinationLabel(ctx context.Context, project *models.Project) strin
  serverOnly := models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, project.ID))
  if models.IsAggregateProject(project.ID) { return components.ComposerDestinationPrompt(serverOnly) }
  return components.ComposerDestinationLabel(ctx, *project, serverOnly)
+}
+
+// Group by repository identity, not name: unrelated projects may share a name.
+func newTaskProjectGroups(ctx context.Context, project *models.Project) map[string]models.Project {
+ if layout.WorkspaceProjectID(ctx, project.ID) != models.AllProjectsID { return nil }
+ groups := map[string]models.Project{}
+ for _, choice := range templateui.ProjectOptions(ctx) { groups[choice.ID] = choice }
+ for _, group := range layout.SharedProjects(ctx) {
+  for _, member := range group.Members {
+   if _, ok := groups[member.ID]; ok { groups[member.ID] = models.Project{ID: group.ID, Name: group.Name} }
+  }
+ }
+ return groups
 }
