@@ -245,7 +245,9 @@ let navigationSource;
 global.window = {};
 global.document = {
   title: 'Initial - OpenVibely',
-  body: { appendChild: function(element) { navigationSource = element; } },
+  body: Object.assign(new EventTarget(), {
+    appendChild: function(element) { navigationSource = element; }
+  }),
   addEventListener: function(name, handler) { listeners[name] = handler; },
   getElementById: function(id) {
     if (id === 'main-content') return historyRoot;
