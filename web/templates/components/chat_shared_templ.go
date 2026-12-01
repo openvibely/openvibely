@@ -4892,16 +4892,26 @@ func composerDestinationLabel(ctx context.Context, project models.Project, serve
 			}
 			return "Local"
 		}
-		return strings.Replace(project.Name, " · This computer", " · Local", 1)
+		if strings.Contains(project.Name, " · This computer") {
+			return strings.Replace(project.Name, " · This computer", " · Local", 1)
+		}
+		if strings.Contains(project.Name, " · Local") {
+			return project.Name
+		}
+		return project.Name + " · Local"
 	}
-	if serverOnly {
-		name := templateui.ProjectServerName(ctx, project.ID)
-		if name != "" {
-			if i := strings.Index(project.Name, " · "+name); i >= 0 {
+	name := templateui.ProjectServerName(ctx, project.ID)
+	if name != "" {
+		if i := strings.Index(project.Name, " · "+name); i >= 0 {
+			if serverOnly {
 				return project.Name[i+len(" · "):]
 			}
+			return project.Name
+		}
+		if serverOnly {
 			return name
 		}
+		return project.Name + " · " + name
 	}
 	return project.Name
 }

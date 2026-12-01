@@ -16,6 +16,10 @@ func TestComposerDestinationLabel(t *testing.T) {
 		want     string
 	}{
 		{"local", "Repo · This computer", true, "Local"},
+		{"local", "Repo", false, "Repo · Local"},
+		{"local", "Repo · Local", false, "Repo · Local"},
+		{"local", "Repo · This computer", false, "Repo · Local"},
+		{remoteid.ID("0123456789abcdef", "p"), "Repo", false, "Repo · oldmac"},
 		{remoteid.ID("0123456789abcdef", "p"), "Repo · oldmac", true, "oldmac"},
 		{remoteid.ID("0123456789abcdef", "p"), "Repo · oldmac", false, "Repo · oldmac"},
 		{"local", "Repo · This computer (~/second-copy)", true, "Local (~/second-copy)"},
