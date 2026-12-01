@@ -128,7 +128,9 @@ func TestSharedProjectAcrossMachines(t *testing.T) {
 		require.True(t, found, "missing destination %s", id)
 		option, _, closed := strings.Cut(after, "</li>")
 		require.True(t, closed)
-		require.True(t, strings.HasSuffix(strings.TrimSpace(option), "</span>"+label), "destination %s: %s", id, option)
+		// The icon markup may be followed by template whitespace; compare the
+		// visible trailing label independently of that formatting.
+		require.Equal(t, label, strings.TrimSpace(option[strings.LastIndex(option, ">")+1:]), "destination %s: %s", id, option)
 	}
 	require.Contains(t, chat.Body.String(), `data-project-send-url="/chat/send?project_id="`)
 	require.Equal(t, http.StatusBadRequest, func() int {
