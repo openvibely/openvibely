@@ -191,3 +191,7 @@ Large pasted text appears as an editable card in Chat and task composers. Open t
 
 All projects Chat has separate history, pending messages, and model preferences for each signed-in user. Project Chat remains shared with authorized project members. Shared All projects history from before this change is accessible only to organization administrators.
 
+
+## Server and Project Selection
+
+In All Projects, choose the server and project separately before sending. The model picker groups models by provider and uses the selected server’s models. Switching destinations preserves drafts and attachments; unavailable destinations block sending until reconnected or changed.

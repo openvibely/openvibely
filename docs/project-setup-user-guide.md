@@ -30,6 +30,14 @@ Why this matters:
 | Channels | Slack, Telegram, GitHub, and webhooks can be connected to project work. |
 | Insights | Pulse, Reflection, and Analytics summarize project activity. |
 
+## Connect Other Servers
+
+Open **Settings → Servers → Add Server**, enter the server URL and a name, then choose **Save & connect**. Use your account on that server, or leave credentials empty if it allows anonymous access. For SSO, save the server first and use its **Sign in with SSO** link. Saved passwords can be revealed or updated in the server dialog.
+
+Use **All Projects** to work across connected servers. When composing a task or chat, choose a server, then a project; model and agent choices follow that destination. Server icons distinguish remote work. Drafts remain available when a server goes offline, but sending waits until the destination is reachable. Combined views do not move repositories or execution to your local machine.
+
+**Run Local services** in Settings → Servers controls local execution, channels, and automations. Turning it off stops admitting new local work and lets active work drain before dependent services stop. The UI and remote connections remain available. The choice survives restarts in desktop and web installations.
+
 ## Project Computers
 
 Project computers provide Linux desktops and Chromium for browser and desktop work. They are optional and disabled by default. Existing projects without a saved computer setting also remain disabled.

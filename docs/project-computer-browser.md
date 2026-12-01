@@ -159,8 +159,9 @@ The desktop helper captures JPEGs locally, starting at 250 ms. It keeps a bounde
 buffer (720 frames or 64 MiB), retaining alternate frames and doubling the capture
 interval when full. Recording stops after ten minutes. Input events and captures
 use the helper's elapsed clock; events are observed when forwarded to VNC, not
-when the application acknowledges them. Typed text and clipboard values are
-omitted from the action log; screenshots can still contain private information.
+when the application acknowledges them. The action log captures typing, shortcuts, and mouse actions. Sensitive-field
+detection is best effort; pause before entering private information because
+text and screenshots may expose it.
 
 The UI sends start/pause/save/discard commands and polls status. It does not
 capture or upload preview frames. The existing preview WebSocket stays unchanged.

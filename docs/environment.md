@@ -282,3 +282,7 @@ On upgrade, existing authenticated sessions must sign in again. Local `AUTH_USER
 ## Trusted Authentication Proxies
 
 Set `AUTH_TRUSTED_PROXIES` to a comma-separated list of trusted proxy IPs or CIDRs if authentication rate limits should use forwarded client addresses. By default, forwarded headers are ignored. Trust only your reverse proxies; invalid entries prevent startup.
+
+## Local Services in Desktop
+
+`OPENVIBELY_LOCAL_BACKEND=off` disables local execution in desktop mode. The **Run Local services** switch under Settings → Servers persists this choice in the desktop config file. Standalone web servers store their switch setting in the database instead. The UI and remote server connections remain available while local execution is off.
