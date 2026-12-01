@@ -26,6 +26,7 @@ The before trace used the embedded PDF viewer bundle from parent commit `6192b86
 Run the after measurement and keep the 2,000-page trace at the requested path:
 
 ```sh
+OPENVIBELY_PDF_PROFILE=1 \
 OPENVIBELY_PDF_TRACE_PATH=/tmp/pdf-preview-after.trace.json \
   go test ./web/templates/pages -run '^TestBrowserPerformance_LongPDFWindowMeasurements$' -count=1 -v
 ```
@@ -34,6 +35,7 @@ The test also captures the 100- and 1,000-page traces in its temporary test dire
 
 ```sh
 git show 6192b86cb42eb8365b375639e7f9841491acf7b0:web/static/dist/file-pdf.js > web/static/dist/file-pdf.js
+OPENVIBELY_PDF_PROFILE=1 \
 OPENVIBELY_PDF_CAPTURE_BASELINE=1 \
 OPENVIBELY_PDF_TRACE_PATH=/tmp/pdf-preview-before.trace.json \
   go test ./web/templates/pages -run '^TestBrowserPerformance_LongPDFWindowMeasurements$' -count=1 -v

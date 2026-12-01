@@ -21,6 +21,9 @@ import (
 )
 
 func TestBrowserPerformance_LongPDFWindowMeasurements(t *testing.T) {
+	if os.Getenv("OPENVIBELY_PDF_PROFILE") != "1" {
+		t.Skip("set OPENVIBELY_PDF_PROFILE=1 to run the long PDF profile")
+	}
 	chrome := chatNavigationChromePath(t)
 	captureBaseline := os.Getenv("OPENVIBELY_PDF_CAPTURE_BASELINE") == "1"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
