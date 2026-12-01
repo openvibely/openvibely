@@ -67,6 +67,7 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.click("[data-composer-server]")
 		b.click(`[data-composer-destination-picker] button[data-value="0123456789abcdef"]`)
 		b.waitFor("old project cleared", `document.getElementById('new-task-project').value`, "")
+		b.waitFor("unselected destination keeps distinct model label", `document.querySelector('#task-thread-form-agent-select .chat-custom-select-label').textContent+':'+document.getElementById('task-thread-form-agent-select').disabled`, "Model:true")
 		b.waitFor("server change leaves project menu closed", `document.getElementById('task-thread-form-project-select').getAttribute('aria-expanded')`, "false")
 		b.click("#task-thread-form-project-select")
 		b.waitFor("remote projects only", `Array.from(document.querySelectorAll('[data-composer-destination-picker] button[data-value]')).map(el=>el.dataset.value).join('|')`, projects[1].ID)
