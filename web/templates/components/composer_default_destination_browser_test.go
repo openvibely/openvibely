@@ -19,7 +19,8 @@ func TestBrowserFunctional_ComposerLocalDefault(t *testing.T) {
 			chrome := testChromePath(t)
 			var content bytes.Buffer
 			ctx := templateui.WithLocalComposerEnabled(context.Background(), enabled)
-			if err := ChatInputForm(ChatInputFormConfig{FormID: "default-form", InputID: "message", PostEndpoint: "/chat/send", TargetID: "messages", ProjectServerOnly: true, ProjectInputID: "destination", ProjectChoices: []models.Project{{ID: "local", Name: "Repo · This computer"}}}).Render(ctx, &content); err != nil {
+			remote := remoteid.ID("0123456789abcdef", "project")
+			if err := ChatInputForm(ChatInputFormConfig{FormID: "default-form", InputID: "message", PostEndpoint: "/chat/send", TargetID: "messages", ProjectServerOnly: true, ProjectInputID: "destination", ProjectChoices: []models.Project{{ID: "local", Name: "Repo · This computer"}, {ID: remote, Name: "Remote"}}}).Render(ctx, &content); err != nil {
 				t.Fatal(err)
 			}
 			composerParsed := make(chan struct{}, 1)
@@ -46,12 +47,12 @@ func TestBrowserFunctional_ComposerLocalDefault(t *testing.T) {
 let changes=0;document.getElementById('destination').addEventListener('change',()=>changes++);
 document.addEventListener('DOMContentLoaded',()=>setTimeout(()=>{try {
  const enabled=%t, input=document.getElementById('destination'), label=document.querySelector('[data-project-input] .chat-custom-select-label');
- if(input.value!==(enabled?'local':''))throw Error('incorrect default');
- if(changes!==(enabled?1:0))throw Error('destination listeners did not run');
+ if(input.value!==(enabled?'local':%q))throw Error('incorrect default');
+ if(changes!==1)throw Error('destination listeners did not run');
  if(enabled&&label.textContent.trim()!=='Local')throw Error('incorrect Local label');
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}},0),{once:true});
-</script>`, enabled)
+</script>`, enabled, remote)
 			}))
 			defer srv.Close()
 			runHeadlessChromeCDPFixture(t, chrome, srv.URL, "local default", 1200, 900, 10*time.Second)

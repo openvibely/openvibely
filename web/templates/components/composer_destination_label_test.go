@@ -36,7 +36,9 @@ func TestComposerDefaultDestination(t *testing.T) {
 		want            string
 	}{
 		{"local available", true, true, []models.Project{remote, local}, "local"},
-		{"local disabled", false, true, []models.Project{local, remote}, ""},
+		{"local disabled", false, true, []models.Project{local, remote}, remote.ID},
+		{"multiple remotes", false, true, []models.Project{remote, {ID: remoteid.ID("fedcba9876543210", "p")}}, ""},
+		{"no remote", false, true, []models.Project{local}, ""},
 		{"remote only", true, true, []models.Project{remote}, ""},
 		{"all projects", true, false, []models.Project{local, remote}, ""},
 	} {

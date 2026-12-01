@@ -4868,15 +4868,29 @@ func composerDestinationPrompt(serverOnly bool) string {
 }
 
 func composerDefaultDestination(ctx context.Context, choices []models.Project, serverOnly bool) string {
-	if !serverOnly || !templateui.LocalComposerEnabled(ctx) {
+	if !serverOnly {
 		return ""
 	}
+	if templateui.LocalComposerEnabled(ctx) {
+		for _, project := range choices {
+			if _, _, remote := remoteid.Split(project.ID); !remote && !models.IsAggregateProject(project.ID) {
+				return project.ID
+			}
+		}
+		return ""
+	}
+	// Choices contain available project copies. Only choose automatically when
+	// there is one remote destination; multiple copies still require a choice.
+	destination := ""
 	for _, project := range choices {
-		if _, _, remote := remoteid.Split(project.ID); !remote && !models.IsAggregateProject(project.ID) {
-			return project.ID
+		if _, _, remote := remoteid.Split(project.ID); remote {
+			if destination != "" {
+				return ""
+			}
+			destination = project.ID
 		}
 	}
-	return ""
+	return destination
 }
 
 func composerRemoteDestination(id string) bool {

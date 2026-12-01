@@ -37,14 +37,20 @@ func TestTaskThreadDisabledServicesRejectsWithoutMutation(t *testing.T) {
 				require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
 				require.Equal(t, "none", rec.Header().Get("HX-Reswap"))
 				var triggers map[string]struct {
-					Message string `json:"message"`
-					Status  string `json:"status"`
+					Message  string `json:"message"`
+					ClickURL string `json:"click_url"`
+					LinkURL  string `json:"link_url"`
+					Status   string `json:"status"`
 				}
 				require.NoError(t, json.Unmarshal([]byte(rec.Header().Get("HX-Trigger")), &triggers))
 				require.Equal(t, expected, triggers["openvibelyToast"].Message)
 				require.Equal(t, "failed", triggers["openvibelyToast"].Status)
 				if mode == "local-off" {
 					require.Empty(t, rec.Header().Get("Retry-After"))
+					require.Equal(t, "/servers", triggers["openvibelyToast"].ClickURL)
+					require.Equal(t, "/servers", triggers["openvibelyToast"].LinkURL)
+				} else {
+					require.Empty(t, triggers["openvibelyToast"].ClickURL)
 				}
 				after, err := stores.Tasks.GetByID(t.Context(), task.ID)
 				require.NoError(t, err)

@@ -2971,7 +2971,11 @@ func (h *Handler) TaskThreadSend(c echo.Context) error {
 				c.Response().Header().Set("Retry-After", "30")
 			}
 			c.Response().Header().Set("HX-Reswap", "none")
-			setHTMXToast(c, message, "failed")
+			if message == update.ErrLocalServicesDisabled.Error() {
+				setHTMXToastWithOptions(c, message, "failed", "/servers", "Servers settings", "", "", "/servers")
+			} else {
+				setHTMXToast(c, message, "failed")
+			}
 		}
 		return err
 	}
