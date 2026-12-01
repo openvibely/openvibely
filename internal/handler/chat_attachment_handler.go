@@ -225,13 +225,7 @@ func (h *Handler) publishPendingUpload(ctx context.Context, a pendingUploadArgs)
 		}
 
 		// Detect media type
-		mediaType := file.ContentType
-		if known, ok := allowedFileExtensions[strings.ToLower(filepath.Ext(filename))]; ok {
-			mediaType = known
-		}
-		if mediaType == "" {
-			mediaType = "application/octet-stream"
-		}
+		mediaType := uploadedFileMediaType(filename, file.ContentType)
 
 		applog.Infof("[handler] UploadChatAttachment success file=%s size=%d session=%s", filename, file.Size, sessionID)
 
