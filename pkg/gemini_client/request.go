@@ -8,6 +8,18 @@ import (
 	"github.com/openvibely/openvibely/internal/llm/requestjson"
 )
 
+// oauthRequestMetadata identifies a Google-account request. Callers attach the
+// payload separately so conversation sizing can count the envelope without it.
+func (c *Client) oauthRequestMetadata(model, effort, requestType string) map[string]any {
+	return map[string]any{
+		"model":       c.oauthModel(model, effort),
+		"project":     c.project,
+		"requestId":   newRequestID(),
+		"userAgent":   "\x61\x6e\x74\x69\x67\x72\x61\x76\x69\x74\x79",
+		"requestType": requestType,
+	}
+}
+
 // requestPreparation is scoped to one Send. Permission filters are reevaluated
 // every turn; only unchanged message and schema encodings are reused.
 type requestPreparation struct {
@@ -84,10 +96,7 @@ func (c *Client) prepareRequest(contents []Content, defs []ToolDefinition, opts 
 	}
 	var envelope map[string]any
 	if c.isOAuth() {
-		envelope = map[string]any{"model": c.oauthModel(opts.Model, opts.ReasoningEffort), "project": c.project}
-		envelope["requestId"] = newRequestID()
-		envelope["userAgent"] = "\x61\x6e\x74\x69\x67\x72\x61\x76\x69\x74\x79"
-		envelope["requestType"] = "agent"
+		envelope = c.oauthRequestMetadata(opts.Model, opts.ReasoningEffort, "agent")
 
 		n, err := requestjson.Size(envelope)
 		if err != nil {
