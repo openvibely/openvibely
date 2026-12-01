@@ -479,13 +479,7 @@ func (h *Handler) persistTaskAttachmentFiles(ctx context.Context, taskID, stageK
 		src.Close()
 		dest.Close()
 
-		mediaType := file.ContentType
-		if known, ok := allowedFileExtensions[strings.ToLower(filepath.Ext(filename))]; ok {
-			mediaType = known
-		}
-		if mediaType == "" {
-			mediaType = "application/octet-stream"
-		}
+		mediaType := uploadedFileMediaType(filename, file.ContentType)
 
 		attachment := &models.Attachment{
 			TaskID:    taskID,
