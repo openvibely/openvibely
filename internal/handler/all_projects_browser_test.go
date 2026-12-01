@@ -189,18 +189,22 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
 
  window.fetch=originalModelFetch;
  await wait(()=>document.getElementById('new-task-project').value==='` + project.ID + `');
- assert(projectRow.querySelector('[data-property-label]').textContent==='Second browser project','project label did not update');
+ assert(projectRow.querySelector('[data-property-label]').textContent.trim()==='Second browser project · Local','project label did not update: '+JSON.stringify(projectRow.querySelector('[data-property-label]').textContent));
  assert(new FormData(document.getElementById('task-thread-form')).get('destination_project')==='` + project.ID + `','destination not submitted');
  assert(document.getElementById('project-selector').value==='__all_projects__','project picker switched tabs');
  // The composer project picker mirrors the Details choice.
  const composerProject=document.getElementById('task-thread-form-project-select');
  assert(composerProject,'composer project picker missing');
  assert(composerProject.textContent.trim()==='Second browser project','composer picker did not follow Details');
+ window.dispatchEvent(new Event('openvibely-project-catalog-updated'));
+ await wait(()=>document.getElementById('task-thread-form').dataset.destinationCatalogPending==='false');
+ assert(projectRow.querySelector('[data-property-label]').textContent.trim()==='Second browser project · Local','catalog refresh lost Details server label');
+ assert(composerProject.textContent.trim()==='Second browser project','catalog refresh changed composer project label');
  // A blocked Send opens the composer picker and resumes once the project is chosen, exactly once.
  const draftForm=document.getElementById('task-thread-form');
  const destination=document.getElementById('new-task-project');
  destination.value='';destination.dispatchEvent(new Event('change',{bubbles:true}));
- assert(composerProject.textContent.trim()==='Choose a project','composer picker kept cleared project');
+ assert(composerProject.textContent.trim()==='Project','composer picker kept cleared project');
  const message=document.getElementById('task-message-input');
  message.value='Run after choosing the project';message.dispatchEvent(new Event('input',{bubbles:true}));
  let resumedRequests=[];
@@ -219,7 +223,7 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  assert(resumedRequests[0].destination_project==='` + project.ID + `','resumed send lost project');
  assert(resumedRequests[0].category==='active','resumed send lost Active category');
  assert(resumedRequests[0].message==='Run after choosing the project','resumed send lost message');
- assert(projectRow.querySelector('[data-property-label]').textContent==='Second browser project','Details did not follow composer picker');
+ assert(projectRow.querySelector('[data-property-label]').textContent.trim()==='Second browser project · Local','Details did not follow composer picker');
  destination.dispatchEvent(new Event('change',{bubbles:true}));
  await new Promise(resolve=>setTimeout(resolve,80));
  assert(resumedRequests.length===1,'selection sent twice');
@@ -228,7 +232,7 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  message.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
  await wait(()=>composerOption() && composerOption().getClientRects().length>0);
  document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
- await wait(()=>!composerOption());
+ await wait(()=>composerProject.getAttribute('aria-expanded')==='false');
  assert(message.value==='Run after choosing the project','cancel lost the draft');
  composerProject.click();
  await wait(()=>composerOption() && composerOption().getClientRects().length>0);
@@ -303,13 +307,13 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
 			defer stopHandlerBrowserProcess(t, cmd)
 			select {
 			case outcome := <-result:
-				require.Equal(t, "pass", outcome)
 				select {
 				case scope := <-startTaskScope:
 					require.Equal(t, "__all_projects__", scope, "Start Task lost scope")
 				default:
 					t.Fatal("Start Task did not send the expected category PATCH")
 				}
+				require.Equal(t, "pass", outcome)
 			case <-time.After(50 * time.Second):
 				t.Fatal("browser timed out")
 			}

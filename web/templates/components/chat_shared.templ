@@ -3604,7 +3604,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         } else {
                             syncProjectLabel();
                             if (root) {
-                                var selected = Array.from(options.children).find(function(item) { return item.dataset.value === next; });
+                                var selected = Array.from(root.querySelectorAll('[data-options="destination_project"] button[data-value]')).find(function(item) { return item.dataset.value === next; });
                                 root.querySelector('[data-detail-property="destination_project"] [data-property-label]').textContent = selected ? selected.textContent.trim() : source.dataset.placeholder;
                             }
                         }
