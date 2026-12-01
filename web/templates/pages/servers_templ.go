@@ -197,7 +197,7 @@ func ServersContent(data ServersPageData) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<h3 id=\"server_modal_title\" class=\"font-bold text-lg mb-1 pr-10\">Add Server</h3><p class=\"text-sm opacity-60 mb-4\">Sign in with your account on that server. Your password is saved so you can reveal or update it later.</p><form id=\"server_form\" hx-post=\"/servers\" hx-target=\"#servers-card-list\" hx-swap=\"outerHTML\" autocomplete=\"off\"><div class=\"server-name-row\"><div class=\"form-control mb-3\"><label class=\"label\" for=\"server_name\"><span class=\"label-text\">Name</span></label> <input type=\"text\" id=\"server_name\" name=\"name\" class=\"input input-bordered\" maxlength=\"80\" placeholder=\"Team server\"></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<h3 id=\"server_modal_title\" class=\"font-bold text-lg mb-1 pr-10\">Add Server</h3><p class=\"text-sm opacity-60 mb-4\">Leave username and password empty for a server without authentication. Otherwise, sign in with your account on that server. Your password is saved so you can reveal or update it later.</p><form id=\"server_form\" hx-post=\"/servers\" hx-target=\"#servers-card-list\" hx-swap=\"outerHTML\" autocomplete=\"off\"><div class=\"server-name-row\"><div class=\"form-control mb-3\"><label class=\"label\" for=\"server_name\"><span class=\"label-text\">Name</span></label> <input type=\"text\" id=\"server_name\" name=\"name\" class=\"input input-bordered\" maxlength=\"80\" placeholder=\"Team server\"></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

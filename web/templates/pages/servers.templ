@@ -100,7 +100,7 @@ templ ServersContent(data ServersPageData) {
 			<div class="modal-box">
 				@ModalCloseButton("server_modal", "Close server settings")
 				<h3 id="server_modal_title" class="font-bold text-lg mb-1 pr-10">Add Server</h3>
-				<p class="text-sm opacity-60 mb-4">Sign in with your account on that server. Your password is saved so you can reveal or update it later.</p>
+				<p class="text-sm opacity-60 mb-4">Leave username and password empty for a server without authentication. Otherwise, sign in with your account on that server. Your password is saved so you can reveal or update it later.</p>
 				<form id="server_form" hx-post="/servers" hx-target="#servers-card-list" hx-swap="outerHTML" autocomplete="off">
 					<div class="server-name-row">
 <div class="form-control mb-3">
