@@ -392,7 +392,11 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             try { await window.openVibelyNavigate(url); }
                             catch (error) {
                                 if (generation !== projectSwitchGeneration) return false;
-                                if (![404, 410].includes(error.status) || url === fallback) throw error;
+                                // A remembered remote item can fail while the aggregate
+                                // workspace is still usable. Open its list instead of
+                                // trapping the user on the previously selected tab.
+                                const unavailableAggregatePage = window.openVibelyIsAggregateProject(id) && error.status >= 500 && error.status < 600;
+                                if ((!unavailableAggregatePage && ![404, 410].includes(error.status)) || url === fallback) throw error;
                                 await window.openVibelyNavigate(fallback);
                             }
                             if (generation !== projectSwitchGeneration || new URLSearchParams(location.search).get('project_id') !== id) return false;
