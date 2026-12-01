@@ -11,6 +11,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/stretchr/testify/require"
 )
@@ -50,6 +51,8 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					return
 				}
 				ctx := layout.WithSharedProjects(layout.WithUIPreferences(layout.WithDesktopMode(context.Background(), true), layout.UIPreferences{PinnedProjectIDs: []string{groupID}}), []layout.SharedProject{group})
+				// Match the handler context used when refreshing the composer catalog.
+				ctx = templateui.WithProjectNames(ctx, projects)
 				if r.URL.Path == "/ui/project-catalog" {
 					_ = layout.ProjectCatalog(projects, groupID).Render(ctx, w)
 					return
@@ -211,6 +214,8 @@ func TestBrowserFunctional_ExistingChatServerPicker(t *testing.T) {
 			return
 		}
 		ctx := layout.WithSharedProjects(layout.WithUIPreferences(layout.WithDesktopMode(context.Background(), true), layout.UIPreferences{PinnedProjectIDs: []string{groupID}}), []layout.SharedProject{group})
+		// Match the handler context used when refreshing the composer catalog.
+		ctx = templateui.WithProjectNames(ctx, projects)
 		switch r.URL.Path {
 		case "/fail-next":
 			failNext.Store(true)
