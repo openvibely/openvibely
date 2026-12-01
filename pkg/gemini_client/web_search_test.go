@@ -16,16 +16,19 @@ import (
 func TestWebSearchToolRoundTrip(t *testing.T) {
 	for _, tc := range []struct {
 		oauth, oversized bool
-		model            string
+		model, effort    string
 	}{
-		{false, false, "gemini-3.8-flash"}, {true, false, "gemini-3.8-flash"},
-		{false, true, "gemini-3.8-flash"}, {true, true, "gemini-3.8-flash"},
-		{false, false, "gemini-4-neon"}, {true, false, "gemini-4-neon"},
-		{false, true, "gemini-4-neon"}, {true, true, "gemini-4-neon"},
+		{false, false, "gemini-3.8-flash", ""}, {true, false, "gemini-3.8-flash", ""},
+		{false, true, "gemini-3.8-flash", ""}, {true, true, "gemini-3.8-flash", ""},
+		{false, false, "gemini-4-neon", ""}, {true, false, "gemini-4-neon", ""},
+		{false, true, "gemini-4-neon", ""}, {true, true, "gemini-4-neon", ""},
+		{false, false, "gemini-4-neon", "high"}, {true, false, "gemini-4-neon", "high"},
 	} {
 		oauth := tc.oauth
 		t.Run(fmt.Sprint(tc), func(t *testing.T) {
 			calls, searches, refreshed, callbacks := 0, 0, false, 0
+			requestIDs := map[string]bool{}
+			var searchRequestID string
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body map[string]any
 				require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
@@ -33,14 +36,44 @@ func TestWebSearchToolRoundTrip(t *testing.T) {
 				if oauth {
 					req = body["request"].(map[string]any)
 					require.Equal(t, "project", body["project"])
+					require.Equal(t, "antigravity", body["userAgent"])
+					wantModel := tc.model
+					if tc.model == "gemini-4-neon" {
+						effort := tc.effort
+						if effort == "" {
+							effort = "medium"
+						}
+						wantModel += "-" + effort
+					}
+					require.Equal(t, wantModel, body["model"])
 				} else {
 					require.Equal(t, "key", r.Header.Get("x-goog-api-key"))
+					for _, key := range []string{"request", "model", "project", "requestId", "userAgent", "requestType"} {
+						require.NotContains(t, body, key)
+					}
 				}
 				tools, _ := req["tools"].([]any)
 				isSearch := false
 				for _, tool := range tools {
 					if _, ok := tool.(map[string]any)["googleSearch"]; ok {
 						isSearch = true
+					}
+				}
+				if oauth {
+					id, ok := body["requestId"].(string)
+					require.True(t, ok)
+					require.NotEmpty(t, id)
+					if isSearch && searchRequestID != "" {
+						require.Equal(t, searchRequestID, id, "authentication retry must reuse the request")
+					} else {
+						require.False(t, requestIDs[id], "separate requests must have fresh IDs")
+						requestIDs[id] = true
+					}
+					if isSearch {
+						searchRequestID = id
+						require.Equal(t, "web_search", body["requestType"])
+					} else {
+						require.Equal(t, "agent", body["requestType"])
 					}
 				}
 				w.Header().Set("Content-Type", "text/event-stream")
@@ -54,11 +87,6 @@ func TestWebSearchToolRoundTrip(t *testing.T) {
 					if oauth {
 						require.Equal(t, "Bearer fresh", r.Header.Get("Authorization"))
 						require.Equal(t, "web_search", body["requestType"])
-						wantModel := tc.model
-						if tc.model == "gemini-4-neon" {
-							wantModel = "gemini-4-neon-medium"
-						}
-						require.Equal(t, wantModel, body["model"])
 					} else {
 						require.Contains(t, r.URL.Path, tc.model)
 					}
@@ -108,7 +136,7 @@ func TestWebSearchToolRoundTrip(t *testing.T) {
 			}
 			c.SetHistory([]Content{TextContent("user", "PRIVATE_HISTORY")})
 			var text strings.Builder
-			response, err := c.Send(context.Background(), "Search", &Options{Model: tc.model, WebSearchEnabled: true, OmitExecutionEnvironment: true, OnText: func(s string) { text.WriteString(s) }, OnToolResult: func(name, output string, isError bool) {
+			response, err := c.Send(context.Background(), "Search", &Options{Model: tc.model, ReasoningEffort: tc.effort, WebSearchEnabled: true, OmitExecutionEnvironment: true, OnText: func(s string) { text.WriteString(s) }, OnToolResult: func(name, output string, isError bool) {
 				callbacks++
 				require.Equal(t, "web_search", name)
 				require.False(t, isError)
