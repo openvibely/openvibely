@@ -4976,7 +4976,7 @@ func composerDestinationPrompt(serverOnly bool) string {
 	if serverOnly {
 		return "Select a server"
 	}
-	return "Choose a project"
+	return "Project"
 }
 
 func composerDefaultDestination(ctx context.Context, choices []models.Project, serverOnly bool) string {
