@@ -139,6 +139,14 @@ GPT-6 workflow behavior is gated to those three exact first-party model IDs:
 
 - **Mistral Large 4**: on the Mistral preset, `mistral-large-4` and `mistral-large-4-0` offer exactly `low`, `medium`, and `high` reasoning effort. New configurations default to `high`. Supported configured values are sent as `reasoning_effort`; unset or unsupported values are omitted. Reasoning consumes the output-token budget, so allow enough **Max output (tokens)** for both thinking and the final answer. Structured thinking is retained separately from the visible answer. See [Mistral reasoning documentation](https://docs.mistral.ai/inference/conversations/reasoning).
 
+### Step 5 (StepFun)
+
+Choose the existing **StepFun** preset, enter your StepFun API key, and select or manually enter the exact model ID `step-5`. The preset uses `https://api.stepfun.ai/v1/` through the OpenAI-compatible integration. Reasoning effort offers `low`, `medium` (default), `high`, `xhigh`, and `max`; the selected value is sent as `reasoning_effort`.
+
+New configurations default to a 1,000,000-token context window and 64,000 maximum output tokens. Smaller user-configured context and output caps remain effective. These defaults and effort controls apply only to `step-5` on the StepFun preset, not Step 5 Preview, other model IDs, or StepFun Step Plan. Manual model IDs and custom request-body fields remain available. Video input is outside this integration's scope.
+
+See the [Step 5 model guide](https://platform.stepfun.ai/docs/en/guides/models/step-5) and [Chat Completions API reference](https://platform.stepfun.ai/docs/en/api-reference/chat/chat-completion-create).
+
 ### Qwen4-Max (DashScope)
 
 Choose **Qwen / DashScope** or **Qwen / DashScope Intl**, enter your Model Studio API key, and select `qwen4-max`. These presets use Chat Completions. This entry does not configure Token Plan or `qwen4-max-preview`.

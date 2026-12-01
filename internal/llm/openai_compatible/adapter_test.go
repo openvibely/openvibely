@@ -1688,3 +1688,47 @@ func TestGigaChat4ExtrasScopeAndDefaults(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, body, "chat_template_kwargs") // Unset mode preserves the server default.
 }
+
+func TestAdapterStep5ReasoningRequest(t *testing.T) {
+	for _, tc := range []struct{ preset, model, effort, want string }{
+		{"stepfun", "step-5", "low", "low"},
+		{"stepfun", "step-5", "medium", "medium"},
+		{"stepfun", "step-5", "high", "high"},
+		{"stepfun", "step-5", "xhigh", "xhigh"},
+		{"stepfun", "step-5", "max", "max"},
+		{"stepfun", "step-5", "", ""},
+		{"stepfun", "step-5", "unsupported", ""},
+		{"stepfun", "step-5-preview", "max", ""},
+		{"stepfun", "step-3.7-flash", "high", ""},
+		{"stepfun", "STEP-5", "max", ""},
+		{"stepfun_step_plan", "step-5", "max", ""},
+		{"custom", "step-5", "max", ""},
+		{"openrouter", "step-5", "max", ""},
+	} {
+		t.Run(tc.preset+"/"+tc.model+"/"+tc.effort, func(t *testing.T) {
+			var body map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"answer\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))
+			}))
+			defer srv.Close()
+			_, err := New(nil, nil).Call(context.Background(), llmcontracts.AgentRequest{
+				Operation: llmcontracts.OperationDirect, Message: "question",
+				Agent: models.LLMConfig{Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey, Model: tc.model, PresetSlug: tc.preset, ReasoningEffort: tc.effort, APIKey: "test", BaseURL: srv.URL + "/v1/", Transport: "chat_completions", ExtraBodyJSON: `{"custom_field":{"enabled":true}}`, CustomAuthConfigJSON: `{"allow_private_endpoints":true}`},
+			}, ".")
+			require.NoError(t, err)
+			require.Equal(t, tc.model, body["model"])
+			require.Equal(t, map[string]any{"enabled": true}, body["custom_field"])
+			if tc.want == "" {
+				require.NotContains(t, body, "reasoning_effort")
+			} else {
+				require.Equal(t, tc.want, body["reasoning_effort"])
+			}
+		})
+	}
+	// Explicit extra-body overrides remain available for unsupported IDs/presets.
+	_, body, err := compatibleRequestExtras(models.LLMConfig{Model: "step-5-preview", PresetSlug: "stepfun", ReasoningEffort: "max", ExtraBodyJSON: `{"reasoning_effort":"low"}`})
+	require.NoError(t, err)
+	require.Equal(t, "low", body["reasoning_effort"])
+}
