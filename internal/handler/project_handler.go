@@ -669,6 +669,13 @@ func render(c echo.Context, status int, component templ.Component) error {
 			if err != nil {
 				return err
 			}
+			// The local service only supplies local projects. Include reachable remote
+			// copies in the composer catalog, including on HTMX refreshes.
+			for _, server := range servers {
+				for _, project := range server.Projects {
+					projects = append(projects, models.Project{ID: project.ID, Name: project.Name, RepoPath: project.RepoPath})
+				}
+			}
 			ctx = templateui.WithProjectNames(ctx, projects)
 			ctx = layout.WithSharedProjects(ctx, h.repoGroups(ctx, servers))
 		} else if models.IsSharedProjectID(workspace) {
