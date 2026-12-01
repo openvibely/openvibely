@@ -36,7 +36,7 @@ func TestBrowserFunctional_ServerPasswordReveal(t *testing.T) {
 		browser.waitFor("saved icon", `document.getElementById('server_icon').value`, "spider")
 		browser.click("#server-icon-trigger")
 		browser.waitFor("icon menu open", `String(document.getElementById('server-icon-picker').matches(':popover-open'))`, "true")
-		browser.evaluate(`document.documentElement.style.setProperty('--bc','0.8 0 0');document.querySelector('#server-icon-picker button[data-value=bat]').dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));'ok'`)
+		browser.evaluate(`document.documentElement.style.setProperty('--bc','0.8 0 0');document.querySelector('#server-icon-picker button[data-value=bat]').focus();'ok'`)
 		browser.waitFor("selection stays separate from navigation", `(()=>{const selected=document.querySelector('#server-icon-picker button[data-value=spider]');const active=document.querySelector('#server-icon-picker button[data-value=bat]');return String(selected.getAttribute('aria-pressed')==='true'&&!selected.hasAttribute('data-active')&&active.hasAttribute('data-active')&&getComputedStyle(selected).backgroundColor!==getComputedStyle(active).backgroundColor)})()`, "true")
 		browser.evaluate(`document.documentElement.setAttribute('data-ov-theme-layer','custom');document.documentElement.style.setProperty('--shell-row-selected','rgb(44, 55, 66)');'ok'`)
 		browser.waitFor("custom theme selected color", `getComputedStyle(document.querySelector('#server-icon-picker button[data-value=spider]')).backgroundColor`, "rgb(44, 55, 66)")
