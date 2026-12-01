@@ -102,6 +102,7 @@
     const destination = form?.querySelector("[data-project-input]");
     const project =
       form?.elements.namedItem("destination_project")?.value ||
+      form?.dataset.modelProject ||
       form?.querySelector('[name="_project_id"]')?.value ||
       (destination &&
         document.getElementById(destination.dataset.projectInput)?.value) ||

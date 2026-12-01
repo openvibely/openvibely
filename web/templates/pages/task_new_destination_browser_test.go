@@ -10,6 +10,7 @@ import (
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/web/static"
 	templateui "github.com/openvibely/openvibely/web/templates"
+	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
@@ -29,6 +30,13 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 			return
 		}
 		if r.URL.Query().Get("model_options") != "" {
+			id := "local-model"
+			if server, remote := remoteid.ServerOf(r.URL.Query().Get("project_id")); remote {
+				id = remoteid.ID(server, "model")
+			}
+			if err := components.ComposerModelOptions([]models.LLMConfig{{ID: id, Name: "Server model", Provider: models.ProviderTest, Model: "test"}}, "").Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
 			return
 		}
 		ctx := templateui.WithLocalComposerEnabled(templateui.WithProjectNames(r.Context(), projects), true)
@@ -47,6 +55,8 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id="+models.AllProjectsID, "all-project-destinations", func(b *composerFocusCDP) {
 		b.waitFor("ready", `document.readyState`, "complete")
+		b.waitFor("default Local enables models without selecting a project", `String(!document.getElementById('task-thread-form-agent-select').disabled && !!document.querySelector('#task-thread-form-agent-select + ul li[data-value="local-model"]') && document.getElementById('new-task-project').value==='')`, "true")
+		b.evaluate(`window.modelFavoriteURLs=[];const modelFetch=window.fetch;window.fetch=function(url,options){if(String(url).startsWith('/ui/model-favorites'))window.modelFavoriteURLs.push(String(url));return modelFetch.apply(this,arguments)}; 'tracking'`)
 		b.waitFor("destination arrows match model spacing", `String((()=>{const model=document.querySelector('.chat-model-select');const gap=el=>el.querySelector('svg').getBoundingClientRect().left-el.querySelector('.chat-custom-select-label').getBoundingClientRect().right;return [...document.querySelectorAll('[data-composer-server],.chat-project-select')].every(el=>Math.abs(gap(el)-gap(model))<1)})())`, "true")
 		b.click("[data-composer-server]")
 		b.waitFor("one entry per server", `Array.from(document.querySelectorAll('[data-composer-destination-picker] button[data-value]')).map(el=>el.textContent.trim()).join('|')`, "Local|Server one|Server two")
@@ -67,15 +77,26 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.click("[data-composer-server]")
 		b.click(`[data-composer-destination-picker] button[data-value="0123456789abcdef"]`)
 		b.waitFor("old project cleared", `document.getElementById('new-task-project').value`, "")
-		b.waitFor("unselected destination keeps distinct model label", `document.querySelector('#task-thread-form-agent-select .chat-custom-select-label').textContent+':'+document.getElementById('task-thread-form-agent-select').disabled`, "Model:true")
+		b.waitFor("server enables model before project", `String(!document.getElementById('task-thread-form-agent-select').disabled && !!document.querySelector('#task-thread-form-agent-select + ul li[data-value="r-0123456789abcdef-model"]'))`, "true")
+		b.click("#task-thread-form-agent-select")
+		b.typeText("Server model")
+		b.waitFor("remote model menu ready", `String(!!document.querySelector('[data-model="r-0123456789abcdef-model"]'))`, "true")
+		b.click(`[data-model="r-0123456789abcdef-model"]`)
+		b.waitFor("favorites belong to selected remote before project", `String(window.modelFavoriteURLs.some(url=>url.includes('project_id=r-0123456789abcdef-one')))`, "true")
+		b.waitFor("model chosen without project", `document.getElementById('task-thread-form-agent-id').value+':'+document.getElementById('new-task-project').value`, "r-0123456789abcdef-model:")
+		b.evaluate(`window.ovModelPicker.close(false); 'closed'`)
 		b.waitFor("server change leaves project menu closed", `document.getElementById('task-thread-form-project-select').getAttribute('aria-expanded')`, "false")
 		b.click("#task-thread-form-project-select")
 		b.waitFor("remote projects only", `Array.from(document.querySelectorAll('[data-composer-destination-picker] button[data-value]')).map(el=>el.dataset.value).join('|')`, projects[1].ID)
 		b.waitFor("project list omits redundant server icons", `String(document.querySelectorAll('[data-composer-destination-picker] [data-server-icon]').length===0)`, "true")
 		b.click(`[data-composer-destination-picker] button[data-value="r-0123456789abcdef-one"]`)
 		b.waitFor("remote destination", `document.getElementById('new-task-project').value`, projects[1].ID)
+		b.waitFor("project preserves server model", `String(!document.getElementById('task-thread-form-agent-select').disabled)+':'+document.getElementById('task-thread-form-agent-id').value`, "true:r-0123456789abcdef-model")
 		b.waitFor("server label", `document.querySelector('[data-composer-server] .chat-custom-select-label').textContent.trim()`, "Server one")
 		b.waitFor("project label", `document.querySelector('#task-thread-form-project-select .chat-custom-select-label').textContent.trim()`, "openvibely")
+		b.click("[data-composer-server]")
+		b.click(`[data-composer-destination-picker] button[data-value="local"]`)
+		b.waitFor("different server resets unavailable model", `String(!document.getElementById('task-thread-form-agent-select').disabled)+':'+document.getElementById('task-thread-form-agent-id').value+':'+document.getElementById('new-task-project').value`, "true:default:")
 		b.waitFor("server comes first", `String(!!(document.querySelector('[data-composer-server]').compareDocumentPosition(document.querySelector('#task-thread-form-project-select')) & Node.DOCUMENT_POSITION_FOLLOWING))`, "true")
 	})
 }
