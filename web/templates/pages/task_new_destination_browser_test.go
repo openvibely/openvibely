@@ -70,6 +70,7 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.waitFor("server change leaves project menu closed", `document.getElementById('task-thread-form-project-select').getAttribute('aria-expanded')`, "false")
 		b.click("#task-thread-form-project-select")
 		b.waitFor("remote projects only", `Array.from(document.querySelectorAll('[data-composer-destination-picker] button[data-value]')).map(el=>el.dataset.value).join('|')`, projects[1].ID)
+		b.waitFor("project list omits redundant server icons", `String(document.querySelectorAll('[data-composer-destination-picker] [data-server-icon]').length===0)`, "true")
 		b.click(`[data-composer-destination-picker] button[data-value="r-0123456789abcdef-one"]`)
 		b.waitFor("remote destination", `document.getElementById('new-task-project').value`, projects[1].ID)
 		b.waitFor("server label", `document.querySelector('[data-composer-server] .chat-custom-select-label').textContent.trim()`, "Server one")

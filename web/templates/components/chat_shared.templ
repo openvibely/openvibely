@@ -1742,7 +1742,12 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							<ul class="chat-custom-select-options" aria-hidden="true" style="display:none">
 								for _, project := range config.ProjectChoices {
                                     if templateui.ComposerDestinationEnabled(ctx, project.ID) {
-									<li data-value={ project.ID } data-remote={ fmt.Sprint(composerRemoteDestination(project.ID)) } data-destination-server={ composerDestinationServer(project.ID) }><span data-server-icon class="inline-flex shrink-0 [&_svg]:w-4 [&_svg]:h-4">@templateui.ProjectServerIcon(ctx, project.ID)</span>{ composerProjectChoiceLabel(ctx, config, project) }</li>
+									<li data-value={ project.ID } data-remote={ fmt.Sprint(composerRemoteDestination(project.ID)) } data-destination-server={ composerDestinationServer(project.ID) }>
+                                        if config.ProjectDestinations == nil {
+                                            <span data-server-icon class="inline-flex shrink-0 [&_svg]:w-4 [&_svg]:h-4">@templateui.ProjectServerIcon(ctx, project.ID)</span>
+                                        }
+                                        { composerProjectChoiceLabel(ctx, config, project) }
+                                    </li>
                                     }
 								}
 							</ul>
