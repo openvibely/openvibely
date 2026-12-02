@@ -917,6 +917,7 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 </section>
 <section id="model-panel-generation" role="tabpanel" aria-labelledby="model-tab-generation" data-model-panel="generation" hidden>
 <div class="model-settings-grid">
+<input type="hidden" id="model_capabilities_json" name="model_capabilities_json" value="" disabled/>
 <input type="hidden" id="model_managed_reasoning_state" name="managed_reasoning_state" value="pending" disabled/>
 <div id="managed_thinking_field" class="form-control hidden">
  @modelSettingLabel("Thinking", "model_managed_thinking", "managed_thinking_help", "Controls whether the model uses its thinking mode.")
@@ -1476,6 +1477,13 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
                     var managed = isOpenAICompatibleProvider(provider) && openAICompatiblePresetForProvider(provider) === 'openvibely';
                     var state = document.getElementById('model_managed_reasoning_state');
                     state.disabled = !managed;
+                    var metadata = document.getElementById('model_capabilities_json');
+                    metadata.disabled = !managed;
+                    metadata.value = '';
+                    if (managed && Object.prototype.hasOwnProperty.call(openAICompatibleDiscoveredModels, model)) {
+                        var entry = openAICompatibleDiscoveredModels[model];
+                        metadata.value = JSON.stringify({model_id:model, reasoning:entry.reasoning, temperature:entry.temperature});
+                    }
                     thinking.dataset.managed = String(managed);
                     field.classList.add('hidden');
                     thinking.disabled = !managed;

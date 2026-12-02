@@ -41,3 +41,15 @@ func TestManagedTemperatureUsesExistingValue(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedConversationEffortOmittedWithThinkingOff(t *testing.T) {
+	cfg := models.LLMConfig{Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", Model: "future-model", ReasoningEffort: "max", ModelCapabilitiesJSON: `{"model_id":"future-model","reasoning":{"supported":true,"can_disable":true,"supported_efforts":["high","max"],"effort_requires_thinking":true}}`, ExtraBodyJSON: `{"reasoning":{"enabled":false,"effort":"max"}}`}
+	_, body, err := compatibleRequestExtras(cfg)
+	require.NoError(t, err)
+	require.Equal(t, map[string]interface{}{"enabled": false}, body["reasoning"])
+	cfg.ExtraBodyJSON = `{"reasoning":{"enabled":true}}`
+	_, body, err = compatibleRequestExtras(cfg)
+	require.NoError(t, err)
+	require.Equal(t, map[string]interface{}{"enabled": true, "effort": "max"}, body["reasoning"])
+	require.NotContains(t, body, "model_capabilities_json")
+}

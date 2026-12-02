@@ -43,6 +43,7 @@ const effortField=document.getElementById('reasoning_effort_field');
 openAICompatibleDiscoveredModels.a={reasoning:{supported:true,can_disable:true,supported_efforts:['high','max'],effort_requires_thinking:true}};
 assert(setManagedReasoningOptions('managed','a',''));
 assert.equal(thinking.value,'enabled'); assert.equal(effort.value,'high');
+assert.deepEqual(JSON.parse(document.getElementById('model_capabilities_json').value).reasoning.supported_efforts,['high','max']);
 assert(!effort.options.some(o=>o.value===''));
 thinking.value='enabled'; effort.value='max';
 setManagedReasoningOptions('managed','a','');

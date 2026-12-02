@@ -78,3 +78,25 @@ saving; OAuth setup remains available.
 
 No database migration or Compose changes are needed. Other presets keep their
 existing behavior.
+
+## Composer effort choices
+
+When a managed model is added or saved, OV stores the fetched reasoning and
+temperature capabilities in `agent_configs.model_capabilities_json` (migration
+243). The snapshot includes `model_id` so it cannot be reused for another model.
+Capabilities describe available choices; selected effort and temperature remain
+in their existing fields. Pending discovery does not replace the snapshot.
+
+The composer and backend override validation both use `ConversationEfforts`.
+For managed models it reads the saved snapshot instead of local model-name rules.
+Missing reasoning metadata or an empty effort list provides no composer effort
+choices. If effort requires thinking, the saved thinking selection controls
+availability. A previous conversation override is ignored while thinking is Off,
+and request construction omits effort in that state. No thinking toggle is added
+to the composer.
+
+The picker query loads bounded capability metadata and only the saved thinking
+boolean, not credentials or arbitrary request extras. Opening the composer does
+not call Hosted. Existing managed models acquire the snapshot when their model
+list is refreshed and the configuration is saved. Other providers retain their
+existing effort discovery rules. This change requires no Hosted deployment.

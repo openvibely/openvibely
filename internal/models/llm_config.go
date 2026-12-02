@@ -108,6 +108,7 @@ type LLMConfig struct {
 	AuthHeaderName          string `json:"auth_header_name,omitempty"`
 	AuthHeaderValuePrefix   string `json:"auth_header_value_prefix,omitempty"`
 	ExtraHeadersJSON        string `json:"-" remote:"-"`
+	ModelCapabilitiesJSON   string `json:"model_capabilities_json,omitempty"`
 	ExtraBodyJSON           string `json:"extra_body_json,omitempty"`
 	DefaultMaxTokens        int    `json:"default_max_tokens,omitempty"`
 	ContextWindow           int    `json:"context_window,omitempty"`

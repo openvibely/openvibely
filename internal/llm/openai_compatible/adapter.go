@@ -592,7 +592,10 @@ func compatibleRequestExtras(agent models.LLMConfig) (map[string]string, map[str
 		if reasoning == nil {
 			reasoning = make(map[string]interface{})
 		}
-		if effort := strings.TrimSpace(agent.ReasoningEffort); effort != "" {
+		if caps := agent.ManagedCapabilities(); caps != nil && len(models.ConversationEfforts(agent)) == 0 {
+			// Saved conversation overrides must not re-enable effort after thinking is disabled.
+			delete(reasoning, "effort")
+		} else if effort := strings.TrimSpace(agent.ReasoningEffort); effort != "" {
 			reasoning["effort"] = effort
 		}
 		if len(reasoning) > 0 {

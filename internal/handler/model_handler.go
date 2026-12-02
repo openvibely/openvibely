@@ -304,19 +304,8 @@ func isLocalOrPrivateHost(host string) bool {
 	return ip.IsLoopback() || ip.IsPrivate()
 }
 
-type managedReasoningCapabilities struct {
-	Supported              bool     `json:"supported"`
-	CanDisable             bool     `json:"can_disable"`
-	DefaultEnabled         *bool    `json:"default_enabled,omitempty"`
-	SupportedEfforts       []string `json:"supported_efforts"`
-	DefaultEffort          string   `json:"default_effort,omitempty"`
-	EffortRequiresThinking bool     `json:"effort_requires_thinking"`
-}
-
-type managedTemperatureCapabilities struct {
-	Supported                bool `json:"supported"`
-	RequiresThinkingDisabled bool `json:"requires_thinking_disabled"`
-}
+type managedReasoningCapabilities = models.ReasoningCapabilities
+type managedTemperatureCapabilities = models.TemperatureCapabilities
 
 type openAICompatibleModelInfo struct {
 	ID              string                          `json:"id"`
@@ -377,6 +366,9 @@ func applyOpenAICompatibleForm(c ownerForm, agent *models.LLMConfig) error {
 		default:
 			return fmt.Errorf("invalid managed reasoning state")
 		}
+		if err := applyManagedCapabilities(c, agent); err != nil {
+			return err
+		}
 		savedBody := agent.ExtraBodyJSON
 		configureManagedInference(agent)
 		if err := applyManagedTemperature(c, agent, savedBody); err != nil {
@@ -422,6 +414,7 @@ func applyOpenAICompatibleForm(c ownerForm, agent *models.LLMConfig) error {
 		}
 		return nil
 	}
+	agent.ModelCapabilitiesJSON = ""
 	baseURL, err := validateOpenAICompatibleBaseURL(c.FormValue("base_url"))
 	if err != nil {
 		return err
@@ -690,6 +683,7 @@ func validateCustomOAuthEndpoints(agent *models.LLMConfig, cfg llmcustomauth.Con
 }
 
 func clearOpenAICompatibleFields(agent *models.LLMConfig) {
+	agent.ModelCapabilitiesJSON = ""
 	agent.BaseURL = ""
 	agent.Transport = ""
 	agent.PresetSlug = ""
@@ -2174,5 +2168,39 @@ func applyManagedTemperature(c ownerForm, agent *models.LLMConfig, savedBody str
 		body, _ := json.Marshal(map[string]any{"_ov_temperature_supported": supported})
 		agent.ExtraBodyJSON = string(body)
 	}
+	return nil
+}
+
+func applyManagedCapabilities(c ownerForm, agent *models.LLMConfig) error {
+	raw := strings.TrimSpace(c.FormValue("model_capabilities_json"))
+	if raw == "" {
+		var saved models.ModelCapabilities
+		if json.Unmarshal([]byte(agent.ModelCapabilitiesJSON), &saved) != nil || saved.ModelID != agent.Model {
+			agent.ModelCapabilitiesJSON = ""
+		}
+		return nil
+	}
+	if len(raw) > 8192 {
+		return fmt.Errorf("model capabilities are too large")
+	}
+	var caps models.ModelCapabilities
+	if json.Unmarshal([]byte(raw), &caps) != nil || caps.ModelID == "" || caps.ModelID != strings.TrimSpace(c.FormValue("model")) {
+		return fmt.Errorf("invalid model capabilities for selected model")
+	}
+	if caps.Reasoning != nil {
+		if len(caps.Reasoning.SupportedEfforts) > 32 {
+			return fmt.Errorf("too many reasoning effort choices")
+		}
+		for _, effort := range caps.Reasoning.SupportedEfforts {
+			if effort == "" || len(effort) > 64 || strings.ContainsAny(effort, ",\r\n") {
+				return fmt.Errorf("invalid reasoning effort choice")
+			}
+		}
+	}
+	data, err := json.Marshal(caps)
+	if err != nil {
+		return err
+	}
+	agent.ModelCapabilitiesJSON = string(data)
 	return nil
 }

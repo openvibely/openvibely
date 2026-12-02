@@ -164,3 +164,25 @@ func TestManagedReasoningMissingEffortClearsSavedEffort(t *testing.T) {
 	require.Empty(t, cfg.ReasoningEffort)
 	require.JSONEq(t, `{"reasoning":{"enabled":true}}`, cfg.ExtraBodyJSON)
 }
+
+func TestManagedCapabilitiesSavedFromModelDiscovery(t *testing.T) {
+	cfg := &models.LLMConfig{Provider: models.ProviderOpenAICompatible, Model: "future-model", Temperature: 0.4}
+	form := ownerFormValues(url.Values{"provider": {"openai_compatible_openvibely"}, "model": {"future-model"}, "managed_reasoning_state": {"supported"}, "managed_thinking": {"enabled"}, "reasoning_effort": {"high"}, "model_capabilities_json": {`{"model_id":"future-model","reasoning":{"supported":true,"can_disable":true,"supported_efforts":["high","max"],"effort_requires_thinking":true}}`}})
+	require.NoError(t, applyOpenAICompatibleForm(form, cfg))
+	require.Equal(t, []string{"high", "max"}, models.ConversationEfforts(*cfg))
+	require.Equal(t, 0.4, cfg.Temperature)
+	form["managed_thinking"] = []string{"disabled"}
+	form["reasoning_effort"] = []string{""}
+	require.NoError(t, applyOpenAICompatibleForm(form, cfg))
+	require.Empty(t, models.ConversationEfforts(*cfg))
+	delete(form, "model_capabilities_json")
+	form["managed_reasoning_state"] = []string{"pending"}
+	previous := cfg.ModelCapabilitiesJSON
+	require.NoError(t, applyOpenAICompatibleForm(form, cfg))
+	require.Equal(t, previous, cfg.ModelCapabilitiesJSON)
+	form["model_capabilities_json"] = []string{`{"model_id":"other"}`}
+	require.Error(t, applyOpenAICompatibleForm(form, cfg))
+	form["model_capabilities_json"] = []string{`{"model_id":"future-model"}`}
+	require.NoError(t, applyOpenAICompatibleForm(form, cfg))
+	require.Empty(t, models.ConversationEfforts(*cfg))
+}
