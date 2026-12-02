@@ -63,8 +63,8 @@
 
   function dotColor(stage) {
     var probe = document.createElement('i');
-    var alpha = isLight() ? .72 : .36;
-    probe.style.color = 'oklch(var(--p) / ' + alpha + ')';
+    // Use the same compatible theme paint as primary actions, including imported themes.
+    probe.style.color = 'var(--ov-primary, var(--ov-primary-action-color))';
     stage.appendChild(probe);
     var color = getComputedStyle(probe).color;
     probe.remove();
@@ -122,6 +122,7 @@
     if (!g) return;
     var light = isLight(), dotSize = light ? 1.5 : 1.6;
     g.ctx.fillStyle = dotColor(stage);
+    g.ctx.globalAlpha = light ? .72 : .36;
     dots(img, g.W, g.H, g.spread, light, function(x, y) { g.ctx.fillRect(x, y, dotSize, dotSize); });
     stage.querySelector('canvas').style.opacity = '';
   }
@@ -160,6 +161,7 @@
       var T = (now - t0) / dur;
       g.ctx.clearRect(0, 0, g.W, g.H);
       g.ctx.fillStyle = color;
+      g.ctx.globalAlpha = light ? .72 : .36;
       for (var j = 0; j < parts.length; j += 5) {
         var t = Math.max(0, Math.min(1, (T - parts[j + 4]) / .6));
         if (t <= 0) continue;

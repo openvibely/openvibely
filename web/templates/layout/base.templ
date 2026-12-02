@@ -5194,17 +5194,23 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					</svg>
 				</div>
 				<style>
-					#ov-splash { --fx-accent: oklch(var(--p)); --fx-secondary: color-mix(in oklab, oklch(var(--p)) 70%, white); --fx-bright: color-mix(in oklab, oklch(var(--p)) 12%, white); --fx-visor: color-mix(in oklab, oklch(var(--p)) 88%, white); --fx-visor-core: color-mix(in oklab, oklch(var(--p)) 18%, white); position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; background: var(--shell-page, oklch(var(--b2))); transition: opacity .45s ease; }
+					#ov-splash { --fx-accent: var(--ov-primary, var(--ov-primary-action-color)); --fx-secondary: var(--fx-accent); --fx-bright: #f0f1ff; --fx-visor: var(--fx-accent); --fx-visor-core: #e8eaff; position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; background: var(--shell-page, oklch(var(--b2))); transition: opacity .45s ease; }
 					#ov-splash.ov-splash-out { opacity: 0; pointer-events: none; }
 					.ov-splash-drag-region { position: absolute; inset: 0 0 auto; height: 54px; z-index: 1; --wails-draggable: drag; cursor: default; -webkit-user-select: none; user-select: none; }
 					.ov-splash-art { position: relative; width: 168px; height: 168px; isolation: isolate; animation: ov-splash-in .7s cubic-bezier(.2,.7,.2,1) both; }
 					.ov-splash-art > *, .ov-splash-avatar > * { position: absolute; inset: 0; width: 100%; height: 100%; }
 					.ov-splash-avatar { isolation: isolate; }
-					[data-theme="light"] #ov-splash { --fx-secondary: color-mix(in oklab, oklch(var(--p)) 84%, white); --fx-bright: color-mix(in oklab, oklch(var(--p)) 86%, black); }
+					[data-theme="light"] #ov-splash { --fx-bright: var(--fx-accent); }
+					/* Keep visible SVG paints on WebViews without color-mix support. */
+					@supports (color: color-mix(in oklab, red, white)) {
+						#ov-splash { --fx-secondary: color-mix(in oklab, var(--fx-accent) 70%, white); --fx-bright: color-mix(in oklab, var(--fx-accent) 12%, white); --fx-visor: color-mix(in oklab, var(--fx-accent) 88%, white); --fx-visor-core: color-mix(in oklab, var(--fx-accent) 18%, white); }
+						[data-theme="light"] #ov-splash { --fx-secondary: color-mix(in oklab, var(--fx-accent) 84%, white); --fx-bright: color-mix(in oklab, var(--fx-accent) 86%, black); }
+						#ov-splash .ov-splash-tint { background: radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--fx-accent) 95%, transparent) 0%, color-mix(in srgb, var(--fx-accent) 52%, transparent) 60%, rgba(148,163,184,.25) 100%); }
+					}
 					[data-theme="light"] .ov-splash-nodes circle { mix-blend-mode: multiply; }
 					.ov-splash-art img { object-fit: contain; filter: grayscale(1) contrast(1.14) brightness(.98); opacity: .92; }
 					[data-theme="light"] .ov-splash-art img { filter: grayscale(1) contrast(1.18) brightness(.88); opacity: .96; }
-					.ov-splash-tint { mix-blend-mode: color; mask-size: contain; -webkit-mask-size: contain; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; mask-position: center; -webkit-mask-position: center; background: radial-gradient(circle at 50% 38%, oklch(var(--p) / .95) 0%, oklch(var(--p) / .52) 60%, rgba(148,163,184,.25) 100%); opacity: .78; }
+					.ov-splash-tint { mix-blend-mode: color; mask-size: contain; -webkit-mask-size: contain; mask-repeat: no-repeat; -webkit-mask-repeat: no-repeat; mask-position: center; -webkit-mask-position: center; background: radial-gradient(circle at 50% 38%, var(--fx-accent) 0%, transparent 100%); opacity: .78; }
 					[data-theme="light"] .ov-splash-tint { opacity: .84; }
 					.ov-splash-circuit { stroke-dasharray: 5 38; stroke-dashoffset: 43; opacity: .85; filter: drop-shadow(0 0 2px var(--fx-accent)); animation: ov-splash-spark 2.6s linear infinite; }
 					.ov-splash-circuit:nth-child(2) { animation-duration: 3.2s; animation-delay: -1.5s; }
