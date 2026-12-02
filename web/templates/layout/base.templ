@@ -4694,7 +4694,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                             event.preventDefault();
                         }
                     });
-					window.openVibelyNavigate = function(url, historyURL, signal) {
+					window.openVibelyNavigate = function(url, historyURL, signal, restoreWorkspace) {
                         if (signal?.aborted) return Promise.reject(new DOMException('Navigation cancelled', 'AbortError'));
 						var source = document.createElement('a');
 						source.className = 'hidden';
@@ -4708,6 +4708,20 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						document.body.appendChild(source);
                         let response = null;
                         let navigationXHR = null;
+                        let workspaceUnavailable = false;
+                        // Restoring a tab must not strand the whole workspace on a
+                        // sleeping/deleted server's last-opened item. Stop HTMX before
+                        // it swaps a waiting page or follows the reconnect redirect.
+                        source.addEventListener('htmx:beforeOnLoad', function(event) {
+                            if (!restoreWorkspace) return;
+                            const xhr = event.detail.xhr;
+                            const waiting = xhr.status === 200 && xhr.responseText.includes('data-server-waiting') &&
+                                new DOMParser().parseFromString(xhr.responseText, 'text/html').querySelector('[data-server-waiting]');
+                            if (waiting || (xhr.status === 401 && xhr.getResponseHeader('HX-Redirect')?.startsWith('/servers?reconnect='))) {
+                                workspaceUnavailable = true;
+                                event.preventDefault();
+                            }
+                        });
                         function cancelNavigation() { navigationXHR?.abort(); }
                         function guardNavigation(event) {
                             if (signal?.aborted && event.detail.xhr === navigationXHR) {
@@ -4735,8 +4749,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						request.then(cleanupNavigation, cleanupNavigation);
 						return request.then(function() {
                             if (signal?.aborted) throw new DOMException('Navigation cancelled', 'AbortError');
-                            if (!response || response.status < 200 || response.status >= 300) {
+                            if (workspaceUnavailable || !response || response.status < 200 || response.status >= 300) {
                                 const error = new Error('Navigation failed');
+                                error.workspaceUnavailable = workspaceUnavailable;
                                 error.status = response ? response.status : 0;
                                 throw error;
                             }
