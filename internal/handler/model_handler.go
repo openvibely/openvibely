@@ -364,8 +364,18 @@ func openAICompatibleModelsURLs(baseURL, modelsURL string) ([]string, error) {
 
 func applyOpenAICompatibleForm(c ownerForm, agent *models.LLMConfig) error {
 	if c.FormValue("provider") == "openai_compatible_openvibely" || c.FormValue("preset_slug") == "openvibely" {
+		state := c.FormValue("managed_reasoning_state")
+		switch state {
+		case "", "pending", "supported", "unsupported":
+		default:
+			return fmt.Errorf("invalid managed reasoning state")
+		}
 		savedBody := agent.ExtraBodyJSON
 		configureManagedInference(agent)
+		if state == "unsupported" {
+			agent.ReasoningEffort = ""
+			return nil
+		}
 		// Hosted validates choices against model metadata; no local model-name rules.
 		agent.ReasoningEffort = strings.ToLower(strings.TrimSpace(c.FormValue("reasoning_effort")))
 		if len(agent.ReasoningEffort) > 64 {
@@ -877,6 +887,10 @@ func validateBrowserRunnableModelSlug(agent *models.LLMConfig) error {
 }
 
 func (h *Handler) normalizeBrowserModelForm(ctx context.Context, c ownerForm, agent *models.LLMConfig, opts modelFormOptions) error {
+	if (c.FormValue("provider") == "openai_compatible_openvibely" || c.FormValue("preset_slug") == "openvibely") && c.FormValue("managed_reasoning_state") == "pending" {
+		return fmt.Errorf("load the model list before saving; refresh to retry")
+	}
+
 	provider, authMethod := resolveFormProviderAndAuth(c)
 	if provider == models.ProviderOpenAICompatible && c.FormValue("custom_auth_method") == string(models.AuthMethodOAuth) {
 		authMethod = models.AuthMethodOAuth

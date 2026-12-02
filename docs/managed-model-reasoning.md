@@ -15,9 +15,12 @@ OpenVibely's managed preset reads `reasoning` metadata from Hosted's
 }
 ```
 
-Optional `default_enabled` and `default_effort` initialize new configurations.
-When absent, the UI offers Provider default. Existing saved selections take
-precedence. The effort selector is hidden for an empty list. Thinking is displayed
+Optional `default_enabled` initializes thinking mode. If absent, thinking defaults
+to On. The thinking control only offers On/Off; existing explicit choices are preserved. `default_effort` is the
+OpenVibely product default supplied by Hosted: medium for Ergo and Neon, high for
+GLM and DeepSeek (which do not support medium). The effort dropdown has no Provider
+default option. Existing explicit saved selections take precedence; unset efforts
+receive the OV default when the model settings are loaded. The effort selector is hidden for an empty list. Thinking is displayed
 as always on when `can_disable` is false. The effort selector is disabled (and
 omitted from form submission) when thinking is off and effort requires thinking.
 
@@ -41,3 +44,8 @@ persistence, managed request construction, and modal state transitions using
 arbitrary model IDs. Live upstream checks on 2026-12-02 accepted all 17 supported
 setting combinations; each of the five models completed a streaming tool call.
 These calls check API compatibility, not the model's internal reasoning depth.
+
+Missing reasoning metadata or `supported` other than true means unsupported.
+Missing/empty effort choices mean no effort support. Saving clears unsupported
+settings. Discovery must complete before saving; pending or failed discovery does
+not erase saved choices. OAuth sign-in can still start before discovery.

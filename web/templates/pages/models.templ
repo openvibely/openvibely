@@ -917,10 +917,10 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 </section>
 <section id="model-panel-generation" role="tabpanel" aria-labelledby="model-tab-generation" data-model-panel="generation" hidden>
 <div class="model-settings-grid">
+<input type="hidden" id="model_managed_reasoning_state" name="managed_reasoning_state" value="pending" disabled/>
 <div id="managed_thinking_field" class="form-control hidden">
  @modelSettingLabel("Thinking", "model_managed_thinking", "managed_thinking_help", "Controls whether the model uses its thinking mode.")
- <select id="model_managed_thinking" name="managed_thinking" class="select select-bordered" disabled onchange="updateManagedEffortAvailability()">
-  <option value="">Provider default</option>
+ <select id="model_managed_thinking" name="managed_thinking" class="select select-bordered" disabled onchange="delete this.dataset.defaultPending; updateManagedEffortAvailability()">
   <option value="enabled">On</option>
   <option value="disabled">Off</option>
  </select>
@@ -1473,6 +1473,8 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
                     var effort = document.getElementById('model_reasoning_effort');
                     var effortField = document.getElementById('reasoning_effort_field');
                     var managed = isOpenAICompatibleProvider(provider) && openAICompatiblePresetForProvider(provider) === 'openvibely';
+                    var state = document.getElementById('model_managed_reasoning_state');
+                    state.disabled = !managed;
                     thinking.dataset.managed = String(managed);
                     field.classList.add('hidden');
                     thinking.disabled = !managed;
@@ -1484,28 +1486,44 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
                     var savedEffort = sameModel ? (initialized ? effort.value : (thinking.dataset.savedEffort || effort.value || '')) : '';
                     if (!sameModel) delete thinking.dataset.initialized;
                     var savedThinking = sameModel ? thinking.value : '';
+                    if (sameModel && thinking.dataset.defaultPending === 'true') savedThinking = '';
                     thinking.dataset.model = model;
                     thinking.dataset.savedEffort = savedEffort;
                     effort.innerHTML = '';
-                    effort.add(new Option('Provider default', ''));
                     effortField.classList.add('hidden');
-                    if (!caps || !caps.supported) {
-                        // Retain existing selections while discovery is loading or unavailable.
+                    if (!Object.prototype.hasOwnProperty.call(openAICompatibleDiscoveredModels, model)) {
+                        // Loading or failed discovery is not evidence of unsupported capabilities.
+                        state.value = 'pending';
+                        thinking.disabled = true;
                         if (savedEffort) effort.add(new Option(savedEffort, savedEffort));
                         effort.value = savedEffort;
-                        effort.disabled = false;
-                        thinking.value = savedThinking;
+                        effort.disabled = true;
+                        thinking.value = savedThinking || 'enabled';
+                        thinking.dataset.defaultPending = String(!savedThinking);
                         return true;
                     }
+                    if (!caps || caps.supported !== true) {
+                        state.value = 'unsupported';
+                        thinking.disabled = true;
+                        thinking.value = '';
+                        effort.disabled = true;
+                        effort.value = '';
+                        delete thinking.dataset.savedEffort;
+                        delete thinking.dataset.defaultPending;
+                        return true;
+                    }
+                    state.value = 'supported';
                     field.classList.remove('hidden');
                     thinking.classList.toggle('hidden', !caps.can_disable);
                     always.classList.toggle('hidden', !!caps.can_disable);
-                    thinking.value = initialized ? savedThinking :
-                        (caps.default_enabled === true ? 'enabled' : caps.default_enabled === false ? 'disabled' : '');
+                    thinking.value = initialized && savedThinking ? savedThinking :
+                        (caps.default_enabled === false ? 'disabled' : 'enabled');
+                    delete thinking.dataset.defaultPending;
                     if (!caps.can_disable) thinking.value = 'enabled';
                     var efforts = caps.supported_efforts || [];
                     efforts.forEach(function(value) { effort.add(new Option(reasoningEffortOptions[value] || value, value)); });
-                    effort.value = efforts.indexOf(savedEffort) !== -1 ? savedEffort : (initialized ? '' : (caps.default_effort || ''));
+                    var defaultEffort = efforts.indexOf(caps.default_effort) !== -1 ? caps.default_effort : (efforts.indexOf('medium') !== -1 ? 'medium' : efforts.indexOf('high') !== -1 ? 'high' : (efforts[0] || ''));
+                    effort.value = efforts.indexOf(savedEffort) !== -1 ? savedEffort : defaultEffort;
                     thinking.dataset.initialized = 'true';
                     effortField.classList.toggle('hidden', efforts.length === 0);
                     thinking.dataset.hasEfforts = String(efforts.length > 0);
@@ -2153,6 +2171,12 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 						}
 
 						function normalizeModelFormBeforeSubmit(afterConfirmation) {
+                            var managedState = document.getElementById('model_managed_reasoning_state');
+                            if (!managedState.disabled && managedState.value === 'pending') {
+                                showModelFormError('Load the model list before saving. If discovery failed, refresh to retry.');
+                                return false;
+                            }
+
 							syncModelAPIKeySubmitValue();
 							var form = document.getElementById('model_form');
 							var provider = document.getElementById('model_provider').value;
@@ -2796,15 +2820,18 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 						document.getElementById('model_auto_start_tasks').checked = autoStartTasks;
 
 					document.getElementById('model_submit_btn').textContent = 'Save';
+                if (dbProvider === 'openai_compatible' && presetSlug === 'openvibely') {
                 var managedThinking = document.getElementById('model_managed_thinking');
                 managedThinking.dataset.model = model;
                 managedThinking.dataset.savedEffort = reasoningEffort;
                 managedThinking.dataset.initialized = 'true';
                 var savedReasoning = {};
                 try { savedReasoning = (JSON.parse(extraBodyJSON || '{}').reasoning || {}); } catch (_) {}
-                managedThinking.value = savedReasoning.enabled === true ? 'enabled' : savedReasoning.enabled === false ? 'disabled' : '';
+                managedThinking.value = savedReasoning.enabled === false ? 'disabled' : 'enabled';
+                managedThinking.dataset.defaultPending = String(typeof savedReasoning.enabled !== 'boolean');
                 document.getElementById('model_reasoning_effort').innerHTML = '';
-                document.getElementById('model_reasoning_effort').add(new Option(reasoningEffort || 'Provider default', reasoningEffort));
+                document.getElementById('model_reasoning_effort').add(new Option(reasoningEffort, reasoningEffort));
+                }
 				toggleProviderFields(model, reasoningEffort);
 					document.getElementById('model_service_tier').value = serviceTier;
 					document.getElementById('model_fast_mode').checked = serviceTier === 'priority';
@@ -3306,7 +3333,8 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
                     delete managedThinking.dataset.model;
                     delete managedThinking.dataset.savedEffort;
                     delete managedThinking.dataset.initialized;
-                    managedThinking.value = '';
+                    managedThinking.value = 'enabled';
+                    delete managedThinking.dataset.defaultPending;
 
 						document.getElementById('model_custom_authorize_url').value = '';
 						document.getElementById('model_custom_token_url').value = '';

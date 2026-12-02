@@ -48,7 +48,7 @@ func TestManagedInferenceModalStartsOAuth(t *testing.T) {
 	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	t.Setenv("OAUTH_REDIRECT_MODE", "localhost_manual")
 	_, e, _ := setupTestHandler(t)
-	form := url.Values{"provider": {"openai_compatible"}, "preset_slug": {"openvibely"}, "custom_auth_method": {"oauth"}, "name": {"OpenVibely"}}
+	form := url.Values{"provider": {"openai_compatible"}, "preset_slug": {"openvibely"}, "custom_auth_method": {"oauth"}, "name": {"OpenVibely"}, "managed_reasoning_state": {"pending"}}
 	req := httptest.NewRequest("POST", "/models/oauth/setup", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
@@ -138,4 +138,29 @@ func TestManagedReasoningFormDoesNotUseLocalModelRules(t *testing.T) {
 		require.Equal(t, effort, cfg.ReasoningEffort)
 		require.JSONEq(t, `{"reasoning":{"enabled":true}}`, cfg.ExtraBodyJSON)
 	}
+}
+
+func TestManagedReasoningUnsupportedClearsSavedSettings(t *testing.T) {
+	cfg := &models.LLMConfig{PresetSlug: "openvibely", ExtraBodyJSON: `{"reasoning":{"enabled":true}}`, ReasoningEffort: "high"}
+	form := ownerFormValues(url.Values{"provider": {"openai_compatible_openvibely"}, "managed_reasoning_state": {"unsupported"}, "reasoning_effort": {"high"}, "managed_thinking": {"enabled"}})
+	require.NoError(t, applyOpenAICompatibleForm(form, cfg))
+	require.Empty(t, cfg.ExtraBodyJSON)
+	require.Empty(t, cfg.ReasoningEffort)
+}
+
+func TestManagedReasoningPendingSavePreservesSettings(t *testing.T) {
+	h, _, _ := setupTestHandler(t)
+	cfg := &models.LLMConfig{PresetSlug: "openvibely", ExtraBodyJSON: `{"reasoning":{"enabled":false}}`, ReasoningEffort: "high"}
+	before := *cfg
+	form := ownerFormValues(url.Values{"provider": {"openai_compatible_openvibely"}, "managed_reasoning_state": {"pending"}})
+	require.ErrorContains(t, h.normalizeBrowserModelForm(t.Context(), form, cfg, modelFormOptions{mode: modelFormUpdate}), "load the model list")
+	require.Equal(t, before, *cfg)
+}
+
+func TestManagedReasoningMissingEffortClearsSavedEffort(t *testing.T) {
+	cfg := &models.LLMConfig{PresetSlug: "openvibely", ExtraBodyJSON: `{"reasoning":{"enabled":true}}`, ReasoningEffort: "high"}
+	form := ownerFormValues(url.Values{"provider": {"openai_compatible_openvibely"}, "managed_reasoning_state": {"supported"}, "managed_thinking": {"enabled"}})
+	require.NoError(t, applyOpenAICompatibleForm(form, cfg))
+	require.Empty(t, cfg.ReasoningEffort)
+	require.JSONEq(t, `{"reasoning":{"enabled":true}}`, cfg.ExtraBodyJSON)
 }
