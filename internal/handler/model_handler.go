@@ -185,6 +185,9 @@ func (h *Handler) GetModelEditDetails(c echo.Context) error {
 			details.CustomAuthConfigJSON = config.CustomAuthConfigJSON
 		}
 	}
+	if config.Provider == models.ProviderOpenAICompatible && config.PresetSlug == "openvibely" {
+		details.ExtraBodyJSON = config.ExtraBodyJSON
+	}
 	if config.Provider == models.ProviderMixture {
 		details.MixtureConfigJSON = config.MixtureConfigJSON
 	}
@@ -300,10 +303,20 @@ func isLocalOrPrivateHost(host string) bool {
 	return ip.IsLoopback() || ip.IsPrivate()
 }
 
+type managedReasoningCapabilities struct {
+	Supported              bool     `json:"supported"`
+	CanDisable             bool     `json:"can_disable"`
+	DefaultEnabled         *bool    `json:"default_enabled,omitempty"`
+	SupportedEfforts       []string `json:"supported_efforts"`
+	DefaultEffort          string   `json:"default_effort,omitempty"`
+	EffortRequiresThinking bool     `json:"effort_requires_thinking"`
+}
+
 type openAICompatibleModelInfo struct {
-	ID              string `json:"id"`
-	ContextLength   int    `json:"context_length,omitempty"`
-	MaxOutputTokens int    `json:"max_output_tokens,omitempty"`
+	ID              string                        `json:"id"`
+	ContextLength   int                           `json:"context_length,omitempty"`
+	MaxOutputTokens int                           `json:"max_output_tokens,omitempty"`
+	Reasoning       *managedReasoningCapabilities `json:"reasoning,omitempty"`
 }
 
 type openAICompatibleModelsResponse struct {
@@ -351,7 +364,39 @@ func openAICompatibleModelsURLs(baseURL, modelsURL string) ([]string, error) {
 
 func applyOpenAICompatibleForm(c ownerForm, agent *models.LLMConfig) error {
 	if c.FormValue("provider") == "openai_compatible_openvibely" || c.FormValue("preset_slug") == "openvibely" {
+		savedBody := agent.ExtraBodyJSON
 		configureManagedInference(agent)
+		// Hosted validates choices against model metadata; no local model-name rules.
+		agent.ReasoningEffort = strings.ToLower(strings.TrimSpace(c.FormValue("reasoning_effort")))
+		if len(agent.ReasoningEffort) > 64 {
+			return fmt.Errorf("invalid managed reasoning effort")
+		}
+		// Only our structured thinking selection is persisted, never arbitrary managed extras.
+		var previous struct {
+			Reasoning struct {
+				Enabled *bool `json:"enabled"`
+			} `json:"reasoning"`
+		}
+		_ = json.Unmarshal([]byte(savedBody), &previous)
+		enabled := previous.Reasoning.Enabled
+		if mode, present := formValueIfPresent(c, "managed_thinking"); present {
+			switch mode {
+			case "":
+				enabled = nil
+			case "enabled":
+				v := true
+				enabled = &v
+			case "disabled":
+				v := false
+				enabled = &v
+			default:
+				return fmt.Errorf("invalid thinking mode")
+			}
+		}
+		if enabled != nil {
+			body, _ := json.Marshal(map[string]any{"reasoning": map[string]any{"enabled": *enabled}})
+			agent.ExtraBodyJSON = string(body)
+		}
 		return nil
 	}
 	baseURL, err := validateOpenAICompatibleBaseURL(c.FormValue("base_url"))
@@ -1934,11 +1979,28 @@ func decodeOpenAICompatibleModels(body io.Reader) ([]openAICompatibleModelInfo, 
 		if id == "" {
 			continue
 		}
+		reasoning := decodeManagedReasoningCapabilities(item["reasoning"])
 		models = append(models, openAICompatibleModelInfo{
-			ID: id, ContextLength: limits.ContextLength, MaxOutputTokens: limits.MaxOutput,
+			Reasoning: reasoning,
+			ID:        id, ContextLength: limits.ContextLength, MaxOutputTokens: limits.MaxOutput,
 		})
 	}
 	return models, nil
+}
+
+func decodeManagedReasoningCapabilities(raw any) *managedReasoningCapabilities {
+	if raw == nil {
+		return nil
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var caps *managedReasoningCapabilities
+	if json.Unmarshal(data, &caps) != nil {
+		return nil
+	}
+	return caps
 }
 
 func enrichOpenAICompatibleModels(payload any, cfg llmcustomauth.Config) []openAICompatibleModelInfo {
@@ -1946,7 +2008,8 @@ func enrichOpenAICompatibleModels(payload any, cfg llmcustomauth.Config) []openA
 	for _, entry := range llmcustomauth.ExtractModels(payload, cfg) {
 		_, limits := service.ParseOpenAICompatibleModelEntry(entry.Metadata)
 		out = append(out, openAICompatibleModelInfo{
-			ID: entry.ID, ContextLength: limits.ContextLength, MaxOutputTokens: limits.MaxOutput,
+			Reasoning: decodeManagedReasoningCapabilities(entry.Metadata["reasoning"]),
+			ID:        entry.ID, ContextLength: limits.ContextLength, MaxOutputTokens: limits.MaxOutput,
 		})
 	}
 	return out

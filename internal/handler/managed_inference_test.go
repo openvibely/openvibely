@@ -71,3 +71,71 @@ func TestManagedInferenceModalStartsOAuth(t *testing.T) {
 	require.Equal(t, "localhost", callback.Hostname())
 	require.Equal(t, "/callback", callback.Path)
 }
+
+func TestManagedReasoningDiscoveryAndSettings(t *testing.T) {
+	list, err := decodeOpenAICompatibleModels(strings.NewReader(`{"data":[{"id":"future-model","reasoning":{"supported":true,"can_disable":true,"supported_efforts":["high","max"],"effort_requires_thinking":true}}]}`))
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	require.NotNil(t, list[0].Reasoning)
+	require.True(t, list[0].Reasoning.CanDisable)
+	require.Nil(t, list[0].Reasoning.DefaultEnabled)
+	require.Equal(t, []string{"high", "max"}, list[0].Reasoning.SupportedEfforts)
+	for _, mode := range []string{"enabled", "disabled", ""} {
+		t.Run(mode, func(t *testing.T) {
+			form := url.Values{"provider": {"openai_compatible_openvibely"}, "managed_thinking": {mode}, "extra_body_json": {`{"untrusted":true}`}}
+			req := httptest.NewRequest("POST", "/models", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			c := echo.New().NewContext(req, httptest.NewRecorder())
+			agent := &models.LLMConfig{Provider: models.ProviderOpenAICompatible}
+			require.NoError(t, applyOpenAICompatibleForm(c, agent))
+			if mode == "" {
+				require.Empty(t, agent.ExtraBodyJSON)
+			} else {
+				var body map[string]map[string]bool
+				require.NoError(t, json.Unmarshal([]byte(agent.ExtraBodyJSON), &body))
+				require.Equal(t, map[string]map[string]bool{"reasoning": {"enabled": mode == "enabled"}}, body)
+			}
+		})
+	}
+}
+
+func TestManagedReasoningOAuthDiscovery(t *testing.T) {
+	var payload any
+	require.NoError(t, json.Unmarshal([]byte(`{"data":[{"id":"future-model","reasoning":{"supported":true,"can_disable":false,"default_enabled":true,"supported_efforts":["low","max"],"default_effort":"max","effort_requires_thinking":true}}]}`), &payload))
+	result := enrichOpenAICompatibleModels(payload, llmcustomauth.Config{})
+	require.Len(t, result, 1)
+	require.NotNil(t, result[0].Reasoning)
+	require.Equal(t, "max", result[0].Reasoning.DefaultEffort)
+}
+
+func TestManagedReasoningSavedAndReopened(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+	_, e, repo := setupTestHandler(t)
+	config := &models.LLMConfig{Name: "Managed reasoning", Provider: models.ProviderOpenAICompatible, Model: "future-model", PresetSlug: "openvibely", AuthMethod: models.AuthMethodOAuth, ExtraBodyJSON: `{"reasoning":{"enabled":false}}`, ReasoningEffort: ""}
+	require.NoError(t, repo.Create(t.Context(), config))
+	saved, err := repo.GetByID(t.Context(), config.ID)
+	require.NoError(t, err)
+	require.Equal(t, config.ExtraBodyJSON, saved.ExtraBodyJSON)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest("GET", "/models/"+config.ID+"/edit-details", nil))
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	var details modelEditDetails
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &details))
+	require.Equal(t, config.ExtraBodyJSON, details.ExtraBodyJSON)
+}
+
+func TestManagedReasoningFormDoesNotUseLocalModelRules(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+	h, _, _ := setupTestHandler(t)
+	for _, effort := range []string{"low", "high", "xhigh", "max", "future-effort"} {
+		form := modelValidationForm("Managed " + effort)
+		form.Set("provider", "openai_compatible_openvibely")
+		form.Set("model", "future-model")
+		form.Set("reasoning_effort", effort)
+		form.Set("managed_thinking", "enabled")
+		cfg := &models.LLMConfig{}
+		require.NoError(t, h.normalizeBrowserModelForm(t.Context(), ownerFormValues(form), cfg, modelFormOptions{mode: modelFormCreate}))
+		require.Equal(t, effort, cfg.ReasoningEffort)
+		require.JSONEq(t, `{"reasoning":{"enabled":true}}`, cfg.ExtraBodyJSON)
+	}
+}

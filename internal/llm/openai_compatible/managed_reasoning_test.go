@@ -1,0 +1,24 @@
+package openai_compatible
+
+import (
+	"testing"
+
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/stretchr/testify/require"
+)
+
+func TestManagedReasoningBypassesModelOverrides(t *testing.T) {
+	for _, model := range []string{"kimi-k2.6", "glm-5.3-flash", "deepseek-v4-flash", "ergo-1.0", "gemini-4-neon", "future-model"} {
+		t.Run(model, func(t *testing.T) {
+			_, body, err := compatibleRequestExtras(models.LLMConfig{PresetSlug: "openvibely", Model: model, ExtraBodyJSON: `{"reasoning":{"enabled":true}}`, ReasoningEffort: "high"})
+			require.NoError(t, err)
+			require.Equal(t, map[string]interface{}{"reasoning": map[string]interface{}{"enabled": true, "effort": "high"}}, body)
+		})
+	}
+	_, body, err := compatibleRequestExtras(models.LLMConfig{PresetSlug: "openvibely", Model: "kimi-k2.6"})
+	require.NoError(t, err)
+	require.Empty(t, body, "old managed configs must use upstream defaults, without native Kimi injection")
+	_, body, err = compatibleRequestExtras(models.LLMConfig{PresetSlug: "openvibely", Model: "deepseek-v4-flash", ExtraBodyJSON: `{"reasoning":{"enabled":false}}`})
+	require.NoError(t, err)
+	require.Equal(t, map[string]interface{}{"reasoning": map[string]interface{}{"enabled": false}}, body)
+}

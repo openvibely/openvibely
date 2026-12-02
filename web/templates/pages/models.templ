@@ -917,6 +917,16 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 </section>
 <section id="model-panel-generation" role="tabpanel" aria-labelledby="model-tab-generation" data-model-panel="generation" hidden>
 <div class="model-settings-grid">
+<div id="managed_thinking_field" class="form-control hidden">
+ @modelSettingLabel("Thinking", "model_managed_thinking", "managed_thinking_help", "Controls whether the model uses its thinking mode.")
+ <select id="model_managed_thinking" name="managed_thinking" class="select select-bordered" disabled onchange="updateManagedEffortAvailability()">
+  <option value="">Provider default</option>
+  <option value="enabled">On</option>
+  <option value="disabled">Off</option>
+ </select>
+ <span id="managed_thinking_always" class="hidden text-sm">Thinking always on</span>
+</div>
+
 							<div id="reasoning_effort_field" class="form-control hidden">
 								@modelSettingLabel("Reasoning effort", "model_reasoning_effort", "reasoning_effort_help", "Controls provider reasoning/thinking effort for supported models.")
                                 <select name="reasoning_effort" id="model_reasoning_effort" class="select select-bordered model-numeric-input"></select>
@@ -1448,7 +1458,68 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 				return 'high';
 			}
 
+                function updateManagedEffortAvailability() {
+                    var thinking = document.getElementById('model_managed_thinking');
+                    var effort = document.getElementById('model_reasoning_effort');
+                    if (thinking.dataset.managed !== 'true') return;
+                    effort.disabled = thinking.dataset.hasEfforts !== 'true' ||
+                        (thinking.value === 'disabled' && thinking.dataset.effortRequiresThinking === 'true');
+                }
+
+                function setManagedReasoningOptions(provider, model, selectedEffort) {
+                    var thinking = document.getElementById('model_managed_thinking');
+                    var field = document.getElementById('managed_thinking_field');
+                    var always = document.getElementById('managed_thinking_always');
+                    var effort = document.getElementById('model_reasoning_effort');
+                    var effortField = document.getElementById('reasoning_effort_field');
+                    var managed = isOpenAICompatibleProvider(provider) && openAICompatiblePresetForProvider(provider) === 'openvibely';
+                    thinking.dataset.managed = String(managed);
+                    field.classList.add('hidden');
+                    thinking.disabled = !managed;
+                    if (!managed) { delete thinking.dataset.model; return false; }
+                    var info = openAICompatibleDiscoveredModels[model] || {};
+                    var caps = info.reasoning;
+                    var sameModel = thinking.dataset.model === model;
+                    var initialized = sameModel && thinking.dataset.initialized === 'true';
+                    var savedEffort = sameModel ? (initialized ? effort.value : (thinking.dataset.savedEffort || effort.value || '')) : '';
+                    if (!sameModel) delete thinking.dataset.initialized;
+                    var savedThinking = sameModel ? thinking.value : '';
+                    thinking.dataset.model = model;
+                    thinking.dataset.savedEffort = savedEffort;
+                    effort.innerHTML = '';
+                    effort.add(new Option('Provider default', ''));
+                    effortField.classList.add('hidden');
+                    if (!caps || !caps.supported) {
+                        // Retain existing selections while discovery is loading or unavailable.
+                        if (savedEffort) effort.add(new Option(savedEffort, savedEffort));
+                        effort.value = savedEffort;
+                        effort.disabled = false;
+                        thinking.value = savedThinking;
+                        return true;
+                    }
+                    field.classList.remove('hidden');
+                    thinking.classList.toggle('hidden', !caps.can_disable);
+                    always.classList.toggle('hidden', !!caps.can_disable);
+                    thinking.value = initialized ? savedThinking :
+                        (caps.default_enabled === true ? 'enabled' : caps.default_enabled === false ? 'disabled' : '');
+                    if (!caps.can_disable) thinking.value = 'enabled';
+                    var efforts = caps.supported_efforts || [];
+                    efforts.forEach(function(value) { effort.add(new Option(reasoningEffortOptions[value] || value, value)); });
+                    effort.value = efforts.indexOf(savedEffort) !== -1 ? savedEffort : (initialized ? '' : (caps.default_effort || ''));
+                    thinking.dataset.initialized = 'true';
+                    effortField.classList.toggle('hidden', efforts.length === 0);
+                    thinking.dataset.hasEfforts = String(efforts.length > 0);
+                    thinking.dataset.effortRequiresThinking = String(caps.effort_requires_thinking === true);
+                    document.querySelector('label[for="model_reasoning_effort"]').textContent = 'Reasoning effort';
+                    var help = document.getElementById('reasoning_effort_help');
+                    help.dataset.modelSettingHelp = 'Controls how much reasoning effort the model uses. Choices are supplied by OpenVibely.';
+                    help.setAttribute('aria-label', help.dataset.modelSettingHelp);
+                    updateManagedEffortAvailability();
+                    return true;
+                }
+
 				function setReasoningEffortOptions(provider, model, selectedEffort) {
+                    if (setManagedReasoningOptions(provider, model, selectedEffort)) return;
 					var reasoningField = document.getElementById('reasoning_effort_field');
 					var reasoningSelect = document.getElementById('model_reasoning_effort');
 					var reasoningLabel = document.querySelector('label[for="model_reasoning_effort"]');
@@ -2725,6 +2796,15 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 						document.getElementById('model_auto_start_tasks').checked = autoStartTasks;
 
 					document.getElementById('model_submit_btn').textContent = 'Save';
+                var managedThinking = document.getElementById('model_managed_thinking');
+                managedThinking.dataset.model = model;
+                managedThinking.dataset.savedEffort = reasoningEffort;
+                managedThinking.dataset.initialized = 'true';
+                var savedReasoning = {};
+                try { savedReasoning = (JSON.parse(extraBodyJSON || '{}').reasoning || {}); } catch (_) {}
+                managedThinking.value = savedReasoning.enabled === true ? 'enabled' : savedReasoning.enabled === false ? 'disabled' : '';
+                document.getElementById('model_reasoning_effort').innerHTML = '';
+                document.getElementById('model_reasoning_effort').add(new Option(reasoningEffort || 'Provider default', reasoningEffort));
 				toggleProviderFields(model, reasoningEffort);
 					document.getElementById('model_service_tier').value = serviceTier;
 					document.getElementById('model_fast_mode').checked = serviceTier === 'priority';
@@ -3222,6 +3302,12 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 					document.getElementById('model_compatible_auth_header_prefix').value = 'Bearer ';
 					document.getElementById('model_compatible_extra_headers').value = '';
 					document.getElementById('model_compatible_extra_body').value = '';
+                    var managedThinking = document.getElementById('model_managed_thinking');
+                    delete managedThinking.dataset.model;
+                    delete managedThinking.dataset.savedEffort;
+                    delete managedThinking.dataset.initialized;
+                    managedThinking.value = '';
+
 						document.getElementById('model_custom_authorize_url').value = '';
 						document.getElementById('model_custom_token_url').value = '';
 						document.getElementById('model_custom_oauth_client_id').value = '';

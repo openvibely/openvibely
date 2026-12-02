@@ -571,6 +571,23 @@ func compatibleRequestExtras(agent models.LLMConfig) (map[string]string, map[str
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse extra body JSON: %w", err)
 	}
+	if agent.PresetSlug == "openvibely" {
+		// Managed capabilities are supplied by Hosted. Bypass all model-name overrides.
+		if body == nil {
+			body = make(map[string]interface{})
+		}
+		reasoning, _ := body["reasoning"].(map[string]interface{})
+		if reasoning == nil {
+			reasoning = make(map[string]interface{})
+		}
+		if effort := strings.TrimSpace(agent.ReasoningEffort); effort != "" {
+			reasoning["effort"] = effort
+		}
+		if len(reasoning) > 0 {
+			body["reasoning"] = reasoning
+		}
+		return headers, body, nil
+	}
 	if models.IsGigaChat4(agent.Model) {
 		if body == nil {
 			body = make(map[string]interface{})

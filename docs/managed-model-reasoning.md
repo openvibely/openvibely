@@ -1,0 +1,43 @@
+# Managed model thinking settings
+
+OpenVibely's managed preset reads `reasoning` metadata from Hosted's
+`GET /inference/v1/models`. Model names do not determine its thinking controls.
+
+```json
+{
+  "id": "example-model",
+  "reasoning": {
+    "supported": true,
+    "can_disable": true,
+    "supported_efforts": ["high", "max"],
+    "effort_requires_thinking": true
+  }
+}
+```
+
+Optional `default_enabled` and `default_effort` initialize new configurations.
+When absent, the UI offers Provider default. Existing saved selections take
+precedence. The effort selector is hidden for an empty list. Thinking is displayed
+as always on when `can_disable` is false. The effort selector is disabled (and
+omitted from form submission) when thinking is off and effort requires thinking.
+
+The managed form stores `reasoning.enabled` in the existing `ExtraBodyJSON` column
+and the selected effort in `ReasoningEffort`. There is no schema migration. At
+request time the adapter combines them into a portable `reasoning` object. Hosted
+validates the combination and forwards it upstream. This path bypasses local
+model-specific request overrides, including the automatic Kimi thinking rule.
+Other providers keep their existing behavior.
+
+Both OAuth discovery (desktop/local web) and workspace credential discovery
+(hosted web) retain the same metadata. The backend is authoritative: browser
+metadata is for presentation, not permission to use unsupported settings.
+
+Deploy the matching Hosted capability/validation update before this OV update.
+No new Compose variables are required. Hosted owns the model definitions and
+source references in its `docs/managed-inference.md`.
+
+Validation includes metadata parsing for both discovery paths, configuration
+persistence, managed request construction, and modal state transitions using
+arbitrary model IDs. Live upstream checks on 2026-12-02 accepted all 17 supported
+setting combinations; each of the five models completed a streaming tool call.
+These calls check API compatibility, not the model's internal reasoning depth.
