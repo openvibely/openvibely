@@ -20,6 +20,13 @@ func TestBrowserFunctional_SharedTooltips(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL, "shared-tooltips", func(b *composerFocusCDP) {
 		b.waitFor("tooltip controller ready", `typeof window.openVibelyTooltip`, "object")
+		b.evaluate(`var splash=document.createElement('div');splash.id='ov-splash';document.body.appendChild(splash);var startupControl=document.getElementById('native');startupControl.focus();startupControl.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));startupControl.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));window.splashHintHidden=null;setTimeout(()=>window.splashHintHidden=document.getElementById('ov-shared-tooltip').hidden,500);'startup'`)
+		b.waitFor("startup focus and hover cannot show tooltip over splash", `String(window.splashHintHidden)`, "true")
+		b.evaluate(`splash.classList.add('ov-splash-out');window.openVibelyTooltip.show(startupControl,'Startup hint');'fading'`)
+		b.waitFor("tooltip stays hidden during splash fade", `String(document.getElementById('ov-shared-tooltip').hidden)`, "true")
+		b.evaluate(`splash.remove();startupControl.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));'ready'`)
+		b.waitFor("tooltip works after splash removal", `String(!document.getElementById('ov-shared-tooltip').hidden)`, "true")
+		b.evaluate(`window.openVibelyTooltip.close();startupControl.blur();'reset'`)
 		b.evaluate(`var card=document.createElement('div');card.dataset.ovTooltip='Select tasks (Command+click)';card.innerHTML='<button data-kanban-menu-trigger aria-label="More actions"><svg><path/></svg></button>';document.body.appendChild(card);card.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));'card'`)
 		b.waitFor("card selection hint visible", `String(!document.getElementById('ov-shared-tooltip').hidden)`, "true")
 		b.evaluate(`var kebab=card.querySelector('button'),icon=kebab.querySelector('path');card.dispatchEvent(new PointerEvent('pointerout',{bubbles:true,relatedTarget:icon}));icon.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));'kebab'`)
