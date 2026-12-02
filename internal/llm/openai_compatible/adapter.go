@@ -402,11 +402,7 @@ func (a *Adapter) callTaskStreaming(ctx context.Context, req llmcontracts.AgentR
 
 	contextWindow, maxOutput := compatibleResolvedLimits(req.Agent)
 	resp, err := client.SendCompletions(ctx, fullPrompt, &openaiclient.CompletionsOptions{
-		ManagedInference: req.Agent.PresetSlug == "openvibely",
-		OnCreditWait: func() {
-			llmstream.WriteEvent(sw, llmstream.Event{Type: llmstream.EventRawOutput, Text: "\n[OpenVibely] Waiting for model credit. Add credit in Models → OpenVibely to resume.\n"}, false)
-			sw.Flush()
-		},
+		ManagedInference:         req.Agent.PresetSlug == "openvibely",
 		OnReplayChanged:          a.replayChangesSaver(ctx, req.ExecID),
 		OnToolBoundarySteering:   llmcontracts.SteeringCallbackFromContext(ctx),
 		ContinueFromHistory:      llmcontracts.HistoryContinuationFromContext(ctx),
@@ -475,11 +471,7 @@ func (a *Adapter) callChatStreaming(ctx context.Context, req llmcontracts.AgentR
 	disableTools := req.DisableTools || (!req.Followup && req.ChatMode != models.ChatModePlan && llmcontracts.RuntimeToolsFromContext(ctx) == nil)
 	contextWindow, maxOutput := compatibleResolvedLimits(req.Agent)
 	resp, err := client.SendCompletions(ctx, req.Message, &openaiclient.CompletionsOptions{
-		ManagedInference: req.Agent.PresetSlug == "openvibely",
-		OnCreditWait: func() {
-			llmstream.WriteEvent(sw, llmstream.Event{Type: llmstream.EventRawOutput, Text: "\n[OpenVibely] Waiting for model credit. Add credit in Models → OpenVibely to resume.\n"}, false)
-			sw.Flush()
-		},
+		ManagedInference:       req.Agent.PresetSlug == "openvibely",
 		OnReplayChanged:        a.replayChangesSaver(ctx, req.ExecID),
 		OnToolBoundarySteering: llmcontracts.SteeringCallbackFromContext(ctx),
 		ContinueFromHistory:    llmcontracts.HistoryContinuationFromContext(ctx),

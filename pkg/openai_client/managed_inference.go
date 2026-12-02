@@ -11,13 +11,12 @@ import (
 	"github.com/openvibely/openvibely/internal/httpretry"
 )
 
-// A refused request has not consumed the key. Keep the same turn and key while
-// waiting, so completed tool calls are never repeated to recover model credit.
+// Retry temporary concurrency refusals with the same key. Credit failures return
+// immediately through the normal HTTP error path.
 func (c *Client) doCompletionsRequest(ctx context.Context, endpoint string, build func() (*http.Request, error), opts *CompletionsOptions) (*http.Response, error) {
-	notified := false
 	for {
 		resp, err := c.doWithOAuthRecovery(ctx, endpoint, c.oauthUnauthorizedHandler != nil, build)
-		if err != nil || !opts.ManagedInference || (resp.StatusCode != 402 && resp.StatusCode != 429) {
+		if err != nil || !opts.ManagedInference || resp.StatusCode != http.StatusTooManyRequests {
 			return resp, err
 		}
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -28,25 +27,16 @@ func (c *Client) doCompletionsRequest(ctx context.Context, endpoint string, buil
 		resp.Body = io.NopCloser(bytes.NewReader(body))
 		var failure struct {
 			Error struct {
-				Code      string
 				Retryable bool
 			}
 		}
 		if json.Unmarshal(body, &failure) != nil {
 			return resp, nil
 		}
-		delay := 15 * time.Second
-		switch {
-		case resp.StatusCode == 402 && failure.Error.Code == "insufficient_allowance":
-			if !notified && opts.OnCreditWait != nil {
-				opts.OnCreditWait()
-				notified = true
-			}
-		case resp.StatusCode == 429 && failure.Error.Retryable:
-			delay = httpretry.Backoff(0, resp, time.Second)
-		default:
+		if !failure.Error.Retryable {
 			return resp, nil
 		}
+		delay := httpretry.Backoff(0, resp, time.Second)
 		resp.Body.Close()
 		timer := time.NewTimer(delay)
 		select {

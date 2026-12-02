@@ -33,7 +33,6 @@ import (
 // CompletionsOptions configures a /v1/chat/completions call with tool use.
 type CompletionsOptions struct {
 	ManagedInference  bool
-	OnCreditWait      func()
 	managedRequestKey string
 	preparedMessages  *requestjson.Field
 	preparedTools     *requestjson.Field
