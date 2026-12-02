@@ -285,6 +285,14 @@ func (h *Handler) renderLoginPage(c echo.Context, status int, username, nextValu
   <title>Login - OpenVibely</title>
   <link href="` + static.URL("app.css") + `" rel="stylesheet" type="text/css" />
   <link href="` + static.URL("app-utilities.css") + `" rel="stylesheet" type="text/css" />
+  <style>
+    /* A rounded focus ring also works in older WebViews without modern color syntax. */
+    form[action="/login"] .input:focus {
+      outline: none;
+      border-color: #7480ff;
+      box-shadow: 0 0 0 1px #7480ff;
+    }
+  </style>
 </head>
 <body class="min-h-screen bg-base-200 flex items-center justify-center p-6">
   <div class="card w-full max-w-md bg-base-100 shadow-xl border border-base-300">

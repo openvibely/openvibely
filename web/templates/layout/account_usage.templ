@@ -37,16 +37,18 @@ templ AccountUsageRail() {
 .rail-account[aria-expanded="true"],
 :is(#rail-more, #sidebar [data-plugin-nav-overflow] > button):hover,
 :is(#rail-more, #sidebar [data-plugin-nav-overflow] > button)[aria-expanded="true"] {
+  background: rgba(128, 128, 128, 0.08);
   background: oklch(var(--bc) / 0.06);
 }
 .rail-account:is(:hover, :active, :focus-visible, [aria-expanded="true"]),
 :is(#rail-more, #sidebar [data-plugin-nav-overflow] > button):is(:hover, :active, :focus-visible, [aria-expanded="true"]) {
+  color: var(--ov-text, inherit);
   color: oklch(var(--bc));
-  --ov-usage-remaining: currentColor;
+  --ov-usage-remaining-opacity: 1;
 }
 .rail-account:focus-visible,
 :is(#rail-more, #sidebar [data-plugin-nav-overflow] > button):focus-visible {
-  outline: 2px solid var(--ov-focus, oklch(var(--p)));
+  outline: 2px solid var(--ov-focus, #7480ff);
   outline-offset: 2px;
 }
 .rail-account svg {
@@ -56,20 +58,30 @@ templ AccountUsageRail() {
 .rail-account text,
 [data-meter-preview] text {
   fill: var(--ov-usage-remaining);
+  fill-opacity: var(--ov-usage-remaining-opacity);
   font: 700 10.5px system-ui;
 }
 :root {
-  --ov-usage-remaining: oklch(var(--bc) / 0.75);
-  --ov-usage-used: oklch(var(--bc) / 0.12);
+  /* Keep SVG paint compatible with older WebKit; apply alpha separately. */
+  --ov-usage-remaining: var(--ov-text, currentColor);
+  --ov-usage-used: var(--ov-text, currentColor);
+  --ov-usage-remaining-opacity: 0.75;
+  --ov-usage-used-opacity: 0.12;
 }
+[fill="var(--ov-usage-remaining)"] { fill-opacity: var(--ov-usage-remaining-opacity); }
+[fill="var(--ov-usage-used)"] { fill-opacity: var(--ov-usage-used-opacity); }
+[stroke="var(--ov-usage-remaining)"] { stroke-opacity: var(--ov-usage-remaining-opacity); }
+[stroke="var(--ov-usage-used)"] { stroke-opacity: var(--ov-usage-used-opacity); }
 [data-color-theme-kind^="high-contrast"] {
-  --ov-usage-remaining: currentColor;
-  --ov-usage-used: oklch(var(--bc) / 0.4);
+  --ov-usage-remaining-opacity: 1;
+  --ov-usage-used-opacity: 0.4;
 }
 @media (forced-colors: active) {
-  .rail-account {
+  .rail-account, [data-meter-preview], #rail-account-popup {
     --ov-usage-remaining: CanvasText;
     --ov-usage-used: GrayText;
+    --ov-usage-remaining-opacity: 1;
+    --ov-usage-used-opacity: 1;
     forced-color-adjust: none;
   }
 }
@@ -145,11 +157,13 @@ templ AccountUsageRail() {
 }
 .rail-usage-track > span {
   background: var(--ov-usage-used);
+  opacity: var(--ov-usage-used-opacity);
 }
 .rail-usage-track::after {
   content: "";
   flex: 1;
   background: var(--ov-usage-remaining);
+  opacity: var(--ov-usage-remaining-opacity);
 }
 .rail-usage-resets,
 .rail-usage-footer {
