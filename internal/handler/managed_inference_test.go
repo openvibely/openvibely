@@ -13,7 +13,7 @@ import (
 )
 
 func TestManagedInferencePreset(t *testing.T) {
-	t.Setenv("AUTH_MODE", "local")
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	form := url.Values{"provider": {"openai_compatible_openvibely"}, "preset_slug": {"openvibely"}, "base_url": {"https://untrusted.test"}, "oauth_token_url": {"https://untrusted.test/token"}}
 	req := httptest.NewRequest("POST", "/models", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -33,7 +33,8 @@ func TestManagedInferencePreset(t *testing.T) {
 	require.Equal(t, "form", cfg.TokenRequestFormat)
 }
 func TestManagedInferenceWorkspaceCredentialStaysOutOfModel(t *testing.T) {
-	t.Setenv("AUTH_MODE", "hosted_sso")
+	t.Setenv("AUTH_MODE", "")
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "true")
 	t.Setenv("OPENVIBELY_HOSTED_CONTROL_URL", "https://openvibely.ai")
 	t.Setenv("OPENVIBELY_HOSTED_AGENT_TOKEN", "workspace-secret")
 	agent := &models.LLMConfig{}
@@ -44,7 +45,7 @@ func TestManagedInferenceWorkspaceCredentialStaysOutOfModel(t *testing.T) {
 }
 
 func TestManagedInferenceModalStartsOAuth(t *testing.T) {
-	t.Setenv("AUTH_MODE", "local")
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	t.Setenv("OAUTH_REDIRECT_MODE", "localhost_manual")
 	_, e, _ := setupTestHandler(t)
 	form := url.Values{"provider": {"openai_compatible"}, "preset_slug": {"openvibely"}, "custom_auth_method": {"oauth"}, "name": {"OpenVibely"}}
