@@ -102,6 +102,11 @@ func TestAutomationEnvelopeUsesInvocationIdentityBeforeExecution(t *testing.T) {
 	principal, ok := models.PrincipalFromContext(restored)
 	require.True(t, ok)
 	require.Equal(t, user.UserID, principal.UserID)
+	github := personalServiceForTest(t)
+	github.personalConnections.(*personalConnectionTestStore).rows[user.UserID] = models.GitHubConnection{PAT: "invocation-token"}
+	credential, err := github.createOperationAccessToken(restored, "https://api.github.com")
+	require.NoError(t, err)
+	require.Equal(t, "invocation-token", credential, "automation must use the restored invocation user, not the task owner")
 	require.NoError(t, f.stores.ProjectAccess.SetMember(ctx, models.BootstrapUserID, f.project.ID, user.UserID, ""))
 	_, err = worker.automationPrincipalContext(owner, *envelope, "")
 	require.ErrorIs(t, err, authz.ErrDenied)
