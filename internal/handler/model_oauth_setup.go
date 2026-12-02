@@ -79,7 +79,7 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 
 	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 1<<20)
 	provider, auth := resolveFormProviderAndAuth(c)
-	if provider == models.ProviderOpenAICompatible {
+	if provider == models.ProviderOpenAICompatible && c.FormValue("preset_slug") != "openvibely" {
 		auth = models.AuthMethod(c.FormValue("custom_auth_method"))
 	}
 	if auth != models.AuthMethodOAuth || (provider != models.ProviderOpenAI && provider != models.ProviderAnthropic && provider != models.ProviderGemini && provider != models.ProviderOpenAICompatible) {
@@ -109,7 +109,7 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 		if err := applyOpenAICompatibleForm(c, config); err != nil {
 			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 		}
-		if config.PresetSlug != "custom" {
+		if config.PresetSlug != "custom" && config.PresetSlug != "openvibely" {
 			return echo.NewHTTPError(http.StatusBadRequest, "This sign-in is for custom OAuth endpoints.")
 		}
 	}

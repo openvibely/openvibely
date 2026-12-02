@@ -547,6 +547,7 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 									<option value="openai_compatible_xiaomi_mimo">Xiaomi MiMo</option>
 									<option value="openai_compatible_inferrs">Inferrs Local</option>
 									<option value="openai_compatible_ds4">ds4 Local</option>
+									<option value="openai_compatible_openvibely">OpenVibely</option>
 									<option value="openai_compatible_custom">Custom OpenAI-Compatible</option>
 									<option value="ollama">Ollama</option>
 								</optgroup>
@@ -758,6 +759,7 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 									<label class="label cursor-pointer justify-start gap-2"><input id="model_custom_allow_private_endpoints" name="custom_allow_private_endpoints" type="checkbox" class="checkbox checkbox-sm" onchange="scheduleAutoDiscoverOpenAICompatibleModels()"/><span class="label-text">Allow private/local endpoint access for this model (requires server policy)</span></label>
 								</div>
 								<input type="hidden" name="oauth_setup_session" id="model_oauth_setup_session"/>
+<div id="managed_inference_account" class="hidden mb-3"><span id="managed_inference_balance"></span> <a id="managed_inference_billing" href="https://openvibely.ai/billing/inference" target="_blank" rel="noopener noreferrer">Add credit</a> <button type="button" class="btn btn-sm" onclick="loadManagedInferenceAccount()">Refresh balance</button></div>
 <div id="model_oauth_setup" class="hidden mb-3">
 							<button type="button" class="btn btn-outline" data-desktop={ fmt.Sprintf("%t", desktopMode) } onclick="startCustomModelOAuth(this)">Connect OAuth</button>
 							<span id="model_oauth_setup_status" class="text-sm" role="status" aria-live="polite">Sign in to load your models.</span>
@@ -1591,7 +1593,36 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 					if (field) field.classList.toggle('hidden', !supported);
 					if (input) input.disabled = !supported;
 				}
-				var openAICompatiblePresetDefaults = {
+				var managedWorkspace = false;
+                async function loadManagedInferenceAccount() {
+                    if (openAICompatiblePresetForProvider(document.getElementById('model_provider').value) !== 'openvibely') return;
+                    var headers = {};
+                    var session = document.getElementById('model_oauth_setup_session').value;
+                    if (session) headers['X-Model-OAuth-Setup'] = session;
+                    var id = document.getElementById('model_config_id').value;
+                    var box = document.getElementById('managed_inference_account');
+                    box.classList.remove('hidden');
+                    try {
+                        var response = await fetch('/models/openvibely/account?config_id=' + encodeURIComponent(id), {headers:headers});
+                        var account = await response.json();
+                        if (openAICompatiblePresetForProvider(document.getElementById('model_provider').value) !== 'openvibely') return;
+                        if (!response.ok) throw Error(account.message || 'Unable to load model credit.');
+                        managedWorkspace = account.hosted;
+                        document.getElementById('model_oauth_setup').classList.toggle('hidden', managedWorkspace);
+                        document.getElementById('managed_inference_billing').hidden = !account.connected;
+                        if (account.billing_url) document.getElementById('managed_inference_billing').href = account.billing_url;
+                        var balance = account.balance || {};
+                        document.getElementById('managed_inference_balance').textContent = account.connected ? 'Model credit: $' + (((balance.included_micro_usd || 0) + (balance.purchased_micro_usd || 0))/1000000).toFixed(2) : 'Connect your OpenVibely account to use models.';
+                        if (balance.period_end) document.getElementById('managed_inference_balance').textContent += ' · Included credit expires ' + new Date(balance.period_end * 1000).toLocaleDateString();
+                        if (account.hosted) {
+                            document.getElementById('model_base_url').value = account.base_url;
+                            document.getElementById('model_custom_models_url').value = account.base_url + '/models';
+                            discoverOpenAICompatibleModels();
+                        }
+                    } catch (error) { document.getElementById('managed_inference_balance').textContent = error.message; }
+                }
+                var openAICompatiblePresetDefaults = {
+ openvibely: 'https://openvibely.ai/inference/v1',
 					openrouter: 'https://openrouter.ai/api/v1/',
 					nvidia_nim: 'https://integrate.api.nvidia.com/v1/',
 					vllm: 'http://127.0.0.1:8000/v1/',
@@ -1719,7 +1750,7 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 										var state = await result.json();
 										if (generation !== modelOAuthSetupGeneration) return;
 										if (!result.ok) throw Error(state.message || state.error || 'Sign-in expired. Connect OAuth again.');
-										if (state.connected) {status.textContent='Connected';discoverOpenAICompatibleModels();return;}
+										if (state.connected) {status.textContent='Connected';discoverOpenAICompatibleModels();loadManagedInferenceAccount();return;}
 										if (state.progress) status.textContent=state.progress;
 										if (Date.now() >= deadline) throw Error('Sign-in expired. Connect OAuth again.');
 										setTimeout(poll,1000);
@@ -1826,7 +1857,7 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 							var provider = document.getElementById('model_provider').value;
 							var compatible = isOpenAICompatibleProvider(provider);
 							var discovery = provider === 'ollama' || (compatible && isDiscoverableOpenAICompatiblePreset());
-							document.getElementById('model_oauth_setup').classList.toggle('hidden', !(compatible && openAICompatiblePresetForProvider(provider) === 'custom' && document.getElementById('model_custom_auth_method').value === 'oauth'));
+							document.getElementById('model_oauth_setup').classList.toggle('hidden', !(compatible && ['custom', 'openvibely'].includes(openAICompatiblePresetForProvider(provider)) && document.getElementById('model_custom_auth_method').value === 'oauth' && !(openAICompatiblePresetForProvider(provider) === 'openvibely' && managedWorkspace)));
 							document.getElementById('model_id').required = discovery;
 							document.getElementById('model_openai_compatible_custom_model').required = compatible && !discovery;
 							document.getElementById('model_refresh').classList.toggle('hidden', !discovery);
@@ -2332,6 +2363,7 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 								status.classList.remove('text-error');
 							status.textContent = 'Loading models…';
 						var params = new URLSearchParams({base_url: baseURL});
+ if (openAICompatiblePresetForProvider(provider) === 'openvibely') params.set('preset', 'openvibely');
 							var configID = document.getElementById('model_config_id').value.trim();
 							var modelsURL = document.getElementById('model_custom_models_url').value.trim();
 							var form = document.getElementById('model_form');
@@ -2341,7 +2373,7 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 									 modelsURL !== (form.dataset.originalModelsUrl || ''));
 								var preset = document.getElementById('model_openai_compatible_preset').value || 'custom';
 								var customAuthMethod = document.getElementById('model_custom_auth_method').value;
-							if (preset === 'custom' && customAuthMethod === 'oauth') {
+							if (['custom', 'openvibely'].includes(preset) && customAuthMethod === 'oauth' && !managedWorkspace) {
 								var setupSession = document.getElementById('model_oauth_setup_session').value;
 								if (setupSession) {
 									configID = '';
@@ -3024,22 +3056,34 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 					var methodInput = document.getElementById('model_custom_auth_method');
 					var showCustom = canonicalProvider(provider) === 'openai_compatible' && preset === 'custom';
 					document.getElementById('custom_auth_type_field').classList.toggle('hidden', !showCustom);
-                    methodInput.disabled = !showCustom;
-                    if (!showCustom) methodInput.value = 'api_key';
+                    var managed = preset === 'openvibely';
+                    document.querySelector('#model_oauth_setup button').textContent = managed ? 'Connect OpenVibely' : 'Connect OAuth';
+                    methodInput.disabled = !showCustom && !managed;
+                    if (managed) methodInput.value = 'oauth';
+                    else if (!showCustom) methodInput.value = 'api_key';
 					var method = methodInput.value;
-					if (!showCustom || method !== 'oauth') resetModelOAuthSetup();
+					if ((!showCustom && !managed) || method !== 'oauth') resetModelOAuthSetup();
 					if (root) root.classList.toggle('hidden', !showCustom);
 					if (oauthFields) oauthFields.classList.toggle('hidden', !showCustom || method !== 'oauth');
 					if (root) root.querySelectorAll('input, select, textarea').forEach(function(el) { el.disabled = !showCustom; });
 					if (oauthFields) oauthFields.querySelectorAll('input, select, textarea').forEach(function(el) { el.disabled = !showCustom || method !== 'oauth'; });
 					var apiKeyField = document.getElementById('api_key_field');
 					if (apiKeyField && canonicalProvider(provider) === 'openai_compatible') {
-						apiKeyField.classList.toggle('hidden', showCustom && method === 'oauth');
+						apiKeyField.classList.toggle('hidden', managed || (showCustom && method === 'oauth'));
 					}
-					updateOAuthConnectionAction();
-				}
+					if (managed) {
+                        document.getElementById('model_base_url_field').classList.add('hidden');
+                        document.getElementById('model_base_url').value = 'https://openvibely.ai/inference/v1';
+                        document.getElementById('model_custom_models_url').value = 'https://openvibely.ai/inference/v1/models';
+                    }
+                    updateOAuthConnectionAction();
+                    updateModelConnectionControls();
+                    managedWorkspace = false;
+                    document.getElementById('managed_inference_account').classList.toggle('hidden', !managed);
+                    if (managed) loadManagedInferenceAccount();
+                }
 
-				function toggleSubscriptionMethodFields() {
+                function toggleSubscriptionMethodFields() {
 					var method = document.getElementById('model_auth_method').value;
 					var subscriptionInfoOauth = document.getElementById('subscription_info_oauth');
 					if (method === 'oauth') {
