@@ -1705,7 +1705,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			<div class="flex items-center justify-between gap-2 pt-2 min-w-0 max-w-full overflow-hidden">
 				<div data-composer-options class="flex items-center gap-1 min-w-0 flex-1">
                     if config.ProjectDestinations != nil {
-                        <div class="relative inline-flex min-w-0">
+                        <div class="relative inline-flex min-w-0" hidden?={ len(composerServers(ctx, config)) == 1 }>
                             <button type="button" data-composer-server class="chat-custom-select-btn btn btn-ghost btn-xs h-7 min-h-0 text-xs font-normal opacity-50 hover:opacity-100 rounded-lg flex items-center gap-1 px-2" data-placeholder="Select a server" aria-label="Select a server" aria-haspopup="listbox" aria-expanded="false"><span class="chat-custom-select-label truncate flex-1 min-w-0 pointer-events-none">Select a server</span><svg class="flex-shrink-0 pointer-events-none" xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
                             <ul class="chat-custom-select-options" style="display:none" aria-hidden="true">
                                 for _, group := range composerServers(ctx, config) {
@@ -3289,6 +3289,9 @@ templ ChatInputForm(config ChatInputFormConfig) {
                             if (!recoveringDestination && projectSelect.dataset.localEnabled !== 'false') selectedServer = 'local';
                             else if (servers.length === 1) selectedServer = servers[0].dataset.value;
                         }
+                        // A sole server is selected automatically; only projects still
+                        // require a choice in All projects. Recheck after catalog changes.
+                        serverSelect.parentElement.hidden = servers.length === 1 && !!selectedServer;
                         options.forEach(function(option) { option.hidden = option.dataset.destinationServer !== selectedServer; });
                         projectSelect.parentElement.hidden = !selectedServer;
                         if (selectedServer) window._setChatCustomSelectValue(serverSelect, selectedServer);
