@@ -509,6 +509,16 @@ func (a *Adapter) callChatStreaming(ctx context.Context, req llmcontracts.AgentR
 }
 
 func compatibleTemperature(agent models.LLMConfig) float64 {
+	if agent.PresetSlug == "openvibely" {
+		var extras map[string]interface{}
+		_ = json.Unmarshal([]byte(agent.ExtraBodyJSON), &extras)
+		if supported, known := extras["_ov_temperature_supported"].(bool); known && !supported {
+			return openaiclient.OmittedTemperature()
+		}
+		// Preserve existing configurations before their first metadata refresh.
+		// Hosted strips temperature when unsupported by the selected model.
+		return agent.Temperature
+	}
 	// Kimi models use model-defined fixed temperatures. Detect the model rather
 	// than the preset so manually configured Moonshot endpoints behave correctly.
 	if isKimiModel(agent.Model) {
@@ -573,6 +583,8 @@ func compatibleRequestExtras(agent models.LLMConfig) (map[string]string, map[str
 	}
 	if agent.PresetSlug == "openvibely" {
 		// Managed capabilities are supplied by Hosted. Bypass all model-name overrides.
+		delete(body, "_ov_temperature_supported")
+		delete(body, "temperature")
 		if body == nil {
 			body = make(map[string]interface{})
 		}

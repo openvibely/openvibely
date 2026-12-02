@@ -920,7 +920,7 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 <input type="hidden" id="model_managed_reasoning_state" name="managed_reasoning_state" value="pending" disabled/>
 <div id="managed_thinking_field" class="form-control hidden">
  @modelSettingLabel("Thinking", "model_managed_thinking", "managed_thinking_help", "Controls whether the model uses its thinking mode.")
- <select id="model_managed_thinking" name="managed_thinking" class="select select-bordered" disabled onchange="delete this.dataset.defaultPending; updateManagedEffortAvailability()">
+ <select id="model_managed_thinking" name="managed_thinking" class="select select-bordered" disabled onchange="delete this.dataset.defaultPending; updateManagedEffortAvailability(); updateTemperatureField(document.getElementById('model_provider').value, this.dataset.model)">
   <option value="enabled">On</option>
   <option value="disabled">Off</option>
  </select>
@@ -938,6 +938,7 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
  </div>
  <div id="model_temperature_field" class="form-control">
 							@modelSettingLabel("Temperature", "model_temperature", "model_temperature_help", "Controls randomness. Leave the default unless you want more varied responses.")
+							<input type="hidden" id="model_managed_temperature_state" name="managed_temperature_state" value="pending" disabled/>
 							<input type="text" inputmode="decimal" pattern="[0-9]*.?[0-9]*" id="model_temperature" name="temperature" class="input input-bordered model-numeric-input" value="0" placeholder="0–1"/>
 						</div>
 					<input type="hidden" id="model_provider_context_window" name="provider_context_window" value="0"/>
@@ -1675,13 +1676,25 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
 					return normalizedModel.indexOf('kimi-') !== 0;
 				}
 
-				function updateTemperatureField(provider, model) {
-					var supported = modelSupportsTemperature(provider, model);
-					var field = document.getElementById('model_temperature_field');
-					var input = document.getElementById('model_temperature');
-					if (field) field.classList.toggle('hidden', !supported);
-					if (input) input.disabled = !supported;
-				}
+                function updateTemperatureField(provider, model) {
+                    var field = document.getElementById('model_temperature_field');
+                    var input = document.getElementById('model_temperature');
+                    var state = document.getElementById('model_managed_temperature_state');
+                    var managed = isOpenAICompatibleProvider(provider) && openAICompatiblePresetForProvider(provider) === 'openvibely';
+                    state.disabled = !managed;
+                    var supported = modelSupportsTemperature(provider, model);
+                    if (managed) {
+                        var info = openAICompatibleDiscoveredModels[model];
+                        var caps = info && info.temperature;
+                        var thinking = document.getElementById('model_managed_thinking');
+                        supported = !!caps && caps.supported === true &&
+                            (!caps.requires_thinking_disabled || thinking.value === 'disabled');
+                        state.value = !info ? 'pending' : supported ? 'supported' : 'unsupported';
+                    }
+                    field.classList.toggle('hidden', !supported);
+                    input.disabled = !supported;
+                }
+
 				var managedWorkspace = false;
                 async function loadManagedInferenceAccount() {
                     if (openAICompatiblePresetForProvider(document.getElementById('model_provider').value) !== 'openvibely') return;

@@ -49,3 +49,32 @@ Missing reasoning metadata or `supported` other than true means unsupported.
 Missing/empty effort choices mean no effort support. Saving clears unsupported
 settings. Discovery must complete before saving; pending or failed discovery does
 not erase saved choices. OAuth sign-in can still start before discovery.
+
+## Temperature
+
+Hosted supplies support metadata, not temperature values or defaults:
+
+```json
+{
+  "temperature": {
+    "supported": true,
+    "requires_thinking_disabled": true
+  }
+}
+```
+
+Missing metadata or `supported: false` hides the control and omits temperature.
+When `requires_thinking_disabled` is true, temperature is available only with
+thinking Off. OV keeps the existing `LLMConfig.Temperature` value and default 0.
+Discovery and thinking changes never choose, reset, or overwrite that value.
+
+The form saves only an internal `_ov_temperature_supported` flag in the existing
+extras column, alongside reasoning settings. This flag is removed before sending
+requests; it is not a provider parameter. The temperature value stays in its
+original column. Older configurations without the flag still send their saved
+value, and Hosted removes it where unsupported. After discovery, saving records
+explicit support or non-support. Pending discovery preserves settings and blocks
+saving; OAuth setup remains available.
+
+No database migration or Compose changes are needed. Other presets keep their
+existing behavior.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -312,11 +313,17 @@ type managedReasoningCapabilities struct {
 	EffortRequiresThinking bool     `json:"effort_requires_thinking"`
 }
 
+type managedTemperatureCapabilities struct {
+	Supported                bool `json:"supported"`
+	RequiresThinkingDisabled bool `json:"requires_thinking_disabled"`
+}
+
 type openAICompatibleModelInfo struct {
-	ID              string                        `json:"id"`
-	ContextLength   int                           `json:"context_length,omitempty"`
-	MaxOutputTokens int                           `json:"max_output_tokens,omitempty"`
-	Reasoning       *managedReasoningCapabilities `json:"reasoning,omitempty"`
+	ID              string                          `json:"id"`
+	ContextLength   int                             `json:"context_length,omitempty"`
+	MaxOutputTokens int                             `json:"max_output_tokens,omitempty"`
+	Reasoning       *managedReasoningCapabilities   `json:"reasoning,omitempty"`
+	Temperature     *managedTemperatureCapabilities `json:"temperature,omitempty"`
 }
 
 type openAICompatibleModelsResponse struct {
@@ -372,6 +379,9 @@ func applyOpenAICompatibleForm(c ownerForm, agent *models.LLMConfig) error {
 		}
 		savedBody := agent.ExtraBodyJSON
 		configureManagedInference(agent)
+		if err := applyManagedTemperature(c, agent, savedBody); err != nil {
+			return err
+		}
 		if state == "unsupported" {
 			agent.ReasoningEffort = ""
 			return nil
@@ -404,7 +414,10 @@ func applyOpenAICompatibleForm(c ownerForm, agent *models.LLMConfig) error {
 			}
 		}
 		if enabled != nil {
-			body, _ := json.Marshal(map[string]any{"reasoning": map[string]any{"enabled": *enabled}})
+			extras := map[string]any{}
+			_ = json.Unmarshal([]byte(agent.ExtraBodyJSON), &extras)
+			extras["reasoning"] = map[string]any{"enabled": *enabled}
+			body, _ := json.Marshal(extras)
 			agent.ExtraBodyJSON = string(body)
 		}
 		return nil
@@ -887,7 +900,7 @@ func validateBrowserRunnableModelSlug(agent *models.LLMConfig) error {
 }
 
 func (h *Handler) normalizeBrowserModelForm(ctx context.Context, c ownerForm, agent *models.LLMConfig, opts modelFormOptions) error {
-	if (c.FormValue("provider") == "openai_compatible_openvibely" || c.FormValue("preset_slug") == "openvibely") && c.FormValue("managed_reasoning_state") == "pending" {
+	if (c.FormValue("provider") == "openai_compatible_openvibely" || c.FormValue("preset_slug") == "openvibely") && (c.FormValue("managed_reasoning_state") == "pending" || c.FormValue("managed_temperature_state") == "pending") {
 		return fmt.Errorf("load the model list before saving; refresh to retry")
 	}
 
@@ -943,7 +956,7 @@ func (h *Handler) normalizeBrowserModelForm(ctx context.Context, c ownerForm, ag
 	if temp, err := strconv.ParseFloat(c.FormValue("temperature"), 64); err == nil {
 		agent.Temperature = temp
 	}
-	if !models.ModelSupportsTemperature(agent.Provider, agent.Model) {
+	if c.FormValue("provider") != "openai_compatible_openvibely" && c.FormValue("preset_slug") != "openvibely" && !models.ModelSupportsTemperature(agent.Provider, agent.Model) {
 		agent.Temperature = 0
 	}
 	agent.IsDefault = c.FormValue("is_default") == "on"
@@ -1995,8 +2008,9 @@ func decodeOpenAICompatibleModels(body io.Reader) ([]openAICompatibleModelInfo, 
 		}
 		reasoning := decodeManagedReasoningCapabilities(item["reasoning"])
 		models = append(models, openAICompatibleModelInfo{
-			Reasoning: reasoning,
-			ID:        id, ContextLength: limits.ContextLength, MaxOutputTokens: limits.MaxOutput,
+			Reasoning:   reasoning,
+			Temperature: decodeManagedTemperatureCapabilities(item["temperature"]),
+			ID:          id, ContextLength: limits.ContextLength, MaxOutputTokens: limits.MaxOutput,
 		})
 	}
 	return models, nil
@@ -2022,8 +2036,9 @@ func enrichOpenAICompatibleModels(payload any, cfg llmcustomauth.Config) []openA
 	for _, entry := range llmcustomauth.ExtractModels(payload, cfg) {
 		_, limits := service.ParseOpenAICompatibleModelEntry(entry.Metadata)
 		out = append(out, openAICompatibleModelInfo{
-			Reasoning: decodeManagedReasoningCapabilities(entry.Metadata["reasoning"]),
-			ID:        entry.ID, ContextLength: limits.ContextLength, MaxOutputTokens: limits.MaxOutput,
+			Reasoning:   decodeManagedReasoningCapabilities(entry.Metadata["reasoning"]),
+			Temperature: decodeManagedTemperatureCapabilities(entry.Metadata["temperature"]),
+			ID:          entry.ID, ContextLength: limits.ContextLength, MaxOutputTokens: limits.MaxOutput,
 		})
 	}
 	return out
@@ -2116,6 +2131,48 @@ func (h *Handler) deleteModels(ctx context.Context, ids []string, checkOnly bool
 	}
 	if h.workerSvc != nil {
 		h.workerSvc.DispatchNext()
+	}
+	return nil
+}
+
+func decodeManagedTemperatureCapabilities(raw any) *managedTemperatureCapabilities {
+	if raw == nil {
+		return nil
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var caps *managedTemperatureCapabilities
+	if json.Unmarshal(data, &caps) != nil {
+		return nil
+	}
+	return caps
+}
+
+// Store only whether the discovered capability permits sending temperature.
+// The user's value remains in LLMConfig.Temperature.
+func applyManagedTemperature(c ownerForm, agent *models.LLMConfig, savedBody string) error {
+	var previous map[string]any
+	_ = json.Unmarshal([]byte(savedBody), &previous)
+	supported, known := previous["_ov_temperature_supported"].(bool)
+	switch c.FormValue("managed_temperature_state") {
+	case "unsupported":
+		supported, known = false, true
+	case "supported":
+		supported, known = true, true
+		v, err := strconv.ParseFloat(c.FormValue("temperature"), 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return fmt.Errorf("invalid managed temperature")
+		}
+		agent.Temperature = v
+	case "", "pending": // OAuth setup may precede discovery.
+	default:
+		return fmt.Errorf("invalid managed temperature state")
+	}
+	if known {
+		body, _ := json.Marshal(map[string]any{"_ov_temperature_supported": supported})
+		agent.ExtraBodyJSON = string(body)
 	}
 	return nil
 }

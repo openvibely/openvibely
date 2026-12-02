@@ -1,6 +1,7 @@
 package openai_compatible
 
 import (
+	"math"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -21,4 +22,22 @@ func TestManagedReasoningBypassesModelOverrides(t *testing.T) {
 	_, body, err = compatibleRequestExtras(models.LLMConfig{PresetSlug: "openvibely", Model: "deepseek-v4-flash", ExtraBodyJSON: `{"reasoning":{"enabled":false}}`})
 	require.NoError(t, err)
 	require.Equal(t, map[string]interface{}{"reasoning": map[string]interface{}{"enabled": false}}, body)
+}
+
+func TestManagedTemperatureUsesExistingValue(t *testing.T) {
+	for _, model := range []string{"future-model", "kimi-k2.6", "glm-5.3-flash"} {
+		for _, value := range []float64{0, 0.4} {
+			cfg := models.LLMConfig{PresetSlug: "openvibely", Model: model, Temperature: value}
+			require.Equal(t, value, compatibleTemperature(cfg), "existing settings must keep their value")
+			cfg.ExtraBodyJSON = `{"_ov_temperature_supported":true,"temperature":1}`
+			require.Equal(t, value, compatibleTemperature(cfg))
+			_, body, err := compatibleRequestExtras(cfg)
+			require.NoError(t, err)
+			require.NotContains(t, body, "_ov_temperature_supported")
+			require.NotContains(t, body, "temperature")
+			cfg.ExtraBodyJSON = `{"_ov_temperature_supported":false}`
+			require.True(t, math.IsNaN(compatibleTemperature(cfg)))
+			require.Equal(t, value, cfg.Temperature)
+		}
+	}
 }
