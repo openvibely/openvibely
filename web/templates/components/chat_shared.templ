@@ -1719,7 +1719,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         </div>
                     }
 					if len(config.ProjectChoices) > 0 || config.DestinationScope != "" {
-						<div class={ "relative min-w-0", templ.KV("inline-flex", models.IsAggregateProject(config.DestinationScope) || config.ProjectNavigateURL != "") } hidden?={ !models.IsAggregateProject(config.DestinationScope) && config.ProjectNavigateURL == "" }>
+						<div class={ "relative min-w-0", templ.KV("inline-flex", models.IsAggregateProject(config.DestinationScope) || config.ProjectNavigateURL != "") } hidden?={ (config.ProjectNavigateURL != "" && len(config.ProjectChoices) <= 1) || (config.ProjectNavigateURL == "" && !models.IsAggregateProject(config.DestinationScope)) }>
 							<button
 								type="button"
 								id={ config.FormID + "-project-select" }
@@ -3518,7 +3518,9 @@ templ ChatInputForm(config ChatInputFormConfig) {
                             if (!wasOffline) retained.appendChild(document.createTextNode(' (Offline)'));
                             options.appendChild(retained);
                         }
-                        projectSelect.parentElement.hidden = source.parentElement.hidden && !offline && !conversationNavigation;
+                        // A conversation only needs navigation when another copy is
+                        // available. Keep an offline owner visible for recovery.
+                        projectSelect.parentElement.hidden = !offline && (conversationNavigation ? options.querySelectorAll('li[data-value]').length <= 1 : source.parentElement.hidden);
                         ['placeholder','defaultDestination','localEnabled'].forEach(function(key) { projectSelect.dataset[key] = source.dataset[key]; });
                         // A blank Chat draft follows the grouped workspace across reopening.
                         // Update both the DOM key and the keys captured by save/clear handlers.
