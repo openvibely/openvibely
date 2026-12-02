@@ -69,7 +69,9 @@
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.1s ease, opacity 0.1s ease;
+  /* Keep SVG icons out of opacity animations: older WebKit can briefly
+     paint them at the wrong offset when entering or leaving hover. */
+  transition: background-color 0.1s ease;
 }
 .ov-mp-rail-btn svg {
   width: 18px;
