@@ -178,6 +178,9 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 		return echo.NewHTTPError(http.StatusBadRequest, "OAUTH_REDIRECT_MODE=hosted requires APP_BASE_URL")
 	}
 	usePublicCallback := shouldUsePublicOAuthCallback(redirectMode, publicBaseURL)
+	if agent.PresetSlug == "openvibely" {
+		usePublicCallback = false
+	}
 	geminiClient := geminiclient.BuiltInOAuthClient()
 	geminiAccountType := ""
 	if agent.Provider == models.ProviderGemini {

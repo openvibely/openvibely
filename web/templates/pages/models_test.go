@@ -176,7 +176,7 @@ func TestModelsContent_CatalogModelsInSelector(t *testing.T) {
 	if !strings.Contains(out, "if (!showCustom) methodInput.value = 'api_key';") {
 		t.Error("expected provider changes to reset the hidden custom OAuth selector")
 	}
-	if !strings.Contains(out, "apiKeyField.classList.toggle('hidden', showCustom && method === 'oauth');") {
+	if !strings.Contains(out, "apiKeyField.classList.toggle('hidden', managed || (showCustom && method === 'oauth'));") {
 		t.Error("expected switching from OAuth to API key to restore the API-key field")
 	}
 	if !strings.Contains(out, "el.disabled = !showCustom || method !== 'oauth';") {
