@@ -1046,6 +1046,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/models", h.CreateModel)
 	e.GET("/models/:id/edit-details", h.GetModelEditDetails)
 	e.GET("/models/openai-compatible/available", h.ListOpenAICompatibleAvailableModels)
+	e.GET("/models/openvibely/account", h.ManagedInferenceAccount)
 	e.GET("/models/ollama/available", h.ListOllamaAvailableModels)
 	e.GET("/models/ollama/context", h.DetectOllamaContext)
 	e.POST("/models/:id", h.UpdateModel)

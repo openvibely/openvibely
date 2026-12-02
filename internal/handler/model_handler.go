@@ -19,6 +19,7 @@ import (
 	llmcustomauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	llmmixture "github.com/openvibely/openvibely/internal/llm/mixture"
 	llmprompt "github.com/openvibely/openvibely/internal/llm/prompt"
+	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/modeldiscovery"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -233,6 +234,9 @@ func resolveProviderAndAuth(provider, anthropicAuthType, openaiAuthType, authMet
 }
 
 func resolveFormProviderAndAuth(c ownerForm) (models.LLMProvider, models.AuthMethod) {
+	if c.FormValue("provider") == "openai_compatible_openvibely" || c.FormValue("preset_slug") == "openvibely" {
+		return models.ProviderOpenAICompatible, models.AuthMethodOAuth
+	}
 	if c.FormValue("provider") == string(models.ProviderGemini) {
 		if c.FormValue("gemini_auth_type") == string(models.AuthMethodOAuth) {
 			return models.ProviderGemini, models.AuthMethodOAuth
@@ -248,7 +252,7 @@ func isKnownOpenAICompatibleUIProvider(provider string) bool {
 		return false
 	}
 	switch strings.TrimPrefix(provider, prefix) {
-	case "openrouter", "nvidia_nim", "vllm", "lm_studio", "sglang", "litellm", "deepinfra", "fireworks", "groq", "mistral", "cerebras", "together", "huggingface_router", "deepseek", "moonshot", "dashscope", "dashscope_intl", "alibaba_coding_plan", "zai_glm", "zai_coding_plan", "novita", "venice", "qianfan", "kilo_code", "arcee", "stepfun", "stepfun_step_plan", "gmi_cloud", "chutes", "tokenhub", "tokenhub_intl", "xiaomi_mimo", "inferrs", "ds4", "custom":
+	case "openvibely", "openrouter", "nvidia_nim", "vllm", "lm_studio", "sglang", "litellm", "deepinfra", "fireworks", "groq", "mistral", "cerebras", "together", "huggingface_router", "deepseek", "moonshot", "dashscope", "dashscope_intl", "alibaba_coding_plan", "zai_glm", "zai_coding_plan", "novita", "venice", "qianfan", "kilo_code", "arcee", "stepfun", "stepfun_step_plan", "gmi_cloud", "chutes", "tokenhub", "tokenhub_intl", "xiaomi_mimo", "inferrs", "ds4", "custom":
 		return true
 	default:
 		return false
@@ -346,6 +350,10 @@ func openAICompatibleModelsURLs(baseURL, modelsURL string) ([]string, error) {
 }
 
 func applyOpenAICompatibleForm(c ownerForm, agent *models.LLMConfig) error {
+	if c.FormValue("provider") == "openai_compatible_openvibely" || c.FormValue("preset_slug") == "openvibely" {
+		configureManagedInference(agent)
+		return nil
+	}
 	baseURL, err := validateOpenAICompatibleBaseURL(c.FormValue("base_url"))
 	if err != nil {
 		return err
@@ -1550,11 +1558,19 @@ func (h *Handler) ListOpenAICompatibleAvailableModels(c echo.Context) error {
 	if configured != nil {
 		baseURL, modelsURL = configured.BaseURL, configured.ModelsURL
 	}
+	if c.QueryParam("preset") == "openvibely" && configured == nil {
+		configured = &models.LLMConfig{Provider: models.ProviderOpenAICompatible}
+		configureManagedInference(configured)
+		baseURL, modelsURL = configured.BaseURL, configured.ModelsURL
+	}
 	urls, err := openAICompatibleModelsURLs(baseURL, modelsURL)
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 	}
 	apiKey := strings.TrimSpace(c.Request().Header.Get(openAICompatibleAPIKeyHeader))
+	if configured != nil && configured.PresetSlug == "openvibely" && configured.AuthMethod == models.AuthMethodAPIKey {
+		_, apiKey = managedinference.WorkspaceCredential()
+	}
 	requestPrivate := c.QueryParam("allow_private") == "1" || strings.EqualFold(c.QueryParam("allow_private"), "true")
 	if configured != nil {
 		cfg, parseErr := llmcustomauth.ParseConfig(configured.CustomAuthConfigJSON)

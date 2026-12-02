@@ -20,6 +20,7 @@ import (
 	llmprompt "github.com/openvibely/openvibely/internal/llm/prompt"
 	llmstream "github.com/openvibely/openvibely/internal/llm/stream"
 	llmusage "github.com/openvibely/openvibely/internal/llm/usage"
+	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	conversation "github.com/openvibely/openvibely/internal/transcript"
@@ -87,6 +88,9 @@ func (a *Adapter) Call(ctx context.Context, req llmcontracts.AgentRequest, workD
 }
 
 func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaiclient.Client, func(*http.Request, []byte) error, error) {
+	if agent.PresetSlug == "openvibely" && agent.AuthMethod == models.AuthMethodOAuth && agent.BaseURL != managedinference.Origin+"/inference/v1" {
+		return nil, nil, fmt.Errorf("invalid OpenVibely model endpoint")
+	}
 	if agent.AuthMethod == models.AuthMethodOAuth {
 		current, err := a.currentOAuthAgent(ctx, agent)
 		if err != nil {
@@ -105,6 +109,13 @@ func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaicl
 	var client *openaiclient.Client
 	switch agent.AuthMethod {
 	case models.AuthMethodAPIKey:
+		if agent.PresetSlug == "openvibely" {
+			origin, token := managedinference.WorkspaceCredential()
+			if token == "" || agent.BaseURL != origin+"/inference/v1" {
+				return nil, nil, fmt.Errorf("managed workspace credentials unavailable")
+			}
+			agent.APIKey = token
+		}
 		client = openaiclient.NewWithCompatibleAPIKey(strings.TrimSpace(agent.APIKey), agent.BaseURL, agent.GetAuthHeaderName(), agent.GetAuthHeaderValuePrefix())
 	case models.AuthMethodOAuth:
 		agent, err = a.ensureFreshOAuth(ctx, agent, false, "")
@@ -332,6 +343,7 @@ func (a *Adapter) callDirect(ctx context.Context, req llmcontracts.AgentRequest,
 
 	contextWindow, maxOutput := compatibleResolvedLimits(req.Agent)
 	resp, err := client.SendCompletions(ctx, prompt, &openaiclient.CompletionsOptions{
+		ManagedInference:         req.Agent.PresetSlug == "openvibely",
 		OnText:                   llmcontracts.TextStreamFromContext(ctx),
 		OnReplayChanged:          a.replayChangesSaver(ctx, req.ExecID),
 		OnToolBoundarySteering:   llmcontracts.SteeringCallbackFromContext(ctx),
@@ -390,6 +402,11 @@ func (a *Adapter) callTaskStreaming(ctx context.Context, req llmcontracts.AgentR
 
 	contextWindow, maxOutput := compatibleResolvedLimits(req.Agent)
 	resp, err := client.SendCompletions(ctx, fullPrompt, &openaiclient.CompletionsOptions{
+		ManagedInference: req.Agent.PresetSlug == "openvibely",
+		OnCreditWait: func() {
+			llmstream.WriteEvent(sw, llmstream.Event{Type: llmstream.EventRawOutput, Text: "\n[OpenVibely] Waiting for model credit. Add credit in Models → OpenVibely to resume.\n"}, false)
+			sw.Flush()
+		},
 		OnReplayChanged:          a.replayChangesSaver(ctx, req.ExecID),
 		OnToolBoundarySteering:   llmcontracts.SteeringCallbackFromContext(ctx),
 		ContinueFromHistory:      llmcontracts.HistoryContinuationFromContext(ctx),
@@ -458,6 +475,11 @@ func (a *Adapter) callChatStreaming(ctx context.Context, req llmcontracts.AgentR
 	disableTools := req.DisableTools || (!req.Followup && req.ChatMode != models.ChatModePlan && llmcontracts.RuntimeToolsFromContext(ctx) == nil)
 	contextWindow, maxOutput := compatibleResolvedLimits(req.Agent)
 	resp, err := client.SendCompletions(ctx, req.Message, &openaiclient.CompletionsOptions{
+		ManagedInference: req.Agent.PresetSlug == "openvibely",
+		OnCreditWait: func() {
+			llmstream.WriteEvent(sw, llmstream.Event{Type: llmstream.EventRawOutput, Text: "\n[OpenVibely] Waiting for model credit. Add credit in Models → OpenVibely to resume.\n"}, false)
+			sw.Flush()
+		},
 		OnReplayChanged:        a.replayChangesSaver(ctx, req.ExecID),
 		OnToolBoundarySteering: llmcontracts.SteeringCallbackFromContext(ctx),
 		ContinueFromHistory:    llmcontracts.HistoryContinuationFromContext(ctx),
