@@ -1612,7 +1612,7 @@ templ modelsContent(agents []models.LLMConfig, modelOptions []models.LLMConfig, 
                         document.getElementById('managed_inference_billing').hidden = !account.connected;
                         if (account.billing_url) document.getElementById('managed_inference_billing').href = account.billing_url;
                         var balance = account.balance || {};
-                        document.getElementById('managed_inference_balance').textContent = account.connected ? 'Model credit: $' + (((balance.included_micro_usd || 0) + (balance.purchased_micro_usd || 0))/1000000).toFixed(2) : 'Connect your OpenVibely account to use models.';
+                        document.getElementById('managed_inference_balance').textContent = account.connected ? 'Available model credit: $' + (((balance.included_micro_usd || 0) + (balance.purchased_micro_usd || 0))/1000000).toFixed(6) : 'Connect your OpenVibely account to use models.';
                         if (balance.period_end) document.getElementById('managed_inference_balance').textContent += ' · Included credit expires ' + new Date(balance.period_end * 1000).toLocaleDateString();
                         if (account.hosted) {
                             document.getElementById('model_base_url').value = account.base_url;
