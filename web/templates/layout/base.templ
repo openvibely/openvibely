@@ -1264,6 +1264,15 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 				}
 				/* Data attributes are not replayed by HTMX's delayed style settling. */
 				[data-transcript-hydrating="true"] { visibility: hidden; }
+				/* New Task reuses the transcript ID, but not the existing thread's
+				   full-height layout. Keep its composer steady while old classes settle. */
+				#tab-chat > [data-new-task-transcript] {
+					flex: 1 1 0%;
+					height: auto;
+					min-height: 0;
+					padding-top: 0;
+					padding-bottom: 0;
+				}
 				.chat-bubble-user-msg,
 				.chat-bubble-assistant-msg {
 					color: hsl(var(--bc));
