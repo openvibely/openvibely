@@ -111,6 +111,7 @@
   }
 
   function drawStatic(stage) {
+    if (stage._ovAwaitingStart) return;
     var img = loadImage(stageSrc(stage));
     if (!img.complete) {
       img.addEventListener('load', function() {
@@ -179,17 +180,28 @@
   function init(stage) {
     if (stage._ovInit) return;
     stage._ovInit = true;
+    stage._ovAwaitingStart = true;
     loadImage(stageSrc(stage));
     function start() {
-      if (!stage.isConnected || stage.hidden) return;
+      if (!stage._ovAwaitingStart || !stage.isConnected || stage.hidden) return;
+      // New Chat hides its composer while resolving the destination. Measuring
+      // it then gives a zero rect and sends particles down from above the page.
+      var form = composer(stage), r = form && form.getBoundingClientRect();
+      if (!r || !r.width || !r.height) return;
+      stage._ovAwaitingStart = false;
+      stage._ovStart = null;
       if (reduced && reduced.matches) drawStatic(stage);
       else play(stage);
     }
     if (host(stage)) watch(stage);
     function ready() {
       var cur = loadImage(stageSrc(stage));
-      if (cur.complete) requestAnimationFrame(start);
-      else cur.addEventListener('load', start, {once: true});
+      function loaded() {
+        stage._ovStart = start;
+        requestAnimationFrame(start);
+      }
+      if (cur.complete) loaded();
+      else cur.addEventListener('load', loaded, {once: true});
     }
     var splash = document.getElementById('ov-splash');
     if (splash && !splash.classList.contains('ov-splash-out')) document.addEventListener('ov-splash-fading', ready, {once: true});
@@ -201,6 +213,7 @@
       // Settings retains the workspace under a hidden wrapper. Its canvas cannot
       // repaint there, so refresh initialized backdrops when the workspace returns.
       if (!stage._ovInit) init(stage);
+      else if (stage._ovAwaitingStart) { if (stage._ovStart) stage._ovStart(); }
       else if (!stage._ovPlaying && !stage.hidden) drawStatic(stage);
     });
   }
@@ -209,12 +222,16 @@
     var timer = 0;
     var observer = new ResizeObserver(function() {
       if (!stage.isConnected) { observer.disconnect(); return; }
+      if (stage._ovAwaitingStart) { if (stage._ovStart) stage._ovStart(); return; }
       if (stage._ovPlaying || stage.hidden) return;
       var r = position(stage), canvas = stage.querySelector('canvas');
       clearTimeout(timer);
       if (r && (Math.ceil(r.height) !== canvas.offsetHeight || r.width > canvas.offsetWidth)) timer = setTimeout(function() { drawStatic(stage); }, 120);
     });
     observer.observe(host(stage));
+    // The host may keep the same size when the resolving composer is revealed.
+    var form = composer(stage);
+    if (form) observer.observe(form);
   }
 
   function stageFor(form) {
@@ -237,7 +254,8 @@
     var stage = stageFor(elt);
     if (!stage || !stage.isConnected) return;
     stage.hidden = false;
-    drawStatic(stage);
+    if (stage._ovStart) stage._ovStart();
+    else drawStatic(stage);
   });
 
   var recolor = 0;

@@ -1,0 +1,69 @@
+package pages
+
+import (
+	"bytes"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/web/static"
+	templateui "github.com/openvibely/openvibely/web/templates"
+	"github.com/openvibely/openvibely/web/templates/layout"
+)
+
+func TestBrowserFunctional_ChatDitherWaitsForComposer(t *testing.T) {
+	const groupID = "__repo_1234567890abcdef"
+	projects := []models.Project{{ID: "local-one", Name: "Project"}}
+	group := layout.SharedProject{ID: groupID, Name: "Project", Members: []layout.SharedMember{{ID: "local-one", Name: "Project", Machine: "Local"}}}
+	release := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		ctx := templateui.WithProjectNames(layout.WithSharedProjects(r.Context(), []layout.SharedProject{group}), projects)
+		w.Header().Set("Content-Type", "text/html")
+		switch r.URL.Path {
+		case "/ui/project-catalog":
+			_ = layout.ProjectCatalog(projects, groupID).Render(ctx, w)
+		case "/chat":
+			if r.Header.Get("HX-Request") == "true" {
+				select {
+				case <-release:
+				case <-r.Context().Done():
+					return
+				}
+				_ = SharedChatContent(nil, groupID, projects).Render(ctx, w)
+				return
+			}
+			var page bytes.Buffer
+			if err := SharedChat(projects, groupID, nil, projects).Render(ctx, &page); err != nil {
+				t.Error(err)
+				return
+			}
+			probe := `<script>window.ditherFrames=[];var originalClear=CanvasRenderingContext2D.prototype.clearRect;CanvasRenderingContext2D.prototype.clearRect=function(){if(this.canvas.closest('[data-thread-empty-stage]')){var f=document.querySelector('.chat-input-shadow-gutter');ditherFrames.push({composerHeight:f.getBoundingClientRect().height,composerTop:f.getBoundingClientRect().top});}return originalClear.apply(this,arguments);};</script>`
+			fmt.Fprint(w, strings.Replace(page.String(), "<head>", "<head>"+probe, 1))
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer func() { unblock(); server.Close() }()
+	runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL+"/chat?project_id="+groupID, "chat-dither-ready", func(b *composerFocusCDP) {
+		b.waitFor("composer resolving", `String(document.getElementById('shared-chat-composer')?.style.display==='none' && document.querySelector('[data-thread-empty-stage]')?._ovInit===true)`, "true")
+		// Let the avatar load and animation frames run while the conversation lookup is held.
+		b.evaluateAwait(`(async function(){var image=new Image();image.src=document.querySelector('[data-thread-empty-stage]').dataset.src;await image.decode();await new Promise(resolve=>setTimeout(resolve,250));return 'ready';})()`)
+		if got := b.evaluate(`String(ditherFrames.length)`); got != "0" {
+			t.Fatalf("dither animated before composer was visible (%s frames)", got)
+		}
+		unblock()
+		b.waitFor("composer shown", `String(document.querySelector('.chat-input-shadow-gutter').getBoundingClientRect().height>0)`, "true")
+		b.waitFor("dither starts after reveal", `String(ditherFrames.length>0)`, "true")
+		b.waitFor("all animation origins use visible composer", `String(ditherFrames.every(f=>f.composerHeight>0 && f.composerTop>0))`, "true")
+	})
+}
