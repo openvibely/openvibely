@@ -3596,7 +3596,11 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         } else if (!offline && !hasDraft && scope !== currentScope) {
                             var saved = '';
                             try { saved = localStorage.getItem(destinationStorageKey) || ''; } catch (_) {}
-                            next = usableDestination(saved) ? saved : source.dataset.defaultDestination || '';
+                            // A concrete project page already owns its destination. Its
+                            // picker has no aggregate default, even when the catalog maps
+                            // that page to a repository tab after it was opened.
+                            var sourceDestination = doc.getElementById(source.dataset.projectInput)?.value || '';
+                            next = usableDestination(saved) ? saved : (usableDestination(sourceDestination) ? sourceDestination : source.dataset.defaultDestination || '');
                         }
                         if (next !== projectInput.value) {
                             projectInput.value = next;
