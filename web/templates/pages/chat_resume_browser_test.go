@@ -267,3 +267,52 @@ func TestBrowserFunctional_ExistingChatServerPicker(t *testing.T) {
 
 	})
 }
+
+func TestBrowserFunctional_LocalChatHidesSoleServer(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	const groupID = "__repo_1234567890abcdef"
+	const remoteID = "r-1234567890abcdef-remote-one"
+	var multiple atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		projects := []models.Project{{ID: "local-one", Name: "Docs"}}
+		members := []layout.SharedMember{{ID: "local-one", Name: "Docs", Machine: "Local"}}
+		if multiple.Load() {
+			projects = append(projects, models.Project{ID: remoteID, Name: "Docs"})
+			members = append(members, layout.SharedMember{ID: remoteID, Name: "Docs", Machine: "Remote"})
+		}
+		ctx := templateui.WithLocalComposerEnabled(templateui.WithProjectNames(r.Context(), projects), true)
+		ctx = layout.WithSharedProjects(ctx, []layout.SharedProject{{ID: groupID, Name: "Docs", Members: members}})
+		switch r.URL.Path {
+		case "/chat":
+			if err := Chat(projects, "local-one", nil, nil, nil, nil, nil, false, false, 20).Render(ctx, w); err != nil {
+				t.Error(err)
+			}
+		case "/tasks/new":
+			id := "local-one"
+			if multiple.Load() {
+				id = groupID
+			}
+			if err := NewTaskContent(&models.Project{ID: id}, nil, nil, projects...).Render(ctx, w); err != nil {
+				t.Error(err)
+			}
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id=local-one", "local-chat-server", func(b *composerFocusCDP) {
+		b.waitFor("initial catalog", `document.querySelector('#chat-form')?.dataset.destinationCatalogPending || ''`, "false")
+		b.waitFor("sole Local hidden", `String(document.querySelector('#chat-form-project-select').getClientRects().length === 0)`, "true")
+		b.waitFor("local owner retained", `document.getElementById('chat-form-project-id').value`, "local-one")
+		multiple.Store(true)
+		b.evaluate(`window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'updated'`)
+		b.waitFor("multiple copies expose picker", `String(document.querySelector('#chat-form-project-select').getClientRects().length > 0)`, "true")
+		multiple.Store(false)
+		b.evaluate(`window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'updated'`)
+		b.waitFor("sole Local hidden again", `String(document.querySelector('#chat-form-project-select').getClientRects().length === 0)`, "true")
+		b.waitFor("owner unchanged", `document.getElementById('chat-form-project-id').value`, "local-one")
+	})
+}
