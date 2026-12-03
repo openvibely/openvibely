@@ -831,7 +831,7 @@ func (h *Handler) remoteServerGroups(ctx context.Context) []layout.RemoteServer 
 			if s := h.remoteSessions.get(userID, server.ID); !server.Enabled || s == nil || s.expired {
 				continue
 			}
-			if conn := h.remoteHub().Get(userID, server.ID); conn == nil || conn.Down() {
+			if conn := h.remoteHub().Get(userID, server.ID); conn == nil || !conn.Connected() {
 				continue
 			}
 			wg.Add(1)
