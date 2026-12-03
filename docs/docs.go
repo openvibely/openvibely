@@ -2616,6 +2616,9 @@ const docTemplate = `{
                         "$ref": "#/definitions/models.AccountLimitView"
                     }
                 },
+                "managed_credit": {
+                    "$ref": "#/definitions/models.ManagedAccountCredit"
+                },
                 "plan_type": {
                     "type": "string"
                 },
@@ -3368,6 +3371,23 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "models.ManagedAccountCredit": {
+            "type": "object",
+            "properties": {
+                "billing_url": {
+                    "type": "string"
+                },
+                "included_micro_usd": {
+                    "type": "integer"
+                },
+                "purchased_micro_usd": {
+                    "type": "integer"
+                },
+                "use_extra_credit": {
+                    "type": "boolean"
                 }
             }
         },

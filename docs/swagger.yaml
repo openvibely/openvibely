@@ -242,6 +242,8 @@ definitions:
         items:
           $ref: '#/definitions/models.AccountLimitView'
         type: array
+      managed_credit:
+        $ref: '#/definitions/models.ManagedAccountCredit'
       plan_type:
         type: string
       primary_limit:
@@ -737,6 +739,17 @@ definitions:
         items:
           type: string
         type: array
+    type: object
+  models.ManagedAccountCredit:
+    properties:
+      billing_url:
+        type: string
+      included_micro_usd:
+        type: integer
+      purchased_micro_usd:
+        type: integer
+      use_extra_credit:
+        type: boolean
     type: object
   models.MergeStatus:
     enum:

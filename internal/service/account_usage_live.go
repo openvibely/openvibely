@@ -34,7 +34,7 @@ func (s *UsageAnalyticsService) fetchLiveAccountUsage(ctx context.Context, confi
 		errors    map[string]string
 	}
 	var pending []chan result
-	for _, name := range []string{"openai", "anthropic", "gemini"} {
+	for _, name := range accountUsageProviders {
 		if provider != "" && provider != name {
 			continue
 		}
@@ -81,11 +81,11 @@ func (s *UsageAnalyticsService) fetchLiveAccountGroup(ctx context.Context, confi
 		// A reconnect or account change while the provider is responding must not
 		// attribute the old response to the new credentials.
 		current, err := s.llmConfigRepo.GetByID(ctx, cfg.ID)
-		if err != nil || current == nil || current.Provider != cfg.Provider || current.AuthMethod != models.AuthMethodOAuth || current.OAuthConnectionID != cfg.OAuthConnectionID || current.OAuthConfigRevision != cfg.OAuthConfigRevision {
+		if err != nil || current == nil || current.Provider != cfg.Provider || !accountUsageEligible(*current) || current.PresetSlug != cfg.PresetSlug || current.BaseURL != cfg.BaseURL || current.OAuthConnectionID != cfg.OAuthConnectionID || current.OAuthConfigRevision != cfg.OAuthConfigRevision {
 			credentials.failed(cfg)
 			continue
 		}
-		snapshot.Provider = string(cfg.Provider)
+		snapshot.Provider = accountUsageProvider(cfg)
 		snapshot.AgentConfigID = cfg.ID
 		snapshot.OAuthConnectionID = cfg.OAuthConnectionID
 		snapshot.OAuthConfigRevision = cfg.OAuthConfigRevision

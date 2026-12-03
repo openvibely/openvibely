@@ -1857,6 +1857,9 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 	if err != nil {
 		return err
 	}
+	if err := h.saveManagedAccountID(ctx, agent, tokens.AccountID); err != nil {
+		return err
+	}
 	agent.OAuthAccessToken = tokens.AccessToken
 	agent.OAuthRefreshToken = tokens.RefreshToken
 	agent.OAuthExpiresAt = tokens.ExpiresAt

@@ -156,7 +156,7 @@ func (c *SharedAccountUsage) readLocked(ctx context.Context, key, provider strin
 	}
 	fingerprints := map[string]string{}
 	identities := map[string]string{}
-	for _, provider := range []string{"openai", "anthropic", "gemini"} {
+	for _, provider := range accountUsageProviders {
 		for _, group := range accountUsageGroups(configs, provider) {
 			parts := []string{}
 			for _, cfg := range group {

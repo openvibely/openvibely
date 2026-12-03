@@ -220,7 +220,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
     if (text !== undefined) n.textContent = text;
     return n;
   };
-  const provider = (a) => ({openai:"OpenAI", anthropic:"Anthropic", gemini:"Gemini"}[a.provider] || a.provider);
+  const provider = (a) => ({openai:"OpenAI", anthropic:"Anthropic", gemini:"Gemini", openvibely:"OpenVibely"}[a.provider] || a.provider);
   const identity = (a) => a.identity || provider(a) + " account";
   const compare = (a, b) =>
     (a.provider === "openai" ? 0 : 1) - (b.provider === "openai" ? 0 : 1) ||
@@ -419,9 +419,14 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       return n;
     };
     const weekly = a.provider === "gemini" ? geminiMainLimit(a, 10080) : mainLimit(a, 10080),
-      five = a.provider === "gemini" ? geminiMainLimit(a, 300) : mainLimit(a, 300);
+      five = a.provider === "gemini" ? geminiMainLimit(a, 300) : mainLimit(a, a.provider === "openvibely" ? 1440 : 300);
     const logo = (x, y, size, color, clip) => {
       const group = add("g", {transform: `translate(${x} ${y}) scale(${size / 24})`, fill: color});
+      if (a.provider === "openvibely" && window._ovModelProviderIcons?.OpenVibely) {
+        const mark = new DOMParser().parseFromString(window._ovModelProviderIcons.OpenVibely, "image/svg+xml").documentElement;
+        for (const child of Array.from(mark.children)) group.append(document.importNode(child, true));
+        group.style.color = color;
+      }
       for (const d of providerLogoPaths[a.provider] || []) {
         const path = document.createElementNS(svg.namespaceURI, "path");
         path.setAttribute("d", d); group.append(path);
@@ -746,6 +751,22 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       }
       popup.append(section);
     }
+    if (a.data?.managed_credit) {
+      const credit = a.data.managed_credit;
+      const dollars = (v) => "$" + (Number(v || 0) / 1000000).toFixed(6);
+      const section = el("div", "rail-usage-footer");
+      section.append(el("p", "rail-usage-meta", "Included credit: " + dollars(credit.included_micro_usd)),
+        el("p", "rail-usage-meta", "Purchased/granted credit: " + dollars(credit.purchased_micro_usd)),
+        el("p", "rail-usage-meta", "Use extra credit: " + (credit.use_extra_credit ? "On" : "Off")));
+      if (credit.billing_url) {
+        const link = el("a", "btn btn-ghost btn-sm", "Manage credit");
+        link.href = credit.billing_url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        section.append(link);
+      }
+      popup.append(section);
+    }
     if (a.resetError)
       popup.append(
         el("p", "rail-usage-meta", "Reset availability could not be loaded."),
@@ -880,7 +901,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       ensureUsageSubscription();
       const old = new Map(state.accounts.map((a) => [a.key, a]));
       state.accounts = (inventory.accounts || [])
-        .filter((a) => ["openai", "anthropic", "gemini"].includes(a.provider))
+        .filter((a) => ["openai", "anthropic", "gemini", "openvibely"].includes(a.provider))
         .map((a) => Object.assign(old.get(a.key) || {}, a))
         .sort(compare);
       state.denied = false;

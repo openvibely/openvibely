@@ -67,6 +67,7 @@ type State struct {
 }
 
 type TokenSet struct {
+	AccountID    string
 	AccessToken  string
 	RefreshToken string
 	ExpiresAt    int64
@@ -403,7 +404,7 @@ func DecodeTokenResponse(body io.Reader, cfg Config, previousRefreshToken string
 	} else if exp := jwtExpiryMillis(accessToken); exp > 0 {
 		expiresAt = exp
 	}
-	return TokenSet{AccessToken: accessToken, RefreshToken: refreshToken, ExpiresAt: expiresAt}, nil
+	return TokenSet{AccountID: stringValueAt(payload, "account_id"), AccessToken: accessToken, RefreshToken: refreshToken, ExpiresAt: expiresAt}, nil
 }
 
 func DecodeMetadataJSON(body io.Reader, target any, label string) error {
