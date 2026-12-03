@@ -61,11 +61,7 @@ func TestBrowserFunctional_DesktopSidebarAtNarrowWidths(t *testing.T) {
 					}
 					toastTop := gap
 					if !wantMobile {
-						if desktop {
-							toastTop += 54
-						} else {
-							toastTop += 46
-						}
+						toastTop += 46
 					}
 					for _, modal := range []bool{false, true} {
 						if modal {
@@ -81,9 +77,10 @@ func TestBrowserFunctional_DesktopSidebarAtNarrowWidths(t *testing.T) {
 					b.waitFor("accessible label follows layout", `String(document.getElementById('alerts-nav-link').hasAttribute('aria-label'))`, fmt.Sprint(!wantMobile))
 					b.evaluate(`openVibelyHandleSystemUpdateSnapshot(railUpdate); 'ok'`)
 					b.waitFor("update snapshot respects layout", `String(document.getElementById('alerts-nav-link').getAttribute('aria-label'))`, map[bool]string{true: "null", false: "Alerts · Update available"}[wantMobile])
+					if !wantMobile {
+						b.waitFor("top and left shell frame match at 46px", `JSON.stringify([Math.round(document.getElementById('desktop-project-titlebar').getBoundingClientRect().height), Math.round(document.getElementById('sidebar').getBoundingClientRect().width), Math.round(document.querySelector('.drawer-content').getBoundingClientRect().left)])`, `[46,46,46]`)
+					}
 					if desktop {
-						b.waitFor("compact rail", `String(Math.round(document.getElementById('sidebar').getBoundingClientRect().width))`, "44")
-						b.waitFor("rail remains in layout", `String(Math.round(document.querySelector('.drawer-content').getBoundingClientRect().left))`, "64")
 						b.evaluate(`document.getElementById('task-list-toggle').click(); 'ok'`)
 						b.waitFor("task list collapsed", `String(document.documentElement.classList.contains('task-list-collapsed') && !document.getElementById('task-list-panel').getClientRects().length)`, "true")
 						b.evaluate(`document.getElementById('task-list-toggle').click(); 'ok'`)

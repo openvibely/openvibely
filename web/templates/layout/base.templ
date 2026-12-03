@@ -3125,7 +3125,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					--shell-code: oklch(var(--b2));
 					--shell-row-selected: color-mix(in srgb, oklch(var(--bc)) 10%, transparent);
 					--shell-divider: oklch(var(--bc) / .08);
-					--rail-width: 64px;
+					--rail-width: 46px;
 					--task-list-width: 300px;
 					--shell-gap: 10px;
 					--shell-page-radius: 28px;
@@ -3307,9 +3307,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame] .drawer-side { height: calc(100dvh - var(--project-titlebar-height, 46px)); z-index: auto; }
 				html[data-shell-frame] .sidebar-aside.sidebar-collapsed,
 				html[data-shell-frame] body.sidebar-collapsed-pending .sidebar-aside {
-					width: calc(var(--rail-width) - 2 * var(--shell-gap)) !important;
+					width: var(--rail-width) !important;
 					height: calc(100dvh - var(--project-titlebar-height, 46px) - var(--shell-gap)) !important;
-					margin: 0 var(--shell-gap) var(--shell-gap);
+					margin: 0 0 var(--shell-gap);
 					overflow: visible !important;
 					border: 0 !important;
 					border-radius: var(--shell-rail-radius);
@@ -3366,7 +3366,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar[data-platform="darwin"] #task-list-header { left: 80px; }
 				html[data-shell-frame] #desktop-project-titlebar > #sidebar-collapse-btn,
 				html[data-shell-frame] #desktop-project-titlebar .project-bar-brand { display: none !important; }
-				html[data-shell-frame]:not([data-tab-style="attached"]) #desktop-project-tabs { padding: 6px 0 6px 0; align-items: center; gap: 6px; }
+				html[data-shell-frame]:not([data-tab-style="attached"]) #desktop-project-tabs { padding: 5px 0; align-items: center; gap: 6px; }
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab { height: 35px; border-radius: var(--shell-tab-radius); }
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab[data-selected="true"]::before,
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab[data-selected="true"]::after,
@@ -3385,17 +3385,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame][data-tab-style="attached"][data-layout="floating"]:not(.task-list-collapsed) #desktop-project-tabs,
 				html[data-shell-frame][data-tab-style="attached"].task-list-collapsed #desktop-project-titlebar:not([data-platform="darwin"]) #desktop-project-tabs { padding-left: calc(var(--shell-page-radius) + 10px); }
 				html[data-shell-frame][data-tab-style="attached"] #desktop-project-titlebar #project-selector-trigger { transform: translateY(-3px); }
-				/* Leave the same top breathing room for attached and detached desktop tabs. */
-				html[data-shell-frame][data-openvibely-runtime="desktop"][data-tab-style="attached"] #desktop-project-tabs { padding-top: 10px; }
-				html[data-shell-frame][data-openvibely-runtime="desktop"][data-tab-style="attached"] .desktop-project-tab [role="tab"] { padding-bottom: 10px; }
-				/* Keep inactive labels aligned, and draw the hover pill without
-				   asymmetric transparent borders that distort its rounded ends. */
-				html[data-shell-frame][data-openvibely-runtime="desktop"][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"]) [role="tab"] { height: calc(100% - 4px); align-self: flex-start; padding-bottom: 6px; }
+				/* Draw the hover pill without asymmetric transparent borders that distort its rounded ends. */
 				html[data-shell-frame][data-tab-style="attached"] #desktop-project-tabs .desktop-project-tab:not([data-selected="true"]):hover [role="tab"] { height: 35px; width: calc(100% - 4px); align-self: flex-start; margin: -0.5px 2px 0; border: 0; padding: 0 38px 0 14px; border-radius: 999px; }
 				html[data-shell-frame][data-tab-style="attached"] #desktop-project-tabs .desktop-project-tab:not([data-selected="true"])[style*="--attached-tab-hover-clip"]:hover [role="tab"] { border-radius: 0; clip-path: var(--attached-tab-hover-clip); }
-				html[data-shell-frame][data-openvibely-runtime="desktop"][data-tab-style="attached"] .desktop-project-tab [data-close-project],
-				html[data-shell-frame][data-openvibely-runtime="desktop"][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"])::after { top: calc(50% - 5px); }
-				html[data-shell-frame][data-openvibely-runtime="desktop"][data-tab-style="attached"] #desktop-project-titlebar #project-selector-trigger { transform: translateY(-5px); }
 
 				#plugin-frame { border-radius: 28px 28px 0 0; }
 				#plugin-frame[style*="--superellipse-clip"] { border-radius: 0; clip-path: var(--superellipse-clip); }
@@ -5210,7 +5202,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				<style>
 					#ov-splash { --fx-accent: var(--ov-primary, var(--ov-primary-action-color)); --fx-secondary: var(--fx-accent); --fx-bright: #f0f1ff; --fx-visor: var(--fx-accent); --fx-visor-core: #e8eaff; position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center; background: var(--shell-page, oklch(var(--b2))); transition: opacity .45s ease; }
 					#ov-splash.ov-splash-out { opacity: 0; pointer-events: none; }
-					.ov-splash-drag-region { position: absolute; inset: 0 0 auto; height: 54px; z-index: 1; --wails-draggable: drag; cursor: default; -webkit-user-select: none; user-select: none; }
+					.ov-splash-drag-region { position: absolute; inset: 0 0 auto; height: 46px; z-index: 1; --wails-draggable: drag; cursor: default; -webkit-user-select: none; user-select: none; }
 					.ov-splash-art { position: relative; width: 168px; height: 168px; isolation: isolate; animation: ov-splash-in .7s cubic-bezier(.2,.7,.2,1) both; }
 					.ov-splash-art > *, .ov-splash-avatar > * { position: absolute; inset: 0; width: 100%; height: 100%; }
 					.ov-splash-avatar { isolation: isolate; }
