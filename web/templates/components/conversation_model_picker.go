@@ -27,6 +27,7 @@ func pickerProvider(c models.LLMConfig) string {
 		return "Mixture"
 	case models.ProviderOpenAICompatible:
 		labels := map[string]string{
+			"openvibely":          "OpenVibely",
 			"openrouter":          "OpenRouter",
 			"nvidia_nim":          "NVIDIA NIM",
 			"vllm":                "Local vLLM",

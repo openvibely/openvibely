@@ -47,6 +47,9 @@ func TestConversationModelPickerIconsCoverAllProviders(t *testing.T) {
 			icons[pair[0]] = icons[pair[1]]
 		}
 	}
+	if !strings.Contains(icons["OpenVibely"], `fill="currentColor"`) || strings.Contains(icons["OpenVibely"], "<image") {
+		t.Fatal("OpenVibely must use an inline monochrome mark")
+	}
 	for _, key := range []string{"__pins", "__manage", "__fallback"} {
 		if !strings.Contains(icons[key], "<svg") {
 			t.Errorf("missing UI SVG for %q", key)
@@ -60,7 +63,7 @@ func TestConversationModelPickerIconsCoverAllProviders(t *testing.T) {
 		{Provider: models.ProviderMixture},
 	}
 	presets := []string{
-		"openrouter", "nvidia_nim", "vllm", "lm_studio", "sglang", "litellm",
+		"openvibely", "openrouter", "nvidia_nim", "vllm", "lm_studio", "sglang", "litellm",
 		"deepinfra", "fireworks", "groq", "mistral", "cerebras", "together",
 		"huggingface_router", "deepseek", "moonshot", "dashscope", "dashscope_intl",
 		"alibaba_coding_plan", "zai_glm", "zai_coding_plan", "novita", "venice", "qianfan", "kilo_code",

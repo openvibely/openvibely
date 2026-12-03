@@ -29,7 +29,7 @@ const llmConfigColumns = `a.id, a.name, a.provider, a.model, a.reasoning_effort,
 // llmConfigCardColumns is the bounded Models-page projection. Credential bodies,
 // edit-only endpoint settings, request JSON, custom-auth JSON, and full mixture
 // JSON are deliberately excluded from the initial response path.
-const llmConfigCardColumns = `id, name, provider, model, reasoning_effort, service_tier,
+const llmConfigCardColumns = `id, name, provider, model, reasoning_effort, service_tier, substr(preset_slug, 1, 128),
 			CASE WHEN api_key != '' THEN 1 ELSE 0 END, temperature, is_default, auth_method,
 			CASE WHEN COALESCE(oauth_connection_id, '') != ''
 				THEN EXISTS(SELECT 1 FROM oauth_connections c WHERE c.id = oauth_connection_id AND c.oauth_access_token != '')
@@ -323,7 +323,7 @@ func (r *LLMConfigRepo) ListCards(ctx context.Context) ([]models.LLMConfig, erro
 			hasAPIKey   bool
 			hasOAuthKey bool
 		)
-		if err := rows.Scan(&a.ID, &a.Name, &a.Provider, &a.Model, &a.ReasoningEffort, &a.ServiceTier,
+		if err := rows.Scan(&a.ID, &a.Name, &a.Provider, &a.Model, &a.ReasoningEffort, &a.ServiceTier, &a.PresetSlug,
 			&hasAPIKey, &a.Temperature, &a.IsDefault, &a.AuthMethod,
 			&hasOAuthKey, &a.OAuthExpiresAt, &a.OAuthNeedsReauth, &a.MaxWorkers, &a.WorkerTimeout,
 			&a.OllamaBaseURL, &a.BaseURL, &a.MixtureAggregatorID,
@@ -435,7 +435,7 @@ func (r *LLMConfigRepo) ListCardsPageFiltered(ctx context.Context, limit, offset
 			hasAPIKey   bool
 			hasOAuthKey bool
 		)
-		if err := rows.Scan(&a.ID, &a.Name, &a.Provider, &a.Model, &a.ReasoningEffort, &a.ServiceTier,
+		if err := rows.Scan(&a.ID, &a.Name, &a.Provider, &a.Model, &a.ReasoningEffort, &a.ServiceTier, &a.PresetSlug,
 			&hasAPIKey, &a.Temperature, &a.IsDefault, &a.AuthMethod,
 			&hasOAuthKey, &a.OAuthExpiresAt, &a.OAuthNeedsReauth, &a.MaxWorkers, &a.WorkerTimeout,
 			&a.OllamaBaseURL, &a.BaseURL, &a.MixtureAggregatorID,
