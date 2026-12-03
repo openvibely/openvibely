@@ -39,6 +39,10 @@ func TestNativeTrafficLightsHoverFollowsPointer(t *testing.T) {
 - (BOOL)canBecomeMainWindow { return YES; }
 - (NSPoint)mouseLocationOutsideOfEventStream { return self.testPointer; }
 @end
+@interface WebviewWindow : OVHoverTestWindow
+@end
+@implementation WebviewWindow
+@end
 static NSData *pixels(NSView *view) {
  NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
  [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
@@ -47,11 +51,12 @@ static NSData *pixels(NSView *view) {
 int main(void) {
  @autoreleasepool {
   [NSApplication sharedApplication];
-  OVHoverTestWindow *window = [[OVHoverTestWindow alloc] initWithContentRect:NSMakeRect(0,0,400,200) styleMask:NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
-  OVTrafficLights *controls = [[OVTrafficLights alloc] init];
-  objc_setAssociatedObject(window, &ovTrafficLightsKey, controls, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  [window.contentView addSubview:controls];
-  [controls setFrameOrigin:NSMakePoint(16,160)];
+  OVHoverTestWindow *window = [[WebviewWindow alloc] initWithContentRect:NSMakeRect(0,0,400,200) styleMask:NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
+  ovAttachTrafficLights(window);
+  OVTrafficLights *controls = objc_getAssociatedObject(window, &ovTrafficLightsKey);
+  if (!controls || controls.superview != window.contentView) return 19;
+  CGFloat expectedY = window.contentView.isFlipped ? (46.0 - NSHeight(controls.frame)) / 2.0 : NSHeight(window.contentView.bounds) - (46.0 + NSHeight(controls.frame)) / 2.0;
+  if (NSMinX(controls.frame) != 16.0 || fabs(NSMinY(controls.frame) - expectedY) > 0.01) return 20;
   NSButton *button = controls.subviews[0];
   window.testKey = YES;
   window.testPointer = [controls convertPoint:NSMakePoint(7,7) toView:nil];
@@ -113,7 +118,6 @@ int main(void) {
   if (!controls.hidden) return 17;
   ovSetTrafficLightsHidden(0);
   if (controls.hidden) return 18;
-  [controls release];
   [window release];
  }
  return 0;
