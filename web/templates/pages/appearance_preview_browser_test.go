@@ -317,11 +317,34 @@ func TestBrowserFunctional_UsageMeterAppearance(t *testing.T) {
 			b.waitFor("saved and rendered meter style", `(()=>{const style='`+style+`';if(localStorage.getItem('openvibely.usageMeterStyle')!==style||document.documentElement.dataset.usageMeterStyle!==style)return 'preference';const svg=document.querySelector('.rail-account svg');if(svg.getBoundingClientRect().width!==28)return 'size';if(!svg.querySelector('g path'))return 'logo';if(style.startsWith('circle-dots')&&svg.querySelectorAll('circle').length!==4)return 'dots';if(style==='circle-dots-number'&&svg.querySelector('text')?.textContent!=='45')return 'weekly number';if(style==='fill'&&!svg.querySelector('clipPath'))return 'fill';if(style==='bars'&&svg.querySelectorAll('rect').length!==4)return 'bars';return 'ok'})()`, "ok")
 		}
 		b.evaluate(`window.meterReloadMarker=true; 'before reload'`)
-		b.call("Page.reload", map[string]any{}, nil)
+		b.reload()
 		b.waitFor("style survives reload", `String(!window.meterReloadMarker&&!!window.openVibelyThemes&&window.openVibelyDisplay?.get('meters')==='bars'&&document.querySelector('.rail-account svg')?.querySelectorAll('rect').length===4)`, "true")
 		for _, theme := range themes.Catalog() {
 			b.evaluate(`openVibelyThemes.apply('` + theme.ID + `'); 'theme'`)
-			b.waitFor("theme remaining allowance prominence", `(()=>{const light=document.documentElement.dataset.theme==='light';const svg=document.querySelector('.rail-account svg');const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');function brightness(token){const rect=document.createElementNS(svg.namespaceURI,'rect');rect.setAttribute('fill','var('+token+')');svg.append(rect);const color=getComputedStyle(rect).fill;rect.remove();ctx.fillStyle=light?'white':'black';ctx.fillRect(0,0,1,1);ctx.fillStyle=color;ctx.fillRect(0,0,1,1);const p=ctx.getImageData(0,0,1,1).data;return p[0]+p[1]+p[2]};const left=brightness('--ov-usage-remaining'),used=brightness('--ov-usage-used');return String(light?left<used:left>used)})()`, "true")
+			// SVG paint uses separate fill opacity for WebKit compatibility.
+			// Composite both properties, as the browser does when drawing the meter.
+			b.waitFor("theme remaining allowance prominence: "+theme.ID, `(()=>{
+                const light=document.documentElement.dataset.theme==='light';
+                const svg=document.querySelector('.rail-account svg');
+                const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+                function brightness(token){
+                    const rect=document.createElementNS(svg.namespaceURI,'rect');
+                    rect.setAttribute('fill','var('+token+')');
+                    svg.append(rect);
+                    const style=getComputedStyle(rect),color=style.fill,opacity=Number(style.fillOpacity);
+                    rect.remove();
+                    ctx.globalAlpha=1;
+                    ctx.fillStyle=light?'white':'black';
+                    ctx.fillRect(0,0,1,1);
+                    ctx.globalAlpha=opacity;
+                    ctx.fillStyle=color;
+                    ctx.fillRect(0,0,1,1);
+                    const p=ctx.getImageData(0,0,1,1).data;
+                    return p[0]+p[1]+p[2];
+                }
+                const left=brightness('--ov-usage-remaining'),used=brightness('--ov-usage-used');
+                return String(light?left<used:left>used);
+            })()`, "true")
 		}
 		b.evaluate(`selectOpenVibelyDisplay('meters','logos');'reset'`)
 	})
