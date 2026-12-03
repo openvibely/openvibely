@@ -55,7 +55,7 @@ int main(void) {
   ovAttachTrafficLights(window);
   OVTrafficLights *controls = objc_getAssociatedObject(window, &ovTrafficLightsKey);
   if (!controls || controls.superview != window.contentView) return 19;
-  CGFloat expectedY = window.contentView.isFlipped ? (46.0 - NSHeight(controls.frame)) / 2.0 : NSHeight(window.contentView.bounds) - (46.0 + NSHeight(controls.frame)) / 2.0;
+  CGFloat expectedY = window.contentView.isFlipped ? (54.0 - NSHeight(controls.frame)) / 2.0 : NSHeight(window.contentView.bounds) - (54.0 + NSHeight(controls.frame)) / 2.0;
   if (NSMinX(controls.frame) != 16.0 || fabs(NSMinY(controls.frame) - expectedY) > 0.01) return 20;
   NSButton *button = controls.subviews[0];
   window.testKey = YES;
