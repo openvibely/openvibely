@@ -621,6 +621,11 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 				</script>
 			}
 			<style>
+                /* OV uses opposite logo fills on light and dark surfaces. */
+                .ov-provider-icon-light { display: none; }
+                .ov-provider-icon-dark { display: inline; }
+                :root[data-theme="light"] .ov-provider-icon-light { display: inline; }
+                :root[data-theme="light"] .ov-provider-icon-dark { display: none; }
                 #kanban-board .card[hidden] { display: none !important; }
 				/* Disable DaisyUI button-pop animation on initial render.
 				   Without this, HTMX swaps cause all newly-inserted .btn elements
