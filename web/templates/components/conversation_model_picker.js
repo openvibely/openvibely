@@ -934,9 +934,13 @@
       ".chat-custom-select-options",
     );
     try {
-      const response = await fetch(
-        "/tasks/new?model_options=1&project_id=" + encodeURIComponent(project),
-      );
+      const remote = project.match(/^r-([a-f0-9]{16})-(.*)$/);
+      const owner = remote ? remote[2] : project;
+      const params = new URLSearchParams({server_id: remote ? remote[1] : "local"});
+      // The server owns the catalog. Only a concrete project has a project default.
+      if (owner !== "__all_projects__" && !/^__repo_[a-f0-9]{16}$/.test(owner))
+        params.set("project_id", project);
+      const response = await fetch("/conversation/model-options?" + params);
       if (!response.ok)
         throw Error("Could not refresh models. Reopen the picker to retry.");
       const html = await response.text();

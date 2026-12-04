@@ -523,6 +523,7 @@ func TestBrowserFunctional_SettingsRefreshesConversationModels(t *testing.T) {
 		if static.ServeAsset(w, r) {
 			return
 		}
+		projectID := r.URL.Query().Get("project_id")
 		var content templ.Component
 		switch r.URL.Path {
 		case "/agents":
@@ -533,8 +534,16 @@ func TestBrowserFunctional_SettingsRefreshesConversationModels(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte(`{}`))
 			return
-		case "/tasks/new":
-			if r.URL.Query().Get("model_options") != "1" || r.URL.Query().Get("project_id") != "project" {
+		case "/conversation/model-settings":
+			if r.Method == http.MethodPost {
+				w.WriteHeader(http.StatusNoContent)
+			} else {
+				w.Header().Set("Content-Type", "application/json")
+				w.Write([]byte(`{"agent_id":"model","reasoning_effort":"","service_tier":""}`))
+			}
+			return
+		case "/conversation/model-options":
+			if r.URL.Query().Get("server_id") != "local" || (projectID != "project" && projectID != "") {
 				t.Errorf("unexpected model catalog request: %s", r.URL)
 			}
 			content = components.ComposerModelOptions([]models.LLMConfig{
@@ -544,7 +553,7 @@ func TestBrowserFunctional_SettingsRefreshesConversationModels(t *testing.T) {
 		case "/chat", "/tasks/picker-thread":
 			content = components.ChatInputForm(components.ChatInputFormConfig{
 				FormID: "picker-form", InputID: "picker-message", TargetID: "messages",
-				PostEndpoint: "/chat/send", ProjectID: "project", ShowModelSelector: true, ShowModeSelector: true,
+				PostEndpoint: "/chat/send", ProjectID: projectID, ShowModelSelector: true, ShowModeSelector: true,
 				Agents:          []models.LLMConfig{{ID: "model", Name: "Test model", Provider: models.ProviderOpenAI, Model: "test"}},
 				SelectedAgentID: "model",
 			})
@@ -555,20 +564,20 @@ func TestBrowserFunctional_SettingsRefreshesConversationModels(t *testing.T) {
 		if r.URL.Path == "/tasks/picker-thread" {
 			content = templ.Join(templ.Raw(`<div id="task-thread-view" data-task-id="picker-thread" data-project-id="project">`), content, templ.Raw(`</div>`))
 		}
-		if r.Header.Get("HX-Request") == "true" {
+		if r.Header.Get("HX-Request") == "true" || r.URL.Path == "/conversation/model-options" {
 			if err := content.Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
 			return
 		}
-		if err := layout.Base("Picker navigation", []models.Project{{ID: "project", Name: "Project"}}, "project").Render(templ.WithChildren(r.Context(), content), w); err != nil {
+		if err := layout.Base("Picker navigation", []models.Project{{ID: "project", Name: "Project"}}, projectID).Render(templ.WithChildren(r.Context(), content), w); err != nil {
 			t.Error(err)
 		}
 	}))
 	defer server.Close()
-	for _, route := range []string{"/chat", "/tasks/picker-thread"} {
+	for _, route := range []string{"/chat?project_id=project", "/tasks/picker-thread?project_id=project", "/chat?project_id=__all_projects__"} {
 		t.Run(route, func(t *testing.T) {
-			runComposerFocusCDP(t, chrome, server.URL+route+"?project_id=project", "settings-model-refresh", func(b *composerFocusCDP) {
+			runComposerFocusCDP(t, chrome, server.URL+route, "settings-model-refresh", func(b *composerFocusCDP) {
 				b.waitFor("composer ready", `String(document.readyState==='complete' && !!window.ovModelPicker && !!window.restoreSettingsWorkspace)`, "true")
 				b.evaluate(`window.originalPicker=document.querySelector('.chat-model-select');document.getElementById('picker-message').value='Unsent draft';document.querySelector('[data-settings-entry]').click();'settings'`)
 				b.waitFor("settings retains composer", `String(!!document.getElementById('agents-container') && !!window.originalPicker.closest('#settings-retained-workspace') && !document.querySelector('.htmx-settling,.htmx-swapping'))`, "true")
