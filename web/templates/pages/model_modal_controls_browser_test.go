@@ -687,10 +687,20 @@ func TestBrowserFunctional_OpenVibelySharedAccountPicker(t *testing.T) {
  f('model_oauth_connection_id').dispatchEvent(new Event('change'));
  await new Promise(r=>setTimeout(r,50));
  assert(new FormData(f('model_form')).get('oauth_connection_id')==='shared-ov','selected account submitted');
- assert(requested.some(u=>u.includes('/openvibely/account?oauth_connection_id=shared-ov')),'balance uses selected account');
+ assert(!requested.some(u=>u.includes('/openvibely/account')),'model dialog must not fetch balances');
+ assert(!f('managed_inference_account'),'model dialog has no balance controls');
  assert(requested.some(u=>u.includes('oauth_connection_id=shared-ov')&&!u.includes('/openvibely/account')),'discovery uses selected account');
  assert(f('model_oauth_connection_badge').textContent==='Connected','selected account status');
- managedWorkspace=true;updateOAuthConnectionField();assert(f('oauth_connection_field').classList.contains('hidden'),'hosted workspace credentials do not expose OAuth picker');
+ f('new_model_modal').dataset.managedWorkspaceBaseUrl='https://workspace.example/inference/v1';
+ toggleCustomProviderAuthFields();
+ assert(managedWorkspace,'hosted workspace detected without balance request');
+ assert(f('oauth_connection_field').classList.contains('hidden'),'hosted workspace credentials do not expose OAuth picker');
+ assert(f('model_base_url').value==='https://workspace.example/inference/v1','hosted endpoint preserved');
+ await discoverOpenAICompatibleModels();
+ assert(requested.some(u=>u.includes('workspace.example')&&u.includes('preset=openvibely')),'hosted discovery works without a balance request');
+ assert(!requested.some(u=>u.includes('/openvibely/account')),'hosted dialog must not fetch balances');
+ f('model_provider').value='openai_compatible_custom';toggleCustomProviderAuthFields();
+ assert(!managedWorkspace,'workspace auth does not apply to custom providers');
  f('reconnect-result').dataset.testResult='pass';
  }catch(e){f('reconnect-result').dataset.testResult='fail';f('reconnect-result').dataset.testError=String(e.stack);}
  })();</script>`
