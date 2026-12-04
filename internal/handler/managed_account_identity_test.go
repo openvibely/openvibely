@@ -79,3 +79,32 @@ func TestManagedBalanceUsesValidTokenWithoutRefresh(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedBalanceRefreshRejectsAccountChange(t *testing.T) {
+	for _, change := range []string{"move", "reconnect"} {
+		t.Run(change, func(t *testing.T) {
+			env := teststores.New(t)
+			repo := env.LLMConfigs
+			ctx := context.Background()
+			h := &Handler{llmConfigRepo: repo}
+			cfg := models.LLMConfig{Name: "Managed", Model: "test", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "original"}
+			require.NoError(t, repo.Create(ctx, &cfg))
+			if change == "move" {
+				other := cfg
+				other.ID = ""
+				other.Name = "Other account"
+				other.OAuthConnectionID = ""
+				other.OAuthAccessToken = "replacement"
+				require.NoError(t, repo.Create(ctx, &other))
+				require.NoError(t, repo.MoveModelsToOAuthConnection(ctx, []string{cfg.ID}, other.OAuthConnectionID))
+			} else {
+				updated, err := repo.ReplaceLinkedOAuthConnectionWithProfileIfRevision(ctx, cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, cfg.Provider, "replacement", "", 0, "different-account", "", "")
+				require.NoError(t, err)
+				require.True(t, updated)
+			}
+			err := h.refreshCustomCompatibleOAuth(ctx, &cfg, &http.Client{}, "original")
+			require.ErrorContains(t, err, "configuration changed")
+			require.Equal(t, "original", cfg.OAuthAccessToken)
+		})
+	}
+}

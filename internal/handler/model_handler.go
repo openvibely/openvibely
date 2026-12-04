@@ -1806,11 +1806,11 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 	}
 	tokens, err := llmcustomauth.CoordinatedRefreshDistributed(
 		ctx,
-		string(agent.Provider)+":"+agent.ID,
+		fmt.Sprintf("%s:%s:%s:%d", agent.Provider, agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision),
 		h.llmConfigRepo,
 		agent.ID,
 		func() (llmcustomauth.TokenSet, bool, error) {
-			current, loadErr := h.llmConfigRepo.GetByID(ctx, agent.ID)
+			current, loadErr := h.currentCustomOAuthConfig(ctx, *agent)
 			if loadErr != nil {
 				return llmcustomauth.TokenSet{}, false, loadErr
 			}
@@ -1825,7 +1825,7 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 			return llmcustomauth.TokenSet{}, false, nil
 		},
 		func() (llmcustomauth.TokenSet, error) {
-			current, loadErr := h.llmConfigRepo.GetByID(ctx, agent.ID)
+			current, loadErr := h.currentCustomOAuthConfig(ctx, *agent)
 			if loadErr != nil {
 				return llmcustomauth.TokenSet{}, loadErr
 			}
@@ -1868,6 +1868,9 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 		},
 	)
 	if err != nil {
+		return err
+	}
+	if _, err := h.currentCustomOAuthConfig(ctx, *agent); err != nil {
 		return err
 	}
 	if err := h.saveManagedAccountID(ctx, agent, tokens.AccountID); err != nil {

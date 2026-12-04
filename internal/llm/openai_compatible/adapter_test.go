@@ -1732,3 +1732,44 @@ func TestAdapterStep5ReasoningRequest(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "low", body["reasoning_effort"])
 }
+
+func TestOAuthRefreshRejectsAccountChange(t *testing.T) {
+	for _, change := range []string{"move", "reconnect"} {
+		t.Run(change, func(t *testing.T) {
+			env := teststores.New(t)
+			repo := env.Stores.LLMConfigs
+			ctx := context.Background()
+			cfg := models.LLMConfig{Name: "Managed", Model: "test", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "original"}
+			require.NoError(t, repo.Create(ctx, &cfg))
+			original := cfg
+			if change == "move" {
+				other := cfg
+				other.ID = ""
+				other.Name = "Other account"
+				other.OAuthConnectionID = ""
+				other.OAuthAccessToken = "replacement"
+				require.NoError(t, repo.Create(ctx, &other))
+				require.NoError(t, repo.MoveModelsToOAuthConnection(ctx, []string{cfg.ID}, other.OAuthConnectionID))
+			} else {
+				updated, err := repo.ReplaceLinkedOAuthConnectionWithProfileIfRevision(ctx, cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, cfg.Provider, "replacement", "", 0, "different-account", "", "")
+				require.NoError(t, err)
+				require.True(t, updated)
+			}
+			adapter := NewWithConfigRepo(repo, nil, nil)
+			result, err := adapter.ensureFreshOAuth(ctx, original, true, "original")
+			require.ErrorContains(t, err, "configuration changed")
+			require.Equal(t, "original", result.OAuthAccessToken, "old request must not adopt a replacement account")
+			current, err := repo.GetByID(ctx, cfg.ID)
+			require.NoError(t, err)
+			require.Equal(t, "replacement", current.OAuthAccessToken)
+			// Ordinary token rotation within the same connection generation is reusable.
+			snapshot := *current
+			updated, err := repo.UpdateLinkedOAuthConnectionTokensIfRevision(ctx, cfg.ID, current.OAuthConnectionID, current.OAuthConfigRevision, current.Provider, "rotated", "", 0)
+			require.NoError(t, err)
+			require.True(t, updated)
+			result, err = adapter.ensureFreshOAuth(ctx, snapshot, true, "replacement")
+			require.NoError(t, err)
+			require.Equal(t, "rotated", result.OAuthAccessToken)
+		})
+	}
+}

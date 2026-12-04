@@ -212,9 +212,10 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 		(agent.OAuthExpiresAt == 0 || agent.OAuthExpiresAt > time.Now().Add(5*time.Minute).UnixMilli()) {
 		return agent, nil
 	}
+	expected := agent
 	tokens, err := llmcustomauth.CoordinatedRefreshDistributed(
 		ctx,
-		string(agent.Provider)+":"+agent.ID,
+		fmt.Sprintf("%s:%s:%s:%d", agent.Provider, agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision),
 		a.configRepo,
 		agent.ID,
 		func() (llmcustomauth.TokenSet, bool, error) {
@@ -224,6 +225,9 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 			}
 			if current == nil {
 				return llmcustomauth.TokenSet{}, false, fmt.Errorf("custom OAuth model %q no longer exists", agent.Name)
+			}
+			if current.OAuthConnectionID != expected.OAuthConnectionID || current.OAuthConfigRevision != expected.OAuthConfigRevision || current.AuthMethod != expected.AuthMethod || current.Provider != expected.Provider {
+				return llmcustomauth.TokenSet{}, false, fmt.Errorf("custom OAuth configuration changed during token refresh")
 			}
 			if tokenUsed != "" && current.OAuthAccessToken != "" && current.OAuthAccessToken != tokenUsed {
 				return customTokenSet(*current), true, nil
@@ -241,6 +245,9 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 			}
 			if current == nil {
 				return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth model %q no longer exists", agent.Name)
+			}
+			if current.OAuthConnectionID != expected.OAuthConnectionID || current.OAuthConfigRevision != expected.OAuthConfigRevision || current.AuthMethod != expected.AuthMethod || current.Provider != expected.Provider {
+				return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth configuration changed during token refresh")
 			}
 			agent = *current
 			if tokenUsed != "" && agent.OAuthAccessToken != "" && agent.OAuthAccessToken != tokenUsed {
@@ -284,6 +291,9 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 		},
 	)
 	if err != nil {
+		return agent, err
+	}
+	if _, err := a.currentOAuthAgent(ctx, expected); err != nil {
 		return agent, err
 	}
 	agent.OAuthAccessToken = tokens.AccessToken
