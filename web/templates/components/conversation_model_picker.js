@@ -922,12 +922,27 @@
   document.addEventListener("openvibely:workspace-restored", () => {
     document.querySelectorAll(".chat-model-select").forEach((btn) => {
       btn._ovModelsStale = true;
-      refreshModels(btn);
+      refreshModels(btn, true);
     });
   });
-  async function refreshModels(btn) {
+  function refreshModels(btn, force = false) {
     const project = modelProject(btn);
     if (!project || btn.disabled) return;
+    init(btn);
+    const s = state(btn);
+    // Reopening during a refresh must share its request, including the
+    // preference lookup, so a waiting send cannot outrun either response.
+    if (s.catalogLoading && !force) return s.catalogReady;
+    s.catalogLoading = true;
+    s.catalogError = "";
+    const ready = refreshModelCatalog(btn, project).finally(() => {
+      if (s.catalogReady === ready) s.catalogLoading = false;
+    });
+    s.catalogReady = ready;
+    return ready;
+  }
+  async function refreshModelCatalog(btn, project) {
+    const s = state(btn);
     const token = (btn._ovCatalogToken || 0) + 1;
     btn._ovCatalogToken = token;
     const container = btn.parentElement.querySelector(
@@ -976,7 +991,15 @@
         s.ready = load(btn);
       }
       if (active === btn) render();
+      const loaded = s.loading ? await s.ready : null;
+      if (s.error || (settingsEndpoint(btn) && loaded === undefined)) return;
+      return loaded || {
+        effort: field(btn)?.value || "",
+        tier: tierField(btn)?.value || "",
+        modelID: value,
+      };
     } catch (error) {
+      if (token === btn._ovCatalogToken) s.catalogError = error.message;
       if (active === btn && token === btn._ovCatalogToken)
         status.textContent = error.message;
     }
@@ -1228,7 +1251,7 @@
         return;
       }
       const s = state(btn);
-      if (!settingsEndpoint(btn)) return;
+      if (!settingsEndpoint(btn) && !s.catalogLoading && !s.catalogError) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       const submitter = e.submitter;
@@ -1252,12 +1275,24 @@
       // This attempt owns the captured snapshot while settings load. Do not
       // leave it on the form for a later Send if loading or saving fails.
       form._chatNextSubmissionPayload = null;
-      const waitingForEffort = s.loading && !capturedEffort;
-      const waitingForTier = s.loading && !capturedTier;
-      const ready = s.ready;
+      const catalogReady = s.catalogLoading ? s.catalogReady : null;
+      const catalogSelection = btn.dataset.currentValue;
+      const catalogProject = modelProject(btn);
+      const waitingForEffort = (s.loading || !!catalogReady) && !capturedEffort;
+      const waitingForTier = (s.loading || !!catalogReady) && !capturedTier;
+      const ready = catalogReady || s.ready;
       const pending = s.pending;
       Promise.resolve(ready)
         .then((loadedEffort) => {
+          if (s.catalogError) throw Error(s.catalogError);
+          if (
+            catalogReady && (
+              !loadedEffort || catalogReady !== s.catalogReady ||
+              catalogProject !== modelProject(btn) ||
+              (loadedEffort.modelID !== catalogSelection &&
+                options(btn).some((m) => m.id === catalogSelection))
+            )
+          ) throw Error("Model selection changed or could not refresh. Please retry sending.");
           if (waitingForEffort) {
             if (loadedEffort === undefined)
               throw Error("Could not load effort for the selected model.");

@@ -43,12 +43,14 @@ func TestBrowserFunctional_ModelRefreshLoadsEffectivePreferences(t *testing.T) {
 				fmt.Fprint(w, `<!doctype html><html><body data-test-result="pending"><script>
 localStorage.clear();window.htmx={process(){}};
 const originalFetch=window.fetch.bind(window);
-let catalogDefault='a',gate=null,failNext=false,reads=0,writes=0;
+let catalogDefault='a',catalogGate=null,failCatalog=false,gate=null,failNext=false,reads=0,writes=0;
 const saved={a:{reasoning_effort:'high',service_tier:'default'},b:{reasoning_effort:'low',service_tier:'priority'}};
 window.fetch=async(url,opts)=>{
  const path=new URL(url,location.href);
  if(path.pathname==='/ui/model-favorites')return new Response('{}');
  if(path.pathname==='/conversation/model-options'){
+  if(catalogGate)await catalogGate;
+  if(failCatalog){failCatalog=false;return new Response('unavailable',{status:503});}
   return originalFetch('/catalog/'+catalogDefault);
  }
  if(path.pathname==='/conversation/model-settings'){
@@ -80,19 +82,34 @@ window.fetch=async(url,opts)=>{
  assert(effort.value==='high'&&tier.value==='default','unchanged preferences preserved');
 
  // Change Default in Settings, then hold the new model's saved preferences.
+ let releaseCatalog;catalogGate=new Promise(resolve=>releaseCatalog=resolve);
  let release;gate=new Promise(resolve=>release=resolve);catalogDefault='b';refresh();
- await until(()=>reads>before,'new effective model preferences requested');
- assert(picker._ovModelState.loading,'new preferences marked loading');
- assert(picker.dataset.currentValue==='default'&&message.value==='Keep this draft','selection and draft preserved');
  const sent=[];
  form.addEventListener('submit',event=>{event.preventDefault();sent.push(Object.fromEntries(new FormData(form)));});
  form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
- await wait();assert(sent.length===0,'Send waits for refreshed preferences');
+ await wait();assert(sent.length===0,'Send waits while catalog response is pending');
+ assert(message.value==='Keep this draft','waiting for catalog preserves draft');
+ catalogGate=null;releaseCatalog();
+ await until(()=>reads>before,'new effective model preferences requested');
+ assert(picker._ovModelState.loading,'new preferences marked loading');
+ assert(picker.dataset.currentValue==='default'&&message.value==='Keep this draft','selection and draft preserved');
+ await wait();assert(sent.length===0,'Send continues waiting for refreshed preferences');
  gate=null;release();await picker._ovModelState.ready;
  await until(()=>sent.length===1,'waiting Send resumes');
  assert(sent[0].agent_id==='default'&&sent[0].reasoning_effort==='low'&&sent[0].service_tier==='priority','Send uses saved effort and speed for the new effective model');
  assert(effort.value==='low'&&tier.value==='priority','composer shows new saved preferences');
  assert(message.value==='Keep this draft'&&writes===0,'refresh preserves draft without overwriting saved preferences');
+
+ // A failed catalog request blocks the waiting send and can be retried.
+ failCatalog=true;catalogGate=new Promise(resolve=>releaseCatalog=resolve);refresh();
+ form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ catalogGate=null;releaseCatalog();
+ await until(()=>!picker._ovModelState.catalogLoading,'catalog failure and picker retry');
+ await wait();assert(sent.length===1,'catalog failure cannot send stale overrides');
+ window.ovModelPicker.close(false);window.ovModelPicker.open(picker);
+ await picker._ovModelState.catalogReady;
+ assert(!picker._ovModelState.catalogError&&!picker._ovModelsStale,'catalog retry succeeds');
+ assert(message.value==='Keep this draft','catalog failure preserves draft');
 
  // A failed reload must block sends, and reopening must retry the same selection.
  catalogDefault='a';failNext=true;refresh();
@@ -119,6 +136,17 @@ window.fetch=async(url,opts)=>{
  await picker._ovModelState.ready;
  assert(picker.dataset.currentValue==='default'&&effort.value==='low'&&tier.value==='priority','removed model fallback loads saved overrides');
  assert(message.value==='Keep this draft'&&writes===0,'fallback preserves draft without saving empty preferences');
+ // A choice made while the catalog is pending must not change an older send.
+ await picker._ovModelState.catalogReady;
+ catalogGate=new Promise(resolve=>releaseCatalog=resolve);refresh();
+ form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ await select('b');message.value='Newer draft';
+ catalogGate=null;releaseCatalog();await picker._ovModelState.catalogReady;
+ await wait();assert(sent.length===1,'changed selection cancels the old waiting send');
+ assert(message.value==='Newer draft','cancelled send preserves newer draft');
+ form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ await until(()=>sent.length===2,'explicit retry sends');
+ assert(sent[1].agent_id==='b'&&sent[1].reasoning_effort==='low'&&sent[1].service_tier==='priority','retry sends current model preferences');
  document.body.dataset.testResult='pass';
 }catch(error){document.body.dataset.testResult='fail';document.body.dataset.testError=error.stack;}})();
 </script></body></html>`)
