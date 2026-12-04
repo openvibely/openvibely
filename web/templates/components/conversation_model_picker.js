@@ -951,6 +951,7 @@
         project !== modelProject(btn)
       ) return;
       const selected = btn.dataset.currentValue;
+      const previousModel = current(btn);
       container.innerHTML = html;
       btn._ovModelsStale = false;
       const value = options(btn).some((item) => item.id === selected)
@@ -959,6 +960,21 @@
       window._setChatCustomSelectValue(btn, value);
       btn.closest("form").querySelector('[name="agent_id"]').value = value;
       sync(btn);
+      const selectedModel = current(btn);
+      if (
+        selectedModel &&
+        (!previousModel || key(previousModel) !== key(selectedModel))
+      ) {
+        // Default can now resolve to another model, or the old selection may
+        // have been deleted. Load its overrides without changing the selection
+        // or saving empty defaults. The submit handler waits on this promise.
+        init(btn);
+        const s = state(btn);
+        s.initialLoad = false;
+        s.selectionPending = null;
+        s.failedSave = false;
+        s.ready = load(btn);
+      }
       if (active === btn) render();
     } catch (error) {
       if (active === btn && token === btn._ovCatalogToken)
