@@ -3614,6 +3614,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                             projectInput.dispatchEvent(new Event('change', {bubbles:true}));
                         } else {
                             syncProjectLabel();
+                            form.dispatchEvent(new Event('composer-destination-catalog-updated'));
                             if (root) {
                                 var selected = Array.from(root.querySelectorAll('[data-options="destination_project"] button[data-value]')).find(function(item) { return item.dataset.value === next; });
                                 root.querySelector('[data-detail-property="destination_project"] [data-property-label]').textContent = selected ? selected.textContent.trim() : source.dataset.placeholder;

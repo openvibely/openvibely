@@ -95,7 +95,6 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
     var destination = root.querySelector('#new-task-project');
     if (destination) {
      var modelRequest = 0;
-     var modelServer = '';
      var serverPicker = root.querySelector('[data-composer-server]');
      function modelDestination() {
       if (destination.value) return destination.value;
@@ -108,6 +107,11 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       }).find(function(option) { return option.dataset.destinationServer === server && option.dataset.offline !== 'true'; });
       return option?.dataset.value || '';
      }
+     var initialModelProject = modelDestination();
+     var modelServer = initialModelProject.startsWith('r-') ? initialModelProject.slice(0, 19) : (initialModelProject ? 'local' : '');
+     // Startup/reconnect can restore models without changing the destination.
+     // Keep the current selection while replacing that destination's catalog.
+     root.querySelector('#task-thread-form').addEventListener('composer-destination-catalog-updated', refreshDestinationModels);
      function syncDetailModels(options, loading) {
       root.querySelector('#task-chain-panel')?.dispatchEvent(new CustomEvent('draft-destination-models', {detail: {
        loading: loading,
