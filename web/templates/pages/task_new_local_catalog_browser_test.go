@@ -107,8 +107,16 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 		b.evaluate(`window.originalModelFetch=window.fetch;window.fetch=function(url,opts){if(String(url).includes('model_options=1'))return new Promise((resolve,reject)=>{window.rejectModelRefresh=reject});return window.originalModelFetch(url,opts)};window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'refreshing'`)
 		b.waitFor("model refresh in flight", `String(typeof window.rejectModelRefresh)`, "function")
 		checkChain("while loading", "local-model", "custom-model")
+		checkUsable := func(label string) {
+			b.waitFor(label+" picker enabled", `String(document.getElementById('task-thread-form-agent-select').disabled)`, "false")
+			b.waitFor(label+" selection retained", `document.getElementById('task-thread-form-agent-id').value`, "local-model")
+			b.waitFor(label+" options retained", `String(!!document.getElementById('task-thread-form-agent-select').parentElement.querySelector('li[data-value="local-model"]'))`, "true")
+			b.waitFor(label+" send enabled", `String(document.querySelector('#task-thread-form button[type="submit"]').disabled)`, "false")
+		}
+		b.waitFor("background catalog complete", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
+		checkUsable("while loading")
 		b.evaluate(`window.rejectModelRefresh(new Error('temporary failure'));'failed'`)
-		b.waitFor("failed refresh handled", `document.querySelector('#task-thread-form-agent-select .chat-custom-select-label').textContent`, "Models unavailable")
+		checkUsable("after failure")
 		checkChain("after failure", "local-model", "custom-model")
 		b.evaluate(`window.fetch=window.originalModelFetch;window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'retry'`)
 		b.waitFor("retry catalog complete", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
