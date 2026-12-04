@@ -661,3 +661,38 @@ try {
 </script>`
 	runReconnectChromeFixture(t, fixture)
 }
+
+func TestBrowserFunctional_OpenVibelySharedAccountPicker(t *testing.T) {
+	var content bytes.Buffer
+	if err := ModelsContent(nil, nil, false).Render(context.Background(), &content); err != nil {
+		t.Fatal(err)
+	}
+	fixture := `<main id="reconnect-result"></main><script>
+ window.htmx={process:function(){}};
+ var requested=[];
+ window.fetch=async function(url,options){requested.push(String(url));return {ok:true,json:async function(){
+ if(String(url).includes('/openvibely/account'))return {hosted:false,connected:true,balance:{included_micro_usd:1234567}};
+ return {models:[]};
+ }}};
+ </script>` + content.String() + `<script>
+ (async function(){const f=id=>document.getElementById(id);const assert=(ok,msg)=>{if(!ok)throw Error(msg)};
+ try {
+ openNewModelModal();f('model_provider').value='openai_compatible_openvibely';toggleProviderFields();
+ await new Promise(r=>setTimeout(r,50));
+ assert(!f('oauth_connection_field').classList.contains('hidden'),'OpenVibely account picker visible');
+ assert(!f('model_oauth_connection_action').classList.contains('hidden'),'shared connect action visible');
+ assert(f('model_oauth_setup').classList.contains('hidden'),'only one connect action');
+ const option=new Option('My OV account','shared-ov');option.dataset.provider='openai_compatible';option.dataset.status='Connected';
+ f('model_oauth_connection_id').append(option);f('model_oauth_connection_id').value='shared-ov';
+ f('model_oauth_connection_id').dispatchEvent(new Event('change'));
+ await new Promise(r=>setTimeout(r,50));
+ assert(new FormData(f('model_form')).get('oauth_connection_id')==='shared-ov','selected account submitted');
+ assert(requested.some(u=>u.includes('/openvibely/account?oauth_connection_id=shared-ov')),'balance uses selected account');
+ assert(requested.some(u=>u.includes('oauth_connection_id=shared-ov')&&!u.includes('/openvibely/account')),'discovery uses selected account');
+ assert(f('model_oauth_connection_badge').textContent==='Connected','selected account status');
+ managedWorkspace=true;updateOAuthConnectionField();assert(f('oauth_connection_field').classList.contains('hidden'),'hosted workspace credentials do not expose OAuth picker');
+ f('reconnect-result').dataset.testResult='pass';
+ }catch(e){f('reconnect-result').dataset.testResult='fail';f('reconnect-result').dataset.testError=String(e.stack);}
+ })();</script>`
+	runReconnectChromeFixture(t, fixture)
+}

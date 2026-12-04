@@ -61,6 +61,8 @@ func (h *Handler) ManagedInferenceAccount(c echo.Context) error {
 	if !hosted {
 		if key := c.Request().Header.Get(modelOAuthSetupHeader); key != "" {
 			agent, err = h.modelOAuthSetupConfig(key, true, ctx)
+		} else if id := c.QueryParam("oauth_connection_id"); id != "" {
+			agent, err = h.managedModelForConnection(ctx, id)
 		} else if id := c.QueryParam("config_id"); id != "" {
 			agent, err = h.llmConfigRepo.GetByID(ctx, id)
 		}
@@ -155,7 +157,13 @@ func (h *Handler) saveManagedAccountID(ctx context.Context, agent *models.LLMCon
 		return nil
 	}
 	if agent.ID != "" {
-		updated, err := h.llmConfigRepo.UpdateOAuthAccountIDIfRevision(ctx, agent.ID, agent.OAuthConfigRevision, models.ProviderOpenAICompatible, accountID)
+		var updated bool
+		var err error
+		if agent.OAuthConnectionID != "" {
+			updated, err = h.llmConfigRepo.UpdateLinkedOAuthConnectionAccountIDIfRevision(ctx, agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision, models.ProviderOpenAICompatible, accountID)
+		} else {
+			updated, err = h.llmConfigRepo.UpdateOAuthAccountIDIfRevision(ctx, agent.ID, agent.OAuthConfigRevision, models.ProviderOpenAICompatible, accountID)
+		}
 		if err != nil {
 			return err
 		}
@@ -165,4 +173,31 @@ func (h *Handler) saveManagedAccountID(ctx context.Context, agent *models.LLMCon
 	}
 	agent.OAuthAccountID = accountID
 	return nil
+}
+
+// Resolve a selected shared account through a saved model so refresh retains
+// its credential owner and revision guards.
+func (h *Handler) managedModelForConnection(ctx context.Context, id string) (*models.LLMConfig, error) {
+	connection, err := h.llmConfigRepo.GetOAuthConnectionByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if connection == nil || connection.Provider != models.ProviderOpenAICompatible {
+		return nil, echo.NewHTTPError(400, "Select an OpenVibely account.")
+	}
+	configs, err := h.llmConfigRepo.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, cfg := range configs {
+		if cfg.OAuthConnectionID == id && cfg.SupportsSharedOAuth() && cfg.AuthMethod == models.AuthMethodOAuth {
+			return &cfg, nil
+		}
+	}
+	cfg := &models.LLMConfig{Provider: models.ProviderOpenAICompatible}
+	configureManagedInference(cfg)
+	cfg.OAuthConnectionID, cfg.OAuthConfigRevision = connection.ID, connection.Revision
+	cfg.OAuthAccessToken, cfg.OAuthRefreshToken, cfg.OAuthExpiresAt = connection.AccessToken, connection.RefreshToken, connection.ExpiresAt
+	cfg.OAuthAccountID = connection.AccountID
+	return cfg, nil
 }

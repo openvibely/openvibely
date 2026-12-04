@@ -356,12 +356,12 @@ func (r *LLMConfigRepo) ListCardsPageFiltered(ctx context.Context, limit, offset
 			COALESCE((SELECT ` + oauthConnectionAccountLabelSQL + ` FROM oauth_connections c WHERE c.id = oauth_connection_id), '') || ' ' ||
 			CASE WHEN is_default = 1 THEN 'default' ELSE 'active' END || ' ' ||
 				CASE WHEN auth_method = 'oauth' AND (
-					(provider IN ('anthropic', 'openai', 'gemini') AND EXISTS(
+					(COALESCE(oauth_connection_id, '') != '' AND EXISTS(
 						SELECT 1 FROM oauth_connections c WHERE c.id = oauth_connection_id
 						AND c.provider = configs.provider AND c.oauth_needs_reauth = 0 AND c.oauth_access_token != ''
-						AND c.oauth_expires_at > CAST(strftime('%s', 'now') AS INTEGER) * 1000
+						AND (c.oauth_expires_at > CAST(strftime('%s', 'now') AS INTEGER) * 1000 OR (c.provider = 'openai_compatible' AND c.oauth_expires_at = 0))
 					)) OR
-					(provider = 'openai_compatible' AND COALESCE(oauth_needs_reauth, 0) = 0 AND COALESCE(oauth_access_token, '') != '' AND (
+					(provider = 'openai_compatible' AND COALESCE(oauth_connection_id, '') = '' AND COALESCE(oauth_needs_reauth, 0) = 0 AND COALESCE(oauth_access_token, '') != '' AND (
 						COALESCE(oauth_expires_at, 0) = 0 OR COALESCE(oauth_expires_at, 0) > CAST(strftime('%s', 'now') AS INTEGER) * 1000
 					))
 				) THEN 'connected'
@@ -380,22 +380,22 @@ func (r *LLMConfigRepo) ListCardsPageFiltered(ctx context.Context, limit, offset
 	switch filter.AuthStatus {
 	case "connected":
 		query += ` AND auth_method = 'oauth' AND (
-			(provider IN ('anthropic', 'openai', 'gemini') AND EXISTS(
+			(COALESCE(oauth_connection_id, '') != '' AND EXISTS(
 				SELECT 1 FROM oauth_connections c WHERE c.id = oauth_connection_id
 				AND c.provider = configs.provider AND c.oauth_needs_reauth = 0 AND c.oauth_access_token != ''
-				AND c.oauth_expires_at > CAST(strftime('%s', 'now') AS INTEGER) * 1000
+				AND (c.oauth_expires_at > CAST(strftime('%s', 'now') AS INTEGER) * 1000 OR (c.provider = 'openai_compatible' AND c.oauth_expires_at = 0))
 			)) OR
-			(provider = 'openai_compatible' AND COALESCE(oauth_needs_reauth, 0) = 0 AND COALESCE(oauth_access_token, '') != ''
+			(provider = 'openai_compatible' AND COALESCE(oauth_connection_id, '') = '' AND COALESCE(oauth_needs_reauth, 0) = 0 AND COALESCE(oauth_access_token, '') != ''
 				AND (COALESCE(oauth_expires_at, 0) = 0 OR COALESCE(oauth_expires_at, 0) > CAST(strftime('%s', 'now') AS INTEGER) * 1000))
 		)`
 	case "not_connected":
 		query += ` AND auth_method = 'oauth' AND provider IN ('anthropic', 'openai', 'openai_compatible', 'gemini') AND NOT (
-			(provider IN ('anthropic', 'openai', 'gemini') AND EXISTS(
+			(COALESCE(oauth_connection_id, '') != '' AND EXISTS(
 				SELECT 1 FROM oauth_connections c WHERE c.id = oauth_connection_id
 				AND c.provider = configs.provider AND c.oauth_needs_reauth = 0 AND c.oauth_access_token != ''
-				AND c.oauth_expires_at > CAST(strftime('%s', 'now') AS INTEGER) * 1000
+				AND (c.oauth_expires_at > CAST(strftime('%s', 'now') AS INTEGER) * 1000 OR (c.provider = 'openai_compatible' AND c.oauth_expires_at = 0))
 			)) OR
-			(provider = 'openai_compatible' AND COALESCE(oauth_needs_reauth, 0) = 0 AND COALESCE(oauth_access_token, '') != ''
+			(provider = 'openai_compatible' AND COALESCE(oauth_connection_id, '') = '' AND COALESCE(oauth_needs_reauth, 0) = 0 AND COALESCE(oauth_access_token, '') != ''
 				AND (COALESCE(oauth_expires_at, 0) = 0 OR COALESCE(oauth_expires_at, 0) > CAST(strftime('%s', 'now') AS INTEGER) * 1000))
 		)`
 	case "not_required":
@@ -897,7 +897,7 @@ func (r *LLMConfigRepo) Create(ctx context.Context, a *models.LLMConfig) error {
 	if a.AuthMethod == "" {
 		a.AuthMethod = models.AuthMethodAPIKey
 	}
-	if a.AuthMethod == models.AuthMethodOAuth && (a.Provider == models.ProviderOpenAI || a.Provider == models.ProviderAnthropic || a.Provider == models.ProviderGemini) {
+	if a.AuthMethod == models.AuthMethodOAuth && a.SupportsSharedOAuth() {
 		if a.OAuthConnectionID == "" {
 			if err := createPrivateOAuthConnectionTx(ctx, tx, a); err != nil {
 				return fmt.Errorf("creating private OAuth connection: %w", err)
@@ -968,7 +968,7 @@ func (r *LLMConfigRepo) Update(ctx context.Context, a *models.LLMConfig) error {
 	if a.AuthMethod == "" {
 		a.AuthMethod = models.AuthMethodAPIKey
 	}
-	if a.AuthMethod == models.AuthMethodOAuth && (a.Provider == models.ProviderOpenAI || a.Provider == models.ProviderAnthropic || a.Provider == models.ProviderGemini) {
+	if a.AuthMethod == models.AuthMethodOAuth && a.SupportsSharedOAuth() {
 		if a.OAuthConnectionID != "" {
 			var currentProvider models.LLMProvider
 			var currentConnectionID string
@@ -1123,7 +1123,11 @@ func (r *LLMConfigRepo) UpdateStandardOAuthTokensIfRevision(ctx context.Context,
 }
 
 func (r *LLMConfigRepo) UpdateOAuthAccountIDIfRevision(ctx context.Context, id string, expectedRevision int64, provider models.LLMProvider, accountID string) (bool, error) {
-	if provider == models.ProviderOpenAICompatible {
+	connectionID, err := r.oauthConnectionID(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if provider == models.ProviderOpenAICompatible && connectionID == "" {
 		result, err := execBoundSQLite(ctx, r.db, `UPDATE agent_configs SET oauth_account_id = ?, updated_at = datetime('now') WHERE id = ? AND oauth_config_revision = ? AND provider = ? AND auth_method = ? AND preset_slug = 'openvibely'`, accountID, id, expectedRevision, provider, models.AuthMethodOAuth)
 		if err != nil {
 			return false, err
@@ -1226,6 +1230,14 @@ func (r *LLMConfigRepo) AdvanceCustomOAuthRevision(ctx context.Context, id strin
 }
 
 func (r *LLMConfigRepo) UpdateCustomOAuthTokensIfRevision(ctx context.Context, id string, expectedRevision int64, accessToken, refreshToken string, expiresAt int64) (bool, error) {
+	connectionID, err := r.oauthConnectionID(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if connectionID != "" {
+		return r.UpdateLinkedOAuthConnectionTokensIfRevision(ctx, id, connectionID, expectedRevision, models.ProviderOpenAICompatible, accessToken, refreshToken, expiresAt)
+	}
+
 	result, err := execBoundSQLite(ctx, r.db,
 		`UPDATE agent_configs
 		 SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, updated_at = datetime('now')
@@ -1463,4 +1475,10 @@ func managedThinkingProjection(prefix string) string {
  WHEN 0 THEN '{"reasoning":{"enabled":false}}'
  WHEN 1 THEN '{"reasoning":{"enabled":true}}'
  ELSE '' END ELSE '' END`
+}
+
+func (r *LLMConfigRepo) oauthConnectionID(ctx context.Context, id string) (string, error) {
+	var connectionID string
+	err := r.db.QueryRowContext(ctx, `SELECT COALESCE(oauth_connection_id, '') FROM agent_configs WHERE id = ?`, id).Scan(&connectionID)
+	return connectionID, err
 }

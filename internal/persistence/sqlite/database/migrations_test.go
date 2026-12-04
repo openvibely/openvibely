@@ -14,7 +14,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const latestMigrationVersion = 243
+const latestMigrationVersion = 244
 
 func openMigrationTestDB(tb testing.TB, dbPath string) *sql.DB {
 	tb.Helper()
@@ -4401,6 +4401,55 @@ INSERT INTO task_computer_sessions(project_id,task_id) VALUES('p','t');`); err !
 		}
 		if err := goose.DownTo(db, ".", 233); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestMigration244PreservesManagedOAuth(t *testing.T) {
+	db := openMigrationTestDB(t, filepath.Join(t.TempDir(), "managed-oauth.db"))
+	goose.SetBaseFS(migrations.FS)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpTo(db, ".", 243); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO agent_configs(id,name,provider,preset_slug,base_url,auth_method,oauth_access_token,oauth_refresh_token,oauth_account_id,oauth_config_revision) VALUES('managed','Managed','openai_compatible','openvibely','https://openvibely.ai/inference/v1','oauth','access','refresh','account',7)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO oauth_connections(id,provider,name,oauth_access_token) VALUES('existing','openai','Existing','existing-token'); INSERT INTO agent_configs(id,name,provider,auth_method,oauth_connection_id) VALUES('standard','Standard','openai','oauth','existing')`); err != nil {
+		t.Fatal(err)
+	}
+	for pass := 0; pass < 2; pass++ {
+		if err := goose.UpTo(db, ".", 244); err != nil {
+			t.Fatal(err)
+		}
+		var access, refresh, account, legacy string
+		var revision int
+		if err := db.QueryRow(`SELECT c.oauth_access_token,c.oauth_refresh_token,c.oauth_account_id,c.oauth_revision,a.oauth_access_token FROM agent_configs a JOIN oauth_connections c ON c.id=a.oauth_connection_id WHERE a.id='managed'`).Scan(&access, &refresh, &account, &revision, &legacy); err != nil {
+			t.Fatal(err)
+		}
+		if access != "access" || refresh != "refresh" || account != "account" || revision != 7 || legacy != "" {
+			t.Fatal("migration lost credentials or retained legacy token")
+		}
+		var existing string
+		if err := db.QueryRow(`SELECT c.oauth_access_token FROM agent_configs a JOIN oauth_connections c ON c.id=a.oauth_connection_id WHERE a.id='standard'`).Scan(&existing); err != nil || existing != "existing-token" {
+			t.Fatalf("existing connection changed: %q %v", existing, err)
+		}
+		rows, err := db.Query(`PRAGMA foreign_key_check`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bad := rows.Next()
+		rows.Close()
+		if bad {
+			t.Fatal("foreign key violation")
+		}
+		if err := goose.DownTo(db, ".", 243); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRow(`SELECT oauth_access_token FROM agent_configs WHERE id='managed'`).Scan(&access); err != nil || access != "access" {
+			t.Fatalf("rollback: %q %v", access, err)
 		}
 	}
 }

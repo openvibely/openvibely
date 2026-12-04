@@ -910,7 +910,7 @@ func (h *Handler) normalizeBrowserModelForm(ctx context.Context, c ownerForm, ag
 	agent.Name = normalizedName
 	agent.Provider = provider
 	agent.AuthMethod = authMethod
-	if agent.AuthMethod == models.AuthMethodOAuth && (agent.Provider == models.ProviderOpenAI || agent.Provider == models.ProviderAnthropic || agent.Provider == models.ProviderGemini) {
+	if agent.AuthMethod == models.AuthMethodOAuth && (agent.SupportsSharedOAuth() || (provider == models.ProviderOpenAICompatible && c.FormValue("preset_slug") == "openvibely")) {
 		if connectionID, ok := formValueIfPresent(c, "oauth_connection_id"); ok {
 			if connectionID == "new" {
 				connectionID = ""
@@ -1321,7 +1321,7 @@ func (h *Handler) DisconnectModelOAuthConnection(c echo.Context) error {
 	if cfg == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "model not found")
 	}
-	if cfg.OAuthConnectionID == "" || cfg.AuthMethod != models.AuthMethodOAuth || (cfg.Provider != models.ProviderOpenAI && cfg.Provider != models.ProviderAnthropic && cfg.Provider != models.ProviderGemini) {
+	if cfg.OAuthConnectionID == "" || cfg.AuthMethod != models.AuthMethodOAuth || !cfg.SupportsSharedOAuth() {
 		return echo.NewHTTPError(http.StatusBadRequest, "model does not use a shared OAuth account")
 	}
 	disconnected, err := h.llmConfigRepo.DisconnectLinkedOAuthConnection(c.Request().Context(), cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, cfg.Provider)
@@ -1606,6 +1606,16 @@ func (h *Handler) ListOpenAICompatibleAvailableModels(c echo.Context) error {
 			return c.JSON(http.StatusConflict, map[string]string{"error": "save endpoint changes and reconnect before discovering models"})
 		}
 	}
+	if connectionID := c.QueryParam("oauth_connection_id"); connectionID != "" {
+		if c.QueryParam("preset") != "openvibely" || configured != nil || c.Request().Header.Get(modelOAuthSetupHeader) != "" {
+			return echo.NewHTTPError(400, "Select one OpenVibely account.")
+		}
+		var err error
+		configured, err = h.managedModelForConnection(c.Request().Context(), connectionID)
+		if err != nil {
+			return err
+		}
+	}
 	if key := c.Request().Header.Get(modelOAuthSetupHeader); key != "" {
 		if configured != nil {
 			return echo.NewHTTPError(http.StatusBadRequest, "Use either a saved model or a sign-in session.")
@@ -1841,10 +1851,13 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 			if refreshErr != nil {
 				return llmcustomauth.TokenSet{}, refreshErr
 			}
-			updated, persistErr := h.llmConfigRepo.UpdateCustomOAuthTokensIfRevision(
-				ctx, current.ID, current.OAuthConfigRevision,
-				refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAt,
-			)
+			var updated bool
+			var persistErr error
+			if current.OAuthConnectionID != "" {
+				updated, persistErr = h.llmConfigRepo.UpdateLinkedOAuthConnectionTokensIfRevision(ctx, current.ID, current.OAuthConnectionID, current.OAuthConfigRevision, current.Provider, refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAt)
+			} else {
+				updated, persistErr = h.llmConfigRepo.UpdateCustomOAuthTokensIfRevision(ctx, current.ID, current.OAuthConfigRevision, refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAt)
+			}
 			if persistErr != nil {
 				return llmcustomauth.TokenSet{}, persistErr
 			}
@@ -1917,6 +1930,16 @@ func (h *Handler) currentCustomOAuthConfig(ctx context.Context, snapshot models.
 	if key, ok := ctx.Value(modelOAuthSetupContextKey{}).(string); ok && snapshot.ID == "" {
 		return h.modelOAuthSetupConfig(key, true, ctx)
 	}
+	if snapshot.ID == "" && snapshot.SupportsSharedOAuth() && snapshot.OAuthConnectionID != "" {
+		current, err := h.managedModelForConnection(ctx, snapshot.OAuthConnectionID)
+		if err != nil {
+			return nil, err
+		}
+		if current.OAuthConfigRevision != snapshot.OAuthConfigRevision {
+			return nil, fmt.Errorf("OpenVibely account changed; reload model discovery")
+		}
+		return current, nil
+	}
 	current, err := h.llmConfigRepo.GetByID(ctx, snapshot.ID)
 	if err != nil {
 		return nil, err
@@ -1924,7 +1947,7 @@ func (h *Handler) currentCustomOAuthConfig(ctx context.Context, snapshot models.
 	if current == nil || current.Provider != models.ProviderOpenAICompatible || current.AuthMethod != models.AuthMethodOAuth {
 		return nil, fmt.Errorf("custom OAuth model configuration is no longer available")
 	}
-	if current.OAuthConfigRevision != snapshot.OAuthConfigRevision {
+	if current.OAuthConfigRevision != snapshot.OAuthConfigRevision || current.OAuthConnectionID != snapshot.OAuthConnectionID {
 		return nil, fmt.Errorf("custom OAuth configuration changed before model discovery")
 	}
 	return current, nil

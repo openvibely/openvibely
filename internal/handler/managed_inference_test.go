@@ -186,3 +186,45 @@ func TestManagedCapabilitiesSavedFromModelDiscovery(t *testing.T) {
 	require.NoError(t, applyOpenAICompatibleForm(form, cfg))
 	require.Empty(t, models.ConversationEfforts(*cfg))
 }
+
+func TestManagedSharedOAuthDraftSaveAndReuse(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+	t.Setenv("OAUTH_REDIRECT_MODE", "localhost_manual")
+	h, e, repo := setupTestHandler(t)
+	form := url.Values{"provider": {"openai_compatible"}, "preset_slug": {"openvibely"}, "custom_auth_method": {"oauth"}, "name": {"OV one"}, "model": {"test"}, "oauth_connection_id": {"new"}}
+	post := func(path string, values url.Values) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", path, strings.NewReader(values.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "application/json")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+	rec := post("/models/oauth/setup", form)
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	var setup struct {
+		SessionID string `json:"session_id"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &setup))
+	t.Cleanup(func() { removeModelOAuthSetup(setup.SessionID) })
+	require.NoError(t, h.finishModelOAuthSetup(setup.SessionID, "access", "refresh", 0, "", "ov-account"))
+	form.Set("oauth_setup_session", setup.SessionID)
+	rec = post("/models", form)
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	var saved map[string]string
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &saved))
+	require.NotEmpty(t, saved["oauth_connection_id"])
+	first, err := repo.GetByID(t.Context(), saved["id"])
+	require.NoError(t, err)
+	require.Equal(t, "access", first.OAuthAccessToken)
+	form.Del("oauth_setup_session")
+	form.Set("oauth_connection_id", first.OAuthConnectionID)
+	form.Set("name", "OV two")
+	rec = post("/models", form)
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &saved))
+	second, err := repo.GetByID(t.Context(), saved["id"])
+	require.NoError(t, err)
+	require.Equal(t, first.OAuthConnectionID, second.OAuthConnectionID)
+	require.Equal(t, "access", second.OAuthAccessToken)
+}

@@ -248,3 +248,9 @@ func (c *LLMConfig) GetDefaultMaxTokens(fallback int) int {
 	}
 	return fallback
 }
+
+// SupportsSharedOAuth limits shared credentials to built-in, trusted providers.
+func (c LLMConfig) SupportsSharedOAuth() bool {
+	return c.Provider == ProviderOpenAI || c.Provider == ProviderAnthropic || c.Provider == ProviderGemini ||
+		(c.Provider == ProviderOpenAICompatible && c.PresetSlug == "openvibely" && c.BaseURL == "https://openvibely.ai/inference/v1")
+}

@@ -290,7 +290,7 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 	}
 	state := base64.RawURLEncoding.EncodeToString(stateBytes)
 
-	if agent.Provider == models.ProviderOpenAICompatible && setupID == "" {
+	if agent.Provider == models.ProviderOpenAICompatible && setupID == "" && agent.OAuthConnectionID == "" {
 		revision, advanced, revisionErr := h.llmConfigRepo.AdvanceCustomOAuthRevision(c.Request().Context(), agent.ID)
 		if revisionErr != nil {
 			return revisionErr
@@ -998,6 +998,20 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 		return tokens.ExpiresAt, h.finishModelOAuthSetup(flow.SetupID, tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt, llmcustomauth.MarshalState(customState), managedOAuthAccountID(flow.TokenURL, tokens.AccountID))
 	}
 
+	if flow.ConnectionID != "" {
+		updated, err := h.llmConfigRepo.ReplaceLinkedOAuthConnectionWithProfileIfRevision(
+			oauthActorContext(context.Background(), flow.ActorUserID), flow.ConfigID, flow.ConnectionID, flow.ConfigRevision, flow.Provider,
+			tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt, managedOAuthAccountID(flow.TokenURL, tokens.AccountID), "", "")
+		if err != nil {
+			return 0, err
+		}
+		if !updated {
+			return 0, fmt.Errorf("OpenVibely connection changed while authorization was in progress; reconnect")
+		}
+		h.syncAccountUsage()
+		return tokens.ExpiresAt, nil
+	}
+
 	updated, err := h.llmConfigRepo.UpdateCustomOAuthConnectionIfRevision(
 		oauthActorContext(context.Background(), flow.ActorUserID), flow.ConfigID, flow.ConfigRevision,
 		tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt, llmcustomauth.MarshalState(customState),
@@ -1126,7 +1140,7 @@ func (h *Handler) ensureCustomOAuthFlowCurrent(ctx context.Context, flow *oauthP
 	}
 	if current == nil || current.Provider != models.ProviderOpenAICompatible ||
 		current.AuthMethod != models.AuthMethodOAuth ||
-		current.OAuthConfigRevision != flow.ConfigRevision {
+		current.OAuthConfigRevision != flow.ConfigRevision || current.OAuthConnectionID != flow.ConnectionID {
 		return fmt.Errorf("custom OAuth configuration changed while authorization was in progress; reconnect using the current configuration")
 	}
 	return nil

@@ -1794,7 +1794,10 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 											const subscriptionHtml = subscription ? '\x3cdiv class="text-sm opacity-90">' + escapeHTML(subscription) + '\x3c/div>' : '';
 											const metaHtml = meta ? '\x3cdiv class="text-xs opacity-80">' + escapeHTML(meta) + '\x3c/div>' : '';
 											const detailHtml = detail ? '\x3cdiv class="text-xs opacity-60">' + escapeHTML(detail) + '\x3c/div>' : '';
-											const snapshotHtml = failed ? '' : subscriptionHtml + metaHtml + detailHtml + extraUsage + (limits || '\x3cdiv class="text-xs opacity-50 mt-2">No live limit snapshot yet\x3c/div>');
+											const credit = account.managed_credit;
+                                            const dollars = v => '$' + (Number(v || 0) / 1000000).toFixed(6);
+                                            const creditHtml = credit ? '<div class="text-xs opacity-80 mt-2">Included credit: ' + dollars(credit.included_micro_usd) + '</div><div class="text-xs opacity-80">Purchased/granted credit: ' + dollars(credit.purchased_micro_usd) + '</div><div class="text-xs opacity-80">Use extra credit: ' + (credit.use_extra_credit ? 'On' : 'Off') + '</div><a class="btn btn-ghost btn-sm mt-2" href="https://openvibely.ai/billing/inference" target="_blank" rel="noopener noreferrer">Manage credit</a>' : '';
+                                            const snapshotHtml = failed ? '' : subscriptionHtml + metaHtml + detailHtml + extraUsage + creditHtml + (limits || '\x3cdiv class="text-xs opacity-50 mt-2">No live limit snapshot yet\x3c/div>');
 											const span = accounts.length % 2 === 1 && index === accounts.length - 1 ? ' lg:col-span-2' : '';
 											return '\x3cdiv class="card bg-base-100 shadow-sm border border-base-300 h-full' + span + '">\x3cdiv class="card-body">\x3cdiv class="font-semibold">' + escapeHTML(providerTitle) + '\x3c/div>' + identityHtml + snapshotHtml + error + '\x3c/div>\x3c/div>';
 										}).join('');

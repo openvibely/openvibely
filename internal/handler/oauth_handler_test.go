@@ -2871,7 +2871,7 @@ func TestOpenVibelyOAuthCompletionRefreshesSharedUsage(t *testing.T) {
 	shared := svc.EnableSharedAccountUsage(context.Background(), func() { updated <- struct{}{} }, nil)
 	defer shared.Stop()
 	_, err := h.exchangeCustomOAuthCodeAndSaveTokens(&oauthPendingFlow{
-		ConfigID: model.ID, ConfigRevision: model.OAuthConfigRevision,
+		ConfigID: model.ID, ConfigRevision: model.OAuthConfigRevision, ConnectionID: model.OAuthConnectionID,
 		Provider: model.Provider, TokenURL: server.URL + "/token", CustomConfig: model.CustomAuthConfigJSON,
 	}, "code")
 	require.NoError(t, err)

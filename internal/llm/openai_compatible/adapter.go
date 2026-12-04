@@ -177,7 +177,7 @@ func (a *Adapter) currentOAuthAgent(ctx context.Context, snapshot models.LLMConf
 	if current == nil || current.Provider != models.ProviderOpenAICompatible || current.AuthMethod != models.AuthMethodOAuth {
 		return snapshot, fmt.Errorf("custom OAuth model %q is no longer available", snapshot.Name)
 	}
-	if current.OAuthConfigRevision != snapshot.OAuthConfigRevision {
+	if current.OAuthConfigRevision != snapshot.OAuthConfigRevision || current.OAuthConnectionID != snapshot.OAuthConnectionID {
 		return snapshot, fmt.Errorf("custom OAuth configuration changed; reload the model before sending requests")
 	}
 	return *current, nil
@@ -267,10 +267,13 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 			if refreshErr != nil {
 				return llmcustomauth.TokenSet{}, refreshErr
 			}
-			updated, persistErr := a.configRepo.UpdateCustomOAuthTokensIfRevision(
-				ctx, agent.ID, agent.OAuthConfigRevision,
-				refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAt,
-			)
+			var updated bool
+			var persistErr error
+			if agent.OAuthConnectionID != "" {
+				updated, persistErr = a.configRepo.UpdateLinkedOAuthConnectionTokensIfRevision(ctx, agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision, agent.Provider, refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAt)
+			} else {
+				updated, persistErr = a.configRepo.UpdateCustomOAuthTokensIfRevision(ctx, agent.ID, agent.OAuthConfigRevision, refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAt)
+			}
 			if persistErr != nil {
 				return llmcustomauth.TokenSet{}, persistErr
 			}

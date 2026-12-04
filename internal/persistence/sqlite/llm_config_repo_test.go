@@ -2889,3 +2889,74 @@ func TestLLMConfigRepo_TransferDefaultAndDelete_PreservesOtherModels(t *testing.
 		t.Errorf("expected count=2, got %d", count)
 	}
 }
+
+func TestOpenVibelySharedOAuthLifecycle(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewLLMConfigRepo(db)
+	ctx := context.Background()
+	a := models.LLMConfig{Name: "Managed one", Model: "test", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access", OAuthRefreshToken: "refresh", OAuthAccountID: "account"}
+	if err := repo.Create(ctx, &a); err != nil {
+		t.Fatal(err)
+	}
+	if a.OAuthConnectionID == "" {
+		t.Fatal("missing shared owner")
+	}
+	cards, err := repo.ListCardsPageFiltered(ctx, 20, 0, persistence.ModelCardListFilter{AuthStatus: "connected"})
+	if err != nil || len(cards) != 1 || cards[0].ID != a.ID {
+		t.Fatalf("connected account filter: %+v %v", cards, err)
+	}
+
+	b := a
+	b.ID = ""
+	b.Name = "Managed two"
+	if err := repo.Create(ctx, &b); err != nil {
+		t.Fatal(err)
+	}
+	ok, err := repo.UpdateCustomOAuthTokensIfRevision(ctx, a.ID, a.OAuthConfigRevision, "rotated", "rotated-refresh", 123)
+	if err != nil || !ok {
+		t.Fatalf("refresh: %v %v", ok, err)
+	}
+	got, err := repo.GetByID(ctx, b.ID)
+	if err != nil || got.OAuthAccessToken != "rotated" {
+		t.Fatalf("sibling refresh: %+v %v", got, err)
+	}
+	ok, err = repo.ReplaceLinkedOAuthConnectionWithProfileIfRevision(ctx, a.ID, a.OAuthConnectionID, a.OAuthConfigRevision, a.Provider, "reconnected", "new-refresh", 456, "new-account", "", "")
+	if err != nil || !ok {
+		t.Fatalf("reconnect: %v %v", ok, err)
+	}
+	ok, err = repo.UpdateCustomOAuthTokensIfRevision(ctx, b.ID, b.OAuthConfigRevision, "stale", "stale", 0)
+	if err != nil || ok {
+		t.Fatalf("stale refresh accepted: %v %v", ok, err)
+	}
+	got, err = repo.GetByID(ctx, b.ID)
+	if err != nil || got.OAuthAccountID != "new-account" || got.OAuthAccessToken != "reconnected" {
+		t.Fatalf("sibling reconnect: %+v %v", got, err)
+	}
+	ok, err = repo.UpdateOAuthAccountIDIfRevision(ctx, b.ID, got.OAuthConfigRevision, b.Provider, "balance-account")
+	if err != nil || !ok {
+		t.Fatalf("account identity: %v %v", ok, err)
+	}
+	custom := a
+	custom.ID = ""
+	custom.Name = "Untrusted custom"
+	custom.PresetSlug = "custom"
+	custom.BaseURL = "https://example.com/v1"
+	custom.OAuthConnectionID = ""
+	if err := repo.Create(ctx, &custom); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.LinkOAuthConnection(ctx, custom.ID, a.OAuthConnectionID); err == nil {
+		t.Fatal("custom model linked managed credentials")
+	}
+	if err := repo.MoveModelsToOAuthConnection(ctx, []string{custom.ID}, a.OAuthConnectionID); err == nil {
+		t.Fatal("custom model moved to managed credentials")
+	}
+	ok, err = repo.DisconnectLinkedOAuthConnection(ctx, b.ID, b.OAuthConnectionID, got.OAuthConfigRevision, b.Provider)
+	if err != nil || !ok {
+		t.Fatalf("disconnect: %v %v", ok, err)
+	}
+	got, err = repo.GetByID(ctx, a.ID)
+	if err != nil || got.OAuthAccessToken != "" {
+		t.Fatalf("sibling disconnect: %+v %v", got, err)
+	}
+}

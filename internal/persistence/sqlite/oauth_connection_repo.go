@@ -139,7 +139,7 @@ func validateOAuthConnectionLinkTx(ctx context.Context, tx sqlExecutor, connecti
 }
 
 func createPrivateOAuthConnectionTx(ctx context.Context, tx sqlExecutor, cfg *models.LLMConfig) error {
-	if cfg.Provider != models.ProviderOpenAI && cfg.Provider != models.ProviderAnthropic && cfg.Provider != models.ProviderGemini {
+	if !cfg.SupportsSharedOAuth() {
 		return nil
 	}
 	return tx.QueryRowContext(ctx, `
@@ -160,11 +160,12 @@ func (r *LLMConfigRepo) LinkOAuthConnection(ctx context.Context, modelID, connec
 	defer cleanup()
 	var provider models.LLMProvider
 	var auth models.AuthMethod
-	if err := tx.QueryRowContext(ctx, `SELECT provider, auth_method FROM agent_configs WHERE id = ?`, modelID).Scan(&provider, &auth); err != nil {
+	var preset, baseURL string
+	if err := tx.QueryRowContext(ctx, `SELECT provider, auth_method, preset_slug, base_url FROM agent_configs WHERE id = ?`, modelID).Scan(&provider, &auth, &preset, &baseURL); err != nil {
 		return fmt.Errorf("loading model for OAuth link: %w", err)
 	}
-	if auth != models.AuthMethodOAuth || (provider != models.ProviderOpenAI && provider != models.ProviderAnthropic && provider != models.ProviderGemini) {
-		return fmt.Errorf("only OpenAI, Anthropic, or Gemini OAuth models can link an OAuth connection")
+	if auth != models.AuthMethodOAuth || !(models.LLMConfig{Provider: provider, PresetSlug: preset, BaseURL: baseURL}).SupportsSharedOAuth() {
+		return fmt.Errorf("only supported built-in OAuth models can link an OAuth connection")
 	}
 	if err := validateOAuthConnectionLinkTx(ctx, tx, connectionID, provider); err != nil {
 		return err
@@ -547,7 +548,7 @@ func (r *LLMConfigRepo) MoveModelsToOAuthConnection(ctx context.Context, modelID
 	var compatible int
 	if err := tx.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM agent_configs
-		WHERE id IN (`+placeholders+`) AND provider = ? AND auth_method = ?`,
+		WHERE id IN (`+placeholders+`) AND provider = ? AND auth_method = ? AND (provider != 'openai_compatible' OR (preset_slug = 'openvibely' AND base_url = 'https://openvibely.ai/inference/v1'))`,
 		append(args, provider, models.AuthMethodOAuth)...,
 	).Scan(&compatible); err != nil {
 		return fmt.Errorf("validating OAuth models for move: %w", err)

@@ -113,7 +113,7 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 			return echo.NewHTTPError(http.StatusBadRequest, "This sign-in is for custom OAuth endpoints.")
 		}
 	}
-	if provider == models.ProviderOpenAI || provider == models.ProviderAnthropic || provider == models.ProviderGemini {
+	if config.SupportsSharedOAuth() {
 		revisions, err := h.llmConfigRepo.OAuthConnectionSnapshots(c.Request().Context(), provider)
 		if err != nil {
 			return err
@@ -198,7 +198,7 @@ func (h *Handler) attachModelOAuthSetupOnOwner(ctx context.Context, c ownerForm,
 		oauthSecurityConfigChanged(*signedIn, *config) || signedIn.ExtraHeadersJSON != config.ExtraHeadersJSON {
 		return "", echo.NewHTTPError(http.StatusConflict, "Connection settings changed. Connect OAuth again before saving the model.")
 	}
-	if config.Provider == models.ProviderOpenAI || config.Provider == models.ProviderAnthropic || config.Provider == models.ProviderGemini {
+	if config.SupportsSharedOAuth() {
 		draft := signedIn.PendingOAuthConnection
 		if draft == nil || draft.ID != config.OAuthConnectionID {
 			return "", echo.NewHTTPError(http.StatusConflict, "Account selection changed. Connect OAuth again.")
