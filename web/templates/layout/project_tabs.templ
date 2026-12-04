@@ -439,10 +439,16 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     suppressDragClick = true;
     setTimeout(function() { suppressDragClick = false; }, 0);
     if (event.type !== 'pointerup') { render(); return; }
-    var reordered = Array.from(list.querySelectorAll('[data-project-tab]')).map(function(tab) { return tab.dataset.projectTab; });
-    if (JSON.stringify(reordered) !== JSON.stringify(shown())) {
-     var next = reordered.slice();
-     ids = ids.map(function(id) { return has(id) ? next.shift() : id; });
+    // The catalog may have changed while render() kept the old tab DOM alive.
+    // Reorder only pins present in both; preserve unavailable pins and pins
+    // that became available mid-gesture in their saved slots.
+    var displayed = Array.from(list.querySelectorAll('[data-project-tab]')).map(function(tab) { return tab.dataset.projectTab; });
+    var reordered = Array.from(new Set(displayed)).filter(function(id) { return ids.includes(id) && has(id); });
+    var participating = new Set(reordered);
+    var index = 0;
+    var next = ids.map(function(id) { return participating.has(id) ? reordered[index++] : id; });
+    if (JSON.stringify(next) !== JSON.stringify(ids)) {
+     ids = next;
      saveTabs();
     }
     if (pendingTabRender) render();
