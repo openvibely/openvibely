@@ -221,7 +221,6 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        var html = await response.text();
        if (token !== modelRequest || !root.isConnected) return;
        var currentModel = input.value;
-       window.ovModelPicker?.close();
        options.innerHTML = html;
        syncDetailModels(options, false, preserve);
        picker.disabled = false;

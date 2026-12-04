@@ -26,6 +26,10 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "local-docs", Name: "openvibely-docs"}
 	agents := []models.LLMConfig{{ID: "local-model", Name: "Local model", Provider: models.ProviderTest, Model: "test"}}
+	for i := 0; i < 30; i++ {
+		agents = append(agents, models.LLMConfig{ID: fmt.Sprintf("extra-%d", i), Name: fmt.Sprintf("Local model %02d", i), Provider: models.ProviderTest, Model: "test"})
+	}
+	var refreshed atomic.Bool
 	var sends atomic.Int32
 	var catalogReady atomic.Bool
 	catalogReady.Store(!initiallyEmpty)
@@ -63,6 +67,10 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 			availableModels = nil
 		}
 		if r.URL.Query().Get("model_options") != "" {
+			if refreshed.Load() && len(availableModels) > 0 {
+				availableModels = append([]models.LLMConfig(nil), availableModels...)
+				availableModels[0].Name = "Local model refreshed"
+			}
 			if err := components.ComposerModelOptions(availableModels, "").Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
@@ -118,7 +126,19 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 		b.evaluate(`window.rejectModelRefresh(new Error('temporary failure'));'failed'`)
 		checkUsable("after failure")
 		checkChain("after failure", "local-model", "custom-model")
-		b.evaluate(`window.fetch=window.originalModelFetch;window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'retry'`)
+		refreshed.Store(true)
+		b.evaluate(`window.fetch=async function(url,opts){const response=await window.originalModelFetch(url,opts);if(String(url).includes('model_options=1'))await new Promise(resolve=>window.releaseModelRefresh=resolve);return response};window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'retry'`)
+		b.waitFor("successful refresh held", `typeof window.releaseModelRefresh`, "function")
+		b.click("#task-thread-form-agent-select")
+		b.typeText("Local")
+		b.waitFor("search has scrollable results", `String(document.querySelector('#conversation-model-picker .ov-mp-list').scrollHeight>document.querySelector('#conversation-model-picker .ov-mp-list').clientHeight)`, "true")
+		b.evaluate(`var modelList=document.querySelector('#conversation-model-picker .ov-mp-list');modelList.scrollTop=120;window.modelScrollBefore=modelList.scrollTop;window.releaseModelRefresh();'released'`)
+		b.waitFor("open menu shows refreshed models", `String(document.querySelector('#conversation-model-picker [data-model="local-model"]')?.textContent.includes('refreshed'))`, "true")
+		b.waitFor("menu stays open", `String(!document.getElementById('conversation-model-picker').hidden)`, "true")
+		b.waitFor("search retained", `document.querySelector('#conversation-model-picker input').value`, "Local")
+		b.waitFor("search focus retained", `String(document.activeElement===document.querySelector('#conversation-model-picker input'))`, "true")
+		b.waitFor("search scroll retained", `String(window.modelScrollBefore>0 && Math.abs(document.querySelector('#conversation-model-picker .ov-mp-list').scrollTop-window.modelScrollBefore)<1)`, "true")
+		b.evaluate(`window.fetch=window.originalModelFetch;window.ovModelPicker.close(false);'restored'`)
 		b.waitFor("retry catalog complete", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
 		b.waitFor("retry models complete", `document.getElementById('task-thread-form').dataset.destinationModelsPending`, "false")
 		checkChain("after success", "local-model", "custom-model")

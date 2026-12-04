@@ -710,6 +710,7 @@
       matches.forEach((m) => row(m, list));
       if (!matches.length)
         list.append(el("div", "ov-mp-empty", "No matching models"));
+      list.scrollTop = scroll;
       return;
     }
     if (activeTab === "pins") {
@@ -1079,6 +1080,8 @@
         s.selectionPending = btn.dataset.currentValue;
         s.ready = loadSelection(btn);
       } else save(btn);
+      // Refresh an open menu in place without resetting its search or tab.
+      if (active === btn) render();
     },
   };
   manageBtn.onclick = () => {
