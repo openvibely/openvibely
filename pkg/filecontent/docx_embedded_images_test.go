@@ -5,6 +5,9 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"image"
+	"image/png"
+	"math/rand"
 	"strings"
 	"testing"
 )
@@ -77,7 +80,7 @@ func makeDocxEmbeddedImagesBenchmarkFixture(targetCount, imagePartCount, decoyPa
 	return archive.Bytes()
 }
 
-func docxFixtureWithEntries(t *testing.T, entries ...docxBenchmarkEntry) []byte {
+func docxFixtureWithEntries(t testing.TB, entries ...docxBenchmarkEntry) []byte {
 	t.Helper()
 	var archive bytes.Buffer
 	writer := zip.NewWriter(&archive)
@@ -100,12 +103,14 @@ func TestDocxPreviewEmbeddedImagesPreservesTargetBehavior(t *testing.T) {
 	relationships := `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
 		`<Relationship Id="present" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/picture.png"/>` +
 		`<Relationship Id="presentAgain" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/picture.png"/>` +
+		`<Relationship Id="distinct" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/other.png"/>` +
 		`<Relationship Id="missing" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/missing.png"/>` +
 		`<Relationship Id="external" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" TargetMode="External" Target="https://example.com/picture.png"/>` +
 		`</Relationships>`
 	document := `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><w:body><w:p><w:r><w:t>preview text</w:t></w:r>` +
 		`<w:r><w:drawing><a:blip r:embed="present"/></w:drawing></w:r>` +
 		`<w:r><w:drawing><a:blip r:embed="presentAgain"/></w:drawing></w:r>` +
+		`<w:r><w:drawing><a:blip r:embed="distinct"/></w:drawing></w:r>` +
 		`<w:r><w:drawing><a:blip r:embed="missing"/></w:drawing></w:r>` +
 		`<w:r><w:drawing><a:blip r:embed="external"/></w:drawing></w:r>` +
 		`</w:p></w:body></w:document>`
@@ -113,6 +118,7 @@ func TestDocxPreviewEmbeddedImagesPreservesTargetBehavior(t *testing.T) {
 		docxBenchmarkEntry{name: "word/_rels/document.xml.rels", data: []byte(relationships)},
 		docxBenchmarkEntry{name: "word/document.xml", data: []byte(document)},
 		docxBenchmarkEntry{name: "word/media/picture.png", data: benchmarkPNG},
+		docxBenchmarkEntry{name: "word/media/other.png", data: append(append([]byte{}, benchmarkPNG...), '2')},
 		docxBenchmarkEntry{name: "extras/unrelated.bin", data: []byte("one")},
 		docxBenchmarkEntry{name: "extras/unrelated.bin", data: []byte("two")},
 	)
@@ -135,8 +141,9 @@ func TestDocxPreviewEmbeddedImagesPreservesTargetBehavior(t *testing.T) {
 		t.Fatalf("preview text = %q, want %q", text, "preview text")
 	}
 	wantURI := "data:image/png;base64," + base64.StdEncoding.EncodeToString(benchmarkPNG)
-	if len(imageURIs) != 2 || imageURIs[0] != wantURI || imageURIs[1] != wantURI {
-		t.Fatalf("image data URIs = %q, want two %q", imageURIs, wantURI)
+	wantOtherURI := "data:image/png;base64," + base64.StdEncoding.EncodeToString(append(append([]byte{}, benchmarkPNG...), '2'))
+	if len(imageURIs) != 3 || imageURIs[0] != wantURI || imageURIs[1] != wantURI || imageURIs[2] != wantOtherURI {
+		t.Fatalf("image data URIs = %q, want shared, shared, distinct", imageURIs)
 	}
 }
 
@@ -241,5 +248,186 @@ func TestDocxDocumentRelationshipsPreserveImageEntrySelection(t *testing.T) {
 	}
 	if preview.Blocks[0].Runs[0].Link != links["link"] || preview.Blocks[0].Runs[1].ImageDataURI != "data:image/png;base64,"+base64.StdEncoding.EncodeToString(benchmarkPNG) {
 		t.Fatalf("mixed preview changed: %+v", preview)
+	}
+}
+
+// makeDocxSharedImageFixture keeps payload size constant while varying the number
+// of relationships, drawings, and unique ZIP parts independently.
+func makeDocxSharedImageFixture(t testing.TB, ids, drawings int, distinct bool) []byte {
+	t.Helper()
+	pixels := image.NewNRGBA(image.Rect(0, 0, 256, 256))
+	random := rand.New(rand.NewSource(1))
+	for i := 0; i < len(pixels.Pix); i += 4 {
+		pixels.Pix[i] = byte(random.Intn(256))
+		pixels.Pix[i+1] = byte(random.Intn(256))
+		pixels.Pix[i+2] = byte(random.Intn(256))
+		pixels.Pix[i+3] = 255
+	}
+	var payload bytes.Buffer
+	if err := png.Encode(&payload, pixels); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Len() != 197021 {
+		t.Fatalf("PNG size = %d, want 197021", payload.Len())
+	}
+	var rels, doc strings.Builder
+	rels.WriteString(`<Relationships>`)
+	doc.WriteString(`<document><p><r><t>shared image preview</t></r>`)
+	entries := []docxBenchmarkEntry{}
+	for i := 0; i < ids; i++ {
+		target := "media/shared.png"
+		if distinct {
+			target = fmt.Sprintf("media/image%d.png", i)
+		}
+		fmt.Fprintf(&rels, `<Relationship Id="image%d" Type="x/image" Target="%s"/>`, i, target)
+		if distinct || i == 0 {
+			entries = append(entries, docxBenchmarkEntry{"word/" + target, payload.Bytes()})
+		}
+	}
+	for i := 0; i < drawings; i++ {
+		fmt.Fprintf(&doc, `<r><drawing><inline><docPr descr="image %d"/><blip embed="image%d"/></inline></drawing></r>`, i, i%ids)
+	}
+	rels.WriteString(`</Relationships>`)
+	doc.WriteString(`</p></document>`)
+	entries = append(entries, docxBenchmarkEntry{"word/document.xml", []byte(doc.String())}, docxBenchmarkEntry{"word/_rels/document.xml.rels", []byte(rels.String())})
+	return docxFixtureWithEntries(t, entries...)
+}
+
+var benchmarkDocxSharedPreview DocumentPreview
+
+func BenchmarkDocxPreviewSharedImageTargets(b *testing.B) {
+	for _, tc := range []struct {
+		name          string
+		ids, drawings int
+		distinct      bool
+	}{
+		{"aliases_1", 1, 1, false},
+		{"aliases_8", 8, 8, false},
+		{"aliases_32", 32, 32, false},
+		{"fixed_32_drawings/one_ID", 1, 32, false},
+		{"fixed_32_drawings/32_aliases", 32, 32, false},
+		{"distinct_32", 32, 32, true},
+	} {
+		fixture := makeDocxSharedImageFixture(b, tc.ids, tc.drawings, tc.distinct)
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				preview, supported, err := DocxPreview("shared.docx", fixture)
+				if err != nil || !supported {
+					b.Fatalf("supported=%v err=%v", supported, err)
+				}
+				benchmarkDocxSharedPreview = preview
+			}
+		})
+	}
+}
+
+func TestDocxSharedImageOccurrences(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		ids, drawings int
+		distinct      bool
+	}{
+		{"repeated ID", 1, 32, false}, {"many aliases", 32, 32, false}, {"distinct parts", 32, 32, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := makeDocxSharedImageFixture(t, tc.ids, tc.drawings, tc.distinct)
+			preview, supported, err := DocxPreview("shared.docx", fixture)
+			if err != nil || !supported {
+				t.Fatalf("supported=%v err=%v", supported, err)
+			}
+			z, err := zip.NewReader(bytes.NewReader(fixture), int64(len(fixture)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			images, err := docxEmbeddedImages(z)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(images) != tc.ids {
+				t.Fatalf("images=%d, want %d", len(images), tc.ids)
+			}
+			if len(preview.Blocks) != 1 || len(preview.Blocks[0].Runs) != tc.drawings+1 {
+				t.Fatalf("unexpected blocks/runs: %+v", preview)
+			}
+			runs := preview.Blocks[0].Runs
+			if runs[0].Text != "shared image preview" {
+				t.Fatalf("text=%q", runs[0].Text)
+			}
+			for i, run := range runs[1:] {
+				if run.ImageAlt != fmt.Sprintf("image %d", i) || run.ImageDataURI != images[fmt.Sprintf("image%d", i%tc.ids)].DataURI || run.ImageDataURI == "" {
+					t.Fatalf("drawing %d changed", i)
+				}
+			}
+		})
+	}
+}
+
+func TestDocxSharedImageLimitsAndUnsupported(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		data       []byte
+		aliases    int
+		wantError  bool
+		wantImages int
+	}{
+		{"canonical aliases", benchmarkPNG, 32, false, 32},
+		{"unsupported aliases", []byte("unsupported"), 32, false, 0},
+		{"malformed SVG aliases", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><`), 32, false, 0},
+		{"aggregate boundary", append(append([]byte{}, benchmarkPNG...), make([]byte, (4<<20)-len(benchmarkPNG))...), 2, false, 2},
+		{"aggregate aliases", append(append([]byte{}, benchmarkPNG...), make([]byte, (4<<20)-len(benchmarkPNG))...), 3, true, 0},
+		{"unsupported aggregate aliases", make([]byte, 4<<20), 3, true, 0},
+		{"per image", make([]byte, (4<<20)+1), 1, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var rels strings.Builder
+			rels.WriteString(`<Relationships>`)
+			for i := 0; i < tc.aliases; i++ {
+				target := "media/shared.svg"
+				if i%2 == 1 {
+					target = "media/../media/shared.svg"
+				}
+				fmt.Fprintf(&rels, `<Relationship Id="image%d" Type="x/image" Target="%s"/>`, i, target)
+			}
+			rels.WriteString(`</Relationships>`)
+			fixture := docxFixtureWithEntries(t, docxBenchmarkEntry{"word/_rels/document.xml.rels", []byte(rels.String())}, docxBenchmarkEntry{"word/media/shared.svg", tc.data})
+			z, err := zip.NewReader(bytes.NewReader(fixture), int64(len(fixture)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			images, err := docxEmbeddedImages(z)
+			if tc.wantError {
+				if err == nil || !strings.Contains(err.Error(), "preview limit") {
+					t.Fatalf("expected limit error, got %v", err)
+				}
+			} else if err != nil || len(images) != tc.wantImages {
+				t.Fatalf("images=%d err=%v", len(images), err)
+			}
+		})
+	}
+}
+
+func TestDocxSharedImageArchiveFailures(t *testing.T) {
+	for _, kind := range []string{"checksum", "open", "truncated"} {
+		t.Run(kind, func(t *testing.T) {
+			fixture := docxFixtureWithEntries(t, docxBenchmarkEntry{"word/media/shared.png", benchmarkPNG})
+			z, err := zip.NewReader(bytes.NewReader(fixture), int64(len(fixture)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch kind {
+			case "checksum":
+				z.File[0].CRC32 ^= 1
+			case "open":
+				z.File[0].Method = 65535
+			case "truncated":
+				z.File[0].CompressedSize64 = 1
+			}
+			_, err = docxEmbeddedImagesWithTargets(z, map[string]string{"one": "word/media/shared.png", "two": "word/media/shared.png"}, nil)
+			if err == nil {
+				t.Fatal("expected archive read/open error")
+			}
+		})
 	}
 }
