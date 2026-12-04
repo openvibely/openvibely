@@ -698,6 +698,25 @@
     const scroll = list.scrollTop,
       all = options(active),
       q = search.value.trim().toLowerCase();
+    const focused = list.contains(document.activeElement)
+      ? document.activeElement
+      : null;
+    function restoreListPosition() {
+      list.scrollTop = scroll;
+      if (!focused) return;
+      const pick = focused.matches(".ov-mp-pick");
+      const id = pick ? focused.dataset.model : focused.dataset.id;
+      const replacement = [
+        ...list.querySelectorAll(pick ? ".ov-mp-pick" : ".ov-mp-star"),
+      ].find(
+        (button) =>
+          (pick ? button.dataset.model : button.dataset.id) === id &&
+          !button.disabled,
+      );
+      // Preserve the same action on the same model. If it disappeared, return
+      // to search rather than leaving keyboard focus on the page body.
+      (replacement || search).focus({ preventScroll: true });
+    }
     list.replaceChildren();
     clear.hidden = !q;
     if (q) {
@@ -710,7 +729,7 @@
       matches.forEach((m) => row(m, list));
       if (!matches.length)
         list.append(el("div", "ov-mp-empty", "No matching models"));
-      list.scrollTop = scroll;
+      restoreListPosition();
       return;
     }
     if (activeTab === "pins") {
@@ -733,7 +752,7 @@
       if (!group.length)
         list.append(el("div", "ov-mp-empty", "No models for this provider"));
     }
-    list.scrollTop = scroll;
+    restoreListPosition();
   }
   function renderEffort() {
     renderSpeed();
