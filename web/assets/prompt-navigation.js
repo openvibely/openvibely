@@ -294,7 +294,15 @@
             delete rail.dataset.scrubbing;
             if (rail.hasPointerCapture(id)) rail.releasePointerCapture(id);
         }
-        ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(type => listen(rail, type, stopDrag));
+        listen(rail, 'pointerup', event => {
+            if (!drag || drag.id !== event.pointerId) return;
+            // Capture retargets the click to the rail. Resolve a stationary press
+            // from the saved marker before releasing capture instead.
+            if (!suppressClick) jump(drag.entry);
+            suppressClick = true;
+            stopDrag();
+        });
+        ['pointercancel', 'lostpointercapture'].forEach(type => listen(rail, type, stopDrag));
         listen(nav, 'keydown', event => {
             if (event.key === 'Escape') {
                 event.preventDefault(); event.stopPropagation();

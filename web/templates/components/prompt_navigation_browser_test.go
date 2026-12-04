@@ -183,3 +183,17 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserFunctional_PromptNavigationNativePointer(t *testing.T) {
+	chrome := testChromePath(t)
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is required for native browser pointer input")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, "prompt_navigation_pointer_test.mjs", chrome)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("native prompt pointer regression: %v\n%s", err, output)
+	}
+}
