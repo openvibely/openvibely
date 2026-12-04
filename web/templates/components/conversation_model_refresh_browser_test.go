@@ -15,7 +15,7 @@ import (
 
 func TestBrowserFunctional_ModelRefreshLoadsEffectivePreferences(t *testing.T) {
 	chrome := testChromePath(t)
-	for _, scope := range []string{"chat", "task", "chat-fallback", "task-fallback"} {
+	for _, scope := range []string{"chat", "task", "chat-fallback", "task-fallback", "chat-pending-fallback", "task-pending-fallback", "chat-late-pending-fallback", "task-late-pending-fallback"} {
 		t.Run(scope, func(t *testing.T) {
 			agents := []models.LLMConfig{
 				{ID: "a", Name: "First", Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol", ReasoningEffort: "medium"},
@@ -82,6 +82,8 @@ window.fetch=async(url,opts)=>{
  assert(effort.value==='high'&&tier.value==='default','unchanged preferences preserved');
 
  // Change Default in Settings, then hold the new model's saved preferences.
+ const captureWhileLoading=`+fmt.Sprint(strings.Contains(scope, "pending"))+`;
+ const fallbackAfterLoad=`+fmt.Sprint(strings.Contains(scope, "late"))+`;
  let fallbackPayload;
  if(`+fmt.Sprint(strings.HasSuffix(scope, "-fallback"))+`){
   fallbackPayload=form._captureChatSubmission(null,'normal');
@@ -93,16 +95,35 @@ window.fetch=async(url,opts)=>{
  let release;gate=new Promise(resolve=>release=resolve);catalogDefault='b';refresh();
  const sent=[];
  form.addEventListener('submit',event=>{event.preventDefault();sent.push(Object.fromEntries(new FormData(form)));});
- if(fallbackPayload)form._chatNextSubmissionPayload=fallbackPayload;
- form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ if(!captureWhileLoading){
+  if(fallbackPayload)form._chatNextSubmissionPayload=fallbackPayload;
+  form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ }
  await wait();assert(sent.length===0,'Send waits while catalog response is pending');
  assert(message.value==='Keep this draft','waiting for catalog preserves draft');
  catalogGate=null;releaseCatalog();
  await until(()=>reads>before,'new effective model preferences requested');
  assert(picker._ovModelState.loading,'new preferences marked loading');
+ if(captureWhileLoading){
+  fallbackPayload=form._captureChatSubmission(null,'normal');
+  fallbackPayload.fallbackFromSteer=true;
+  fallbackPayload.message='Original steering message';
+  fallbackPayload.attachmentSessionID='original-attachments';
+  if(!fallbackAfterLoad){
+   form._chatNextSubmissionPayload=fallbackPayload;
+   form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+  }
+ }
+
  assert(picker.dataset.currentValue==='default'&&message.value==='Keep this draft','selection and draft preserved');
  await wait();assert(sent.length===0,'Send continues waiting for refreshed preferences');
  gate=null;release();await picker._ovModelState.ready;
+ if(fallbackAfterLoad){
+  await picker._ovModelState.catalogReady;
+  form._chatNextSubmissionPayload=fallbackPayload;
+  form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ }
+
  await until(()=>sent.length===1,'waiting Send resumes');
  assert(sent[0].agent_id==='default'&&sent[0].reasoning_effort==='low'&&sent[0].service_tier==='priority','Send uses saved effort and speed for the new effective model');
  assert(effort.value==='low'&&tier.value==='priority','composer shows new saved preferences');
@@ -176,13 +197,16 @@ window.fetch=async(url,opts)=>{
  assert(sent[2].message==='Delayed steering message'&&sent[2].attachment_session_id==='delayed-attachments','delayed fallback preserves original content');
  assert(message.value==='Newer draft','fallback preserves newer draft');
 
- // With the same effective model, preserve the captured per-message overrides.
+ // With the same effective model, preserve loaded overrides during a catalog request.
+ catalogGate=new Promise(resolve=>releaseCatalog=resolve);refresh();
  const unchangedFallback=form._captureChatSubmission(null,'normal');
  unchangedFallback.fallbackFromSteer=true;
  unchangedFallback.reasoningEffort='low';unchangedFallback.serviceTier='priority';
  const beforeUnchanged=reads;
  form._chatNextSubmissionPayload=unchangedFallback;
  form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ await wait();assert(sent.length===3,'unchanged fallback waits for catalog');
+ catalogGate=null;releaseCatalog();
  await until(()=>sent.length===4,'unchanged fallback sends');
  assert(reads===beforeUnchanged&&sent[3].reasoning_effort==='low'&&sent[3].service_tier==='priority','unchanged model retains its captured preferences');
  document.body.dataset.testResult='pass';

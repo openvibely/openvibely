@@ -2555,6 +2555,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 								attachmentSessionID: sessionInput ? sessionInput.value : '',
 								modelID: fields.has('agent_id') ? fields.get('agent_id') : undefined,
 								effectiveModelKey: window.ovModelPicker?.modelKey(form.querySelector('.chat-model-select'), fields.get('agent_id')),
+								modelPreferencesReady: window.ovModelPicker?.preferencesReady(form.querySelector('.chat-model-select')),
 								reasoningEffort: fields.has('reasoning_effort') ? fields.get('reasoning_effort') : undefined,
  serviceTier: fields.has('service_tier') ? fields.get('service_tier') : undefined,
 								submitIntent: form.getAttribute('data-submit-intent') || 'normal'

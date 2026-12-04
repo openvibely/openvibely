@@ -1029,6 +1029,12 @@
     }
   }
   window.ovModelPicker = {
+    preferencesReady(btn) {
+      const s = btn && state(btn);
+      // A catalog request alone does not invalidate loaded overrides; the
+      // captured model key detects any changed Default resolution separately.
+      return !!s && !s.initialLoad && !s.loading && !s.error;
+    },
     modelKey(btn, modelID) {
       const model = btn && options(btn).find((item) => item.id === modelID);
       return model ? key(model) : "";
@@ -1310,29 +1316,33 @@
         })
         .then(async () => {
           // A steering fallback keeps its original message and model choice.
-          // Default is an alias: its captured overrides are only valid while
-          // it still resolves to the same configuration and model.
+          // Captures made during loading contain incomplete overrides, even
+          // if the catalog already identifies the new model. Default can also
+          // resolve to a different model after the capture.
           const effectiveKey = window.ovModelPicker.modelKey(btn, payload.modelID);
           if (
-            payload.fallbackFromSteer && payload.modelID === "default" &&
-            payload.effectiveModelKey !== effectiveKey
+            payload.fallbackFromSteer && (
+              payload.modelPreferencesReady === false ||
+              (payload.modelID === "default" && payload.effectiveModelKey !== effectiveKey)
+            )
           ) {
             if (!snapshotEndpoint || !effectiveKey)
-              throw Error("Could not resolve the default model. Please retry sending.");
+              throw Error("Could not resolve the selected model. Please retry sending.");
             const url = new URL(snapshotEndpoint, window.location.href);
-            url.searchParams.set("agent_id", "default");
+            url.searchParams.set("agent_id", payload.modelID);
             const response = await fetch(url.pathname + url.search);
             if (!response.ok)
-              throw Error("Could not load preferences for the default model. Please retry sending.");
+              throw Error("Could not load preferences for the selected model. Please retry sending.");
             const preferences = await response.json();
             if (
               catalogProject !== modelProject(btn) ||
-              effectiveKey !== window.ovModelPicker.modelKey(btn, "default") ||
+              effectiveKey !== window.ovModelPicker.modelKey(btn, payload.modelID) ||
               s.catalogLoading || s.catalogError
-            ) throw Error("Default model changed while loading preferences. Please retry sending.");
+            ) throw Error("Model changed while loading preferences. Please retry sending.");
             payload.reasoningEffort = preferences.reasoning_effort || "";
             payload.serviceTier = preferences.service_tier || "";
             payload.effectiveModelKey = effectiveKey;
+            payload.modelPreferencesReady = true;
           }
           if (btn.dataset.currentValue === payload.modelID && s.error) {
             const error = Error(s.error);
