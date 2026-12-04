@@ -25,7 +25,7 @@ func TestBrowserFunctional_NewTaskModelsRecoverWithUnchangedDestination(t *testi
 func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "local-docs", Name: "openvibely-docs"}
-	agents := []models.LLMConfig{{ID: "local-model", Name: "Local model", Provider: models.ProviderTest, Model: "test"}}
+	agents := []models.LLMConfig{{ID: "local-model", Name: "Local model", Provider: models.ProviderOpenAI, Model: "gpt-5.5", ReasoningEffort: "medium"}}
 	for i := 0; i < 30; i++ {
 		agents = append(agents, models.LLMConfig{ID: fmt.Sprintf("extra-%d", i), Name: fmt.Sprintf("Local model %02d", i), Provider: models.ProviderTest, Model: "test"})
 	}
@@ -138,6 +138,21 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 		b.waitFor("search retained", `document.querySelector('#conversation-model-picker input').value`, "Local")
 		b.waitFor("search focus retained", `String(document.activeElement===document.querySelector('#conversation-model-picker input'))`, "true")
 		b.waitFor("search scroll retained", `String(window.modelScrollBefore>0 && Math.abs(document.querySelector('#conversation-model-picker .ov-mp-list').scrollTop-window.modelScrollBefore)<1)`, "true")
+		// A real catalog response must preserve focus on the effort control too.
+		b.evaluate(`window.releaseModelRefresh=undefined;window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'effort refresh'`)
+		b.waitFor("effort refresh held", `typeof window.releaseModelRefresh`, "function")
+		b.evaluate(`window.oldEffortSlider=document.querySelector('#conversation-model-picker input[type="range"]');window.effortBefore=window.oldEffortSlider.value;window.oldEffortSlider.focus();window.releaseModelRefresh();'released'`)
+		b.waitFor("effort control rebuilt", `String(window.oldEffortSlider.isConnected)`, "false")
+		b.waitFor("effort focus retained", `document.activeElement.getAttribute('aria-label') || ''`, "Reasoning effort")
+		b.waitFor("effort value retained", `String(document.activeElement.value===window.effortBefore)`, "true")
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowRight", "code": "ArrowRight", "windowsVirtualKeyCode": 39}, nil)
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "ArrowRight", "code": "ArrowRight", "windowsVirtualKeyCode": 39}, nil)
+		b.waitFor("arrow adjusts effort after refresh", `String(Number(document.querySelector('#conversation-model-picker input[type="range"]').value)>Number(window.effortBefore))`, "true")
+		b.waitFor("effort remains focused after adjustment", `document.activeElement.getAttribute('aria-label') || ''`, "Reasoning effort")
+		b.evaluate(`var effortPicker=document.getElementById('task-thread-form-agent-select');effortPicker.parentElement.querySelector('li[data-value="local-model"]').dataset.pickerFast='true';window.ovModelPicker.changed(effortPicker);document.querySelector('#conversation-model-picker .ov-mp-fast-toggle').focus();window.ovModelPicker.changed(effortPicker);'refresh fast control'`)
+		b.waitFor("fast control focus retained", `String(document.activeElement.matches('.ov-mp-fast-toggle'))`, "true")
+		b.evaluate(`document.querySelector('#conversation-model-picker input[type="range"]').focus();effortPicker.parentElement.querySelector('li[data-value="local-model"]').dataset.pickerEfforts='';window.ovModelPicker.changed(effortPicker);'effort unavailable'`)
+		b.waitFor("missing effort control returns focus to search", `String(document.activeElement===document.querySelector('#conversation-model-picker input'))`, "true")
 		// Refresh again with keyboard focus on a model, rather than in search.
 		b.evaluate(`window.releaseModelRefresh=undefined;window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'keyboard refresh'`)
 		b.waitFor("keyboard refresh held", `typeof window.releaseModelRefresh`, "function")

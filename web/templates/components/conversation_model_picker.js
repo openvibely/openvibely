@@ -754,12 +754,33 @@
     }
     restoreListPosition();
   }
+  function preserveControlFocus(container) {
+    const focused = container.contains(document.activeElement)
+      ? document.activeElement
+      : null;
+    const selector =
+      focused &&
+      ['input[type="range"]', ".ov-mp-reset", ".ov-mp-fast-toggle"].find(
+        (selector) => focused.matches(selector),
+      );
+    return () => {
+      if (!selector || panel.hidden) return;
+      const replacement = container.querySelector(selector);
+      const target =
+        replacement && !replacement.disabled && replacement.getClientRects().length
+          ? replacement
+          : search;
+      target.focus({ preventScroll: true });
+    };
+  }
   function renderEffort() {
+    const restoreFocus = preserveControlFocus(effortBox);
     renderSpeed();
     effortBox.replaceChildren();
     const m = active && current(active);
     effortBox.hidden = !m?.levels.length;
     if (effortBox.hidden) {
+      restoreFocus();
       if (!panel.hidden) position();
       return;
     }
@@ -820,13 +841,18 @@
       ticks.append(el("span", "", v ? label(v) : "Default")),
     );
     effortBox.append(head, slider, ticks);
+    restoreFocus();
     if (!panel.hidden) position();
   }
   function renderSpeed() {
+    const restoreFocus = preserveControlFocus(speedBox);
     speedBox.replaceChildren();
     const m = active && current(active);
     speedBox.hidden = !m?.fast;
-    if (speedBox.hidden) return;
+    if (speedBox.hidden) {
+      restoreFocus();
+      return;
+    }
     const s = state(active),
       override = s.tiers[key(m)] || "";
     const rowEl = el("div", "ov-mp-speed-row"),
@@ -860,6 +886,7 @@
     actions.append(reset, toggle);
     rowEl.append(title, actions);
     speedBox.append(rowEl);
+    restoreFocus();
   }
   function render() {
     if (!active) return;
