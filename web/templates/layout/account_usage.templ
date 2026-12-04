@@ -51,6 +51,21 @@ templ AccountUsageRail() {
   outline: 2px solid var(--ov-focus, #7480ff);
   outline-offset: 2px;
 }
+.rail-account { position: relative; }
+.rail-account-reauth-dot { display: none; }
+.rail-account[data-needs-reauth="true"] .rail-account-reauth-dot {
+  display: block;
+  position: absolute;
+  top: calc(50% - 12px);
+  left: calc(50% + 4px);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ov-warning, #eab308);
+  background: var(--ov-warning, oklch(var(--wa)));
+  box-shadow: 0 0 0 2px var(--shell-rail, var(--ov-menu-surface, #1d232a));
+  pointer-events: none;
+}
 .rail-account svg {
   width: 28px;
   height: 28px;
@@ -436,6 +451,19 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
         wrapper.append(group);
       }
     };
+    // Keep each style's existing logo geometry, without implying a live allowance.
+    if (a.needsReauth || a.awaitingFreshUsage) {
+      if (style === "fill") logo(5,4,30,"var(--ov-usage-remaining)");
+      else if (style === "bars") logo(8,1,24,"var(--ov-usage-remaining)");
+      else if (style === "circle-dots" || style === "circle-dots-number") {
+        const numbered = style === "circle-dots-number" && percent(weekly) !== null;
+        logo(numbered ? 11 : 10.5, numbered ? 12 : 10, numbered ? 18 : 19, "var(--ov-usage-remaining)");
+      } else {
+        const size = weekly && five ? 16 : 22;
+        logo((40-size)/2,(40-size)/2,size,"var(--ov-usage-remaining)");
+      }
+      return svg;
+    }
     const bar = (limit, y) => {
       const p = percent(limit);
       add("rect", {x:5,y,width:30,height:2.4,rx:1.2,fill:"var(--ov-usage-used)"});
@@ -566,7 +594,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
   });
   function drawRail() {
     const focused = document.activeElement?.dataset.key;
-    const nodes = state.accounts.filter((a) => limits(a).some((l) => percent(l) !== null)).map((a) => {
+    const nodes = state.accounts.filter((a) => a.needsReauth || a.awaitingFreshUsage || limits(a).some((l) => percent(l) !== null)).map((a) => {
       const button = el("button", "rail-account");
       button.type = "button";
       button.dataset.key = a.key;
@@ -589,13 +617,21 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
         provider(a) +
         " · " +
         identity(a) +
-        (a.error
+        (a.needsReauth
+          ? " · Reconnect required"
+          : a.awaitingFreshUsage
+          ? " · Usage unavailable — waiting for fresh usage"
+          : a.error
           ? " · Usage stale — refresh unavailable"
           : info
             ? " · " + info
             : " · Loading usage");
       button.setAttribute("aria-label", button.title);
+      button.dataset.needsReauth = String(!!a.needsReauth);
       button.append(svgFor(a));
+      const dot = el("span", "rail-account-reauth-dot");
+      dot.setAttribute("aria-hidden", "true");
+      button.append(dot);
       // Match the rail overflow menus: activate again to close.
       button.onclick = (event) => openAccount(a, event);
       return button;
@@ -639,13 +675,23 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       ),
       el("div", "rail-usage-meta", identity(a)),
     );
-    if (a.error)
+    if (a.needsReauth) {
+      popup.append(el("div", "rail-usage-heading text-warning", "Reconnect required"));
+      popup.append(el("p", "rail-usage-meta", "Reconnect this account in Models to resume requests and usage updates."));
+      const reconnect = el("a", "btn btn-ghost btn-sm", "Reconnect in Models");
+      reconnect.href = "/models";
+      reconnect.dataset.action = "reconnect";
+      popup.append(reconnect);
+    }
+    if (a.needsReauth || a.awaitingFreshUsage) {
+      if (a.data) popup.append(el("p", "rail-usage-meta", "Last known usage — not a current reading."));
+    } else if (a.error)
       popup.append(
         el("p", "rail-usage-meta", "Usage is stale. Refresh failed; showing the last known allowance."),
       );
-    if (!a.data)
-      popup.append(el("p", "rail-usage-meta", "Loading usage…"));
-    else {
+    if (!a.data && !a.needsReauth)
+      popup.append(el("p", "rail-usage-meta", a.awaitingFreshUsage ? "Waiting for fresh usage…" : "Loading usage…"));
+    else if (a.data) {
       for (const l of limits(a)) {
         const section = el("div", "rail-usage-limit"),
           row = el("div", "rail-usage-row"),
@@ -659,7 +705,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
           ),
         );
         section.append(row);
-        if (p !== null) {
+        if (p !== null && !a.needsReauth && !a.awaitingFreshUsage) {
           const track = el("div", "rail-usage-track");
           track.setAttribute("role", "meter");
           track.setAttribute("aria-label", l.label + " remaining");
@@ -679,7 +725,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
           el("p", "rail-usage-meta", "No live limit snapshot available."),
         );
     }
-    if (a.resets?.available_count > 0) {
+    if (!a.needsReauth && a.resets?.available_count > 0) {
       const section = el("div", "rail-usage-resets");
       section.append(el("div", "rail-usage-heading", "Usage resets"));
       if (a.resets.unavailable_reason)
@@ -791,7 +837,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
     refresh.setAttribute("data-tooltip-disabled", "");
     refresh.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10a9 9 0 0 1 15-5l3 3m0-6v6h-6M21 14a9 9 0 0 1-15 5l-3-3m0 6v-6h6"></path></svg>';
     refresh.dataset.action = "refresh";
-    refresh.disabled = state.busy;
+    refresh.disabled = state.busy || !!a.needsReauth;
     refresh.onclick = () => loadAccount(a, true);
     footer.append(refresh);
     popup.append(footer);
@@ -799,11 +845,23 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       popup,
       host.querySelector('[data-key="' + CSS.escape(a.key) + '"]'),
     );
-    if (focus)
-      popup.querySelector('[data-action="' + CSS.escape(focus) + '"]')?.focus();
+    if (focus) {
+      const target = popup.querySelector('[data-action="' + CSS.escape(focus) + '"]');
+      (target && !target.disabled ? target : popup.querySelector(a.needsReauth ? '[data-action="reconnect"]' : '[data-action="refresh"]'))?.focus();
+    }
   }
   function applySnapshot(a, snapshot) {
     if (!snapshot) return;
+    const needsReauth = !!snapshot.needs_reauth;
+    // Reconnect alone does not make the cached allowance current.
+    if (needsReauth) {
+      a.reauthUsageStamp = snapshot.updated_at;
+      a.awaitingFreshUsage = true;
+    } else if (a.awaitingFreshUsage && !snapshot.error && !snapshot.refreshing &&
+               snapshot.account_limits?.length && snapshot.updated_at !== a.reauthUsageStamp) {
+      a.awaitingFreshUsage = false;
+    }
+    a.needsReauth = needsReauth;
     a.data = snapshot.account_limits?.[0] || null;
     a.error = snapshot.error || a.data?.error || "";
     a.resets = snapshot.resets || null;
@@ -835,7 +893,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
     usageMenu.open();
     drawRail();
     drawPopup();
-    if (event.detail === 0) popup.querySelector('[data-action="refresh"]')?.focus();
+    if (event.detail === 0) popup.querySelector(a.needsReauth ? '[data-action="reconnect"]' : '[data-action="refresh"]')?.focus();
     await loadResets(a);
   }
   async function redeem(a, c) {

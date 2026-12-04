@@ -565,3 +565,106 @@ func TestSharedUsageSyncInventoryDetectsAddAndDelete(t *testing.T) {
 		t.Fatalf("deleted account %q still present in shared cache after SyncSharedAccountUsage", addedKey)
 	}
 }
+
+func TestSharedUsageReconnectStateAndRecovery(t *testing.T) {
+	svc, accounts := sharedUsageFixture(t, 1)
+	ctx := context.Background()
+	configs, err := svc.llmConfigRepo.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := accountUsageGroups(configs, "openai")[0][0]
+	var calls atomic.Int32
+	var revoke atomic.Bool
+	svc.SetAccountUsageFetcher(func(ctx context.Context, _ models.LLMConfig) (*models.AccountUsageResult, error) {
+		calls.Add(1)
+		if revoke.Load() {
+			ok, err := svc.llmConfigRepo.MarkLinkedOAuthConnectionNeedsReauthIfRevision(ctx, cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, cfg.Provider)
+			if err != nil || !ok {
+				return nil, fmt.Errorf("mark reconnect: %v, %v", ok, err)
+			}
+			return nil, fmt.Errorf("revoked")
+		}
+		p := 40.0
+		return &models.AccountUsageResult{PrimaryLabel: "Weekly", PrimaryUsedPercent: &p}, nil
+	})
+	c := svc.EnableSharedAccountUsage(ctx, nil, nil)
+	defer c.Stop()
+	key := accounts[0].Key
+	c.Read(ctx, key, false)
+	waitShared(t, func() bool {
+		s, _ := c.Read(ctx, key, false)
+		return !s[key].Refreshing && len(s[key].AccountLimits) > 0
+	})
+	revoke.Store(true)
+	c.Read(ctx, key, true)
+	waitShared(t, func() bool { s, _ := c.Read(ctx, key, false); return s[key].NeedsReauth && !s[key].Refreshing })
+	before := calls.Load()
+	for i := 0; i < 3; i++ {
+		s, err := c.Read(ctx, key, true)
+		if err != nil || !s[key].NeedsReauth || s[key].Refreshing || len(s[key].AccountLimits) == 0 {
+			t.Fatalf("lost reconnect/cached state: %+v %v", s, err)
+		}
+	}
+	if calls.Load() != before {
+		t.Fatal("retried revoked credentials")
+	}
+	revoke.Store(false)
+	ok, err := svc.llmConfigRepo.ReplaceLinkedOAuthConnectionWithProfileIfRevision(ctx, cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, cfg.Provider, "new-access", "new-refresh", time.Now().Add(time.Hour).UnixMilli(), cfg.OAuthAccountID, "", "")
+	if err != nil || !ok {
+		t.Fatalf("reconnect: %v %v", ok, err)
+	}
+	waitShared(t, func() bool {
+		s, _ := c.Read(ctx, key, false)
+		return !s[key].NeedsReauth && !s[key].Refreshing && len(s[key].AccountLimits) > 0 && calls.Load() > before
+	})
+}
+
+func TestAccountUsageReauthStatesAllowsHealthyFallback(t *testing.T) {
+	configs := []models.LLMConfig{
+		{ID: "one", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "one", OAuthAccountID: "same", OAuthNeedsReauth: true},
+		{ID: "two", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "two", OAuthAccountID: "same"},
+	}
+	key := usageAccountGroupKey(configs)
+	if accountUsageReauthStates(configs)[key] {
+		t.Fatal("healthy fallback incorrectly requires reconnect")
+	}
+	configs[1].OAuthNeedsReauth = true
+	if !accountUsageReauthStates(configs)[key] {
+		t.Fatal("revoked group should require reconnect")
+	}
+}
+
+func TestSharedUsageInitiallyRevokedAccountReportsWithoutProviderRead(t *testing.T) {
+	svc, accounts := sharedUsageFixture(t, 1)
+	ctx := context.Background()
+	configs, err := svc.llmConfigRepo.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := accountUsageGroups(configs, "openai")[0][0]
+	ok, err := svc.llmConfigRepo.MarkLinkedOAuthConnectionNeedsReauthIfRevision(ctx, cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, cfg.Provider)
+	if err != nil || !ok {
+		t.Fatalf("mark reauth: %v %v", ok, err)
+	}
+	var calls atomic.Int32
+	svc.SetAccountUsageFetcher(func(context.Context, models.LLMConfig) (*models.AccountUsageResult, error) {
+		calls.Add(1)
+		return nil, fmt.Errorf("should not fetch")
+	})
+	c := svc.EnableSharedAccountUsage(ctx, nil, nil)
+	defer c.Stop()
+	snapshots, err := c.Read(ctx, accounts[0].Key, false)
+	if err != nil || !snapshots[accounts[0].Key].NeedsReauth || snapshots[accounts[0].Key].Refreshing {
+		t.Fatalf("cold reconnect state: %+v %v", snapshots, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	view, err := c.freshLimits(ctx, persistence.UsageFilter{AccountGroupKey: accounts[0].Key})
+	if err != nil || len(view.Errors) != 1 || view.Errors[0] != "Reconnect required" {
+		t.Fatalf("reporting reconnect state: %+v %v", view, err)
+	}
+	if calls.Load() != 0 {
+		t.Fatal("revoked account sent provider requests")
+	}
+}

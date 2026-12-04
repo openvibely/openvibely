@@ -261,6 +261,12 @@ window.addEventListener('load',async function(){
   assert(cards[0].textContent.includes('ChatGPT Pro')&&cards[1].getAttribute('aria-busy')==='true','OpenAI accounts must render independently');
   await update('b',{error:'unavailable'},'Usage unavailable');
   assert(cards[0].textContent.includes('ChatGPT Pro')&&cards[2].textContent.includes('Claude Max'),'failure erased sibling results');
+  await update('b',{needs_reauth:true,error:'unavailable'},'Reconnect required');
+  assert(cards[1].querySelector('a[href="/models"]')&&cards[1].textContent.includes('Reconnect required'),'missing reconnect action without cached usage');
+  await update('a',{needs_reauth:true,account_limits:[{provider:'openai',plan_type:'ChatGPT Pro',limits:[]}]},'Last known usage');
+  assert(cards[0].textContent.includes('Last known usage')&&cards[0].querySelector('a[href="/models"]'),'cached usage not labeled historical');
+  await update('a',{account_limits:[{provider:'openai',plan_type:'Fresh plan',limits:[]}]},'Fresh plan');
+  assert(!cards[0].textContent.includes('Reconnect required'),'reconnect warning did not clear');
   assert(refreshes===1,'notifications must read snapshots without fetching providers');
   assert(document.getElementById('usageSummary').textContent.includes('1,234'),'local usage disappeared');
   result.dataset.testResult='pass';

@@ -20,6 +20,7 @@ type AccountUsageSnapshot struct {
 	Resets        map[string]any            `json:"resets,omitempty"`
 	Error         string                    `json:"error,omitempty"`
 	ResetError    string                    `json:"reset_error,omitempty"`
+	NeedsReauth   bool                      `json:"needs_reauth"`
 	Refreshing    bool                      `json:"refreshing"`
 	UpdatedAt     time.Time                 `json:"updated_at,omitempty"`
 }
@@ -156,6 +157,7 @@ func (c *SharedAccountUsage) readLocked(ctx context.Context, key, provider strin
 	}
 	fingerprints := map[string]string{}
 	identities := map[string]string{}
+	reauth := accountUsageReauthStates(configs)
 	for _, provider := range accountUsageProviders {
 		for _, group := range accountUsageGroups(configs, provider) {
 			parts := []string{}
@@ -202,7 +204,7 @@ func (c *SharedAccountUsage) readLocked(ctx context.Context, key, provider strin
 		identity := identities[a.Key]
 		e := c.entries[identity]
 		if e == nil {
-			e = &accountUsageEntry{identity: identity, key: a.Key, fingerprint: fingerprints[a.Key]}
+			e = &accountUsageEntry{identity: identity, key: a.Key, fingerprint: fingerprints[a.Key], snapshot: AccountUsageSnapshot{NeedsReauth: reauth[a.Key]}}
 			c.entries[identity] = e
 			c.startLocked(a.Key, e)
 		} else if e.key != a.Key || e.fingerprint != fingerprints[a.Key] {
@@ -210,12 +212,15 @@ func (c *SharedAccountUsage) readLocked(ctx context.Context, key, provider strin
 			// Preserve the predecessor and reset lock across model-list changes.
 			// Credential revisions invalidate cached results, but never coordination.
 			if e.key == a.Key {
-				e.snapshot = AccountUsageSnapshot{}
+				e.snapshot = AccountUsageSnapshot{NeedsReauth: reauth[a.Key]}
 			}
 			e.key = a.Key
 			e.fingerprint = fingerprints[a.Key]
+			e.snapshot.NeedsReauth = reauth[a.Key]
 			c.startLocked(a.Key, e)
-		} else if refresh {
+		} else if refresh || e.snapshot.NeedsReauth != reauth[a.Key] {
+			changed = changed || e.snapshot.NeedsReauth != reauth[a.Key]
+			e.snapshot.NeedsReauth = reauth[a.Key]
 			c.startLocked(a.Key, e)
 		}
 		result[a.Key] = e.snapshot
@@ -227,6 +232,12 @@ func (c *SharedAccountUsage) startLocked(key string, e *accountUsageEntry) {
 	previous := e.done
 	if e.cancel != nil {
 		e.cancel()
+	}
+	if e.snapshot.NeedsReauth {
+		e.generation++
+		e.snapshot.Refreshing = false
+		e.snapshot.Resets = nil
+		return
 	}
 	ctx, cancel := context.WithCancel(c.ctx)
 	e.cancel = cancel
@@ -275,6 +286,10 @@ func (c *SharedAccountUsage) startLocked(key string, e *accountUsageEntry) {
 		}()
 		go func() { defer reads.Done(); resets, resetErr = c.usage.usageResetRequest(ctx, key, "", "") }()
 		reads.Wait()
+		// Refresh can discover revocation. Read persisted state rather than parsing
+		// provider error text, before publishing this generation's result.
+		currentConfigs, stateErr := c.usage.llmConfigRepo.List(ctx)
+		reauth := accountUsageReauthStates(currentConfigs)
 		if ctx.Err() != nil && c.ctx.Err() != nil {
 			return
 		}
@@ -297,6 +312,9 @@ func (c *SharedAccountUsage) startLocked(key string, e *accountUsageEntry) {
 		}
 		next := e.snapshot
 		next.Refreshing = false
+		if stateErr == nil {
+			next.NeedsReauth = reauth[key]
+		}
 		next.Error = ""
 		next.ResetError = ""
 		if limitErr != nil {
@@ -310,6 +328,9 @@ func (c *SharedAccountUsage) startLocked(key string, e *accountUsageEntry) {
 			next.Resets = nil
 		} else {
 			next.Resets = resets
+		}
+		if next.NeedsReauth {
+			next.Resets = nil
 		}
 		e.snapshot = next
 		c.mu.Unlock()
@@ -413,6 +434,13 @@ func (c *SharedAccountUsage) freshLimits(ctx context.Context, filter persistence
 				c.mu.Unlock()
 				return nil, fmt.Errorf("account configuration changed or usage service stopped")
 			}
+			if e.snapshot.NeedsReauth {
+				c.mu.Unlock()
+				message := "Reconnect required"
+				view.AccountLimits = append(view.AccountLimits, models.AccountUsageView{Provider: account.Provider, AccountIdentity: account.Identity, Error: message})
+				view.Errors = append(view.Errors, message)
+				break
+			}
 			done := e.done
 			resetDone := e.resetDone
 			c.mu.Unlock()
@@ -451,4 +479,21 @@ func (c *SharedAccountUsage) freshLimits(ctx context.Context, filter persistence
 		}
 	}
 	return view, nil
+}
+
+// An account may have independently connected fallback credentials. Only require
+// reconnect when every eligible credential is flagged; one healthy owner can
+// still supply current usage for the group.
+func accountUsageReauthStates(configs []models.LLMConfig) map[string]bool {
+	states := make(map[string]bool)
+	for _, provider := range accountUsageProviders {
+		for _, group := range accountUsageGroups(configs, provider) {
+			needsReauth := true
+			for _, cfg := range group {
+				needsReauth = needsReauth && cfg.OAuthNeedsReauth
+			}
+			states[usageAccountGroupKey(group)] = needsReauth
+		}
+	}
+	return states
 }

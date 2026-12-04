@@ -1981,10 +1981,15 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
                                                 renderAccountUsageCards(snapshot.account_limits||[],temporary);
                                                 const body=temporary.querySelector('.card-body');
                                                 if(body)card.replaceChildren(body);
-                                                else{card.innerHTML='<div class="card-body"></div>';const text=document.createElement('p');text.textContent=(account.identity||account.provider)+' · '+(snapshot.error?'Usage unavailable':'Loading usage…');card.firstChild.appendChild(text);}
-                                                if(snapshot.error || snapshot.refreshing){const status=document.createElement('p');status.className='text-xs opacity-70';status.textContent=snapshot.error?'Usage is stale. Showing the last known allowance.':'Refreshing…';card.firstChild.appendChild(status);}
+                                                else{card.innerHTML='<div class="card-body"></div>';const text=document.createElement('p');text.textContent=(account.identity||account.provider)+' · '+(snapshot.needs_reauth || snapshot.error?'Usage unavailable':'Loading usage…');card.firstChild.appendChild(text);}
+                                                if(snapshot.needs_reauth){
+                                                    const status=document.createElement('div');status.className='text-sm text-warning';status.textContent='Reconnect required';card.firstChild.prepend(status);
+                                                    const link=document.createElement('a');link.className='btn btn-ghost btn-sm';link.href='/models';link.textContent='Reconnect in Models';status.appendChild(link);
+                                                    if(snapshot.account_limits?.length){const stale=document.createElement('p');stale.className='text-xs opacity-70';stale.textContent='Last known usage — not a current reading.';status.appendChild(stale);}
+                                                }
+                                                else if(snapshot.error || snapshot.refreshing){const status=document.createElement('p');status.className='text-xs opacity-70';status.textContent=snapshot.error?'Usage is stale. Showing the last known allowance.':'Refreshing…';card.firstChild.appendChild(status);}
                                                 card.setAttribute('aria-busy',String(!!snapshot.refreshing));
-                                                loadResetCredits(card,account);
+                                                if(!snapshot.needs_reauth)loadResetCredits(card,account);
                                             }
                                             target.removeAttribute('aria-busy');
                                         } catch(e){if(e.name!=='AbortError'&&generation===accountRenderGeneration){target.replaceChildren();target.textContent='Account usage unavailable.';}}
