@@ -91,6 +91,19 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
         nav.querySelector('.ov-prompt-toggle').click();
         const search=nav.querySelector('input');search.value='Prompt 12 ';search.dispatchEvent(new Event('input'));
         assert(nav.querySelectorAll('.ov-prompt-list-item').length===1,id+' filter');
+        const selected=nav.querySelector('.ov-prompt-list-item');selected.focus();
+        const selectedID=selected.dataset.promptId;
+        document.dispatchEvent(new CustomEvent('htmx:afterSwap'));
+        assert(document.activeElement.dataset.promptId===selectedID,id+' swap lost list focus');
+        const added=pair(-2);messages.prepend(added);
+        await until(()=>rail.children.length===51,id+' added prompt missing');
+        assert(document.activeElement.dataset.promptId===selectedID,id+' new prompt lost list focus');
+        added.remove();await until(()=>rail.children.length===50,id+' removed prompt remains');
+        assert(document.activeElement.dataset.promptId===selectedID,id+' removal lost list focus');
+        // If the focused entry no longer matches, focus returns to the filter.
+        search.value='not a prompt';search.dispatchEvent(new Event('input'));
+        assert(document.activeElement===search,id+' missing entry did not restore filter focus');
+        search.value='Prompt 12 ';search.dispatchEvent(new Event('input'));
         nav.querySelector('.ov-prompt-list-item').click();
         await until(()=>Math.abs(messages.scrollTop-12*292)<5,id+' list jump');
         assert(nav.querySelector('.ov-prompt-panel').hidden,id+' list did not close');

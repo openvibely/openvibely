@@ -157,14 +157,19 @@
         }
         function renderList() {
             const query = search.value.trim().toLocaleLowerCase();
+            const focusedID = list.contains(document.activeElement) ? document.activeElement.dataset.promptId : null;
+            let focusedRow;
             list.replaceChildren();
             entries.forEach(entry => {
                 if (!entry.label.toLocaleLowerCase().includes(query)) return;
                 const row = button('ov-prompt-list-item', entry.label);
+                row.dataset.promptId = entry.id;
+                if (entry.id === focusedID) focusedRow = row;
                 if (entry === current) row.setAttribute('aria-current', 'true');
                 row.addEventListener('click', () => { jump(entry); setPanel(false, true); });
                 list.append(row);
             });
+            if (focusedID) (focusedRow || search).focus({preventScroll: true});
             older.hidden = !messages.querySelector('[data-earlier-loader]');
             older.disabled = loading;
             older.textContent = loading ? 'Loading earlier prompts…' : 'Load earlier prompts';
