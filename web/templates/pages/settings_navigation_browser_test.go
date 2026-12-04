@@ -516,3 +516,83 @@ func TestBrowserFunctional_AutomationViewSelectionRestoresMenuFocus(t *testing.T
 		}
 	})
 }
+
+func TestBrowserFunctional_SettingsRefreshesConversationModels(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		projectID := r.URL.Query().Get("project_id")
+		var content templ.Component
+		switch r.URL.Path {
+		case "/agents":
+			content = templ.Raw(`<div id="agents-container">Agents</div>`)
+		case "/models":
+			content = templ.Raw(`<div id="models-container">Models</div>`)
+		case "/ui/model-favorites":
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{}`))
+			return
+		case "/conversation/model-settings":
+			if r.Method == http.MethodPost {
+				w.WriteHeader(http.StatusNoContent)
+			} else {
+				w.Header().Set("Content-Type", "application/json")
+				w.Write([]byte(`{"agent_id":"model","reasoning_effort":"","service_tier":""}`))
+			}
+			return
+		case "/conversation/model-options":
+			if r.URL.Query().Get("server_id") != "local" || (projectID != "project" && projectID != "") {
+				t.Errorf("unexpected model catalog request: %s", r.URL)
+			}
+			content = components.ComposerModelOptions([]models.LLMConfig{
+				{ID: "model", Name: "Test model", Provider: models.ProviderOpenAI, Model: "test"},
+				{ID: "added", Name: "Added in Settings", Provider: models.ProviderOpenAI, Model: "added"},
+			}, "model")
+		case "/chat", "/tasks/picker-thread":
+			content = components.ChatInputForm(components.ChatInputFormConfig{
+				FormID: "picker-form", InputID: "picker-message", TargetID: "messages",
+				PostEndpoint: "/chat/send", ProjectID: projectID, ShowModelSelector: true, ShowModeSelector: true,
+				Agents:          []models.LLMConfig{{ID: "model", Name: "Test model", Provider: models.ProviderOpenAI, Model: "test"}},
+				SelectedAgentID: "model",
+			})
+		default:
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.URL.Path == "/tasks/picker-thread" {
+			content = templ.Join(templ.Raw(`<div id="task-thread-view" data-task-id="picker-thread" data-project-id="project">`), content, templ.Raw(`</div>`))
+		}
+		if r.Header.Get("HX-Request") == "true" || r.URL.Path == "/conversation/model-options" {
+			if err := content.Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		if err := layout.Base("Picker navigation", []models.Project{{ID: "project", Name: "Project"}}, projectID).Render(templ.WithChildren(r.Context(), content), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	for _, route := range []string{"/chat?project_id=project", "/tasks/picker-thread?project_id=project", "/chat?project_id=__all_projects__"} {
+		t.Run(route, func(t *testing.T) {
+			runComposerFocusCDP(t, chrome, server.URL+route, "settings-model-refresh", func(b *composerFocusCDP) {
+				b.waitFor("composer ready", `String(document.readyState==='complete' && !!window.ovModelPicker && !!window.restoreSettingsWorkspace)`, "true")
+				b.evaluate(`window.originalPicker=document.querySelector('.chat-model-select');document.getElementById('picker-message').value='Unsent draft';document.querySelector('[data-settings-entry]').click();'settings'`)
+				b.waitFor("settings retains composer", `String(!!document.getElementById('agents-container') && !!window.originalPicker.closest('#settings-retained-workspace') && !document.querySelector('.htmx-settling,.htmx-swapping'))`, "true")
+				b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/models"]').click();'models'`)
+				b.waitFor("models settled", `String(!!document.getElementById('models-container') && !document.querySelector('.htmx-settling,.htmx-swapping'))`, "true")
+				b.waitFor("original model list is retained", `String(!window.originalPicker.parentElement.querySelector('li[data-value="added"]'))`, "true")
+				b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
+				b.waitFor("model catalog refreshed", `String(!document.getElementById('settings-retained-workspace') && !!window.originalPicker.parentElement.querySelector('li[data-value="added"]'))`, "true")
+				b.evaluate(`window.ovModelPicker.open(window.originalPicker);'open models'`)
+				b.waitFor("new model visible in menu", `String(!document.getElementById('conversation-model-picker').hidden && document.querySelector('#conversation-model-picker .ov-mp-list').textContent.includes('Added in Settings'))`, "true")
+				b.waitFor("draft and selection preserved", `String(document.querySelector('.chat-model-select')===window.originalPicker && window.originalPicker.dataset.currentValue==='model' && document.getElementById('picker-message').value==='Unsent draft')`, "true")
+				b.evaluate(`document.querySelector('#conversation-model-picker [data-model="added"]').click();'choose added model'`)
+				b.waitFor("new model can be selected", `document.querySelector('#picker-form [name="agent_id"]').value`, "added")
+
+			})
+		})
+	}
+}

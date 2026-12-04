@@ -96,18 +96,22 @@
     favoriteWrites = Promise.resolve();
 
   const favoritesEndpoint = "/ui/model-favorites";
-  function favoritesURL() {
-    const url = new URL(favoritesEndpoint, location.href);
-    const form = active?.closest("form");
+  function modelProject(btn) {
+    const form = btn?.closest("form");
     const destination = form?.querySelector("[data-project-input]");
     const project =
       form?.elements.namedItem("destination_project")?.value ||
       form?.dataset.modelProject ||
-      form?.querySelector('[name="_project_id"]')?.value ||
       (destination &&
         document.getElementById(destination.dataset.projectInput)?.value) ||
-      active?.closest("[data-project-id]")?.dataset.projectId ||
+      form?.querySelector('[name="_project_id"]')?.value ||
+      btn?.closest("[data-project-id]")?.dataset.projectId ||
       "";
+    return project;
+  }
+  function favoritesURL() {
+    const url = new URL(favoritesEndpoint, location.href);
+    const project = modelProject(active);
     if (/^r-[a-f0-9]{16}-/.test(project))
       url.searchParams.set("project_id", project);
     return url.pathname + url.search;
@@ -694,6 +698,25 @@
     const scroll = list.scrollTop,
       all = options(active),
       q = search.value.trim().toLowerCase();
+    const focused = list.contains(document.activeElement)
+      ? document.activeElement
+      : null;
+    function restoreListPosition() {
+      list.scrollTop = scroll;
+      if (!focused) return;
+      const pick = focused.matches(".ov-mp-pick");
+      const id = pick ? focused.dataset.model : focused.dataset.id;
+      const replacement = [
+        ...list.querySelectorAll(pick ? ".ov-mp-pick" : ".ov-mp-star"),
+      ].find(
+        (button) =>
+          (pick ? button.dataset.model : button.dataset.id) === id &&
+          !button.disabled,
+      );
+      // Preserve the same action on the same model. If it disappeared, return
+      // to search rather than leaving keyboard focus on the page body.
+      (replacement || search).focus({ preventScroll: true });
+    }
     list.replaceChildren();
     clear.hidden = !q;
     if (q) {
@@ -706,6 +729,7 @@
       matches.forEach((m) => row(m, list));
       if (!matches.length)
         list.append(el("div", "ov-mp-empty", "No matching models"));
+      restoreListPosition();
       return;
     }
     if (activeTab === "pins") {
@@ -728,14 +752,35 @@
       if (!group.length)
         list.append(el("div", "ov-mp-empty", "No models for this provider"));
     }
-    list.scrollTop = scroll;
+    restoreListPosition();
+  }
+  function preserveControlFocus(container) {
+    const focused = container.contains(document.activeElement)
+      ? document.activeElement
+      : null;
+    const selector =
+      focused &&
+      ['input[type="range"]', ".ov-mp-reset", ".ov-mp-fast-toggle"].find(
+        (selector) => focused.matches(selector),
+      );
+    return () => {
+      if (!selector || panel.hidden) return;
+      const replacement = container.querySelector(selector);
+      const target =
+        replacement && !replacement.disabled && replacement.getClientRects().length
+          ? replacement
+          : search;
+      target.focus({ preventScroll: true });
+    };
   }
   function renderEffort() {
+    const restoreFocus = preserveControlFocus(effortBox);
     renderSpeed();
     effortBox.replaceChildren();
     const m = active && current(active);
     effortBox.hidden = !m?.levels.length;
     if (effortBox.hidden) {
+      restoreFocus();
       if (!panel.hidden) position();
       return;
     }
@@ -796,13 +841,18 @@
       ticks.append(el("span", "", v ? label(v) : "Default")),
     );
     effortBox.append(head, slider, ticks);
+    restoreFocus();
     if (!panel.hidden) position();
   }
   function renderSpeed() {
+    const restoreFocus = preserveControlFocus(speedBox);
     speedBox.replaceChildren();
     const m = active && current(active);
     speedBox.hidden = !m?.fast;
-    if (speedBox.hidden) return;
+    if (speedBox.hidden) {
+      restoreFocus();
+      return;
+    }
     const s = state(active),
       override = s.tiers[key(m)] || "";
     const rowEl = el("div", "ov-mp-speed-row"),
@@ -836,6 +886,7 @@
     actions.append(reset, toggle);
     rowEl.append(title, actions);
     speedBox.append(rowEl);
+    restoreFocus();
   }
   function render() {
     if (!active) return;
@@ -913,6 +964,93 @@
       })
       .catch(() => {});
   }
+  // Settings retains the composer DOM, including its original model options.
+  // Refresh only the catalog so drafts and per-model preferences survive.
+  document.addEventListener("openvibely:workspace-restored", () => {
+    document.querySelectorAll(".chat-model-select").forEach((btn) => {
+      btn._ovModelsStale = true;
+      refreshModels(btn, true);
+    });
+  });
+  function refreshModels(btn, force = false) {
+    const project = modelProject(btn);
+    if (!project || btn.disabled) return;
+    init(btn);
+    const s = state(btn);
+    // Reopening during a refresh must share its request, including the
+    // preference lookup, so a waiting send cannot outrun either response.
+    if (s.catalogLoading && !force) return s.catalogReady;
+    s.catalogLoading = true;
+    s.catalogError = "";
+    const ready = refreshModelCatalog(btn, project).finally(() => {
+      if (s.catalogReady === ready) s.catalogLoading = false;
+    });
+    s.catalogReady = ready;
+    return ready;
+  }
+  async function refreshModelCatalog(btn, project) {
+    const s = state(btn);
+    const token = (btn._ovCatalogToken || 0) + 1;
+    btn._ovCatalogToken = token;
+    const container = btn.parentElement.querySelector(
+      ".chat-custom-select-options",
+    );
+    try {
+      const remote = project.match(/^r-([a-f0-9]{16})-(.*)$/);
+      const owner = remote ? remote[2] : project;
+      const params = new URLSearchParams({server_id: remote ? remote[1] : "local"});
+      // The server owns the catalog. Only a concrete project has a project default.
+      if (owner !== "__all_projects__" && !/^__repo_[a-f0-9]{16}$/.test(owner))
+        params.set("project_id", project);
+      const response = await fetch("/conversation/model-options?" + params);
+      if (!response.ok)
+        throw Error("Could not refresh models. Reopen the picker to retry.");
+      const html = await response.text();
+      if (
+        !btn.isConnected ||
+        btn.disabled ||
+        token !== btn._ovCatalogToken ||
+        project !== modelProject(btn)
+      ) return;
+      const selected = btn.dataset.currentValue;
+      const previousModel = current(btn);
+      container.innerHTML = html;
+      btn._ovModelsStale = false;
+      const value = options(btn).some((item) => item.id === selected)
+        ? selected
+        : "default";
+      window._setChatCustomSelectValue(btn, value);
+      btn.closest("form").querySelector('[name="agent_id"]').value = value;
+      sync(btn);
+      const selectedModel = current(btn);
+      if (
+        selectedModel &&
+        (!previousModel || key(previousModel) !== key(selectedModel))
+      ) {
+        // Default can now resolve to another model, or the old selection may
+        // have been deleted. Load its overrides without changing the selection
+        // or saving empty defaults. The submit handler waits on this promise.
+        init(btn);
+        const s = state(btn);
+        s.initialLoad = false;
+        s.selectionPending = null;
+        s.failedSave = false;
+        s.ready = load(btn);
+      }
+      if (active === btn) render();
+      const loaded = s.loading ? await s.ready : null;
+      if (s.error || (settingsEndpoint(btn) && loaded === undefined)) return;
+      return loaded || {
+        effort: field(btn)?.value || "",
+        tier: tierField(btn)?.value || "",
+        modelID: value,
+      };
+    } catch (error) {
+      if (token === btn._ovCatalogToken) s.catalogError = error.message;
+      if (active === btn && token === btn._ovCatalogToken)
+        status.textContent = error.message;
+    }
+  }
   function showModelPicker(btn) {
     if (!ownerVisible(btn)) return;
     init(btn);
@@ -925,6 +1063,7 @@
     render();
     scrollSelectedIntoView();
     loadFavorites();
+    if (btn._ovModelsStale) refreshModels(btn);
     search.focus({ preventScroll: true });
     observeOwner();
     const s = state(btn);
@@ -937,6 +1076,16 @@
     }
   }
   window.ovModelPicker = {
+    preferencesReady(btn) {
+      const s = btn && state(btn);
+      // A catalog request alone does not invalidate loaded overrides; the
+      // captured model key detects any changed Default resolution separately.
+      return !!s && !s.initialLoad && !s.loading && !s.error;
+    },
+    modelKey(btn, modelID) {
+      const model = btn && options(btn).find((item) => item.id === modelID);
+      return model ? key(model) : "";
+    },
     init,
     save,
     close,
@@ -977,6 +1126,8 @@
         s.selectionPending = btn.dataset.currentValue;
         s.ready = loadSelection(btn);
       } else save(btn);
+      // Refresh an open menu in place without resetting its search or tab.
+      if (active === btn) render();
     },
   };
   manageBtn.onclick = () => {
@@ -1159,7 +1310,7 @@
         return;
       }
       const s = state(btn);
-      if (!settingsEndpoint(btn)) return;
+      if (!settingsEndpoint(btn) && !s.catalogLoading && !s.catalogError) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       const submitter = e.submitter;
@@ -1183,12 +1334,25 @@
       // This attempt owns the captured snapshot while settings load. Do not
       // leave it on the form for a later Send if loading or saving fails.
       form._chatNextSubmissionPayload = null;
-      const waitingForEffort = s.loading && !capturedEffort;
-      const waitingForTier = s.loading && !capturedTier;
-      const ready = s.ready;
+      const catalogReady = s.catalogLoading ? s.catalogReady : null;
+      const catalogSelection = btn.dataset.currentValue;
+      const catalogProject = modelProject(btn);
+      const snapshotEndpoint = settingsEndpoint(btn);
+      const waitingForEffort = (s.loading || !!catalogReady) && !capturedEffort;
+      const waitingForTier = (s.loading || !!catalogReady) && !capturedTier;
+      const ready = catalogReady || s.ready;
       const pending = s.pending;
       Promise.resolve(ready)
         .then((loadedEffort) => {
+          if (s.catalogError) throw Error(s.catalogError);
+          if (
+            catalogReady && (
+              !loadedEffort || catalogReady !== s.catalogReady ||
+              catalogProject !== modelProject(btn) ||
+              (loadedEffort.modelID !== catalogSelection &&
+                options(btn).some((m) => m.id === catalogSelection))
+            )
+          ) throw Error("Model selection changed or could not refresh. Please retry sending.");
           if (waitingForEffort) {
             if (loadedEffort === undefined)
               throw Error("Could not load effort for the selected model.");
@@ -1199,7 +1363,36 @@
             payload.serviceTier = loadedEffort.tier;
           return pending;
         })
-        .then(() => {
+        .then(async () => {
+          // A steering fallback keeps its original message and model choice.
+          // Captures made during loading contain incomplete overrides, even
+          // if the catalog already identifies the new model. Default can also
+          // resolve to a different model after the capture.
+          const effectiveKey = window.ovModelPicker.modelKey(btn, payload.modelID);
+          if (
+            payload.fallbackFromSteer && (
+              payload.modelPreferencesReady === false ||
+              (payload.modelID === "default" && payload.effectiveModelKey !== effectiveKey)
+            )
+          ) {
+            if (!snapshotEndpoint || !effectiveKey)
+              throw Error("Could not resolve the selected model. Please retry sending.");
+            const url = new URL(snapshotEndpoint, window.location.href);
+            url.searchParams.set("agent_id", payload.modelID);
+            const response = await fetch(url.pathname + url.search);
+            if (!response.ok)
+              throw Error("Could not load preferences for the selected model. Please retry sending.");
+            const preferences = await response.json();
+            if (
+              catalogProject !== modelProject(btn) ||
+              effectiveKey !== window.ovModelPicker.modelKey(btn, payload.modelID) ||
+              s.catalogLoading || s.catalogError
+            ) throw Error("Model changed while loading preferences. Please retry sending.");
+            payload.reasoningEffort = preferences.reasoning_effort || "";
+            payload.serviceTier = preferences.service_tier || "";
+            payload.effectiveModelKey = effectiveKey;
+            payload.modelPreferencesReady = true;
+          }
           if (btn.dataset.currentValue === payload.modelID && s.error) {
             const error = Error(s.error);
             error.toastOnly = s.permissionError;

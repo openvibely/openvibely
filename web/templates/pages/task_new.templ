@@ -95,7 +95,6 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
     var destination = root.querySelector('#new-task-project');
     if (destination) {
      var modelRequest = 0;
-     var modelServer = '';
      var serverPicker = root.querySelector('[data-composer-server]');
      function modelDestination() {
       if (destination.value) return destination.value;
@@ -108,9 +107,17 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       }).find(function(option) { return option.dataset.destinationServer === server && option.dataset.offline !== 'true'; });
       return option?.dataset.value || '';
      }
-     function syncDetailModels(options, loading) {
+     // The rendered catalog belongs to the page's project, not an automatically
+     // selected destination. Aggregate pages initially render the local catalog.
+     var initialModelProject = root.dataset.projectId;
+     var modelServer = initialModelProject.startsWith('r-') ? initialModelProject.slice(0, 19) : 'local';
+     // Startup/reconnect can restore models without changing the destination.
+     // Keep the current selection while replacing that destination's catalog.
+     root.querySelector('#task-thread-form').addEventListener('composer-destination-catalog-updated', refreshDestinationModels);
+     function syncDetailModels(options, loading, preserve) {
       root.querySelector('#task-chain-panel')?.dispatchEvent(new CustomEvent('draft-destination-models', {detail: {
        loading: loading,
+       preserve: preserve,
        models: Array.from(options.querySelectorAll('li[data-value]')).filter(function(option) {
         return option.dataset.value !== 'default' && option.dataset.value !== 'auto';
        }).map(function(option) { return {id: option.dataset.value, name: option.dataset.pickerName || option.textContent}; })
@@ -182,23 +189,29 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       var preserve = !!server && server === modelServer;
       modelServer = server;
       form.dataset.modelProject = project;
-      form.dataset.destinationModelsPending = 'true';
       var send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
-      if (send) send.disabled = true;
       var picker = root.querySelector('#task-thread-form-agent-select');
       var input = root.querySelector('#task-thread-form-agent-id');
       if (!picker || !input) return;
-      window.ovModelPicker?.close();
-      if (!preserve) {
-       input.value = 'default';
-       window._setChatCustomSelectValue?.(picker, 'default');
-      }
+      // An enabled picker already has a usable catalog for this server. A
+      // background refresh must not discard it or block submission on failure.
+      // After a server switch the disabled picker cannot supply that fallback.
       var options = picker.parentElement.querySelector('.chat-custom-select-options');
-      options.innerHTML = '<li data-value="default">Default</li>';
-      syncDetailModels(options, true);
-      if (!preserve) root.querySelectorAll('[name="reasoning_effort"], [name="service_tier"]').forEach(function(field) { field.value = ''; });
-      picker.disabled = true;
-      picker.querySelector('.chat-custom-select-label').textContent = project ? 'Loading models…' : 'Model';
+      var keepModels = preserve && !picker.disabled && !!options.querySelector('li[data-value]:not([data-value="default"]):not([data-value="auto"])');
+      form.dataset.destinationModelsPending = String(!keepModels);
+      if (send) send.disabled = !keepModels || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true';
+      if (!keepModels) {
+       window.ovModelPicker?.close();
+       if (!preserve) {
+        input.value = 'default';
+        window._setChatCustomSelectValue?.(picker, 'default');
+       }
+       options.innerHTML = '<li data-value="default">Default</li>';
+       syncDetailModels(options, true, preserve);
+       if (!preserve) root.querySelectorAll('[name="reasoning_effort"], [name="service_tier"]').forEach(function(field) { field.value = ''; });
+       picker.disabled = true;
+       picker.querySelector('.chat-custom-select-label').textContent = project ? 'Loading models…' : 'Model';
+      }
       if (!project) {
        form.dataset.destinationModelsPending = 'false';
        if (send) send.disabled = form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true';
@@ -209,10 +222,12 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        if (!response.ok) throw new Error('Could not load models');
        var html = await response.text();
        if (token !== modelRequest || !root.isConnected) return;
+       var currentModel = input.value;
        options.innerHTML = html;
-       syncDetailModels(options, false);
+       syncDetailModels(options, false, preserve);
        picker.disabled = false;
-       var desiredModel = root._pendingDraftModel ?? (preserve ? previousModel : input.value);
+       picker.title = '';
+       var desiredModel = root._pendingDraftModel ?? (keepModels ? currentModel : (preserve ? previousModel : input.value));
        delete root._pendingDraftModel;
        var selection = Array.from(options.querySelectorAll('li[data-value]')).some(function(option) { return option.dataset.value === desiredModel; }) ? desiredModel : 'default';
        input.value = selection;
@@ -227,6 +242,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        if (send) send.disabled = form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true';
       } catch (_) {
        if (token !== modelRequest || !root.isConnected) return;
+       if (keepModels) return;
        picker.querySelector('.chat-custom-select-label').textContent = 'Models unavailable';
        picker.title = 'Select the project again to retry loading its models.';
       }

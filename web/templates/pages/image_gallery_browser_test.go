@@ -363,6 +363,9 @@ func TestBrowserFunctional_SharedImageGallery(t *testing.T) {
 		b.waitFor("fresh attachment ready", `String(!!document.querySelector('#draft-panel-attachments [data-image-gallery-item]'))`, "true")
 		b.click("#task-message-input")
 		b.typeText("Send the image")
+		// The destination catalog refresh finishes independently of the upload.
+		// Enter is ignored while that refresh keeps submission disabled.
+		b.waitFor("task creation enabled after catalog refresh", `String(document.querySelector('#task-thread-form button[type="submit"]')?.disabled === false)`, "true")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
 		b.waitFor("sent image remains in saved panel", `String(!!document.querySelector('#attachment-list [data-image-name="draft.svg"]') && !document.getElementById('draft-panel-attachments'))`, "true")
 		// Saved attachments intentionally switch from composer rows to the details grid.

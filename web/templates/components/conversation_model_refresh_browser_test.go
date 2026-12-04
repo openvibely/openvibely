@@ -1,0 +1,220 @@
+package components
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/models"
+)
+
+func TestBrowserFunctional_ModelRefreshLoadsEffectivePreferences(t *testing.T) {
+	chrome := testChromePath(t)
+	for _, scope := range []string{"chat", "task", "chat-fallback", "task-fallback", "chat-pending-fallback", "task-pending-fallback", "chat-late-pending-fallback", "task-late-pending-fallback"} {
+		t.Run(scope, func(t *testing.T) {
+			agents := []models.LLMConfig{
+				{ID: "a", Name: "First", Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol", ReasoningEffort: "medium"},
+				{ID: "b", Name: "Second", Provider: models.ProviderOpenAI, Model: "gpt-6.1-terra", ReasoningEffort: "medium"},
+			}
+			config := ChatInputFormConfig{FormID: "refresh-form", InputID: "message-input", TargetID: "messages", PostEndpoint: "/send", ProjectID: "project", Agents: agents, DefaultAgentID: "a", SelectedAgentID: "a", ShowModelSelector: true}
+			if strings.HasPrefix(scope, "task") {
+				config.TaskID = "task"
+			}
+			var content bytes.Buffer
+			if err := ChatInputForm(config).Render(context.Background(), &content); err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasPrefix(r.URL.Path, "/catalog/") {
+					configs, defaultID := agents, strings.TrimPrefix(r.URL.Path, "/catalog/")
+					if defaultID == "removed" {
+						configs, defaultID = agents[1:], "b"
+					}
+					if err := ComposerModelOptions(configs, defaultID).Render(r.Context(), w); err != nil {
+						t.Error(err)
+					}
+					return
+				}
+				fmt.Fprint(w, `<!doctype html><html><body data-test-result="pending"><script>
+localStorage.clear();window.htmx={process(){}};
+const originalFetch=window.fetch.bind(window);
+let catalogDefault='a',catalogGate=null,failCatalog=false,gate=null,failNext=false,reads=0,writes=0;
+const saved={a:{reasoning_effort:'high',service_tier:'default'},b:{reasoning_effort:'low',service_tier:'priority'}};
+window.fetch=async(url,opts)=>{
+ const path=new URL(url,location.href);
+ if(path.pathname==='/ui/model-favorites')return new Response('{}');
+ if(path.pathname==='/conversation/model-options'){
+  if(catalogGate)await catalogGate;
+  if(failCatalog){failCatalog=false;return new Response('unavailable',{status:503});}
+  return originalFetch('/catalog/'+catalogDefault);
+ }
+ if(path.pathname==='/conversation/model-settings'){
+  if(opts?.method==='POST'){writes++;return new Response(null,{status:204});}
+  reads++;
+  const selected=path.searchParams.get('agent_id')||'a';
+  const effective=selected==='default'?(catalogDefault==='removed'?'b':catalogDefault):selected;
+  const data={agent_id:selected,...saved[effective]};
+  if(failNext){failNext=false;return new Response('unavailable',{status:503});}
+  if(gate)await gate;
+  return new Response(JSON.stringify(data));
+ }
+ throw Error('Unexpected request '+url);
+};
+</script>`+content.String()+`<div id="messages"></div><script>
+(async()=>{try{
+ const assert=(v,m)=>{if(!v)throw Error(m)},wait=()=>new Promise(r=>setTimeout(r,20));
+ const until=async(test,label)=>{for(let i=0;i<150;i++){if(test())return;await wait();}throw Error('Timed out: '+label);};
+ const form=document.getElementById('refresh-form'),picker=form.querySelector('.chat-model-select'),message=form.querySelector('[name=message]');
+ const effort=form.querySelector('[name=reasoning_effort]'),tier=form.querySelector('[name=service_tier]');
+ const select=async(value)=>{window._setChatCustomSelectValue(picker,value);picker.dispatchEvent(new CustomEvent('chat-select-change',{detail:{value},bubbles:true}));await picker._ovModelState.ready;};
+ const refresh=()=>document.dispatchEvent(new CustomEvent('openvibely:workspace-restored'));
+ await picker._ovModelState.ready;
+ await select('default');writes=0;
+ message.value='Keep this draft';
+ const before=reads;refresh();
+ await until(()=>!picker._ovModelsStale,'unchanged catalog');
+ assert(reads===before,'unchanged effective model should preserve loaded preferences');
+ assert(effort.value==='high'&&tier.value==='default','unchanged preferences preserved');
+
+ // Change Default in Settings, then hold the new model's saved preferences.
+ const captureWhileLoading=`+fmt.Sprint(strings.Contains(scope, "pending"))+`;
+ const fallbackAfterLoad=`+fmt.Sprint(strings.Contains(scope, "late"))+`;
+ let fallbackPayload;
+ if(`+fmt.Sprint(strings.HasSuffix(scope, "-fallback"))+`){
+  fallbackPayload=form._captureChatSubmission(null,'normal');
+  fallbackPayload.fallbackFromSteer=true;
+  fallbackPayload.message='Original steering message';
+  fallbackPayload.attachmentSessionID='original-attachments';
+ }
+ let releaseCatalog;catalogGate=new Promise(resolve=>releaseCatalog=resolve);
+ let release;gate=new Promise(resolve=>release=resolve);catalogDefault='b';refresh();
+ const sent=[];
+ form.addEventListener('submit',event=>{event.preventDefault();sent.push(Object.fromEntries(new FormData(form)));});
+ if(!captureWhileLoading){
+  if(fallbackPayload)form._chatNextSubmissionPayload=fallbackPayload;
+  form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ }
+ await wait();assert(sent.length===0,'Send waits while catalog response is pending');
+ assert(message.value==='Keep this draft','waiting for catalog preserves draft');
+ catalogGate=null;releaseCatalog();
+ await until(()=>reads>before,'new effective model preferences requested');
+ assert(picker._ovModelState.loading,'new preferences marked loading');
+ if(captureWhileLoading){
+  fallbackPayload=form._captureChatSubmission(null,'normal');
+  fallbackPayload.fallbackFromSteer=true;
+  fallbackPayload.message='Original steering message';
+  fallbackPayload.attachmentSessionID='original-attachments';
+  if(!fallbackAfterLoad){
+   form._chatNextSubmissionPayload=fallbackPayload;
+   form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+  }
+ }
+
+ assert(picker.dataset.currentValue==='default'&&message.value==='Keep this draft','selection and draft preserved');
+ await wait();assert(sent.length===0,'Send continues waiting for refreshed preferences');
+ gate=null;release();await picker._ovModelState.ready;
+ if(fallbackAfterLoad){
+  await picker._ovModelState.catalogReady;
+  form._chatNextSubmissionPayload=fallbackPayload;
+  form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ }
+
+ await until(()=>sent.length===1,'waiting Send resumes');
+ assert(sent[0].agent_id==='default'&&sent[0].reasoning_effort==='low'&&sent[0].service_tier==='priority','Send uses saved effort and speed for the new effective model');
+ assert(effort.value==='low'&&tier.value==='priority','composer shows new saved preferences');
+ if(fallbackPayload)assert(sent[0].message==='Original steering message'&&sent[0].attachment_session_id==='original-attachments','fallback preserves its message and attachments');
+ assert(message.value==='Keep this draft'&&writes===0,'refresh preserves draft without overwriting saved preferences');
+
+ // A failed catalog request blocks the waiting send and can be retried.
+ failCatalog=true;catalogGate=new Promise(resolve=>releaseCatalog=resolve);refresh();
+ form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ catalogGate=null;releaseCatalog();
+ await until(()=>!picker._ovModelState.catalogLoading,'catalog failure and picker retry');
+ await wait();assert(sent.length===1,'catalog failure cannot send stale overrides');
+ window.ovModelPicker.close(false);window.ovModelPicker.open(picker);
+ await picker._ovModelState.catalogReady;
+ assert(!picker._ovModelState.catalogError&&!picker._ovModelsStale,'catalog retry succeeds');
+ assert(message.value==='Keep this draft','catalog failure preserves draft');
+
+ // A failed reload must block sends, and reopening must retry the same selection.
+ catalogDefault='a';failNext=true;refresh();
+ await until(()=>!!picker._ovModelState.error,'failed preference load');
+ form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ await until(()=>!picker._ovModelState.loading,'retry completes');
+ await wait();assert(sent.length===1,'failed preference load does not send with empty overrides');
+ window.ovModelPicker.close(false);window.ovModelPicker.open(picker);
+ await picker._ovModelState.ready;
+ assert(effort.value==='high'&&tier.value==='default','reopening restores saved preferences');
+ assert(picker.dataset.currentValue==='default'&&message.value==='Keep this draft'&&writes===0,'retry does not change the selection or persist defaults');
+
+ // A later explicit choice wins over an older refresh response.
+ let releaseOld;gate=new Promise(resolve=>releaseOld=resolve);catalogDefault='b';
+ const previousReads=reads;refresh();
+ await until(()=>reads>previousReads,'delayed refresh');
+ const oldLoad=picker._ovModelState.ready;gate=null;
+ await select('a');releaseOld();await oldLoad;
+ assert(picker.dataset.currentValue==='a'&&effort.value==='high'&&tier.value==='default','stale refresh cannot overwrite a newer selection');
+
+ // Deleting the selected configuration falls back to Default and loads its preferences.
+ writes=0;catalogDefault='removed';const beforeRemoval=reads;refresh();
+ await until(()=>reads>beforeRemoval,'fallback preferences requested');
+ await picker._ovModelState.ready;
+ assert(picker.dataset.currentValue==='default'&&effort.value==='low'&&tier.value==='priority','removed model fallback loads saved overrides');
+ assert(message.value==='Keep this draft'&&writes===0,'fallback preserves draft without saving empty preferences');
+ // A choice made while the catalog is pending must not change an older send.
+ await picker._ovModelState.catalogReady;
+ catalogGate=new Promise(resolve=>releaseCatalog=resolve);refresh();
+ form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ await select('b');message.value='Newer draft';
+ catalogGate=null;releaseCatalog();await picker._ovModelState.catalogReady;
+ await wait();assert(sent.length===1,'changed selection cancels the old waiting send');
+ assert(message.value==='Newer draft','cancelled send preserves newer draft');
+ form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ await until(()=>sent.length===2,'explicit retry sends');
+ assert(sent[1].agent_id==='b'&&sent[1].reasoning_effort==='low'&&sent[1].service_tier==='priority','retry sends current model preferences');
+ // A fallback can arrive after the catalog and its preference load finish.
+ await select('default');
+ const delayedFallback=form._captureChatSubmission(null,'normal');
+ delayedFallback.fallbackFromSteer=true;
+ delayedFallback.message='Delayed steering message';
+ delayedFallback.attachmentSessionID='delayed-attachments';
+ catalogDefault='a';refresh();await picker._ovModelState.catalogReady;
+ const sendFallback=()=>{
+  form._chatNextSubmissionPayload={...delayedFallback};
+  form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ };
+ failNext=true;sendFallback();
+ await wait();await wait();
+ assert(sent.length===2,'failed fallback preference load blocks Send');
+ assert(message.value==='Newer draft','failed fallback keeps newer draft');
+ sendFallback();await until(()=>sent.length===3,'delayed fallback sends');
+ assert(sent[2].agent_id==='default'&&sent[2].reasoning_effort==='high'&&sent[2].service_tier==='default','completed refresh also replaces stale fallback preferences');
+ assert(sent[2].message==='Delayed steering message'&&sent[2].attachment_session_id==='delayed-attachments','delayed fallback preserves original content');
+ assert(message.value==='Newer draft','fallback preserves newer draft');
+
+ // With the same effective model, preserve loaded overrides during a catalog request.
+ catalogGate=new Promise(resolve=>releaseCatalog=resolve);refresh();
+ const unchangedFallback=form._captureChatSubmission(null,'normal');
+ unchangedFallback.fallbackFromSteer=true;
+ unchangedFallback.reasoningEffort='low';unchangedFallback.serviceTier='priority';
+ const beforeUnchanged=reads;
+ form._chatNextSubmissionPayload=unchangedFallback;
+ form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ await wait();assert(sent.length===3,'unchanged fallback waits for catalog');
+ catalogGate=null;releaseCatalog();
+ await until(()=>sent.length===4,'unchanged fallback sends');
+ assert(reads===beforeUnchanged&&sent[3].reasoning_effort==='low'&&sent[3].service_tier==='priority','unchanged model retains its captured preferences');
+ document.body.dataset.testResult='pass';
+}catch(error){document.body.dataset.testResult='fail';document.body.dataset.testError=error.stack;}})();
+</script></body></html>`)
+			}))
+			defer server.Close()
+			runHeadlessChromeCDPFixture(t, chrome, server.URL, "refreshed model preferences", 1000, 800, 20*time.Second)
+		})
+	}
+}

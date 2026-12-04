@@ -2554,6 +2554,8 @@ templ ChatInputForm(config ChatInputFormConfig) {
 								pastedTextSnapshot: pastedTexts.map(function(item) { return { id: item.id, text: item.text }; }),
 								attachmentSessionID: sessionInput ? sessionInput.value : '',
 								modelID: fields.has('agent_id') ? fields.get('agent_id') : undefined,
+								effectiveModelKey: window.ovModelPicker?.modelKey(form.querySelector('.chat-model-select'), fields.get('agent_id')),
+								modelPreferencesReady: window.ovModelPicker?.preferencesReady(form.querySelector('.chat-model-select')),
 								reasoningEffort: fields.has('reasoning_effort') ? fields.get('reasoning_effort') : undefined,
  serviceTier: fields.has('service_tier') ? fields.get('service_tier') : undefined,
 								submitIntent: form.getAttribute('data-submit-intent') || 'normal'
@@ -3612,6 +3614,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                             projectInput.dispatchEvent(new Event('change', {bubbles:true}));
                         } else {
                             syncProjectLabel();
+                            form.dispatchEvent(new Event('composer-destination-catalog-updated'));
                             if (root) {
                                 var selected = Array.from(root.querySelectorAll('[data-options="destination_project"] button[data-value]')).find(function(item) { return item.dataset.value === next; });
                                 root.querySelector('[data-detail-property="destination_project"] [data-property-label]').textContent = selected ? selected.textContent.trim() : source.dataset.placeholder;
