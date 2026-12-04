@@ -1017,6 +1017,7 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 			return 0, fmt.Errorf("OpenVibely connection changed while saving account identity")
 		}
 	}
+	h.syncAccountUsage()
 	return tokens.ExpiresAt, nil
 }
 

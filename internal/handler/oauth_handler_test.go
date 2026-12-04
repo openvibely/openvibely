@@ -2842,3 +2842,48 @@ func TestDesktopOAuthErrorsReturnToApp(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenVibelyOAuthCompletionRefreshesSharedUsage(t *testing.T) {
+	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"managed-access"}`))
+	}))
+	defer server.Close()
+	h, _, repo, env := setupTestHandlerWithStores(t)
+	cfg := llmcustomauth.Config{Enabled: true, AccessTokenField: "access_token", AllowPrivateEndpoints: true}
+	model := &models.LLMConfig{
+		Name: "OpenVibely", Provider: models.ProviderOpenAICompatible,
+		PresetSlug: "openvibely", AuthMethod: models.AuthMethodOAuth,
+		Model: "test", BaseURL: "https://openvibely.ai/inference/v1",
+		CustomAuthConfigJSON: llmcustomauth.MarshalConfig(cfg),
+	}
+	require.NoError(t, repo.Create(context.Background(), model))
+	svc := service.NewUsageAnalyticsService(env.Usage, repo)
+	h.SetUsageAnalyticsService(svc)
+	fetched := make(chan string, 1)
+	svc.SetManagedAccountUsageFetcher(func(_ context.Context, c models.LLMConfig) (*models.AccountUsageResult, error) {
+		fetched <- c.OAuthAccessToken
+		return &models.AccountUsageResult{Provider: "openvibely"}, nil
+	})
+	updated := make(chan struct{}, 10)
+	shared := svc.EnableSharedAccountUsage(context.Background(), func() { updated <- struct{}{} }, nil)
+	defer shared.Stop()
+	_, err := h.exchangeCustomOAuthCodeAndSaveTokens(&oauthPendingFlow{
+		ConfigID: model.ID, ConfigRevision: model.OAuthConfigRevision,
+		Provider: model.Provider, TokenURL: server.URL + "/token", CustomConfig: model.CustomAuthConfigJSON,
+	}, "code")
+	require.NoError(t, err)
+	select {
+	case token := <-fetched:
+		require.Equal(t, "managed-access", token)
+	case <-time.After(5 * time.Second):
+		t.Fatal("OAuth completion did not fetch OpenVibely usage")
+	}
+	select {
+	case <-updated:
+	case <-time.After(5 * time.Second):
+		t.Fatal("OAuth completion did not notify usage subscribers")
+	}
+}
