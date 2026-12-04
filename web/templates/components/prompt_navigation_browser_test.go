@@ -88,6 +88,20 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
         rail.children[18].focus();
         rail.children[18].dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true}));
         assert(document.activeElement===rail.children[17],id+' keyboard navigation');
+        // Native focus scrolling must keep the selected prompt preview visible.
+        const keyboardPreview=nav.querySelector('.ov-prompt-preview');
+        for(const [key,index] of [['End',49],['Home',0]]){
+          const scrolled=new Promise(resolve=>rail.addEventListener('scroll',resolve,{once:true}));
+          document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+          await Promise.race([scrolled,wait(1000).then(()=>{throw Error(id+' keyboard did not scroll rail')})]);
+          await wait(30);
+          assert(document.activeElement===rail.children[index],id+' '+key+' focus');
+          assert(!keyboardPreview.hidden,id+' '+key+' scroll hid preview');
+          assert(nav.querySelector('.ov-prompt-preview-title').textContent.startsWith('Prompt '+index+' '),id+' '+key+' wrong preview');
+          const markerBounds=rail.children[index].getBoundingClientRect(), previewBounds=keyboardPreview.getBoundingClientRect();
+          assert(Math.abs(previewBounds.top+previewBounds.height/2-markerBounds.top)<2,id+' '+key+' preview position');
+        }
+        rail.children[17].focus();
         const focusedMarker=document.activeElement;
         const railAdded=pair(-3);messages.prepend(railAdded);
         await until(()=>rail.children.length===51,id+' rail insertion missing');

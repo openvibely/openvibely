@@ -269,7 +269,15 @@
         listen(rail, 'focusin', event => { const entry = entryAt(event.target); if (entry) point(entry, true); });
         listen(nav, 'focusout', event => { if (!nav.contains(event.relatedTarget)) hidePreview(); });
         listen(nav, 'pointerleave', () => { if (!drag && !rail.contains(document.activeElement)) hidePreview(); });
-        listen(rail, 'scroll', hidePreview, {passive: true});
+        listen(rail, 'scroll', () => {
+            const focused = entryAt(document.activeElement);
+            const bounds = rail.getBoundingClientRect();
+            const marker = focused?.marker.getBoundingClientRect();
+            if (marker && marker.bottom > bounds.top && marker.top < bounds.bottom) {
+                point(focused, true);
+                showPreview(focused);
+            } else hidePreview();
+        }, {passive: true});
         listen(rail, 'click', event => {
             if (suppressClick) { suppressClick = false; return; }
             const entry = entryAt(event.target);
