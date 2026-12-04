@@ -96,18 +96,22 @@
     favoriteWrites = Promise.resolve();
 
   const favoritesEndpoint = "/ui/model-favorites";
-  function favoritesURL() {
-    const url = new URL(favoritesEndpoint, location.href);
-    const form = active?.closest("form");
+  function modelProject(btn) {
+    const form = btn?.closest("form");
     const destination = form?.querySelector("[data-project-input]");
     const project =
       form?.elements.namedItem("destination_project")?.value ||
       form?.dataset.modelProject ||
-      form?.querySelector('[name="_project_id"]')?.value ||
       (destination &&
         document.getElementById(destination.dataset.projectInput)?.value) ||
-      active?.closest("[data-project-id]")?.dataset.projectId ||
+      form?.querySelector('[name="_project_id"]')?.value ||
+      btn?.closest("[data-project-id]")?.dataset.projectId ||
       "";
+    return project;
+  }
+  function favoritesURL() {
+    const url = new URL(favoritesEndpoint, location.href);
+    const project = modelProject(active);
     if (/^r-[a-f0-9]{16}-/.test(project))
       url.searchParams.set("project_id", project);
     return url.pathname + url.search;
@@ -913,6 +917,50 @@
       })
       .catch(() => {});
   }
+  // Settings retains the composer DOM, including its original model options.
+  // Refresh only the catalog so drafts and per-model preferences survive.
+  document.addEventListener("openvibely:workspace-restored", () => {
+    document.querySelectorAll(".chat-model-select").forEach((btn) => {
+      btn._ovModelsStale = true;
+      refreshModels(btn);
+    });
+  });
+  async function refreshModels(btn) {
+    const project = modelProject(btn);
+    if (!project || btn.disabled) return;
+    const token = (btn._ovCatalogToken || 0) + 1;
+    btn._ovCatalogToken = token;
+    const container = btn.parentElement.querySelector(
+      ".chat-custom-select-options",
+    );
+    try {
+      const response = await fetch(
+        "/tasks/new?model_options=1&project_id=" + encodeURIComponent(project),
+      );
+      if (!response.ok)
+        throw Error("Could not refresh models. Reopen the picker to retry.");
+      const html = await response.text();
+      if (
+        !btn.isConnected ||
+        btn.disabled ||
+        token !== btn._ovCatalogToken ||
+        project !== modelProject(btn)
+      ) return;
+      const selected = btn.dataset.currentValue;
+      container.innerHTML = html;
+      btn._ovModelsStale = false;
+      const value = options(btn).some((item) => item.id === selected)
+        ? selected
+        : "default";
+      window._setChatCustomSelectValue(btn, value);
+      btn.closest("form").querySelector('[name="agent_id"]').value = value;
+      sync(btn);
+      if (active === btn) render();
+    } catch (error) {
+      if (active === btn && token === btn._ovCatalogToken)
+        status.textContent = error.message;
+    }
+  }
   function showModelPicker(btn) {
     if (!ownerVisible(btn)) return;
     init(btn);
@@ -925,6 +973,7 @@
     render();
     scrollSelectedIntoView();
     loadFavorites();
+    if (btn._ovModelsStale) refreshModels(btn);
     search.focus({ preventScroll: true });
     observeOwner();
     const s = state(btn);

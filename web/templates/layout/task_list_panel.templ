@@ -283,6 +283,7 @@ templ TaskListPanel(currentProjectID string) {
                     }
                 });
                 retainedScroll = [];
+                document.dispatchEvent(new CustomEvent('openvibely:workspace-restored'));
                 window.dispatchEvent(new Event('resize'));
                 document.body.dispatchEvent(new CustomEvent('htmx:afterSettle', {bubbles:true, detail:{target:main, elt:main}}));
                 return true;
