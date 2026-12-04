@@ -15,14 +15,14 @@ import (
 
 func TestBrowserFunctional_ModelRefreshLoadsEffectivePreferences(t *testing.T) {
 	chrome := testChromePath(t)
-	for _, scope := range []string{"chat", "task"} {
+	for _, scope := range []string{"chat", "task", "chat-fallback", "task-fallback"} {
 		t.Run(scope, func(t *testing.T) {
 			agents := []models.LLMConfig{
 				{ID: "a", Name: "First", Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol", ReasoningEffort: "medium"},
 				{ID: "b", Name: "Second", Provider: models.ProviderOpenAI, Model: "gpt-6.1-terra", ReasoningEffort: "medium"},
 			}
 			config := ChatInputFormConfig{FormID: "refresh-form", InputID: "message-input", TargetID: "messages", PostEndpoint: "/send", ProjectID: "project", Agents: agents, DefaultAgentID: "a", SelectedAgentID: "a", ShowModelSelector: true}
-			if scope == "task" {
+			if strings.HasPrefix(scope, "task") {
 				config.TaskID = "task"
 			}
 			var content bytes.Buffer
@@ -82,10 +82,18 @@ window.fetch=async(url,opts)=>{
  assert(effort.value==='high'&&tier.value==='default','unchanged preferences preserved');
 
  // Change Default in Settings, then hold the new model's saved preferences.
+ let fallbackPayload;
+ if(`+fmt.Sprint(strings.HasSuffix(scope, "-fallback"))+`){
+  fallbackPayload=form._captureChatSubmission(null,'normal');
+  fallbackPayload.fallbackFromSteer=true;
+  fallbackPayload.message='Original steering message';
+  fallbackPayload.attachmentSessionID='original-attachments';
+ }
  let releaseCatalog;catalogGate=new Promise(resolve=>releaseCatalog=resolve);
  let release;gate=new Promise(resolve=>release=resolve);catalogDefault='b';refresh();
  const sent=[];
  form.addEventListener('submit',event=>{event.preventDefault();sent.push(Object.fromEntries(new FormData(form)));});
+ if(fallbackPayload)form._chatNextSubmissionPayload=fallbackPayload;
  form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
  await wait();assert(sent.length===0,'Send waits while catalog response is pending');
  assert(message.value==='Keep this draft','waiting for catalog preserves draft');
@@ -98,6 +106,7 @@ window.fetch=async(url,opts)=>{
  await until(()=>sent.length===1,'waiting Send resumes');
  assert(sent[0].agent_id==='default'&&sent[0].reasoning_effort==='low'&&sent[0].service_tier==='priority','Send uses saved effort and speed for the new effective model');
  assert(effort.value==='low'&&tier.value==='priority','composer shows new saved preferences');
+ if(fallbackPayload)assert(sent[0].message==='Original steering message'&&sent[0].attachment_session_id==='original-attachments','fallback preserves its message and attachments');
  assert(message.value==='Keep this draft'&&writes===0,'refresh preserves draft without overwriting saved preferences');
 
  // A failed catalog request blocks the waiting send and can be retried.
@@ -147,6 +156,35 @@ window.fetch=async(url,opts)=>{
  form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
  await until(()=>sent.length===2,'explicit retry sends');
  assert(sent[1].agent_id==='b'&&sent[1].reasoning_effort==='low'&&sent[1].service_tier==='priority','retry sends current model preferences');
+ // A fallback can arrive after the catalog and its preference load finish.
+ await select('default');
+ const delayedFallback=form._captureChatSubmission(null,'normal');
+ delayedFallback.fallbackFromSteer=true;
+ delayedFallback.message='Delayed steering message';
+ delayedFallback.attachmentSessionID='delayed-attachments';
+ catalogDefault='a';refresh();await picker._ovModelState.catalogReady;
+ const sendFallback=()=>{
+  form._chatNextSubmissionPayload={...delayedFallback};
+  form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ };
+ failNext=true;sendFallback();
+ await wait();await wait();
+ assert(sent.length===2,'failed fallback preference load blocks Send');
+ assert(message.value==='Newer draft','failed fallback keeps newer draft');
+ sendFallback();await until(()=>sent.length===3,'delayed fallback sends');
+ assert(sent[2].agent_id==='default'&&sent[2].reasoning_effort==='high'&&sent[2].service_tier==='default','completed refresh also replaces stale fallback preferences');
+ assert(sent[2].message==='Delayed steering message'&&sent[2].attachment_session_id==='delayed-attachments','delayed fallback preserves original content');
+ assert(message.value==='Newer draft','fallback preserves newer draft');
+
+ // With the same effective model, preserve the captured per-message overrides.
+ const unchangedFallback=form._captureChatSubmission(null,'normal');
+ unchangedFallback.fallbackFromSteer=true;
+ unchangedFallback.reasoningEffort='low';unchangedFallback.serviceTier='priority';
+ const beforeUnchanged=reads;
+ form._chatNextSubmissionPayload=unchangedFallback;
+ form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+ await until(()=>sent.length===4,'unchanged fallback sends');
+ assert(reads===beforeUnchanged&&sent[3].reasoning_effort==='low'&&sent[3].service_tier==='priority','unchanged model retains its captured preferences');
  document.body.dataset.testResult='pass';
 }catch(error){document.body.dataset.testResult='fail';document.body.dataset.testError=error.stack;}})();
 </script></body></html>`)

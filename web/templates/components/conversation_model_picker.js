@@ -1029,6 +1029,10 @@
     }
   }
   window.ovModelPicker = {
+    modelKey(btn, modelID) {
+      const model = btn && options(btn).find((item) => item.id === modelID);
+      return model ? key(model) : "";
+    },
     init,
     save,
     close,
@@ -1278,6 +1282,7 @@
       const catalogReady = s.catalogLoading ? s.catalogReady : null;
       const catalogSelection = btn.dataset.currentValue;
       const catalogProject = modelProject(btn);
+      const snapshotEndpoint = settingsEndpoint(btn);
       const waitingForEffort = (s.loading || !!catalogReady) && !capturedEffort;
       const waitingForTier = (s.loading || !!catalogReady) && !capturedTier;
       const ready = catalogReady || s.ready;
@@ -1303,7 +1308,32 @@
             payload.serviceTier = loadedEffort.tier;
           return pending;
         })
-        .then(() => {
+        .then(async () => {
+          // A steering fallback keeps its original message and model choice.
+          // Default is an alias: its captured overrides are only valid while
+          // it still resolves to the same configuration and model.
+          const effectiveKey = window.ovModelPicker.modelKey(btn, payload.modelID);
+          if (
+            payload.fallbackFromSteer && payload.modelID === "default" &&
+            payload.effectiveModelKey !== effectiveKey
+          ) {
+            if (!snapshotEndpoint || !effectiveKey)
+              throw Error("Could not resolve the default model. Please retry sending.");
+            const url = new URL(snapshotEndpoint, window.location.href);
+            url.searchParams.set("agent_id", "default");
+            const response = await fetch(url.pathname + url.search);
+            if (!response.ok)
+              throw Error("Could not load preferences for the default model. Please retry sending.");
+            const preferences = await response.json();
+            if (
+              catalogProject !== modelProject(btn) ||
+              effectiveKey !== window.ovModelPicker.modelKey(btn, "default") ||
+              s.catalogLoading || s.catalogError
+            ) throw Error("Default model changed while loading preferences. Please retry sending.");
+            payload.reasoningEffort = preferences.reasoning_effort || "";
+            payload.serviceTier = preferences.service_tier || "";
+            payload.effectiveModelKey = effectiveKey;
+          }
           if (btn.dataset.currentValue === payload.modelID && s.error) {
             const error = Error(s.error);
             error.toastOnly = s.permissionError;
