@@ -1849,7 +1849,7 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 				ClientID: current.OAuthClientID, ClientSecret: current.OAuthClientSecret,
 			})
 			if refreshErr != nil {
-				return llmcustomauth.TokenSet{}, refreshErr
+				return llmcustomauth.TokenSet{}, llmcustomauth.PersistRefreshFailure(ctx, h.llmConfigRepo, *current, refreshErr)
 			}
 			var updated bool
 			var persistErr error
@@ -1941,6 +1941,9 @@ func (h *Handler) currentCustomOAuthConfig(ctx context.Context, snapshot models.
 		if current.OAuthConfigRevision != snapshot.OAuthConfigRevision {
 			return nil, fmt.Errorf("OpenVibely account changed; reload model discovery")
 		}
+		if current.OAuthNeedsReauth {
+			return nil, llmcustomauth.ErrReauthenticationRequired
+		}
 		return current, nil
 	}
 	current, err := h.llmConfigRepo.GetByID(ctx, snapshot.ID)
@@ -1952,6 +1955,9 @@ func (h *Handler) currentCustomOAuthConfig(ctx context.Context, snapshot models.
 	}
 	if current.OAuthConfigRevision != snapshot.OAuthConfigRevision || current.OAuthConnectionID != snapshot.OAuthConnectionID {
 		return nil, fmt.Errorf("custom OAuth configuration changed before model discovery")
+	}
+	if current.OAuthNeedsReauth {
+		return nil, llmcustomauth.ErrReauthenticationRequired
 	}
 	return current, nil
 }

@@ -691,7 +691,13 @@ func Refresh(ctx context.Context, client *http.Client, cfg Config, refreshToken 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		var failure struct {
+			Error string `json:"error"`
+		}
+		if (resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403) && json.Unmarshal(body, &failure) == nil && failure.Error == "invalid_grant" {
+			return TokenSet{}, fmt.Errorf("%w (HTTP %d)", ErrReauthenticationRequired, resp.StatusCode)
+		}
 		return TokenSet{}, fmt.Errorf("custom OAuth refresh returned %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
 	return DecodeTokenResponse(resp.Body, cfg, refreshToken)

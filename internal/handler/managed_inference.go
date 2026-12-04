@@ -97,6 +97,9 @@ func (h *Handler) managedInferenceBalanceWithClient(ctx context.Context, agent *
 		if agent == nil || agent.PresetSlug != "openvibely" || agent.Provider != models.ProviderOpenAICompatible || agent.AuthMethod != models.AuthMethodOAuth || agent.BaseURL != origin+"/inference/v1" {
 			return nil, fmt.Errorf("OpenVibely account is not connected")
 		}
+		if agent.OAuthNeedsReauth {
+			return nil, llmcustomauth.ErrReauthenticationRequired
+		}
 		token = agent.OAuthAccessToken
 	}
 	if !workspace && agent.ID != "" && agent.OAuthExpiresAt > 0 && agent.OAuthExpiresAt <= time.Now().Add(time.Minute).UnixMilli() {
@@ -202,5 +205,6 @@ func (h *Handler) managedModelForConnection(ctx context.Context, id string) (*mo
 	cfg.OAuthConnectionID, cfg.OAuthConfigRevision = connection.ID, connection.Revision
 	cfg.OAuthAccessToken, cfg.OAuthRefreshToken, cfg.OAuthExpiresAt = connection.AccessToken, connection.RefreshToken, connection.ExpiresAt
 	cfg.OAuthAccountID = connection.AccountID
+	cfg.OAuthNeedsReauth = connection.NeedsReauth
 	return cfg, nil
 }

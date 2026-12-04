@@ -180,6 +180,9 @@ func (a *Adapter) currentOAuthAgent(ctx context.Context, snapshot models.LLMConf
 	if current.OAuthConfigRevision != snapshot.OAuthConfigRevision || current.OAuthConnectionID != snapshot.OAuthConnectionID {
 		return snapshot, fmt.Errorf("custom OAuth configuration changed; reload the model before sending requests")
 	}
+	if current.OAuthNeedsReauth {
+		return snapshot, llmcustomauth.ErrReauthenticationRequired
+	}
 	return *current, nil
 }
 
@@ -205,6 +208,9 @@ func presetUsesPrivateEndpoints(preset string) bool {
 }
 
 func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, force bool, tokenUsed string) (models.LLMConfig, error) {
+	if agent.OAuthNeedsReauth {
+		return agent, llmcustomauth.ErrReauthenticationRequired
+	}
 	if a.configRepo == nil {
 		return agent, fmt.Errorf("custom OAuth persistence is not configured")
 	}
@@ -229,6 +235,9 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 			if current.OAuthConnectionID != expected.OAuthConnectionID || current.OAuthConfigRevision != expected.OAuthConfigRevision || current.AuthMethod != expected.AuthMethod || current.Provider != expected.Provider {
 				return llmcustomauth.TokenSet{}, false, fmt.Errorf("custom OAuth configuration changed during token refresh")
 			}
+			if current.OAuthNeedsReauth {
+				return llmcustomauth.TokenSet{}, false, llmcustomauth.ErrReauthenticationRequired
+			}
 			if tokenUsed != "" && current.OAuthAccessToken != "" && current.OAuthAccessToken != tokenUsed {
 				return customTokenSet(*current), true, nil
 			}
@@ -250,6 +259,9 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 				return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth configuration changed during token refresh")
 			}
 			agent = *current
+			if agent.OAuthNeedsReauth {
+				return llmcustomauth.TokenSet{}, llmcustomauth.ErrReauthenticationRequired
+			}
 			if tokenUsed != "" && agent.OAuthAccessToken != "" && agent.OAuthAccessToken != tokenUsed {
 				return customTokenSet(agent), nil
 			}
@@ -272,7 +284,7 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 				ClientID: agent.OAuthClientID, ClientSecret: agent.OAuthClientSecret,
 			})
 			if refreshErr != nil {
-				return llmcustomauth.TokenSet{}, refreshErr
+				return llmcustomauth.TokenSet{}, llmcustomauth.PersistRefreshFailure(ctx, a.configRepo, agent, refreshErr)
 			}
 			var updated bool
 			var persistErr error

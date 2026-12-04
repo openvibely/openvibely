@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
+	llmcustomauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	llmprompt "github.com/openvibely/openvibely/internal/llm/prompt"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
@@ -1770,6 +1771,47 @@ func TestOAuthRefreshRejectsAccountChange(t *testing.T) {
 			result, err = adapter.ensureFreshOAuth(ctx, snapshot, true, "replacement")
 			require.NoError(t, err)
 			require.Equal(t, "rotated", result.OAuthAccessToken)
+		})
+	}
+}
+
+func TestInferenceRefreshPersistsReconnectState(t *testing.T) {
+	for _, permanent := range []bool{false, true} {
+		t.Run(fmt.Sprint(permanent), func(t *testing.T) {
+			env := teststores.New(t)
+			repo := env.Stores.LLMConfigs
+			ctx := context.Background()
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				w.WriteHeader(400)
+				if permanent {
+					_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
+				} else {
+					_, _ = w.Write([]byte(`{"error":"invalid_request"}`))
+				}
+			}))
+			defer srv.Close()
+			cfg := models.LLMConfig{Name: "Custom OAuth", Model: "test", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, BaseURL: "https://example.com/v1", OAuthAccessToken: "old", OAuthRefreshToken: "refresh", CustomAuthConfigJSON: llmcustomauth.MarshalConfig(llmcustomauth.Config{RefreshURL: srv.URL, AllowPrivateEndpoints: true})}
+			require.NoError(t, repo.Create(ctx, &cfg))
+			adapter := NewWithConfigRepo(repo, nil, nil)
+			for i := 0; i < 2; i++ {
+				_, err := adapter.ensureFreshOAuth(ctx, cfg, true, "old")
+				require.Error(t, err)
+				if permanent {
+					require.ErrorIs(t, err, llmcustomauth.ErrReauthenticationRequired)
+				}
+			}
+			saved, err := repo.GetByID(ctx, cfg.ID)
+			require.NoError(t, err)
+			require.Equal(t, permanent, saved.OAuthNeedsReauth)
+			if permanent {
+				require.Equal(t, 1, calls)
+				_, err = adapter.currentOAuthAgent(ctx, cfg)
+				require.ErrorIs(t, err, llmcustomauth.ErrReauthenticationRequired)
+			} else {
+				require.Equal(t, 2, calls)
+			}
 		})
 	}
 }

@@ -1152,6 +1152,15 @@ func (r *LLMConfigRepo) UpdateOAuthAccountIDIfRevision(ctx context.Context, id s
 }
 
 func (r *LLMConfigRepo) MarkOAuthNeedsReauthIfRevision(ctx context.Context, id string, expectedRevision int64, provider models.LLMProvider) (bool, error) {
+	if provider == models.ProviderOpenAICompatible {
+		result, err := execBoundSQLite(ctx, r.db, `UPDATE agent_configs SET oauth_needs_reauth = 1, updated_at = datetime('now') WHERE id = ? AND oauth_config_revision = ? AND provider = ? AND auth_method = ? AND COALESCE(oauth_connection_id, '') = ''`, id, expectedRevision, provider, models.AuthMethodOAuth)
+		if err != nil {
+			return false, err
+		}
+		changed, err := result.RowsAffected()
+		return changed == 1, err
+	}
+
 	result, err := execBoundSQLite(ctx, r.db,
 		`UPDATE oauth_connections SET oauth_needs_reauth = 1, updated_at = datetime('now')
 		 WHERE id = (SELECT oauth_connection_id FROM agent_configs WHERE id = ? AND provider = ? AND auth_method = ?)
@@ -1174,7 +1183,7 @@ func (r *LLMConfigRepo) UpdateCustomOAuthConnection(ctx context.Context, id, acc
 	result, err := execBoundSQLite(ctx, r.db,
 		`UPDATE agent_configs
 		 SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?,
-		     custom_auth_state_json = ?, updated_at = datetime('now')
+		     custom_auth_state_json = ?, oauth_needs_reauth = 0, updated_at = datetime('now')
 		 WHERE id = ?`,
 		accessToken, refreshToken, expiresAt, stateJSON, id)
 	if err != nil {
@@ -1193,7 +1202,7 @@ func (r *LLMConfigRepo) UpdateCustomOAuthConnectionIfRevision(ctx context.Contex
 		result, err := tx.ExecContext(ctx,
 			`UPDATE agent_configs
 		 SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?,
-		     custom_auth_state_json = ?, updated_at = datetime('now')
+		     custom_auth_state_json = ?, oauth_needs_reauth = 0, updated_at = datetime('now')
 		 WHERE id = ? AND oauth_config_revision = ? AND provider = ? AND auth_method = ?`,
 			accessToken, refreshToken, expiresAt, stateJSON, id, expectedRevision,
 			models.ProviderOpenAICompatible, models.AuthMethodOAuth)
