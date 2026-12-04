@@ -349,6 +349,7 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				if got := browser.evaluate(`getComputedStyle(document.querySelector('[data-project-tab="p02"]').parentElement,'::after').width`); got != "2px" {
 					t.Fatal("missing background tab separator", got)
 				}
+				refreshDuringDrag := false
 				dragTab := func(id string, delta float64) {
 					browser.waitFor("tab motion settled", `String(document.querySelectorAll('.desktop-project-tab').length > 0 && Array.from(document.querySelectorAll('.desktop-project-tab')).every(t=>t.getAnimations().length===0))`, "true")
 					var p struct{ X, Y float64 }
@@ -357,6 +358,13 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					}
 					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": p.X, "y": p.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
 					for i := 1; i <= 10; i++ {
+						if refreshDuringDrag && (i == 1 || i == 6) {
+							// Live transport reconnection refreshes the catalog while
+							// the newly selected project's pointer is still held.
+							if got := browser.evaluate(`(function(){var tab=document.querySelector('[data-project-tab="` + id + `"]');window.openVibelyProjectTabsRender();return String(tab.isConnected);})()`); got != "true" {
+								t.Fatal("catalog refresh detached the pressed tab during drag")
+							}
+						}
 						browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": p.X + delta*float64(i)/10, "y": p.Y, "buttons": 1}, nil)
 					}
 					if got := browser.evaluate(`String(Math.abs(document.querySelector('[data-project-tab="` + id + `"]').getBoundingClientRect().left + 80 - ` + fmt.Sprint(p.X+delta) + `) < 2)`); got != "true" {
@@ -383,6 +391,14 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				}
 				dragTab("p00", -130)
 				browser.waitFor("drag left", `Array.from(document.querySelectorAll('[data-project-tab]')).filter(t=>t.dataset.projectTab!=='__all_projects__').slice(0,2).map(t=>t.dataset.projectTab).join(',')`, "p00,p01")
+				// Repeatedly press the inactive tab and drag it left, switching projects
+				// during each gesture (including revisits to cached project pages).
+				for i, id := range []string{"p01", "p00", "p01", "p00"} {
+					refreshDuringDrag = i > 0
+					dragTab(id, -130)
+					browser.waitFor("inactive tab dragged left", `document.querySelector('[data-project-tab]').dataset.projectTab`, id)
+					browser.waitFor("drag switches project", `new URLSearchParams(location.search).get('project_id')`, id)
+				}
 				// Drag the last tab into the + section without releasing the mouse.
 				browser.evaluate(`document.getElementById('desktop-project-tabs').scrollLeft = 100000; 'ready'`)
 				var wall struct{ X, Y float64 }

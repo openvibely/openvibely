@@ -343,7 +343,12 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     var activeTab = list.querySelector('[aria-selected="true"]');
     if (activeTab) window.openVibelyScrollIntoPanel(activeTab, {container: list});
    }
+   var pendingTabRender = false;
    function render() {
+    // Catalog refreshes can arrive as switching projects reconnects live events.
+    // Keep the pressed tab mounted until the pointer gesture has finished.
+    if (drag) { pendingTabRender = true; return; }
+    pendingTabRender = false;
     var grouped = Array.from(new Set(ids.map(tabFor)));
     if (JSON.stringify(grouped) !== JSON.stringify(ids)) { ids = grouped; saveTabs(); }
     list.replaceChildren();
@@ -404,8 +409,8 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    list.addEventListener('pointerdown', function(event) {
     var tab = event.target.closest('[data-project-tab]') || (event.target.matches('.desktop-project-tab') && event.target.querySelector('[data-project-tab]'));
     if (!tab || event.button !== 0 || !event.isPrimary) return;
-    if (!switchProject(tab.dataset.projectTab)) return;
     drag = {pointer: event.pointerId, startX: event.clientX, grabOffset: event.clientX - tab.parentElement.getBoundingClientRect().left, x: event.clientX, wrapper: tab.parentElement, started: false};
+    if (!switchProject(tab.dataset.projectTab)) finishDrag(event);
    });
    document.addEventListener('pointermove', function(event) {
     if (!drag || event.pointerId !== drag.pointer) return;
@@ -429,7 +434,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     var releaseOffset = parseFloat(ended.wrapper.style.transform.replace('translateX(', '')) || 0;
     ended.wrapper.style.transform = '';
     ended.wrapper.style.zIndex = '';
-    if (!ended.started) return;
+    if (!ended.started) { if (pendingTabRender) render(); return; }
     animateTabPosition(ended.wrapper, releaseOffset);
     suppressDragClick = true;
     setTimeout(function() { suppressDragClick = false; }, 0);
@@ -440,6 +445,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
      ids = ids.map(function(id) { return has(id) ? next.shift() : id; });
      saveTabs();
     }
+    if (pendingTabRender) render();
    }
    document.addEventListener('pointerup', finishDrag);
    document.addEventListener('pointercancel', finishDrag);
