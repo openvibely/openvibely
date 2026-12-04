@@ -88,6 +88,17 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
         rail.children[18].focus();
         rail.children[18].dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true}));
         assert(document.activeElement===rail.children[17],id+' keyboard navigation');
+        const focusedMarker=document.activeElement;
+        const railAdded=pair(-3);messages.prepend(railAdded);
+        await until(()=>rail.children.length===51,id+' rail insertion missing');
+        assert(document.activeElement===focusedMarker,id+' rail insertion lost focus');
+        railAdded.remove();await until(()=>rail.children.length===50,id+' rail removal missing');
+        assert(document.activeElement===focusedMarker,id+' rail removal lost focus');
+        const removedFocus=pair(-4);messages.prepend(removedFocus);
+        await until(()=>rail.children.length===51,id+' focused removal setup missing');
+        rail.children[0].focus();removedFocus.remove();
+        await until(()=>rail.children.length===50,id+' focused marker not removed');
+        assert(document.activeElement===nav.querySelector('.ov-prompt-toggle'),id+' removed marker lost fallback focus');
         nav.querySelector('.ov-prompt-toggle').click();
         const search=nav.querySelector('input');search.value='Prompt 12 ';search.dispatchEvent(new Event('input'));
         assert(nav.querySelectorAll('.ov-prompt-list-item').length===1,id+' filter');

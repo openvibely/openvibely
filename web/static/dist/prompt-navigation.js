@@ -213,8 +213,12 @@
                 if (!observedTargets.has(target)) { observedTargets.add(target); intersection.observe(target); }
             });
             if (changed) {
+                const focusedMarker = rail.contains(document.activeElement) ? document.activeElement : null;
                 hidePreview();
                 rail.replaceChildren(...entries.map(entry => entry.marker));
+                if (focusedMarker) {
+                    (rail.contains(focusedMarker) ? focusedMarker : toggle).focus({preventScroll: true});
+                }
             }
             entries.forEach((entry, index) => {
                 entry.marker.setAttribute('aria-label', 'Jump to prompt ' + (index + 1) + ': ' + entry.label.slice(0, 160));
