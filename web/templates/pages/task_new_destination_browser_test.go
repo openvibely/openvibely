@@ -334,3 +334,49 @@ func TestBrowserFunctional_AllProjectsHidesSoleServer(t *testing.T) {
 		})
 	}
 }
+
+func TestBrowserFunctional_NewTaskRemoteStartupRejectsLocalModels(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	projects := []models.Project{{ID: remoteid.ID("0123456789abcdef", "one"), Name: "Remote project"}}
+	localModels := []models.LLMConfig{{ID: "local-model", Name: "Local model", Provider: models.ProviderTest, Model: "test"}}
+	var available atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path != "/tasks/new" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.URL.Query().Get("model_options") == "1" {
+			if !available.Load() {
+				http.Error(w, "Unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			fmt.Fprint(w, `<li data-value="default">Default</li><li data-value="remote-model">Remote model</li>`)
+			return
+		}
+		if r.URL.Query().Get("agent_options") == "1" {
+			fmt.Fprint(w, "[]")
+			return
+		}
+		ctx := templateui.WithLocalComposerEnabled(templateui.WithProjectNames(r.Context(), projects), false)
+		all := models.AllProjectsOption()
+		if err := NewTask(projects, &all, localModels, nil).Render(ctx, w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id="+models.AllProjectsID, "remote-startup-models", func(b *composerFocusCDP) {
+		b.waitFor("ready", `document.readyState`, "complete")
+		b.waitFor("remote auto-selected", `document.querySelector('[data-composer-server]').dataset.currentValue`, "0123456789abcdef")
+		b.waitFor("failed remote load", `document.querySelector('#task-thread-form-agent-select .chat-custom-select-label').textContent`, "Models unavailable")
+		b.waitFor("local models removed", `String(!document.querySelector('#task-thread-form-agent-select').parentElement.querySelector('li[data-value="local-model"]'))`, "true")
+		b.waitFor("picker blocked", `String(document.getElementById('task-thread-form-agent-select').disabled)`, "true")
+		b.waitFor("send blocked", `String(document.querySelector('#task-thread-form [id$="-primary-action"] button[type="submit"]').disabled)`, "true")
+		available.Store(true)
+		b.evaluate(`document.getElementById('task-thread-form').dispatchEvent(new CustomEvent('composer-destination-catalog-updated')); 'refresh requested'`)
+		b.waitFor("remote models loaded", `String(!!document.querySelector('#task-thread-form-agent-select').parentElement.querySelector('li[data-value="remote-model"]'))`, "true")
+		b.waitFor("picker recovered", `String(document.getElementById('task-thread-form-agent-select').disabled)`, "false")
+	})
+}

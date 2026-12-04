@@ -107,8 +107,10 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       }).find(function(option) { return option.dataset.destinationServer === server && option.dataset.offline !== 'true'; });
       return option?.dataset.value || '';
      }
-     var initialModelProject = modelDestination();
-     var modelServer = initialModelProject.startsWith('r-') ? initialModelProject.slice(0, 19) : (initialModelProject ? 'local' : '');
+     // The rendered catalog belongs to the page's project, not an automatically
+     // selected destination. Aggregate pages initially render the local catalog.
+     var initialModelProject = root.dataset.projectId;
+     var modelServer = initialModelProject.startsWith('r-') ? initialModelProject.slice(0, 19) : 'local';
      // Startup/reconnect can restore models without changing the destination.
      // Keep the current selection while replacing that destination's catalog.
      root.querySelector('#task-thread-form').addEventListener('composer-destination-catalog-updated', refreshDestinationModels);
