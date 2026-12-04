@@ -1129,6 +1129,9 @@ func TestLLMConfigRepo_ListPickerOptionsUsesBoundedProjection(t *testing.T) {
 	if !strings.Contains(projection, "select id, name, model") {
 		t.Fatalf("picker projection = %q, want id/name/model in %s", projection, statements[0])
 	}
+	// Permit only the fixed-size thinking projection, never raw provider extras.
+	thinkingProjection := strings.ToLower(strings.Join(strings.Fields(managedThinkingProjection("")), " "))
+	projection = strings.Replace(projection, thinkingProjection, "", 1)
 	for _, forbidden := range []string{"api_key", "oauth_access_token", "oauth_refresh_token", "oauth_client_secret", "oauth_authorize_url", "oauth_token_url", "ollama_base_url", "base_url", "models_url", "extra_headers_json", "extra_body_json", "custom_auth_config_json", "custom_auth_state_json", "mixture_config_json"} {
 		if strings.Contains(projection, forbidden) {
 			t.Fatalf("picker query selected forbidden column %q: %s", forbidden, statements[0])

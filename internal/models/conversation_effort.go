@@ -4,6 +4,16 @@ import "strings"
 
 // ConversationEfforts is shared by the picker and override validation.
 func ConversationEfforts(c LLMConfig) []string {
+	if c.Provider == ProviderOpenAICompatible && c.PresetSlug == "openvibely" {
+		caps := c.ManagedCapabilities()
+		if caps == nil || caps.Reasoning == nil || !caps.Reasoning.Supported {
+			return nil
+		}
+		if caps.Reasoning.EffortRequiresThinking && !c.ManagedThinkingEnabled(caps.Reasoning) {
+			return nil
+		}
+		return caps.Reasoning.SupportedEfforts
+	}
 	if spec, ok := LookupModel(c.Provider, c.Model); ok {
 		return spec.ReasoningEfforts
 	}

@@ -25,6 +25,7 @@ import (
 	"github.com/openvibely/openvibely/internal/httpclient"
 	"github.com/openvibely/openvibely/internal/httpretry"
 	llmcustomauth "github.com/openvibely/openvibely/internal/llm/customauth"
+	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
 	geminiclient "github.com/openvibely/openvibely/pkg/gemini_client"
@@ -994,7 +995,7 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 		return 0, err
 	}
 	if flow.SetupID != "" {
-		return tokens.ExpiresAt, h.finishModelOAuthSetup(flow.SetupID, tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt, llmcustomauth.MarshalState(customState))
+		return tokens.ExpiresAt, h.finishModelOAuthSetup(flow.SetupID, tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt, llmcustomauth.MarshalState(customState), managedOAuthAccountID(flow.TokenURL, tokens.AccountID))
 	}
 
 	updated, err := h.llmConfigRepo.UpdateCustomOAuthConnectionIfRevision(
@@ -1006,6 +1007,15 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 	}
 	if !updated {
 		return 0, fmt.Errorf("custom OAuth configuration changed while authorization was in progress; reconnect using the current configuration")
+	}
+	if accountID := managedOAuthAccountID(flow.TokenURL, tokens.AccountID); accountID != "" {
+		updated, err := h.llmConfigRepo.UpdateOAuthAccountIDIfRevision(oauthActorContext(context.Background(), flow.ActorUserID), flow.ConfigID, flow.ConfigRevision, models.ProviderOpenAICompatible, accountID)
+		if err != nil {
+			return 0, err
+		}
+		if !updated {
+			return 0, fmt.Errorf("OpenVibely connection changed while saving account identity")
+		}
 	}
 	return tokens.ExpiresAt, nil
 }
@@ -1395,4 +1405,11 @@ func parsePortOrDefault(u *url.URL, provider models.LLMProvider) int {
 		return 443
 	}
 	return 80
+}
+
+func managedOAuthAccountID(tokenURL, accountID string) string {
+	if tokenURL == managedinference.Origin+"/oauth/token" {
+		return accountID
+	}
+	return ""
 }

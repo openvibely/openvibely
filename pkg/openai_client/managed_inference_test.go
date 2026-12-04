@@ -42,23 +42,22 @@ func TestManagedInferenceRetryKeepsRequestKey(t *testing.T) {
 		t.Fatalf("status %d calls %d", resp.StatusCode, calls)
 	}
 }
-func TestManagedInferenceCreditWaitCanBeCanceled(t *testing.T) {
+func TestManagedInferenceNoCreditReturnsError(t *testing.T) {
 	client := NewWithCompatibleAPIKey("token", "https://openvibely.ai/inference/v1", "Authorization", "Bearer ")
+	calls := 0
 	client.SetHTTPClient(&http.Client{Transport: managedTestTransport(func(*http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: 402, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"insufficient_allowance"}}`))}, nil
+		calls++
+		return &http.Response{StatusCode: 402, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"insufficient_allowance","message":"Available balance is below the request reservation.","retryable":false}}`))}, nil
 	})})
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	notified := false
-	_, err := client.doCompletionsRequest(ctx, "https://openvibely.ai/inference/v1/chat/completions", func() (*http.Request, error) {
-		return http.NewRequestWithContext(ctx, "POST", "https://openvibely.ai/inference/v1/chat/completions", strings.NewReader("{}"))
-	}, &CompletionsOptions{ManagedInference: true, OnCreditWait: func() { notified = true; cancel() }})
-	if err != context.Canceled || !notified {
-		t.Fatalf("notified=%v err=%v", notified, err)
+	_, err := client.SendCompletions(ctx, "1+1=", &CompletionsOptions{Model: "test", ManagedInference: true, SkipDefaultTools: true, MaxTurns: 1, MaxOutputTokens: 100})
+	if err == nil || !strings.Contains(err.Error(), "insufficient_allowance") || calls != 1 || ctx.Err() != nil {
+		t.Fatalf("calls=%d err=%v context=%v", calls, err, ctx.Err())
 	}
 }
 
-func TestManagedInferenceFundingResumesSameTurn(t *testing.T) {
+func TestManagedInferenceCreditFailureStopsAfterCompletedTool(t *testing.T) {
 	client := NewWithCompatibleAPIKey("token", "https://openvibely.ai/inference/v1", "Authorization", "Bearer ")
 	keys := []string{}
 	client.SetHTTPClient(&http.Client{Transport: managedTestTransport(func(r *http.Request) (*http.Response, error) {
@@ -75,7 +74,7 @@ func TestManagedInferenceFundingResumesSameTurn(t *testing.T) {
 		return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})})
 	tools := 0
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	_, err := client.SendCompletions(ctx, "inspect", &CompletionsOptions{
 		Model: "test", ManagedInference: true, SkipDefaultTools: true, MaxTurns: 3, MaxOutputTokens: 100,
@@ -85,10 +84,10 @@ func TestManagedInferenceFundingResumesSameTurn(t *testing.T) {
 			return "checked", false, nil
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || !strings.Contains(err.Error(), "insufficient_allowance") || ctx.Err() != nil {
+		t.Fatalf("err=%v context=%v", err, ctx.Err())
 	}
-	if tools != 1 || len(keys) != 3 || keys[0] == "" || keys[0] == keys[1] || keys[1] != keys[2] {
+	if tools != 1 || len(keys) != 2 || keys[0] == "" || keys[0] == keys[1] {
 		t.Fatalf("tools=%d keys=%v", tools, keys)
 	}
 }

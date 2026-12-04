@@ -35,7 +35,15 @@ type LLMUsageEvent struct {
 }
 
 // AccountUsageResult is an in-memory provider response, never a persisted cache.
+type ManagedAccountCredit struct {
+	Included       int64  `json:"included_micro_usd"`
+	Purchased      int64  `json:"purchased_micro_usd"`
+	UseExtraCredit bool   `json:"use_extra_credit"`
+	BillingURL     string `json:"billing_url"`
+}
+
 type AccountUsageResult struct {
+	ManagedCredit           *ManagedAccountCredit    `json:"managed_credit,omitempty"`
 	Provider                string                   `json:"provider"`
 	AccountID               string                   `json:"account_id,omitempty"`
 	AgentConfigID           string                   `json:"agent_config_id,omitempty"`
@@ -144,23 +152,24 @@ type AccountLimitView struct {
 }
 
 type AccountUsageView struct {
-	Provider             string             `json:"provider"`
-	AccountIdentity      string             `json:"account_identity,omitempty"`
-	AccountID            string             `json:"-"`
-	AgentConfigID        string             `json:"-"`
-	PlanType             string             `json:"plan_type,omitempty"`
-	AccountDetail        string             `json:"account_detail,omitempty"`
-	BillingLabel         string             `json:"billing_label,omitempty"`
-	StatusLabel          string             `json:"status_label,omitempty"`
-	ExtraUsageLabel      string             `json:"extra_usage_label,omitempty"`
-	ExtraUsageMonthlyUSD *float64           `json:"extra_usage_monthly_usd,omitempty"`
-	ExtraUsageUsedUSD    *float64           `json:"extra_usage_used_usd,omitempty"`
-	UpdatedAt            time.Time          `json:"updated_at"`
-	PrimaryLimit         *AccountLimitView  `json:"primary_limit,omitempty"`
-	SecondaryLimit       *AccountLimitView  `json:"secondary_limit,omitempty"`
-	ExtraLimits          []AccountLimitView `json:"extra_limits,omitempty"`
-	Limits               []AccountLimitView `json:"limits"`
-	Error                string             `json:"error,omitempty"`
+	ManagedCredit        *ManagedAccountCredit `json:"managed_credit,omitempty"`
+	Provider             string                `json:"provider"`
+	AccountIdentity      string                `json:"account_identity,omitempty"`
+	AccountID            string                `json:"-"`
+	AgentConfigID        string                `json:"-"`
+	PlanType             string                `json:"plan_type,omitempty"`
+	AccountDetail        string                `json:"account_detail,omitempty"`
+	BillingLabel         string                `json:"billing_label,omitempty"`
+	StatusLabel          string                `json:"status_label,omitempty"`
+	ExtraUsageLabel      string                `json:"extra_usage_label,omitempty"`
+	ExtraUsageMonthlyUSD *float64              `json:"extra_usage_monthly_usd,omitempty"`
+	ExtraUsageUsedUSD    *float64              `json:"extra_usage_used_usd,omitempty"`
+	UpdatedAt            time.Time             `json:"updated_at"`
+	PrimaryLimit         *AccountLimitView     `json:"primary_limit,omitempty"`
+	SecondaryLimit       *AccountLimitView     `json:"secondary_limit,omitempty"`
+	ExtraLimits          []AccountLimitView    `json:"extra_limits,omitempty"`
+	Limits               []AccountLimitView    `json:"limits"`
+	Error                string                `json:"error,omitempty"`
 }
 
 type AnalyticsUsageAccountLimitsViewModel struct {

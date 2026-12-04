@@ -242,3 +242,41 @@ func TestConversationEffort_NewDeferredTaskPreservesSelection(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedConversationPickerAndOverrides(t *testing.T) {
+	h, e, repo := setupTestHandler(t)
+	ctx := context.Background()
+	agent := createAgent(t, repo, func(a *models.LLMConfig) {
+		a.Provider = models.ProviderOpenAICompatible
+		a.PresetSlug = "openvibely"
+		a.Model = "deepseek-v4-flash"
+		a.ReasoningEffort = "high"
+		a.ExtraBodyJSON = `{"reasoning":{"enabled":true}}`
+		a.ModelCapabilitiesJSON = `{"model_id":"deepseek-v4-flash","reasoning":{"supported":true,"can_disable":true,"supported_efforts":["high","max"],"effort_requires_thinking":true}}`
+	})
+	project := createProject(t, h, "Managed picker")
+	task := createTask(t, h, project.ID, "Managed task", func(tk *models.Task) { tk.AgentID = &agent.ID })
+	for _, path := range []string{"/chat?project_id=" + project.ID, "/tasks/" + task.ID + "/thread", "/tasks/new?project_id=" + project.ID} {
+		response := htmxGet(e, path)
+		require.Equal(t, http.StatusOK, response.Code)
+		require.Contains(t, response.Body.String(), `data-picker-efforts="high,max"`)
+	}
+	endpoint := "/tasks/" + task.ID + "/thread/model"
+	// Use the same route as the existing composer tests.
+	response := postForm(e, endpoint, url.Values{"agent_id": {agent.ID}, "reasoning_effort": {"max"}})
+	require.Equal(t, http.StatusNoContent, response.Code, response.Body.String())
+	settings, err := h.taskRepo.TaskModelSettings(ctx, task.ID, agent.ID)
+	require.NoError(t, err)
+	require.Equal(t, "max", settings.Effort)
+	require.Equal(t, http.StatusBadRequest, postForm(e, endpoint, url.Values{"agent_id": {agent.ID}, "reasoning_effort": {"medium"}}).Code)
+	agent.ExtraBodyJSON = `{"reasoning":{"enabled":false}}`
+	agent.ReasoningEffort = ""
+	require.NoError(t, repo.Update(ctx, agent))
+	settings, err = h.taskRepo.TaskModelSettings(ctx, task.ID, agent.ID)
+	require.NoError(t, err)
+	require.Empty(t, settings.Effort, "previous conversation override must be ignored")
+	require.Equal(t, http.StatusBadRequest, postForm(e, endpoint, url.Values{"agent_id": {agent.ID}, "reasoning_effort": {"max"}}).Code)
+	response = htmxGet(e, "/tasks/"+task.ID+"/thread")
+	require.Equal(t, http.StatusOK, response.Code)
+	require.NotContains(t, response.Body.String(), `data-picker-efforts="high,max"`)
+}

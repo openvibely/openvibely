@@ -402,11 +402,7 @@ func (a *Adapter) callTaskStreaming(ctx context.Context, req llmcontracts.AgentR
 
 	contextWindow, maxOutput := compatibleResolvedLimits(req.Agent)
 	resp, err := client.SendCompletions(ctx, fullPrompt, &openaiclient.CompletionsOptions{
-		ManagedInference: req.Agent.PresetSlug == "openvibely",
-		OnCreditWait: func() {
-			llmstream.WriteEvent(sw, llmstream.Event{Type: llmstream.EventRawOutput, Text: "\n[OpenVibely] Waiting for model credit. Add credit in Models → OpenVibely to resume.\n"}, false)
-			sw.Flush()
-		},
+		ManagedInference:         req.Agent.PresetSlug == "openvibely",
 		OnReplayChanged:          a.replayChangesSaver(ctx, req.ExecID),
 		OnToolBoundarySteering:   llmcontracts.SteeringCallbackFromContext(ctx),
 		ContinueFromHistory:      llmcontracts.HistoryContinuationFromContext(ctx),
@@ -475,11 +471,7 @@ func (a *Adapter) callChatStreaming(ctx context.Context, req llmcontracts.AgentR
 	disableTools := req.DisableTools || (!req.Followup && req.ChatMode != models.ChatModePlan && llmcontracts.RuntimeToolsFromContext(ctx) == nil)
 	contextWindow, maxOutput := compatibleResolvedLimits(req.Agent)
 	resp, err := client.SendCompletions(ctx, req.Message, &openaiclient.CompletionsOptions{
-		ManagedInference: req.Agent.PresetSlug == "openvibely",
-		OnCreditWait: func() {
-			llmstream.WriteEvent(sw, llmstream.Event{Type: llmstream.EventRawOutput, Text: "\n[OpenVibely] Waiting for model credit. Add credit in Models → OpenVibely to resume.\n"}, false)
-			sw.Flush()
-		},
+		ManagedInference:       req.Agent.PresetSlug == "openvibely",
 		OnReplayChanged:        a.replayChangesSaver(ctx, req.ExecID),
 		OnToolBoundarySteering: llmcontracts.SteeringCallbackFromContext(ctx),
 		ContinueFromHistory:    llmcontracts.HistoryContinuationFromContext(ctx),
@@ -517,6 +509,16 @@ func (a *Adapter) callChatStreaming(ctx context.Context, req llmcontracts.AgentR
 }
 
 func compatibleTemperature(agent models.LLMConfig) float64 {
+	if agent.PresetSlug == "openvibely" {
+		var extras map[string]interface{}
+		_ = json.Unmarshal([]byte(agent.ExtraBodyJSON), &extras)
+		if supported, known := extras["_ov_temperature_supported"].(bool); known && !supported {
+			return openaiclient.OmittedTemperature()
+		}
+		// Preserve existing configurations before their first metadata refresh.
+		// Hosted strips temperature when unsupported by the selected model.
+		return agent.Temperature
+	}
 	// Kimi models use model-defined fixed temperatures. Detect the model rather
 	// than the preset so manually configured Moonshot endpoints behave correctly.
 	if isKimiModel(agent.Model) {
@@ -578,6 +580,28 @@ func compatibleRequestExtras(agent models.LLMConfig) (map[string]string, map[str
 	body, err := parseObjectJSON(agent.ExtraBodyJSON)
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse extra body JSON: %w", err)
+	}
+	if agent.PresetSlug == "openvibely" {
+		// Managed capabilities are supplied by Hosted. Bypass all model-name overrides.
+		delete(body, "_ov_temperature_supported")
+		delete(body, "temperature")
+		if body == nil {
+			body = make(map[string]interface{})
+		}
+		reasoning, _ := body["reasoning"].(map[string]interface{})
+		if reasoning == nil {
+			reasoning = make(map[string]interface{})
+		}
+		if caps := agent.ManagedCapabilities(); caps != nil && len(models.ConversationEfforts(agent)) == 0 {
+			// Saved conversation overrides must not re-enable effort after thinking is disabled.
+			delete(reasoning, "effort")
+		} else if effort := strings.TrimSpace(agent.ReasoningEffort); effort != "" {
+			reasoning["effort"] = effort
+		}
+		if len(reasoning) > 0 {
+			body["reasoning"] = reasoning
+		}
+		return headers, body, nil
 	}
 	if models.IsGigaChat4(agent.Model) {
 		if body == nil {

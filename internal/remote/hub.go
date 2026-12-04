@@ -135,8 +135,8 @@ func (h *Hub) Get(userID, serverID string) *Conn {
 	return h.conns[connKey{userID, serverID}]
 }
 
-// Servers lists the user's servers that are not down, so reads skip a server
-// that is unreachable instead of waiting for it.
+// Servers lists the user's connected servers. Reads skip pending connection
+// attempts as well as failed connections so local results never wait for a dial.
 func (h *Hub) Servers(userID string) []string {
 	if h == nil {
 		return nil
@@ -151,7 +151,7 @@ func (h *Hub) Servers(userID string) []string {
 	h.mu.Unlock()
 	var out []string
 	for _, c := range conns {
-		if !c.Down() {
+		if c.Connected() {
 			out = append(out, c.serverID)
 		}
 	}

@@ -466,3 +466,12 @@ func TestExtractProfileStateAndModelNames(t *testing.T) {
 		t.Fatalf("unexpected string model IDs: %#v", stringIDs)
 	}
 }
+
+func TestDecodeTokenResponseAccountIdentity(t *testing.T) {
+	for _, previous := range []string{"", "old-refresh"} {
+		tokens, err := DecodeTokenResponse(strings.NewReader(`{"access_token":"access","refresh_token":"refresh","account_id":"account-a"}`), Config{}, previous)
+		if err != nil || tokens.AccountID != "account-a" {
+			t.Fatalf("tokens=%+v err=%v", tokens, err)
+		}
+	}
+}

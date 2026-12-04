@@ -86,7 +86,7 @@ func (s *UsageAnalyticsService) usageResetRequest(ctx context.Context, accountKe
 	}
 	var selected []models.LLMConfig
 	var provider string
-	for _, name := range []string{"openai", "anthropic", "gemini"} {
+	for _, name := range accountUsageProviders {
 		for _, group := range accountUsageGroups(configs, name) {
 			if usageAccountGroupKey(group) == accountKey {
 				selected = group
@@ -98,9 +98,9 @@ func (s *UsageAnalyticsService) usageResetRequest(ctx context.Context, accountKe
 	if len(selected) == 0 {
 		return nil, fmt.Errorf("account configuration changed; reload accounts")
 	}
-	if provider == "gemini" {
+	if provider == "gemini" || provider == "openvibely" {
 		if creditID != "" {
-			return nil, fmt.Errorf("Google reset credits are not supported")
+			return nil, fmt.Errorf("%s reset credits are not supported", provider)
 		}
 		return map[string]any{"available_count": 0}, nil
 	}

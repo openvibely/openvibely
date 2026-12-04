@@ -42,6 +42,7 @@ func TestGigaChat4ModelSettings(t *testing.T) {
  function isOpenAICompatibleProvider(provider) {return provider.startsWith('openai_compatible')}
  function modelOptionsForProvider() {return []}
  ` + extract("var reasoningEffortOptions =", "var builtInModelOptions") +
+		extract("function openAICompatiblePresetForProvider(", "function isOpenAICompatibleProvider(") +
 		extract("function gigaChat4Option(", "function preferredReasoningEffort(") +
 		extract("function preferredReasoningEffort(", "function setReasoningEffortOptions(")
 	start := strings.Index(page, "function setReasoningEffortOptions(")

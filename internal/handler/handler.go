@@ -351,6 +351,7 @@ func New(
 		oauthIdentityResolver:  service.ResolveAnthropicOAuthIdentity,
 		openAIIdentityResolver: service.ResolveVerifiedOpenAIOAuthIdentity,
 	}
+	h.SetUsageAnalyticsService(usageAnalyticsSvc)
 	if llmSvc != nil {
 		llmSvc.SetSkillInstallationPrompt(h.requestSkillInstallation, h.completeSkillInstallationContinuation)
 	}
@@ -399,12 +400,15 @@ func (h *Handler) SetUsageRepo(repo persistence.UsageStore) {
 		h.llmSvc.SetUsageRepo(repo)
 	}
 	if h.usageAnalyticsSvc == nil && repo != nil {
-		h.usageAnalyticsSvc = service.NewUsageAnalyticsService(repo, h.llmConfigRepo)
+		h.SetUsageAnalyticsService(service.NewUsageAnalyticsService(repo, h.llmConfigRepo))
 	}
 }
 
 func (h *Handler) SetUsageAnalyticsService(svc *service.UsageAnalyticsService) {
 	h.usageAnalyticsSvc = svc
+	if svc != nil {
+		svc.SetManagedAccountUsageFetcher(h.managedAccountUsage)
+	}
 }
 
 func (h *Handler) SetTaskGoalService(svc *service.TaskGoalService) {

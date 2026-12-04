@@ -621,6 +621,11 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 				</script>
 			}
 			<style>
+                /* OV uses opposite logo fills on light and dark surfaces. */
+                .ov-provider-icon-light { display: none; }
+                .ov-provider-icon-dark { display: inline; }
+                :root[data-theme="light"] .ov-provider-icon-light { display: inline; }
+                :root[data-theme="light"] .ov-provider-icon-dark { display: none; }
                 #kanban-board .card[hidden] { display: none !important; }
 				/* Disable DaisyUI button-pop animation on initial render.
 				   Without this, HTMX swaps cause all newly-inserted .btn elements
@@ -3120,7 +3125,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					--shell-code: oklch(var(--b2));
 					--shell-row-selected: color-mix(in srgb, oklch(var(--bc)) 10%, transparent);
 					--shell-divider: oklch(var(--bc) / .08);
-					--rail-width: 64px;
+					--rail-width: 54px;
 					--task-list-width: 300px;
 					--shell-gap: 10px;
 					--shell-page-radius: 28px;
@@ -3176,7 +3181,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame][data-layout="unified"] #task-list-panel { border-right: 1px solid var(--shell-divider); border-radius: var(--shell-page-radius) 0 0 0; }
 				html[data-shell-frame][data-layout="unified"]:not(.task-list-collapsed) #main-content { border-radius: 0; }
 				html[data-shell-frame][data-layout="floating"] #task-list-panel { margin-right: var(--shell-gap); border-radius: var(--shell-page-radius) var(--shell-page-radius) 0 0; }
-				html[data-shell-frame] .sidebar-aside { margin-bottom: 0; height: calc(100dvh - var(--project-titlebar-height, 46px)) !important; }
+				html[data-shell-frame] .sidebar-aside { margin-bottom: 0; height: calc(100dvh - var(--project-titlebar-height, 54px)) !important; }
 				html[data-shell-frame].task-list-collapsed #task-list-panel { display: none; }
 				#task-list-groups { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
                 /* Put sidebar scrollbars in the outer gutter, outside row backgrounds. */
@@ -3265,7 +3270,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				/* Web has no native window buttons: center the toggle above the icon rail. */
 				html[data-shell-frame][data-openvibely-runtime="web"] #task-list-header { left: calc((var(--rail-width) - 32px) / 2); width: calc(var(--task-list-width, 300px) + var(--rail-width) / 2 + 16px); }
 				/* GTK can place caption buttons on either side; reserve any occupied left space. */
-				html[data-shell-frame][data-native-linux-controls] #task-list-header { --task-list-header-left: max(calc((var(--rail-width) - 32px) / 2), calc(var(--native-controls-left, 0px) + 8px)); left: var(--task-list-header-left); }
+				html[data-shell-frame][data-native-linux-controls] #task-list-header { --task-list-header-left: max(calc((var(--rail-width) - 32px) / 2), calc(var(--native-controls-left, 0px) + min(var(--native-controls-left, 0px) * 8, 8px))); left: var(--task-list-header-left); }
 				html[data-shell-frame][data-native-linux-controls]:not(.task-list-collapsed) #task-list-header { width: calc(var(--rail-width) + var(--task-list-width, 300px) - var(--task-list-header-left)); }
 				#task-list-header button, #task-list-header a { --wails-draggable: no-drag; }
 								#task-list-search-toggle[aria-expanded="true"] { background: transparent; opacity: 1; }
@@ -3273,7 +3278,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html.task-list-collapsed .task-list-toggle-fill { fill: none; }
 				.task-list-brand { font-size: 14px; font-weight: 500; margin-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
 				.task-list-actions, .icon-action-group { display: flex; align-items: center; gap: 2px; }
-				html.task-list-collapsed #task-list-header { width: 40px; }
+				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar #task-list-header,
+				html.task-list-collapsed #task-list-header { width: 32px; }
 				html.task-list-collapsed #task-list-header .task-list-brand,
 				html.task-list-collapsed #task-list-header .task-list-actions { display: none; }
 				html[data-shell-frame] body > .drawer > .drawer-content > .navbar { display: none; }
@@ -3299,12 +3305,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				.board-columns-preview[data-preview="inset"] .bcp-card { background: var(--bcp-page); }
 
 				/* Compact icon rail */
-				html[data-shell-frame] .drawer-side { height: calc(100dvh - var(--project-titlebar-height, 46px)); z-index: auto; }
+				html[data-shell-frame] .drawer-side { height: calc(100dvh - var(--project-titlebar-height, 54px)); z-index: auto; }
 				html[data-shell-frame] .sidebar-aside.sidebar-collapsed,
 				html[data-shell-frame] body.sidebar-collapsed-pending .sidebar-aside {
-					width: calc(var(--rail-width) - 2 * var(--shell-gap)) !important;
-					height: calc(100dvh - var(--project-titlebar-height, 46px) - var(--shell-gap)) !important;
-					margin: 0 var(--shell-gap) var(--shell-gap);
+					width: var(--rail-width) !important;
+					height: calc(100dvh - var(--project-titlebar-height, 54px) - var(--shell-gap)) !important;
+					margin: 0 0 var(--shell-gap);
 					overflow: visible !important;
 					border: 0 !important;
 					border-radius: var(--shell-rail-radius);
@@ -3355,7 +3361,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame][data-layout="floating"] #desktop-project-titlebar { padding-left: calc(var(--rail-width) + var(--task-list-width, 300px) + var(--shell-gap)) !important; }
 				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar { padding-left: var(--rail-width) !important; }
 				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar[data-platform="darwin"] { padding-left: 128px !important; }
-				html[data-shell-frame][data-native-linux-controls].task-list-collapsed #desktop-project-titlebar { padding-left: max(var(--rail-width), calc(var(--native-controls-left, 0px) + 48px)) !important; }
+				html[data-shell-frame][data-native-linux-controls].task-list-collapsed #desktop-project-titlebar { padding-left: max(var(--rail-width), calc(var(--native-controls-left, 0px) + min(var(--native-controls-left, 0px) * 48, 48px))) !important; }
 				/* The web toggle occupies the rail, so collapsed detached tabs start at the page edge. */
 				html[data-shell-frame][data-openvibely-runtime="web"]:not([data-tab-style="attached"]).task-list-collapsed #desktop-project-titlebar { padding-left: var(--rail-width) !important; }
 				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar[data-platform="darwin"] #task-list-header { left: 80px; }
@@ -3379,18 +3385,17 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				   macOS already reserves enough space for its left window controls. */
 				html[data-shell-frame][data-tab-style="attached"][data-layout="floating"]:not(.task-list-collapsed) #desktop-project-tabs,
 				html[data-shell-frame][data-tab-style="attached"].task-list-collapsed #desktop-project-titlebar:not([data-platform="darwin"]) #desktop-project-tabs { padding-left: calc(var(--shell-page-radius) + 10px); }
-				html[data-shell-frame][data-tab-style="attached"] #desktop-project-titlebar #project-selector-trigger { transform: translateY(-3px); }
-				/* Leave the same top breathing room for attached and detached desktop tabs. */
-				html[data-shell-frame][data-openvibely-runtime="desktop"][data-tab-style="attached"] #desktop-project-tabs { padding-top: 10px; }
-				html[data-shell-frame][data-openvibely-runtime="desktop"][data-tab-style="attached"] .desktop-project-tab [role="tab"] { padding-bottom: 10px; }
+				html[data-shell-frame][data-tab-style="attached"] #desktop-project-titlebar #project-selector-trigger { transform: translateY(-5px); }
+				/* Leave the same top breathing room for attached and detached tabs in the 54px bar. */
+				html[data-shell-frame][data-tab-style="attached"] #desktop-project-tabs { padding-top: 10px; }
+				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab [role="tab"] { padding-bottom: 10px; }
 				/* Keep inactive labels aligned, and draw the hover pill without
 				   asymmetric transparent borders that distort its rounded ends. */
-				html[data-shell-frame][data-openvibely-runtime="desktop"][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"]) [role="tab"] { height: calc(100% - 4px); align-self: flex-start; padding-bottom: 6px; }
+				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"]) [role="tab"] { height: calc(100% - 4px); align-self: flex-start; padding-bottom: 6px; }
 				html[data-shell-frame][data-tab-style="attached"] #desktop-project-tabs .desktop-project-tab:not([data-selected="true"]):hover [role="tab"] { height: 35px; width: calc(100% - 4px); align-self: flex-start; margin: -0.5px 2px 0; border: 0; padding: 0 38px 0 14px; border-radius: 999px; }
 				html[data-shell-frame][data-tab-style="attached"] #desktop-project-tabs .desktop-project-tab:not([data-selected="true"])[style*="--attached-tab-hover-clip"]:hover [role="tab"] { border-radius: 0; clip-path: var(--attached-tab-hover-clip); }
-				html[data-shell-frame][data-openvibely-runtime="desktop"][data-tab-style="attached"] .desktop-project-tab [data-close-project],
-				html[data-shell-frame][data-openvibely-runtime="desktop"][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"])::after { top: calc(50% - 5px); }
-				html[data-shell-frame][data-openvibely-runtime="desktop"][data-tab-style="attached"] #desktop-project-titlebar #project-selector-trigger { transform: translateY(-5px); }
+				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab [data-close-project],
+				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"])::after { top: calc(50% - 5px); }
 
 				#plugin-frame { border-radius: 28px 28px 0 0; }
 				#plugin-frame[style*="--superellipse-clip"] { border-radius: 0; clip-path: var(--superellipse-clip); }

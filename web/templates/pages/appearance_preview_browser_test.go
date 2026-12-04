@@ -218,7 +218,7 @@ func TestBrowserFunctional_AppearanceSurfaceTreatment(t *testing.T) {
        if(color(p.querySelector('.dp-surface-card'))!==color(surfaceSample.firstElementChild))return 'default card preview differs';
       }
       const luminance=e=>{
-       const canvas=document.createElement('canvas');canvas.width=canvas.height=1;const ctx=canvas.getContext('2d');
+       const canvas=document.createElement('canvas');canvas.width=canvas.height=1;const ctx=canvas.getContext('2d',{willReadFrequently:true});
        ctx.fillStyle=color(e);ctx.fillRect(0,0,1,1);
        const rgb=Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3).map(v=>{v/=255;return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4)});
        return rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722;
@@ -326,7 +326,7 @@ func TestBrowserFunctional_UsageMeterAppearance(t *testing.T) {
 			b.waitFor("theme remaining allowance prominence: "+theme.ID, `(()=>{
                 const light=document.documentElement.dataset.theme==='light';
                 const svg=document.querySelector('.rail-account svg');
-                const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+                const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
                 function brightness(token){
                     const rect=document.createElementNS(svg.namespaceURI,'rect');
                     rect.setAttribute('fill','var('+token+')');

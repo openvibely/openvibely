@@ -2226,12 +2226,25 @@ func TestHandler_ListModels_ProviderIconsUseExpectedBrandMarkup(t *testing.T) {
 		a.IsDefault = false
 	})
 
+	createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
+		a.Name = "OV Icon Agent"
+		a.Provider = models.ProviderOpenAICompatible
+		a.PresetSlug = "openvibely"
+		a.Model = "deepseek-v4.1-flash-1017"
+		a.IsDefault = false
+	})
 	req := httptest.NewRequest(http.MethodGet, "/models", nil)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
 	assertCode(t, rec, http.StatusOK)
 	body := rec.Body.String()
+	if !strings.Contains(body, `data-provider-icon="openvibely"`) {
+		t.Fatal("managed model card lost its OpenVibely icon")
+	}
+	if strings.Contains(body, `<img src="/favicon.png`) {
+		t.Fatal("model card used full-color app icon")
+	}
 
 	if !strings.Contains(body, `M17.3041 3.541h-3.6718l6.696 16.918H24Z`) {
 		t.Errorf("expected Anthropic card icon to render official Anthropic path")
