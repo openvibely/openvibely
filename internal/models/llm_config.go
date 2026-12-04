@@ -57,6 +57,10 @@ type PendingModelOAuth struct {
 }
 
 type LLMConfig struct {
+	DiscoveryVisible       bool   `json:"discovery_visible"`
+	ProviderConnectionID   string `json:"provider_connection_id,omitempty"`
+	ProviderConnectionName string `json:"provider_connection_name,omitempty"`
+	DiscoveredModelJSON    string `json:"discovered_model_json,omitempty" remote:"raw"`
 	// RemoteOAuthConnected reports owner status without exposing credentials. It is not persisted.
 	RemoteOAuthConnected *bool `json:"remote_oauth_connected,omitempty"`
 	// PendingOAuthConnection is an in-memory authorization applied atomically with an explicit model save.
@@ -195,13 +199,13 @@ func (c *LLMConfig) IsOpenAICompatibleAPIKey() bool {
 func (c *LLMConfig) IsCallableMixtureSlot() bool {
 	switch c.Provider {
 	case ProviderOpenAI:
-		return BuiltInModelSupportedForAuth(c.Provider, c.Model, c.AuthMethod) && (c.IsOpenAIAPIKey() || c.IsOpenAIOAuth())
+		return c.SupportedForConnection() && (c.IsOpenAIAPIKey() || c.IsOpenAIOAuth())
 	case ProviderAnthropic:
-		return BuiltInModelSupportedForAuth(c.Provider, c.Model, c.AuthMethod) && (c.IsAnthropicAPIKey() || c.IsOAuth())
+		return c.SupportedForConnection() && (c.IsAnthropicAPIKey() || c.IsOAuth())
 	case ProviderOpenAICompatible:
 		return c.IsOpenAICompatibleAPIKey() || c.IsOAuth()
 	case ProviderGemini:
-		return BuiltInModelSupportedForAuth(c.Provider, c.Model, c.AuthMethod) && (c.AuthMethod == AuthMethodAPIKey || c.IsOAuth())
+		return c.SupportedForConnection() && (c.AuthMethod == AuthMethodAPIKey || c.IsOAuth())
 	case ProviderOllama, ProviderTest:
 		return true
 	default:

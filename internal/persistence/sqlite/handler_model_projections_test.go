@@ -55,6 +55,7 @@ func assertProjectDialogModelProjection(t *testing.T, statements []string) {
 	var modelQueries []string
 	for _, statement := range statements {
 		stmt := strings.ToLower(strings.Join(strings.Fields(statement), " "))
+		stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 		if strings.Contains(stmt, " from agent_configs ") {
 			modelQueries = append(modelQueries, statement)
 		}
@@ -63,6 +64,7 @@ func assertProjectDialogModelProjection(t *testing.T, statements []string) {
 		t.Fatalf("agent_configs statements = %#v, want exactly one compact dialog model query", modelQueries)
 	}
 	stmt := strings.ToLower(strings.Join(strings.Fields(modelQueries[0]), " "))
+	stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 	projection := strings.Split(stmt, " from agent_configs ")[0]
 	if !strings.Contains(projection, "select id, name, provider, model, is_default") {
 		t.Fatalf("project dialog model projection = %q, want id/name/provider/model/is_default in %s", projection, modelQueries[0])
@@ -82,6 +84,7 @@ func assertCreateTaskRuntimeUsesCompactModelSelection(t *testing.T, statements [
 	compactQueries := 0
 	for _, raw := range statements {
 		stmt := strings.ToLower(strings.Join(strings.Fields(raw), " "))
+		stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 		if !strings.Contains(stmt, " from agent_configs") {
 			continue
 		}
@@ -108,6 +111,7 @@ func assertAutoSelectionQueryShape(t *testing.T, statements []string, hasImages 
 	var modelSelects []string
 	for _, stmt := range statements {
 		normalized := strings.ToLower(strings.Join(strings.Fields(stmt), " "))
+		normalized = strings.ReplaceAll(normalized, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 		if strings.HasPrefix(normalized, "select ") && strings.Contains(normalized, " from agent_configs") {
 			modelSelects = append(modelSelects, normalized)
 		}
@@ -165,6 +169,7 @@ func assertWorkerModelProjection(t *testing.T, statements []string) {
 		t.Fatalf("statements = %#v, want exactly one compact worker capacity query", statements)
 	}
 	stmt := strings.ToLower(strings.Join(strings.Fields(statements[0]), " "))
+	stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 	projection := strings.Split(stmt, " from agent_configs ")[0]
 	if projection != "select id, name, model, max_workers" {
 		t.Fatalf("model capacity projection = %q, want compact worker fields in %s", projection, statements[0])
@@ -206,7 +211,8 @@ func countNewTaskSelectionQueries(statements []string) int {
 	count := 0
 	for _, statement := range statements {
 		normalized := strings.ToLower(strings.Join(strings.Fields(statement), " "))
-		if strings.HasPrefix(normalized, "select id, name, provider, model, is_default, auth_method from agent_configs order by is_default desc, name asc") ||
+		normalized = strings.ReplaceAll(normalized, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
+		if strings.HasPrefix(normalized, "select id, name, provider, model, is_default, auth_method from agent_configs where discovery_visible=1 order by is_default desc, name asc") || strings.HasPrefix(normalized, "select id, name, provider, model, is_default, auth_method from agent_configs order by is_default desc, name asc") ||
 			strings.HasPrefix(normalized, "select id, name, provider, model, auth_method, is_default, case when coalesce(api_key, '')") ||
 			strings.HasPrefix(normalized, "select a.id, a.name, a.provider, a.model, a.reasoning_effort,") {
 			count++

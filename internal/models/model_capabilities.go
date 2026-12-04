@@ -28,6 +28,9 @@ func (c LLMConfig) ManagedCapabilities() *ModelCapabilities {
 	if c.Provider != ProviderOpenAICompatible || c.PresetSlug != "openvibely" {
 		return nil
 	}
+	if m := c.DiscoveryMetadata(); m != nil && m.ManagedCapabilities != nil {
+		return m.ManagedCapabilities
+	}
 	var caps ModelCapabilities
 	if json.Unmarshal([]byte(c.ModelCapabilitiesJSON), &caps) != nil || caps.ModelID != c.Model {
 		return nil

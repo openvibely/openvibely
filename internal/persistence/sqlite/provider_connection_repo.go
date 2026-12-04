@@ -1,0 +1,253 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+)
+
+const providerConnectionColumns = `p.id,p.name,p.config_id,a.provider,a.auth_method,a.preset_slug,p.catalog_json,p.catalog_source,p.fetched_at,p.last_error,p.created_at`
+
+func scanProviderConnection(row interface{ Scan(...any) error }) (*models.ProviderConnection, error) {
+	var p models.ProviderConnection
+	var raw string
+	var fetched sql.NullTime
+	if err := row.Scan(&p.ID, &p.Name, &p.ConfigID, &p.Provider, &p.AuthMethod, &p.PresetSlug, &raw, &p.CatalogSource, &fetched, &p.LastError, &p.CreatedAt); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(raw), &p.Catalog); err != nil {
+		return nil, fmt.Errorf("invalid saved provider catalog")
+	}
+	if fetched.Valid {
+		p.FetchedAt = &fetched.Time
+	}
+	return &p, nil
+}
+func (r *LLMConfigRepo) ListProviderConnections(ctx context.Context) ([]models.ProviderConnection, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT `+providerConnectionColumns+` FROM provider_connections p JOIN agent_configs a ON a.id=p.config_id ORDER BY a.provider,p.name,p.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []models.ProviderConnection{}
+	for rows.Next() {
+		p, err := scanProviderConnection(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *p)
+	}
+	return out, rows.Err()
+}
+func (r *LLMConfigRepo) GetProviderConnection(ctx context.Context, id string) (*models.ProviderConnection, error) {
+	p, err := scanProviderConnection(r.db.QueryRowContext(ctx, `SELECT `+providerConnectionColumns+` FROM provider_connections p JOIN agent_configs a ON a.id=p.config_id WHERE p.id=?`, id))
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return p, err
+}
+func (r *LLMConfigRepo) AttachProviderConnection(ctx context.Context, configID, name string) (*models.ProviderConnection, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 160 {
+		return nil, fmt.Errorf("provider name must contain 1–160 characters")
+	}
+	tx, cleanup, err := beginImmediateTx(ctx, r.db)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	if err := requireCredentialActor(ctx, tx); err != nil {
+		return nil, err
+	}
+	var existing, oauth string
+	if err = tx.QueryRowContext(ctx, `SELECT provider_connection_id,COALESCE(oauth_connection_id,'') FROM agent_configs WHERE id=?`, configID).Scan(&existing, &oauth); err != nil {
+		return nil, err
+	}
+	if existing == "" && oauth != "" {
+		err = tx.QueryRowContext(ctx, `SELECT provider_connection_id FROM agent_configs WHERE oauth_connection_id=? AND provider_connection_id!='' LIMIT 1`, oauth).Scan(&existing)
+		if err != nil && err != sql.ErrNoRows {
+			return nil, err
+		}
+	}
+	if existing == "" {
+		existing = persistence.NewID()
+		if _, err = tx.ExecContext(ctx, `INSERT INTO provider_connections(id,name,config_id) VALUES(?,?,?)`, existing, name, configID); err != nil {
+			return nil, err
+		}
+		if oauth != "" {
+			if _, err = tx.ExecContext(ctx, `UPDATE oauth_connections SET name=? WHERE id=?`, name, oauth); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE agent_configs SET provider_connection_id=?, is_default=CASE WHEN model='pending-discovery' THEN 0 ELSE is_default END, discovery_visible=CASE WHEN model='pending-discovery' THEN 0 ELSE discovery_visible END WHERE id=?`, existing, configID); err != nil {
+		return nil, err
+	}
+	p, err := scanProviderConnection(tx.QueryRowContext(ctx, `SELECT `+providerConnectionColumns+` FROM provider_connections p JOIN agent_configs a ON a.id=p.config_id WHERE p.id=?`, existing))
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+func (r *LLMConfigRepo) SetProviderDiscoveryError(ctx context.Context, id, message string) error {
+	// Caller supplies a bounded, credential-free diagnostic, never an HTTP body.
+	if len(message) > 512 {
+		message = message[:512]
+	}
+	_, err := authorizedCredentialWrite(ctx, r.db, func(tx sqlExecutor) (bool, error) {
+		result, err := tx.ExecContext(ctx, `UPDATE provider_connections SET last_error=? WHERE id=?`, message, id)
+		if err != nil {
+			return false, err
+		}
+		count, err := result.RowsAffected()
+		return count > 0, err
+	})
+	return err
+}
+func (r *LLMConfigRepo) RenameProviderConnection(ctx context.Context, id, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 160 {
+		return fmt.Errorf("provider name must contain 1–160 characters")
+	}
+	_, err := authorizedCredentialWrite(ctx, r.db, func(tx sqlExecutor) (bool, error) {
+		result, err := tx.ExecContext(ctx, `UPDATE provider_connections SET name=? WHERE id=?`, name, id)
+		if err != nil {
+			return false, err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return false, err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE oauth_connections SET name=? WHERE id IN (SELECT a.oauth_connection_id FROM agent_configs a JOIN provider_connections p ON p.config_id=a.id WHERE p.id=?)`, name, id)
+		return count > 0, err
+	})
+	return err
+}
+
+func (r *LLMConfigRepo) SaveProviderCatalog(ctx context.Context, id string, catalog []models.DiscoveredModel, source string) error {
+	if len(catalog) == 0 {
+		return fmt.Errorf("cannot replace catalog with an empty result")
+	}
+	if source != "live" && source != "bundled" {
+		return fmt.Errorf("invalid catalog source")
+	}
+	raw, err := json.Marshal(catalog)
+	if err != nil {
+		return err
+	}
+	tx, cleanup, err := beginImmediateTx(ctx, r.db)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if err := requireCredentialActor(ctx, tx); err != nil {
+		return err
+	}
+	var seed, name, previousSource string
+	if err = tx.QueryRowContext(ctx, `SELECT config_id,name,catalog_source FROM provider_connections WHERE id=?`, id).Scan(&seed, &name, &previousSource); err != nil {
+		return err
+	}
+	// Never downgrade a successful account-specific snapshot to bundled data.
+	if source == "bundled" && previousSource == "live" {
+		return nil
+	}
+	// Clone the actual schema so legacy transport and OAuth fields remain intact.
+	// Only schema-owned identifiers enter SQL, all provider data is bound below.
+	rows, err := tx.QueryContext(ctx, `PRAGMA table_info(agent_configs)`)
+	if err != nil {
+		return err
+	}
+	var columns []string
+	for rows.Next() {
+		var n, notnull, pk int
+		var col, typ string
+		var def any
+		if err = rows.Scan(&n, &col, &typ, &notnull, &def, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		columns = append(columns, col)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	if source == "live" {
+		if _, err = tx.ExecContext(ctx, `UPDATE agent_configs SET discovery_visible=0 WHERE provider_connection_id=?`, id); err != nil {
+			return err
+		}
+	}
+	seen := map[string]bool{}
+	for _, m := range catalog {
+		if m.ID == "" || seen[m.ID] {
+			continue
+		}
+		seen[m.ID] = true
+		metadata, _ := json.Marshal(m)
+		var modelID string
+		err = tx.QueryRowContext(ctx, `SELECT id FROM agent_configs WHERE provider_connection_id=? AND model=? ORDER BY is_default DESC,created_at,id LIMIT 1`, id, m.ID).Scan(&modelID)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		if err == sql.ErrNoRows {
+			// Hidden/internal catalog entries are metadata only, never new selections.
+			if !m.Visible {
+				continue
+			}
+			modelID = persistence.NewID()
+			label := m.Name
+			if label == "" {
+				label = m.ID
+			}
+			// Existing config names remain untouched. Generated names identify account
+			// and model and are unique even when users choose identical account names.
+			generatedName := label + " · " + name + " · " + m.ID + " · " + id[:8]
+			overrides := map[string]any{"id": modelID, "name": generatedName, "model": m.ID, "is_default": false, "reasoning_effort": m.DefaultEffort, "service_tier": "", "provider_connection_id": id, "discovery_visible": true, "discovered_model_json": string(metadata), "model_capabilities_json": "", "provider_context_window": m.ContextWindow, "provider_max_output_tokens": m.MaxOutputTokens, "context_window": 0, "default_max_tokens": 0, "compaction_threshold": 0, "max_tokens": 0, "temperature": 0, "extra_body_json": ""}
+			var cols, values []string
+			var args []any
+			for _, col := range columns {
+				quoted := `"` + strings.ReplaceAll(col, `"`, `""`) + `"`
+				cols = append(cols, quoted)
+				if v, ok := overrides[col]; ok {
+					values = append(values, "?")
+					args = append(args, v)
+				} else if col == "created_at" || col == "updated_at" {
+					values = append(values, "CURRENT_TIMESTAMP")
+				} else {
+					values = append(values, quoted)
+				}
+			}
+			args = append(args, seed)
+			if _, err = tx.ExecContext(ctx, `INSERT INTO agent_configs (`+strings.Join(cols, ",")+`) SELECT `+strings.Join(values, ",")+` FROM agent_configs WHERE id=?`, args...); err != nil {
+				return err
+			}
+		} else {
+			// Preserve IDs, defaults, user overrides and retired selections. Visibility
+			// affects new selections, not the ability to resolve historical references.
+			if _, err = tx.ExecContext(ctx, `UPDATE agent_configs SET discovered_model_json=?,discovery_visible=(? AND id=?),provider_context_window=CASE WHEN ?>0 THEN ? ELSE provider_context_window END,provider_max_output_tokens=CASE WHEN ?>0 THEN ? ELSE provider_max_output_tokens END WHERE provider_connection_id=? AND model=?`, string(metadata), m.Visible, modelID, m.ContextWindow, m.ContextWindow, m.MaxOutputTokens, m.MaxOutputTokens, id, m.ID); err != nil {
+				return err
+			}
+		}
+	}
+	var fetched any
+	if source == "live" {
+		fetched = time.Now().UTC()
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE provider_connections SET catalog_json=?,catalog_source=?,fetched_at=?,last_error=CASE WHEN ?='live' THEN '' ELSE last_error END WHERE id=?`, string(raw), source, fetched, source, id); err != nil {
+		return err
+	}
+	if err := r.ensureDefaultModelTx(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

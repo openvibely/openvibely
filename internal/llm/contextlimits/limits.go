@@ -50,6 +50,9 @@ func providerInputWindow(agent models.LLMConfig) int {
 	if agent.Provider == models.ProviderOpenAICompatible && openaiclient.IsQwen4Max(agent.Model) {
 		return minPositive(openaiclient.Qwen4MaxContextWindow, agent.ProviderContextWindow)
 	}
+	if agent.Provider == models.ProviderAnthropic && agent.DiscoveryMetadata() != nil && agent.ContextWindow <= 0 && agent.ProviderContextWindow > DefaultAnthropicContextWindow {
+		return DefaultAnthropicContextWindow
+	}
 	if agent.Provider != models.ProviderOllama && agent.ProviderContextWindow > 0 {
 		return agent.ProviderContextWindow
 	}

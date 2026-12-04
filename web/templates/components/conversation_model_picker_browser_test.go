@@ -316,7 +316,19 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	 window.fetch=originalFetch;
 
 	 document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
-	 assert(panel.hidden,'escape closes unified picker in one press'); document.body.setAttribute('data-test-result','pass');
+	 assert(panel.hidden,'escape closes unified picker in one press');
+ // Two accounts from one provider must have distinct rail icons and model sets.
+ [...optionList.querySelectorAll('li[data-picker-provider="OpenAI"]')].forEach((li,i)=>{
+  li.dataset.pickerConnection=i<6?'personal':'work';li.dataset.pickerAccount=i<6?'Personal':'Work';
+  li.dataset.pickerName='GPT · '+li.dataset.pickerAccount;
+ });
+ trigger.click();await favoritesSettled();
+ const personal=panel.querySelector('[data-provider="personal"]'),work=panel.querySelector('[data-provider="work"]');
+ assert(personal&&work&&personal.title==='OpenAI · Personal'&&work.title==='OpenAI · Work','separate named account icons');
+ work.click();await wait();
+ assert(panel.querySelectorAll('.ov-mp-pick').length===6,'work icon shows only work models');
+ assert([...panel.querySelectorAll('.ov-mp-pick')].every(b=>Number(b.dataset.model.slice(1))>=6),'personal account models excluded');
+ document.body.setAttribute('data-test-result','pass');
  }catch(e){document.body.setAttribute('data-test-result','fail');document.body.setAttribute('data-test-error',e.stack);document.getElementById('browser-result').textContent=String(e);}
  })();</script></body></html>`)
 	}))

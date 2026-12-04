@@ -341,8 +341,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 							newUrl = '/agents?project_id=' + encodeURIComponent(newProjectId);
 						} else if (currentPath.includes('/skills')) {
 							newUrl = '/skills?project_id=' + encodeURIComponent(newProjectId);
-						} else if (currentPath.includes('/models')) {
-							newUrl = '/models?project_id=' + encodeURIComponent(newProjectId);
+						} else if (currentPath.includes('/providers')) {
+							newUrl = '/providers?project_id=' + encodeURIComponent(newProjectId);
 						} else if (currentPath.includes('/chat')) {
 							newUrl = '/chat?project_id=' + encodeURIComponent(newProjectId);
 						} else if (currentPath.includes('/upcoming')) {

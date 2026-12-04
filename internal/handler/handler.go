@@ -29,6 +29,9 @@ import (
 )
 
 type Handler struct {
+	providerCatalogFetch       func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error)
+	providerRefreshMu          sync.Mutex
+	providerRefresh            map[string]time.Time
 	remotePluginHandles        sync.Map
 	pagePlugins                *pageplugins.Manager
 	diffChunks                 diffChunkCache
@@ -1048,7 +1051,14 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/servers/:id/disconnect", h.DisconnectServer)
 	e.GET("/servers/:id/sso", h.ServerSSOStart)
 
-	e.GET("/models", h.ListModels)
+	e.GET("/models", h.ListModels) // Legacy configuration links; Settings uses /providers.
+	e.GET("/providers", h.ListProviders)
+	e.POST("/providers", h.CreateProvider)
+	e.POST("/providers/:id/refresh", h.RefreshProvider)
+	e.POST("/providers/:id/rename", h.RenameProvider)
+	e.POST("/providers/:id/remove", h.DeleteProvider)
+	e.POST("/providers/:id/api-key", h.UpdateProviderKey)
+	e.POST("/providers/:id/default", h.SetProviderDefault)
 	e.POST("/models", h.CreateModel)
 	e.GET("/models/:id/edit-details", h.GetModelEditDetails)
 	e.GET("/models/openai-compatible/available", h.ListOpenAICompatibleAvailableModels)

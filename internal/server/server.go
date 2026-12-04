@@ -1388,6 +1388,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	boundAddr := ln.Addr().String()
 
 	sharedAccountUsage.Start()
+	oauthRefreshSvc.SetAfterRefresh(h.RefreshProviderCatalogs)
 	oauthRefreshSvc.Start(srvCtx)
 	applog.Infof("starting server on %s", boundAddr)
 

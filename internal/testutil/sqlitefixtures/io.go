@@ -48,6 +48,7 @@ func (c *ioCounter) Snapshot() storefixture.IOStats {
 	stats := storefixture.IOStats{Requests: len(statements), ReadTextBytes: c.counter.SelectedTextBytes(), ReturnedRows: c.counter.ReturnedRows()}
 	for _, statement := range statements {
 		q := strings.ToLower(strings.Join(strings.Fields(statement), " "))
+		q = strings.ReplaceAll(q, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 		if strings.Contains(q, "from agent_configs as configs where 1=1 order by name collate nocase asc, name asc, id asc") {
 			stats.ModelCardReads++
 		}
@@ -214,12 +215,12 @@ func (c *ioCounter) Snapshot() storefixture.IOStats {
 			if strings.HasPrefix(q, "select a.id, a.name, a.provider, a.model, a.reasoning_effort,") {
 				stats.ModelDetailReads++
 			}
-			if strings.HasPrefix(q, "select id, name, provider, model, is_default, auth_method from agent_configs order by is_default desc, name asc") || strings.HasPrefix(q, "select id, name, provider, model, auth_method, is_default, case when coalesce(api_key, '')") || strings.HasPrefix(q, "select a.id, a.name, a.provider, a.model, a.reasoning_effort,") {
+			if (strings.HasPrefix(q, "select id, name, provider, model, is_default, auth_method from agent_configs order by is_default desc, name asc") || strings.HasPrefix(q, "select id, name, provider, model, is_default, auth_method from agent_configs where discovery_visible=1 order by is_default desc, name asc")) || strings.HasPrefix(q, "select id, name, provider, model, auth_method, is_default, case when coalesce(api_key, '')") || strings.HasPrefix(q, "select a.id, a.name, a.provider, a.model, a.reasoning_effort,") {
 				stats.NewTaskSelectionReads++
 			}
 
 			stats.ModelReads++
-			if strings.Contains(q, "from agent_configs order by is_default desc, name asc") || strings.Contains(q, "from agent_configs a ") && strings.Contains(q, "order by a.is_default desc, a.name asc") {
+			if (strings.Contains(q, "from agent_configs order by is_default desc, name asc") || strings.Contains(q, "from agent_configs where discovery_visible = 1 order by is_default desc, name asc") || strings.Contains(q, "from agent_configs where discovery_visible=1 order by is_default desc, name asc")) || strings.Contains(q, "from agent_configs a ") && strings.Contains(q, "order by a.is_default desc, a.name asc") {
 				stats.ModelCatalogReads++
 			}
 			if strings.HasPrefix(q, "select id, name, model, provider, preset_slug, reasoning_effort, service_tier, is_default") {

@@ -253,7 +253,7 @@ func walk(v reflect.Value, fn func(name, s string) string, scrub scrubber, name 
 var entityFields = map[string]bool{
 	"ID": true, "ProjectID": true, "ProjectIDs": true, "DefaultProjectID": true, "TaskID": true, "ParentTaskID": true,
 	"ExecID": true, "ExecutionID": true, "AgentID": true, "AgentConfigID": true, "AgentDefinitionID": true,
-	"DefaultAgentConfigID": true, "ScheduleID": true, "AlertID": true, "AutomationID": true,
+	"ProviderConnectionID": true, "ConfigID": true, "DefaultAgentConfigID": true, "ScheduleID": true, "AlertID": true, "AutomationID": true,
 }
 
 func idField(name string) bool { return entityFields[name] }

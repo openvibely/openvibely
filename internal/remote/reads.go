@@ -72,6 +72,7 @@ var readMethods = map[string]map[string]bool{
 		"ListByType":        true, "ListReports": true,
 	},
 	"LLMConfigs": {
+		"ListProviderConnections": true, "GetProviderConnection": true,
 		"ExistsByID": true, "GetByID": true, "GetByIDs": true, "GetDefault": true, "GetDefaultID": true,
 		"GetOAuthConnectionByID": true, "GetRuntimeSummary": true, "HasAny": true, "List": true, "ListBadgeOptions": true, "ListCardsPageFiltered": true, "ListChatSelectionOptions": true, "ListMixtureDefinitions": true,
 		"ListModelCardOptions": true, "ListOAuthConnections": true, "ListPickerOptions": true, "ListRefreshableOAuth": true, "ListRuntimeSummaries": true, "ListTaskCreationSelectionOptions": true, "ListUnrefreshableOpenAIOAuth": true, "ListVisionSelectionOptions": true, "ListWorkerCapacities": true, "OAuthProviderPresence": true,

@@ -40,7 +40,7 @@ func getModelDisplayName(model *models.LLMConfig) string {
 	if model == nil {
 		return "No Model"
 	}
-	return model.Name
+	return model.ModelDisplayName()
 }
 
 func findAgentDefinitionByID(agentDefs []persistence.AgentTaskUIOption, agentDefinitionID *string) *persistence.AgentTaskUIOption {

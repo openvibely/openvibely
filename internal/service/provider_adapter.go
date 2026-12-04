@@ -319,12 +319,12 @@ func providerSupportsNativeCompaction(agent models.LLMConfig) bool {
 	}
 	switch agent.Provider {
 	case models.ProviderOpenAI:
-		spec, ok := models.LookupModel(models.ProviderOpenAI, agent.Model)
+		spec, ok := agent.ModelSpec()
 		return ok && spec.SupportsNativeCompaction
 	case models.ProviderAnthropic:
 		// Anthropic context management is a Messages capability. A transport
 		// override denotes a different concrete protocol and must not inherit it.
-		spec, ok := models.LookupModel(models.ProviderAnthropic, agent.Model)
+		spec, ok := agent.ModelSpec()
 		return strings.TrimSpace(agent.Transport) == "" && ok && spec.SupportsNativeCompaction
 	default:
 		return false
@@ -449,7 +449,7 @@ func requestBudgetForAgent(agent models.LLMConfig) requestBudget {
 	}
 	switch agent.Provider {
 	case models.ProviderAnthropic:
-		reserved = anthropicclient.CompactionOutputReserve(llmanthropic.OutputTokenBudget(agent.Model))
+		reserved = anthropicclient.CompactionOutputReserve(llmanthropic.OutputTokenBudgetForConfig(agent))
 		safety = limits.ContextWindow - limits.EffectiveHardLimit - reserved
 	}
 	if limits.ContextWindow < 32768 && reserved > limits.ContextWindow/4 && !(agent.Provider == models.ProviderOllama && agent.DefaultMaxTokens > 0) {
@@ -2035,7 +2035,7 @@ func unsupportedModelTransport(provider models.LLMProvider, authMethod models.Au
 }
 
 func unsupportedCatalogModel(agent models.LLMConfig) error {
-	if models.BuiltInModelSupportedForAuth(agent.Provider, agent.Model, agent.AuthMethod) {
+	if agent.SupportedForConnection() {
 		return nil
 	}
 	return fmt.Errorf("%s model %q is no longer supported for this connection; select a supported model in Models", agent.Provider, agent.Model)

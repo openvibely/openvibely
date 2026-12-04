@@ -77,7 +77,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     <button type="button" data-value="default" class="ov-menu-option w-full">Default</button>
     <button type="button" data-value="" class="ov-menu-option w-full">Auto</button>
     for _, model := range agents {
-     <button type="button" data-value={ model.ID } class="ov-menu-option w-full">{ model.Name }</button>
+     <button type="button" data-value={ model.ID } class="ov-menu-option w-full">{ model.ModelDisplayName() }</button>
     }
    </div>
    <div data-options="agent_definition_id">

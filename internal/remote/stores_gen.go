@@ -480,10 +480,12 @@ var paramNames = map[string]map[string][]string{
 	"LLMConfigs": {
 		"AdoptUnrefreshableOpenAIConnectionIfPrincipalMatches": {"modelID", "sourceID", "expectedRevision", "principalHash"},
 		"AdvanceCustomOAuthRevision":                           {"id"},
+		"AttachProviderConnection":                             {"configID", "name"},
 		"Create":                                               {"a"},
 		"Delete":                                               {"id"},
 		"DeleteBulk":                                           {"ids"},
 		"DeleteOAuthConnection":                                {"connectionID"},
+		"DeleteProviderConnection":                             {"id"},
 		"DisconnectLinkedOAuthConnection":                      {"modelID", "connectionID", "expectedRevision", "provider"},
 		"ExistsByID":                                           {"id"},
 		"GetByID":                                              {"id"},
@@ -491,6 +493,7 @@ var paramNames = map[string]map[string][]string{
 		"GetDefault":                                           {},
 		"GetDefaultID":                                         {},
 		"GetOAuthConnectionByID":                               {"id"},
+		"GetProviderConnection":                                {"id"},
 		"GetRuntimeSummary":                                    {"id", "name"},
 		"HasAny":                                               {},
 		"List":                                                 {},
@@ -501,6 +504,7 @@ var paramNames = map[string]map[string][]string{
 		"ListModelCardOptions":                                 {},
 		"ListOAuthConnections":                                 {"provider"},
 		"ListPickerOptions":                                    {},
+		"ListProviderConnections":                              {},
 		"ListRefreshableOAuth":                                 {},
 		"ListRuntimeSummaries":                                 {},
 		"ListTaskCreationSelectionOptions":                     {},
@@ -514,7 +518,10 @@ var paramNames = map[string]map[string][]string{
 		"OAuthProviderPresence":                             {},
 		"ReleaseOAuthRefreshLease":                          {"configID", "ownerToken"},
 		"RenameOAuthConnection":                             {"connectionID", "name"},
+		"RenameProviderConnection":                          {"id", "name"},
 		"ReplaceLinkedOAuthConnectionWithProfileIfRevision": {"modelID", "connectionID", "expectedRevision", "provider", "accessToken", "refreshToken", "expiresAt", "accountID", "displayName", "principalHash"},
+		"SaveProviderCatalog":                               {"id", "catalog", "source"},
+		"SetProviderDiscoveryError":                         {"id", "message"},
 		"TransferDefaultAndDelete":                          {"deleteID", "newDefaultID"},
 		"TryAcquireOAuthRefreshLease":                       {"configID", "ownerToken", "now", "leaseDuration"},
 		"Update":                                            {"a"},
@@ -3675,6 +3682,13 @@ func (s *LLMConfigStore) AdvanceCustomOAuthRevision(ctx context.Context, a1 stri
 	return s.local.AdvanceCustomOAuthRevision(ctx, a1)
 }
 
+func (s *LLMConfigStore) AttachProviderConnection(ctx context.Context, a1 string, a2 string) (r0 *models.ProviderConnection, r1 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "AttachProviderConnection", []any{a1, a2}, func() []any { r0, r1 = s.local.AttachProviderConnection(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.AttachProviderConnection(ctx, a1, a2)
+}
+
 func (s *LLMConfigStore) Create(ctx context.Context, a1 *models.LLMConfig) (r0 error) {
 	if s.r.Remote(ctx, "LLMConfigs", "Create", []any{a1}, func() []any { r0 = s.local.Create(ctx, a1); return []any{r0} }, &r0) {
 		return
@@ -3701,6 +3715,13 @@ func (s *LLMConfigStore) DeleteOAuthConnection(ctx context.Context, a1 string) (
 		return
 	}
 	return s.local.DeleteOAuthConnection(ctx, a1)
+}
+
+func (s *LLMConfigStore) DeleteProviderConnection(ctx context.Context, a1 string) (r0 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "DeleteProviderConnection", []any{a1}, func() []any { r0 = s.local.DeleteProviderConnection(ctx, a1); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.DeleteProviderConnection(ctx, a1)
 }
 
 func (s *LLMConfigStore) DisconnectLinkedOAuthConnection(ctx context.Context, a1 string, a2 string, a3 int64, a4 models.LLMProvider) (r0 bool, r1 error) {
@@ -3753,6 +3774,13 @@ func (s *LLMConfigStore) GetOAuthConnectionByID(ctx context.Context, a1 string) 
 		return
 	}
 	return s.local.GetOAuthConnectionByID(ctx, a1)
+}
+
+func (s *LLMConfigStore) GetProviderConnection(ctx context.Context, a1 string) (r0 *models.ProviderConnection, r1 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "GetProviderConnection", []any{a1}, func() []any { r0, r1 = s.local.GetProviderConnection(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.GetProviderConnection(ctx, a1)
 }
 
 func (s *LLMConfigStore) GetRuntimeSummary(ctx context.Context, a1 string, a2 string) (r0 *models.LLMConfig, r1 error) {
@@ -3823,6 +3851,13 @@ func (s *LLMConfigStore) ListPickerOptions(ctx context.Context) (r0 []models.LLM
 		return
 	}
 	return s.local.ListPickerOptions(ctx)
+}
+
+func (s *LLMConfigStore) ListProviderConnections(ctx context.Context) (r0 []models.ProviderConnection, r1 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "ListProviderConnections", []any{}, func() []any { r0, r1 = s.local.ListProviderConnections(ctx); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.ListProviderConnections(ctx)
 }
 
 func (s *LLMConfigStore) ListRefreshableOAuth(ctx context.Context) (r0 []models.LLMConfig, r1 error) {
@@ -3919,6 +3954,13 @@ func (s *LLMConfigStore) RenameOAuthConnection(ctx context.Context, a1 string, a
 	return s.local.RenameOAuthConnection(ctx, a1, a2)
 }
 
+func (s *LLMConfigStore) RenameProviderConnection(ctx context.Context, a1 string, a2 string) (r0 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "RenameProviderConnection", []any{a1, a2}, func() []any { r0 = s.local.RenameProviderConnection(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.RenameProviderConnection(ctx, a1, a2)
+}
+
 func (s *LLMConfigStore) ReplaceLinkedOAuthConnectionWithProfileIfRevision(ctx context.Context, a1 string, a2 string, a3 int64, a4 models.LLMProvider, a5 string, a6 string, a7 int64, a8 string, a9 string, a10 string) (r0 bool, r1 error) {
 	if s.r.Remote(ctx, "LLMConfigs", "ReplaceLinkedOAuthConnectionWithProfileIfRevision", []any{a1, a2, a3, a4, a5, a6, a7, a8, a9, a10}, func() []any {
 		r0, r1 = s.local.ReplaceLinkedOAuthConnectionWithProfileIfRevision(ctx, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)
@@ -3927,6 +3969,20 @@ func (s *LLMConfigStore) ReplaceLinkedOAuthConnectionWithProfileIfRevision(ctx c
 		return
 	}
 	return s.local.ReplaceLinkedOAuthConnectionWithProfileIfRevision(ctx, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)
+}
+
+func (s *LLMConfigStore) SaveProviderCatalog(ctx context.Context, a1 string, a2 []models.DiscoveredModel, a3 string) (r0 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "SaveProviderCatalog", []any{a1, a2, a3}, func() []any { r0 = s.local.SaveProviderCatalog(ctx, a1, a2, a3); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SaveProviderCatalog(ctx, a1, a2, a3)
+}
+
+func (s *LLMConfigStore) SetProviderDiscoveryError(ctx context.Context, a1 string, a2 string) (r0 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "SetProviderDiscoveryError", []any{a1, a2}, func() []any { r0 = s.local.SetProviderDiscoveryError(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SetProviderDiscoveryError(ctx, a1, a2)
 }
 
 func (s *LLMConfigStore) TransferDefaultAndDelete(ctx context.Context, a1 string, a2 string) (r0 error) {

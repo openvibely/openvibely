@@ -54,6 +54,7 @@ var writeMethods = map[string][]string{
 		"DeleteInsight", "DeleteKnowledge", "ExistingInsight", "UpdateStatus",
 	},
 	"LLMConfigs": {
+		"AttachProviderConnection", "SaveProviderCatalog", "RenameProviderConnection", "SetProviderDiscoveryError", "DeleteProviderConnection",
 		"AdoptUnrefreshableOpenAIConnectionIfPrincipalMatches", "AdvanceCustomOAuthRevision", "Create", "Delete",
 		"DeleteBulk", "DeleteOAuthConnection", "DisconnectLinkedOAuthConnection",
 		"MarkLinkedOAuthConnectionNeedsReauthIfRevision", "MarkOAuthNeedsReauthIfRevision",

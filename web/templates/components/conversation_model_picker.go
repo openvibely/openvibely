@@ -79,6 +79,9 @@ func pickerEfforts(c models.LLMConfig) string {
 	return strings.Join(models.ConversationEfforts(c), ",")
 }
 func pickerDefaultEffort(c models.LLMConfig) string {
+	if c.DiscoveryMetadata() != nil {
+		return c.EffectiveEffort()
+	}
 	if models.ValidConversationEffort(c, c.ReasoningEffort) {
 		return c.ReasoningEffort
 	}
@@ -87,3 +90,5 @@ func pickerDefaultEffort(c models.LLMConfig) string {
 	}
 	return ""
 }
+
+func pickerModelName(c models.LLMConfig) string { return c.ModelDisplayName() }

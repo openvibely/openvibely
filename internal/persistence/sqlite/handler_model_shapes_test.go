@@ -38,7 +38,7 @@ func assertCompactAgentPickerQueries(t *testing.T, statements []string, minQueri
 	queries := 0
 	for _, statement := range statements {
 		stmt := strings.ToLower(strings.Join(strings.Fields(statement), " "))
-		if !strings.Contains(stmt, " from agent_configs order by is_default desc, name asc") {
+		if !strings.Contains(stmt, " from agent_configs where discovery_visible = 1 order by is_default desc, name asc") {
 			continue
 		}
 		queries++
@@ -118,7 +118,7 @@ func assertChatModelStatusStatementsCompact(t *testing.T, statements []string) {
 			targetedLookupQueries++
 			continue
 		}
-		if strings.Contains(projection, "select id, name, provider, model, is_default, auth_method, max_workers, worker_timeout") && strings.Contains(stmt, "order by is_default desc, name asc") && !strings.Contains(stmt, " where ") {
+		if strings.Contains(projection, "select id, name, provider, model, is_default, auth_method, max_workers, worker_timeout") && strings.Contains(stmt, "order by is_default desc, name asc") && !strings.Contains(stmt[strings.LastIndex(stmt, " from agent_configs"):], " where ") {
 			runtimeListQueries++
 			continue
 		}
