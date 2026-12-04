@@ -86,6 +86,10 @@ func (h *Handler) ManagedInferenceAccount(c echo.Context) error {
 
 // Shared by the model settings page and the account usage scheduler.
 func (h *Handler) managedInferenceBalance(ctx context.Context, agent *models.LLMConfig) (map[string]any, error) {
+	return h.managedInferenceBalanceWithClient(ctx, agent, llmcustomauth.NewHTTPClient(10*time.Second, false))
+}
+
+func (h *Handler) managedInferenceBalanceWithClient(ctx context.Context, agent *models.LLMConfig, client *http.Client) (map[string]any, error) {
 	origin, token := managedinference.WorkspaceCredential()
 	workspace := token != ""
 	if !workspace {
@@ -95,8 +99,7 @@ func (h *Handler) managedInferenceBalance(ctx context.Context, agent *models.LLM
 		}
 		token = agent.OAuthAccessToken
 	}
-	client := llmcustomauth.NewHTTPClient(10*time.Second, false)
-	if !workspace && agent.ID != "" && agent.OAuthExpiresAt <= time.Now().Add(time.Minute).UnixMilli() {
+	if !workspace && agent.ID != "" && agent.OAuthExpiresAt > 0 && agent.OAuthExpiresAt <= time.Now().Add(time.Minute).UnixMilli() {
 		if err := h.refreshCustomCompatibleOAuth(ctx, agent, client, token); err != nil {
 			return nil, err
 		}

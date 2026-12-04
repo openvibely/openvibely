@@ -2,7 +2,11 @@ package handler
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
@@ -42,4 +46,36 @@ func TestManagedAccountIdentityGrouping(t *testing.T) {
 	saved, err := env.LLMConfigs.GetByID(ctx, configs[0].ID)
 	require.NoError(t, err)
 	require.Equal(t, "account-a", saved.OAuthAccountID)
+}
+
+type managedBalanceTransport func(*http.Request) (*http.Response, error)
+
+func (f managedBalanceTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestManagedBalanceUsesValidTokenWithoutRefresh(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+	for _, expiry := range []int64{0, time.Now().Add(time.Hour).UnixMilli()} {
+		t.Run(time.UnixMilli(expiry).String(), func(t *testing.T) {
+			env := teststores.New(t)
+			ctx := context.Background()
+			h := &Handler{llmConfigRepo: env.LLMConfigs}
+			cfg := &models.LLMConfig{Name: "Managed", Model: "model", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "valid-token", OAuthExpiresAt: expiry}
+			require.NoError(t, env.LLMConfigs.Create(ctx, cfg))
+			calls := 0
+			client := &http.Client{Transport: managedBalanceTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				require.Equal(t, "https://openvibely.ai/inference/v1/balance", r.URL.String())
+				require.Equal(t, "Bearer valid-token", r.Header.Get("Authorization"))
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"account_id":"balance-account","balance":{"included_micro_usd":1234567}}`))}, nil
+			})}
+			account, err := h.managedInferenceBalanceWithClient(ctx, cfg, client)
+			require.NoError(t, err)
+			require.Equal(t, 1, calls)
+			require.Equal(t, "balance-account", account["account_id"])
+			saved, err := env.LLMConfigs.GetByID(ctx, cfg.ID)
+			require.NoError(t, err)
+			require.Equal(t, "balance-account", saved.OAuthAccountID)
+			require.Equal(t, "valid-token", saved.OAuthAccessToken)
+		})
+	}
 }
