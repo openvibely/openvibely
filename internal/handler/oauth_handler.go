@@ -312,6 +312,9 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 	shutdownPreviousOAuthServer(oauthOwnerID)
 
 	modelsURL := h.modelsReturnURL(c, c.QueryParam("project_id"))
+	if agent.ProviderConnectionID != "" {
+		modelsURL = modelsReturnURLFromRequest(c.Request(), c.QueryParam("project_id"), h.buildAbsoluteURL(c, "/providers"))
+	}
 	// Redirect paths must match what the OAuth providers accept for their
 	// registered client IDs:
 	//   Anthropic: /callback   (matches http://localhost:<port>/callback pattern)
@@ -702,6 +705,14 @@ func (h *Handler) completeOAuthFlow(state, code string) oauthCompletionResult {
 		}
 	}
 
+	if flow.SetupID == "" {
+		ctx := oauthActorContext(context.Background(), flow.ActorUserID)
+		if cfg, err := h.llmConfigRepo.GetByID(ctx, flow.ConfigID); err == nil && cfg != nil && cfg.ProviderConnectionID != "" {
+			if p, err := h.llmConfigRepo.GetProviderConnection(ctx, cfg.ProviderConnectionID); err == nil && p != nil {
+				h.refreshProviderLater(ctx, *p, true)
+			}
+		}
+	}
 	return oauthCompletionResult{
 		Outcome:   oauthCompletionSucceeded,
 		Flow:      flow,

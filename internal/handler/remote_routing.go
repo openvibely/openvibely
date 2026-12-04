@@ -240,7 +240,7 @@ func (h *Handler) remoteServerURL(ctx context.Context, entityID string) string {
 }
 
 func modelManagementPath(path string) bool {
-	return path == "/models" || strings.HasPrefix(path, "/models/")
+	return path == "/models" || strings.HasPrefix(path, "/models/") || path == "/providers" || strings.HasPrefix(path, "/providers/")
 }
 
 // offlineWorkspace uses cached metadata only as an alias. Membership and access

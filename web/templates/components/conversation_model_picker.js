@@ -32,8 +32,8 @@
   railTabs.setAttribute("aria-orientation", "vertical");
   railTabs.setAttribute("aria-label", "Favorites and providers");
   manageBtn.type = "button";
-  manageBtn.setAttribute("aria-label", "Manage models");
-  manageBtn.title = "Manage models";
+  manageBtn.setAttribute("aria-label", "Manage providers");
+  manageBtn.title = "Manage providers";
   railFooter.append(manageBtn);
   railInner.append(railTabs, railFooter);
   rail.append(railInner);
@@ -180,6 +180,9 @@
         name: li.dataset.pickerName || li.textContent.trim(),
         model: li.dataset.pickerModel || "",
         provider: li.dataset.pickerProvider || "",
+        connection: li.dataset.pickerConnection || li.dataset.pickerProvider || "",
+        account: li.dataset.pickerAccount || "",
+        hidden: li.dataset.pickerHidden === "true",
         levels: (li.dataset.pickerEfforts || "").split(",").filter(Boolean),
         defaultEffort: li.dataset.pickerDefault || "",
         fast: li.dataset.pickerFast === "true",
@@ -527,7 +530,7 @@
   }
   function providers(all) {
     return [
-      ...new Set(all.filter((m) => m.provider).map((m) => m.provider)),
+      ...new Set(all.filter((m) => m.provider && !m.hidden).map((m) => m.connection)),
     ].sort();
   }
   function initialTabForCurrentModel() {
@@ -535,7 +538,7 @@
     const all = options(active);
     const m = current(active);
     if (!m || !m.provider || favorites[m.id]) return "pins";
-    return providers(all).includes(m.provider) ? m.provider : "pins";
+    return providers(all).includes(m.connection) ? m.connection : "pins";
   }
   function scrollSelectedIntoView() {
     window.openVibelyScrollIntoPanel?.(railTabs.querySelector('.ov-mp-rail-btn[aria-selected="true"]'));
@@ -654,7 +657,11 @@
       iconsLoaded === hasIcons &&
       railTabs.children.length === listProviders.length + 1 &&
       existing.length === listProviders.length &&
-      existing.every((p, i) => p === listProviders[i]);
+      existing.every((p, i) => {
+ const account=all.find(m => m.connection===p);
+ const title=account.account ? account.provider + " · " + account.account : account.provider;
+ return p===listProviders[i] && railTabs.querySelectorAll(".ov-mp-provider")[i].title===title;
+ });
     if (sameProviders) {
       syncRailSelection();
       return;
@@ -682,8 +689,10 @@
       b.setAttribute("role", "tab");
       b.dataset.tab = p;
       b.dataset.provider = p;
-      b.setAttribute("aria-label", p);
-      b.innerHTML = icons[p] || icons.__fallback || "";
+      const account = all.find((m) => m.connection === p);
+      b.title = account.account ? account.provider + " · " + account.account : account.provider;
+      b.setAttribute("aria-label", b.title);
+      b.innerHTML = icons[account.provider] || icons.__fallback || "";
       b.onpointerenter = (e) => {
         if (e.pointerType !== "touch" && !search.value.trim()) switchTab(p);
       };
@@ -696,7 +705,7 @@
   function renderList() {
     if (!active) return;
     const scroll = list.scrollTop,
-      all = options(active),
+      all = options(active).filter((m) => !m.hidden),
       q = search.value.trim().toLowerCase();
     const focused = list.contains(document.activeElement)
       ? document.activeElement
@@ -746,8 +755,9 @@
         list.append(el("div", "ov-mp-empty", "No pinned models yet"));
     } else {
       const group = sortModelsByName(
-        all.filter((m) => m.provider === activeTab),
+        all.filter((m) => m.connection === activeTab),
       );
+      if (group[0]?.account) list.append(el("div", "ov-mp-empty", group[0].account));
       group.forEach((m) => row(m, list));
       if (!group.length)
         list.append(el("div", "ov-mp-empty", "No models for this provider"));
@@ -1002,6 +1012,7 @@
       // The server owns the catalog. Only a concrete project has a project default.
       if (owner !== "__all_projects__" && !/^__repo_[a-f0-9]{16}$/.test(owner))
         params.set("project_id", project);
+      if (btn.dataset.currentValue) params.set("current_id", btn.dataset.currentValue);
       const response = await fetch("/conversation/model-options?" + params);
       if (!response.ok)
         throw Error("Could not refresh models. Reopen the picker to retry.");
@@ -1134,7 +1145,7 @@
     const btn = active;
     close(false);
     const navLink = document.querySelector(
-      '#appearance-settings-nav [data-nav-base="/models"], [data-nav-base="/models"]',
+      '#appearance-settings-nav [data-nav-base="/providers"], [data-nav-base="/providers"]',
     );
     if (navLink) {
       navLink.click();
@@ -1145,8 +1156,8 @@
       document.getElementById("project-selector")?.value ||
       "";
     const url = project
-      ? "/models?project_id=" + encodeURIComponent(project)
-      : "/models";
+      ? "/providers?project_id=" + encodeURIComponent(project)
+      : "/providers";
     window.location.assign(url);
   };
   panel.onpointerover = (e) => {

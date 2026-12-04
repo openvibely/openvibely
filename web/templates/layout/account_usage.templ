@@ -677,9 +677,9 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
     );
     if (a.needsReauth) {
       popup.append(el("div", "rail-usage-heading text-warning", "Reconnect required"));
-      popup.append(el("p", "rail-usage-meta", "Reconnect this account in Models to resume requests and usage updates."));
-      const reconnect = el("a", "btn btn-ghost btn-sm", "Reconnect in Models");
-      reconnect.href = "/models";
+      popup.append(el("p", "rail-usage-meta", "Reconnect this account in Providers to resume requests and usage updates."));
+      const reconnect = el("a", "btn btn-ghost btn-sm", "Reconnect in Providers");
+      reconnect.href = "/providers";
       reconnect.dataset.action = "reconnect";
       popup.append(reconnect);
     }

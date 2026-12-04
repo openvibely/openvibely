@@ -49,7 +49,7 @@ func (h *Handler) authorizeSharedDefinitionResource(c echo.Context) error {
 		return h.requireCurrentOrgAdmin(c)
 	}
 	protected := false
-	for _, root := range []string{"/agents", "/skills", "/models"} {
+	for _, root := range []string{"/agents", "/skills", "/models", "/providers"} {
 		if path == root || strings.HasPrefix(path, root+"/") {
 			protected = true
 			break
@@ -89,6 +89,7 @@ func organizationSettingsAccessResponse(c echo.Context) error {
 	}
 	section := map[string]string{
 		"/models":                "Models",
+		"/providers":             "Providers",
 		"/agents":                "Agents",
 		"/skills":                "Skills",
 		"/workers":               "Workers",

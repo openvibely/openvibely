@@ -94,7 +94,7 @@ var actModelAccount = defineAction("model.account", func(h *Handler, ctx context
 			return false, statusErr(http.StatusConflict, "OAuth account changed; reload and try again")
 		}
 	case "default":
-		if !models.BuiltInModelSupportedForAuth(cfg.Provider, cfg.Model, cfg.AuthMethod) {
+		if !cfg.SupportedForConnection() {
 			return false, statusErr(http.StatusBadRequest, "Select a supported model")
 		}
 		cfg.IsDefault = true
@@ -112,7 +112,7 @@ var actModelAccount = defineAction("model.account", func(h *Handler, ctx context
 			if err != nil {
 				return false, err
 			}
-			if replacement == nil || replacement.ID == cfg.ID || !models.BuiltInModelSupportedForAuth(replacement.Provider, replacement.Model, replacement.AuthMethod) {
+			if replacement == nil || replacement.ID == cfg.ID || !replacement.SupportedForConnection() {
 				return false, statusErr(http.StatusBadRequest, "Invalid new default model selection")
 			}
 			if err := h.llmConfigRepo.TransferDefaultAndDelete(ctx, cfg.ID, replacement.ID); err != nil {

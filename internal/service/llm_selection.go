@@ -169,7 +169,7 @@ func SelectLLM(complexity ComplexityResult, configs []models.LLMConfig) *LLMSele
 func SupportedSelectionConfigs(configs []models.LLMConfig) []models.LLMConfig {
 	result := make([]models.LLMConfig, 0, len(configs))
 	for _, cfg := range configs {
-		if models.BuiltInModelSupportedForAuth(cfg.Provider, cfg.Model, cfg.AuthMethod) {
+		if cfg.SupportedForConnection() {
 			result = append(result, cfg)
 		}
 	}

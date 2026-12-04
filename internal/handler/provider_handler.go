@@ -1,0 +1,271 @@
+package handler
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/a-h/templ"
+	"github.com/labstack/echo/v4"
+	llmcustomauth "github.com/openvibely/openvibely/internal/llm/customauth"
+	"github.com/openvibely/openvibely/internal/managedinference"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remote"
+	"github.com/openvibely/openvibely/internal/service/providerdiscovery"
+	"github.com/openvibely/openvibely/web/templates/pages"
+)
+
+func (h *Handler) ListProviders(c echo.Context) error {
+	c.Response().Header().Set("Cache-Control", "no-store")
+	connections, err := h.llmConfigRepo.ListProviderConnections(c.Request().Context())
+	if err != nil {
+		return err
+	}
+	for _, p := range connections {
+		h.refreshProviderLater(context.WithoutCancel(c.Request().Context()), p, false)
+	}
+	projectID, _ := h.getCurrentProjectID(c)
+	return h.renderCardBrowserPage(c, projectID, h.parseCardPageRequest(c), false,
+		pages.ProvidersContent(connections), func(projects []models.Project, id string) templ.Component {
+			return pages.ProvidersPage(projects, id, connections)
+		})
+}
+
+// Discovery never blocks a picker and retries at most once per five minutes.
+// Each Handler owns its work, so independent stores cannot share credentials.
+func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderConnection, force bool) {
+	if remote.RoutingServer(ctx) != "" {
+		return
+	}
+	if !force && p.FetchedAt != nil && time.Since(*p.FetchedAt) < 6*time.Hour {
+		return
+	}
+	h.providerRefreshMu.Lock()
+	if h.providerRefresh == nil {
+		h.providerRefresh = make(map[string]time.Time)
+	}
+	last, ok := h.providerRefresh[p.ID]
+	if ok && (last.IsZero() || (!force && time.Since(last) < 5*time.Minute)) {
+		h.providerRefreshMu.Unlock()
+		return
+	}
+	h.providerRefresh[p.ID] = time.Time{}
+	h.providerRefreshMu.Unlock()
+	go func() {
+		defer func() { h.providerRefreshMu.Lock(); h.providerRefresh[p.ID] = time.Now(); h.providerRefreshMu.Unlock() }()
+		work, cancel := context.WithTimeout(ctx, 45*time.Second)
+		defer cancel()
+		cfg, err := h.llmConfigRepo.GetByID(work, p.ConfigID)
+		if err != nil || cfg == nil {
+			return
+		}
+		if len(p.Catalog) == 0 {
+			fallback := providerdiscovery.Bundled(*cfg)
+			if len(fallback) > 0 {
+				_ = h.llmConfigRepo.SaveProviderCatalog(work, p.ID, fallback, "bundled")
+			}
+		}
+		private := cfg.Provider == models.ProviderOllama || openAICompatiblePresetUsesPrivateEndpoints(cfg.PresetSlug)
+		auth, parseErr := llmcustomauth.ParseConfig(cfg.CustomAuthConfigJSON)
+		if parseErr == nil {
+			private = private || auth.AllowPrivateEndpoints
+		}
+		if cfg.Provider == models.ProviderOpenAICompatible && cfg.PresetSlug == "openvibely" && cfg.AuthMethod == models.AuthMethodAPIKey {
+			_, cfg.APIKey = managedinference.WorkspaceCredential()
+		}
+		fetch := h.providerCatalogFetch
+		if fetch == nil {
+			fetch = (providerdiscovery.Client{HTTP: llmcustomauth.NewHTTPClient(25*time.Second, private)}).Fetch
+		}
+		catalog, err := fetch(work, *cfg)
+		if err != nil {
+			_ = h.llmConfigRepo.SetProviderDiscoveryError(work, p.ID, err.Error())
+			return
+		}
+		current, readErr := h.llmConfigRepo.GetByID(work, p.ConfigID)
+		if readErr != nil || current == nil || current.OAuthConnectionID != cfg.OAuthConnectionID || current.OAuthAccountID != cfg.OAuthAccountID || (cfg.PresetSlug != "openvibely" && current.APIKey != cfg.APIKey) {
+			return
+		}
+		if err = h.llmConfigRepo.SaveProviderCatalog(work, p.ID, catalog, "live"); err != nil {
+			_ = h.llmConfigRepo.SetProviderDiscoveryError(work, p.ID, "Could not save refreshed models.")
+		}
+	}()
+}
+
+func (h *Handler) RefreshProvider(c echo.Context) error {
+	p, err := h.llmConfigRepo.GetProviderConnection(c.Request().Context(), c.Param("id"))
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		return echo.NewHTTPError(404, "Provider connection not found")
+	}
+	h.refreshProviderLater(context.WithoutCancel(c.Request().Context()), *p, true)
+	return c.Redirect(http.StatusSeeOther, "/providers")
+}
+
+func (h *Handler) RenameProvider(c echo.Context) error {
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 8192)
+	if err := h.llmConfigRepo.RenameProviderConnection(c.Request().Context(), c.Param("id"), c.FormValue("name")); err != nil {
+		return echo.NewHTTPError(400, "Enter an account name of 1–160 characters")
+	}
+	return c.Redirect(http.StatusSeeOther, "/providers")
+}
+
+func (h *Handler) CreateProvider(c echo.Context) error {
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 16384)
+	if err := c.Request().ParseForm(); err != nil {
+		return echo.NewHTTPError(400, "Invalid connection")
+	}
+	name := strings.TrimSpace(c.FormValue("name"))
+	if name == "" || len(name) > 160 {
+		return echo.NewHTTPError(400, "Enter an account name of 1–160 characters")
+	}
+	auth := models.AuthMethod(c.FormValue("auth_method"))
+	if auth != models.AuthMethodAPIKey && auth != models.AuthMethodOAuth {
+		return echo.NewHTTPError(400, "Choose API key or OAuth")
+	}
+	cfg := &models.LLMConfig{Name: name, AuthMethod: auth, APIKey: strings.TrimSpace(c.FormValue("api_key"))}
+	kind := c.FormValue("provider")
+	switch kind {
+	case "openai", "anthropic", "gemini":
+		cfg.Provider = models.LLMProvider(kind)
+		for _, m := range models.ProviderModels(cfg.Provider) {
+			if models.BuiltInModelSupportedForAuth(cfg.Provider, m.ID, auth) {
+				cfg.Model = m.ID
+				break
+			}
+		}
+		if auth == models.AuthMethodAPIKey && cfg.APIKey == "" {
+			return echo.NewHTTPError(400, "API key is required")
+		}
+	case "openvibely":
+		cfg.Provider = models.ProviderOpenAICompatible
+		configureManagedInference(cfg)
+		cfg.Model = "pending-discovery"
+	case "ollama", "lmstudio", "vllm", "local":
+		if auth != models.AuthMethodAPIKey {
+			return echo.NewHTTPError(400, "Local connections use an optional API key")
+		}
+		endpoint := strings.TrimRight(strings.TrimSpace(c.FormValue("base_url")), "/")
+		if endpoint == "" {
+			switch kind {
+			case "ollama":
+				endpoint = "http://localhost:11434"
+			case "lmstudio":
+				endpoint = "http://localhost:1234/v1"
+			default:
+				endpoint = "http://localhost:8000/v1"
+			}
+		}
+		if _, err := llmcustomauth.ValidateEndpoint(endpoint, true); err != nil {
+			return echo.NewHTTPError(400, err.Error())
+		}
+		cfg.Model = "pending-discovery"
+		cfg.Provider = models.ProviderOpenAICompatible
+		cfg.BaseURL = endpoint
+		cfg.PresetSlug = kind
+		cfg.Transport = "chat_completions"
+		cfg.CustomAuthConfigJSON = llmcustomauth.MarshalConfig(llmcustomauth.Config{AllowPrivateEndpoints: true})
+		if kind == "ollama" {
+			cfg.Provider = models.ProviderOllama
+			cfg.OllamaBaseURL = endpoint
+		}
+	default:
+		return echo.NewHTTPError(400, "Unsupported provider")
+	}
+	if auth == models.AuthMethodOAuth {
+		cfg.APIKey = ""
+	}
+	// The connection name is independent of the internal, globally unique row name.
+	cfg.Name = fmt.Sprintf("%s · %d", name, time.Now().UnixNano())
+	if err := h.llmConfigRepo.Create(c.Request().Context(), cfg); err != nil {
+		return err
+	}
+	p, err := h.llmConfigRepo.AttachProviderConnection(c.Request().Context(), cfg.ID, name)
+	if err != nil {
+		_ = h.llmConfigRepo.Delete(c.Request().Context(), cfg.ID)
+		return err
+	}
+	h.refreshProviderLater(context.WithoutCancel(c.Request().Context()), *p, true)
+	h.syncAccountUsage()
+	return c.Redirect(http.StatusSeeOther, "/providers")
+}
+
+func (h *Handler) DeleteProvider(c echo.Context) error {
+	if c.FormValue("confirm") != "remove" {
+		return echo.NewHTTPError(400, "Confirm removal of this provider")
+	}
+	if err := h.llmConfigRepo.DeleteProviderConnection(c.Request().Context(), c.Param("id")); err != nil {
+		return echo.NewHTTPError(409, err.Error())
+	}
+	h.syncAccountUsage()
+	return c.Redirect(http.StatusSeeOther, "/providers")
+}
+func (h *Handler) UpdateProviderKey(c echo.Context) error {
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 16384)
+	p, err := h.llmConfigRepo.GetProviderConnection(c.Request().Context(), c.Param("id"))
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		return echo.NewHTTPError(404, "Provider not found")
+	}
+	cfg, err := h.llmConfigRepo.GetByID(c.Request().Context(), p.ConfigID)
+	if err != nil {
+		return err
+	}
+	if cfg == nil {
+		return echo.NewHTTPError(404, "Provider not found")
+	}
+	if cfg.AuthMethod != models.AuthMethodAPIKey || cfg.PresetSlug == "openvibely" {
+		return echo.NewHTTPError(400, "Reconnect this provider using OAuth")
+	}
+	key := strings.TrimSpace(c.FormValue("api_key"))
+	if key == "" {
+		return echo.NewHTTPError(400, "Enter the replacement API key")
+	}
+	cfg.APIKey = key
+	if err = h.llmConfigRepo.Update(c.Request().Context(), cfg); err != nil {
+		return err
+	}
+	h.refreshProviderLater(context.WithoutCancel(c.Request().Context()), *p, true)
+	return c.Redirect(http.StatusSeeOther, "/providers")
+}
+
+func (h *Handler) SetProviderDefault(c echo.Context) error {
+	configs, err := h.llmConfigRepo.ListPickerOptions(c.Request().Context())
+	if err != nil {
+		return err
+	}
+	for _, cfg := range configs {
+		if cfg.ProviderConnectionID == c.Param("id") && cfg.Model == c.FormValue("model") {
+			full, err := h.llmConfigRepo.GetByID(c.Request().Context(), cfg.ID)
+			if err != nil {
+				return err
+			}
+			if full == nil {
+				break
+			}
+			full.IsDefault = true
+			if err = h.llmConfigRepo.Update(c.Request().Context(), full); err != nil {
+				return err
+			}
+			return c.Redirect(http.StatusSeeOther, "/providers")
+		}
+	}
+	return echo.NewHTTPError(400, "Choose an available model from this account")
+}
+
+// RefreshProviderCatalogs runs after the owning server's scheduled token refresh.
+func (h *Handler) RefreshProviderCatalogs(ctx context.Context) {
+	connections, err := h.llmConfigRepo.ListProviderConnections(ctx)
+	if err != nil {
+		return
+	}
+	for _, p := range connections {
+		h.refreshProviderLater(ctx, p, false)
+	}
+}

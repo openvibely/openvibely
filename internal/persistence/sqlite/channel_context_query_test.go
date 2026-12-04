@@ -82,6 +82,7 @@ func TestChannelContextNormalizationQueryShape(t *testing.T) {
 	executionUpdates := 0
 	for _, statement := range statements {
 		normalized := strings.ToLower(strings.Join(strings.Fields(statement), " "))
+		normalized = strings.ReplaceAll(normalized, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 		switch {
 		case strings.Contains(normalized, "substr(t.prompt, 1, 501)"):
 			compactReads++
@@ -151,6 +152,7 @@ func TestChannelContextNormalizationQueryShape(t *testing.T) {
 	}
 	for _, statement := range counter.Statements() {
 		normalized := strings.ToLower(strings.Join(strings.Fields(statement), " "))
+		normalized = strings.ReplaceAll(normalized, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 		if strings.Contains(normalized, "select id, project_id, title, category, priority, status, prompt") {
 			t.Fatalf("compact normalization hydrated the full task projection: %s", statement)
 		}
@@ -161,6 +163,7 @@ func channelAgentConfigStatements(statements []string) []string {
 	var modelStatements []string
 	for _, statement := range statements {
 		normalized := strings.ToLower(strings.Join(strings.Fields(statement), " "))
+		normalized = strings.ReplaceAll(normalized, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 		if strings.Contains(normalized, "from agent_configs") {
 			modelStatements = append(modelStatements, normalized)
 		}

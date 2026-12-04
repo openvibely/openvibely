@@ -243,7 +243,7 @@ func ModelSupportsFastMode(provider LLMProvider, model string) bool {
 }
 
 func ValidServiceTier(agent LLMConfig, tier string) bool {
-	return tier == "" || (ModelSupportsFastMode(agent.Provider, agent.Model) && (tier == "priority" || tier == "default"))
+	return tier == "" || (agent.SupportsFastMode() && (tier == "priority" || tier == "default"))
 }
 
 func (a LLMConfig) EffectiveServiceTier() string {

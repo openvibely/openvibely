@@ -53,7 +53,7 @@ func (a *Adapter) Call(ctx context.Context, req llmcontracts.AgentRequest, workD
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if _, ok := models.LookupModel(models.ProviderGemini, strings.TrimSpace(req.Agent.Model)); !ok {
+	if !req.Agent.SupportedForConnection() {
 		return llmcontracts.AgentResult{}, fmt.Errorf("unsupported Gemini model %q", req.Agent.Model)
 	}
 	if a.execRepo != nil && req.ExecID != "" {
@@ -81,7 +81,7 @@ func (a *Adapter) Call(ctx context.Context, req llmcontracts.AgentRequest, workD
 }
 
 func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*geminiclient.Client, error) {
-	if !models.BuiltInModelSupportedForAuth(models.ProviderGemini, agent.Model, agent.AuthMethod) {
+	if !agent.SupportedForConnection() {
 		return nil, fmt.Errorf("Gemini model %q is not available with this authentication method", agent.Model)
 	}
 	var client *geminiclient.Client
@@ -231,12 +231,12 @@ func (a *Adapter) callStreaming(ctx context.Context, req llmcontracts.AgentReque
 
 func (a *Adapter) baseOptions(ctx context.Context, req llmcontracts.AgentRequest, workDir string) *geminiclient.Options {
 	resolved := contextlimits.Resolve(req.Agent)
-	spec, _ := models.LookupModel(models.ProviderGemini, req.Agent.Model)
+	spec, _ := req.Agent.ModelSpec()
 	_, summarizing := llmcontracts.SummarySystemPromptFromContext(ctx)
 	opts := &geminiclient.Options{
 		Model:                  strings.TrimSpace(req.Agent.Model),
 		WebSearchEnabled:       spec.SupportsWebSearch && !req.RawDirectPrompt && !req.LifecycleHookCall && req.SummaryInput == nil && !summarizing,
-		ReasoningEffort:        models.NormalizeModelEffort(req.Agent.Provider, req.Agent.Model, req.Agent.ReasoningEffort),
+		ReasoningEffort:        req.Agent.EffectiveEffort(),
 		MaxOutputTokens:        resolved.EffectiveOutputCap,
 		ContextWindow:          resolved.EffectiveInputWindow,
 		WorkDir:                effectiveWorkDir(workDir),
@@ -246,7 +246,13 @@ func (a *Adapter) baseOptions(ctx context.Context, req llmcontracts.AgentRequest
 		OnReplayChanged:        a.replayChangesSaver(ctx, req.ExecID),
 		OnToolBoundarySteering: llmcontracts.SteeringCallbackFromContext(ctx),
 	}
-	if models.ModelSupportsTemperature(req.Agent.Provider, req.Agent.Model) {
+	if meta := req.Agent.DiscoveryMetadata(); meta != nil && req.Agent.AuthMethod == models.AuthMethodOAuth {
+		if variant := meta.EffortModels[req.Agent.EffectiveEffort()]; variant != "" {
+			opts.Model = variant
+			opts.ReasoningEffort = ""
+		}
+	}
+	if spec.SupportsTemperature {
 		temperature := req.Agent.Temperature
 		opts.Temperature = &temperature
 	}

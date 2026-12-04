@@ -983,6 +983,13 @@ func (h *Handler) loadTaskDetailContentData(ctx context.Context, taskID string) 
 	executionMetrics, _ := h.execRepo.GetTaskExecutionMetrics(ctx, taskID)
 	schedules, _ := h.scheduleRepo.ListByTask(ctx, taskID)
 	agents, _ := h.llmConfigRepo.ListPickerOptions(ctx)
+	if task.AgentID != nil {
+		var retainErr error
+		agents, retainErr = h.retainProviderModelOption(ctx, agents, *task.AgentID)
+		if retainErr != nil {
+			applog.Infof("[handler] unable to load saved provider model: %v", retainErr)
+		}
+	}
 	attachments, _ := h.attachmentRepo.ListByTask(ctx, taskID)
 	generated, err := h.attachmentRepo.ListGeneratedFiles(ctx, task.ProjectID, taskID)
 	if err != nil {
@@ -3397,6 +3404,13 @@ func (h *Handler) getTaskThread(c echo.Context, detail *taskDetailContentData, s
 		hasEarlier = false
 	}
 	agents, _ := h.llmConfigRepo.ListPickerOptions(ctx)
+	if task.AgentID != nil {
+		var retainErr error
+		agents, retainErr = h.retainProviderModelOption(ctx, agents, *task.AgentID)
+		if retainErr != nil {
+			applog.Infof("[handler] unable to load saved provider model: %v", retainErr)
+		}
+	}
 
 	chatAttachmentsByExec := h.loadMessageAttachmentsForTask(ctx, task, executions, "GetTaskThread")
 

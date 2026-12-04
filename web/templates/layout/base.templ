@@ -247,7 +247,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 							var retained = entries.filter(function(entry) {
 								if (!entry || typeof entry.url !== 'string') return true;
 								try {
-									return new URL(entry.url, window.location.href).pathname !== '/models';
+									return !['/models', '/providers'].includes(new URL(entry.url, window.location.href).pathname);
 								} catch (_) {
 									return entry.url.split(/[?#]/, 1)[0] !== '/models';
 								}

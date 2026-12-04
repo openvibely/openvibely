@@ -426,6 +426,7 @@ type OAuthConnectionStore interface {
 
 // LLMConfigStore persists model configurations.
 type LLMConfigStore interface {
+	ProviderConnectionStore
 	OAuthRefreshStore
 	OAuthConnectionStore
 

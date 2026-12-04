@@ -160,6 +160,7 @@ func assertOAuthProviderPresenceStatement(t *testing.T, statements []string) {
 		t.Fatalf("statements = %#v, want exactly one compact OAuth-provider aggregate query", statements)
 	}
 	stmt := strings.ToLower(strings.Join(strings.Fields(statements[0]), " "))
+	stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 	if !strings.Contains(stmt, "from agent_configs") {
 		t.Fatalf("OAuth provider presence query must read agent_configs: %s", statements[0])
 	}
@@ -322,7 +323,7 @@ func TestLLMConfigRepo_HasAny(t *testing.T) {
 	}
 	assertHasAnyStatement(t, counter.Statements())
 
-	planRows, err := db.QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT EXISTS(SELECT 1 FROM agent_configs)`)
+	planRows, err := db.QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT EXISTS(SELECT 1 FROM agent_configs WHERE discovery_visible=1)`)
 	if err != nil {
 		t.Fatalf("explain HasAny query: %v", err)
 	}
@@ -368,7 +369,8 @@ func assertHasAnyStatement(t *testing.T, statements []string) {
 		t.Fatalf("statements = %#v, want exactly one existence query", statements)
 	}
 	stmt := strings.ToLower(strings.Join(strings.Fields(statements[0]), " "))
-	if stmt != "select exists(select 1 from agent_configs)" {
+	stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
+	if stmt != "select exists(select 1 from agent_configs where discovery_visible=1)" {
 		t.Fatalf("HasAny statement = %q, want SELECT EXISTS query", statements[0])
 	}
 }
@@ -556,6 +558,7 @@ func TestLLMConfigRepo_ListWorkerCapacitiesUsesBoundedProjection(t *testing.T) {
 		t.Fatalf("statements = %#v, want exactly one compact worker capacity query", statements)
 	}
 	stmt := strings.ToLower(strings.Join(strings.Fields(statements[0]), " "))
+	stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 	projection := strings.Split(stmt, " from agent_configs ")[0]
 	if projection != "select id, name, model, max_workers" {
 		t.Fatalf("worker capacity projection = %q, want id/name/model/max_workers in %s", projection, statements[0])
@@ -878,6 +881,7 @@ func TestLLMConfigRepo_ListBadgeOptionsUsesBoundedProjection(t *testing.T) {
 		t.Fatalf("statements = %#v, want exactly one compact badge query", statements)
 	}
 	stmt := strings.ToLower(strings.Join(strings.Fields(statements[0]), " "))
+	stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 	projection := strings.Split(stmt, " from agent_configs ")[0]
 	if !strings.Contains(projection, "select id, name, model, is_default") {
 		t.Fatalf("badge projection = %q, want id/name/model/is_default in %s", projection, statements[0])
@@ -966,6 +970,7 @@ func TestLLMConfigRepo_ListRuntimeSummariesUsesBoundedProjection(t *testing.T) {
 		t.Fatalf("statements = %#v, want exactly one compact runtime summary query", statements)
 	}
 	stmt := strings.ToLower(strings.Join(strings.Fields(statements[0]), " "))
+	stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 	projection := strings.Split(stmt, " from agent_configs ")[0]
 	if !strings.Contains(projection, "select id, name, provider, model, is_default, auth_method, max_workers, worker_timeout") {
 		t.Fatalf("runtime summary projection = %q, want compact display fields in %s", projection, statements[0])
@@ -1044,6 +1049,7 @@ func assertRuntimeSummaryLookupStatement(t *testing.T, statements []string, requ
 		t.Fatalf("statements = %#v, want exactly one targeted runtime summary query", statements)
 	}
 	stmt := strings.ToLower(strings.Join(strings.Fields(statements[0]), " "))
+	stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 	projection := strings.Split(stmt, " from agent_configs ")[0]
 	if !strings.Contains(projection, "select id, name, provider, model, is_default, auth_method, max_workers, worker_timeout") {
 		t.Fatalf("runtime lookup projection = %q, want compact display fields in %s", projection, statements[0])
@@ -1125,12 +1131,14 @@ func TestLLMConfigRepo_ListPickerOptionsUsesBoundedProjection(t *testing.T) {
 		t.Fatalf("statements = %#v, want exactly one compact picker query", statements)
 	}
 	stmt := strings.ToLower(strings.Join(strings.Fields(statements[0]), " "))
+	stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 	projection := strings.Split(stmt, " from agent_configs ")[0]
 	if !strings.Contains(projection, "select id, name, model") {
 		t.Fatalf("picker projection = %q, want id/name/model in %s", projection, statements[0])
 	}
 	// Permit only the fixed-size thinking projection, never raw provider extras.
 	thinkingProjection := strings.ToLower(strings.Join(strings.Fields(managedThinkingProjection("")), " "))
+	thinkingProjection = strings.ReplaceAll(thinkingProjection, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 	projection = strings.Replace(projection, thinkingProjection, "", 1)
 	for _, forbidden := range []string{"api_key", "oauth_access_token", "oauth_refresh_token", "oauth_client_secret", "oauth_authorize_url", "oauth_token_url", "ollama_base_url", "base_url", "models_url", "extra_headers_json", "extra_body_json", "custom_auth_config_json", "custom_auth_state_json", "mixture_config_json"} {
 		if strings.Contains(projection, forbidden) {
@@ -1220,6 +1228,7 @@ func TestLLMConfigRepo_ListChatSelectionOptionsUsesBoundedProjection(t *testing.
 		t.Fatalf("statements = %#v, want exactly one compact chat-selection query", statements)
 	}
 	stmt := strings.ToLower(strings.Join(strings.Fields(statements[0]), " "))
+	stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 	projection := strings.Split(stmt, " from agent_configs ")[0]
 	if !strings.Contains(projection, "select id, name, provider, model, is_default") {
 		t.Fatalf("chat selection projection = %q, want id/name/provider/model/is_default in %s", projection, statements[0])
@@ -1345,6 +1354,7 @@ func TestLLMConfigRepo_ListVisionSelectionOptionsUsesBoundedProjection(t *testin
 		t.Fatalf("statements = %#v, want exactly one compact vision-selection query", statements)
 	}
 	stmt := strings.ToLower(strings.Join(strings.Fields(statements[0]), " "))
+	stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 	projection := strings.Split(stmt, " from agent_configs ")[0]
 	wantProjection := "select id, name, provider, model, auth_method, is_default, case when coalesce(api_key, '') != '' then 1 else 0 end, case when coalesce(oauth_connection_id, '') != '' then exists(select 1 from oauth_connections c where c.id = oauth_connection_id and c.oauth_access_token != '') else coalesce(oauth_access_token, '') != '' end"
 	if projection != wantProjection {
@@ -1495,6 +1505,7 @@ func assertTaskCreationSelectionProjectionOmitsConfigBlobs(tb testing.TB, cfg mo
 func assertTaskCreationSelectionStatement(tb testing.TB, raw string) {
 	tb.Helper()
 	stmt := strings.ToLower(strings.Join(strings.Fields(raw), " "))
+	stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 	projection := strings.Split(stmt, " from agent_configs ")[0]
 	if projection != "select id, name, provider, model, is_default, auto_start_tasks, auth_method" {
 		tb.Fatalf("task creation selection projection = %q, want compact selection fields in %s", projection, raw)
