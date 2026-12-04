@@ -113,6 +113,26 @@ func (r *LLMConfigRepo) SetProviderDiscoveryError(ctx context.Context, id, messa
 	})
 	return err
 }
+
+// Diagnostics belong to the same credential generation as the request.
+func (r *LLMConfigRepo) SetProviderDiscoveryErrorIfCurrent(ctx context.Context, id, message, fingerprint string) error {
+	if len(message) > 512 {
+		message = message[:512]
+	}
+	_, err := authorizedCredentialWrite(ctx, r.db, func(tx sqlExecutor) (bool, error) {
+		var current models.LLMConfig
+		err := scanLLMConfig(tx.QueryRowContext(ctx, `SELECT `+llmConfigColumns+` FROM agent_configs a LEFT JOIN oauth_connections c ON c.id=a.oauth_connection_id AND c.provider=a.provider AND a.auth_method=? WHERE a.id=(SELECT config_id FROM provider_connections WHERE id=?)`, models.AuthMethodOAuth, id), &current)
+		if err != nil {
+			return false, err
+		}
+		if fingerprint == "" || current.DiscoveryFingerprint() != fingerprint {
+			return false, persistence.ErrProviderDiscoveryStale
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE provider_connections SET last_error=? WHERE id=?`, message, id)
+		return err == nil, err
+	})
+	return err
+}
 func (r *LLMConfigRepo) RenameProviderConnection(ctx context.Context, id, name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 160 {
@@ -134,6 +154,15 @@ func (r *LLMConfigRepo) RenameProviderConnection(ctx context.Context, id, name s
 }
 
 func (r *LLMConfigRepo) SaveProviderCatalog(ctx context.Context, id string, catalog []models.DiscoveredModel, source string) error {
+	return r.saveProviderCatalog(ctx, id, catalog, source, "")
+}
+func (r *LLMConfigRepo) SaveProviderCatalogIfCurrent(ctx context.Context, id string, catalog []models.DiscoveredModel, source, fingerprint string) error {
+	if fingerprint == "" {
+		return persistence.ErrProviderDiscoveryStale
+	}
+	return r.saveProviderCatalog(ctx, id, catalog, source, fingerprint)
+}
+func (r *LLMConfigRepo) saveProviderCatalog(ctx context.Context, id string, catalog []models.DiscoveredModel, source, fingerprint string) error {
 	if len(catalog) == 0 {
 		return fmt.Errorf("cannot replace catalog with an empty result")
 	}
@@ -155,6 +184,15 @@ func (r *LLMConfigRepo) SaveProviderCatalog(ctx context.Context, id string, cata
 	var seed, name, previousSource string
 	if err = tx.QueryRowContext(ctx, `SELECT config_id,name,catalog_source FROM provider_connections WHERE id=?`, id).Scan(&seed, &name, &previousSource); err != nil {
 		return err
+	}
+	if fingerprint != "" {
+		var current models.LLMConfig
+		if err = scanLLMConfig(tx.QueryRowContext(ctx, `SELECT `+llmConfigColumns+` FROM agent_configs a LEFT JOIN oauth_connections c ON c.id=a.oauth_connection_id AND c.provider=a.provider AND a.auth_method=? WHERE a.id=?`, models.AuthMethodOAuth, seed), &current); err != nil {
+			return err
+		}
+		if current.DiscoveryFingerprint() != fingerprint {
+			return persistence.ErrProviderDiscoveryStale
+		}
 	}
 	// Never downgrade a successful account-specific snapshot to bundled data.
 	if source == "bundled" && previousSource == "live" {

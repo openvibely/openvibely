@@ -49,7 +49,7 @@ func TestNewModelIgnoresProjectDestination(t *testing.T) {
 			listRequest.Header.Set("HX-Request", "true")
 			e.ServeHTTP(list, listRequest)
 			require.Equal(t, http.StatusOK, list.Code, list.Body.String())
-			require.Contains(t, list.Body.String(), name)
+			require.Contains(t, list.Body.String(), "Add provider")
 
 			for _, provider := range []string{"openai", "anthropic"} {
 				response := httptest.NewRecorder()

@@ -957,3 +957,54 @@ func TestBrowserFunctional_TaskDraftDoesNotSaveChatModel(t *testing.T) {
 	defer srv.Close()
 	runHeadlessChromeCDPFixture(t, chrome, srv.URL, "task draft preference isolation", 1200, 900, 15*time.Second)
 }
+
+func TestBrowserFunctional_SavedHiddenAccountModel(t *testing.T) {
+	chrome := testChromePath(t)
+	personal := models.LLMConfig{ID: "personal", Name: "Personal", Provider: models.ProviderOpenAI, Model: "gpt-5.5", ProviderConnectionID: "personal-account", ProviderConnectionName: "Personal", DiscoveryVisible: true}
+	work := personal
+	work.ID = "work"
+	work.ProviderConnectionID = "work-account"
+	work.ProviderConnectionName = "Work"
+	work.DiscoveryVisible = false
+	var content bytes.Buffer
+	if err := ChatInputForm(ChatInputFormConfig{FormID: "chat-form", InputID: "message", TargetID: "messages", PostEndpoint: "/chat/send", ProjectID: "test", Agents: []models.LLMConfig{personal}, SelectedAgentID: "default", ShowModelSelector: true}).Render(t.Context(), &content); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/conversation/model-settings":
+			if r.Method != http.MethodGet {
+				t.Error("restoring a selection must not rewrite it")
+			}
+			fmt.Fprint(w, `{"agent_id":"work","reasoning_effort":"high"}`)
+			return
+		case "/conversation/model-options":
+			if r.URL.Query().Get("current_id") != "work" {
+				t.Error("must request the saved account identity")
+			}
+			if err := ComposerModelOptions([]models.LLMConfig{personal, work}, personal.ID).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+			return
+		case "/ui/model-favorites":
+			fmt.Fprint(w, `{"work":true}`)
+			return
+		}
+		fmt.Fprint(w, `<!doctype html><html><body data-test-result="pending"><script>localStorage.clear();window.htmx={process:function(){}};</script>`+content.String()+`<script>
+(async()=>{try{
+ const picker=document.getElementById('chat-form-agent-select');
+ await picker._ovModelState.ready;
+ if(picker._ovModelState.error)throw Error(picker._ovModelState.error);
+ if(document.querySelector('[name="agent_id"]').value!=='work')throw Error('silently switched to Personal');
+ const saved=picker.parentElement.querySelector('li[data-value="work"]');
+ if(!saved||saved.dataset.pickerAccount!=='Work'||saved.dataset.pickerHidden!=='true')throw Error('saved account metadata lost');
+ document.body.dataset.testResult='pass';
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack;}})();
+</script></body></html>`)
+	}))
+	defer srv.Close()
+	runHeadlessChromeCDPFixture(t, chrome, srv.URL, "saved hidden account model", 1200, 900, 15*time.Second)
+}

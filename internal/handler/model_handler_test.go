@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -137,20 +136,8 @@ func TestModelsPageKeepsOAuthAccountActionsInEditorNotModelCards(t *testing.T) {
 		t.Fatalf("models status = %d, body=%s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"OAuth account", cfg.Name, cfg.OAuthConnectionID, `id="model_oauth_connection_badge"`, `id="model_oauth_connection_action"`, "Connect OAuth", `'/models/oauth/setup'`} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("models page missing editor-owned OAuth value %q", want)
-		}
-	}
-	for _, unwanted := range []string{
-		"oauth-accounts-heading", "OAuth Accounts", "Move selected models", "/rename", "Delete account",
-		`href="/models/` + cfg.ID + `/oauth/initiate"`,
-		`hx-post="/models/` + cfg.ID + `/oauth/disconnect"`,
-		"Reconnect account", "Disconnect account",
-	} {
-		if strings.Contains(body, unwanted) {
-			t.Fatalf("models page unexpectedly rendered model-card OAuth action %q", unwanted)
-		}
+	if !strings.Contains(body, "Add provider") || strings.Contains(body, "model_oauth_connection_badge") {
+		t.Fatal("legacy bookmark exposed the model editor")
 	}
 	if strings.Contains(body, "secret-access") || strings.Contains(body, "secret-refresh") {
 		t.Fatal("Models page exposed OAuth credentials")
@@ -1212,34 +1199,6 @@ func TestCreateModel_Haiku55PersistsOAuthSelection(t *testing.T) {
 		}
 	}
 	t.Fatal("Haiku 5.5 OAuth configuration was not saved")
-}
-
-func TestModelsPage_Haiku55HidesTemperatureOption(t *testing.T) {
-	_, e, _ := setupTestHandler(t)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/models?project_id=default", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /models: status %d: %s", rec.Code, rec.Body.String())
-	}
-	body := html.UnescapeString(rec.Body.String())
-	modelAt := strings.Index(body, `"value":"claude-haiku-5-5"`)
-	if modelAt < 0 {
-		t.Fatal("Haiku 5.5 is missing from the model choices")
-	}
-	modelEnd := strings.Index(body[modelAt:], "}")
-	if modelEnd < 0 {
-		t.Fatal("Haiku 5.5 model choice is malformed")
-	}
-	modelOption := body[modelAt : modelAt+modelEnd]
-	if !strings.Contains(modelOption, `"defaultEffort":"medium"`) {
-		t.Fatalf("Haiku 5.5 choice has no medium default effort: %s", modelOption)
-	}
-	if !strings.Contains(modelOption, `"temperature":false`) {
-		t.Fatalf("Haiku 5.5 choice must hide temperature: %s", modelOption)
-	}
-	if !strings.Contains(modelOption, `"oauth":true`) {
-		t.Fatalf("Haiku 5.5 choice must be available for OAuth: %s", modelOption)
-	}
 }
 
 func TestCreateModel_HTMXRejectsDuplicateNormalizedNameWithoutInsert(t *testing.T) {
@@ -2371,8 +2330,8 @@ func TestModelMutations_HTMXReturnRefreshedList(t *testing.T) {
 	createRec := httptest.NewRecorder()
 	e.ServeHTTP(createRec, createReq)
 	statementCounter.SetEnabled(false)
-	assertRefreshedModelsResponse(t, createRec, "Mutation Created Model", "Large Custom Provider", "0 / 2 active")
-	require.Equal(t, 1, statementCounter.Snapshot().ModelCardReads)
+	assertRefreshedModelsResponse(t, createRec, "Add provider")
+	require.Zero(t, statementCounter.Snapshot().ModelCardReads)
 	require.Zero(t, statementCounter.Snapshot().ModelFullCatalogReads)
 	assertNotContains(t, createRec, largePayload)
 	assertNotContains(t, createRec, "secret-api-key")
@@ -2404,8 +2363,8 @@ func TestModelMutations_HTMXReturnRefreshedList(t *testing.T) {
 	statementCounter.SetEnabled(true)
 	updateRec := htmxPut(e, "/models/"+created.ID, updateForm)
 	statementCounter.SetEnabled(false)
-	assertRefreshedModelsResponse(t, updateRec, "Mutation Updated Model", "Large Custom Provider", "0 / 3 active")
-	require.Equal(t, 1, statementCounter.Snapshot().ModelCardReads)
+	assertRefreshedModelsResponse(t, updateRec, "Add provider")
+	require.Zero(t, statementCounter.Snapshot().ModelCardReads)
 	require.Zero(t, statementCounter.Snapshot().ModelFullCatalogReads)
 	assertNotContains(t, updateRec, largePayload)
 
@@ -2413,8 +2372,8 @@ func TestModelMutations_HTMXReturnRefreshedList(t *testing.T) {
 	statementCounter.SetEnabled(true)
 	defaultRec := htmxPost(e, "/models/"+created.ID+"/set-default", nil)
 	statementCounter.SetEnabled(false)
-	assertRefreshedModelsResponse(t, defaultRec, "Mutation Updated Model", "Large Custom Provider", "data-model-is-default=\"true\"")
-	require.Equal(t, 1, statementCounter.Snapshot().ModelCardReads)
+	assertRefreshedModelsResponse(t, defaultRec, "Add provider")
+	require.Zero(t, statementCounter.Snapshot().ModelCardReads)
 	require.Zero(t, statementCounter.Snapshot().ModelFullCatalogReads)
 	assertNotContains(t, defaultRec, largePayload)
 
@@ -2425,10 +2384,10 @@ func TestModelMutations_HTMXReturnRefreshedList(t *testing.T) {
 	if deleteRec.Code != http.StatusOK {
 		t.Fatalf("delete HTMX response code = %d, want %d: %s", deleteRec.Code, http.StatusOK, deleteRec.Body.String())
 	}
-	if body := deleteRec.Body.String(); !strings.Contains(body, "models-container") || strings.Contains(body, "Mutation Updated Model") {
+	if body := deleteRec.Body.String(); !strings.Contains(body, "providers-container") || strings.Contains(body, "Mutation Updated Model") {
 		t.Errorf("delete HTMX response did not contain the refreshed model list: %s", body)
 	}
-	require.Equal(t, 1, statementCounter.Snapshot().ModelCardReads)
+	require.Zero(t, statementCounter.Snapshot().ModelCardReads)
 	require.Zero(t, statementCounter.Snapshot().ModelFullCatalogReads)
 	assertNotContains(t, deleteRec, largePayload)
 
@@ -2449,8 +2408,8 @@ func assertRefreshedModelsResponse(t *testing.T, rec *httptest.ResponseRecorder,
 		t.Fatalf("HTMX response code = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "models-container") {
-		t.Fatalf("HTMX response missing models-container: %s", body)
+	if !strings.Contains(body, "providers-container") {
+		t.Fatalf("HTMX response missing providers-container: %s", body)
 	}
 	for _, value := range expected {
 		if !strings.Contains(body, value) {
@@ -4457,8 +4416,8 @@ func TestCreateModel_HTMX_NoNavigationPreservesProjectContext(t *testing.T) {
 	}
 	// Response should contain the updated models list for in-place swap.
 	body := rec.Body.String()
-	if !strings.Contains(body, "models-container") {
-		t.Errorf("HTMX response should contain models-container div for in-place swap")
+	if !strings.Contains(body, "providers-container") {
+		t.Errorf("HTMX response should contain providers-container div for in-place swap")
 	}
 }
 

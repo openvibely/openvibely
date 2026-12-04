@@ -414,7 +414,22 @@
         throw Error("Could not load effort. Reopen the picker to retry.");
       const data = await response.json();
       if (initial && data.agent_id !== undefined) {
-        const selected = options(btn).find((item) => item.id === data.agent_id);
+        let selected = options(btn).find((item) => item.id === data.agent_id);
+        if (!selected && data.agent_id && data.agent_id !== "auto" && data.agent_id !== "default") {
+          // A saved account/model can disappear from discovery without being
+          // deleted. Retrieve that exact identity rather than choosing a peer.
+          const params = catalogParams(btn, modelProject(btn));
+          params.set("current_id", data.agent_id);
+          const catalog = await fetch("/conversation/model-options?" + params);
+          if (!catalog.ok) throw Error("Could not restore the saved model. Retry before sending.");
+          const fragment = document.createElement("div");
+          fragment.innerHTML = await catalog.text();
+          const entry = [...fragment.querySelectorAll("li")].find(li => li.dataset.value === data.agent_id);
+          if (token !== s.loadToken) return;
+          if (entry) btn.parentElement.querySelector(".chat-custom-select-options").append(entry);
+          selected = options(btn).find(item => item.id === data.agent_id);
+          if (!selected) throw Error("Saved model is unavailable. Choose a model before sending.");
+        }
         if (selected) {
           m = selected;
           if (token === s.loadToken) {
@@ -998,6 +1013,16 @@
     s.catalogReady = ready;
     return ready;
   }
+  function catalogParams(btn, project) {
+    const remote = project.match(/^r-([a-f0-9]{16})-(.*)$/);
+    const owner = remote ? remote[2] : project;
+    const params = new URLSearchParams({server_id: remote ? remote[1] : "local"});
+    // The server owns the catalog. Only a concrete project has a project default.
+    if (owner !== "__all_projects__" && !/^__repo_[a-f0-9]{16}$/.test(owner))
+      params.set("project_id", project);
+    if (btn.dataset.currentValue) params.set("current_id", btn.dataset.currentValue);
+    return params;
+  }
   async function refreshModelCatalog(btn, project) {
     const s = state(btn);
     const token = (btn._ovCatalogToken || 0) + 1;
@@ -1006,13 +1031,7 @@
       ".chat-custom-select-options",
     );
     try {
-      const remote = project.match(/^r-([a-f0-9]{16})-(.*)$/);
-      const owner = remote ? remote[2] : project;
-      const params = new URLSearchParams({server_id: remote ? remote[1] : "local"});
-      // The server owns the catalog. Only a concrete project has a project default.
-      if (owner !== "__all_projects__" && !/^__repo_[a-f0-9]{16}$/.test(owner))
-        params.set("project_id", project);
-      if (btn.dataset.currentValue) params.set("current_id", btn.dataset.currentValue);
+      const params = catalogParams(btn, project);
       const response = await fetch("/conversation/model-options?" + params);
       if (!response.ok)
         throw Error("Could not refresh models. Reopen the picker to retry.");

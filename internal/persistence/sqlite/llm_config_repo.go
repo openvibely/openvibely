@@ -24,7 +24,7 @@ const llmConfigColumns = `a.id, a.name, a.provider, a.model, a.reasoning_effort,
 	a.max_workers, a.worker_timeout, a.oauth_client_id, a.oauth_client_secret, a.oauth_authorize_url, a.oauth_token_url, a.oauth_scopes, COALESCE((SELECT anchor.ollama_base_url FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.ollama_base_url), COALESCE((SELECT anchor.base_url FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.base_url), a.transport, a.preset_slug, COALESCE((SELECT anchor.models_url FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.models_url), COALESCE((SELECT anchor.auth_header_name FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.auth_header_name), COALESCE((SELECT anchor.auth_header_value_prefix FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.auth_header_value_prefix), COALESCE((SELECT anchor.extra_headers_json FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.extra_headers_json), a.extra_body_json, a.default_max_tokens, a.context_window, a.compaction_threshold, a.provider_context_window, a.provider_max_output_tokens, a.token_exchange_format, a.token_refresh_format, COALESCE((SELECT anchor.custom_auth_config_json FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.custom_auth_config_json), COALESCE((SELECT anchor.custom_auth_state_json FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.custom_auth_state_json), a.oauth_config_revision, a.mixture_config_json, a.auto_start_tasks, a.model_capabilities_json,
 	COALESCE(a.oauth_connection_id, ''), COALESCE(c.name, ''), COALESCE(c.provider, ''),
 	COALESCE(c.oauth_access_token, ''), COALESCE(c.oauth_refresh_token, ''), COALESCE(c.oauth_expires_at, 0),
-		COALESCE(c.oauth_account_id, ''), COALESCE(c.oauth_needs_reauth, 1), COALESCE(c.oauth_revision, -1), COALESCE(c.oauth_provider_display_name, ''), a.provider_connection_id, COALESCE((SELECT name FROM provider_connections pc WHERE pc.id = a.provider_connection_id), ''), a.discovered_model_json, a.discovery_visible`
+		COALESCE(c.oauth_account_id, ''), COALESCE(c.oauth_needs_reauth, 1), COALESCE(c.oauth_revision, -1), COALESCE(c.oauth_provider_display_name, ''), a.provider_connection_id, COALESCE((SELECT name FROM provider_connections pc WHERE pc.id = a.provider_connection_id), ''), a.discovered_model_json, a.discovery_visible, COALESCE((SELECT discovery_revision FROM provider_connections pc WHERE pc.id=a.provider_connection_id),0)`
 
 // llmConfigCardColumns is the bounded Models-page projection. Credential bodies,
 // edit-only endpoint settings, request JSON, custom-auth JSON, and full mixture
@@ -111,7 +111,7 @@ func scanLLMConfig(row interface{ Scan(dest ...any) error }, a *models.LLMConfig
 		&a.DefaultMaxTokens, &a.ContextWindow, &a.CompactionThreshold, &a.ProviderContextWindow, &a.ProviderMaxOutputTokens, &a.TokenExchangeFormat, &a.TokenRefreshFormat, &a.CustomAuthConfigJSON, &a.CustomAuthStateJSON, &a.OAuthConfigRevision, &a.MixtureConfigJSON, &a.AutoStartTasks, &a.ModelCapabilitiesJSON,
 		&a.OAuthConnectionID, &a.OAuthConnectionName, &connectionProvider,
 		&connectionAccessToken, &connectionRefreshToken, &connectionExpiresAt,
-		&connectionAccountID, &connectionNeedsReauth, &connectionRevision, &a.OAuthProviderDisplayName, &a.ProviderConnectionID, &a.ProviderConnectionName, &a.DiscoveredModelJSON, &a.DiscoveryVisible); err != nil {
+		&connectionAccountID, &connectionNeedsReauth, &connectionRevision, &a.OAuthProviderDisplayName, &a.ProviderConnectionID, &a.ProviderConnectionName, &a.DiscoveredModelJSON, &a.DiscoveryVisible, &a.DiscoveryRevision); err != nil {
 		return err
 	}
 	if a.OAuthConnectionID == "" {
@@ -282,7 +282,7 @@ func (r *LLMConfigRepo) ListUnrefreshableOpenAIOAuth(ctx context.Context) ([]per
 
 func (r *LLMConfigRepo) HasAny(ctx context.Context) (bool, error) {
 	var exists bool
-	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_configs WHERE discovery_visible=1)`).Scan(&exists)
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_configs WHERE discovery_visible=1 OR is_default=1)`).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("checking model configs exist: %w", err)
 	}
@@ -485,7 +485,7 @@ func (r *LLMConfigRepo) ListModelCardOptions(ctx context.Context) ([]models.LLMC
 func (r *LLMConfigRepo) ListPickerOptions(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+llmConfigPickerColumns+`
-					 FROM agent_configs WHERE discovery_visible = 1 ORDER BY is_default DESC, name ASC`)
+					 FROM agent_configs WHERE discovery_visible = 1 OR is_default = 1 ORDER BY is_default DESC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing model picker options: %w", err)
 	}
@@ -509,7 +509,7 @@ func (r *LLMConfigRepo) ListPickerOptions(ctx context.Context) ([]models.LLMConf
 func (r *LLMConfigRepo) ListChatSelectionOptions(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+llmConfigChatSelectionColumns+`
-					 FROM agent_configs WHERE discovery_visible=1 ORDER BY is_default DESC, name ASC`)
+					 FROM agent_configs WHERE discovery_visible=1 OR is_default=1 ORDER BY is_default DESC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing chat model selection options: %w", err)
 	}
@@ -534,7 +534,7 @@ func (r *LLMConfigRepo) ListChatSelectionOptions(ctx context.Context) ([]models.
 func (r *LLMConfigRepo) ListVisionSelectionOptions(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+llmConfigVisionSelectionColumns+`
-					 FROM agent_configs WHERE discovery_visible=1 ORDER BY is_default DESC, name ASC`)
+					 FROM agent_configs WHERE discovery_visible=1 OR is_default=1 ORDER BY is_default DESC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing vision model selection options: %w", err)
 	}
@@ -569,7 +569,7 @@ func (r *LLMConfigRepo) ListVisionSelectionOptions(ctx context.Context) ([]model
 func (r *LLMConfigRepo) ListTaskCreationSelectionOptions(ctx context.Context) ([]models.LLMConfig, error) {
 	rows, err := r.db.QueryContext(ctx,
 		`SELECT `+llmConfigTaskCreationSelectionColumns+`
-					 FROM agent_configs WHERE discovery_visible=1 ORDER BY is_default DESC, name ASC`)
+					 FROM agent_configs WHERE discovery_visible=1 OR is_default=1 ORDER BY is_default DESC, name ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing task creation model selection options: %w", err)
 	}

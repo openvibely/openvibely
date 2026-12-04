@@ -3,12 +3,9 @@ package handler
 import (
 	"context"
 	"fmt"
-	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"regexp"
-	"strings"
 	"testing"
 	"time"
 
@@ -20,37 +17,6 @@ import (
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
-
-func TestCardCursorLocalHTTPContinuationAndRefresh(t *testing.T) {
-	_, e, _, stores := setupTestHandlerWithStores(t)
-	for i := 0; i < 65; i++ {
-		require.NoError(t, stores.LLMConfigs.Create(t.Context(), &models.LLMConfig{Name: fmt.Sprintf("Cursor model %03d", i), Provider: models.ProviderTest, Model: "cursor"}))
-	}
-	// Full initial render supplies its cursor in markup (not just an HTTP header).
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/models?search=Cursor+model", nil))
-	require.Equal(t, 200, rec.Code, rec.Body.String())
-	match := regexp.MustCompile(`data-card-pagination-cursor="([^"]+)"`).FindStringSubmatch(rec.Body.String())
-	require.Len(t, match, 2)
-	token := html.UnescapeString(match[1])
-	require.NotEmpty(t, token)
-	next := serveCardPageRequest(t, e, "/models?sort=name_asc&search=Cursor+model&card_page=1&cursor="+url.QueryEscape(token))
-	require.Equal(t, 200, next.Code, next.Body.String())
-	require.Contains(t, next.Body.String(), "Cursor model 020")
-	require.NotContains(t, next.Body.String(), `data-model-name="Cursor model 000"`)
-	require.NotEmpty(t, next.Header().Get("X-OpenVibely-Card-Cursor"))
-	refreshed := serveCardPageRequest(t, e, "/models?search=Cursor+model&card_window=1&page_size=55")
-	require.Equal(t, 200, refreshed.Code, refreshed.Body.String())
-	require.Equal(t, 55, strings.Count(refreshed.Body.String(), "data-model-provider="))
-	token = refreshed.Header().Get("X-OpenVibely-Card-Cursor")
-	next = serveCardPageRequest(t, e, "/models?search=Cursor+model&card_page=1&cursor="+url.QueryEscape(token))
-	require.Equal(t, 200, next.Code, next.Body.String())
-	require.Contains(t, next.Body.String(), "Cursor model 055")
-	require.Equal(t, "false", next.Header().Get(cardPageHasMoreHeader))
-	// A token for a different search must never silently advance that search.
-	invalid := serveCardPageRequest(t, e, "/models?search=another&card_page=1&cursor="+url.QueryEscape(token))
-	require.NotEqual(t, 200, invalid.Code)
-}
 
 func TestCardCursorAllProjectsAcrossTwoRemoteSockets(t *testing.T) {
 	hub := &remote.Hub{}

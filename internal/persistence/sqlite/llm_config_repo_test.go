@@ -323,7 +323,7 @@ func TestLLMConfigRepo_HasAny(t *testing.T) {
 	}
 	assertHasAnyStatement(t, counter.Statements())
 
-	planRows, err := db.QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT EXISTS(SELECT 1 FROM agent_configs WHERE discovery_visible=1)`)
+	planRows, err := db.QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT EXISTS(SELECT 1 FROM agent_configs WHERE discovery_visible=1 OR is_default=1)`)
 	if err != nil {
 		t.Fatalf("explain HasAny query: %v", err)
 	}
@@ -370,7 +370,7 @@ func assertHasAnyStatement(t *testing.T, statements []string) {
 	}
 	stmt := strings.ToLower(strings.Join(strings.Fields(statements[0]), " "))
 	stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
-	if stmt != "select exists(select 1 from agent_configs where discovery_visible=1)" {
+	if stmt != "select exists(select 1 from agent_configs where discovery_visible=1 or is_default=1)" {
 		t.Fatalf("HasAny statement = %q, want SELECT EXISTS query", statements[0])
 	}
 }

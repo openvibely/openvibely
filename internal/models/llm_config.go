@@ -57,6 +57,7 @@ type PendingModelOAuth struct {
 }
 
 type LLMConfig struct {
+	DiscoveryRevision      int64  `json:"discovery_revision,omitempty"`
 	DiscoveryVisible       bool   `json:"discovery_visible"`
 	ProviderConnectionID   string `json:"provider_connection_id,omitempty"`
 	ProviderConnectionName string `json:"provider_connection_name,omitempty"`

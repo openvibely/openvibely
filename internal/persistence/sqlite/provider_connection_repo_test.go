@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -109,4 +110,123 @@ func TestProviderRemovalDeletesOnlyItsUnsharedOAuthCredential(t *testing.T) {
 	require.Zero(t, count)
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM oauth_connections WHERE id=?`, oauthIDs[1]).Scan(&count))
 	require.Equal(t, 1, count)
+}
+
+func TestProviderDiscoveryFenceRejectsChangedCredentialsAndEndpoints(t *testing.T) {
+	for _, kind := range []string{"key", "endpoint", "account", "reconnect", "key-aba"} {
+		t.Run(kind, func(t *testing.T) {
+			db := testutil.NewTestDB(t)
+			repo := NewLLMConfigRepo(db)
+			ctx := t.Context()
+			cfg := &models.LLMConfig{Name: "Fence", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "old", Model: "saved"}
+			if kind == "account" || kind == "reconnect" {
+				cfg.AuthMethod = models.AuthMethodOAuth
+			}
+			require.NoError(t, repo.Create(ctx, cfg))
+			p, err := repo.AttachProviderConnection(ctx, cfg.ID, "Fence")
+			require.NoError(t, err)
+			require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "saved", Visible: true}}, "live"))
+			before, err := repo.GetByID(ctx, cfg.ID)
+			require.NoError(t, err)
+			switch kind {
+			case "key", "key-aba":
+				_, err = db.Exec(`UPDATE agent_configs SET api_key='changed' WHERE id=?`, cfg.ID)
+				if kind == "key-aba" {
+					require.NoError(t, err)
+					_, err = db.Exec(`UPDATE agent_configs SET api_key='old' WHERE id=?`, cfg.ID)
+				}
+			case "endpoint":
+				_, err = db.Exec(`UPDATE agent_configs SET models_url='https://other.example/models' WHERE id=?`, cfg.ID)
+			case "account":
+				_, err = db.Exec(`UPDATE oauth_connections SET oauth_account_id='other-account' WHERE id=?`, before.OAuthConnectionID)
+			case "reconnect":
+				_, err = db.Exec(`UPDATE oauth_connections SET oauth_access_token='new-token',oauth_revision=oauth_revision+1 WHERE id=?`, before.OAuthConnectionID)
+			}
+			require.NoError(t, err)
+			require.ErrorIs(t, repo.SaveProviderCatalogIfCurrent(ctx, p.ID, []models.DiscoveredModel{{ID: "stale", Visible: true}}, "live", before.DiscoveryFingerprint()), persistence.ErrProviderDiscoveryStale)
+			require.ErrorIs(t, repo.SetProviderDiscoveryErrorIfCurrent(ctx, p.ID, "stale failure", before.DiscoveryFingerprint()), persistence.ErrProviderDiscoveryStale)
+			cached, err := repo.GetProviderConnection(ctx, p.ID)
+			require.Empty(t, cached.LastError)
+			require.NoError(t, err)
+			require.Equal(t, "saved", cached.Catalog[0].ID)
+			fresh, err := repo.GetByID(ctx, cfg.ID)
+			require.NoError(t, err)
+			require.NoError(t, repo.SaveProviderCatalogIfCurrent(ctx, p.ID, []models.DiscoveredModel{{ID: "fresh", Visible: true}}, "live", fresh.DiscoveryFingerprint()))
+		})
+	}
+}
+
+func TestProviderCatalogDisappearancePreservesAccountReferences(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewLLMConfigRepo(db)
+	ctx := t.Context()
+	var accounts []*models.ProviderConnection
+	var selected []*models.LLMConfig
+	for _, name := range []string{"Personal", "Work"} {
+		cfg := &models.LLMConfig{Name: name, Provider: models.ProviderOpenAI, Model: "same-model", AuthMethod: models.AuthMethodAPIKey, APIKey: name + "-key"}
+		require.NoError(t, repo.Create(ctx, cfg))
+		p, err := repo.AttachProviderConnection(ctx, cfg.ID, name)
+		require.NoError(t, err)
+		accounts = append(accounts, p)
+		selected = append(selected, cfg)
+	}
+	personal, work := selected[0].ID, selected[1].ID
+	chatJSON := `{"agent_id":"` + work + `"}`
+	favoritesJSON := `{"` + personal + `":true}`
+	for _, statement := range []struct {
+		query string
+		value string
+	}{
+		{`UPDATE agent_configs SET is_default=(id=?)`, personal},
+		{`INSERT INTO projects(id,name,default_agent_config_id) VALUES('keep-project','Keep',?)`, work},
+		{`INSERT INTO tasks(id,project_id,title,agent_id) VALUES('keep-task','keep-project','Task',?)`, personal},
+		{`INSERT INTO tasks(id,project_id,title,agent_id,category) VALUES('keep-chat','keep-project','Chat',?,'chat')`, work},
+		{`INSERT INTO app_settings(key,value) VALUES('conversation.chat.model.keep-project',?)`, chatJSON},
+		{`INSERT INTO user_preferences(user_id,key,value) VALUES('local-owner','ui.model_favorites',?)`, favoritesJSON},
+	} {
+		_, err := db.Exec(statement.query, statement.value)
+		require.NoError(t, err)
+	}
+	for _, p := range accounts {
+		require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "replacement", Visible: true}}, "live"))
+	}
+	for query, want := range map[string]string{
+		`SELECT id FROM agent_configs WHERE is_default=1`:                                             personal,
+		`SELECT default_agent_config_id FROM projects WHERE id='keep-project'`:                        work,
+		`SELECT agent_id FROM tasks WHERE id='keep-task'`:                                             personal,
+		`SELECT agent_id FROM tasks WHERE id='keep-chat'`:                                             work,
+		`SELECT value FROM app_settings WHERE key='conversation.chat.model.keep-project'`:             chatJSON,
+		`SELECT value FROM user_preferences WHERE user_id='local-owner' AND key='ui.model_favorites'`: favoritesJSON,
+	} {
+		var got string
+		require.NoError(t, db.QueryRow(query).Scan(&got))
+		require.Equal(t, want, got, query)
+	}
+	for i, cfg := range selected {
+		full, err := repo.GetByID(ctx, cfg.ID)
+		require.NoError(t, err)
+		require.False(t, full.DiscoveryVisible)
+		require.Equal(t, accounts[i].ID, full.ProviderConnectionID)
+		require.Equal(t, cfg.APIKey, full.APIKey)
+	}
+	options, err := repo.ListPickerOptions(ctx)
+	require.NoError(t, err)
+	foundDefault := false
+	for _, cfg := range options {
+		if cfg.IsDefault {
+			require.Equal(t, personal, cfg.ID)
+			foundDefault = true
+		}
+	}
+	require.True(t, foundDefault, "hidden default must remain the effective default")
+}
+
+func TestProviderHiddenDefaultStillCountsAsConfigured(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewLLMConfigRepo(db)
+	_, err := db.Exec(`UPDATE agent_configs SET discovery_visible=0`)
+	require.NoError(t, err)
+	configured, err := repo.HasAny(t.Context())
+	require.NoError(t, err)
+	require.True(t, configured, "discovery visibility must not disable an existing default")
 }

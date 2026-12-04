@@ -2,8 +2,11 @@ package persistence
 
 import (
 	"context"
+	"errors"
 	"github.com/openvibely/openvibely/internal/models"
 )
+
+var ErrProviderDiscoveryStale = errors.New("provider changed during discovery")
 
 // ProviderConnectionStore owns catalog snapshots and stable model identities.
 // Catalog writes are atomic; a failed refresh must not replace the snapshot.
@@ -13,6 +16,8 @@ type ProviderConnectionStore interface {
 	GetProviderConnection(context.Context, string) (*models.ProviderConnection, error)
 	AttachProviderConnection(context.Context, string, string) (*models.ProviderConnection, error)
 	SaveProviderCatalog(context.Context, string, []models.DiscoveredModel, string) error
+	SaveProviderCatalogIfCurrent(context.Context, string, []models.DiscoveredModel, string, string) error
 	SetProviderDiscoveryError(context.Context, string, string) error
+	SetProviderDiscoveryErrorIfCurrent(context.Context, string, string, string) error
 	RenameProviderConnection(context.Context, string, string) error
 }

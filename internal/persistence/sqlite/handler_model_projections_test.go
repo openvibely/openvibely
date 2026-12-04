@@ -212,7 +212,7 @@ func countNewTaskSelectionQueries(statements []string) int {
 	for _, statement := range statements {
 		normalized := strings.ToLower(strings.Join(strings.Fields(statement), " "))
 		normalized = strings.ReplaceAll(normalized, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
-		if strings.HasPrefix(normalized, "select id, name, provider, model, is_default, auth_method from agent_configs where discovery_visible=1 order by is_default desc, name asc") || strings.HasPrefix(normalized, "select id, name, provider, model, is_default, auth_method from agent_configs order by is_default desc, name asc") ||
+		if strings.HasPrefix(normalized, "select id, name, provider, model, is_default, auth_method from agent_configs where discovery_visible=1 or is_default=1 order by is_default desc, name asc") || strings.HasPrefix(normalized, "select id, name, provider, model, is_default, auth_method from agent_configs order by is_default desc, name asc") ||
 			strings.HasPrefix(normalized, "select id, name, provider, model, auth_method, is_default, case when coalesce(api_key, '')") ||
 			strings.HasPrefix(normalized, "select a.id, a.name, a.provider, a.model, a.reasoning_effort,") {
 			count++

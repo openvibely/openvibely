@@ -1901,7 +1901,7 @@ func TestHandler_DeleteModel_HTMX(t *testing.T) {
 
 	rec := htmxDelete(e, "/models/"+agent.ID)
 	assertCode(t, rec, http.StatusOK)
-	assertContains(t, rec, "models-container")
+	assertContains(t, rec, "providers-container")
 
 	if deleted, _ := llmConfigRepo.GetByID(ctx, agent.ID); deleted != nil {
 		t.Error("expected agent to be deleted")
@@ -2092,200 +2092,6 @@ func TestHandler_ListModels(t *testing.T) {
 	}
 }
 
-func TestHandler_ListModels_RendersAuthoritativeDesktopOAuthMode(t *testing.T) {
-	h, e, llmConfigRepo := setupTestHandler(t)
-	h.SetDesktopMode(true)
-	if err := llmConfigRepo.Create(context.Background(), &models.LLMConfig{
-		Name:       "Desktop OAuth",
-		Provider:   models.ProviderOpenAI,
-		AuthMethod: models.AuthMethodOAuth,
-		Model:      "gpt-5.4",
-	}); err != nil {
-		t.Fatalf("create oauth model: %v", err)
-	}
-
-	for _, tc := range []struct {
-		name string
-		htmx bool
-	}{
-		{name: "full page"},
-		{name: "htmx fragment", htmx: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/models", nil)
-			if tc.htmx {
-				req.Header.Set("HX-Request", "true")
-			}
-			rec := httptest.NewRecorder()
-			e.ServeHTTP(rec, req)
-			assertCode(t, rec, http.StatusOK)
-			if !strings.Contains(rec.Body.String(), `data-oauth-external="true"`) {
-				t.Fatal("expected desktop handler mode to be rendered into OAuth links")
-			}
-		})
-	}
-}
-
-func TestHandler_ListModels_DeleteConfirmationDialog(t *testing.T) {
-	_, e, _ := setupTestHandler(t)
-	rec := htmxGet(e, "/models")
-	assertCode(t, rec, http.StatusOK)
-
-	body := rec.Body.String()
-	for _, want := range []string{
-		`id="delete_model_confirm_modal" class="modal"`,
-		`id="delete_model_confirm_name"`,
-		`data-destructive-confirm-dialog`,
-		`id="delete_model_reassign_fields"`,
-		`id="reassign_default_select"`,
-		`openDestructiveConfirmDialog('delete_model_confirm_modal', 'delete_model_confirm_name', _deleteModelName)`,
-		`onclick="delete_model_confirm_modal.close()"`,
-		`onclick="confirmDeleteModel()"`,
-		`class="btn btn-error"`,
-		`modal.showModal()`,
-		`reassignmentFields.classList.toggle('hidden', !isDefault || !select || select.options.length === 0)`,
-		`deleteURL += '?new_default_id=' + encodeURIComponent(select.value)`,
-		`htmx.ajax('DELETE', modelMutationURL(deleteURL)`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected models delete confirmation markup/script to contain %q", want)
-		}
-	}
-	if strings.Contains(body, `id="reassign_default_modal"`) || strings.Contains(body, `reassign_default_modal.showModal()`) {
-		t.Fatal("expected default model deletion and reassignment to use a single confirmation modal")
-	}
-	if strings.Contains(body, `confirm('Delete model`) {
-		t.Fatal("expected model delete flow to avoid browser confirm()")
-	}
-}
-
-func TestHandler_ListModels_MixtureUI(t *testing.T) {
-	_, e, llmConfigRepo := setupTestHandler(t)
-	ctx := context.Background()
-	agg := &models.LLMConfig{Name: "Aggregator", Provider: models.ProviderTest, Model: "agg"}
-	ref := &models.LLMConfig{Name: "Reference", Provider: models.ProviderTest, Model: "ref"}
-	for _, cfg := range []*models.LLMConfig{agg, ref} {
-		if err := llmConfigRepo.Create(ctx, cfg); err != nil {
-			t.Fatalf("create %s: %v", cfg.Name, err)
-		}
-	}
-	mixture := &models.LLMConfig{Name: "Research Mixture", Provider: models.ProviderMixture, Model: "default", MixtureConfigJSON: `{"enabled":true,"reference_models":[{"agent_config_id":"` + ref.ID + `","provider":"test","model":"ref","label":"Reference"}],"aggregator":{"agent_config_id":"` + agg.ID + `","provider":"test","model":"agg","label":"Aggregator"}}`}
-	if err := llmConfigRepo.Create(ctx, mixture); err != nil {
-		t.Fatalf("create mixture: %v", err)
-	}
-	rec := htmxGet(e, "/models")
-	assertCode(t, rec, http.StatusOK)
-	body := rec.Body.String()
-	for _, want := range []string{
-		`<option value="mixture">Mixture of Models</option>`,
-		`id="mixture_fields"`,
-		`id="model_mixture_aggregator"`,
-		`id="model_mixture_references"`,
-		`This mixture calls`,
-		`Mixture of Models / default`,
-		`Aggregator: Aggregator`,
-		`References: 1`,
-		`/edit-details`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected models UI to contain %q", want)
-		}
-	}
-}
-
-func TestHandler_ListModels_DefaultBadgeUsesCanonicalClass(t *testing.T) {
-	_, e, _ := setupTestHandler(t)
-	req := httptest.NewRequest(http.MethodGet, "/models", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	assertCode(t, rec, http.StatusOK)
-	body := rec.Body.String()
-
-	if !strings.Contains(body, `ov-badge-default">Default</span>`) {
-		t.Errorf("expected models page default badge to use canonical ov-badge-default class")
-	}
-	if strings.Contains(body, `badge badge-primary badge-sm ml-2">Default</span>`) {
-		t.Errorf("expected models page to stop using page-specific badge-primary default badge class")
-	}
-}
-
-func TestHandler_ListModels_ProviderIconsUseExpectedBrandMarkup(t *testing.T) {
-	_, e, llmConfigRepo := setupTestHandler(t)
-
-	createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
-		a.Name = "Anthropic Icon Agent"
-		a.Provider = models.ProviderAnthropic
-		a.Model = "claude-sonnet-4-5-20250929"
-		a.IsDefault = false
-	})
-	createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
-		a.Name = "OpenAI Icon Agent"
-		a.Provider = models.ProviderOpenAI
-		a.Model = "gpt-5"
-		a.IsDefault = false
-	})
-
-	createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
-		a.Name = "OV Icon Agent"
-		a.Provider = models.ProviderOpenAICompatible
-		a.PresetSlug = "openvibely"
-		a.Model = "deepseek-v4.1-flash-1017"
-		a.IsDefault = false
-	})
-	req := httptest.NewRequest(http.MethodGet, "/models", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	assertCode(t, rec, http.StatusOK)
-	body := rec.Body.String()
-	if !strings.Contains(body, `data-provider-icon="openvibely"`) {
-		t.Fatal("managed model card lost its OpenVibely icon")
-	}
-	if strings.Contains(body, `<img src="/favicon.png`) {
-		t.Fatal("model card used full-color app icon")
-	}
-
-	if !strings.Contains(body, `M17.3041 3.541h-3.6718l6.696 16.918H24Z`) {
-		t.Errorf("expected Anthropic card icon to render official Anthropic path")
-	}
-	if strings.Contains(body, `cx="12" cy="12" r="11"`) {
-		t.Errorf("expected Anthropic card icon to stop rendering legacy circular glyph")
-	}
-	if !strings.Contains(body, `M22.282 9.821a5.985 5.985`) {
-		t.Errorf("expected OpenAI card icon markup to remain present")
-	}
-}
-
-func TestHandler_ListModels_IncludesToastModalStackingHooks(t *testing.T) {
-	_, e, _ := setupTestHandler(t)
-	req := httptest.NewRequest(http.MethodGet, "/models", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	assertCode(t, rec, http.StatusOK)
-	body := rec.Body.String()
-
-	if !strings.Contains(body, "id=\"new_model_modal\" class=\"modal\" onclose=\"finishModelOAuthModal(); if (typeof syncToastContainerHost === 'function') syncToastContainerHost()\"") {
-		t.Errorf("expected new model modal to resync toast host on close")
-	}
-	if !strings.Contains(body, `id="delete_model_confirm_modal" class="modal" data-destructive-confirm-dialog`) {
-		t.Errorf("expected model delete confirmation modal to use shared modal close handling")
-	}
-	if !strings.Contains(body, "document.querySelectorAll('dialog:modal')") {
-		t.Errorf("expected toast hosting to include native modal dialogs without the modal CSS class")
-	}
-	if !strings.Contains(body, "document.addEventListener('close', function(event)") || !strings.Contains(body, "event.target.matches('dialog')") {
-		t.Errorf("expected all dialog close events to resync the toast host")
-	}
-	if !strings.Contains(body, "dialog.modal > .modal-box") {
-		t.Errorf("expected modal z-index layering rules for modal box")
-	}
-	if !strings.Contains(body, "dialog #toast-container") {
-		t.Errorf("expected toast container z-index override for all dialogs")
-	}
-}
-
 func TestHandler_ListModels_LazyLoadsAPIKeyForEdit(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
 	cfg := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) {
@@ -2299,40 +2105,8 @@ func TestHandler_ListModels_LazyLoadsAPIKeyForEdit(t *testing.T) {
 	page := htmxGet(e, "/models")
 	assertCode(t, page, http.StatusOK)
 	body := page.Body.String()
-	for _, want := range []string{
-		`id="model_api_key"`,
-		`type="password"`,
-		`id="model_api_key_submit" name="api_key" value=""`,
-		`onclick="togglePasswordVisibility('model_api_key', this)"`,
-		`window.openVibelySecretInputVisibility`,
-		`function editModelFromData(button)`,
-		`/edit-details`,
-		`generation !== window._modelEditRequestGeneration`,
-		`window._modelEditRequestedID !== id`,
-		`details.id !== id`,
-		`function populateModelEditForm(button)`,
-		`setModelAPIKeyEditHelp(hasAPIKey);`,
-		`resetSecretInputVisibility('model_api_key')`,
-		`resetSecretInputVisibility('model_custom_oauth_client_secret')`,
-		`resetSecretInputVisibility('model_custom_signing_secret')`,
-		`resetSecretInputVisibility('model_compatible_extra_headers')`,
-		`resetSecretInputVisibility('model_custom_static_headers_json')`,
-		`resetSecretInputVisibility('model_custom_token_headers_json')`,
-		`resetSecretInputVisibility('model_custom_refresh_headers_json')`,
-		`resetSecretInputVisibility('model_custom_refresh_parameters_json')`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected lazy model edit markup/script to contain %q", want)
-		}
-	}
-	if count := strings.Count(body, `function togglePasswordVisibility(inputId, button)`); count != 1 {
-		t.Fatalf("expected one shared password visibility toggle helper, got %d", count)
-	}
-	if count := strings.Count(body, `function resetSecretInputVisibility(inputId)`); count != 1 {
-		t.Fatalf("expected one shared secret input reset helper, got %d", count)
-	}
-	if count := strings.Count(body, `window.openVibelySecretInputVisibility = {`); count != 1 {
-		t.Fatalf("expected shared SecretInput helper script once, got %d", count)
+	if !strings.Contains(body, "Add provider") || strings.Contains(body, "new_model_modal") {
+		t.Fatal("legacy bookmark did not open Providers")
 	}
 	if strings.Contains(body, cfg.APIKey) || strings.Contains(body, `data-model-api-key=`) {
 		t.Fatal("initial Models response exposed the saved API key")
@@ -9120,7 +8894,7 @@ func TestModelsListOmitsEagerEditConfiguration(t *testing.T) {
 	e.ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), "Large Edit Config")
+	assert.Contains(t, rec.Body.String(), "Add provider")
 	assert.NotContains(t, rec.Body.String(), cfg.ExtraBodyJSON)
 }
 
