@@ -1,0 +1,32 @@
+/* 6–26px markers, 160ms expansion, three tapered neighbors.
+   Keep these styles independent of the transcript's Tailwind/virtual row layout. */
+.ov-prompt-navigation { position:absolute; top:0; bottom:0; right:8px; z-index:25; pointer-events:none; font-size:13px; }
+.ov-prompt-navigation[hidden], .ov-prompt-navigation [hidden] { display:none!important; }
+.ov-prompt-navigation button, .ov-prompt-navigation input { font:inherit; color:inherit; }
+.ov-prompt-toggle { pointer-events:auto; position:absolute; top:6px; right:0; padding:5px 9px; border:1px solid color-mix(in srgb,currentColor 14%,transparent); border-radius:8px; background:var(--ov-surface-raised,var(--shell-card,oklch(var(--b1)))); cursor:pointer; }
+.ov-prompt-toggle:hover, .ov-prompt-toggle[aria-expanded=true] { background:var(--ov-surface-raised,var(--shell-card,oklch(var(--b2)))); }
+.ov-prompt-rail { pointer-events:auto; position:absolute; top:50%; left:0; transform:translateY(-50%); width:36px; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:none; padding:8px 0; }
+.ov-prompt-rail::-webkit-scrollbar { display:none; }
+.ov-prompt-navigation:not([data-rail=true]) .ov-prompt-rail { display:none; }
+.ov-prompt-marker { display:flex; align-items:center; width:36px; height:10px; padding:0; border:0; background:none; cursor:pointer; touch-action:pan-y; }
+.ov-prompt-marker::before { content:''; display:block; width:26px; height:2px; background:currentColor; opacity:.35; transform-origin:left center; transform:scaleX(calc((6 + 20 * var(--prompt-progress,0)) / 26)); transition:transform 160ms cubic-bezier(.16,1,.3,1),opacity 160ms; }
+.ov-prompt-marker[aria-current=true]::before { opacity:.7; }
+.ov-prompt-marker[data-hovered]::before, .ov-prompt-marker:focus-visible::before { opacity:1; }
+.ov-prompt-marker:focus-visible { outline:1px solid currentColor; outline-offset:1px; border-radius:2px; }
+.ov-prompt-rail[data-scrubbing] .ov-prompt-marker::before { transition:none; }
+.ov-prompt-preview, .ov-prompt-panel { pointer-events:auto; position:absolute; border:1px solid color-mix(in srgb,currentColor 14%,transparent); border-radius:12px; background:var(--ov-surface-raised,var(--shell-card,oklch(var(--b2)))); color:inherit; box-shadow:0 8px 28px #0003; }
+.ov-prompt-preview { left:36px; width:320px; max-width:calc(100vw - 64px); padding:10px; }
+.ov-prompt-preview-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+.ov-prompt-preview-excerpt { margin-top:6px; opacity:.65; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; line-height:1.5; overflow-wrap:anywhere; }
+.ov-prompt-panel { top:40px; right:0; width:360px; max-width:calc(100vw - 32px); max-height:calc(100% - 48px); display:flex; flex-direction:column; gap:8px; padding:12px; }
+.ov-prompt-panel-heading { display:flex; align-items:center; justify-content:space-between; font-weight:600; }
+.ov-prompt-close { border:0; background:none; width:28px; height:28px; cursor:pointer; }
+.ov-prompt-search { width:100%; min-height:36px; border:1px solid color-mix(in srgb,currentColor 20%,transparent); border-radius:6px; padding:6px 8px; background:transparent; }
+.ov-prompt-list { overflow-y:auto; overscroll-behavior:contain; min-height:0; }
+.ov-prompt-list-item { display:block; text-align:start; width:100%; padding:9px 8px; border:0; border-radius:6px; background:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
+.ov-prompt-list-item:hover, .ov-prompt-list-item:focus-visible, .ov-prompt-list-item[aria-current=true] { background:color-mix(in srgb,currentColor 10%,transparent); }
+.ov-prompt-older { flex-shrink:0; min-height:32px; background:none; border:1px solid color-mix(in srgb,currentColor 16%,transparent); border-radius:6px; cursor:pointer; }
+.ov-prompt-older:disabled { opacity:.5; cursor:wait; }
+.ov-prompt-status { font-size:12px; opacity:.7; }
+.ov-prompt-status:empty { display:none; }
+@media (prefers-reduced-motion:reduce) { .ov-prompt-marker::before { transition:none; } }

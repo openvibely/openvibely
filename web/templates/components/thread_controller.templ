@@ -13,6 +13,7 @@ templ ThreadControllerScript() {
         controller.prepareTranscript = function(messages) {
             if (!messages) return Promise.resolve(false);
             messages.setAttribute('data-chat-transcript', '');
+            if (window.initPromptNavigation) window.initPromptNavigation(messages);
             var rendered = window.cleanAssistantMessages ? window.cleanAssistantMessages(messages) : Promise.resolve([]);
             if (window.initChatEarlierLoader) window.initChatEarlierLoader(messages);
             if (window.initChatOutputWindows) window.initChatOutputWindows(messages.parentElement || messages);

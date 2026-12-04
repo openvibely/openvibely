@@ -780,6 +780,47 @@
         visit(root, false);
         return Promise.all(found).then(parts => parts.flat());
     };
+    // Prompt navigation must index retained user rows without mounting the entire
+    // transcript. A destination can be a placeholder until the user selects it.
+    window.getChatPromptPreview = function (root) {
+        // Only assistant text, never tool arguments or thinking. Read prepared
+        // models so hovering an offscreen prompt does not render its response.
+        let text = '';
+        for (const owner of root.querySelectorAll('[data-chat-virtual-owner]')) {
+            for (const model of owner._chatVirtualData?.models || []) {
+                if (model.kind !== 'text') continue;
+                for (const segment of model.segments) {
+                    if (segment.type === 'text') text += (segment.content || '').slice(0, 500 - text.length);
+                    if (text.length >= 500) return text;
+                }
+            }
+        }
+        return text;
+    };
+    window.getChatPromptRows = function (messages) {
+        const found = new Map();
+        messages.querySelectorAll('.chat-bubble-user-msg').forEach(bubble => {
+            found.set(bubble, {bubble, target: bubble, reveal: () => bubble});
+        });
+        const list = lists.get(messages);
+        if (list) {
+            collect(list);
+            list.rows.forEach(row => {
+                if (row.lazy || !row.node?.matches('.chat-bubble-user-msg')) return;
+                const target = element(row);
+                if (!messages.contains(target)) return;
+                found.set(row.node, {bubble: row.node, target, reveal: () => {
+                    const restored = [];
+                    mount(row, restored, true);
+                    restoreScroll(restored);
+                    list.schedule();
+                    return row.node;
+                }});
+            });
+        }
+        return Array.from(found.values()).sort((a, b) =>
+            a.target.compareDocumentPosition(b.target) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+    };
     window.materializeVirtualChatRows = function (root, options) {
         const restored = [], pending = [], anchors = [], scrollRestores = [];
         lists.forEach(list => {
