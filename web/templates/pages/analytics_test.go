@@ -115,12 +115,13 @@ try {
  const target=document.getElementById('cards');
  renderAccountUsageCards([
   {provider:'openai',account_identity:'owner@example.com',limits:[]},
-  {provider:'anthropic',limits:[]},
+  {provider:'openvibely',limits:[]},
   {provider:'anthropic',account_identity:'sibling@example.com',error:'usage unavailable',limits:[{label:'stale weekly limit',used_percent:85}],plan_type:'Stale plan',extra_usage_label:'stale credits',extra_usage_monthly_usd:200,extra_usage_used_usd:80}
  ],target);
  const cards=Array.from(target.querySelectorAll('.card-body'));
  if(cards.length!==3)throw new Error('expected all provider account cards');
  if(!cards[0].textContent.includes('Account: owner@example.com'))throw new Error('successful usage account email not shown');
+ if(!cards[1].textContent.includes('OpenVibely'))throw new Error('managed provider name missing');
  if(cards[1].textContent.includes('Account:'))throw new Error('missing account identity should not show a generic label');
  if(cards[2].textContent.includes('Account:'))throw new Error('failed usage should not show a sibling account identity');
  if(cards[2].textContent.includes('stale weekly limit')||cards[2].textContent.includes('85.0%')||cards[2].textContent.includes('Stale plan')||cards[2].textContent.includes('stale credits')||cards[2].textContent.includes('$200.00')||cards[2].textContent.includes('$80.00'))throw new Error('failed usage should not display cached values');

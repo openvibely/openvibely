@@ -467,3 +467,59 @@ func TestAccountMonitorActiveLimitResetJitter(t *testing.T) {
 		t.Fatalf("new usage period must alert: %+v", events)
 	}
 }
+
+func TestManagedAccountUsageMonitor(t *testing.T) {
+	for _, live := range []bool{false, true} {
+		t.Run(fmt.Sprintf("live=%v", live), func(t *testing.T) {
+			t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+			env := teststores.New(t)
+			ctx := context.Background()
+			cfg := models.LLMConfig{Name: "Managed", Model: "test", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "fixture", OAuthAccountID: "account-a"}
+			if err := env.LLMConfigs.Create(ctx, &cfg); err != nil {
+				t.Fatal(err)
+			}
+			usage := NewUsageAnalyticsService(env.Usage, env.LLMConfigs)
+			pct := 96.0
+			minutes := 1440
+			reset := time.Now().Add(time.Hour).Format(time.RFC3339)
+			usage.SetManagedAccountUsageFetcher(func(context.Context, models.LLMConfig) (*models.AccountUsageResult, error) {
+				return &models.AccountUsageResult{Provider: "openvibely", AccountID: "account-a", PlanType: "Plus", ExtraLimits: []models.AccountUsageExtraLimit{{LimitKey: "daily", Label: "Daily limit", UsedPercent: &pct, WindowMinutes: &minutes, ResetAt: &reset}}}, nil
+			})
+			broadcaster := events.NewBroadcaster()
+			sub, err := broadcaster.Subscribe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer broadcaster.Unsubscribe(sub)
+			monitor := NewAccountUsageMonitor(usage, env.Stores.Settings, env.Stores.Projects, NewAlertService(env.Stores.Alerts, broadcaster))
+			for i := 0; i < 2; i++ {
+				if live {
+					err = monitor.RunOnce(ctx)
+				} else {
+					accounts, listErr := usage.ListUsageAccounts(ctx)
+					if listErr != nil || len(accounts) != 1 {
+						t.Fatalf("accounts: %+v %v", accounts, listErr)
+					}
+					view := &models.AnalyticsUsageAccountLimitsViewModel{AccountLimits: []models.AccountUsageView{{Provider: "openvibely", PlanType: "Plus", Limits: []models.AccountLimitView{{LimitKey: "daily", Label: "Daily limit", UsedPercent: &pct, WindowMinutes: &minutes, ResetsAt: &reset}}}}}
+					err = monitor.EvaluateSnapshot(ctx, accounts[0].Key, view, nil)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			select {
+			case event := <-sub:
+				if !strings.HasPrefix(event.AlertTitle, "OpenVibely (") || !strings.Contains(event.AlertTitle, "96% used") {
+					t.Fatalf("unexpected alert: %+v", event)
+				}
+			default:
+				t.Fatal("missing OpenVibely usage alert")
+			}
+			select {
+			case event := <-sub:
+				t.Fatalf("duplicate alert: %+v", event)
+			default:
+			}
+		})
+	}
+}
