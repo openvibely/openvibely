@@ -349,7 +349,7 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.click(`#composer-changes-action [data-changes-settings-toggle]`)
 		b.waitFor("composer popup above trigger", `(()=>{const p=document.querySelector('#composer-changes-split-settings'),b=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(p.matches(':popover-open')&&p.getBoundingClientRect().bottom<=b.getBoundingClientRect().top)})()`, "true")
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 5, "y": 5}, nil)
-		b.waitFor("open highlight persists", `(()=>{const a=document.querySelector('#composer-changes-action [data-changes-primary]'),b=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(b.getAttribute('aria-expanded')==='true'&&getComputedStyle(b).opacity==='1'&&getComputedStyle(a).backgroundColor!=='rgba(0, 0, 0, 0)'&&getComputedStyle(b).backgroundColor!==getComputedStyle(a).backgroundColor)})()`, "true")
+		b.waitFor("open highlight persists", `(()=>{const a=document.querySelector('#composer-changes-action [data-changes-primary]'),b=document.querySelector('#composer-changes-action [data-changes-settings-toggle]');return String(!a.matches(':hover')&&!b.matches(':hover')&&b.getAttribute('aria-expanded')==='true'&&getComputedStyle(b).opacity==='1'&&getComputedStyle(a).backgroundColor!=='rgba(0, 0, 0, 0)'&&getComputedStyle(b).backgroundColor!==getComputedStyle(a).backgroundColor)})()`, "true")
 		b.click(`#composer-changes-action [data-changes-mode="local"]`)
 		b.waitFor("local action enabled", `String(document.querySelector('#composer-changes-action [data-changes-primary]').textContent==='Merge'&&!document.querySelector('#composer-changes-action [data-changes-primary]').disabled&&document.querySelector('#composer-changes-action [data-changes-primary]').getAttribute('aria-busy')==='false')`, "true")
 		b.waitFor("preference save completed", `String(document.querySelector('#composer-changes-action [data-changes-save-state]').textContent==='Choices are remembered for this project.')`, "true")
@@ -358,7 +358,11 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.waitFor("Changes toolbar fetches preferences on visit", `String(document.querySelector('[data-composer-action="false"] [data-changes-primary]').textContent==='Merge')`, "true")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}, nil)
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}, nil)
+		// A native click only starts the request. Sample the fixture after the
+		// merge response so a slow action cannot leave us checking a stale snapshot.
+		b.evaluate(`document.addEventListener('htmx:afterRequest',event=>{if(event.detail.requestConfig?.path.split('?')[0].endsWith('/worktree/merge'))window.composerMergeCompleted=event.detail.successful;});'ok'`)
 		b.click(`#composer-changes-action [data-changes-primary]`)
+		b.waitFor("composer merge completed", `String(window.composerMergeCompleted===true)`, "true")
 		b.evaluate(`fetch('/fixture-state').then(r=>r.json()).then(s=>window.composerActions=s.actions);'ok'`)
 		b.waitFor("composer dispatches selected merge once", `String(window.composerActions?.length===1&&window.composerActions[0].merge_type==='merge'&&window.composerActions[0].changes_target==='main')`, "true")
 	})
