@@ -47,6 +47,7 @@ var readMethods = map[string]map[string]bool{
 		"LoadInstallationContinuation": true,
 	},
 	"Executions": {
+		"ReadPromptNavigation": true,
 		"ConversationRevision": true, "CountByTask": true, "FindActiveTaskExecution": true,
 		"FindActiveTaskThreadExecution": true, "FindLatestActiveChatExecution": true,
 		"FindLatestActiveEmailChatExecution": true, "GetAPIChatStatusByID": true, "GetAgentUsageByProject": true,

@@ -1,0 +1,127 @@
+// Native pointer regression: keep browser pointer capture enabled.
+import {spawn} from 'node:child_process';
+import {createServer} from 'node:http';
+import {readFile, mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import assert from 'node:assert/strict';
+
+const source = await readFile(new URL('../../assets/prompt-navigation.js', import.meta.url), 'utf8');
+const history = await readFile(new URL('../../assets/prompt-history.js', import.meta.url), 'utf8');
+const css = await readFile(new URL('../../assets/prompt-navigation.css', import.meta.url), 'utf8');
+const requests = [];
+let previewFailure = true, windowFailure = true;
+const item = i => ({id:String(i), label:'Prompt '+i, show_prompt:true});
+const pair = i => `<div id="chat-execution-${i}" class="pair" data-execution-pair data-exec-id="${i}"><div class="chat-bubble-user-msg"><div class="chat-bubble-inner"><div class="whitespace-pre-wrap">Prompt ${i}</div></div></div></div>`;
+const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/api') {
+        const mode = url.searchParams.get('mode'), anchor = Number(url.searchParams.get('anchor') || 125);
+        requests.push({mode,anchor});
+        res.setHeader('Content-Type','application/json');
+        if ((mode === 'preview' && anchor === 19 && previewFailure) || (mode === 'window' && anchor === 40 && windowFailure)) {
+            if (mode === 'preview') previewFailure=false; else windowFailure=false;
+            res.statusCode=503;res.end('{}');return;
+        }
+        if (mode === 'preview') {res.end(JSON.stringify({response:'Response '+anchor})); return;}
+        let start, end;
+        if (mode === 'index') {end=anchor;start=Math.max(0,end-100);}
+        else if (mode === 'older') {end=anchor;start=Math.max(0,end-9);}
+        else if (mode === 'newer') {start=anchor+1;end=Math.min(125,start+9);}
+        else {start=Math.max(0,anchor-4);end=Math.min(125,anchor+5);}
+        const items=Array.from({length:end-start},(_,i)=>item(start+i));
+        const respond = () => res.end(JSON.stringify({items,has_earlier:start>0,has_newer:end<125,html:mode==='index'?undefined:items.map(x=>pair(x.id)).join('')}));
+        if(mode==='window' && anchor===30) setTimeout(respond,200); else respond();
+        return;
+    }
+    res.setHeader('Content-Type', 'text/html');
+    const id=url.searchParams.get('surface') || 'chat-messages';
+    res.end(`<style>${css}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><div id="task-thread-view"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-api="/api">${[120,121,122,123,124].map(pair).join('')}</div></div><form><button type="submit">Send</button></form></div><script>${history}</script><script>${source}</script>`);
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const profile = await mkdtemp(join(tmpdir(), 'prompt-pointer-'));
+const chrome = spawn(process.argv[2], ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-gpu', '--force-prefers-reduced-motion', '--remote-debugging-pipe', `--user-data-dir=${profile}`, '--window-size=1100,900'], {stdio:['ignore', 'ignore', 'ignore', 'pipe', 'pipe']});
+let nextID = 0, buffer = '';
+const pending = new Map();
+chrome.stdio[4].on('data', chunk => {
+    buffer += chunk.toString();
+    let end;
+    while ((end = buffer.indexOf('\0')) !== -1) {
+        const message = JSON.parse(buffer.slice(0, end)); buffer = buffer.slice(end + 1);
+        const request = pending.get(message.id);
+        if (request) { pending.delete(message.id); message.error ? request.reject(Error(JSON.stringify(message.error))) : request.resolve(message.result); }
+    }
+});
+function send(method, params = {}, sessionId) {
+    return new Promise((resolve, reject) => {
+        const id = ++nextID; pending.set(id, {resolve, reject});
+        chrome.stdio[3].write(JSON.stringify({id, method, params, sessionId}) + '\0');
+    });
+}
+try {
+    const {targetId} = await send('Target.createTarget', {url:'about:blank'});
+    const {sessionId} = await send('Target.attachToTarget', {targetId, flatten:true});
+    const evaluate = async expression => {
+        const result = await send('Runtime.evaluate', {expression, awaitPromise:true, returnByValue:true}, sessionId);
+        if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails));
+        return result.result.value;
+    };
+    const waitFor = async expression => {
+        for (let i=0;i<150;i++) {if(await evaluate(expression))return;await new Promise(r=>setTimeout(r,20));}
+        throw Error('Timed out: '+expression);
+    };
+    for (const surface of ['chat-messages','task-thread-messages']) {
+        requests.length=0;previewFailure=true;windowFailure=true;
+        await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/?surface=${surface}`},sessionId);
+        await waitFor(`document.querySelectorAll('.ov-prompt-marker').length===125`);
+        assert.equal(await evaluate(`document.querySelectorAll('[data-execution-pair]').length`),5);
+        assert.equal(requests.filter(x=>x.mode==='index').length,2);
+        await new Promise(r=>setTimeout(r,100));
+        await evaluate(`document.querySelectorAll('.ov-prompt-marker')[19].dispatchEvent(new PointerEvent('pointerover',{bubbles:true}))`);
+        await waitFor(`document.querySelector('.ov-prompt-preview-excerpt').textContent.includes('unavailable')`);
+        await evaluate(`document.querySelector('[data-prompt-navigation]').dispatchEvent(new PointerEvent('pointerleave'));document.querySelectorAll('.ov-prompt-marker')[19].dispatchEvent(new PointerEvent('pointerover',{bubbles:true}))`);
+        await waitFor(`document.querySelector('.ov-prompt-preview-excerpt').textContent==='Response 19'`);
+        await evaluate(`document.querySelectorAll('.ov-prompt-marker')[20].focus()`);
+        await waitFor(`document.querySelector('.ov-prompt-preview-excerpt').textContent==='Response 20'`);
+        await evaluate(`document.querySelectorAll('.ov-prompt-marker')[21].focus();document.querySelectorAll('.ov-prompt-marker')[20].focus()`);
+        assert.equal(requests.filter(x=>x.mode==='preview'&&x.anchor===20).length,1,'preview cache');
+        await evaluate(`document.querySelectorAll('.ov-prompt-marker')[30].click();document.querySelectorAll('.ov-prompt-marker')[122].click()`);
+        await new Promise(r=>setTimeout(r,250));
+        assert.equal(await evaluate(`!!document.querySelector('[data-prompt-history]')`),false,'loaded prompt cancels outstanding jump');
+        await evaluate(`document.querySelectorAll('.ov-prompt-marker')[40].click()`);
+        await waitFor(`document.querySelector('.ov-prompt-status').textContent.includes('Could not load')`);
+        assert.equal(await evaluate(`document.getElementById('${surface}').style.display`),'','failed jump preserves live view');
+        await evaluate(`document.querySelector('.ov-prompt-close').click();document.querySelectorAll('.ov-prompt-marker')[20].click()`);
+        await waitFor(`document.querySelector('[data-prompt-history]')?.querySelectorAll('[data-execution-pair]').length===9`);
+        await waitFor(`document.querySelector('[data-prompt-history]')?.parentElement.querySelectorAll('.ov-prompt-marker').length===125`);
+        assert.equal(await evaluate(`document.querySelector('[data-prompt-history]').firstElementChild.dataset.execId`),'16');
+        assert.equal(requests.filter(x=>x.mode==='window'&&x.anchor===20).length,1,'direct bounded jump');
+        assert.equal(await evaluate(`document.getElementById('${surface}').style.display`),'none');
+        // Polling cannot replace the reading window or trigger body cleanup handlers.
+        assert.equal(await evaluate(`(()=>{const target=document.getElementById('task-thread-view');const detail={target,shouldSwap:true,requestConfig:{elt:target,path:'/thread?poll=1'}};target.dispatchEvent(new CustomEvent('htmx:beforeSwap',{bubbles:true,cancelable:true,detail}));return detail.shouldSwap})()`),false);
+        await evaluate(`document.querySelector('[data-prompt-history]').parentElement.querySelector('.ov-prompt-toggle').click();document.querySelector('[data-prompt-history]').parentElement.querySelector('.ov-prompt-older').click()`);
+        await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='7'`);
+        await evaluate(`(()=>{const nav=document.querySelector('[data-prompt-history]').parentElement;nav.querySelector('.ov-prompt-toggle').click();nav.querySelectorAll('.ov-prompt-older')[1].click()})()`);
+        await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='16'`);
+        // Later clicks cancel an older request before it can replace the chosen window.
+        await evaluate(`(()=>{const nav=document.querySelector('[data-prompt-history]').parentElement;nav.querySelectorAll('.ov-prompt-marker')[30].click();nav.querySelectorAll('.ov-prompt-marker')[118].click()})()`);
+        await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='114'`);
+        await new Promise(r=>setTimeout(r,250));
+        assert.equal(await evaluate(`document.querySelector('[data-prompt-history]').firstElementChild.dataset.execId`),'114');
+        assert.equal(await evaluate(`(()=>{const ids=[...document.querySelectorAll('[id]')].map(x=>x.id);return ids.length===new Set(ids).size})()`),true,'overlapping windows have unique IDs');
+        await evaluate(`document.querySelector('.ov-prompt-latest:not([hidden])').click()`);
+        await waitFor(`!document.querySelector('[data-prompt-history]')`);
+        assert.equal(await evaluate(`document.getElementById('${surface}').style.display`),'');
+        assert.equal(await evaluate(`document.getElementById('${surface}').children.length`),5,'live window retained');
+        await evaluate(`document.querySelectorAll('.ov-prompt-marker')[40].click()`);
+        await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='36'`);
+        await evaluate(`(()=>{const form=document.querySelector('form');form.dispatchEvent(new CustomEvent('htmx:beforeRequest',{bubbles:true,detail:{elt:form}}))})()`);
+        await waitFor(`!document.querySelector('[data-prompt-history]')`);
+    }
+    console.log('Complete prompt index, previews, distant windows, pagination, cancellation and return-to-latest passed');
+} finally {
+    chrome.kill('SIGKILL');
+    await new Promise(resolve => chrome.once('exit', resolve));
+    server.close();
+    await rm(profile, {recursive:true, force:true});
+}

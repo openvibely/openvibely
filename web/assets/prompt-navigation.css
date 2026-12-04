@@ -30,3 +30,7 @@
 .ov-prompt-status { font-size:12px; opacity:.7; }
 .ov-prompt-status:empty { display:none; }
 @media (prefers-reduced-motion:reduce) { .ov-prompt-marker::before { transition:none; } }
+
+.ov-prompt-history-layer { position:absolute; inset:0; z-index:24; background:var(--shell-page,oklch(var(--b1))); }
+.ov-prompt-history-layer > [data-chat-transcript] { height:100%; overflow-y:auto; padding-top:48px; }
+.ov-prompt-latest { pointer-events:auto; position:absolute; top:6px; right:88px; padding:5px 9px; border:1px solid color-mix(in srgb,currentColor 14%,transparent); border-radius:8px; background:var(--ov-surface-raised,var(--shell-card,oklch(var(--b1)))); cursor:pointer; }

@@ -41,13 +41,17 @@
         heading.append(close);
         const search = element('input', 'ov-prompt-search');
         search.type = 'search';
-        search.placeholder = 'Filter loaded prompts';
-        search.setAttribute('aria-label', 'Filter loaded prompts');
+        search.placeholder = 'Filter prompts';
+        search.setAttribute('aria-label', 'Filter prompts');
         const older = button('ov-prompt-older', 'Load earlier prompts');
+        const newer = button('ov-prompt-older', 'Newer messages');
+        newer.hidden = true;
+        const latest = button('ov-prompt-latest', 'Return to latest');
+        latest.hidden = !messages.hasAttribute('data-prompt-history');
         const status = element('div', 'ov-prompt-status');
         status.setAttribute('role', 'status');
         const list = element('div', 'ov-prompt-list');
-        panel.append(heading, search, older, status, list);
+        panel.append(heading, search, older, newer, status, list);
         const preview = element('div', 'ov-prompt-preview');
         preview.id = 'prompt-preview-' + serial;
         preview.setAttribute('role', 'tooltip');
@@ -55,10 +59,11 @@
         const title = element('div', 'ov-prompt-preview-title');
         const excerpt = element('div', 'ov-prompt-preview-excerpt');
         preview.append(title, excerpt);
-        nav.append(toggle, rail, panel, preview);
+        nav.append(toggle, latest, rail, panel, preview);
         host.append(nav);
         let entries = [], hover = null, timer = null, frame = null, drag = null, suppressClick = false;
         let disposed = false, loading = false, loadError = '', requestTimer = null, current = null, highlighted = null, widthTarget = null;
+        const history = window.createPromptHistory?.(messages, () => refresh());
         const identities = new WeakMap();
         const visibleTargets = new Set(), observedTargets = new Set();
         const intersection = new IntersectionObserver(records => {
@@ -94,15 +99,37 @@
             });
         }
         function showPreview(entry) {
-            if (!entry.target.isConnected || disposed || !panel.hidden) return;
+            if (disposed || !panel.hidden) return;
+            if (!entry.target?.isConnected && history && entry.execID) {
+                title.textContent = entry.label;
+                excerpt.textContent = entry.preview || 'Loading preview…';
+                excerpt.hidden = false;
+                if (!entry.previewPending && entry.preview === undefined) {
+                    entry.previewPending = true;
+                    history.preview(entry.execID).then(data => {
+                        entry.preview = data.response || ''; entry.previewPending = false;
+                        if (hover === entry) showPreview(entry);
+                    }).catch(error => {
+                        entry.previewPending = false;
+                        if (hover === entry) excerpt.textContent = 'Preview unavailable. Hover again to retry.';
+                    });
+                }
+                preview.hidden = false;
+                entry.marker.setAttribute('aria-describedby', preview.id);
+                positionPreview(entry);
+                return;
+            }
             title.textContent = entry.label;
-            const pair = entry.target.closest('[data-execution-pair]');
+            const pair = entry.target?.closest('[data-execution-pair]');
             const response = pair?.querySelector('.chat-bubble-assistant-msg .chat-bubble-inner');
             excerpt.textContent = (response ? (window.getChatPromptPreview?.(response) || response.querySelector('.chat-markdown')?.innerText ||
                 (response.querySelector('.chat-stream-content') ? '' : response.innerText)) : '').trim().slice(0, 500);
             excerpt.hidden = !excerpt.textContent;
             preview.hidden = false;
             entry.marker.setAttribute('aria-describedby', preview.id);
+            positionPreview(entry);
+        }
+        function positionPreview(entry) {
             const bounds = entry.marker.getBoundingClientRect();
             const owner = nav.getBoundingClientRect();
             preview.style.top = Math.max(8 - owner.top, Math.min(bounds.top - owner.top - preview.offsetHeight / 2,
@@ -133,7 +160,18 @@
             }
         }
         function jump(entry, scrub = false) {
-            if (!entry.target.isConnected || !messages.contains(entry.target)) return;
+            if (!entry.target?.isConnected || !messages.contains(entry.target)) {
+                if (!scrub && history && entry.execID) {
+                    loadError = '';
+                    park();
+                    history.open(entry.execID).catch(error => {
+                        if (error.name !== 'AbortError') { loadError = error.message; setPanel(true); }
+                    });
+                }
+                return;
+            }
+            history?.cancel();
+            loadError = '';
             park();
             entry.bubble = entry.reveal();
             entry.target = entry.bubble;
@@ -170,10 +208,11 @@
                 list.append(row);
             });
             if (focusedID) (focusedRow || search).focus({preventScroll: true});
-            older.hidden = !messages.querySelector('[data-earlier-loader]');
+            older.hidden = history?.page ? !history.page.has_earlier : !history?.error && !messages.querySelector('[data-earlier-loader]');
+            newer.hidden = !history?.page?.has_newer;
             older.disabled = loading;
-            older.textContent = loading ? 'Loading earlier prompts…' : 'Load earlier prompts';
-            status.textContent = loadError || (list.children.length ? '' : 'No matching prompts');
+            older.textContent = loading ? 'Loading…' : history?.error ? 'Retry prompt index' : history?.page ? 'Older messages' : 'Load earlier prompts';
+            status.textContent = loadError || history?.error || (list.children.length ? '' : 'No matching prompts');
         }
         function refresh() {
             if (disposed) return;
@@ -190,6 +229,7 @@
                     identities.set(bubble, id);
                 }
                 const entry = previous.get(id) || {id, marker: button('ov-prompt-marker')};
+                entry.execID = pair?.dataset.execId;
                 entry.bubble = bubble;
                 entry.target = target;
                 entry.reveal = reveal;
@@ -197,15 +237,27 @@
                 entry.label = label(bubble);
                 return entry;
             });
+            if (history?.items.length) {
+                const live = new Map(next.filter(entry => entry.execID).map(entry => [entry.execID, entry]));
+                const indexed = history.items.map(item => {
+                    const mounted = live.get(item.id);
+                    if (mounted) { live.delete(item.id); return mounted; }
+                    const id = item.id + ':0';
+                    const entry = previous.get(id) || {id, marker: button('ov-prompt-marker')};
+                    Object.assign(entry, {execID: item.id, label: item.label, target: null, region: null, bubble: null});
+                    return entry;
+                });
+                next.splice(0, next.length, ...indexed, ...next.filter(entry => !entry.execID || live.has(entry.execID)));
+            }
             const changed = next.length !== entries.length || next.some((entry, i) => entry !== entries[i]);
             entries = next;
-            const firstRegion = entries[0]?.region;
+            const firstRegion = entries.find(entry => entry.region)?.region;
             if (widthTarget !== firstRegion) {
                 if (widthTarget) resize.unobserve(widthTarget);
                 widthTarget = firstRegion;
                 if (widthTarget) resize.observe(widthTarget);
             }
-            const targets = new Set(entries.map(entry => entry.region));
+            const targets = new Set(entries.map(entry => entry.region).filter(Boolean));
             observedTargets.forEach(target => {
                 if (!targets.has(target)) { intersection.unobserve(target); observedTargets.delete(target); visibleTargets.delete(target); }
             });
@@ -236,10 +288,10 @@
             const bounds = messages.getBoundingClientRect();
             const available = messages.getClientRects().length && bounds.width && bounds.height &&
                 !messages.closest('[data-workspace-hidden="true"]') && !messages.hasAttribute('data-transcript-hydrating');
-            nav.hidden = !available || (!entries.length && !messages.querySelector('[data-earlier-loader]'));
+            nav.hidden = !available || (!entries.length && !history?.error && !history?.page && !messages.querySelector('[data-earlier-loader]'));
             if (nav.hidden) { hidePreview(); return; }
             // Use the transcript gutter when it exists; otherwise offer the list.
-            const first = entries[0]?.region.getBoundingClientRect();
+            const first = entries.find(entry => entry.region)?.region.getBoundingClientRect();
             const hostBounds = host.getBoundingClientRect();
             const gutter = first ? first.left - hostBounds.left : 0;
             nav.dataset.rail = String(entries.length >= 4 && gutter >= 48 && bounds.width >= 480);
@@ -343,7 +395,19 @@
             loadError = failed ? 'Could not load earlier prompts. Try again.' : '';
             refresh();
         }
+        listen(latest, 'click', () => history?.close());
+        async function pageHistory(mode) {
+            const item = mode === 'older' ? history.page.items[0] : history.page.items.at(-1);
+            if (loading || !item) return;
+            loading = true; loadError = ''; renderList();
+            try { await history.open(item.id, mode); setPanel(false); }
+            catch (error) { if (error.name !== 'AbortError') loadError = error.message; }
+            finally { loading = false; renderList(); }
+        }
+        listen(newer, 'click', () => pageHistory('newer'));
         listen(older, 'click', () => {
+            if (history?.error) { history.retry(); return; }
+            if (history?.page) { pageHistory('older'); return; }
             const loader = messages.querySelector('[data-earlier-loader]');
             if (!loader || loading || messages.dataset.earlierRequestLoading === 'true' || messages.dataset.earlierAnchorRestoring === 'true') return;
             park();
@@ -366,6 +430,7 @@
             isMounted: () => nav.isConnected && messages.parentElement === host,
             destroy() {
                 disposed = true;
+                history?.destroy();
                 stopDrag(); lifetime.abort(); observer.disconnect(); resize.disconnect(); intersection.disconnect();
                 clearTimeout(timer); clearTimeout(requestTimer); cancelAnimationFrame(frame);
                 highlighted?.cancel(); nav.remove();

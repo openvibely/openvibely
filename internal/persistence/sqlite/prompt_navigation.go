@@ -1,0 +1,176 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"strings"
+
+	"github.com/openvibely/openvibely/internal/models"
+)
+
+// ReadPromptNavigation never selects output for the index. Window reads select
+// metadata first, then bounded display tails for at most nine executions.
+func (r *ExecutionRepo) ReadPromptNavigation(ctx context.Context, projectID, taskID, anchorID, mode string) (models.PromptNavigationPage, error) {
+	page := models.PromptNavigationPage{Items: []models.PromptReference{}}
+	if mode != "index" && mode != "window" && mode != "older" && mode != "newer" && mode != "preview" {
+		return page, fmt.Errorf("invalid navigation mode")
+	}
+	scope := "e.task_project_id = ? AND e.task_category = 'chat'"
+	owner := projectID
+	order := "e.history_order"
+	if taskID != "" {
+		scope = "e.task_id = ?"
+		owner = taskID
+		order = "e.rowid"
+	}
+	scope += " AND EXISTS (SELECT 1 FROM tasks ct WHERE ct.id=e.task_id AND " + workspaceChatPredicate(ctx, "ct.project_id", "ct.chat_owner_user_id") + ")"
+	// Reruns do not create another copy of the original task prompt.
+	show := "1"
+	if taskID != "" {
+		show = `(e.is_followup = 1 OR NOT EXISTS (SELECT 1 FROM executions prior WHERE prior.task_id=e.task_id AND prior.is_followup=0 AND (prior.started_at,prior.rowid)<(e.started_at,e.rowid)))`
+	}
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return page, err
+	}
+	defer tx.Rollback()
+	if anchorID != "" {
+		var count int
+		if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM executions e WHERE "+scope+" AND e.id=?", owner, anchorID).Scan(&count); err != nil {
+			return page, err
+		}
+		if count != 1 {
+			return page, sql.ErrNoRows
+		}
+	} else if mode != "index" {
+		return page, sql.ErrNoRows
+	}
+	query := func(direction string, inclusive bool, limit int, promptsOnly bool) ([]models.PromptReference, error) {
+		where := scope
+		args := []any{owner}
+		if promptsOnly {
+			where += " AND " + show
+		}
+		if anchorID != "" {
+			op := "<"
+			if direction == "ASC" {
+				op = ">"
+			}
+			if inclusive {
+				op += "="
+			}
+			anchorOrder := "history_order"
+			if taskID != "" {
+				anchorOrder = "rowid"
+			}
+			where += " AND (e.started_at," + order + ") " + op + " (SELECT started_at," + anchorOrder + " FROM executions WHERE id=?)"
+			args = append(args, anchorID)
+		}
+		label := "e.prompt_sent"
+		if taskID != "" {
+			label = "CASE WHEN e.is_followup=0 THEN (SELECT prompt FROM tasks WHERE id=e.task_id) ELSE e.prompt_sent END"
+		}
+		q := "SELECT e.id,e.task_id,substr(COALESCE(" + label + ",''),1,2000)," + show + " FROM executions e WHERE " + where + " ORDER BY e.started_at " + direction + "," + order + " " + direction + " LIMIT ?"
+		args = append(args, limit)
+		rows, err := tx.QueryContext(ctx, q, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		result := []models.PromptReference{}
+		for rows.Next() {
+			var item models.PromptReference
+			if err := rows.Scan(&item.ID, &item.TaskID, &item.Label, &item.ShowPrompt); err != nil {
+				return nil, err
+			}
+			item.Label = strings.TrimSpace(item.Label)
+			if item.Label == "" {
+				item.Label = "Attachment"
+			}
+			result = append(result, item)
+		}
+		return result, rows.Err()
+	}
+	reverse := func(items []models.PromptReference) {
+		for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
+			items[i], items[j] = items[j], items[i]
+		}
+	}
+	if mode == "index" {
+		page.Items, err = query("DESC", false, 101, true)
+		if err != nil {
+			return page, err
+		}
+		page.HasEarlier = len(page.Items) > 100
+		if page.HasEarlier {
+			page.Items = page.Items[:100]
+		}
+		reverse(page.Items)
+	} else {
+		switch mode {
+		case "window", "preview":
+			size := 5
+			if mode == "preview" {
+				size = 1
+			}
+			older, e := query("DESC", true, size+1, false)
+			if e != nil {
+				return page, e
+			}
+			page.HasEarlier = len(older) > size
+			if page.HasEarlier {
+				older = older[:size]
+			}
+			reverse(older)
+			page.Items = older
+			if mode != "preview" {
+				newer, e := query("ASC", false, 5, false)
+				if e != nil {
+					return page, e
+				}
+				page.HasNewer = len(newer) > 4
+				if page.HasNewer {
+					newer = newer[:4]
+				}
+				page.Items = append(page.Items, newer...)
+			}
+		case "older", "newer":
+			direction := "DESC"
+			if mode == "newer" {
+				direction = "ASC"
+			}
+			page.Items, err = query(direction, false, 10, false)
+			if err != nil {
+				return page, err
+			}
+			more := len(page.Items) > 9
+			if more {
+				page.Items = page.Items[:9]
+			}
+			page.HasEarlier = mode == "newer" || more
+			page.HasNewer = mode == "older" || more
+			if direction == "DESC" {
+				reverse(page.Items)
+			}
+		}
+		columns := strings.Replace(executionSelectColumnsLight, executionOutputSelect, "''", 1)
+		for _, item := range page.Items {
+			execution, e := scanExecutionRow(tx.QueryRowContext(ctx, "SELECT "+columns+" FROM executions WHERE id=?", item.ID))
+			if e != nil {
+				return page, e
+			}
+			tail, e := readDisplayTail(ctx, tx, item.ID, 0, 96*1024)
+			if e != nil {
+				return page, e
+			}
+			execution.Output = tail.Text
+			execution.DisplayPlan = tail.Plan
+			if tail.Before != 0 {
+				execution.DisplayTail = &tail
+			}
+			page.Executions = append(page.Executions, execution)
+		}
+	}
+	return page, tx.Commit()
+}

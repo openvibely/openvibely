@@ -123,6 +123,7 @@ cp "$cache/novnc/LICENSE.txt" "$cache/novnc/docs/LICENSE.MPL-2.0" "$cache/novnc/
 
 cp "$assets/kanban.js" "$dist/kanban.js"
 cp "$assets/thread-navigation.js" "$dist/thread-navigation.js"
+cp "$assets/prompt-history.js" "$dist/prompt-history.js"
 cp "$assets/prompt-navigation.js" "$dist/prompt-navigation.js"
 cp "$assets/prompt-navigation.css" "$dist/prompt-navigation.css"
 cp "$assets/thread-output-window.js" "$dist/thread-output-window.js"

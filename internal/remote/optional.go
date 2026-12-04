@@ -24,6 +24,7 @@ type replayStore interface {
 }
 
 func init() {
+	paramNames["Executions"]["ReadPromptNavigation"] = []string{"projectID", "taskID", "anchorID", "mode"}
 	paramNames["Executions"]["AppendEncodedReplayChanges"] = []string{"owner", "changes"}
 	paramNames["Lifecycle"]["AppendExecutionEvent"] = []string{"event"}
 	paramNames["Executions"]["StartStructuredOutput"] = []string{"id"}
@@ -174,4 +175,13 @@ func (s *ProjectStore) SubscribeRepositoryChanges() (<-chan struct{}, func()) {
 		return source.SubscribeRepositoryChanges()
 	}
 	return nil, func() {}
+}
+
+func (s *ExecutionStore) ReadPromptNavigation(ctx context.Context, projectID, taskID, anchorID, mode string) (page models.PromptNavigationPage, err error) {
+	if s.r.Remote(ctx, "Executions", "ReadPromptNavigation", []any{projectID, taskID, anchorID, mode}, nil, &page, &err) {
+		return
+	}
+	return s.local.(interface {
+		ReadPromptNavigation(context.Context, string, string, string, string) (models.PromptNavigationPage, error)
+	}).ReadPromptNavigation(ctx, projectID, taskID, anchorID, mode)
 }
