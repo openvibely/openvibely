@@ -97,6 +97,32 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 		b.waitFor("selected catalog refreshed", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
 		b.waitFor("selected models refreshed", `document.getElementById('task-thread-form').dataset.destinationModelsPending`, "false")
 		b.waitFor("selected model preserved", `document.getElementById('task-thread-form-agent-id').value`, "local-model")
+		// Configure a follow-up, then exercise the real background-refresh path.
+		b.evaluate(`window.ovModelPicker.close(false);var chain=document.querySelector('#task-chain-panel [data-chain-form]');chain.elements.chain_enabled.value='true';chain.elements.chain_child_agent_id.value='local-model';chain.elements.chain_child_model.value='custom-model';chain.requestSubmit();'configured'`)
+		checkChain := func(label, model, override string) {
+			b.waitFor(label+" model", `document.querySelector('[data-chain-draft="chain_child_agent_id"]').value`, model)
+			b.waitFor(label+" override", `document.querySelector('[data-chain-draft="chain_child_model"]').value`, override)
+		}
+		checkChain("configured", "local-model", "custom-model")
+		b.evaluate(`window.originalModelFetch=window.fetch;window.fetch=function(url,opts){if(String(url).includes('model_options=1'))return new Promise((resolve,reject)=>{window.rejectModelRefresh=reject});return window.originalModelFetch(url,opts)};window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'refreshing'`)
+		b.waitFor("model refresh in flight", `String(typeof window.rejectModelRefresh)`, "function")
+		checkChain("while loading", "local-model", "custom-model")
+		b.evaluate(`window.rejectModelRefresh(new Error('temporary failure'));'failed'`)
+		b.waitFor("failed refresh handled", `document.querySelector('#task-thread-form-agent-select .chat-custom-select-label').textContent`, "Models unavailable")
+		checkChain("after failure", "local-model", "custom-model")
+		b.evaluate(`window.fetch=window.originalModelFetch;window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'retry'`)
+		b.waitFor("retry catalog complete", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
+		b.waitFor("retry models complete", `document.getElementById('task-thread-form').dataset.destinationModelsPending`, "false")
+		checkChain("after success", "local-model", "custom-model")
+		// The chain listener must also preserve unsaved editor changes and reset
+		// only when its model disappears or the destination server changes.
+		b.evaluate(`chain.elements.chain_child_model.value='unsaved-override';document.getElementById('task-chain-panel').dispatchEvent(new CustomEvent('draft-destination-models',{detail:{preserve:true,loading:false,models:[{id:'local-model',name:'Local model'}]}}));'editor refreshed'`)
+		b.waitFor("unsaved override retained", `chain.elements.chain_child_model.value`, "unsaved-override")
+		checkChain("saved values unchanged", "local-model", "custom-model")
+		b.evaluate(`document.getElementById('task-chain-panel').dispatchEvent(new CustomEvent('draft-destination-models',{detail:{preserve:true,loading:false,models:[]}}));'removed'`)
+		checkChain("removed model reset", "", "")
+		b.evaluate(`var panel=document.getElementById('task-chain-panel');panel.dispatchEvent(new CustomEvent('draft-destination-models',{detail:{preserve:true,loading:false,models:[{id:'local-model',name:'Local model'}]}}));chain.elements.chain_child_agent_id.value='local-model';chain.elements.chain_child_model.value='custom-model';chain.requestSubmit();panel.dispatchEvent(new CustomEvent('draft-destination-models',{detail:{preserve:false,loading:true,models:[]}}));'server changed'`)
+		checkChain("different server reset", "", "")
 		b.evaluate(`window.ovModelPicker.close(false);document.getElementById('task-message-input').value='Test local task';window.localSendFinished=false;document.getElementById('task-thread-form').addEventListener('htmx:afterRequest',function(e){if(e.detail.elt===this)window.localSendFinished=true});'ready'`)
 		b.click(`#task-thread-form button[type="submit"]`)
 		b.waitFor("send completes without destination prompt", `String(window.localSendFinished)`, "true")

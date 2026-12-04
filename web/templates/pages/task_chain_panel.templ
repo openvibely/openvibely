@@ -84,14 +84,25 @@ templ TaskChainPanelScript() {
   }
   function populate(){names.forEach(function(name){form.elements[name].value=values[name];});form.elements.chain_remove.value='false';}
   if(draft)root.addEventListener('draft-destination-models',function(event){
+   // A same-server refresh is not a destination change. Keep saved settings
+   // and any open editor intact until an authoritative model list arrives.
+   if(event.detail.preserve && event.detail.loading)return;
    var select=form.elements.chain_child_agent_id;
+   var editingModel=select.value,editingOverride=form.elements.chain_child_model.value;
    select.replaceChildren(new Option('Use default model',''));
    event.detail.models.forEach(function(model){select.add(new Option(model.name,model.id));});
    select.disabled=event.detail.loading;
-   values.chain_child_agent_id='';
-   values.chain_child_model='';
-   select.value='';
-   form.elements.chain_child_model.value='';
+   function available(id){return !id || event.detail.models.some(function(model){return model.id===id;});}
+   if(!event.detail.preserve || !available(values.chain_child_agent_id)){
+    values.chain_child_agent_id='';
+    values.chain_child_model='';
+   }
+   if(!event.detail.preserve || !available(editingModel)){
+    editingModel='';
+    editingOverride='';
+   }
+   select.value=editingModel;
+   form.elements.chain_child_model.value=editingOverride;
    render();
   });
   root.querySelectorAll('[data-chain-open]').forEach(function(button){button.onclick=function(){populate();if(!exists)form.elements.chain_enabled.value='true';root.querySelector('[data-chain-remove]').hidden=!exists;root.querySelector('[data-chain-save]').textContent=exists?'Save':'Add';root.querySelector('[data-chain-form-error]').textContent='';dialog.showModal();};});

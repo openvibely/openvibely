@@ -112,9 +112,10 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      // Startup/reconnect can restore models without changing the destination.
      // Keep the current selection while replacing that destination's catalog.
      root.querySelector('#task-thread-form').addEventListener('composer-destination-catalog-updated', refreshDestinationModels);
-     function syncDetailModels(options, loading) {
+     function syncDetailModels(options, loading, preserve) {
       root.querySelector('#task-chain-panel')?.dispatchEvent(new CustomEvent('draft-destination-models', {detail: {
        loading: loading,
+       preserve: preserve,
        models: Array.from(options.querySelectorAll('li[data-value]')).filter(function(option) {
         return option.dataset.value !== 'default' && option.dataset.value !== 'auto';
        }).map(function(option) { return {id: option.dataset.value, name: option.dataset.pickerName || option.textContent}; })
@@ -199,7 +200,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       }
       var options = picker.parentElement.querySelector('.chat-custom-select-options');
       options.innerHTML = '<li data-value="default">Default</li>';
-      syncDetailModels(options, true);
+      syncDetailModels(options, true, preserve);
       if (!preserve) root.querySelectorAll('[name="reasoning_effort"], [name="service_tier"]').forEach(function(field) { field.value = ''; });
       picker.disabled = true;
       picker.querySelector('.chat-custom-select-label').textContent = project ? 'Loading models…' : 'Model';
@@ -214,7 +215,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        var html = await response.text();
        if (token !== modelRequest || !root.isConnected) return;
        options.innerHTML = html;
-       syncDetailModels(options, false);
+       syncDetailModels(options, false, preserve);
        picker.disabled = false;
        var desiredModel = root._pendingDraftModel ?? (preserve ? previousModel : input.value);
        delete root._pendingDraftModel;
