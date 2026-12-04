@@ -396,7 +396,7 @@ func TestCollectionCardToolbars(t *testing.T) {
 		{name: "automations", path: "/automations?project_id=default", pageKey: "automations", wantSort: true},
 		{name: "agents", path: "/agents?project_id=default", pageKey: "agents", wantSort: true},
 		{name: "skills", path: "/skills?project_id=default", pageKey: "skills", wantSort: true},
-		{name: "models", path: "/models?project_id=default", pageKey: "models", wantSort: true},
+
 		{name: "channels", path: "/channels?project_id=default", pageKey: "channels", wantSort: true},
 	}
 	for _, tt := range tests {
@@ -582,51 +582,6 @@ func TestCardSearch_AgentsPartial(t *testing.T) {
 	}
 	body := rec.Body.String()
 	assertSearch(t, body, "agents", "Search agents...")
-	if strings.Contains(body, "<!DOCTYPE") {
-		t.Error("HTMX partial should not contain full HTML layout")
-	}
-}
-
-func TestCardSearch_ModelsPage(t *testing.T) {
-	h, e, llmRepo := setupTestHandler(t)
-	_ = h
-	createAgent(t, llmRepo, func(c *models.LLMConfig) {
-		c.Name = "TestModelSearch"
-		c.Model = "claude-sonnet-4-5"
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/models?project_id=default", nil)
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rec.Code)
-	}
-	body := rec.Body.String()
-	assertSearch(t, body, "models", "Search models...")
-	if !strings.Contains(body, "data-search-card") {
-		t.Error("expected data-search-card attribute on model cards")
-	}
-}
-
-func TestCardSearch_ModelsPartial(t *testing.T) {
-	h, e, llmRepo := setupTestHandler(t)
-	_ = h
-	createAgent(t, llmRepo, func(c *models.LLMConfig) {
-		c.Name = "TestModelSearch"
-		c.Model = "claude-sonnet-4-5"
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/models?project_id=default", nil)
-	req.Header.Set("HX-Request", "true")
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rec.Code)
-	}
-	body := rec.Body.String()
-	assertSearch(t, body, "models", "Search models...")
 	if strings.Contains(body, "<!DOCTYPE") {
 		t.Error("HTMX partial should not contain full HTML layout")
 	}

@@ -1,0 +1,26 @@
+# Provider management audit
+
+The legacy `/models` GET and mutation refresh responses now render Providers. The old model editor and hosted preset list are not reachable through that settings route. Saved hosted connections remain supported. Tests for the retired model-editor UI, model-list sorting, and model-list pagination were replaced by provider route/form tests; shared card component tests and other collection tests remain.
+
+Discovery persistence checks a credential/endpoint fingerprint inside the same SQLite immediate transaction that updates the catalog and model configurations. Migration 246 supplies a monotonic revision for credential/endpoint and shared OAuth changes, including changes reverted before a response arrives. Error diagnostics use the same guard. A reconnect during an active discovery queues a fresh request instead of dropping it.
+
+Regression coverage:
+
+- Two connections with the same model IDs retain separate configurations and credentials.
+- API-key rotation, endpoint changes, OAuth account changes, token reconnects, and credential changes followed by restoration reject stale results and diagnostics.
+- A blocked old request followed by reconnect cannot overwrite the cache; the queued request fetches the new catalog.
+- Migration preserves global/project defaults, task and chat model IDs, chat preferences, and favorite IDs.
+- Catalog disappearance preserves those references and credential routing. Hidden defaults remain available to default resolution and do not disable the composer. A handler regression resolves both an explicit saved selection and a project default to the original Work key while a Personal connection offers the same model; the HTTP settings, default option, and favorites responses retain Work's identity.
+- The browser restores a saved hidden account/model by its exact configuration ID instead of selecting another account's matching model.
+- The provider form offers the supported providers/authentication/local endpoints, renders separate account cards, retains existing hosted accounts, and offers no hosted preset list.
+
+Validation commands:
+
+- `go test ./web/templates/components ./internal/llm/... ./pkg/anthropic_client ./cmd/server -count=1 -timeout=10m` — passed; the complete components suite includes browser tests (241.660s).
+- `go test -race ./internal/handler ./internal/persistence/sqlite -run 'TestProviderReconnectDuringDiscovery|TestProviderDiscoveryFence|TestProviderCatalogAccountIsolation' -count=1` — passed.
+- `go test ./... -run '^$'` — passed, compiling all packages and test binaries.
+- `make build build-desktop` — passed, including template generation, pinned assets, Swagger, server and desktop binaries. Nonfatal existing Browserslist and macOS deployment-target linker warnings remain.
+- `go test ./internal/handler ./internal/service ./internal/persistence/sqlite ./internal/persistence/sqlite/database ./internal/remote ./internal/service/providerdiscovery -count=1 -timeout=9m` — service, SQLite, migrations, remote, and discovery passed. The handler run identified a shared-project browser regression: remote Auto selections were incorrectly qualified as model IDs. Fixed both remote mapping paths and restricted saved-model restoration to explicit model IDs. The complete affected suites are rerun below.
+- `go test ./web/templates/components -count=1 -timeout=9m` — passed on final JavaScript (228.739s).
+- `go test ./internal/handler ./internal/remote -count=1 -timeout=9m` — passed on final code: full handler suite (340.526s) and remote suite (3.815s), including the shared-project browser regression and runtime account-identity tests.
+- After the remote-selection fix, `go test ./... -run '^$'` and `make build build-desktop` were rerun and both passed. No implementation changes followed these final builds.

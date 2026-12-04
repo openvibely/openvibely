@@ -2,7 +2,9 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"net/http"
 	"strings"
 	"time"
@@ -48,23 +50,41 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 	}
 	last, ok := h.providerRefresh[p.ID]
 	if ok && (last.IsZero() || (!force && time.Since(last) < 5*time.Minute)) {
+		if force && last.IsZero() {
+			if h.providerRefreshPending == nil {
+				h.providerRefreshPending = map[string]bool{}
+			}
+			h.providerRefreshPending[p.ID] = true
+		}
 		h.providerRefreshMu.Unlock()
 		return
 	}
 	h.providerRefresh[p.ID] = time.Time{}
 	h.providerRefreshMu.Unlock()
 	go func() {
-		defer func() { h.providerRefreshMu.Lock(); h.providerRefresh[p.ID] = time.Now(); h.providerRefreshMu.Unlock() }()
+		defer func() {
+			h.providerRefreshMu.Lock()
+			again := h.providerRefreshPending[p.ID]
+			delete(h.providerRefreshPending, p.ID)
+			h.providerRefresh[p.ID] = time.Now()
+			h.providerRefreshMu.Unlock()
+			if again && ctx.Err() == nil {
+				if latest, err := h.llmConfigRepo.GetProviderConnection(ctx, p.ID); err == nil && latest != nil {
+					h.refreshProviderLater(ctx, *latest, true)
+				}
+			}
+		}()
 		work, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
 		cfg, err := h.llmConfigRepo.GetByID(work, p.ConfigID)
 		if err != nil || cfg == nil {
 			return
 		}
+		fingerprint := cfg.DiscoveryFingerprint()
 		if len(p.Catalog) == 0 {
 			fallback := providerdiscovery.Bundled(*cfg)
 			if len(fallback) > 0 {
-				_ = h.llmConfigRepo.SaveProviderCatalog(work, p.ID, fallback, "bundled")
+				_ = h.llmConfigRepo.SaveProviderCatalogIfCurrent(work, p.ID, fallback, "bundled", fingerprint)
 			}
 		}
 		private := cfg.Provider == models.ProviderOllama || openAICompatiblePresetUsesPrivateEndpoints(cfg.PresetSlug)
@@ -81,16 +101,19 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 		}
 		catalog, err := fetch(work, *cfg)
 		if err != nil {
-			_ = h.llmConfigRepo.SetProviderDiscoveryError(work, p.ID, err.Error())
+			if errors.Is(h.llmConfigRepo.SetProviderDiscoveryErrorIfCurrent(work, p.ID, err.Error(), fingerprint), persistence.ErrProviderDiscoveryStale) {
+				h.refreshProviderLater(ctx, p, true)
+			}
 			return
 		}
-		current, readErr := h.llmConfigRepo.GetByID(work, p.ConfigID)
-		if readErr != nil || current == nil || current.OAuthConnectionID != cfg.OAuthConnectionID || current.OAuthAccountID != cfg.OAuthAccountID || (cfg.PresetSlug != "openvibely" && current.APIKey != cfg.APIKey) {
-			return
+		if err = h.llmConfigRepo.SaveProviderCatalogIfCurrent(work, p.ID, catalog, "live", fingerprint); err != nil {
+			if errors.Is(err, persistence.ErrProviderDiscoveryStale) {
+				h.refreshProviderLater(ctx, p, true)
+				return
+			}
+			_ = h.llmConfigRepo.SetProviderDiscoveryErrorIfCurrent(work, p.ID, "Could not save refreshed models.", fingerprint)
 		}
-		if err = h.llmConfigRepo.SaveProviderCatalog(work, p.ID, catalog, "live"); err != nil {
-			_ = h.llmConfigRepo.SetProviderDiscoveryError(work, p.ID, "Could not save refreshed models.")
-		}
+
 	}()
 }
 

@@ -1,6 +1,11 @@
 package models
 
-import "time"
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"time"
+)
 
 // ProviderConnection is a named account or local endpoint. ConfigID identifies
 // its credential-bearing configuration; model configurations remain stable so
@@ -46,4 +51,11 @@ type DiscoveredModel struct {
 	SupportsParallelTools     *bool              `json:"supports_parallel_tools,omitempty"`
 	Lifecycle                 string             `json:"lifecycle,omitempty"`
 	MinimumClientVersion      string             `json:"minimum_client_version,omitempty"`
+}
+
+// DiscoveryFingerprint binds a response to the exact credential and endpoint snapshot.
+// It is never sent to the provider or persisted as model metadata.
+func (c LLMConfig) DiscoveryFingerprint() string {
+	raw, _ := json.Marshal([]any{c.DiscoveryRevision, c.ID, c.ProviderConnectionID, c.Provider, c.AuthMethod, c.APIKey, c.OAuthConnectionID, c.OAuthConfigRevision, c.OAuthAccountID, c.OAuthAccessToken, c.OAuthRefreshToken, c.OAuthNeedsReauth, c.BaseURL, c.ModelsURL, c.OllamaBaseURL, c.PresetSlug, c.Transport, c.AuthHeaderName, c.AuthHeaderValuePrefix, c.ExtraHeadersJSON, c.CustomAuthConfigJSON, c.CustomAuthStateJSON, c.OAuthClientID, c.OAuthClientSecret, c.OAuthAuthorizeURL, c.OAuthTokenURL, c.OAuthScopes})
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }

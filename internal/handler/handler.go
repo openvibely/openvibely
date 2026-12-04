@@ -32,6 +32,7 @@ type Handler struct {
 	providerCatalogFetch       func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error)
 	providerRefreshMu          sync.Mutex
 	providerRefresh            map[string]time.Time
+	providerRefreshPending     map[string]bool
 	remotePluginHandles        sync.Map
 	pagePlugins                *pageplugins.Manager
 	diffChunks                 diffChunkCache
@@ -1051,7 +1052,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/servers/:id/disconnect", h.DisconnectServer)
 	e.GET("/servers/:id/sso", h.ServerSSOStart)
 
-	e.GET("/models", h.ListModels) // Legacy configuration links; Settings uses /providers.
+	e.GET("/models", h.ListProviders) // Old bookmarks now open provider management.
 	e.GET("/providers", h.ListProviders)
 	e.POST("/providers", h.CreateProvider)
 	e.POST("/providers/:id/refresh", h.RefreshProvider)

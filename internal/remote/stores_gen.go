@@ -521,7 +521,9 @@ var paramNames = map[string]map[string][]string{
 		"RenameProviderConnection":                          {"id", "name"},
 		"ReplaceLinkedOAuthConnectionWithProfileIfRevision": {"modelID", "connectionID", "expectedRevision", "provider", "accessToken", "refreshToken", "expiresAt", "accountID", "displayName", "principalHash"},
 		"SaveProviderCatalog":                               {"id", "catalog", "source"},
+		"SaveProviderCatalogIfCurrent":                      {"id", "catalog", "source", "fingerprint"},
 		"SetProviderDiscoveryError":                         {"id", "message"},
+		"SetProviderDiscoveryErrorIfCurrent":                {"id", "message", "fingerprint"},
 		"TransferDefaultAndDelete":                          {"deleteID", "newDefaultID"},
 		"TryAcquireOAuthRefreshLease":                       {"configID", "ownerToken", "now", "leaseDuration"},
 		"Update":                                            {"a"},
@@ -3978,11 +3980,25 @@ func (s *LLMConfigStore) SaveProviderCatalog(ctx context.Context, a1 string, a2 
 	return s.local.SaveProviderCatalog(ctx, a1, a2, a3)
 }
 
+func (s *LLMConfigStore) SaveProviderCatalogIfCurrent(ctx context.Context, a1 string, a2 []models.DiscoveredModel, a3 string, a4 string) (r0 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "SaveProviderCatalogIfCurrent", []any{a1, a2, a3, a4}, func() []any { r0 = s.local.SaveProviderCatalogIfCurrent(ctx, a1, a2, a3, a4); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SaveProviderCatalogIfCurrent(ctx, a1, a2, a3, a4)
+}
+
 func (s *LLMConfigStore) SetProviderDiscoveryError(ctx context.Context, a1 string, a2 string) (r0 error) {
 	if s.r.Remote(ctx, "LLMConfigs", "SetProviderDiscoveryError", []any{a1, a2}, func() []any { r0 = s.local.SetProviderDiscoveryError(ctx, a1, a2); return []any{r0} }, &r0) {
 		return
 	}
 	return s.local.SetProviderDiscoveryError(ctx, a1, a2)
+}
+
+func (s *LLMConfigStore) SetProviderDiscoveryErrorIfCurrent(ctx context.Context, a1 string, a2 string, a3 string) (r0 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "SetProviderDiscoveryErrorIfCurrent", []any{a1, a2, a3}, func() []any { r0 = s.local.SetProviderDiscoveryErrorIfCurrent(ctx, a1, a2, a3); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SetProviderDiscoveryErrorIfCurrent(ctx, a1, a2, a3)
 }
 
 func (s *LLMConfigStore) TransferDefaultAndDelete(ctx context.Context, a1 string, a2 string) (r0 error) {

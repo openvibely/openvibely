@@ -38,7 +38,7 @@ func assertCompactAgentPickerQueries(t *testing.T, statements []string, minQueri
 	queries := 0
 	for _, statement := range statements {
 		stmt := strings.ToLower(strings.Join(strings.Fields(statement), " "))
-		if !strings.Contains(stmt, " from agent_configs where discovery_visible = 1 order by is_default desc, name asc") {
+		if !strings.Contains(stmt, " from agent_configs where discovery_visible = 1 or is_default = 1 order by is_default desc, name asc") {
 			continue
 		}
 		queries++

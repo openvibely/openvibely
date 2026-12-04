@@ -265,6 +265,9 @@ func tagger(serverID string) func(name, s string) string {
 		switch {
 		case s == "" || s == models.AllProjectsID:
 			return s
+		case name == "AgentID" && (s == "auto" || s == "default"):
+			// Model selection modes are not account/configuration identities.
+			return s
 		case (strings.HasSuffix(name, "ID") || strings.HasSuffix(name, "IDs")) && remoteid.IsEntityID(s):
 			return remoteid.ID(serverID, s)
 		case idField(name) && !strings.ContainsAny(s, " /{[\n:@"):
@@ -517,7 +520,7 @@ func EncodeResult(v any, err error, canManage func(projectID string) bool) Resul
 // does not inspect JSON settings fields. Free text is left intact.
 func TagIDs(serverID string, v any) {
 	walk(reflect.ValueOf(v), func(name, s string) string {
-		if s == "" || s == models.AllProjectsID {
+		if s == "" || s == models.AllProjectsID || (name == "AgentID" && (s == "auto" || s == "default")) {
 			return s
 		}
 		if idField(name) && !strings.ContainsAny(s, " /{[\n:@") {

@@ -321,7 +321,7 @@ func TestIndividualMutationRefreshesPreserveValidatedListState(t *testing.T) {
 		rec := httptest.NewRecorder()
 		tc.echo.ServeHTTP(rec, req)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		require.Contains(t, rec.Body.String(), `data-card-pagination-url="/models?default=false&amp;project_id=default&amp;search=Second&amp;sort=name_desc"`)
+		require.Contains(t, rec.Body.String(), `id="providers-container"`)
 		require.NotContains(t, rec.Body.String(), `data-model-id="`+second.ID+`"`)
 	})
 
@@ -340,7 +340,7 @@ func TestCollectionHandlersRenderValidatedToolbarState(t *testing.T) {
 		contains []string
 	}{
 		{name: "automations", path: "/automations?project_id=" + project.ID + "&lifecycle_state=paused&health_state=degraded&automation_type=custom&adapter=custom&sort=name_desc", contains: []string{`data-card-filter-chip="lifecycle_state"`, `data-card-filter-chip="health_state"`, `data-card-filter-chip="automation_type"`, `data-card-filter-chip="adapter"`, `<option value="name_desc" selected`}},
-		{name: "models", path: "/models?provider=openai&default=false&auth_status=not_connected&kind=direct&sort=name_desc", contains: []string{`data-card-filter-chip="provider"`, `data-card-filter-chip="default"`, `data-card-filter-chip="auth_status"`, `data-card-filter-chip="kind"`, `<option value="name_desc" selected`}},
+
 		{name: "agents", path: "/agents?enabled=true&scope=global&origin=custom&sort=updated_desc", contains: []string{`data-card-filter-chip="enabled"`, `data-card-filter-chip="scope"`, `data-card-filter-chip="origin"`, `<option value="updated_desc" selected`}},
 		{name: "skills", path: "/skills?project_id=" + project.ID + "&enabled=true&scope=global&always_use=false&archived=false&source=global&sort=scope", contains: []string{`data-card-filter-chip="enabled"`, `data-card-filter-chip="scope"`, `data-card-filter-chip="always_use"`, `data-card-filter-chip="archived"`, `data-card-filter-chip="source"`, `<option value="scope" selected`}},
 		{name: "channels", path: "/channels?project_id=" + project.ID + "&type=webhook&connection_state=configured&webhook_enabled=true&sort=name_desc", contains: []string{`data-card-filter-chip="type"`, `data-card-filter-chip="connection_state"`, `data-card-filter-chip="webhook_enabled"`, `<option value="name_desc" selected`}},
@@ -370,7 +370,6 @@ func TestCollectionSortMenusUseConsistentDefaultsAndOptions(t *testing.T) {
 	}{
 		{name: "channels", path: "/channels?project_id=" + project.ID},
 		{name: "automations", path: "/automations?project_id=" + project.ID},
-		{name: "models", path: "/models?project_id=" + project.ID, forbidden: []string{`value="default_name"`, `>Default then name<`, `<option value="name">Name</option>`}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			rec := serveCardPageRequest(t, tc.echo, test.path)
@@ -388,32 +387,6 @@ func TestCollectionSortMenusUseConsistentDefaultsAndOptions(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestModelsNameSortIsCaseInsensitiveInBothDirections(t *testing.T) {
-	tc := NewStoreTestContext(t)
-	for _, config := range []*models.LLMConfig{
-		{Name: "mix", Provider: models.ProviderTest, Model: "mix-test"},
-		{Name: "Sol xhigh", Provider: models.ProviderTest, Model: "sol-xhigh-test"},
-	} {
-		require.NoError(t, tc.llmConfigRepo.Create(t.Context(), config))
-	}
-
-	ascending := serveCardPageRequest(t, tc.echo, "/models?sort=name_asc")
-	require.Equal(t, http.StatusOK, ascending.Code)
-	mixAscending := strings.Index(ascending.Body.String(), `data-model-name="mix"`)
-	solAscending := strings.Index(ascending.Body.String(), `data-model-name="Sol xhigh"`)
-	require.NotEqual(t, -1, mixAscending)
-	require.NotEqual(t, -1, solAscending)
-	require.Less(t, mixAscending, solAscending)
-
-	descending := serveCardPageRequest(t, tc.echo, "/models?sort=name_desc")
-	require.Equal(t, http.StatusOK, descending.Code)
-	mixDescending := strings.Index(descending.Body.String(), `data-model-name="mix"`)
-	solDescending := strings.Index(descending.Body.String(), `data-model-name="Sol xhigh"`)
-	require.NotEqual(t, -1, mixDescending)
-	require.NotEqual(t, -1, solDescending)
-	require.Less(t, solDescending, mixDescending)
 }
 
 func TestChannelsSortContractOrdersMixedVisibleCardsByName(t *testing.T) {
@@ -624,9 +597,7 @@ func TestEveryCollectionPageAcceptsAndRejectsItsFilterAndSortValues(t *testing.T
 		"skills": {path: "/skills?project_id=" + project.ID, filters: map[string][]string{
 			"enabled": {"true", "false"}, "scope": {"global", "project"}, "always_use": {"true", "false"}, "archived": {"true", "false"}, "source": {"global", "project"},
 		}, sorts: []string{"name_asc", "name_desc", "scope", "source"}, fallback: "name_asc"},
-		"models": {path: "/models?project_id=" + project.ID, filters: map[string][]string{
-			"provider": {"openai", "anthropic", "ollama", "openai_compatible", "mixture"}, "default": {"true", "false"}, "auth_status": {"connected", "not_connected", "not_required"}, "kind": {"direct", "mixture"},
-		}, sorts: []string{"name_asc", "name_desc", "provider"}, fallback: "name_asc"}, "channels": {path: "/channels?project_id=" + project.ID, filters: map[string][]string{
+		"channels": {path: "/channels?project_id=" + project.ID, filters: map[string][]string{
 			"type": {"github", "slack", "telegram", "discord", "x", "email", "webhook", "outbound_targets"}, "connection_state": {"connected", "configured", "disconnected"}, "webhook_enabled": {"true", "false"},
 		}, sorts: []string{"name_asc", "name_desc"}, fallback: "name_asc"},
 	}
@@ -780,71 +751,6 @@ func TestParseCardPageRequestKeepsFullDocumentsAlignedWithLoaderSize(t *testing.
 	parsed = parseCardPageRequest(boundedRefresh)
 	require.Equal(t, cardPageRefreshMaxSize, parsed.PageSize)
 	require.False(t, parsed.IsFragment)
-}
-
-func TestCardPaginationRefreshWindowPreservesLoadedCardsAndContinuation(t *testing.T) {
-	_, e, repo, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
-	for i := 0; i < 41; i++ {
-		require.NoError(t, repo.Create(ctx, &models.LLMConfig{
-			Name:     fmt.Sprintf("Refresh Window Model %02d", i),
-			Provider: models.ProviderTest,
-			Model:    fmt.Sprintf("refresh-window-%02d", i),
-		}))
-	}
-
-	refresh := serveCardPageRequest(t, e, "/models?card_window=1&page=0&page_size=35&search=refresh+window")
-	require.Equal(t, http.StatusOK, refresh.Code)
-	require.Equal(t, 35, strings.Count(refresh.Body.String(), "data-model-provider="))
-	require.Contains(t, refresh.Body.String(), `data-card-pagination-has-more="true"`)
-	require.Contains(t, refresh.Body.String(), "Refresh Window Model 34")
-	require.NotContains(t, refresh.Body.String(), `data-model-name="Refresh Window Model 35"`)
-
-	continuation := serveCardPageRequest(t, e, "/models?card_page=1&page=2&page_size=20&offset=35&search=refresh+window")
-	require.Equal(t, http.StatusOK, continuation.Code)
-	require.Equal(t, 6, strings.Count(continuation.Body.String(), "data-model-provider="))
-	require.Contains(t, continuation.Body.String(), "Refresh Window Model 35")
-	require.Equal(t, "false", continuation.Header().Get(cardPageHasMoreHeader))
-}
-
-func TestCardPaginationModelHandlerReturnsPagesAndEndState(t *testing.T) {
-	_, e, repo, _ := setupTestHandlerWithStores(t)
-	ctx := context.Background()
-	for i := 0; i < 5; i++ {
-		config := &models.LLMConfig{
-			Name:     fmt.Sprintf("Scroll Model %02d", i),
-			Provider: models.ProviderTest,
-			Model:    fmt.Sprintf("scroll-model-%02d", i),
-		}
-		require.NoError(t, repo.Create(ctx, config))
-	}
-
-	first := serveCardPageRequest(t, e, "/models?page=0&page_size=2&search=scroll+model&card_page=1")
-	require.Equal(t, http.StatusOK, first.Code)
-	require.Equal(t, "true", first.Header().Get(cardPageHasMoreHeader))
-	require.Contains(t, first.Body.String(), `data-card-pagination-has-more="true"`)
-	require.Contains(t, first.Body.String(), "Scroll Model 00")
-	require.Contains(t, first.Body.String(), "Scroll Model 01")
-	require.NotContains(t, first.Body.String(), `data-model-name="Scroll Model 02"`)
-	require.Equal(t, 2, strings.Count(first.Body.String(), "data-model-provider="))
-
-	second := serveCardPageRequest(t, e, "/models?page=1&page_size=2&search=scroll+model&card_page=1")
-	require.Equal(t, http.StatusOK, second.Code)
-	require.Equal(t, "true", second.Header().Get(cardPageHasMoreHeader))
-	require.Contains(t, second.Body.String(), "Scroll Model 02")
-	require.Contains(t, second.Body.String(), "Scroll Model 03")
-	require.NotContains(t, second.Body.String(), `data-model-name="Scroll Model 00"`)
-
-	end := serveCardPageRequest(t, e, "/models?page=2&page_size=2&search=scroll+model&card_page=1")
-	require.Equal(t, http.StatusOK, end.Code)
-	require.Equal(t, "false", end.Header().Get(cardPageHasMoreHeader))
-	require.Contains(t, end.Body.String(), `data-model-name="Scroll Model 04"`)
-	require.Equal(t, 1, strings.Count(end.Body.String(), "data-model-provider="))
-
-	empty := serveCardPageRequest(t, e, "/models?page=3&page_size=2&search=scroll+model&card_page=1")
-	require.Equal(t, http.StatusOK, empty.Code)
-	require.Equal(t, "false", empty.Header().Get(cardPageHasMoreHeader))
-	require.Contains(t, empty.Body.String(), "No models configured yet")
 }
 
 func TestCardPaginationAgentHandlerBoundsSearchResults(t *testing.T) {

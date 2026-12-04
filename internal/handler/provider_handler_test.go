@@ -73,3 +73,109 @@ func TestProviderPickerRetainsRetiredSelectionWithoutOfferingIt(t *testing.T) {
 	rec = htmxGet(e, "/conversation/model-options?server_id=local")
 	require.NotContains(t, rec.Body.String(), `data-value="`+cfg.ID+`"`)
 }
+
+func TestProviderReconnectDuringDiscoveryQueuesFreshCatalog(t *testing.T) {
+	h, _, repo := setupTestHandler(t)
+	ctx := t.Context()
+	cfg := &models.LLMConfig{Name: "Race", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, Model: "saved"}
+	require.NoError(t, repo.Create(ctx, cfg))
+	p, err := repo.AttachProviderConnection(ctx, cfg.ID, "Race")
+	require.NoError(t, err)
+	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "saved", Visible: true}}, "live"))
+	entered := make(chan int, 2)
+	releaseOld := make(chan struct{})
+	releaseNew := make(chan struct{})
+	calls := 0
+	h.providerCatalogFetch = func(ctx context.Context, cfg models.LLMConfig) ([]models.DiscoveredModel, error) {
+		calls++
+		call := calls
+		entered <- call
+		release := releaseOld
+		id := "stale"
+		if call > 1 {
+			release = releaseNew
+			id = "fresh"
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-release:
+		}
+		return []models.DiscoveredModel{{ID: id, Visible: true}}, nil
+	}
+	h.refreshProviderLater(ctx, *p, true)
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("discovery did not start")
+	}
+	current, err := repo.GetByID(ctx, cfg.ID)
+	require.NoError(t, err)
+	// Saving the connection invalidates the in-flight snapshot even if the account ID is unchanged.
+	require.NoError(t, repo.Update(ctx, current))
+	h.refreshProviderLater(ctx, *p, true)
+	close(releaseOld)
+	select {
+	case n := <-entered:
+		require.Equal(t, 2, n)
+	case <-time.After(3 * time.Second):
+		t.Fatal("reconnect refresh was lost")
+	}
+	cached, err := repo.GetProviderConnection(ctx, p.ID)
+	require.NoError(t, err)
+	require.Equal(t, "saved", cached.Catalog[0].ID)
+	close(releaseNew)
+	require.Eventually(t, func() bool {
+		cached, err := repo.GetProviderConnection(ctx, p.ID)
+		return err == nil && cached.Catalog[0].ID == "fresh"
+	}, 3*time.Second, 10*time.Millisecond)
+}
+
+func TestLegacyModelSettingsOpensProvidersWithoutHostedPresets(t *testing.T) {
+	_, e, _ := setupTestHandler(t)
+	for _, path := range []string{"/models", "/providers"} {
+		page := htmxGet(e, path)
+		require.Equal(t, http.StatusOK, page.Code)
+		require.Contains(t, page.Body.String(), "Add provider")
+		require.NotContains(t, page.Body.String(), "OpenRouter")
+		require.NotContains(t, page.Body.String(), "model-modal")
+	}
+}
+
+func TestProviderDisappearanceRetainsRuntimeDefaultsAndChatPreferences(t *testing.T) {
+	h, e, repo := setupTestHandler(t)
+	ctx := t.Context()
+	cfg := &models.LLMConfig{Name: "Saved work account", Provider: models.ProviderOpenAI, Model: "gpt-5.6-luna", AuthMethod: models.AuthMethodAPIKey, APIKey: "work-key"}
+	require.NoError(t, repo.Create(ctx, cfg))
+	p, err := repo.AttachProviderConnection(ctx, cfg.ID, "Work")
+	require.NoError(t, err)
+	peer := &models.LLMConfig{Name: "Personal peer", Provider: models.ProviderOpenAI, Model: cfg.Model, AuthMethod: models.AuthMethodAPIKey, APIKey: "personal-key"}
+	require.NoError(t, repo.Create(ctx, peer))
+	_, err = repo.AttachProviderConnection(ctx, peer.ID, "Personal")
+	require.NoError(t, err)
+	project, err := h.projectRepo.GetByID(ctx, "default")
+	require.NoError(t, err)
+	require.NotNil(t, project)
+	project.DefaultAgentConfigID = &cfg.ID
+	require.NoError(t, h.projectRepo.Update(ctx, project))
+	require.NoError(t, h.settingsRepo.Set(ctx, "conversation.chat.model.default", `{"agent_id":"`+cfg.ID+`","overrides":{}}`))
+	require.NoError(t, h.settingsRepo.Set(ctx, modelFavoritesSettingKey, `{"`+cfg.ID+`":true}`))
+	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "replacement", Visible: true}}, "live"))
+	for _, selection := range []string{"default", cfg.ID} {
+		resolved, err := h.selectTaskAgent(ctx, "default", selection, "test", false)
+		require.NoError(t, err)
+		require.NotNil(t, resolved)
+		require.Equal(t, cfg.ID, resolved.ID)
+		require.Equal(t, "work-key", resolved.APIKey)
+	}
+	options := htmxGet(e, "/conversation/model-options?server_id=local&project_id=default")
+	require.Equal(t, http.StatusOK, options.Code)
+	require.Contains(t, options.Body.String(), `data-picker-effective-id="`+cfg.ID+`"`)
+	preferences := htmxGet(e, "/conversation/model-settings?project_id=default")
+	require.Equal(t, http.StatusOK, preferences.Code, preferences.Body.String())
+	require.Contains(t, preferences.Body.String(), `"agent_id":"`+cfg.ID+`"`)
+	favorites := htmxGet(e, "/ui/model-favorites")
+	require.Equal(t, http.StatusOK, favorites.Code)
+	require.JSONEq(t, `{"`+cfg.ID+`":true}`, favorites.Body.String())
+	require.NotContains(t, favorites.Body.String(), peer.ID)
+}

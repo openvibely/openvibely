@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/a-h/templ"
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/llm/contextlimits"
@@ -63,52 +62,8 @@ func modelCardListState(projectID string, filter persistence.ModelCardListFilter
 	}
 }
 
-func (h *Handler) ListModels(c echo.Context) error {
-	c.Response().Header().Set("Cache-Control", "no-store")
-	ctx := c.Request().Context()
-	page := h.parseCardPageRequest(c)
-	ctx = c.Request().Context()
-	filter := modelCardListFilter(c, page)
-	agents, err := h.llmConfigRepo.ListCardsPageFiltered(ctx, page.PageSize+1, page.Offset, filter)
-	if err != nil {
-		applog.Infof("[handler] ListModels error: %v", err)
-		return err
-	}
-	agents, hasMore := finishCardPage(c, agents, page.PageSize)
-
-	// Build per-model worker utilization only for the rendered page.
-	modelWorkerStats := make(map[string]int, len(agents))
-	for _, agent := range agents {
-		modelWorkerStats[agent.ID] = h.workerSvc.ModelRunning(agent.ID)
-	}
-
-	// Model dialogs still need a compact option list for reassigning defaults and
-	// configuring mixtures. This is intentionally separate from the card page and
-	// never hydrates provider credentials or request payloads.
-	modelOptions, err := h.llmConfigRepo.ListModelCardOptions(ctx)
-	if err != nil {
-		applog.Infof("[handler] ListModels model options error: %v", err)
-		return err
-	}
-	oauthConnections, err := h.llmConfigRepo.ListOAuthConnections(ctx, "")
-	if err != nil {
-		applog.Infof("[handler] ListModels OAuth connections error: %v", err)
-		return err
-	}
-
-	currentProjectID, _ := h.getCurrentProjectID(c)
-	listState := modelCardListState(currentProjectID, filter)
-	return h.renderCardBrowserPage(
-		c,
-		currentProjectID,
-		page,
-		hasMore,
-		pages.ModelsContentPageWithOAuthConnectionsAndState(agents, modelOptions, oauthConnections, modelWorkerStats, h.desktopMode, hasMore, listState),
-		func(projects []models.Project, projectID string) templ.Component {
-			return pages.ModelsPageWithOAuthConnectionsAndState(projects, projectID, agents, modelOptions, oauthConnections, modelWorkerStats, h.desktopMode, hasMore, listState)
-		},
-	)
-}
+// ListModels preserves handler compatibility without restoring model setup UI.
+func (h *Handler) ListModels(c echo.Context) error { return h.ListProviders(c) }
 
 type modelEditDetails struct {
 	ID                      string             `json:"id"`
@@ -1477,30 +1432,7 @@ func (h *Handler) syncAccountUsage() {
 	h.usageAnalyticsSvc.SyncSharedAccountUsage()
 }
 
-func (h *Handler) renderRefreshedModels(c echo.Context) error {
-	ctx := c.Request().Context()
-	page := h.parseCardPageRequest(c)
-	ctx = c.Request().Context()
-	filter := modelCardListFilter(c, page)
-	agents, err := h.llmConfigRepo.ListCardsPageFiltered(ctx, page.PageSize+1, page.Offset, filter)
-	if err != nil {
-		return err
-	}
-	agents, hasMore := finishCardPage(c, agents, page.PageSize)
-	modelOptions, err := h.llmConfigRepo.ListModelCardOptions(ctx)
-	if err != nil {
-		return err
-	}
-	oauthConnections, err := h.llmConfigRepo.ListOAuthConnections(ctx, "")
-	if err != nil {
-		return err
-	}
-	if page.IsFragment {
-		setCardPageResponse(c, hasMore)
-	}
-	projectID, _ := h.getCurrentProjectID(c)
-	return render(c, http.StatusOK, pages.ModelsContentPageWithOAuthConnectionsAndState(agents, modelOptions, oauthConnections, h.buildModelWorkerStats(agents), h.desktopMode, hasMore, modelCardListState(projectID, filter)))
-}
+func (h *Handler) renderRefreshedModels(c echo.Context) error { return h.ListProviders(c) }
 
 // buildModelWorkerStats returns a map of agent config ID -> running worker count.
 func (h *Handler) buildModelWorkerStats(agents []models.LLMConfig) map[string]int {
