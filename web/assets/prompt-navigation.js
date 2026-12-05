@@ -139,7 +139,6 @@
             }
         }
         function jump(entry, scrub = false) {
-            if (!scrub && history?.revealLive(entry.execID)) return;
             if (!entry.target?.isConnected || !messages.contains(entry.target)) {
                 if (!scrub && history && entry.execID) {
                     park();
@@ -194,7 +193,7 @@
                     if (mounted) { live.delete(item.id); return mounted; }
                     const id = item.id + ':0';
                     const entry = previous.get(id) || {id, marker: button('ov-prompt-marker')};
-                    Object.assign(entry, {execID: item.id, label: item.label, target: null, region: null, bubble: null});
+                    Object.assign(entry, {execID: item.id, label: item.label, target: null, region: null, bubble: null, reveal: null});
                     return entry;
                 });
                 next.splice(0, next.length, ...indexed, ...next.filter(entry => !entry.execID || live.has(entry.execID)));

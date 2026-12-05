@@ -1373,6 +1373,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 									return;
 								}
 									if (eventType === 'chat_new_message') {
+                                        if (document.getElementById('chat-messages')?.hasAttribute('data-prompt-history')) { refreshChatPendingInputs(); window.refreshChatComposerAction?.(); return; }
 									if (data.has_attachments && !data.queued) {
 										var chatContainer = document.getElementById('chat-page-root');
 										var pid = chatContainer ? chatContainer.getAttribute('data-project-id') : projectId;

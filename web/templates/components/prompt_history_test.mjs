@@ -12,12 +12,20 @@ const css = await readFile(new URL('../../assets/prompt-navigation.css', import.
 const navigation = await readFile(new URL('../../assets/thread-navigation.js', import.meta.url), 'utf8');
 const scrollHelpers = process.argv[3] ? await readFile(process.argv[3], 'utf8') : '';
 const renderer = await readFile(new URL('../../assets/conversation-renderer.js', import.meta.url), 'utf8');
+const htmx = await readFile(new URL('../../static/dist/vendor/htmx.min.js', import.meta.url), 'utf8');
+const virtual = await readFile(new URL('../../assets/chat-virtual-list.js', import.meta.url), 'utf8');
 const requests = [];
 let previewFailure = true, windowFailure = true, pagingFailure = true, releasePage = null;
 const item = i => ({id:String(i), label:'Prompt '+i, show_prompt:true});
 const pair = i => `<div id="chat-execution-${i}" class="pair" data-execution-pair="true" data-exec-id="${i}"><div class="chat-bubble-user-msg"><div class="chat-bubble-inner"><div class="whitespace-pre-wrap">Prompt ${i}</div></div></div></div>`;
 const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/latest') {
+        const id=url.searchParams.get('surface');
+        res.setHeader('Content-Type','text/html');
+        res.end(`<div id="${id}" class="messages" data-chat-transcript data-prompt-api="/api" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div>`);
+        return;
+    }
     if (url.pathname === '/api') {
         const mode = url.searchParams.get('mode'), anchor = Number(url.searchParams.get('anchor') || 125);
         requests.push({mode,anchor});
@@ -43,7 +51,7 @@ const server = createServer((req, res) => {
     }
     res.setHeader('Content-Type', 'text/html');
     const id=url.searchParams.get('surface') || 'chat-messages';
-    res.end(`<style>${css}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="task-thread-view" data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-api="/api">${[120,121,122,123,124].map(pair).join('')}</div></div><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${navigation}</script><script>window.showToast=message=>window.lastToast=message;</script><script>${renderer}</script>${scrollHelpers}<script>${history}</script><script>${source}</script>`);
+    res.end(`<style>${css}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="task-thread-view" data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-api="/api" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div></div><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${htmx}</script><script>${navigation}</script><script>window.showToast=message=>window.lastToast=message;</script><script>${renderer}</script><script>${virtual}</script>${scrollHelpers}<script>${history}</script><script>${source}</script>`);
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const profile = await mkdtemp(join(tmpdir(), 'prompt-pointer-'));
@@ -106,12 +114,15 @@ try {
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[40].click()`);
         await waitFor(`window.lastToast?.includes('Could not load')`);
         assert.equal(await evaluate(`document.getElementById('${surface}').style.display`),'','failed jump preserves live view');
-        await evaluate(`document.querySelectorAll('.ov-prompt-marker')[20].click()`);
+        await evaluate(`window.closedStreams=0;openVibelyThreadCache.execution=()=>({close(){window.closedStreams++}});openVibelyThreadController.attach('124','project','',document.querySelector('[data-exec-id="124"]'),0);document.querySelectorAll('.ov-prompt-marker')[20].click()`);
         await waitFor(`document.querySelector('[data-prompt-history]')?.querySelectorAll('[data-execution-pair]').length===9`);
         await waitFor(`document.querySelector('[data-prompt-history]')?.parentElement.querySelectorAll('.ov-prompt-marker').length===125`);
         assert.equal(await evaluate(`document.querySelector('[data-prompt-history]').firstElementChild.dataset.execId`),'16');
         assert.equal(requests.filter(x=>x.mode==='window'&&x.anchor===20).length,1,'direct bounded jump');
-        assert.equal(await evaluate(`document.getElementById('${surface}').style.display`),'none');
+        assert.equal(await evaluate(`document.querySelectorAll('[data-chat-transcript]').length`),1,'only one transcript');
+        assert.equal(await evaluate(`document.querySelectorAll('[data-execution-pair]').length`),9,'old rows released');
+        assert.equal(await evaluate(`document.getElementById('${surface}').hasAttribute('data-prompt-history')`),true,'same transcript receives history');
+        assert.equal(await evaluate(`window.closedStreams`),1,'old stream lease released');
         // Scrolling extends both edges without replacing the existing window.
         await evaluate(`(()=>{const v=document.querySelector('[data-prompt-history]');v.scrollTop=v.scrollHeight-v.clientHeight;v.dispatchEvent(new Event('scroll'))})()`);
         for (let i=0;i<150&&!releasePage;i++) await new Promise(r=>setTimeout(r,20));
@@ -132,6 +143,14 @@ try {
         assert.equal(await evaluate(`document.querySelector('[data-prompt-history]').lastElementChild.dataset.execId`),'29');
         await evaluate(`document.querySelector('[data-prompt-history]').dispatchEvent(new WheelEvent('wheel',{deltaY:100}))`);
         await waitFor(`document.querySelector('[data-prompt-history]')?.lastElementChild.dataset.execId==='34'`);
+        // Paging keeps a bounded set of rows without discarding the prompt index.
+        for (let i=0;i<8 && await evaluate(`document.querySelector('[data-prompt-history]').firstElementChild.dataset.execId!=='0'`);i++) {
+            await evaluate(`(()=>{const viewport=document.querySelector('[data-prompt-history]');viewport.scrollTop=0;viewport.dispatchEvent(new Event('scroll'))})()`);
+            await new Promise(r=>setTimeout(r,100));
+        }
+        await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='0'`);
+        assert.ok(await evaluate(`document.querySelectorAll('[data-execution-pair]').length<=30`),'history rows stay bounded');
+        assert.equal(await evaluate(`document.querySelectorAll('.ov-prompt-marker').length`),125,'pruning retains prompt index');
         // Polling cannot replace the reading window or trigger body cleanup handlers.
         assert.equal(await evaluate(`(()=>{const target=document.getElementById('task-thread-view');const detail={target,shouldSwap:true,requestConfig:{elt:target,path:'/thread?poll=1'}};target.dispatchEvent(new CustomEvent('htmx:beforeSwap',{bubbles:true,cancelable:true,detail}));return detail.shouldSwap})()`),false);
         // A delayed adjacent page cannot contaminate a newly selected window.
@@ -144,21 +163,23 @@ try {
         await new Promise(r=>setTimeout(r,250));
         assert.equal(await evaluate(`document.querySelector('[data-prompt-history]').firstElementChild.dataset.execId`),'114');
         assert.equal(await evaluate(`(()=>{const ids=[...document.querySelectorAll('[id]')].map(x=>x.id);return ids.length===new Set(ids).size})()`),true,'overlapping windows have unique IDs');
-        await evaluate(`(()=>{const v=document.querySelector('[data-prompt-history]');v.scrollTop=6*300;v.dispatchEvent(new Event('scroll'))})()`);
+        for (let i=0;i<10 && await evaluate(`!!document.querySelector('[data-prompt-history]')`);i++) {
+            await evaluate(`(()=>{const v=document.querySelector('[data-prompt-history]');if(v){v.scrollTop=v.scrollHeight;v.dispatchEvent(new Event('scroll'))}})()`);
+            await new Promise(r=>setTimeout(r,100));
+        }
 
         await waitFor(`!document.querySelector('[data-prompt-history]')`);
         assert.equal(await evaluate(`document.getElementById('${surface}').style.display`),'');
-        assert.equal(await evaluate(`document.getElementById('${surface}').children.length`),5,'live window retained');
+        assert.equal(await evaluate(`document.getElementById('${surface}').children.length`),5,'latest window fetched fresh');
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[40].click()`);
         await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='36'`);
         await evaluate(`window.showCachedThreadNavigation({target:document.getElementById('main-content'),requestConfig:{verb:'get',path:'/tasks/other'},xhr:{setRequestHeader(){}},elt:document.body})`);
-        await waitFor(`!document.querySelector('[data-prompt-history]')`);
-        assert.equal(await evaluate(`Array.from(openVibelyThreadCache.pages.values())[0].html.includes('ov-prompt-history-layer')`),false,'cache excludes temporary history');
-        assert.equal(await evaluate(`Array.from(openVibelyThreadCache.pages.values())[0].html.includes('display: none')`),false,'cache retains visible live transcript');
+        assert.equal(await evaluate(`openVibelyThreadCache.pages.size`),0,'historical window is not cached as live');
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[41].click()`);
-        await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='37'`);
-        await evaluate(`(()=>{const form=document.querySelector('form');form.dispatchEvent(new CustomEvent('htmx:beforeRequest',{bubbles:true,detail:{elt:form}}))})()`);
+        await waitFor(`document.querySelector('[data-prompt-history]')?.scrollTop===1500`);
+        await evaluate(`(()=>{const form=document.querySelector('form');form.dispatchEvent(new CustomEvent('htmx:confirm',{bubbles:true,cancelable:true,detail:{elt:form,issueRequest:()=>{window.sendResumed=true}}}))})()`);
         await waitFor(`!document.querySelector('[data-prompt-history]')`);
+        await waitFor(`window.sendResumed===true`);
         await evaluate(`(()=>{const style=document.createElement('style');style.textContent='.pair{height:20px}';document.head.append(style);document.querySelectorAll('.ov-prompt-marker')[60].click()})()`);
         await waitFor(`(()=>{const v=document.querySelector('[data-prompt-history]');return v && v.scrollHeight>v.clientHeight && v.querySelectorAll('[data-execution-pair]').length>9})()`);
     }

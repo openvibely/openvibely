@@ -4701,7 +4701,7 @@ templ ChatAutoScrollScript() {
 			// shouldAutoScroll: only the persisted flag governs auto-scroll. Once the
 			// user scrolls up they stay parked there until they themselves scroll back.
 				shouldAutoScroll: function() {
-					if (this.element && this.element.closest('[data-workspace-hidden="true"]')) return false;
+					if (this.element && (this.element.hasAttribute('data-prompt-history') || this.element.closest('[data-workspace-hidden="true"]'))) return false;
 					if (!this.element) return true;
 					// While the user is scrolling up, their scroll event may not have been
 					// processed yet; pinning now would undo it. Downward or undirected input
@@ -5264,7 +5264,7 @@ templ ChatAutoScrollScript() {
 
 				window.pruneChatExecutionWindow = function(containerOrID) {
 				var container = typeof containerOrID === 'string' ? document.getElementById(containerOrID) : containerOrID;
-				if (!container) return;
+				if (!container || container.hasAttribute('data-prompt-history')) return;
 				var limit = parseInt(container.getAttribute('data-window-limit') || '0', 10) || 0;
 				if (limit <= 0) return;
 				var pairs = Array.prototype.slice.call(container.querySelectorAll(':scope > [data-execution-pair="true"]'));

@@ -213,6 +213,9 @@ func TestBrowserFunctional_PromptHistory(t *testing.T) {
 	if err := ChatAutoScrollScript().Render(ctx, &scroll); err != nil {
 		t.Fatal(err)
 	}
+	if err := ThreadControllerScript().Render(ctx, &scroll); err != nil {
+		t.Fatal(err)
+	}
 	scrollPath := t.TempDir() + "/scroll.html"
 	if err := os.WriteFile(scrollPath, scroll.Bytes(), 0600); err != nil {
 		t.Fatal(err)

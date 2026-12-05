@@ -89,7 +89,7 @@
         if (!followMovement) window.compensateChatEarlierLayout?.(messages);
         const bounds = messages.getBoundingClientRect();
         const scrollTop = messages.scrollTop;
-        const pinned = messages.scrollHeight - messages.scrollTop - messages.clientHeight <= 2;
+        const pinned = !messages.hasAttribute('data-prompt-history') && messages.scrollHeight - messages.scrollTop - messages.clientHeight <= 2;
         let anchor = null;
         // While older history settles, newly inserted estimates can overlap the
         // viewport. Keep following the execution the reader was already viewing,
@@ -782,6 +782,10 @@
     };
     // Prompt navigation must index retained user rows without mounting the entire
     // transcript. A destination can be a placeholder until the user selects it.
+    window.resetChatVirtualTranscript = function(messages) {
+        const list = lists.get(messages);
+        if (list) destroy(list);
+    };
     window.getChatPromptPreview = function (root) {
         // Only assistant text, never tool arguments or thinking. Read prepared
         // models so hovering an offscreen prompt does not render its response.

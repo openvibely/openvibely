@@ -153,10 +153,10 @@
         root.querySelector('[data-cached-thread-bootstrap]')?.remove();
     };
     function save(main) {
-        document.dispatchEvent(new Event('ov:beforeThreadCache'));
         const id = key(activeURL);
         const thread = transcript(main);
         if (!id || !thread) return;
+        if (thread.querySelector('[data-prompt-history]')) { entries.delete(id); return; }
         // Attachment selections and unresolved input controls have independent
         // lifetimes. Let their normal server/draft restoration handle navigation.
         if (Array.from(main.querySelectorAll('input[type="file"]')).some(input => input.files?.length)) return;
