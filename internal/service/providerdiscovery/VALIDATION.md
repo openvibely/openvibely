@@ -72,3 +72,16 @@ Focused browser, local/proxy creation, and custom authentication tests passed. L
 - `make build build-desktop` passed after the final production changes (existing nonfatal toolchain warnings remain).
 - `go test ./internal/service/providerdiscovery ./internal/llm/customauth ./internal/handler ./web/templates/components ./web/templates -count=1 -timeout=9m`: discovery, customauth, and components passed. Handler failed only on the four previously recorded tests: `TestAllProjectsNavigationInChrome`, `TestPageQueuedMessageLiveCancellationBrowser`, `TestPageSharedHistoryAndSteeringBrowser`, and `TestSavedTaskComputerTabStartsBeforeFirstMessage`. This is not a green full handler run. The template root package has no test files.
 - `git diff --check` passed. No stored credentials were read or changed for this follow-up.
+
+## Destination switch during model-menu reload
+
+An obsolete model-catalog request now releases its Send lock using the current destination's pending flags, even when the destination changed during loading. It leaves the current picker, model selection, and options untouched. Send stays disabled if the new destination is still loading and is enabled if it is ready.
+
+Browser regressions exercise both completion orders across the existing eight chat/task refresh scenarios with separate account selections.
+
+- `go test ./web/templates/components -run TestBrowserFunctional_ModelRefreshLoadsEffectivePreferences -count=1 -timeout=2m` passed (6.267s).
+- `go test ./web/templates/components -count=1 -timeout=9m` passed (242.862s).
+- `make build build-desktop` passed; existing nonfatal toolchain warnings remain.
+- `git diff --check` passed.
+
+The handler suite was not rerun for this isolated JavaScript fix; its previously recorded failures remain unresolved. The separate audit finding about provider-card account headings is not addressed by this change.

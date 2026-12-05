@@ -1021,10 +1021,14 @@
       s.catalogLoading = false;
       delete form.dataset.modelCatalogPending;
       btn.removeAttribute("aria-busy");
-      if (!btn.isConnected || project !== modelProject(btn)) return;
+      if (!btn.isConnected) return;
+      const sameDestination = project === modelProject(btn);
+      // Release this request's Send lock even if its destination is obsolete.
+      // The new destination owns its picker and any remaining loading flags.
+      if (send) send.disabled = (sameDestination && sendDisabled) || pendingKeys.some(k => form.dataset[k] === "true");
+      if (!sameDestination) return;
       btn.disabled = false;
       sync(btn);
-      if (send) send.disabled = sendDisabled || pendingKeys.some(k => form.dataset[k] === "true");
     });
     s.catalogReady = ready;
     return ready;
