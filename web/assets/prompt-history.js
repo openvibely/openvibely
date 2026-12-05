@@ -2,6 +2,7 @@
 (function () {
     'use strict';
     const active = new Set();
+    const pendingForms = new WeakSet();
     async function request(api, mode, anchor, signal) {
         const url = new URL(api, location.origin);
         url.searchParams.set('mode', mode);
@@ -43,29 +44,34 @@
             window.htmx?.trigger(messages, 'htmx:abort');
         }
         async function resumeLatest() {
-            if (!state.window || state.resuming || !messages.isConnected) return;
+            if (state.resuming) return state.resuming.promise;
+            if (!state.window || !messages.isConnected) return;
             const resuming = {cancelled: false};
             state.resuming = resuming;
             state.navigation?.abort(); state.paging?.abort();
             window.finishChatEarlierRequest?.(messages);
-            try {
-                const url = new URL(messages.dataset.earlierUrlBase || api.replace(/\/prompts(?=\?|$)/, ''), location.origin);
-                url.searchParams.delete('before'); url.searchParams.delete('poll');
-                await window.htmx.ajax('GET', url.pathname + url.search, {
-                    source: messages, target: messages, select: '#' + messages.id, swap: 'outerHTML'
-                });
-                if (resuming.cancelled) return;
-                const current = document.getElementById(messages.id);
-                if (current && current !== messages) {
-                    const tracker = window.resolveScrollTracker?.('scrollTracker_' + current.id, current);
-                    if (tracker) { tracker.userScrolledUp = false; tracker.onIntentChange?.(); }
-                    current.scrollTop = current.scrollHeight;
-                }
-                window._initThreadStreaming?.();
-            } catch (error) {
-                if (!resuming.cancelled) throw error;
-            } finally { if (state.resuming === resuming) state.resuming = false; }
+            resuming.promise = (async () => {
+                try {
+                    const url = new URL(messages.dataset.earlierUrlBase || api.replace(/\/prompts(?=\?|$)/, ''), location.origin);
+                    url.searchParams.delete('before'); url.searchParams.delete('poll');
+                    await window.htmx.ajax('GET', url.pathname + url.search, {
+                        source: messages, target: messages, select: '#' + messages.id, swap: 'outerHTML'
+                    });
+                    if (resuming.cancelled) return;
+                    const current = document.getElementById(messages.id);
+                    if (current && current !== messages) {
+                        const tracker = window.resolveScrollTracker?.('scrollTracker_' + current.id, current);
+                        if (tracker) { tracker.userScrolledUp = false; tracker.onIntentChange?.(); }
+                        current.scrollTop = current.scrollHeight;
+                    }
+                    window._initThreadStreaming?.();
+                } catch (error) {
+                    if (!resuming.cancelled) throw error;
+                } finally { if (state.resuming === resuming) state.resuming = false; }
+            })();
+            return resuming.promise;
         }
+
         function releaseRows() {
             window.finishChatEarlierRequest?.(messages);
             window.openVibelyThreadController?.releaseTranscript(messages);
@@ -244,9 +250,12 @@
             const surface = form.closest('#task-thread-view, #chat-page-root');
             if (!state.window || !surface?.contains(state.messages)) return;
             event.preventDefault();
+            if (pendingForms.has(form)) return;
+            pendingForms.add(form);
             state.resumeLatest().then(() => {
                 if (!state.messages.isConnected && form.isConnected) event.detail.issueRequest(true);
-            }).catch(() => window.showToast?.('Could not load latest messages. Try again.', 'error'));
+            }).catch(() => window.showToast?.('Could not load latest messages. Try again.', 'error'))
+                .finally(() => pendingForms.delete(form));
         });
     });
 })();

@@ -206,6 +206,25 @@ try {
             assert.equal(await evaluate(`window.lastToast`),'','cancellation stays silent');
         }
 
+        // Sending during an existing latest request must wait for that request,
+        // and repeated presses while waiting must not send the same form twice.
+        holdLatest=true;releaseLatest=null;
+        await evaluate(`document.querySelectorAll('.ov-prompt-marker')[118].click()`);
+        await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='114'`);
+        for (let i=0;i<100 && !releaseLatest;i++) {
+            await evaluate(`(()=>{const v=document.querySelector('[data-prompt-history]');v.scrollTop=v.scrollHeight;v.dispatchEvent(new Event('scroll'));})()`);
+            await new Promise(r=>setTimeout(r,20));
+        }
+        assert.ok(releaseLatest,'latest request is already in progress before Send');
+        await evaluate(`(()=>{window.waitingSends=0;const form=document.querySelector('form');for(let i=0;i<2;i++)form.dispatchEvent(new CustomEvent('htmx:confirm',{bubbles:true,cancelable:true,detail:{elt:form,issueRequest:()=>{window.waitingSends++}}}));})()`);
+        await new Promise(r=>setTimeout(r,50));
+        assert.equal(await evaluate(`window.waitingSends`),0,'Send waits for latest messages');
+        releaseLatest();holdLatest=false;
+        await waitFor(`!document.querySelector('[data-prompt-history]')`);
+        await waitFor(`window.waitingSends===1`);
+        await new Promise(r=>setTimeout(r,50));
+        assert.equal(await evaluate(`window.waitingSends`),1,'pending send issued exactly once');
+
         await evaluate(`(()=>{const style=document.createElement('style');style.textContent='.pair{height:20px}';document.head.append(style);document.querySelectorAll('.ov-prompt-marker')[80].click()})()`);
         await waitFor(`(()=>{const v=document.querySelector('[data-prompt-history]');return v && v.scrollHeight>v.clientHeight && v.querySelectorAll('[data-execution-pair]').length>9})()`);
     }
