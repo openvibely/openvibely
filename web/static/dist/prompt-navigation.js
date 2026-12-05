@@ -38,7 +38,7 @@
         preview.append(title, excerpt);
         nav.append(rail, preview);
         host.append(nav);
-        let entries = [], hover = null, timer = null, frame = null, drag = null, suppressClick = false;
+        let entries = [], hover = null, timer = null, dismissTimer = null, frame = null, drag = null, suppressClick = false;
         let disposed = false, current = null, highlighted = null, widthTarget = null;
         const history = window.createPromptHistory?.(messages, () => refresh());
         const identities = new WeakMap();
@@ -65,6 +65,7 @@
                 bubble.querySelector('.chat-bubble-inner')?.textContent || '').trim().slice(0, 2000) || 'Attachment';
         }
         function hidePreview() {
+            clearTimeout(dismissTimer);
             clearTimeout(timer);
             timer = null;
             preview.hidden = true;
@@ -264,7 +265,17 @@
         listen(rail, 'pointerover', event => { const entry = entryAt(event.target); if (entry && !drag) point(entry); });
         listen(rail, 'focusin', event => { const entry = entryAt(event.target); if (entry) point(entry, true); });
         listen(nav, 'focusout', event => { if (!nav.contains(event.relatedTarget)) hidePreview(); });
-        listen(nav, 'pointerleave', () => { if (!drag && !rail.contains(document.activeElement)) hidePreview(); });
+        // The navigation wrapper spans the transcript; dismiss from the actual
+        // hover surfaces, allowing time to cross the gap into the preview.
+        const deferDismiss = () => {
+            clearTimeout(dismissTimer);
+            if (!drag) dismissTimer = setTimeout(hidePreview, 100);
+        };
+        [rail, preview].forEach(surface => {
+            listen(surface, 'pointerenter', () => clearTimeout(dismissTimer));
+            listen(surface, 'pointerleave', deferDismiss);
+        });
+        listen(nav, 'pointerleave', () => { if (!drag) hidePreview(); });
         listen(rail, 'scroll', () => {
             const focused = entryAt(document.activeElement);
             const bounds = rail.getBoundingClientRect();
@@ -340,7 +351,7 @@
                 disposed = true;
                 history?.destroy();
                 stopDrag(); lifetime.abort(); observer.disconnect(); resize.disconnect(); intersection.disconnect();
-                clearTimeout(timer); cancelAnimationFrame(frame);
+                clearTimeout(timer); clearTimeout(dismissTimer); cancelAnimationFrame(frame);
                 highlighted?.cancel(); nav.remove();
             }
         };
