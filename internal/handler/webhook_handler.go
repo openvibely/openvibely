@@ -178,13 +178,8 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 		task.AgentDefinitionID = &agentIDs[0]
 	}
 
-	if err := h.createWebhookTaskWithUniqueTitle(ctx, task); err != nil {
+	if err := h.createWebhookTaskWithUniqueTitle(ctx, task, agentIDs); err != nil {
 		return nil, err
-	}
-	if len(agentIDs) > 0 {
-		if err := h.webhookRepo.SetTaskAgentAssignments(ctx, task.ID, agentIDs); err != nil {
-			return nil, fmt.Errorf("saving task agent assignments: %w", err)
-		}
 	}
 	if h.workerSvc != nil {
 		h.workerSvc.Submit(*task)
@@ -192,8 +187,22 @@ func (h *Handler) createWebhookTaskFromEndpoint(ctx context.Context, endpoint *m
 	return task, nil
 }
 
-func (h *Handler) createWebhookTaskWithUniqueTitle(ctx context.Context, task *models.Task) error {
-	if err := h.taskRepo.Create(ctx, task); err != nil {
+// createWebhookTaskWithUniqueTitle persists the task and its ordered Agent
+// assignments in one transaction, so a failed assignment save leaves no
+// schedulable task behind.
+func (h *Handler) createWebhookTaskWithUniqueTitle(ctx context.Context, task *models.Task, agentIDs []string) error {
+	create := func() error {
+		if len(agentIDs) == 0 {
+			return h.taskRepo.Create(ctx, task)
+		}
+		return h.taskRepo.CreateWithGoalAndCallback(ctx, task, nil, func(tx persistence.Tx) error {
+			if err := h.webhookRepo.SetTaskAgentAssignmentsInTx(ctx, tx, task.ID, agentIDs); err != nil {
+				return fmt.Errorf("saving task agent assignments: %w", err)
+			}
+			return nil
+		})
+	}
+	if err := create(); err != nil {
 		if !errors.Is(err, persistence.ErrDuplicateTask) {
 			return err
 		}
@@ -203,7 +212,7 @@ func (h *Handler) createWebhookTaskWithUniqueTitle(ctx context.Context, task *mo
 		// collision does not grow with the project's task history.
 		for i := 2; i <= webhookTitleSequentialSuffixLimit; i++ {
 			task.Title = fmt.Sprintf("%s (%d)", baseTitle, i)
-			if retryErr := h.taskRepo.Create(ctx, task); retryErr == nil {
+			if retryErr := create(); retryErr == nil {
 				return nil
 			} else if !errors.Is(retryErr, persistence.ErrDuplicateTask) {
 				return retryErr
@@ -218,7 +227,7 @@ func (h *Handler) createWebhookTaskWithUniqueTitle(ctx context.Context, task *mo
 				return randErr
 			}
 			task.Title = fmt.Sprintf("%s (%s)", baseTitle, suffix)
-			if retryErr := h.taskRepo.Create(ctx, task); retryErr == nil {
+			if retryErr := create(); retryErr == nil {
 				return nil
 			} else if !errors.Is(retryErr, persistence.ErrDuplicateTask) {
 				return retryErr
