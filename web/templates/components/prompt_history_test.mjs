@@ -13,7 +13,7 @@ const navigation = await readFile(new URL('../../assets/thread-navigation.js', i
 const scrollHelpers = process.argv[3] ? await readFile(process.argv[3], 'utf8') : '';
 const renderer = await readFile(new URL('../../assets/conversation-renderer.js', import.meta.url), 'utf8');
 const requests = [];
-let previewFailure = true, windowFailure = true, pagingFailure = true;
+let previewFailure = true, windowFailure = true, pagingFailure = true, releasePage = null;
 const item = i => ({id:String(i), label:'Prompt '+i, show_prompt:true});
 const pair = i => `<div id="chat-execution-${i}" class="pair" data-execution-pair="true" data-exec-id="${i}"><div class="chat-bubble-user-msg"><div class="chat-bubble-inner"><div class="whitespace-pre-wrap">Prompt ${i}</div></div></div></div>`;
 const server = createServer((req, res) => {
@@ -37,6 +37,7 @@ const server = createServer((req, res) => {
         else {start=Math.max(0,anchor-4);end=Math.min(125,anchor+5);}
         const items=Array.from({length:end-start},(_,i)=>item(start+i));
         const respond = () => res.end(JSON.stringify({items,has_earlier:start>0,has_newer:end<125,html:mode==='index'?undefined:items.map(x=>pair(x.id)).join('')}));
+        if (mode === 'newer' && anchor === 24) {releasePage=respond;return;}
         if((mode==='window' && anchor===30) || (mode==='newer' && (anchor===29 || anchor===54))) setTimeout(respond,200); else respond();
         return;
     }
@@ -113,15 +114,21 @@ try {
         assert.equal(await evaluate(`document.getElementById('${surface}').style.display`),'none');
         // Scrolling extends both edges without replacing the existing window.
         await evaluate(`(()=>{const v=document.querySelector('[data-prompt-history]');v.scrollTop=v.scrollHeight-v.clientHeight;v.dispatchEvent(new Event('scroll'))})()`);
-        await waitFor(`document.querySelector('[data-prompt-history]')?.lastElementChild.dataset.execId==='29'`);
-        assert.equal(requests.filter(x=>x.mode==='newer'&&x.anchor===24).length,1);
+        for (let i=0;i<150&&!releasePage;i++) await new Promise(r=>setTimeout(r,20));
+        assert.ok(releasePage, 'newer request is held in flight');
+        // Move to the opposite edge while the newer page is still loading.
         await evaluate(`(()=>{const v=document.querySelector('[data-prompt-history]');v.scrollTop=0;v.dispatchEvent(new Event('scroll'))})()`);
+        assert.equal(requests.filter(x=>x.mode==='older').length,0,'paging stays sequential');
+        releasePage();releasePage=null;
         await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='11'`);
         assert.equal(await evaluate(`document.querySelector('[data-prompt-history]').scrollTop`),1500,'prepend preserves reading position');
         assert.equal(await evaluate(`(()=>{const rows=[...document.querySelector('[data-prompt-history]').querySelectorAll('[data-execution-pair]')];return new Set(rows.map(r=>r.dataset.execId)).size===rows.length})()`),true);
+        assert.equal(requests.filter(x=>x.mode==='newer'&&x.anchor===24).length,1);
         // A failed page keeps the current rows and can retry on the next scroll.
         await evaluate(`window.lastToast='';(()=>{const v=document.querySelector('[data-prompt-history]');v.scrollTop=v.scrollHeight-v.clientHeight;v.dispatchEvent(new Event('scroll'))})()`);
         await waitFor(`window.lastToast?.includes('Could not load')`);
+        await new Promise(r=>setTimeout(r,250));
+        assert.equal(requests.filter(x=>x.mode==='newer'&&x.anchor===29).length,1,'failed pages do not automatically retry');
         assert.equal(await evaluate(`document.querySelector('[data-prompt-history]').lastElementChild.dataset.execId`),'29');
         await evaluate(`document.querySelector('[data-prompt-history]').dispatchEvent(new WheelEvent('wheel',{deltaY:100}))`);
         await waitFor(`document.querySelector('[data-prompt-history]')?.lastElementChild.dataset.execId==='34'`);

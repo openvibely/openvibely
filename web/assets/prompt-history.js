@@ -69,8 +69,13 @@
             state.window = {first: page.items[0].id, last: page.items.at(-1).id,
                 older: page.has_earlier, newer: page.has_newer};
             viewport.dataset.containerId = viewport.id;
+            let recheckPending = false, failedScrollTop = null;
             viewport.onscroll = async () => {
-                if (state.paging || !viewport.isConnected) return;
+                if (!viewport.isConnected) return;
+                if (state.paging) { recheckPending = true; return; }
+                recheckPending = false;
+                if (failedScrollTop === viewport.scrollTop) return;
+                failedScrollTop = null;
                 // Once the reader reaches a live row, continue in the live transcript.
                 const top = viewport.getBoundingClientRect().top;
                 const visible = Array.from(viewport.querySelectorAll('[data-execution-pair]')).find(row => row.getBoundingClientRect().bottom > top + 1);
@@ -120,20 +125,28 @@
                         range.last = next.items.at(-1)?.id || range.last; range.newer = next.has_newer;
                     }
                 } catch (error) {
+                    failedScrollTop = viewport.scrollTop;
                     if (error.name !== 'AbortError' && !error.silent) window.showToast?.(error.message, 'error');
                 } finally {
                     if (state.paging === paging) {
                         window.finishChatEarlierRequest?.(viewport);
                         state.paging = null;
-                        if (applied && !paging.signal.aborted && viewport.scrollHeight <= viewport.clientHeight) {
-                            requestAnimationFrame(() => viewport.onscroll?.());
+                        // Re-read the latest position after a successful page. Scrolls
+                        // during fetching/rendering must not require another gesture.
+                        // Failures wait for a new gesture rather than retrying in a loop.
+                        if (applied && !paging.signal.aborted &&
+                            (recheckPending || viewport.scrollHeight <= viewport.clientHeight)) {
+                            requestAnimationFrame(() => {
+                                if (range === state.window && !paging.signal.aborted) viewport.onscroll?.();
+                            });
                         }
                     }
                 }
             };
             // A wheel gesture at a hard edge does not always emit a scroll event.
-            viewport.onwheel = () => viewport.onscroll?.();
-            viewport.ontouchmove = () => viewport.onscroll?.();
+            const retryFromGesture = () => { failedScrollTop = null; viewport.onscroll?.(); };
+            viewport.onwheel = retryFromGesture;
+            viewport.ontouchmove = retryFromGesture;
             if (viewport.scrollHeight <= viewport.clientHeight) requestAnimationFrame(() => viewport.onscroll?.());
         }
         async function open(anchor) {
