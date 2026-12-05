@@ -225,6 +225,26 @@ try {
         await new Promise(r=>setTimeout(r,50));
         assert.equal(await evaluate(`window.waitingSends`),1,'pending send issued exactly once');
 
+        // A loaded marker remains usable while a history window is rendering.
+        // Cancelling its original jump must not cancel the window's paging setup.
+        await evaluate(`(()=>{const controller=openVibelyThreadController;const prepare=controller.prepareTranscript;controller.prepareTranscript=function(v){controller.prepareTranscript=prepare;return Promise.resolve(prepare.call(controller,v)).then(()=>new Promise(resolve=>{window.releasePromptRender=resolve}));};document.querySelectorAll('.ov-prompt-marker')[60].click();})()`);
+        await waitFor(`typeof window.releasePromptRender==='function'`);
+        await evaluate(`document.querySelectorAll('.ov-prompt-marker')[61].click()`);
+        const selectedScroll = await evaluate(`document.querySelector('[data-prompt-history]').scrollTop`);
+        await evaluate(`window.releasePromptRender();delete window.releasePromptRender`);
+        await waitFor(`typeof document.querySelector('[data-prompt-history]').onscroll==='function'`);
+        assert.equal(await evaluate(`document.querySelector('[data-prompt-history]').scrollTop`),selectedScroll,'finish rendering without overriding the new selection');
+        await evaluate(`(()=>{const v=document.querySelector('[data-prompt-history]');v.scrollTop=v.scrollHeight;v.dispatchEvent(new Event('scroll'));})()`);
+        await waitFor(`document.querySelector('[data-prompt-history]')?.lastElementChild.dataset.execId==='69'`);
+        // A replaced window must never reattach its own paging cursors later.
+        await evaluate(`(()=>{const controller=openVibelyThreadController;const prepare=controller.prepareTranscript;controller.prepareTranscript=function(v){controller.prepareTranscript=prepare;return Promise.resolve(prepare.call(controller,v)).then(()=>new Promise(resolve=>{window.releasePromptRender=resolve}));};document.querySelectorAll('.ov-prompt-marker')[80].click();})()`);
+        await waitFor(`typeof window.releasePromptRender==='function'`);
+        await evaluate(`document.querySelectorAll('.ov-prompt-marker')[100].click()`);
+        await waitFor(`document.querySelector('[data-prompt-history]')?.dataset.promptWindow?.includes('104')`);
+        await evaluate(`window.releasePromptRender();delete window.releasePromptRender`);
+        await new Promise(r=>setTimeout(r,50));
+        assert.equal(await evaluate(`JSON.parse(document.querySelector('[data-prompt-history]').dataset.promptWindow).last`),'104','obsolete render cannot restore old paging cursors');
+
         await evaluate(`(()=>{const style=document.createElement('style');style.textContent='.pair{height:20px}';document.head.append(style);document.querySelectorAll('.ov-prompt-marker')[80].click()})()`);
         await waitFor(`(()=>{const v=document.querySelector('[data-prompt-history]');return v && v.scrollHeight>v.clientHeight && v.querySelectorAll('[data-execution-pair]').length>9})()`);
     }

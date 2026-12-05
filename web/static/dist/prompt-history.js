@@ -194,10 +194,16 @@
                 releaseRows();
                 viewport.dataset.promptHistory = '';
                 viewport.append(fragment(page.html));
+                const renderedWindow = Symbol();
+                state.renderedWindow = renderedWindow;
                 window.htmx?.process(viewport);
                 await window.openVibelyThreadController?.prepareTranscript(viewport);
                 await window.renderVisibleChatRows?.(viewport);
-                if (navigation.signal.aborted || !viewport.isConnected) return;
+                if (state.controller.signal.aborted || !viewport.isConnected || state.renderedWindow !== renderedWindow) return;
+                // Paging belongs to the displayed window, even if a nearby marker
+                // cancelled the original jump while its rows were rendering.
+                bindPaging(viewport, page);
+                if (navigation.signal.aborted) return;
                 window.initPromptNavigation?.(viewport);
                 const targetID = anchor;
                 const pair = Array.from(viewport.querySelectorAll('[data-execution-pair]')).find(node => node.dataset.execId === targetID);
@@ -205,7 +211,6 @@
                 const marker = Array.from(messages.parentElement.querySelectorAll(':scope > [data-prompt-navigation] .ov-prompt-marker')).find(node => node.dataset.promptId === targetID + ':0');
                 marker?.focus({preventScroll: true});
                 if (marker) marker.parentElement.scrollTop = Math.max(0, marker.offsetTop - marker.parentElement.clientHeight / 2);
-                bindPaging(viewport, page);
             } finally { state.controller.signal.removeEventListener('abort', abort); }
         }
         if (messages.hasAttribute('data-prompt-history') && messages.dataset.promptWindow) {
