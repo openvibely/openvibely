@@ -291,6 +291,22 @@
             if (!response.ok) return;
             const active = await response.json();
             if (discovery !== controller || stopped || !Array.isArray(active)) return;
+            // Cached remote executions are useful for continuity, but must not
+            // look like a fresh confirmation that an offline task is running.
+            const byTask = new Map(active.map(item => [item.task_id, item]));
+            document.querySelectorAll('[data-task-list-row]').forEach(row => {
+                const item = byTask.get(row.getAttribute('data-task-list-row'));
+                let label = row.querySelector('[data-remote-status-stale]');
+                if (item?.stale) {
+                    if (!label) {
+                        label = document.createElement('span');
+                        label.setAttribute('data-remote-status-stale', '');
+                        label.className = 'text-xs opacity-60';
+                        label.textContent = 'Status may be out of date';
+                        (row.querySelector('.task-machine-badge')?.parentElement || row).append(label);
+                    }
+                } else if (label) label.remove();
+            });
             const keys = new Set(), threads = new Set();
             active.forEach(item => {
                 if (!item.id || !item.project_id || !item.task_id) return;

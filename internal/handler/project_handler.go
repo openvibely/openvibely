@@ -691,7 +691,7 @@ func render(c echo.Context, status int, component templ.Component) error {
 		if !isHTMX(c) {
 			prefs := h.uiPreferences(ctx)
 			ctx = layout.WithUIPreferences(ctx, prefs)
-			ctx = layout.WithRemoteServers(ctx, servers)
+			ctx = layout.WithRemoteServers(ctx, h.navigationServers(ctx, servers))
 			ctx = layout.WithSharedProjects(ctx, h.repoGroups(ctx, servers))
 		}
 	}

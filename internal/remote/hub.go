@@ -54,7 +54,8 @@ type Hub struct {
 	OnProjects       func(userID, serverID string, projects []models.ProjectAPIItem)
 	OnProjectChanges func(userID, serverID string, changes ProjectChanges)
 	// OnChange runs after a server's socket connects or drops.
-	OnChange func(userID, serverID string)
+	OnChange           func(userID, serverID string)
+	OnProjectionChange func(userID, serverID string)
 
 	mu     sync.Mutex
 	conns  map[connKey]*Conn
@@ -192,14 +193,18 @@ type Conn struct {
 	onExpired func()
 	seq       atomic.Uint64
 
-	mu          sync.Mutex
-	ws          *websocket.Conn
-	ready       chan struct{}
-	pending     map[string]chan Frame
-	subs        map[string]*subscription
-	version     string
-	machineType string
-	down        bool
+	mu               sync.Mutex
+	ws               *websocket.Conn
+	ready            chan struct{}
+	pending          map[string]chan Frame
+	subs             map[string]*subscription
+	projectUpdates   sync.Mutex
+	projectionFailed bool
+	projectRevision  uint64
+	projections      map[string]*projectionEntry
+	version          string
+	machineType      string
+	down             bool
 }
 
 func (c *Conn) ServerID() string { return c.serverID }
@@ -330,6 +335,10 @@ func (c *Conn) session() (expired bool, err error) {
 	c.version = hello.Version
 	c.machineType = machinetype.Normalize(hello.MachineType)
 	c.down = false
+	c.projectionFailed = false
+	for _, entry := range c.projections {
+		entry.next = time.Time{}
+	}
 	close(c.ready)
 	c.mu.Unlock()
 	defer c.disconnected()
@@ -383,6 +392,13 @@ func (c *Conn) disconnected() {
 }
 
 func (c *Conn) dispatch(f Frame) {
+	if f.ID == "" && (f.Event == "repository_projects" || f.Event == "repository_project_changes") {
+		c.projectUpdates.Lock()
+		defer c.projectUpdates.Unlock()
+		c.mu.Lock()
+		c.projectRevision++
+		c.mu.Unlock()
+	}
 	if f.ID == "" && f.Event == "repository_project_changes" {
 		var changes ProjectChanges
 		if json.Unmarshal(f.Data, &changes) == nil && c.hub.OnProjectChanges != nil {
@@ -469,13 +485,17 @@ func (c *Conn) publish(f Frame) {
 }
 
 func (c *Conn) write(v any) error {
+	return c.writeContext(c.ctx, v)
+}
+
+func (c *Conn) writeContext(parent context.Context, v any) error {
 	c.mu.Lock()
 	ws := c.ws
 	c.mu.Unlock()
 	if ws == nil {
 		return ErrUnavailable
 	}
-	ctx, stop := context.WithTimeout(c.ctx, 30*time.Second)
+	ctx, stop := context.WithTimeout(parent, 30*time.Second)
 	defer stop()
 	return wsjson.Write(ctx, ws, v)
 }
@@ -503,6 +523,9 @@ func (c *Conn) Call(ctx context.Context, read Read) (Result, error) {
 
 // Act runs one named action on the remote server.
 func (c *Conn) Act(ctx context.Context, action Action) (Result, error) {
+	if c.ProjectionUnhealthy() {
+		return Result{}, ErrUnavailable
+	}
 	return c.request(ctx, map[string]any{"op": "action", "action": action}, 15*time.Minute)
 }
 
@@ -521,7 +544,7 @@ func (c *Conn) request(ctx context.Context, cmd map[string]any, timeout time.Dur
 		c.mu.Unlock()
 	}()
 	cmd["id"] = id
-	if err := c.write(cmd); err != nil {
+	if err := c.writeContext(ctx, cmd); err != nil {
 		return Result{}, ErrUnavailable
 	}
 	wait, stop := context.WithTimeout(ctx, timeout)
@@ -568,7 +591,7 @@ func (c *Conn) Subscribe(ctx context.Context, cmd map[string]any) (<-chan Frame,
 		_ = c.write(map[string]string{"op": "unsubscribe", "id": id})
 	}
 	cmd["id"] = id
-	if err := c.write(cmd); err != nil {
+	if err := c.writeContext(ctx, cmd); err != nil {
 		stop()
 		return nil, nil, nil, ErrUnavailable
 	}

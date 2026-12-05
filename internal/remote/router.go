@@ -86,6 +86,9 @@ func (r *Router) Remote(ctx context.Context, store, method string, args []any, l
 			return false
 		}
 		servers := r.Hub.Servers(callerUserID(ctx))
+		if _, cached := ctx.Value(projectionContextKey{}).(*ProjectionStatus); cached && cacheableProjection(Read{Store: store, Method: method}) {
+			servers = r.Hub.AllServers(callerUserID(ctx))
+		}
 		var scopes map[string][]string
 		if models.IsSharedProjectID(aggregate) {
 			servers, scopes = sharedScopes(ctx, servers)
@@ -169,7 +172,12 @@ func (r *Router) call(ctx context.Context, server, store, method string, args []
 	if s := cardcursor.From(ctx); cursorRead(s, store, method) {
 		read.Page = s.ForSource(server)
 	}
-	res, err := conn.Call(ctx, read)
+	var res Result
+	if status, ok := ctx.Value(projectionContextKey{}).(*ProjectionStatus); ok && cacheableProjection(read) {
+		res, err = conn.cachedProjection(ctx, read, status)
+	} else {
+		res, err = conn.Call(ctx, read)
+	}
 	if err != nil {
 		return err
 	}

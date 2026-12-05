@@ -647,6 +647,7 @@ func (h *Handler) SetRemote(hub *remote.Hub, executor *remote.Executor) {
 	if hub != nil {
 		hub.Client = h.remoteSessions.httpClient()
 		hub.OnChange = h.remoteSessions.serverChanged
+		hub.OnProjectionChange = h.remoteSessions.serverChanged
 		hub.OnProjects = h.remoteSessions.projectsChanged
 		hub.OnProjectChanges = h.remoteSessions.projectDelta
 	}

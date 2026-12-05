@@ -1341,9 +1341,13 @@ templ ProjectSelector(projects []models.Project, currentProjectID string) {
 // server, so choosing one opens it on this origin like a local project.
 templ remoteProjectGroups(servers []RemoteServer, currentProjectID string) {
 	for _, server := range servers {
-		if len(remoteUngrouped(ctx, server.Projects)) > 0 {
+		if server.Offline || len(remoteUngrouped(ctx, server.Projects)) > 0 {
 		<div role="listbox" aria-label={ server.Name } class={ templateui.SearchableSelectorMenuClass } data-remote-server-group={ server.ID }>
-			<div class="px-3 pt-2 pb-1 text-xs uppercase tracking-wider opacity-60 truncate" aria-hidden="true">{ server.Name }</div>
+			<div class="px-3 pt-2 pb-1 text-xs uppercase tracking-wider opacity-60 truncate" aria-hidden="true">{ server.Name }
+ if server.Offline {
+ <span> — offline / unavailable</span>
+ }
+ </div>
 			for _, p := range remoteUngrouped(ctx, server.Projects) {
 				<button
 					class={ templateui.SearchableSelectorOptionClass }
@@ -1352,6 +1356,7 @@ templ remoteProjectGroups(servers []RemoteServer, currentProjectID string) {
 					aria-selected={ fmt.Sprintf("%t", p.ID == currentProjectID) }
 					tabindex="-1"
 					data-project-selector-option
+					disabled?={ server.Offline }
 					data-project-id={ p.ID }
 					data-project-name={ p.Name }
 					data-searchable-selector-option
@@ -1434,7 +1439,7 @@ templ projectSelectorOptions(projects []models.Project, currentProjectID string)
 	}
 	for _, server := range RemoteServers(ctx) {
 		for _, p := range server.Projects {
-			<option value={ p.ID } selected?={ p.ID == currentProjectID }>{ p.Name }</option>
+			<option value={ p.ID } disabled?={ server.Offline } selected?={ p.ID == currentProjectID }>{ p.Name }</option>
 		}
 	}
 	for _, p := range SharedProjects(ctx) {

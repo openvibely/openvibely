@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
@@ -337,17 +339,20 @@ func (h *Handler) GetPendingAlertCount(c echo.Context) error {
 }
 
 func (h *Handler) GetUnreadAlertCount(c echo.Context) error {
-	ctx := c.Request().Context()
+	ctx, status := remote.WithCachedProjections(c.Request().Context())
 
 	projectID, _ := h.getCurrentProjectID(c)
 
 	count, err := h.alertSvc.CountUnread(ctx, projectID)
+	if errors.Is(err, remote.ErrUnavailable) && status.Stale() {
+		count, err = 0, nil
+	}
 	if err != nil {
 		applog.Infof("[handler] GetUnreadAlertCount error: %v", err)
 		return err
 	}
 
-	return render(c, http.StatusOK, pages.AlertBadge(count))
+	return render(c, http.StatusOK, pages.AlertBadgeStatus(count, status.Stale()))
 }
 
 func (h *Handler) DeleteAlertsBulk(c echo.Context) error {

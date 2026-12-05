@@ -83,6 +83,7 @@ type ExecutionReplayMessage struct {
 
 // LiveExecution identifies an active thread without loading transcript blobs.
 type LiveExecution struct {
+	Stale        bool         `json:"stale,omitempty"`
 	HistoryOrder int64        `json:"history_order,string"`
 	ID           string       `json:"id"`
 	TaskID       string       `json:"task_id"`
