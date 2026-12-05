@@ -99,14 +99,18 @@ func (h *Handler) PromptNavigation(c echo.Context) error {
 	} else {
 		attachments = h.loadChatAttachmentsForExecutions(ctx, page.Executions, "PromptNavigation")
 	}
+	containerID := "chat-messages"
+	if task != nil {
+		containerID = "task-thread-messages"
+	}
 	var html bytes.Buffer
 	for i, execution := range page.Executions {
-		// Historical windows are snapshots. The retained live transcript continues
-		// owning streams, forms, and polling; do not start duplicate streams here.
+		// Historical pages are snapshots. Live subscriptions restart when the
+		// latest transcript is fetched; snapshots must not start their own streams.
 		if execution.Status == models.ExecRunning || execution.Status == models.ExecQueued {
 			execution.Status = models.ExecCompleted
 		}
-		if err := components.ChatExecutionPair(execution, task, []models.Execution{execution}, 0, !page.Items[i].ShowPrompt, attachments, "prompt-history-messages", "", projectID).Render(ctx, &html); err != nil {
+		if err := components.ChatExecutionPair(execution, task, []models.Execution{execution}, 0, !page.Items[i].ShowPrompt, attachments, containerID, "", projectID).Render(ctx, &html); err != nil {
 			return err
 		}
 	}

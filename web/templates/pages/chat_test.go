@@ -527,7 +527,12 @@ func TestChatContent_LiveQueuedAttachmentEventsReachQueuedRowBranch(t *testing.T
 	branch := content[chatNewStart : chatNewStart+branchEnd]
 	attachmentRefresh := strings.Index(branch, "if (data.has_attachments && !data.queued)")
 	queuedBranch := strings.Index(branch, "if (data.queued)")
-	queuedRefresh := strings.Index(branch, "refreshChatPendingInputs();")
+	queuedRefresh := -1
+	if queuedBranch >= 0 {
+		if offset := strings.Index(branch[queuedBranch:], "refreshChatPendingInputs();"); offset >= 0 {
+			queuedRefresh = queuedBranch + offset
+		}
+	}
 	if attachmentRefresh == -1 {
 		t.Fatal("attachment transcript refresh must be gated to non-queued events so queued attachment rows render")
 	}

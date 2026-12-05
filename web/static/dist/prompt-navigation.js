@@ -38,7 +38,7 @@
         preview.append(title, excerpt);
         nav.append(rail, preview);
         host.append(nav);
-        let entries = [], hover = null, timer = null, frame = null, waveFrame = null, waveTime = 0, drag = null, suppressClick = false;
+        let entries = [], hover = null, timer = null, dismissTimer = null, frame = null, waveFrame = null, waveTime = 0, drag = null, suppressClick = false;
         let disposed = false, current = null, highlighted = null, widthTarget = null, pointerY = null, pointerInRail = false;
         const history = window.createPromptHistory?.(messages, () => refresh());
         const identities = new WeakMap();
@@ -60,6 +60,7 @@
         const resize = new ResizeObserver(() => schedule());
         resize.observe(messages);
         resize.observe(host);
+        resize.observe(rail);
         function label(bubble) {
             return (bubble.querySelector('.chat-bubble-inner .whitespace-pre-wrap')?.textContent ||
                 bubble.querySelector('.chat-bubble-inner')?.textContent || '').trim().slice(0, 2000) || 'Attachment';
@@ -71,7 +72,10 @@
             pointerInRail = false;
             pointerY = null;
             delete rail.dataset.wave;
-            entries.forEach(entry => { entry.progress = 0; });
+            entries.forEach(entry => {
+                if (entry.progress > 0) entry.marker.style.removeProperty('--prompt-progress');
+                entry.progress = 0;
+            });
         }
         function tickWave(now) {
             waveFrame = null;
@@ -121,6 +125,8 @@
             waveFrame = requestAnimationFrame(tickWave);
         }
         function dismissPreview() {
+            clearTimeout(dismissTimer);
+            dismissTimer = null;
             clearTimeout(timer);
             timer = null;
             preview.hidden = true;
@@ -149,7 +155,7 @@
                     entry.previewPending = true;
                     history.preview(entry.execID).then(data => {
                         entry.preview = data.response || ''; entry.previewPending = false;
-                        if (hover === entry) showPreview(entry);
+                        if (hover === entry) showPreview(entry, nav.dataset.previewGlide === 'true');
                     }).catch(error => {
                         entry.previewPending = false;
                         if (hover === entry) excerpt.textContent = 'Preview unavailable. Hover again to retry.';
@@ -220,12 +226,11 @@
             }
         }
         function jump(entry, scrub = false) {
-            if (!scrub && history?.revealLive(entry.execID)) return;
             if (!entry.target?.isConnected || !messages.contains(entry.target)) {
                 if (!scrub && history && entry.execID) {
                     park();
                     history.open(entry.execID).catch(error => {
-                        if (error.name !== 'AbortError') window.showToast?.(error.message, 'error');
+                        if (error.name !== 'AbortError' && !error.silent) window.showToast?.(error.message, 'error');
                     });
                 }
                 return;
@@ -275,7 +280,7 @@
                     if (mounted) { live.delete(item.id); return mounted; }
                     const id = item.id + ':0';
                     const entry = previous.get(id) || {id, marker: button('ov-prompt-marker')};
-                    Object.assign(entry, {execID: item.id, label: item.label, target: null, region: null, bubble: null});
+                    Object.assign(entry, {execID: item.id, label: item.label, target: null, region: null, bubble: null, reveal: null});
                     return entry;
                 });
                 next.splice(0, next.length, ...indexed, ...next.filter(entry => !entry.execID || live.has(entry.execID)));
@@ -339,13 +344,18 @@
                         rail.scrollTop = marker.offsetTop + marker.offsetHeight - rail.clientHeight;
                 }
             }
+            updateRailFades();
+        }
+        function updateRailFades() {
+            rail.toggleAttribute('data-fade-top', rail.scrollTop > 1);
+            rail.toggleAttribute('data-fade-bottom', rail.scrollHeight - rail.clientHeight - rail.scrollTop > 1);
         }
         const entryAt = target => {
             const marker = target?.closest?.('.ov-prompt-marker');
             return marker && entries.find(entry => entry.marker === marker);
         };
         function leaveRail() {
-            if (drag || rail.contains(document.activeElement)) return;
+            if (drag) return;
             if (!reduced() && (pointerInRail || waveFrame !== null)) {
                 dismissPreview();
                 pointerInRail = false;
@@ -363,6 +373,7 @@
         listen(rail, 'pointerover', event => {
             const entry = entryAt(event.target);
             if (!entry || drag) return;
+            clearTimeout(dismissTimer);
             const livePointer = event.pointerType !== 'touch' && !reduced() && Boolean(event.clientX || event.clientY);
             if (livePointer) {
                 pointerInRail = true;
@@ -375,8 +386,19 @@
         });
         listen(rail, 'focusin', event => { const entry = entryAt(event.target); if (entry) point(entry, true); });
         listen(nav, 'focusout', event => { if (!nav.contains(event.relatedTarget)) hidePreview(); });
+        // The navigation wrapper spans the transcript; dismiss from the actual
+        // hover surfaces, allowing time to cross the gap into the preview.
+        const deferDismiss = () => {
+            clearTimeout(dismissTimer);
+            if (!drag) dismissTimer = setTimeout(leaveRail, 100);
+        };
+        [rail, preview].forEach(surface => {
+            listen(surface, 'pointerenter', () => clearTimeout(dismissTimer));
+            listen(surface, 'pointerleave', deferDismiss);
+        });
         listen(nav, 'pointerleave', leaveRail);
         listen(rail, 'scroll', () => {
+            updateRailFades();
             const focused = entryAt(document.activeElement);
             const bounds = rail.getBoundingClientRect();
             const marker = focused?.marker.getBoundingClientRect();
@@ -473,7 +495,7 @@
                 history?.destroy();
                 stopWave();
                 stopDrag(); lifetime.abort(); observer.disconnect(); resize.disconnect(); intersection.disconnect();
-                clearTimeout(timer); cancelAnimationFrame(frame);
+                clearTimeout(timer); clearTimeout(dismissTimer); cancelAnimationFrame(frame);
                 highlighted?.cancel(); nav.remove();
             }
         };

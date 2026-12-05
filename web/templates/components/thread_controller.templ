@@ -69,6 +69,11 @@ templ ThreadControllerScript() {
             views.set(container, source);
             return source;
         };
+        controller.releaseTranscript = function(messages) {
+            views.forEach(function(source, container) {
+                if (messages.contains(container)) source.close();
+            });
+        };
         controller.detach = function(container) {
             var source = views.get(container);
             if (source) source.close();

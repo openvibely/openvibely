@@ -91,6 +91,13 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
           rail.dispatchEvent(new PointerEvent('pointerup',{pointerId:9,bubbles:true,clientX:dragStart.right+500,clientY:dragStart.top+5}));
           assert(nav.querySelector('.ov-prompt-preview').hidden,id+' outside drag release left preview open');
           await until(()=>!rail.dataset.wave,id+' outside drag release left wave stuck');
+          // Switching from liquid hover to keyboard focus must clear old liquid progress.
+          const hoverBounds=rail.children[4].getBoundingClientRect();
+          rail.children[4].dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerType:'mouse',clientX:hoverBounds.left+10,clientY:hoverBounds.top+5}));
+          await until(()=>rail.dataset.wave==='liquid' && Number(rail.children[4].style.getPropertyValue('--prompt-progress'))>0.2,id+' liquid wave setup failed');
+          rail.children[12].focus();
+          assert(rail.children[4].style.getPropertyValue('--prompt-progress')==='',id+' keyboard focus left stale liquid marker progress');
+          rail.children[12].blur();
         }
         // Synthetic pointer input exercises scrub selection; native capture needs
         // a trusted OS pointer, so only that browser primitive is stubbed here.
@@ -233,6 +240,9 @@ func TestBrowserFunctional_PromptHistory(t *testing.T) {
 	defer cancel()
 	var scroll bytes.Buffer
 	if err := ChatAutoScrollScript().Render(ctx, &scroll); err != nil {
+		t.Fatal(err)
+	}
+	if err := ThreadControllerScript().Render(ctx, &scroll); err != nil {
 		t.Fatal(err)
 	}
 	scrollPath := t.TempDir() + "/scroll.html"

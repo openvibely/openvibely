@@ -1234,6 +1234,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							attempt = attempt || 0;
 							if (!currentTaskThreadView()) return;
 							var messages = document.getElementById('task-thread-messages');
+                            if (messages && messages.hasAttribute('data-prompt-history')) { refreshThreadComposerAction(); return; }
 							if (!data || data.task_id !== taskId || !data.exec_id) return;
 							if (!messages) {
 								rememberPendingExecutionEvent(data);

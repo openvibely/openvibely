@@ -12,12 +12,25 @@ const css = await readFile(new URL('../../assets/prompt-navigation.css', import.
 const navigation = await readFile(new URL('../../assets/thread-navigation.js', import.meta.url), 'utf8');
 const scrollHelpers = process.argv[3] ? await readFile(process.argv[3], 'utf8') : '';
 const renderer = await readFile(new URL('../../assets/conversation-renderer.js', import.meta.url), 'utf8');
+const htmx = await readFile(new URL('../../static/dist/vendor/htmx.min.js', import.meta.url), 'utf8');
+const virtual = await readFile(new URL('../../assets/chat-virtual-list.js', import.meta.url), 'utf8');
 const requests = [];
-let previewFailure = true, windowFailure = true, pagingFailure = true;
+let previewFailure = true, windowFailure = true, pagingFailure = true, releasePage = null;
+let holdLatest = false, releaseLatest = null, latestAborted = false;
 const item = i => ({id:String(i), label:'Prompt '+i, show_prompt:true});
 const pair = i => `<div id="chat-execution-${i}" class="pair" data-execution-pair="true" data-exec-id="${i}"><div class="chat-bubble-user-msg"><div class="chat-bubble-inner"><div class="whitespace-pre-wrap">Prompt ${i}</div></div></div></div>`;
 const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/latest') {
+        const id=url.searchParams.get('surface');
+        res.setHeader('Content-Type','text/html');
+        const respond = () => res.end(`<div id="${id}" class="messages" data-chat-transcript data-prompt-api="/api" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div>`);
+        if (holdLatest) {
+            res.on('close', () => { if (!res.writableEnded) latestAborted = true; });
+            releaseLatest = respond;
+        } else respond();
+        return;
+    }
     if (url.pathname === '/api') {
         const mode = url.searchParams.get('mode'), anchor = Number(url.searchParams.get('anchor') || 125);
         requests.push({mode,anchor});
@@ -27,6 +40,8 @@ const server = createServer((req, res) => {
             res.statusCode=503;res.end('{}');return;
         }
         if (mode === 'newer' && anchor === 29 && pagingFailure) {pagingFailure=false;res.statusCode=503;res.end('{}');return;}
+        if (mode === 'window' && anchor === 18) {res.statusCode=404;res.end('{}');return;}
+        if (mode === 'window' && anchor === 17) {res.end(JSON.stringify({items:[]}));return;}
         if (mode === 'preview') {res.end(JSON.stringify({response:'Response '+anchor})); return;}
         let start, end;
         if (mode === 'index') {end=anchor;start=Math.max(0,end-100);}
@@ -35,12 +50,13 @@ const server = createServer((req, res) => {
         else {start=Math.max(0,anchor-4);end=Math.min(125,anchor+5);}
         const items=Array.from({length:end-start},(_,i)=>item(start+i));
         const respond = () => res.end(JSON.stringify({items,has_earlier:start>0,has_newer:end<125,html:mode==='index'?undefined:items.map(x=>pair(x.id)).join('')}));
+        if (mode === 'newer' && anchor === 24) {releasePage=respond;return;}
         if((mode==='window' && anchor===30) || (mode==='newer' && (anchor===29 || anchor===54))) setTimeout(respond,200); else respond();
         return;
     }
     res.setHeader('Content-Type', 'text/html');
     const id=url.searchParams.get('surface') || 'chat-messages';
-    res.end(`<style>${css}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="task-thread-view" data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-api="/api">${[120,121,122,123,124].map(pair).join('')}</div></div><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${navigation}</script><script>window.showToast=message=>window.lastToast=message;</script><script>${renderer}</script>${scrollHelpers}<script>${history}</script><script>${source}</script>`);
+    res.end(`<style>${css}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="task-thread-view" data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-api="/api" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div></div><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${htmx}</script><script>${navigation}</script><script>window.showToast=message=>window.lastToast=message;</script><script>${renderer}</script><script>${virtual}</script>${scrollHelpers}<script>${history}</script><script>${source}</script>`);
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const profile = await mkdtemp(join(tmpdir(), 'prompt-pointer-'));
@@ -81,6 +97,13 @@ try {
         assert.equal(await evaluate(`document.querySelectorAll('[data-execution-pair]').length`),5);
         assert.equal(await evaluate(`document.querySelector('[data-prompt-navigation]').querySelectorAll('button').length`),125,'only marker buttons');
         assert.equal(requests.filter(x=>x.mode==='index').length,2);
+        for (const missing of [18,17]) {
+            await evaluate(`window.lastToast='';document.querySelectorAll('.ov-prompt-marker')[${missing}].click()`);
+            await new Promise(r=>setTimeout(r,200));
+            assert.ok(requests.some(x=>x.mode==='window'&&x.anchor===missing));
+            assert.equal(await evaluate(`window.lastToast`),'','missing prompt stays silent');
+            assert.equal(await evaluate(`!!document.querySelector('[data-prompt-history]')`),false,'missing prompt keeps live view');
+        }
         await new Promise(r=>setTimeout(r,100));
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[19].dispatchEvent(new PointerEvent('pointerover',{bubbles:true}))`);
         await waitFor(`document.querySelector('.ov-prompt-preview-excerpt').textContent.includes('unavailable')`);
@@ -96,26 +119,43 @@ try {
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[40].click()`);
         await waitFor(`window.lastToast?.includes('Could not load')`);
         assert.equal(await evaluate(`document.getElementById('${surface}').style.display`),'','failed jump preserves live view');
-        await evaluate(`document.querySelectorAll('.ov-prompt-marker')[20].click()`);
+        await evaluate(`window.closedStreams=0;openVibelyThreadCache.execution=()=>({close(){window.closedStreams++}});openVibelyThreadController.attach('124','project','',document.querySelector('[data-exec-id="124"]'),0);document.querySelectorAll('.ov-prompt-marker')[20].click()`);
         await waitFor(`document.querySelector('[data-prompt-history]')?.querySelectorAll('[data-execution-pair]').length===9`);
         await waitFor(`document.querySelector('[data-prompt-history]')?.parentElement.querySelectorAll('.ov-prompt-marker').length===125`);
         assert.equal(await evaluate(`document.querySelector('[data-prompt-history]').firstElementChild.dataset.execId`),'16');
         assert.equal(requests.filter(x=>x.mode==='window'&&x.anchor===20).length,1,'direct bounded jump');
-        assert.equal(await evaluate(`document.getElementById('${surface}').style.display`),'none');
+        assert.equal(await evaluate(`document.querySelectorAll('[data-chat-transcript]').length`),1,'only one transcript');
+        assert.equal(await evaluate(`document.querySelectorAll('[data-execution-pair]').length`),9,'old rows released');
+        assert.equal(await evaluate(`document.getElementById('${surface}').hasAttribute('data-prompt-history')`),true,'same transcript receives history');
+        assert.equal(await evaluate(`window.closedStreams`),1,'old stream lease released');
         // Scrolling extends both edges without replacing the existing window.
         await evaluate(`(()=>{const v=document.querySelector('[data-prompt-history]');v.scrollTop=v.scrollHeight-v.clientHeight;v.dispatchEvent(new Event('scroll'))})()`);
-        await waitFor(`document.querySelector('[data-prompt-history]')?.lastElementChild.dataset.execId==='29'`);
-        assert.equal(requests.filter(x=>x.mode==='newer'&&x.anchor===24).length,1);
+        for (let i=0;i<150&&!releasePage;i++) await new Promise(r=>setTimeout(r,20));
+        assert.ok(releasePage, 'newer request is held in flight');
+        // Move to the opposite edge while the newer page is still loading.
         await evaluate(`(()=>{const v=document.querySelector('[data-prompt-history]');v.scrollTop=0;v.dispatchEvent(new Event('scroll'))})()`);
+        assert.equal(requests.filter(x=>x.mode==='older').length,0,'paging stays sequential');
+        releasePage();releasePage=null;
         await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='11'`);
         assert.equal(await evaluate(`document.querySelector('[data-prompt-history]').scrollTop`),1500,'prepend preserves reading position');
         assert.equal(await evaluate(`(()=>{const rows=[...document.querySelector('[data-prompt-history]').querySelectorAll('[data-execution-pair]')];return new Set(rows.map(r=>r.dataset.execId)).size===rows.length})()`),true);
+        assert.equal(requests.filter(x=>x.mode==='newer'&&x.anchor===24).length,1);
         // A failed page keeps the current rows and can retry on the next scroll.
         await evaluate(`window.lastToast='';(()=>{const v=document.querySelector('[data-prompt-history]');v.scrollTop=v.scrollHeight-v.clientHeight;v.dispatchEvent(new Event('scroll'))})()`);
         await waitFor(`window.lastToast?.includes('Could not load')`);
+        await new Promise(r=>setTimeout(r,250));
+        assert.equal(requests.filter(x=>x.mode==='newer'&&x.anchor===29).length,1,'failed pages do not automatically retry');
         assert.equal(await evaluate(`document.querySelector('[data-prompt-history]').lastElementChild.dataset.execId`),'29');
         await evaluate(`document.querySelector('[data-prompt-history]').dispatchEvent(new WheelEvent('wheel',{deltaY:100}))`);
         await waitFor(`document.querySelector('[data-prompt-history]')?.lastElementChild.dataset.execId==='34'`);
+        // Paging keeps a bounded set of rows without discarding the prompt index.
+        for (let i=0;i<8 && await evaluate(`document.querySelector('[data-prompt-history]').firstElementChild.dataset.execId!=='0'`);i++) {
+            await evaluate(`(()=>{const viewport=document.querySelector('[data-prompt-history]');viewport.scrollTop=0;viewport.dispatchEvent(new Event('scroll'))})()`);
+            await new Promise(r=>setTimeout(r,100));
+        }
+        await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='0'`);
+        assert.ok(await evaluate(`document.querySelectorAll('[data-execution-pair]').length<=30`),'history rows stay bounded');
+        assert.equal(await evaluate(`document.querySelectorAll('.ov-prompt-marker').length`),125,'pruning retains prompt index');
         // Polling cannot replace the reading window or trigger body cleanup handlers.
         assert.equal(await evaluate(`(()=>{const target=document.getElementById('task-thread-view');const detail={target,shouldSwap:true,requestConfig:{elt:target,path:'/thread?poll=1'}};target.dispatchEvent(new CustomEvent('htmx:beforeSwap',{bubbles:true,cancelable:true,detail}));return detail.shouldSwap})()`),false);
         // A delayed adjacent page cannot contaminate a newly selected window.
@@ -128,22 +168,84 @@ try {
         await new Promise(r=>setTimeout(r,250));
         assert.equal(await evaluate(`document.querySelector('[data-prompt-history]').firstElementChild.dataset.execId`),'114');
         assert.equal(await evaluate(`(()=>{const ids=[...document.querySelectorAll('[id]')].map(x=>x.id);return ids.length===new Set(ids).size})()`),true,'overlapping windows have unique IDs');
-        await evaluate(`(()=>{const v=document.querySelector('[data-prompt-history]');v.scrollTop=6*300;v.dispatchEvent(new Event('scroll'))})()`);
+        for (let i=0;i<10 && await evaluate(`!!document.querySelector('[data-prompt-history]')`);i++) {
+            await evaluate(`(()=>{const v=document.querySelector('[data-prompt-history]');if(v){v.scrollTop=v.scrollHeight;v.dispatchEvent(new Event('scroll'))}})()`);
+            await new Promise(r=>setTimeout(r,100));
+        }
 
         await waitFor(`!document.querySelector('[data-prompt-history]')`);
         assert.equal(await evaluate(`document.getElementById('${surface}').style.display`),'');
-        assert.equal(await evaluate(`document.getElementById('${surface}').children.length`),5,'live window retained');
+        assert.equal(await evaluate(`document.getElementById('${surface}').children.length`),5,'latest window fetched fresh');
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[40].click()`);
         await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='36'`);
         await evaluate(`window.showCachedThreadNavigation({target:document.getElementById('main-content'),requestConfig:{verb:'get',path:'/tasks/other'},xhr:{setRequestHeader(){}},elt:document.body})`);
-        await waitFor(`!document.querySelector('[data-prompt-history]')`);
-        assert.equal(await evaluate(`Array.from(openVibelyThreadCache.pages.values())[0].html.includes('ov-prompt-history-layer')`),false,'cache excludes temporary history');
-        assert.equal(await evaluate(`Array.from(openVibelyThreadCache.pages.values())[0].html.includes('display: none')`),false,'cache retains visible live transcript');
+        assert.equal(await evaluate(`openVibelyThreadCache.pages.size`),0,'historical window is not cached as live');
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[41].click()`);
-        await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='37'`);
-        await evaluate(`(()=>{const form=document.querySelector('form');form.dispatchEvent(new CustomEvent('htmx:beforeRequest',{bubbles:true,detail:{elt:form}}))})()`);
+        await waitFor(`document.querySelector('[data-prompt-history]')?.scrollTop===1500`);
+        await evaluate(`(()=>{const form=document.querySelector('form');form.dispatchEvent(new CustomEvent('htmx:confirm',{bubbles:true,cancelable:true,detail:{elt:form,issueRequest:()=>{window.sendResumed=true}}}))})()`);
         await waitFor(`!document.querySelector('[data-prompt-history]')`);
-        await evaluate(`(()=>{const style=document.createElement('style');style.textContent='.pair{height:20px}';document.head.append(style);document.querySelectorAll('.ov-prompt-marker')[60].click()})()`);
+        await waitFor(`window.sendResumed===true`);
+        // A new rail selection cancels an in-flight return to live messages,
+        // whether the selected prompt is already mounted or needs a new window.
+        for (const selected of [120,60]) {
+            holdLatest=true;releaseLatest=null;latestAborted=false;
+            await evaluate(`document.querySelectorAll('.ov-prompt-marker')[118].click()`);
+            await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='114'`);
+            for (let i=0;i<100 && !releaseLatest;i++) {
+                await evaluate(`(()=>{const v=document.querySelector('[data-prompt-history]');v.scrollTop=v.scrollHeight;v.dispatchEvent(new Event('scroll'));})()`);
+                await new Promise(r=>setTimeout(r,20));
+            }
+            assert.ok(releaseLatest,'latest request held');
+            await evaluate(`window.lastToast='';document.querySelectorAll('.ov-prompt-marker')[${selected}].click()`);
+            await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='${selected===120?114:56}'`);
+            for (let i=0;i<100 && !latestAborted;i++) await new Promise(r=>setTimeout(r,20));
+            assert.ok(latestAborted,'new selection aborts the latest request');
+            releaseLatest();holdLatest=false;
+            await new Promise(r=>setTimeout(r,100));
+            assert.equal(await evaluate(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId`),selected===120?'114':'56','late response cannot overwrite selection');
+            assert.equal(await evaluate(`window.lastToast`),'','cancellation stays silent');
+        }
+
+        // Sending during an existing latest request must wait for that request,
+        // and repeated presses while waiting must not send the same form twice.
+        holdLatest=true;releaseLatest=null;
+        await evaluate(`document.querySelectorAll('.ov-prompt-marker')[118].click()`);
+        await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='114'`);
+        for (let i=0;i<100 && !releaseLatest;i++) {
+            await evaluate(`(()=>{const v=document.querySelector('[data-prompt-history]');v.scrollTop=v.scrollHeight;v.dispatchEvent(new Event('scroll'));})()`);
+            await new Promise(r=>setTimeout(r,20));
+        }
+        assert.ok(releaseLatest,'latest request is already in progress before Send');
+        await evaluate(`(()=>{window.waitingSends=0;const form=document.querySelector('form');for(let i=0;i<2;i++)form.dispatchEvent(new CustomEvent('htmx:confirm',{bubbles:true,cancelable:true,detail:{elt:form,issueRequest:()=>{window.waitingSends++}}}));})()`);
+        await new Promise(r=>setTimeout(r,50));
+        assert.equal(await evaluate(`window.waitingSends`),0,'Send waits for latest messages');
+        releaseLatest();holdLatest=false;
+        await waitFor(`!document.querySelector('[data-prompt-history]')`);
+        await waitFor(`window.waitingSends===1`);
+        await new Promise(r=>setTimeout(r,50));
+        assert.equal(await evaluate(`window.waitingSends`),1,'pending send issued exactly once');
+
+        // A loaded marker remains usable while a history window is rendering.
+        // Cancelling its original jump must not cancel the window's paging setup.
+        await evaluate(`(()=>{const controller=openVibelyThreadController;const prepare=controller.prepareTranscript;controller.prepareTranscript=function(v){controller.prepareTranscript=prepare;return Promise.resolve(prepare.call(controller,v)).then(()=>new Promise(resolve=>{window.releasePromptRender=resolve}));};document.querySelectorAll('.ov-prompt-marker')[60].click();})()`);
+        await waitFor(`typeof window.releasePromptRender==='function'`);
+        await evaluate(`document.querySelectorAll('.ov-prompt-marker')[61].click()`);
+        const selectedScroll = await evaluate(`document.querySelector('[data-prompt-history]').scrollTop`);
+        await evaluate(`window.releasePromptRender();delete window.releasePromptRender`);
+        await waitFor(`typeof document.querySelector('[data-prompt-history]').onscroll==='function'`);
+        assert.equal(await evaluate(`document.querySelector('[data-prompt-history]').scrollTop`),selectedScroll,'finish rendering without overriding the new selection');
+        await evaluate(`(()=>{const v=document.querySelector('[data-prompt-history]');v.scrollTop=v.scrollHeight;v.dispatchEvent(new Event('scroll'));})()`);
+        await waitFor(`document.querySelector('[data-prompt-history]')?.lastElementChild.dataset.execId==='69'`);
+        // A replaced window must never reattach its own paging cursors later.
+        await evaluate(`(()=>{const controller=openVibelyThreadController;const prepare=controller.prepareTranscript;controller.prepareTranscript=function(v){controller.prepareTranscript=prepare;return Promise.resolve(prepare.call(controller,v)).then(()=>new Promise(resolve=>{window.releasePromptRender=resolve}));};document.querySelectorAll('.ov-prompt-marker')[80].click();})()`);
+        await waitFor(`typeof window.releasePromptRender==='function'`);
+        await evaluate(`document.querySelectorAll('.ov-prompt-marker')[100].click()`);
+        await waitFor(`document.querySelector('[data-prompt-history]')?.dataset.promptWindow?.includes('104')`);
+        await evaluate(`window.releasePromptRender();delete window.releasePromptRender`);
+        await new Promise(r=>setTimeout(r,50));
+        assert.equal(await evaluate(`JSON.parse(document.querySelector('[data-prompt-history]').dataset.promptWindow).last`),'104','obsolete render cannot restore old paging cursors');
+
+        await evaluate(`(()=>{const style=document.createElement('style');style.textContent='.pair{height:20px}';document.head.append(style);document.querySelectorAll('.ov-prompt-marker')[80].click()})()`);
         await waitFor(`(()=>{const v=document.querySelector('[data-prompt-history]');return v && v.scrollHeight>v.clientHeight && v.querySelectorAll('[data-execution-pair]').length>9})()`);
     }
     console.log('Prompt index, previews, bidirectional paging, cancellation and live reconnection passed');

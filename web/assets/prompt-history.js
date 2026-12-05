@@ -2,24 +2,23 @@
 (function () {
     'use strict';
     const active = new Set();
+    const pendingForms = new WeakSet();
     async function request(api, mode, anchor, signal) {
         const url = new URL(api, location.origin);
         url.searchParams.set('mode', mode);
         if (anchor) url.searchParams.set('anchor', anchor);
         const response = await fetch(url, {signal, headers: {Accept: 'application/json'}});
-        if (!response.ok) throw Error(response.status === 404 ? 'Prompt no longer available.' : 'Could not load prompts. Try again.');
+        if (!response.ok) throw Object.assign(Error('Could not load prompts. Try again.'), {silent: response.status === 404});
         return response.json();
     }
     window.createPromptHistory = function (messages, changed) {
         const api = messages.dataset.promptApi;
         if (!api) return null;
-        const source = messages._promptHistorySource;
-        const state = source?._promptHistoryState || {
-            api, items: [], listeners: new Set(), previews: new Map(), controller: new AbortController(), loading: false,
-            original: messages, layer: null, navigation: null
+        const state = {
+            api, items: [], listeners: new Set([changed]), previews: new Map(), controller: new AbortController(), loading: false,
+            messages, navigation: null, window: null, resuming: false
         };
-        if (!source) { messages._promptHistoryState = state; active.add(state); }
-        state.listeners.add(changed);
+        active.add(state);
         const notify = () => state.listeners.forEach(fn => fn());
         async function index() {
             if (state.loading || state.controller.signal.aborted) return;
@@ -35,57 +34,90 @@
                     anchor = page.has_earlier ? next : '';
                 } while (anchor);
                 state.items = items;
-            } catch (error) { if (error.name !== 'AbortError') window.showToast?.(error.message, 'error'); }
+            } catch (error) { if (error.name !== 'AbortError' && !error.silent) window.showToast?.(error.message, 'error'); }
             finally { state.loading = false; notify(); }
         }
-        function close(latest = true) {
-            const restoreFocus = state.layer?.contains(document.activeElement);
-            state.navigation?.abort(); state.paging?.abort(); state.paging = null;
-            if (state.layer) window.finishChatEarlierRequest?.(state.layer.firstElementChild);
-            if (state.layer) {
-                state.layer.dispatchEvent(new CustomEvent('htmx:beforeCleanupElement', {bubbles: true, detail: {elt: state.layer}}));
-                state.layer.remove(); state.layer = null;
+        function cancelLatest() {
+            if (!state.resuming) return;
+            state.resuming.cancelled = true;
+            state.resuming = false;
+            window.htmx?.trigger(messages, 'htmx:abort');
+        }
+        async function resumeLatest() {
+            if (state.resuming) return state.resuming.promise;
+            if (!state.window || !messages.isConnected) return;
+            const resuming = {cancelled: false};
+            state.resuming = resuming;
+            state.navigation?.abort(); state.paging?.abort();
+            window.finishChatEarlierRequest?.(messages);
+            resuming.promise = (async () => {
+                try {
+                    const url = new URL(messages.dataset.earlierUrlBase || api.replace(/\/prompts(?=\?|$)/, ''), location.origin);
+                    url.searchParams.delete('before'); url.searchParams.delete('poll');
+                    await window.htmx.ajax('GET', url.pathname + url.search, {
+                        source: messages, target: messages, select: '#' + messages.id, swap: 'outerHTML'
+                    });
+                    if (resuming.cancelled) return;
+                    const current = document.getElementById(messages.id);
+                    if (current && current !== messages) {
+                        const tracker = window.resolveScrollTracker?.('scrollTracker_' + current.id, current);
+                        if (tracker) { tracker.userScrolledUp = false; tracker.onIntentChange?.(); }
+                        current.scrollTop = current.scrollHeight;
+                    }
+                    window._initThreadStreaming?.();
+                } catch (error) {
+                    if (!resuming.cancelled) throw error;
+                } finally { if (state.resuming === resuming) state.resuming = false; }
+            })();
+            return resuming.promise;
+        }
+
+        function releaseRows() {
+            window.finishChatEarlierRequest?.(messages);
+            window.openVibelyThreadController?.releaseTranscript(messages);
+            if (messages.id === 'task-thread-messages') window._taskThreadStreamingActive = false;
+            window.resetChatVirtualTranscript?.(messages);
+            messages.replaceChildren();
+        }
+        function trimWindow(viewport, range, direction) {
+            const limit = Math.max(15, Number(viewport.dataset.windowLimit) || 30);
+            const rows = Array.from(viewport.querySelectorAll(':scope > [data-execution-pair]'));
+            const bounds = viewport.getBoundingClientRect();
+            const visible = rows.find(row => row.getBoundingClientRect().bottom > bounds.top);
+            const offset = visible?.getBoundingClientRect().top;
+            while (rows.length > limit) {
+                const row = direction === 'older' ? rows.at(-1) : rows[0];
+                const rect = row.getBoundingClientRect();
+                if (direction === 'older' ? rect.top < bounds.bottom : rect.bottom > bounds.top) break;
+                row.remove();
+                if (direction === 'older') { rows.pop(); range.newer = true; }
+                else { rows.shift(); range.older = true; }
             }
-            const original = state.original;
-            original.style.display = state.originalDisplay || '';
-            if (latest) {
-                const tracker = window.resolveScrollTracker?.('scrollTracker_' + original.id, original);
-                if (tracker) { tracker.userScrolledUp = false; tracker.onIntentChange?.(); }
-                original.scrollTop = original.scrollHeight;
-            }
-            window.initPromptNavigation?.();
-            if (restoreFocus) requestAnimationFrame(() => {
-                if (original.isConnected && !state.layer) original.parentElement.querySelector(':scope > [data-prompt-navigation] .ov-prompt-rail')?.focus({preventScroll: true});
-            });
+            if (visible?.isConnected) viewport.scrollTop += visible.getBoundingClientRect().top - offset;
+            range.first = rows[0]?.dataset.execId || range.first;
+            range.last = rows.at(-1)?.dataset.execId || range.last;
         }
         function fragment(html) {
             const template = document.createElement('template'); template.innerHTML = html;
             template.content.querySelectorAll('script').forEach(node => node.remove());
-            template.content.querySelectorAll('[id]').forEach(node => { node.id = 'prompt-history-' + node.id; });
             template.content.querySelectorAll('[hx-preserve]').forEach(node => node.removeAttribute('hx-preserve'));
             return template.content;
         }
         function bindPaging(viewport, page) {
             state.window = {first: page.items[0].id, last: page.items.at(-1).id,
                 older: page.has_earlier, newer: page.has_newer};
+            viewport.dataset.promptWindow = JSON.stringify(state.window);
             viewport.dataset.containerId = viewport.id;
+            let recheckPending = false, failedScrollTop = null;
             viewport.onscroll = async () => {
-                if (state.paging || !viewport.isConnected) return;
-                // Once the reader reaches a live row, continue in the live transcript.
-                const top = viewport.getBoundingClientRect().top;
-                const visible = Array.from(viewport.querySelectorAll('[data-execution-pair]')).find(row => row.getBoundingClientRect().bottom > top + 1);
-                const live = visible && Array.from(state.original.querySelectorAll('[data-execution-pair]')).find(row => row.dataset.execId === visible.dataset.execId);
+                if (!viewport.isConnected) return;
+                if (state.paging) { recheckPending = true; return; }
+                recheckPending = false;
+                if (failedScrollTop === viewport.scrollTop) return;
+                failedScrollTop = null;
+                if (!state.window || state.resuming) return;
                 if (!state.window.newer && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1) {
-                    close(); return;
-                }
-                if (live) {
-                    const tracker = window.resolveScrollTracker?.('scrollTracker_' + state.original.id, state.original);
-                    if (tracker) { tracker.userScrolledUp = true; tracker.onIntentChange?.(); }
-                    const offset = visible.getBoundingClientRect().top - top;
-                    close(false);
-                    await window.renderVisibleChatRows?.(state.original);
-                    state.original.scrollTop += live.getBoundingClientRect().top - state.original.getBoundingClientRect().top - offset;
-                    window.rebaseChatVirtualScroll?.(state.original);
+                    resumeLatest().catch(error => window.showToast?.('Could not load latest messages. Try again.', 'error'));
                     return;
                 }
                 const range = state.window;
@@ -119,93 +151,78 @@
                     } else {
                         range.last = next.items.at(-1)?.id || range.last; range.newer = next.has_newer;
                     }
+                    trimWindow(viewport, range, direction);
+                    viewport.dataset.promptWindow = JSON.stringify(range);
                 } catch (error) {
-                    if (error.name !== 'AbortError') window.showToast?.(error.message, 'error');
+                    failedScrollTop = viewport.scrollTop;
+                    if (error.name !== 'AbortError' && !error.silent) window.showToast?.(error.message, 'error');
                 } finally {
                     if (state.paging === paging) {
                         window.finishChatEarlierRequest?.(viewport);
                         state.paging = null;
-                        if (applied && !paging.signal.aborted && viewport.scrollHeight <= viewport.clientHeight) {
-                            requestAnimationFrame(() => viewport.onscroll?.());
+                        // Re-read the latest position after a successful page. Scrolls
+                        // during fetching/rendering must not require another gesture.
+                        // Failures wait for a new gesture rather than retrying in a loop.
+                        if (applied && !paging.signal.aborted &&
+                            (recheckPending || viewport.scrollHeight <= viewport.clientHeight)) {
+                            requestAnimationFrame(() => {
+                                if (range === state.window && !paging.signal.aborted) viewport.onscroll?.();
+                            });
                         }
                     }
                 }
             };
             // A wheel gesture at a hard edge does not always emit a scroll event.
-            viewport.onwheel = () => viewport.onscroll?.();
-            viewport.ontouchmove = () => viewport.onscroll?.();
+            const retryFromGesture = () => { failedScrollTop = null; viewport.onscroll?.(); };
+            viewport.onwheel = retryFromGesture;
+            viewport.ontouchmove = retryFromGesture;
             if (viewport.scrollHeight <= viewport.clientHeight) requestAnimationFrame(() => viewport.onscroll?.());
         }
         async function open(anchor) {
+            cancelLatest();
             state.navigation?.abort(); state.paging?.abort(); state.paging = null;
-            if (state.layer) window.finishChatEarlierRequest?.(state.layer.firstElementChild);
+            window.finishChatEarlierRequest?.(messages);
             const navigation = new AbortController(); state.navigation = navigation;
             const abort = () => navigation.abort();
             state.controller.signal.addEventListener('abort', abort, {once: true});
             try {
                 const page = await request(api, 'window', anchor, navigation.signal);
-                if (navigation.signal.aborted || !state.original.isConnected) return;
-                if (!page.items.length) throw Error('Prompt no longer available.');
-                const original = state.original;
-                let layer = state.layer;
-                if (!layer) {
-                    layer = document.createElement('div');
-                    layer.className = 'ov-prompt-history-layer';
-                    const viewport = document.createElement('div');
-                    viewport.className = original.className;
-                    viewport.id = original.id + '-prompt-history';
-                    viewport.dataset.chatTranscript = '';
-                    viewport.dataset.promptApi = api;
-                    viewport.dataset.promptHistory = '';
-                    viewport._promptHistorySource = original;
-                    layer.append(viewport);
-                }
-                const viewport = layer.firstElementChild;
-                window.finishChatEarlierRequest?.(viewport);
+                if (navigation.signal.aborted || !messages.isConnected) return;
+                if (!page.items.length) return;
+                const viewport = messages;
                 viewport.onscroll = null;
-                viewport.replaceChildren(fragment(page.html));
-                if (!state.layer) {
-                    state.originalDisplay = original.style.display;
-                    original.style.display = 'none';
-                    original.parentElement.append(layer); state.layer = layer;
-                }
+                releaseRows();
+                viewport.dataset.promptHistory = '';
+                viewport.append(fragment(page.html));
+                const renderedWindow = Symbol();
+                state.renderedWindow = renderedWindow;
                 window.htmx?.process(viewport);
                 await window.openVibelyThreadController?.prepareTranscript(viewport);
                 await window.renderVisibleChatRows?.(viewport);
-                if (navigation.signal.aborted || !viewport.isConnected) return;
+                if (state.controller.signal.aborted || !viewport.isConnected || state.renderedWindow !== renderedWindow) return;
+                // Paging belongs to the displayed window, even if a nearby marker
+                // cancelled the original jump while its rows were rendering.
+                bindPaging(viewport, page);
+                if (navigation.signal.aborted) return;
                 window.initPromptNavigation?.(viewport);
                 const targetID = anchor;
                 const pair = Array.from(viewport.querySelectorAll('[data-execution-pair]')).find(node => node.dataset.execId === targetID);
                 if (pair) viewport.scrollTop += pair.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
-                const marker = Array.from(layer.querySelectorAll('.ov-prompt-marker')).find(node => node.dataset.promptId === targetID + ':0');
+                const marker = Array.from(messages.parentElement.querySelectorAll(':scope > [data-prompt-navigation] .ov-prompt-marker')).find(node => node.dataset.promptId === targetID + ':0');
                 marker?.focus({preventScroll: true});
                 if (marker) marker.parentElement.scrollTop = Math.max(0, marker.offsetTop - marker.parentElement.clientHeight / 2);
-                bindPaging(viewport, page);
             } finally { state.controller.signal.removeEventListener('abort', abort); }
         }
-        if (!source) {
-            index();
-            state.interval = setInterval(index, 30000);
-            state.close = close;
+        if (messages.hasAttribute('data-prompt-history') && messages.dataset.promptWindow) {
+            const range = JSON.parse(messages.dataset.promptWindow);
+            bindPaging(messages, {items: [{id: range.first}, {id: range.last}], has_earlier: range.older, has_newer: range.newer});
         }
+        index();
+        state.interval = setInterval(index, 30000);
+        state.resumeLatest = resumeLatest;
         return {
             get items() { return state.items; },
-            open, cancel: () => { state.navigation?.abort(); state.paging?.abort(); },
-            revealLive(id) {
-                if (!source || !id) return false;
-                const original = state.original;
-                const rows = window.getChatPromptRows?.(original) || Array.from(original.querySelectorAll('.chat-bubble-user-msg'), bubble => ({target: bubble, reveal: () => bubble}));
-                const row = rows.find(row => row.target.closest('[data-execution-pair]')?.dataset.execId === id);
-                if (!row) return false;
-                close(false);
-                const bubble = row.reveal();
-                original.scrollTop += bubble.getBoundingClientRect().top - original.getBoundingClientRect().top;
-                requestAnimationFrame(() => {
-                    const marker = Array.from(original.parentElement.querySelectorAll(':scope > [data-prompt-navigation] .ov-prompt-marker')).find(node => node.dataset.promptId === id + ':0');
-                    marker?.focus({preventScroll: true});
-                });
-                return true;
-            },
+            open, cancel: () => { cancelLatest(); state.navigation?.abort(); state.paging?.abort(); },
             async preview(id) {
                 let promise = state.previews.get(id);
                 if (!promise) {
@@ -216,34 +233,34 @@
                 return promise;
             },
             destroy() {
-                state.listeners.delete(changed);
-                if (!source) {
-                    state.controller.abort(); state.navigation?.abort(); state.paging?.abort(); clearInterval(state.interval);
-                    state.layer?.remove(); state.original.style.display = state.originalDisplay || '';
-                    active.delete(state); delete messages._promptHistoryState;
-                }
+                state.controller.abort(); state.navigation?.abort(); state.paging?.abort(); clearInterval(state.interval);
+                active.delete(state);
+                messages.onscroll = messages.onwheel = messages.ontouchmove = null;
             }
         };
     };
-    document.addEventListener('ov:beforeThreadCache', () => active.forEach(state => { if (state.layer) state.close(false); }));
-    document.addEventListener('htmx:beforeHistorySave', () => active.forEach(state => { if (state.layer) state.close(false); }));
     document.addEventListener('htmx:beforeSwap', event => {
         active.forEach(state => {
-            if (!state.layer) return;
+            if (!state.messages.hasAttribute('data-prompt-history') || state.resuming) return;
             const target = event.detail?.target;
-            // Task polling must not replace the historical reading view.
-            const config = event.detail?.requestConfig;
-            const polling = config?.elt === target || /[?&]poll=1(?:&|$)/.test(config?.path || '');
-            if (polling && target?.id === 'task-thread-view' && target.contains(state.original)) {
+            if (target === state.messages || (['task-thread-view', 'chat-page-root'].includes(target?.id) && target.contains(state.messages))) {
                 event.detail.shouldSwap = false; event.preventDefault();
             }
         });
     }, true);
-    document.addEventListener('htmx:beforeRequest', event => {
-        if (!event.detail?.elt?.closest('form')) return;
+    document.addEventListener('htmx:confirm', event => {
+        const form = event.detail?.elt?.closest('form');
+        if (!form) return;
         active.forEach(state => {
-            const surface = event.detail.elt.closest('#task-thread-view, #chat-page-root');
-            if (state.layer && surface?.contains(state.original)) state.close();
+            const surface = form.closest('#task-thread-view, #chat-page-root');
+            if (!state.window || !surface?.contains(state.messages)) return;
+            event.preventDefault();
+            if (pendingForms.has(form)) return;
+            pendingForms.add(form);
+            state.resumeLatest().then(() => {
+                if (!state.messages.isConnected && form.isConnected) event.detail.issueRequest(true);
+            }).catch(() => window.showToast?.('Could not load latest messages. Try again.', 'error'))
+                .finally(() => pendingForms.delete(form));
         });
     });
 })();
