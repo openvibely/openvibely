@@ -1,0 +1,680 @@
+[
+  {
+    "managed_capabilities": {
+      "model_id": "beam-contributor",
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      }
+    },
+    "id": "beam-contributor",
+    "name": "beam-contributor",
+    "visible": true,
+    "context_window": 1048576,
+    "max_output_tokens": 8192,
+    "reasoning_efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "default_effort": "medium",
+    "service_tiers": null,
+    "supports_thinking": true,
+    "can_disable_thinking": false,
+    "supports_temperature": true
+  },
+  {
+    "managed_capabilities": {
+      "model_id": "claude-haiku-5.5",
+      "reasoning": {
+        "supported": true,
+        "can_disable": true,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": false,
+        "requires_thinking_disabled": false
+      }
+    },
+    "id": "claude-haiku-5.5",
+    "name": "claude-haiku-5.5",
+    "visible": true,
+    "context_window": 1000000,
+    "max_output_tokens": 8192,
+    "reasoning_efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "default_effort": "medium",
+    "service_tiers": null,
+    "supports_thinking": true,
+    "can_disable_thinking": true,
+    "supports_temperature": false
+  },
+  {
+    "managed_capabilities": {
+      "model_id": "claude-opus-5.5",
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": false,
+        "requires_thinking_disabled": false
+      }
+    },
+    "id": "claude-opus-5.5",
+    "name": "claude-opus-5.5",
+    "visible": true,
+    "context_window": 1000000,
+    "max_output_tokens": 8192,
+    "reasoning_efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "default_effort": "medium",
+    "service_tiers": null,
+    "supports_thinking": true,
+    "can_disable_thinking": false,
+    "supports_temperature": false
+  },
+  {
+    "managed_capabilities": {
+      "model_id": "deepseek-v4-pro",
+      "reasoning": {
+        "supported": true,
+        "can_disable": true,
+        "default_enabled": true,
+        "supported_efforts": [
+          "high",
+          "max"
+        ],
+        "default_effort": "high",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      }
+    },
+    "id": "deepseek-v4-pro",
+    "name": "deepseek-v4-pro",
+    "visible": true,
+    "context_window": 1000000,
+    "max_output_tokens": 8192,
+    "reasoning_efforts": [
+      "high",
+      "max"
+    ],
+    "default_effort": "high",
+    "service_tiers": null,
+    "supports_thinking": true,
+    "can_disable_thinking": true,
+    "supports_temperature": true
+  },
+  {
+    "managed_capabilities": {
+      "model_id": "deepseek-v4.1-flash-1017",
+      "reasoning": {
+        "supported": true,
+        "can_disable": true,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
+        "default_effort": "high",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      }
+    },
+    "id": "deepseek-v4.1-flash-1017",
+    "name": "deepseek-v4.1-flash-1017",
+    "visible": true,
+    "context_window": 1048576,
+    "max_output_tokens": 8192,
+    "reasoning_efforts": [
+      "low",
+      "high",
+      "max"
+    ],
+    "default_effort": "high",
+    "service_tiers": null,
+    "supports_thinking": true,
+    "can_disable_thinking": true,
+    "supports_temperature": true
+  },
+  {
+    "managed_capabilities": {
+      "model_id": "ergo-1.0",
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      }
+    },
+    "id": "ergo-1.0",
+    "name": "ergo-1.0",
+    "visible": true,
+    "context_window": 1048576,
+    "max_output_tokens": 8192,
+    "reasoning_efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "default_effort": "medium",
+    "service_tiers": null,
+    "supports_thinking": true,
+    "can_disable_thinking": false,
+    "supports_temperature": true
+  },
+  {
+    "managed_capabilities": {
+      "model_id": "gemini-4-neon",
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": false,
+        "requires_thinking_disabled": false
+      }
+    },
+    "id": "gemini-4-neon",
+    "name": "gemini-4-neon",
+    "visible": true,
+    "context_window": 1048576,
+    "max_output_tokens": 8192,
+    "reasoning_efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ],
+    "default_effort": "medium",
+    "service_tiers": null,
+    "supports_thinking": true,
+    "can_disable_thinking": false,
+    "supports_temperature": false
+  },
+  {
+    "managed_capabilities": {
+      "model_id": "glm-5.3",
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
+        "default_effort": "high",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      }
+    },
+    "id": "glm-5.3",
+    "name": "glm-5.3",
+    "visible": true,
+    "context_window": 1000000,
+    "max_output_tokens": 8192,
+    "reasoning_efforts": [
+      "low",
+      "high",
+      "max"
+    ],
+    "default_effort": "high",
+    "service_tiers": null,
+    "supports_thinking": true,
+    "can_disable_thinking": false,
+    "supports_temperature": true
+  },
+  {
+    "managed_capabilities": {
+      "model_id": "glm-5.3-flash",
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
+        "default_effort": "high",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      }
+    },
+    "id": "glm-5.3-flash",
+    "name": "glm-5.3-flash",
+    "visible": true,
+    "context_window": 1048576,
+    "max_output_tokens": 8192,
+    "reasoning_efforts": [
+      "low",
+      "high",
+      "max"
+    ],
+    "default_effort": "high",
+    "service_tiers": null,
+    "supports_thinking": true,
+    "can_disable_thinking": false,
+    "supports_temperature": true
+  },
+  {
+    "managed_capabilities": {
+      "model_id": "gpt-6-luna",
+      "reasoning": {
+        "supported": true,
+        "can_disable": true,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": true
+      }
+    },
+    "id": "gpt-6-luna",
+    "name": "gpt-6-luna",
+    "visible": true,
+    "context_window": 1050000,
+    "max_output_tokens": 8192,
+    "reasoning_efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "default_effort": "medium",
+    "service_tiers": null,
+    "supports_thinking": true,
+    "can_disable_thinking": true,
+    "supports_temperature": true
+  },
+  {
+    "managed_capabilities": {
+      "model_id": "gpt-6.2-sol",
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": false,
+        "requires_thinking_disabled": false
+      }
+    },
+    "id": "gpt-6.2-sol",
+    "name": "gpt-6.2-sol",
+    "visible": true,
+    "context_window": 1050000,
+    "max_output_tokens": 8192,
+    "reasoning_efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "default_effort": "medium",
+    "service_tiers": null,
+    "supports_thinking": true,
+    "can_disable_thinking": false,
+    "supports_temperature": false
+  },
+  {
+    "managed_capabilities": {
+      "model_id": "kimi-k3.1-pro",
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
+        "default_effort": "high",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      }
+    },
+    "id": "kimi-k3.1-pro",
+    "name": "kimi-k3.1-pro",
+    "visible": true,
+    "context_window": 1048576,
+    "max_output_tokens": 8192,
+    "reasoning_efforts": [
+      "low",
+      "high",
+      "max"
+    ],
+    "default_effort": "high",
+    "service_tiers": null,
+    "supports_thinking": true,
+    "can_disable_thinking": false,
+    "supports_temperature": true
+  },
+  {
+    "managed_capabilities": {
+      "model_id": "minimax-m3",
+      "reasoning": {
+        "supported": true,
+        "can_disable": true,
+        "default_enabled": true,
+        "supported_efforts": [],
+        "effort_requires_thinking": false
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      }
+    },
+    "id": "minimax-m3",
+    "name": "minimax-m3",
+    "visible": true,
+    "context_window": 200000,
+    "max_output_tokens": 8192,
+    "reasoning_efforts": [],
+    "service_tiers": null,
+    "supports_thinking": true,
+    "can_disable_thinking": true,
+    "supports_temperature": true
+  },
+  {
+    "managed_capabilities": {
+      "model_id": "minimax-m3.1-flash",
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      }
+    },
+    "id": "minimax-m3.1-flash",
+    "name": "minimax-m3.1-flash",
+    "visible": true,
+    "context_window": 1000000,
+    "max_output_tokens": 8192,
+    "reasoning_efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "default_effort": "medium",
+    "service_tiers": null,
+    "supports_thinking": true,
+    "can_disable_thinking": false,
+    "supports_temperature": true
+  },
+  {
+    "managed_capabilities": {
+      "model_id": "muse-spark-1.3-contributor",
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      }
+    },
+    "id": "muse-spark-1.3-contributor",
+    "name": "muse-spark-1.3-contributor",
+    "visible": true,
+    "context_window": 1048576,
+    "max_output_tokens": 8192,
+    "reasoning_efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ],
+    "default_effort": "medium",
+    "service_tiers": null,
+    "supports_thinking": true,
+    "can_disable_thinking": false,
+    "supports_temperature": true
+  },
+  {
+    "managed_capabilities": {
+      "model_id": "muse-wonder-1.0",
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      }
+    },
+    "id": "muse-wonder-1.0",
+    "name": "muse-wonder-1.0",
+    "visible": true,
+    "context_window": 1048576,
+    "max_output_tokens": 8192,
+    "reasoning_efforts": [
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "default_effort": "medium",
+    "service_tiers": null,
+    "supports_thinking": true,
+    "can_disable_thinking": false,
+    "supports_temperature": true
+  },
+  {
+    "managed_capabilities": {
+      "model_id": "qwen3.8-flash",
+      "reasoning": {
+        "supported": true,
+        "can_disable": true,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "medium",
+          "xhigh"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      }
+    },
+    "id": "qwen3.8-flash",
+    "name": "qwen3.8-flash",
+    "visible": true,
+    "context_window": 1000000,
+    "max_output_tokens": 8192,
+    "reasoning_efforts": [
+      "low",
+      "medium",
+      "xhigh"
+    ],
+    "default_effort": "medium",
+    "service_tiers": null,
+    "supports_thinking": true,
+    "can_disable_thinking": true,
+    "supports_temperature": true
+  },
+  {
+    "managed_capabilities": {
+      "model_id": "qwen4-max",
+      "reasoning": {
+        "supported": true,
+        "can_disable": true,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "high",
+          "xhigh"
+        ],
+        "default_effort": "high",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      }
+    },
+    "id": "qwen4-max",
+    "name": "qwen4-max",
+    "visible": true,
+    "context_window": 1000000,
+    "max_output_tokens": 8192,
+    "reasoning_efforts": [
+      "low",
+      "high",
+      "xhigh"
+    ],
+    "default_effort": "high",
+    "service_tiers": null,
+    "supports_thinking": true,
+    "can_disable_thinking": true,
+    "supports_temperature": true
+  }
+]
