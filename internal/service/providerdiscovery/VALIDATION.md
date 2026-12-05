@@ -85,3 +85,12 @@ Browser regressions exercise both completion orders across the existing eight ch
 - `git diff --check` passed.
 
 The handler suite was not rerun for this isolated JavaScript fix; its previously recorded failures remain unresolved. The separate audit finding about provider-card account headings is not addressed by this change.
+
+## Provider-card account headings
+
+Provider cards now render the saved account name in a span beside the icon, rather than passing it as unused icon children. The regression inspects rendered h3 text for two OpenAI accounts, including HTML-special characters; it does not rely on names appearing in form attributes.
+
+- `go test ./web/templates/pages -run '^TestProviderCardHeadingsShowDistinctAccountNames$' -count=1 -timeout=30s` passed (0.401s).
+- `make build build-desktop` passed, including template regeneration (existing nonfatal warnings remain).
+- `go test ./web/templates/pages -count=1 -timeout=9m` failed and timed out at 540.292s. Reported failures: AccountUsageRail, ChangesExplorer, SavedChangesExplorer, DraftCatalogReconnect, five ModelsContent tests (OpenAICompatibleDiscoveryCancelsStaleRequest, CardsCarryOnlyBoundedListData, ModelCardsShowEffectiveSettings, MixtureEditHydratesSavedReferenceOrderLazily, KeepsRetiredConfigurationWithError), PopoverCompatibility, SettingsNavigation, SettingsClosesConversationModelPicker, SettingsRefreshesConversationModels, NewTaskAllProjectsDestinations, and NewTaskLocalCatalogTabMapping. NewTaskModelsRecoverWithUnchangedDestination was running at timeout. This broad suite is not green; these failures were not baseline-compared or fixed in this narrow heading change.
+- `git diff --check` passed.

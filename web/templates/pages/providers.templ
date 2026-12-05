@@ -41,7 +41,10 @@ templ ProvidersContent(connections []models.ProviderConnection) {
  for _,p:=range connections {
  <div class="card bg-base-100 shadow-sm border border-base-300 hover:border-primary/40 hover:shadow-md transition-all">
  <div class="card-body">
- <h3 class="font-bold flex items-center gap-2">@providerIcon(p.Provider) {p.Name}</h3>
+ <h3 class="font-bold flex items-center gap-2">
+ @providerIcon(p.Provider)
+ <span>{ p.Name }</span>
+ </h3>
  <p class="text-sm opacity-60">{providerConnectionLabel(p)} · {string(p.AuthMethod)}</p>
  <p class="text-sm">{fmt.Sprintf("%d available models",visibleProviderModels(p))}</p>
  if p.CatalogSource=="saved" {
