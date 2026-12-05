@@ -3,9 +3,11 @@ package handler
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,4 +110,55 @@ func TestRemotePromptNavigation(t *testing.T) {
 		require.Len(t, page.Executions, 1)
 		require.Equal(t, remoteid.ID(serverID, ex.ID), page.Executions[0].ID)
 	}
+}
+
+func TestPromptNavigationKeepsThreadProjectScope(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	ctx := t.Context()
+	project := createProject(t, h, "Prompt owner")
+	task := &models.Task{ProjectID: project.ID, Title: "Prompt scope", Prompt: "Original", Category: models.CategoryCompleted, Status: models.StatusCompleted}
+	require.NoError(t, h.taskRepo.Create(ctx, task))
+	for i := 0; i < 12; i++ {
+		require.NoError(t, h.execRepo.Create(ctx, &models.Execution{TaskID: task.ID, PromptSent: fmt.Sprintf("Prompt %d", i), IsFollowup: i > 0, Status: models.ExecCompleted}))
+	}
+	require.NoError(t, h.settingsRepo.Set(ctx, uiPreferenceSelectedProjectIDKey, "default"))
+	// An open thread retains its project even if another tab changes the selection.
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/thread?project_id="+url.QueryEscape(project.ID), nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	marker := `data-prompt-api="`
+	_, rest, found := strings.Cut(rec.Body.String(), marker)
+	require.True(t, found)
+	endpoint, _, _ := strings.Cut(rest, `"`)
+	endpoint = html.UnescapeString(endpoint)
+	apiURL, err := url.Parse(endpoint)
+	require.NoError(t, err)
+	require.Equal(t, project.ID, apiURL.Query().Get("project_id"))
+	get := func(mode, anchor string) *httptest.ResponseRecorder {
+		requestURL := *apiURL
+		query := requestURL.Query()
+		query.Set("mode", mode)
+		query.Set("anchor", anchor)
+		requestURL.RawQuery = query.Encode()
+		response := httptest.NewRecorder()
+		e.ServeHTTP(response, httptest.NewRequest(http.MethodGet, requestURL.String(), nil))
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		return response
+	}
+	var page models.PromptNavigationPage
+	require.NoError(t, json.Unmarshal(get("index", "").Body.Bytes(), &page))
+	require.Len(t, page.Items, 12)
+	anchor := page.Items[5].ID
+	for _, mode := range []string{"preview", "window", "older", "newer"} {
+		t.Run(mode, func(t *testing.T) {
+			get(mode, anchor)
+		})
+	}
+	// Explicit foreign project scopes must still be rejected.
+	query := apiURL.Query()
+	query.Set("project_id", "default")
+	apiURL.RawQuery = query.Encode()
+	response := httptest.NewRecorder()
+	e.ServeHTTP(response, httptest.NewRequest(http.MethodGet, apiURL.String(), nil))
+	require.Equal(t, http.StatusNotFound, response.Code)
 }
