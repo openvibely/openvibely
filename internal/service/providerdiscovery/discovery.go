@@ -109,7 +109,7 @@ func (c Client) Fetch(ctx context.Context, cfg models.LLMConfig) ([]models.Disco
 				return nil, fmt.Errorf("API key is required")
 			}
 			headers.Set("Authorization", "Bearer "+cfg.APIKey)
-			result, err = c.compatible(ctx, "https://api.openai.com/v1/models", headers)
+			result, err = c.compatible(ctx, "https://api.openai.com/v1/models", headers, false)
 			for i := range result {
 				m := &result[i]
 				id := strings.ToLower(m.ID)
@@ -179,7 +179,7 @@ func (c Client) Fetch(ctx context.Context, cfg models.LLMConfig) ([]models.Disco
 		if endpoint == "" {
 			endpoint = strings.TrimRight(cfg.BaseURL, "/") + "/models"
 		}
-		result, err = c.compatible(ctx, endpoint, headers)
+		result, err = c.compatible(ctx, endpoint, headers, cfg.PresetSlug == "openvibely")
 	default:
 		return nil, fmt.Errorf("provider does not support model discovery")
 	}
@@ -235,13 +235,13 @@ type anthropicModel struct {
 	Lifecycle    string `json:"lifecycle"`
 	Capabilities *struct {
 		Effort   map[string]json.RawMessage `json:"effort"`
-		Thinking struct {
+		Thinking *struct {
 			Supported bool               `json:"supported"`
 			Types     map[string]support `json:"types"`
 		} `json:"thinking"`
 		Image      support                    `json:"image_input"`
 		PDF        support                    `json:"pdf_input"`
-		Structured support                    `json:"structured_outputs"`
+		Structured *support                   `json:"structured_outputs"`
 		Tools      map[string]json.RawMessage `json:"server_tools"`
 		Context    map[string]json.RawMessage `json:"context_management"`
 	} `json:"capabilities"`
@@ -275,6 +275,9 @@ func (c Client) anthropic(ctx context.Context, h http.Header) ([]models.Discover
 		for _, a := range d.Data {
 			m := models.DiscoveredModel{ID: a.ID, Name: a.Name, Visible: a.Lifecycle != "retired", ContextWindow: a.Input, MaxOutputTokens: a.Output, Lifecycle: a.Lifecycle}
 			if caps := a.Capabilities; caps != nil {
+				if caps.Effort != nil {
+					m.ReasoningEfforts = []string{}
+				}
 				for _, level := range []string{"low", "medium", "high", "xhigh", "max"} {
 					if s := nestedSupport(caps.Effort, level); s != nil && *s {
 						m.ReasoningEfforts = append(m.ReasoningEfforts, level)
@@ -287,14 +290,18 @@ func (c Client) anthropic(ctx context.Context, h http.Header) ([]models.Discover
 				if caps.PDF.Supported {
 					m.InputModalities = append(m.InputModalities, "pdf")
 				}
-				m.SupportsThinking = boolPtr(caps.Thinking.Supported)
-				if t, ok := caps.Thinking.Types["adaptive"]; ok {
-					m.SupportsAdaptiveThinking = boolPtr(t.Supported)
+				if caps.Thinking != nil {
+					m.SupportsThinking = boolPtr(caps.Thinking.Supported)
+					if t, ok := caps.Thinking.Types["adaptive"]; ok {
+						m.SupportsAdaptiveThinking = boolPtr(t.Supported)
+					}
+					if t, ok := caps.Thinking.Types["disabled"]; ok {
+						m.CanDisableThinking = boolPtr(t.Supported)
+					}
 				}
-				if t, ok := caps.Thinking.Types["disabled"]; ok {
-					m.CanDisableThinking = boolPtr(t.Supported)
+				if caps.Structured != nil {
+					m.SupportsStructuredOutputs = boolPtr(caps.Structured.Supported)
 				}
-				m.SupportsStructuredOutputs = boolPtr(caps.Structured.Supported)
 				m.SupportsSearch = nestedSupport(caps.Tools, "web_search")
 				m.SupportsCompaction = nestedSupport(caps.Context, "compact_20260112")
 			}
@@ -340,8 +347,14 @@ func (c Client) codex(ctx context.Context, h http.Header) ([]models.DiscoveredMo
 	var out []models.DiscoveredModel
 	for _, a := range d.Models {
 		m := models.DiscoveredModel{ID: a.ID, Name: a.Name, Description: a.Description, Visible: a.Visibility == "list", ContextWindow: a.Context, MaxContextWindow: a.MaxContext, DefaultEffort: a.Default, InputModalities: a.Inputs, SupportsSearch: a.Search, SupportsParallelTools: a.Parallel, MinimumClientVersion: a.Minimum}
+		if a.Efforts != nil {
+			m.ReasoningEfforts = []string{}
+		}
 		for _, e := range a.Efforts {
 			m.ReasoningEfforts = append(m.ReasoningEfforts, e.Effort)
+		}
+		if a.Tiers != nil {
+			m.ServiceTiers = []string{}
 		}
 		for _, t := range a.Tiers {
 			m.ServiceTiers = append(m.ServiceTiers, t.ID)
@@ -351,14 +364,16 @@ func (c Client) codex(ctx context.Context, h http.Header) ([]models.DiscoveredMo
 	return out, nil
 }
 
-func (c Client) compatible(ctx context.Context, endpoint string, h http.Header) ([]models.DiscoveredModel, error) {
+func (c Client) compatible(ctx context.Context, endpoint string, h http.Header, managed bool) ([]models.DiscoveredModel, error) {
 	var d struct {
 		Data []struct {
-			ID           string                    `json:"id"`
-			Name         string                    `json:"name"`
-			Context      int                       `json:"context_length"`
-			MaxOutput    int                       `json:"max_output_tokens"`
-			Capabilities *models.ModelCapabilities `json:"capabilities"`
+			ID           string                          `json:"id"`
+			Name         string                          `json:"name"`
+			Context      int                             `json:"context_length"`
+			MaxOutput    int                             `json:"max_output_tokens"`
+			Capabilities *models.ModelCapabilities       `json:"capabilities"`
+			Reasoning    *models.ReasoningCapabilities   `json:"reasoning"`
+			Temperature  *models.TemperatureCapabilities `json:"temperature"`
 		} `json:"data"`
 	}
 	if err := c.request(ctx, http.MethodGet, endpoint, h, nil, &d); err != nil {
@@ -367,6 +382,19 @@ func (c Client) compatible(ctx context.Context, endpoint string, h http.Header) 
 	var out []models.DiscoveredModel
 	for _, a := range d.Data {
 		m := models.DiscoveredModel{ID: a.ID, Name: a.Name, Visible: true, ContextWindow: a.Context, MaxOutputTokens: a.MaxOutput}
+		// Managed inference exposes these fields directly on the model. Keep
+		// accepting the nested form for existing compatible endpoints.
+		if managed && (a.Reasoning != nil || a.Temperature != nil) {
+			if a.Capabilities == nil {
+				a.Capabilities = &models.ModelCapabilities{}
+			}
+			if a.Reasoning != nil {
+				a.Capabilities.Reasoning = a.Reasoning
+			}
+			if a.Temperature != nil {
+				a.Capabilities.Temperature = a.Temperature
+			}
+		}
 		if a.Capabilities != nil {
 			a.Capabilities.ModelID = a.ID
 			m.ManagedCapabilities = a.Capabilities

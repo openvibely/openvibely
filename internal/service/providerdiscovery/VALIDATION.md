@@ -24,3 +24,24 @@ Validation commands:
 - `go test ./web/templates/components -count=1 -timeout=9m` — passed on final JavaScript (228.739s).
 - `go test ./internal/handler ./internal/remote -count=1 -timeout=9m` — passed on final code: full handler suite (340.526s) and remote suite (3.815s), including the shared-project browser regression and runtime account-identity tests.
 - After the remote-selection fix, `go test ./... -run '^$'` and `make build build-desktop` were rerun and both passed. No implementation changes followed these final builds.
+
+## Provider response contract follow-up
+
+Live model discovery succeeded with the stored OAuth credentials: OpenAI (two accounts, 12 entries each / 8 visible), Anthropic (14), Gemini personal OAuth (34 raw entries), and OpenVibely (18). Read-only database access was used; credentials were not changed. Sanitized fixtures retain only model metadata. OpenAI account fixtures deliberately retain their different service tiers. API-key credentials for OpenAI/Anthropic/Gemini, Gemini business OAuth, and local servers were unavailable, so no live verification is claimed for those routes.
+
+Changes:
+
+- OpenVibely's original top-level reasoning and temperature fields now populate existing managed capabilities, without applying that schema to unrelated compatible providers. The prior nested representation is still accepted.
+- Missing capabilities remain unknown; explicit unsupported/empty capabilities survive JSON persistence. This prevents the cache from falling back to local capabilities that the provider explicitly excluded.
+- Anthropic responses without a reasoning default retain the existing model policy instead of silently choosing the first/lowest effort.
+- Reviewed response snapshots use the existing `DiscoveredModel` schema for bootstrap fallback: OpenAI OAuth, Anthropic OAuth, Gemini personal OAuth, and OpenVibely. Hidden/internal entries are excluded. API-key/business paths without captured responses retain existing built-in definitions. These snapshots are not account access guarantees and do not replace successful per-account caches.
+- Real-response regression tests cover original OpenVibely fields, both OpenAI accounts, application exclusion of ultra reasoning, Anthropic nested capabilities and local defaults, Gemini grouping, cache round trips, snapshot equivalence, and legacy compatible schema isolation. Snapshot update instructions and provenance are in `testdata/README.md`.
+
+Validation on final implementation:
+
+- `go test ./internal/service/providerdiscovery ./internal/models -count=1` — passed.
+- `go test -race ./internal/service/providerdiscovery ./internal/models -count=1` — passed.
+- `make build build-desktop` — passed; existing nonfatal Browserslist and macOS deployment-target warnings remain.
+- Full final run: `go test ./internal/service/providerdiscovery ./internal/models ./internal/service ./internal/llm/... ./internal/persistence/sqlite ./internal/handler ./web/templates/components -count=1 -timeout=9m` — discovery, models, service (240.103s), all LLM packages, SQLite (95.554s), and components (243.532s) passed. Handler failed (362.414s) on four browser tests; the full run is NOT green.
+- Baseline comparison: restored the four changed production Go files to HEAD through a temporary Go `-overlay` mapping (without modifying the worktree), then ran the four failed handler tests. All four failures reproduced (7.683s): `TestAllProjectsNavigationInChrome` expects the destination switch to reset to default; `TestPageQueuedMessageLiveCancellationBrowser` and `TestPageSharedHistoryAndSteeringBrowser` observe prompt-index requests bypassing the page adapter; `TestSavedTaskComputerTabStartsBeforeFirstMessage` does not observe its expected startup-failure toast. These are pre-existing validation gaps, not fixed or suppressed in this parser change. The full provider-first goal is not claimed complete by this follow-up.
+- Earlier broad runs were superseded/stopped when parser changes were finalized. Only the final full run above is reported as evidence for the final implementation. Final build and race checks ran after the last production change.

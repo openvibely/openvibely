@@ -1,0 +1,415 @@
+{
+  "data": [
+    {
+      "id": "beam-contributor",
+      "context_length": 1048576,
+      "max_output_tokens": 8192,
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      },
+      "supports_tools": true
+    },
+    {
+      "id": "deepseek-v4-pro",
+      "context_length": 1000000,
+      "max_output_tokens": 8192,
+      "reasoning": {
+        "supported": true,
+        "can_disable": true,
+        "default_enabled": true,
+        "supported_efforts": [
+          "high",
+          "max"
+        ],
+        "default_effort": "high",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      },
+      "supports_tools": true
+    },
+    {
+      "id": "deepseek-v4.1-flash-1017",
+      "context_length": 1048576,
+      "max_output_tokens": 8192,
+      "reasoning": {
+        "supported": true,
+        "can_disable": true,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
+        "default_effort": "high",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      },
+      "supports_tools": true
+    },
+    {
+      "id": "minimax-m3",
+      "context_length": 200000,
+      "max_output_tokens": 8192,
+      "reasoning": {
+        "supported": true,
+        "can_disable": true,
+        "default_enabled": true,
+        "supported_efforts": [],
+        "effort_requires_thinking": false
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      },
+      "supports_tools": true
+    },
+    {
+      "id": "minimax-m3.1-flash",
+      "context_length": 1000000,
+      "max_output_tokens": 8192,
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      },
+      "supports_tools": true
+    },
+    {
+      "id": "muse-spark-1.3-contributor",
+      "context_length": 1048576,
+      "max_output_tokens": 8192,
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      },
+      "supports_tools": true
+    },
+    {
+      "id": "muse-wonder-1.0",
+      "context_length": 1048576,
+      "max_output_tokens": 8192,
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      },
+      "supports_tools": true
+    },
+    {
+      "id": "qwen4-max",
+      "context_length": 1000000,
+      "max_output_tokens": 8192,
+      "reasoning": {
+        "supported": true,
+        "can_disable": true,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "high",
+          "xhigh"
+        ],
+        "default_effort": "high",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      },
+      "supports_tools": true
+    },
+    {
+      "id": "qwen3.8-flash",
+      "context_length": 1000000,
+      "max_output_tokens": 8192,
+      "reasoning": {
+        "supported": true,
+        "can_disable": true,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "medium",
+          "xhigh"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      },
+      "supports_tools": true
+    },
+    {
+      "id": "glm-5.3",
+      "context_length": 1000000,
+      "max_output_tokens": 8192,
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
+        "default_effort": "high",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      },
+      "supports_tools": true
+    },
+    {
+      "id": "glm-5.3-flash",
+      "context_length": 1048576,
+      "max_output_tokens": 8192,
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
+        "default_effort": "high",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      },
+      "supports_tools": true
+    },
+    {
+      "id": "gemini-4-neon",
+      "context_length": 1048576,
+      "max_output_tokens": 8192,
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": false,
+        "requires_thinking_disabled": false
+      },
+      "supports_tools": true
+    },
+    {
+      "id": "kimi-k3.1-pro",
+      "context_length": 1048576,
+      "max_output_tokens": 8192,
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "high",
+          "max"
+        ],
+        "default_effort": "high",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      },
+      "supports_tools": true
+    },
+    {
+      "id": "ergo-1.0",
+      "context_length": 1048576,
+      "max_output_tokens": 8192,
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": false
+      },
+      "supports_tools": true
+    },
+    {
+      "id": "claude-opus-5.5",
+      "context_length": 1000000,
+      "max_output_tokens": 8192,
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": false,
+        "requires_thinking_disabled": false
+      },
+      "supports_tools": true
+    },
+    {
+      "id": "claude-haiku-5.5",
+      "context_length": 1000000,
+      "max_output_tokens": 8192,
+      "reasoning": {
+        "supported": true,
+        "can_disable": true,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": false,
+        "requires_thinking_disabled": false
+      },
+      "supports_tools": true
+    },
+    {
+      "id": "gpt-6.2-sol",
+      "context_length": 1050000,
+      "max_output_tokens": 8192,
+      "reasoning": {
+        "supported": true,
+        "can_disable": false,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": false,
+        "requires_thinking_disabled": false
+      },
+      "supports_tools": true
+    },
+    {
+      "id": "gpt-6-luna",
+      "context_length": 1050000,
+      "max_output_tokens": 8192,
+      "reasoning": {
+        "supported": true,
+        "can_disable": true,
+        "default_enabled": true,
+        "supported_efforts": [
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "default_effort": "medium",
+        "effort_requires_thinking": true
+      },
+      "temperature": {
+        "supported": true,
+        "requires_thinking_disabled": true
+      },
+      "supports_tools": true
+    }
+  ]
+}

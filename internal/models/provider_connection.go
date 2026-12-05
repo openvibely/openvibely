@@ -37,10 +37,10 @@ type DiscoveredModel struct {
 	ContextWindow             int                `json:"context_window,omitempty"`
 	MaxContextWindow          int                `json:"max_context_window,omitempty"`
 	MaxOutputTokens           int                `json:"max_output_tokens,omitempty"`
-	ReasoningEfforts          []string           `json:"reasoning_efforts,omitempty"`
+	ReasoningEfforts          []string           `json:"reasoning_efforts"`
 	DefaultEffort             string             `json:"default_effort,omitempty"`
 	InputModalities           []string           `json:"input_modalities,omitempty"`
-	ServiceTiers              []string           `json:"service_tiers,omitempty"`
+	ServiceTiers              []string           `json:"service_tiers"`
 	SupportsThinking          *bool              `json:"supports_thinking,omitempty"`
 	SupportsAdaptiveThinking  *bool              `json:"supports_adaptive_thinking,omitempty"`
 	CanDisableThinking        *bool              `json:"can_disable_thinking,omitempty"`

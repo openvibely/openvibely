@@ -41,6 +41,14 @@ func (c LLMConfig) EffectiveEffort() string {
 			}
 		}
 		fallback := c.DiscoveryMetadata().DefaultEffort
+		if fallback == "" {
+			// Discovery may advertise levels without specifying a default.
+			// Preserve our established policy instead of choosing the lowest.
+			fallback = NormalizeModelEffort(c.Provider, c.Model, "")
+			if fallback == "" && c.ReasoningEffort == "" {
+				return ""
+			}
+		}
 		for _, e := range efforts {
 			if e == fallback {
 				return e
