@@ -36,17 +36,25 @@
             } catch (error) { if (error.name !== 'AbortError' && !error.silent) window.showToast?.(error.message, 'error'); }
             finally { state.loading = false; notify(); }
         }
+        function cancelLatest() {
+            if (!state.resuming) return;
+            state.resuming.cancelled = true;
+            state.resuming = false;
+            window.htmx?.trigger(messages, 'htmx:abort');
+        }
         async function resumeLatest() {
             if (!state.window || state.resuming || !messages.isConnected) return;
-            state.resuming = true;
+            const resuming = {cancelled: false};
+            state.resuming = resuming;
             state.navigation?.abort(); state.paging?.abort();
             window.finishChatEarlierRequest?.(messages);
             try {
                 const url = new URL(messages.dataset.earlierUrlBase || api.replace(/\/prompts(?=\?|$)/, ''), location.origin);
                 url.searchParams.delete('before'); url.searchParams.delete('poll');
                 await window.htmx.ajax('GET', url.pathname + url.search, {
-                    target: messages, select: '#' + messages.id, swap: 'outerHTML'
+                    source: messages, target: messages, select: '#' + messages.id, swap: 'outerHTML'
                 });
+                if (resuming.cancelled) return;
                 const current = document.getElementById(messages.id);
                 if (current && current !== messages) {
                     const tracker = window.resolveScrollTracker?.('scrollTracker_' + current.id, current);
@@ -54,7 +62,9 @@
                     current.scrollTop = current.scrollHeight;
                 }
                 window._initThreadStreaming?.();
-            } finally { state.resuming = false; }
+            } catch (error) {
+                if (!resuming.cancelled) throw error;
+            } finally { if (state.resuming === resuming) state.resuming = false; }
         }
         function releaseRows() {
             window.finishChatEarlierRequest?.(messages);
@@ -163,6 +173,7 @@
             if (viewport.scrollHeight <= viewport.clientHeight) requestAnimationFrame(() => viewport.onscroll?.());
         }
         async function open(anchor) {
+            cancelLatest();
             state.navigation?.abort(); state.paging?.abort(); state.paging = null;
             window.finishChatEarlierRequest?.(messages);
             const navigation = new AbortController(); state.navigation = navigation;
@@ -200,7 +211,7 @@
         state.resumeLatest = resumeLatest;
         return {
             get items() { return state.items; },
-            open, cancel: () => { state.navigation?.abort(); state.paging?.abort(); },
+            open, cancel: () => { cancelLatest(); state.navigation?.abort(); state.paging?.abort(); },
             async preview(id) {
                 let promise = state.previews.get(id);
                 if (!promise) {

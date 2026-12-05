@@ -16,6 +16,7 @@ const htmx = await readFile(new URL('../../static/dist/vendor/htmx.min.js', impo
 const virtual = await readFile(new URL('../../assets/chat-virtual-list.js', import.meta.url), 'utf8');
 const requests = [];
 let previewFailure = true, windowFailure = true, pagingFailure = true, releasePage = null;
+let holdLatest = false, releaseLatest = null, latestAborted = false;
 const item = i => ({id:String(i), label:'Prompt '+i, show_prompt:true});
 const pair = i => `<div id="chat-execution-${i}" class="pair" data-execution-pair="true" data-exec-id="${i}"><div class="chat-bubble-user-msg"><div class="chat-bubble-inner"><div class="whitespace-pre-wrap">Prompt ${i}</div></div></div></div>`;
 const server = createServer((req, res) => {
@@ -23,7 +24,11 @@ const server = createServer((req, res) => {
     if (url.pathname === '/latest') {
         const id=url.searchParams.get('surface');
         res.setHeader('Content-Type','text/html');
-        res.end(`<div id="${id}" class="messages" data-chat-transcript data-prompt-api="/api" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div>`);
+        const respond = () => res.end(`<div id="${id}" class="messages" data-chat-transcript data-prompt-api="/api" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div>`);
+        if (holdLatest) {
+            res.on('close', () => { if (!res.writableEnded) latestAborted = true; });
+            releaseLatest = respond;
+        } else respond();
         return;
     }
     if (url.pathname === '/api') {
@@ -180,7 +185,28 @@ try {
         await evaluate(`(()=>{const form=document.querySelector('form');form.dispatchEvent(new CustomEvent('htmx:confirm',{bubbles:true,cancelable:true,detail:{elt:form,issueRequest:()=>{window.sendResumed=true}}}))})()`);
         await waitFor(`!document.querySelector('[data-prompt-history]')`);
         await waitFor(`window.sendResumed===true`);
-        await evaluate(`(()=>{const style=document.createElement('style');style.textContent='.pair{height:20px}';document.head.append(style);document.querySelectorAll('.ov-prompt-marker')[60].click()})()`);
+        // A new rail selection cancels an in-flight return to live messages,
+        // whether the selected prompt is already mounted or needs a new window.
+        for (const selected of [120,60]) {
+            holdLatest=true;releaseLatest=null;latestAborted=false;
+            await evaluate(`document.querySelectorAll('.ov-prompt-marker')[118].click()`);
+            await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='114'`);
+            for (let i=0;i<100 && !releaseLatest;i++) {
+                await evaluate(`(()=>{const v=document.querySelector('[data-prompt-history]');v.scrollTop=v.scrollHeight;v.dispatchEvent(new Event('scroll'));})()`);
+                await new Promise(r=>setTimeout(r,20));
+            }
+            assert.ok(releaseLatest,'latest request held');
+            await evaluate(`window.lastToast='';document.querySelectorAll('.ov-prompt-marker')[${selected}].click()`);
+            await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='${selected===120?114:56}'`);
+            for (let i=0;i<100 && !latestAborted;i++) await new Promise(r=>setTimeout(r,20));
+            assert.ok(latestAborted,'new selection aborts the latest request');
+            releaseLatest();holdLatest=false;
+            await new Promise(r=>setTimeout(r,100));
+            assert.equal(await evaluate(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId`),selected===120?'114':'56','late response cannot overwrite selection');
+            assert.equal(await evaluate(`window.lastToast`),'','cancellation stays silent');
+        }
+
+        await evaluate(`(()=>{const style=document.createElement('style');style.textContent='.pair{height:20px}';document.head.append(style);document.querySelectorAll('.ov-prompt-marker')[80].click()})()`);
         await waitFor(`(()=>{const v=document.querySelector('[data-prompt-history]');return v && v.scrollHeight>v.clientHeight && v.querySelectorAll('[data-execution-pair]').length>9})()`);
     }
     console.log('Prompt index, previews, bidirectional paging, cancellation and live reconnection passed');
