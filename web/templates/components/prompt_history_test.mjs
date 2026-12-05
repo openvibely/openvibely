@@ -24,7 +24,7 @@ const server = createServer((req, res) => {
     if (url.pathname === '/latest') {
         const id=url.searchParams.get('surface');
         res.setHeader('Content-Type','text/html');
-        const respond = () => res.end(`<div id="${id}" class="messages" data-chat-transcript data-prompt-api="/api" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div>`);
+        const respond = () => res.end(`<div id="${id}" class="messages" data-transcript-hydrating="true" data-chat-transcript data-prompt-api="/api" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div>`);
         if (holdLatest) {
             res.on('close', () => { if (!res.writableEnded) latestAborted = true; });
             releaseLatest = respond;
@@ -56,7 +56,7 @@ const server = createServer((req, res) => {
     }
     res.setHeader('Content-Type', 'text/html');
     const id=url.searchParams.get('surface') || 'chat-messages';
-    res.end(`<style>${css}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="task-thread-view" data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-api="/api" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div></div><button data-chat-latest-message data-messages-id="${id}" data-tracker-key="scrollTracker_${id}">Latest message</button><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${htmx}</script><script>${navigation}</script><script>window.showToast=message=>window.lastToast=message;</script><script>${renderer}</script><script>${virtual}</script>${scrollHelpers}<script>${history}</script><script>${source}</script>`);
+    res.end(`<style>${css}[data-transcript-hydrating="true"]{visibility:hidden}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="task-thread-view" data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-api="/api" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div></div><button data-chat-latest-message data-messages-id="${id}" data-tracker-key="scrollTracker_${id}">Latest message</button><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${htmx}</script><script>${navigation}</script><script>window.showToast=message=>window.lastToast=message;</script><script>${renderer}</script><script>${virtual}</script>${scrollHelpers}<script>${history}</script><script>${source}</script>`);
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const profile = await mkdtemp(join(tmpdir(), 'prompt-pointer-'));
@@ -116,6 +116,13 @@ try {
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[30].click();document.querySelectorAll('.ov-prompt-marker')[122].click()`);
         await new Promise(r=>setTimeout(r,250));
         assert.equal(await evaluate(`!!document.querySelector('[data-prompt-history]')`),false,'loaded prompt cancels outstanding jump');
+        // Returning via the newest tick must reveal the server's cold transcript.
+        await evaluate(`document.querySelectorAll('.ov-prompt-marker')[70].click()`);
+        await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='66'`);
+        await evaluate(`document.querySelectorAll('.ov-prompt-marker')[124].click()`);
+        await waitFor(`!document.querySelector('[data-prompt-history]')`);
+        await waitFor(`getComputedStyle(document.getElementById('${surface}')).visibility==='visible'`);
+        assert.ok(await evaluate(`document.getElementById('${surface}').textContent.includes('Prompt 124')`),'newest prompt remains visible');
         // The existing Latest control must fetch the live tail, not scroll the old window.
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[70].click()`);
         await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='66'`);

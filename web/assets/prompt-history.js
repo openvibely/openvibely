@@ -62,7 +62,11 @@
                     if (current && current !== messages) {
                         const tracker = window.resolveScrollTracker?.('scrollTracker_' + current.id, current);
                         if (tracker) { tracker.userScrolledUp = false; tracker.onIntentChange?.(); }
-                        current.scrollTop = current.scrollHeight;
+                        await window.openVibelyThreadController?.hydrate({
+                            messages: current, tracker, defaultPinned: true,
+                            state: {scrollTop: 0, userScrolledUp: false, pinned: true}
+                        });
+                        if (resuming.cancelled || !current.isConnected) return;
                     }
                     window._initThreadStreaming?.();
                 } catch (error) {
