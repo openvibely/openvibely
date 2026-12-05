@@ -239,6 +239,12 @@
             }
         };
     };
+    window.resumePromptHistoryLatest = function (messages) {
+        const state = [...active].find(state => state.messages === messages && state.window);
+        if (!state) return false;
+        state.resumeLatest().catch(() => window.showToast?.('Could not load latest messages. Try again.', 'error'));
+        return true;
+    };
     document.addEventListener('htmx:beforeSwap', event => {
         active.forEach(state => {
             if (!state.messages.hasAttribute('data-prompt-history') || state.resuming) return;

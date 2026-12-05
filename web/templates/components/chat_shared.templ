@@ -5358,7 +5358,7 @@ templ ChatAutoScrollScript() {
 					function update() {
 						if (!button.isConnected || !messages.isConnected || !window.chatAutoScroll) return;
 						var currentTracker = tracker();
-						var show = !window.chatAutoScroll.isNearBottom(messages) && (!currentTracker || !currentTracker.shouldAutoScroll());
+						var show = messages.hasAttribute('data-prompt-history') || (!window.chatAutoScroll.isNearBottom(messages) && (!currentTracker || !currentTracker.shouldAutoScroll()));
 						button.hidden = !show;
 						button.classList.toggle('hidden', !show);
 					}
@@ -5373,6 +5373,7 @@ templ ChatAutoScrollScript() {
 						});
 					}
 					function onClick() {
+						if (window.resumePromptHistoryLatest?.(messages)) return;
 						var currentTracker = tracker();
 						if (currentTracker && currentTracker.returnToLatest) currentTracker.returnToLatest(false);
 						else window.chatAutoScroll.scrollToBottom(messages, false);
