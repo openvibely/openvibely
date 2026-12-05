@@ -79,9 +79,18 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
         }else{
           await until(()=>rail.dataset.wave==='liquid',id+' liquid wave did not activate');
           assert(nav.dataset.previewGlide==='true',id+' preview did not glide on pointer move');
+          assert(rail.children[40].style.getPropertyValue('--prompt-progress')==='',id+' idle marker mutated during liquid wave');
           nav.dispatchEvent(new PointerEvent('pointerleave'));
           assert(nav.querySelector('.ov-prompt-preview').hidden,id+' pointerleave did not hide preview');
           await until(()=>!rail.dataset.wave,id+' trailing wake did not settle');
+          // Dragging out of the rail and releasing outside nav must dismiss preview and settle wake.
+          const dragStart=rail.children[5].getBoundingClientRect();
+          rail.setPointerCapture=()=>{};rail.hasPointerCapture=()=>false;
+          rail.children[5].dispatchEvent(new PointerEvent('pointerdown',{button:0,pointerId:9,bubbles:true,clientX:dragStart.left+10,clientY:dragStart.top+5}));
+          await until(()=>rail.dataset.wave==='liquid',id+' drag liquid wave did not activate');
+          rail.dispatchEvent(new PointerEvent('pointerup',{pointerId:9,bubbles:true,clientX:dragStart.right+500,clientY:dragStart.top+5}));
+          assert(nav.querySelector('.ov-prompt-preview').hidden,id+' outside drag release left preview open');
+          await until(()=>!rail.dataset.wave,id+' outside drag release left wave stuck');
         }
         // Synthetic pointer input exercises scrub selection; native capture needs
         // a trusted OS pointer, so only that browser primitive is stubbed here.

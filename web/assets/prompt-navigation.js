@@ -38,7 +38,7 @@
         preview.append(title, excerpt);
         nav.append(rail, preview);
         host.append(nav);
-        let entries = [], hover = null, timer = null, frame = null, waveFrame = null, drag = null, suppressClick = false;
+        let entries = [], hover = null, timer = null, frame = null, waveFrame = null, waveTime = 0, drag = null, suppressClick = false;
         let disposed = false, current = null, highlighted = null, widthTarget = null, pointerY = null, pointerInRail = false;
         const history = window.createPromptHistory?.(messages, () => refresh());
         const identities = new WeakMap();
@@ -67,37 +67,54 @@
         function stopWave() {
             cancelAnimationFrame(waveFrame);
             waveFrame = null;
+            waveTime = 0;
             pointerInRail = false;
             pointerY = null;
             delete rail.dataset.wave;
             entries.forEach(entry => { entry.progress = 0; });
         }
-        function tickWave() {
+        function tickWave(now) {
             waveFrame = null;
             if (disposed || reduced() || !entries.length) {
+                waveTime = 0;
                 delete rail.dataset.wave;
                 return;
+            }
+            const dt = waveTime ? Math.max(1, Math.min(50, now - waveTime)) : 16.667;
+            waveTime = now;
+            const step = dt / 16.667;
+            const attack = 1 - Math.pow(1 - 0.46, step);
+            const decay = 1 - Math.pow(1 - 0.085, step);
+            // Read geometry once before any style writes to avoid layout thrashing.
+            let centers = null;
+            if (pointerInRail && pointerY !== null) {
+                const railTop = rail.getBoundingClientRect().top - rail.scrollTop;
+                centers = entries.map(entry => railTop + entry.marker.offsetTop + entry.marker.offsetHeight / 2);
             }
             rail.dataset.wave = 'liquid';
             const sigma = 21;
             let needsMore = false;
-            entries.forEach(entry => {
+            for (let i = 0; i < entries.length; i++) {
+                const entry = entries[i];
                 let target = 0;
-                if (pointerInRail && pointerY !== null) {
-                    const bounds = entry.marker.getBoundingClientRect();
-                    const dy = bounds.top + bounds.height / 2 - pointerY;
+                if (centers) {
+                    const dy = centers[i] - pointerY;
                     const g = Math.exp(-(dy * dy) / (2 * sigma * sigma));
                     target = g < 0.012 ? 0 : g;
                 }
-                const currentProgress = entry.progress || 0;
-                const next = currentProgress + (target - currentProgress) * (target > currentProgress ? 0.46 : 0.085);
+                const prev = entry.progress || 0;
+                if (prev === 0 && target === 0) continue;
+                const next = prev + (target - prev) * (target > prev ? attack : decay);
                 if (Math.abs(target - next) < 0.003) entry.progress = target;
                 else { entry.progress = next; needsMore = true; }
                 if (entry.progress > 0) entry.marker.style.setProperty('--prompt-progress', entry.progress.toFixed(4));
                 else entry.marker.style.removeProperty('--prompt-progress');
-            });
+            }
             if (needsMore) waveFrame = requestAnimationFrame(tickWave);
-            else if (!pointerInRail) delete rail.dataset.wave;
+            else {
+                waveTime = 0;
+                if (!pointerInRail) delete rail.dataset.wave;
+            }
         }
         function startWave() {
             if (disposed || reduced() || waveFrame !== null) return;
@@ -180,8 +197,10 @@
                 entries.forEach((item, i) => {
                     const distance = Math.abs(i - index);
                     const value = [1, .7, .4, .2][distance] || 0;
+                    const prev = item.progress || 0;
                     item.progress = value;
-                    item.marker.style.setProperty('--prompt-progress', String(value));
+                    if (value > 0) item.marker.style.setProperty('--prompt-progress', String(value));
+                    else if (prev > 0) item.marker.style.removeProperty('--prompt-progress');
                 });
             }
             entry.marker.dataset.hovered = '';
@@ -325,27 +344,9 @@
             const marker = target?.closest?.('.ov-prompt-marker');
             return marker && entries.find(entry => entry.marker === marker);
         };
-        listen(rail, 'pointerover', event => {
-            const entry = entryAt(event.target);
-            if (!entry || drag) return;
-            const livePointer = event.pointerType !== 'touch' && !reduced() && Boolean(event.clientX || event.clientY);
-            if (pointerInRail && livePointer) {
-                pointerY = event.clientY;
-                point(entry, false, {liquid: true, glide: true});
-                startWave();
-                return;
-            }
-            point(entry, false, {glide: true});
-            if (livePointer) {
-                pointerInRail = true;
-                pointerY = event.clientY;
-            }
-        });
-        listen(rail, 'focusin', event => { const entry = entryAt(event.target); if (entry) point(entry, true); });
-        listen(nav, 'focusout', event => { if (!nav.contains(event.relatedTarget)) hidePreview(); });
-        listen(nav, 'pointerleave', () => {
+        function leaveRail() {
             if (drag || rail.contains(document.activeElement)) return;
-            if (!reduced() && pointerInRail) {
+            if (!reduced() && (pointerInRail || waveFrame !== null)) {
                 dismissPreview();
                 pointerInRail = false;
                 pointerY = null;
@@ -353,7 +354,28 @@
                 return;
             }
             hidePreview();
+        }
+        function pointerInsideNav(event) {
+            if (!event || (!event.clientX && !event.clientY)) return true;
+            const inBox = rect => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
+            return inBox(rail.getBoundingClientRect()) || (!preview.hidden && inBox(preview.getBoundingClientRect()));
+        }
+        listen(rail, 'pointerover', event => {
+            const entry = entryAt(event.target);
+            if (!entry || drag) return;
+            const livePointer = event.pointerType !== 'touch' && !reduced() && Boolean(event.clientX || event.clientY);
+            if (livePointer) {
+                pointerInRail = true;
+                pointerY = event.clientY;
+                point(entry, false, {liquid: true, glide: true});
+                startWave();
+                return;
+            }
+            point(entry, false, {glide: true});
         });
+        listen(rail, 'focusin', event => { const entry = entryAt(event.target); if (entry) point(entry, true); });
+        listen(nav, 'focusout', event => { if (!nav.contains(event.relatedTarget)) hidePreview(); });
+        listen(nav, 'pointerleave', leaveRail);
         listen(rail, 'scroll', () => {
             const focused = entryAt(document.activeElement);
             const bounds = rail.getBoundingClientRect();
@@ -376,7 +398,7 @@
             rail.setPointerCapture(event.pointerId);
             rail.dataset.scrubbing = '';
             const livePointer = !reduced() && Boolean(event.clientX || event.clientY);
-            point(entry, true, {liquid: pointerInRail && livePointer, glide: true});
+            point(entry, true, {liquid: livePointer, glide: true});
             if (livePointer) {
                 pointerInRail = true;
                 pointerY = event.clientY;
@@ -409,12 +431,13 @@
             if (entry && entry !== hover) point(entry, false, {liquid: true, glide: true});
             startWave();
         });
-        function stopDrag() {
+        function stopDrag(event) {
             if (!drag) return;
             const id = drag.id;
             drag = null;
             delete rail.dataset.scrubbing;
             if (rail.hasPointerCapture(id)) rail.releasePointerCapture(id);
+            if (!disposed && (event ? !pointerInsideNav(event) : (!rail.matches(':hover') && !preview.matches(':hover')))) leaveRail();
         }
         listen(rail, 'pointerup', event => {
             if (!drag || drag.id !== event.pointerId) return;
@@ -422,9 +445,9 @@
             // from the saved marker before releasing capture instead.
             if (!suppressClick) jump(drag.entry);
             suppressClick = true;
-            stopDrag();
+            stopDrag(event);
         });
-        ['pointercancel', 'lostpointercapture'].forEach(type => listen(rail, type, stopDrag));
+        ['pointercancel', 'lostpointercapture'].forEach(type => listen(rail, type, () => stopDrag()));
         listen(nav, 'keydown', event => {
             if (event.key === 'Escape') {
                 event.preventDefault(); event.stopPropagation();
