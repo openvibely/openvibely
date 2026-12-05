@@ -431,7 +431,8 @@ func TestCreateWebhookTaskWithUniqueTitle_BeyondHundredCollisions(t *testing.T) 
 		Status:    models.StatusPending,
 		Priority:  2,
 	}
-	if err := wtc.handler.createWebhookTaskWithUniqueTitle(ctx, task); err != nil {
+	agent := wtc.createAgent(t, "Title Collision Agent")
+	if err := wtc.handler.createWebhookTaskWithUniqueTitle(ctx, task, []string{agent.ID}); err != nil {
 		t.Fatalf("expected no error creating task beyond 100 title collisions, got: %v", err)
 	}
 	if existing[task.Title] {
@@ -439,6 +440,13 @@ func TestCreateWebhookTaskWithUniqueTitle_BeyondHundredCollisions(t *testing.T) 
 	}
 	if task.ID == "" {
 		t.Fatalf("expected created task to have an ID")
+	}
+	assignments, err := wtc.stores.Fixtures.TaskAgentAssignments(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(assignments) != 1 || assignments[0].AgentDefinitionID != agent.ID {
+		t.Fatalf("expected agent %s after title retries, got %+v", agent.ID, assignments)
 	}
 }
 
@@ -518,7 +526,7 @@ func TestCreateWebhookTaskWithUniqueTitle_NonDuplicateErrorReturnsImmediately(t 
 		Status:    models.StatusPending,
 		Priority:  2,
 	}
-	err := wtc.handler.createWebhookTaskWithUniqueTitle(context.Background(), task)
+	err := wtc.handler.createWebhookTaskWithUniqueTitle(context.Background(), task, nil)
 	if !errors.Is(err, store.err) {
 		t.Fatalf("expected repository error to be returned, got %v", err)
 	}
