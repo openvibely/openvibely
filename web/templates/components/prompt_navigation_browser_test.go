@@ -70,6 +70,19 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
         assert(messages.querySelectorAll('.chat-bubble-user-msg').length<=originalCount,id+' preview mounted history');
         await wait(30);
         assert(new DOMMatrix(getComputedStyle(marker,'::before').transform).a>.99,id+' hover expansion did not animate to full width');
+        assert(getComputedStyle(marker,'::before').backgroundImage.includes('linear-gradient'),id+' tapered fade gradient missing');
+        const nextBounds=rail.children[4].getBoundingClientRect();
+        rail.children[4].dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerType:'mouse',clientX:nextBounds.left+10,clientY:nextBounds.top+5}));
+        if(matchMedia('(prefers-reduced-motion: reduce)').matches){
+          assert(!rail.dataset.wave,id+' reduced motion ran liquid wave');
+          assert(!nav.dataset.previewGlide,id+' reduced motion glided preview');
+        }else{
+          await until(()=>rail.dataset.wave==='liquid',id+' liquid wave did not activate');
+          assert(nav.dataset.previewGlide==='true',id+' preview did not glide on pointer move');
+          nav.dispatchEvent(new PointerEvent('pointerleave'));
+          assert(nav.querySelector('.ov-prompt-preview').hidden,id+' pointerleave did not hide preview');
+          await until(()=>!rail.dataset.wave,id+' trailing wake did not settle');
+        }
         // Synthetic pointer input exercises scrub selection; native capture needs
         // a trusted OS pointer, so only that browser primitive is stubbed here.
         rail.setPointerCapture=()=>{};rail.hasPointerCapture=()=>false;

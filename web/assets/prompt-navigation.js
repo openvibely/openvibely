@@ -38,8 +38,8 @@
         preview.append(title, excerpt);
         nav.append(rail, preview);
         host.append(nav);
-        let entries = [], hover = null, timer = null, frame = null, drag = null, suppressClick = false;
-        let disposed = false, current = null, highlighted = null, widthTarget = null;
+        let entries = [], hover = null, timer = null, frame = null, waveFrame = null, drag = null, suppressClick = false;
+        let disposed = false, current = null, highlighted = null, widthTarget = null, pointerY = null, pointerInRail = false;
         const history = window.createPromptHistory?.(messages, () => refresh());
         const identities = new WeakMap();
         const visibleTargets = new Set(), observedTargets = new Set();
@@ -64,19 +64,66 @@
             return (bubble.querySelector('.chat-bubble-inner .whitespace-pre-wrap')?.textContent ||
                 bubble.querySelector('.chat-bubble-inner')?.textContent || '').trim().slice(0, 2000) || 'Attachment';
         }
-        function hidePreview() {
+        function stopWave() {
+            cancelAnimationFrame(waveFrame);
+            waveFrame = null;
+            pointerInRail = false;
+            pointerY = null;
+            delete rail.dataset.wave;
+            entries.forEach(entry => { entry.progress = 0; });
+        }
+        function tickWave() {
+            waveFrame = null;
+            if (disposed || reduced() || !entries.length) {
+                delete rail.dataset.wave;
+                return;
+            }
+            rail.dataset.wave = 'liquid';
+            const sigma = 21;
+            let needsMore = false;
+            entries.forEach(entry => {
+                let target = 0;
+                if (pointerInRail && pointerY !== null) {
+                    const bounds = entry.marker.getBoundingClientRect();
+                    const dy = bounds.top + bounds.height / 2 - pointerY;
+                    const g = Math.exp(-(dy * dy) / (2 * sigma * sigma));
+                    target = g < 0.012 ? 0 : g;
+                }
+                const currentProgress = entry.progress || 0;
+                const next = currentProgress + (target - currentProgress) * (target > currentProgress ? 0.46 : 0.085);
+                if (Math.abs(target - next) < 0.003) entry.progress = target;
+                else { entry.progress = next; needsMore = true; }
+                if (entry.progress > 0) entry.marker.style.setProperty('--prompt-progress', entry.progress.toFixed(4));
+                else entry.marker.style.removeProperty('--prompt-progress');
+            });
+            if (needsMore) waveFrame = requestAnimationFrame(tickWave);
+            else if (!pointerInRail) delete rail.dataset.wave;
+        }
+        function startWave() {
+            if (disposed || reduced() || waveFrame !== null) return;
+            waveFrame = requestAnimationFrame(tickWave);
+        }
+        function dismissPreview() {
             clearTimeout(timer);
             timer = null;
             preview.hidden = true;
+            delete nav.dataset.previewGlide;
             hover = null;
             entries.forEach(entry => {
-                entry.marker.style.removeProperty('--prompt-progress');
                 entry.marker.removeAttribute('data-hovered');
                 entry.marker.removeAttribute('aria-describedby');
             });
         }
-        function showPreview(entry) {
+        function hidePreview() {
+            stopWave();
+            dismissPreview();
+            entries.forEach(entry => entry.marker.style.removeProperty('--prompt-progress'));
+        }
+        function showPreview(entry, glide = false) {
             if (disposed) return;
+            const canGlide = glide && !preview.hidden && !reduced();
+            if (canGlide) nav.dataset.previewGlide = 'true';
+            else delete nav.dataset.previewGlide;
             if (!entry.target?.isConnected && history && entry.execID) {
                 title.textContent = entry.label;
                 excerpt.textContent = entry.preview ?? 'Loading preview…';
@@ -112,18 +159,35 @@
             preview.style.top = Math.max(8 - owner.top, Math.min(bounds.top - owner.top - preview.offsetHeight / 2,
                 innerHeight - owner.top - preview.offsetHeight - 8)) + 'px';
         }
-        function point(entry, immediate = false) {
+        function point(entry, immediate = false, options = {}) {
             if (hover === entry) return;
-            hidePreview();
+            const wasOpen = !preview.hidden;
+            const keepWave = Boolean(options.liquid);
+            if (keepWave) {
+                clearTimeout(timer);
+                timer = null;
+                entries.forEach(item => {
+                    item.marker.removeAttribute('data-hovered');
+                    item.marker.removeAttribute('aria-describedby');
+                });
+            } else {
+                stopWave();
+                dismissPreview();
+            }
             hover = entry;
-            const index = entries.indexOf(entry);
-            entries.forEach((item, i) => {
-                const distance = Math.abs(i - index);
-                item.marker.style.setProperty('--prompt-progress', String([1, .7, .4, .2][distance] || 0));
-            });
+            if (!keepWave) {
+                const index = entries.indexOf(entry);
+                entries.forEach((item, i) => {
+                    const distance = Math.abs(i - index);
+                    const value = [1, .7, .4, .2][distance] || 0;
+                    item.progress = value;
+                    item.marker.style.setProperty('--prompt-progress', String(value));
+                });
+            }
             entry.marker.dataset.hovered = '';
-            if (immediate) showPreview(entry);
-            else timer = setTimeout(() => showPreview(entry), 150);
+            const glide = Boolean(options.glide) && wasOpen;
+            if (immediate || (options.glide && wasOpen)) showPreview(entry, glide);
+            else timer = setTimeout(() => showPreview(entry, false), 150);
         }
         function park() {
             const tracker = window.resolveScrollTracker?.('scrollTracker_' + messages.id, messages);
@@ -261,10 +325,35 @@
             const marker = target?.closest?.('.ov-prompt-marker');
             return marker && entries.find(entry => entry.marker === marker);
         };
-        listen(rail, 'pointerover', event => { const entry = entryAt(event.target); if (entry && !drag) point(entry); });
+        listen(rail, 'pointerover', event => {
+            const entry = entryAt(event.target);
+            if (!entry || drag) return;
+            const livePointer = event.pointerType !== 'touch' && !reduced() && Boolean(event.clientX || event.clientY);
+            if (pointerInRail && livePointer) {
+                pointerY = event.clientY;
+                point(entry, false, {liquid: true, glide: true});
+                startWave();
+                return;
+            }
+            point(entry, false, {glide: true});
+            if (livePointer) {
+                pointerInRail = true;
+                pointerY = event.clientY;
+            }
+        });
         listen(rail, 'focusin', event => { const entry = entryAt(event.target); if (entry) point(entry, true); });
         listen(nav, 'focusout', event => { if (!nav.contains(event.relatedTarget)) hidePreview(); });
-        listen(nav, 'pointerleave', () => { if (!drag && !rail.contains(document.activeElement)) hidePreview(); });
+        listen(nav, 'pointerleave', () => {
+            if (drag || rail.contains(document.activeElement)) return;
+            if (!reduced() && pointerInRail) {
+                dismissPreview();
+                pointerInRail = false;
+                pointerY = null;
+                startWave();
+                return;
+            }
+            hidePreview();
+        });
         listen(rail, 'scroll', () => {
             const focused = entryAt(document.activeElement);
             const bounds = rail.getBoundingClientRect();
@@ -286,19 +375,39 @@
             suppressClick = false;
             rail.setPointerCapture(event.pointerId);
             rail.dataset.scrubbing = '';
-            point(entry, true);
+            const livePointer = !reduced() && Boolean(event.clientX || event.clientY);
+            point(entry, true, {liquid: pointerInRail && livePointer, glide: true});
+            if (livePointer) {
+                pointerInRail = true;
+                pointerY = event.clientY;
+                startWave();
+            }
         });
         listen(rail, 'pointermove', event => {
-            if (!drag || drag.id !== event.pointerId) return;
-            const bounds = rail.getBoundingClientRect();
-            const y = Math.max(bounds.top, Math.min(event.clientY, bounds.bottom - 1));
-            const entry = entryAt(document.elementFromPoint(bounds.left + 10, y));
-            if (entry && entry !== drag.entry) {
-                drag.entry = entry;
-                suppressClick = true;
-                point(entry, true);
-                jump(entry, true);
+            if (drag) {
+                if (drag.id !== event.pointerId) return;
+                const bounds = rail.getBoundingClientRect();
+                const y = Math.max(bounds.top, Math.min(event.clientY, bounds.bottom - 1));
+                const entry = entryAt(document.elementFromPoint(bounds.left + 10, y));
+                if (!reduced()) {
+                    pointerInRail = true;
+                    pointerY = y;
+                    startWave();
+                }
+                if (entry && entry !== drag.entry) {
+                    drag.entry = entry;
+                    suppressClick = true;
+                    point(entry, true, {liquid: !reduced(), glide: true});
+                    jump(entry, true);
+                }
+                return;
             }
+            if (event.pointerType === 'touch' || reduced() || (!event.clientX && !event.clientY)) return;
+            pointerInRail = true;
+            pointerY = event.clientY;
+            const entry = entryAt(event.target);
+            if (entry && entry !== hover) point(entry, false, {liquid: true, glide: true});
+            startWave();
         });
         function stopDrag() {
             if (!drag) return;
@@ -339,6 +448,7 @@
             destroy() {
                 disposed = true;
                 history?.destroy();
+                stopWave();
                 stopDrag(); lifetime.abort(); observer.disconnect(); resize.disconnect(); intersection.disconnect();
                 clearTimeout(timer); cancelAnimationFrame(frame);
                 highlighted?.cancel(); nav.remove();
