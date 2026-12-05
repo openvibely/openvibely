@@ -60,6 +60,7 @@
         const resize = new ResizeObserver(() => schedule());
         resize.observe(messages);
         resize.observe(host);
+        resize.observe(rail);
         function label(bubble) {
             return (bubble.querySelector('.chat-bubble-inner .whitespace-pre-wrap')?.textContent ||
                 bubble.querySelector('.chat-bubble-inner')?.textContent || '').trim().slice(0, 2000) || 'Attachment';
@@ -257,6 +258,11 @@
                         rail.scrollTop = marker.offsetTop + marker.offsetHeight - rail.clientHeight;
                 }
             }
+            updateRailFades();
+        }
+        function updateRailFades() {
+            rail.toggleAttribute('data-fade-top', rail.scrollTop > 1);
+            rail.toggleAttribute('data-fade-bottom', rail.scrollHeight - rail.clientHeight - rail.scrollTop > 1);
         }
         const entryAt = target => {
             const marker = target?.closest?.('.ov-prompt-marker');
@@ -277,6 +283,7 @@
         });
         listen(nav, 'pointerleave', () => { if (!drag) hidePreview(); });
         listen(rail, 'scroll', () => {
+            updateRailFades();
             const focused = entryAt(document.activeElement);
             const bounds = rail.getBoundingClientRect();
             const marker = focused?.marker.getBoundingClientRect();

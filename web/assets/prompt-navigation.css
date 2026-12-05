@@ -20,3 +20,7 @@
 
 .ov-prompt-history-layer { position:absolute; inset:0; z-index:24; background:var(--shell-page,oklch(var(--b1))); }
 .ov-prompt-history-layer > [data-chat-transcript] { height:100%; overflow-y:auto; }
+
+.ov-prompt-rail { --rail-edge-fade:min(2.5rem,25%); mask-image:linear-gradient(to bottom,var(--rail-top-color,#000),#000 var(--rail-edge-fade),#000 calc(100% - var(--rail-edge-fade)),var(--rail-bottom-color,#000)); -webkit-mask-image:linear-gradient(to bottom,var(--rail-top-color,#000),#000 var(--rail-edge-fade),#000 calc(100% - var(--rail-edge-fade)),var(--rail-bottom-color,#000)); }
+.ov-prompt-rail[data-fade-top] { --rail-top-color:transparent; }
+.ov-prompt-rail[data-fade-bottom] { --rail-bottom-color:transparent; }

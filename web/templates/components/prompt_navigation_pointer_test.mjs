@@ -88,7 +88,24 @@ try {
     await evaluate(`document.querySelectorAll('.ov-prompt-marker')[2].focus()`);
     await pause();
     assert.equal(await hidden(), false, 'keyboard focus still opens preview');
-    console.log('Native marker clicks, drag release and preview dismissal passed');
+    const fades = () => evaluate(`(() => {const r=document.querySelector('.ov-prompt-rail');return [r.hasAttribute('data-fade-top'),r.hasAttribute('data-fade-bottom')]})()`);
+    assert.deepEqual(await fades(), [false,false], 'short rail has no fades');
+    await evaluate(`document.activeElement.blur();const messages=document.querySelector('[data-chat-transcript]');for(let i=8;i<40;i++){const row=messages.firstElementChild.cloneNode(true);row.dataset.execId=String(i);messages.append(row)}`);
+    await pause();
+    await evaluate(`document.querySelector('.ov-prompt-rail').scrollTop=0`);
+    await pause();
+    assert.deepEqual(await fades(), [false,true], 'top shows only bottom fade');
+    assert.match(await evaluate(`getComputedStyle(document.querySelector('.ov-prompt-rail')).maskImage`), /linear-gradient/, 'fade mask is supported');
+    await evaluate(`document.querySelector('.ov-prompt-rail').scrollTop=25`);
+    await pause();
+    assert.deepEqual(await fades(), [true,true], 'middle fades both edges');
+    await evaluate(`const rail=document.querySelector('.ov-prompt-rail');rail.scrollTop=rail.scrollHeight`);
+    await pause();
+    assert.deepEqual(await fades(), [true,false], 'bottom shows only top fade');
+    await evaluate(`document.querySelector('.messages').style.height='1000px';document.querySelector('.host').style.height='1000px'`);
+    await pause();
+    assert.deepEqual(await fades(), [false,false], 'resizing to fit removes fades');
+    console.log('Native pointer, preview dismissal and directional edge fades passed');
 } finally {
     chrome.kill('SIGKILL');
     await new Promise(resolve => chrome.once('exit', resolve));
