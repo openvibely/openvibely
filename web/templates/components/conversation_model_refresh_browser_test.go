@@ -18,8 +18,8 @@ func TestBrowserFunctional_ModelRefreshLoadsEffectivePreferences(t *testing.T) {
 	for _, scope := range []string{"chat", "task", "chat-fallback", "task-fallback", "chat-pending-fallback", "task-pending-fallback", "chat-late-pending-fallback", "task-late-pending-fallback"} {
 		t.Run(scope, func(t *testing.T) {
 			agents := []models.LLMConfig{
-				{ID: "a", Name: "First", Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol", ReasoningEffort: "medium"},
-				{ID: "b", Name: "Second", Provider: models.ProviderOpenAI, Model: "gpt-6.1-terra", ReasoningEffort: "medium"},
+				{ID: "a", Name: "Personal", ProviderConnectionID: "personal", ProviderConnectionName: "Personal", DiscoveryVisible: true, Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol", ReasoningEffort: "medium"},
+				{ID: "b", Name: "Work", ProviderConnectionID: "work", ProviderConnectionName: "Work", DiscoveryVisible: true, Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol", ReasoningEffort: "medium"},
 			}
 			config := ChatInputFormConfig{FormID: "refresh-form", InputID: "message-input", TargetID: "messages", PostEndpoint: "/send", ProjectID: "project", Agents: agents, DefaultAgentID: "a", SelectedAgentID: "a", ShowModelSelector: true}
 			if strings.HasPrefix(scope, "task") {
@@ -94,6 +94,11 @@ window.fetch=async(url,opts)=>{
  let releaseCatalog;catalogGate=new Promise(resolve=>releaseCatalog=resolve);
  let release;gate=new Promise(resolve=>release=resolve);catalogDefault='b';refresh();
  const sent=[];
+ assert(picker.disabled,'picker must be disabled while catalog loads');
+ assert(form.querySelector('[id$="-primary-action"] button[type="submit"]').disabled,'Send must be disabled while catalog loads');
+ assert(picker.querySelector('.chat-custom-select-label').textContent==='Loading models…','loading label');
+ window.ovModelPicker.open(picker);
+ assert(document.getElementById('conversation-model-picker').hidden,'disabled picker cannot reopen');
  form.addEventListener('submit',event=>{event.preventDefault();sent.push(Object.fromEntries(new FormData(form)));});
  if(!captureWhileLoading){
   if(fallbackPayload)form._chatNextSubmissionPayload=fallbackPayload;
@@ -140,6 +145,7 @@ window.fetch=async(url,opts)=>{
  await picker._ovModelState.catalogReady;
  assert(!picker._ovModelState.catalogError&&!picker._ovModelsStale,'catalog retry succeeds');
  assert(message.value==='Keep this draft','catalog failure preserves draft');
+ assert(!picker.disabled,'picker re-enabled after failed lookup');
 
  // A failed reload must block sends, and reopening must retry the same selection.
  catalogDefault='a';failNext=true;refresh();
@@ -160,12 +166,12 @@ window.fetch=async(url,opts)=>{
  await select('a');releaseOld();await oldLoad;
  assert(picker.dataset.currentValue==='a'&&effort.value==='high'&&tier.value==='default','stale refresh cannot overwrite a newer selection');
 
- // Deleting the selected configuration falls back to Default and loads its preferences.
- writes=0;catalogDefault='removed';const beforeRemoval=reads;refresh();
- await until(()=>reads>beforeRemoval,'fallback preferences requested');
- await picker._ovModelState.ready;
- assert(picker.dataset.currentValue==='default'&&effort.value==='low'&&tier.value==='priority','removed model fallback loads saved overrides');
- assert(message.value==='Keep this draft'&&writes===0,'fallback preserves draft without saving empty preferences');
+ // A missing selection must retain its exact account and cached options.
+ writes=0;catalogDefault='removed';refresh();
+ await picker._ovModelState.catalogReady;
+ assert(picker.dataset.currentValue==='a'&&effort.value==='high'&&tier.value==='default','missing model must not switch to Default');
+ assert(!picker.disabled&&message.value==='Keep this draft'&&writes===0,'failed refresh restores usable cached selection');
+ await select('default');
  // A choice made while the catalog is pending must not change an older send.
  await picker._ovModelState.catalogReady;
  catalogGate=new Promise(resolve=>releaseCatalog=resolve);refresh();

@@ -3047,7 +3047,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 function setAttachmentsPending(pending) {
                     form.dataset.destinationAttachmentsPending = String(pending);
                     var send = form.querySelector('button[type="submit"]');
-                    if (send) send.disabled = pending || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true';
+                    if (send) send.disabled = pending || form.dataset.modelCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true';
                 }
                 // This guard also covers task drafts that do not use Chat model preferences.
                 form.addEventListener('submit', function(event) {
@@ -3338,7 +3338,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 function setDestinationPending(pending) {
                     form.dataset.destinationModelsPending = String(pending);
                     var send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
-                    if (send) send.disabled = pending || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true';
+                    if (send) send.disabled = pending || form.dataset.modelCatalogPending === 'true' || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true';
                 }
                 async function refreshProjectModels() {
                     var token = ++modelRequest;
@@ -3460,7 +3460,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 function setCatalogPending(pending) {
                     form.dataset.destinationCatalogPending = String(pending);
                     var send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
-                    if (send) send.disabled = pending || form.dataset.destinationOffline === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true';
+                    if (send) send.disabled = pending || form.dataset.modelCatalogPending === 'true' || form.dataset.destinationOffline === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true';
                 }
                 var explicitDestination = false;
                 projectSelect.addEventListener('chat-select-change', function() { explicitDestination = true; });

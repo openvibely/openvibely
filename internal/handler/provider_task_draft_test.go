@@ -93,6 +93,18 @@ func TestTaskDraftRetiredAccountInChrome(t *testing.T) {
  await wait(()=>refreshed>0 && form.dataset.destinationModelsPending==='false');
  assert(input.value==='` + work + `','background refresh changed account');
  assert(picker.dataset.currentValue==='` + work + `','picker lost Work identity');
+ // Same-server reconnect reloads lock both pickers and Send, then recover
+ // the original account on failure without throwing away the cached options.
+ let finishLookup;
+ window.fetch=async(...args)=>String(args[0]).includes('model_options=1')?await new Promise(resolve=>finishLookup=resolve):original(...args);
+ form.dispatchEvent(new Event('composer-destination-catalog-updated'));
+ await wait(()=>!!finishLookup);
+ assert(picker.disabled,'model picker not disabled during reload');
+ assert(form.querySelector('[id$="-primary-action"] button[type="submit"]').disabled,'Send not disabled during reload');
+ assert(document.querySelector('[data-detail-property="agent_id"]').disabled,'Details picker not disabled during reload');
+ finishLookup(new Response('unavailable',{status:503}));
+ await wait(()=>form.dataset.destinationModelsPending==='false');
+ assert(!picker.disabled && input.value==='` + work + `','failed lookup lost Work selection');
  // If the saved ID cannot be resolved at all, sending must await an explicit choice.
  window.fetch=async(...args)=>{if(String(args[0]).includes('model_options=1')){const url=new URL(args[0],location.href);url.searchParams.delete('current_id');return original(url.pathname+url.search);}return original(...args);};
  form.dispatchEvent(new Event('composer-destination-catalog-updated'));

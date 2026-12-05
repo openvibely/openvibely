@@ -45,3 +45,18 @@ Validation on final implementation:
 - Full final run: `go test ./internal/service/providerdiscovery ./internal/models ./internal/service ./internal/llm/... ./internal/persistence/sqlite ./internal/handler ./web/templates/components -count=1 -timeout=9m` — discovery, models, service (240.103s), all LLM packages, SQLite (95.554s), and components (243.532s) passed. Handler failed (362.414s) on four browser tests; the full run is NOT green.
 - Baseline comparison: restored the four changed production Go files to HEAD through a temporary Go `-overlay` mapping (without modifying the worktree), then ran the four failed handler tests. All four failures reproduced (7.683s): `TestAllProjectsNavigationInChrome` expects the destination switch to reset to default; `TestPageQueuedMessageLiveCancellationBrowser` and `TestPageSharedHistoryAndSteeringBrowser` observe prompt-index requests bypassing the page adapter; `TestSavedTaskComputerTabStartsBeforeFirstMessage` does not observe its expected startup-failure toast. These are pre-existing validation gaps, not fixed or suppressed in this parser change. The full provider-first goal is not claimed complete by this follow-up.
 - Earlier broad runs were superseded/stopped when parser changes were finalized. Only the final full run above is reported as evidence for the final implementation. Final build and race checks ran after the last production change.
+
+## Model-menu reload locking
+
+Returning from Settings now closes and disables the conversation model picker and disables Send until its catalog reload completes. The loading label replaces the selected label temporarily; the exact selected configuration ID remains unchanged. A failed lookup or a response missing that ID keeps the cached options and selection. Destination and attachment updates respect this loading lock. Same-server task draft refreshes also disable both the composer and Details model selectors, retaining their previous list on failure.
+
+Browser regressions cover chat/task refreshes with two accounts offering the same model, disabled controls, refusing to reopen the loading picker, and retaining account identity after lookup failure or omission. Task-draft coverage includes a failed same-server reconnect lookup and the hidden Work-account selection/project default.
+
+Validation:
+
+- Focused model-refresh and task-draft browser/handler tests passed.
+- `make build build-desktop` passed on final production code, including template generation. Existing nonfatal toolchain warnings remain.
+- `go test ./web/templates/components ./internal/handler -count=1 -timeout=9m`: components passed (244.019s). Handler failed (376.427s) on the four previously recorded browser failures plus a timeout in `TestTaskCompactCachedNavigationInChrome/large=true`. The full handler suite is not green.
+- The additional cached-navigation test passed on a focused rerun (`go test ./internal/handler -run '^TestTaskCompactCachedNavigationInChrome$' -count=1 -timeout=2m`); the full-run timeout remains recorded, not treated as a full-suite pass.
+- Final focused verbose run passed all eight model-refresh browser scenarios, the hidden-project-default handler test, and the retired-account task-draft browser test; none were skipped.
+- `git diff --check` passed.
