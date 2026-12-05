@@ -19,12 +19,12 @@ func NewLLMConfigRepo(db *sql.DB) *LLMConfigRepo {
 	return &LLMConfigRepo{db: db}
 }
 
-const llmConfigColumns = `a.id, a.name, a.provider, a.model, a.reasoning_effort, a.service_tier, COALESCE((SELECT anchor.api_key FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.api_key), a.max_tokens, a.temperature, a.is_default, a.created_at, a.updated_at, a.auth_method,
+var llmConfigColumns = customOAuthOwnerColumns(`a.id, a.name, a.provider, a.model, a.reasoning_effort, a.service_tier, COALESCE((SELECT anchor.api_key FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.api_key), a.max_tokens, a.temperature, a.is_default, a.created_at, a.updated_at, a.auth_method,
 	a.oauth_access_token, a.oauth_refresh_token, a.oauth_expires_at, a.oauth_account_id, a.oauth_needs_reauth,
 	a.max_workers, a.worker_timeout, a.oauth_client_id, a.oauth_client_secret, a.oauth_authorize_url, a.oauth_token_url, a.oauth_scopes, COALESCE((SELECT anchor.ollama_base_url FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.ollama_base_url), COALESCE((SELECT anchor.base_url FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.base_url), a.transport, a.preset_slug, COALESCE((SELECT anchor.models_url FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.models_url), COALESCE((SELECT anchor.auth_header_name FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.auth_header_name), COALESCE((SELECT anchor.auth_header_value_prefix FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.auth_header_value_prefix), COALESCE((SELECT anchor.extra_headers_json FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.extra_headers_json), a.extra_body_json, a.default_max_tokens, a.context_window, a.compaction_threshold, a.provider_context_window, a.provider_max_output_tokens, a.token_exchange_format, a.token_refresh_format, COALESCE((SELECT anchor.custom_auth_config_json FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.custom_auth_config_json), COALESCE((SELECT anchor.custom_auth_state_json FROM provider_connections pc JOIN agent_configs anchor ON anchor.id=pc.config_id WHERE pc.id=a.provider_connection_id),a.custom_auth_state_json), a.oauth_config_revision, a.mixture_config_json, a.auto_start_tasks, a.model_capabilities_json,
 	COALESCE(a.oauth_connection_id, ''), COALESCE(c.name, ''), COALESCE(c.provider, ''),
 	COALESCE(c.oauth_access_token, ''), COALESCE(c.oauth_refresh_token, ''), COALESCE(c.oauth_expires_at, 0),
-		COALESCE(c.oauth_account_id, ''), COALESCE(c.oauth_needs_reauth, 1), COALESCE(c.oauth_revision, -1), COALESCE(c.oauth_provider_display_name, ''), a.provider_connection_id, COALESCE((SELECT name FROM provider_connections pc WHERE pc.id = a.provider_connection_id), ''), a.discovered_model_json, a.discovery_visible, COALESCE((SELECT discovery_revision FROM provider_connections pc WHERE pc.id=a.provider_connection_id),0)`
+		COALESCE(c.oauth_account_id, ''), COALESCE(c.oauth_needs_reauth, 1), COALESCE(c.oauth_revision, -1), COALESCE(c.oauth_provider_display_name, ''), a.provider_connection_id, COALESCE((SELECT name FROM provider_connections pc WHERE pc.id = a.provider_connection_id), ''), a.discovered_model_json, a.discovery_visible, COALESCE((SELECT discovery_revision FROM provider_connections pc WHERE pc.id=a.provider_connection_id),0)`)
 
 // llmConfigCardColumns is the bounded Models-page projection. Credential bodies,
 // edit-only endpoint settings, request JSON, custom-auth JSON, and full mixture
@@ -1057,11 +1057,11 @@ func (r *LLMConfigRepo) UpdateOAuthTokens(ctx context.Context, id string, access
 		}
 	} else if len(accountID) > 0 {
 		result, err = execBoundSQLite(ctx, r.db,
-			`UPDATE agent_configs SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_account_id = ?, oauth_needs_reauth = 0, updated_at = datetime('now') WHERE id = ?`,
+			`UPDATE agent_configs SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_account_id = ?, oauth_needs_reauth = 0, updated_at = datetime('now') WHERE id = `+customOAuthOwnerSQL+``,
 			accessToken, refreshToken, expiresAt, accountID[0], id)
 	} else {
 		result, err = execBoundSQLite(ctx, r.db,
-			`UPDATE agent_configs SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_needs_reauth = 0, updated_at = datetime('now') WHERE id = ?`,
+			`UPDATE agent_configs SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_needs_reauth = 0, updated_at = datetime('now') WHERE id = `+customOAuthOwnerSQL+``,
 			accessToken, refreshToken, expiresAt, id)
 	}
 	if err != nil {
@@ -1128,7 +1128,7 @@ func (r *LLMConfigRepo) UpdateOAuthAccountIDIfRevision(ctx context.Context, id s
 		return false, err
 	}
 	if provider == models.ProviderOpenAICompatible && connectionID == "" {
-		result, err := execBoundSQLite(ctx, r.db, `UPDATE agent_configs SET oauth_account_id = ?, updated_at = datetime('now') WHERE id = ? AND oauth_config_revision = ? AND provider = ? AND auth_method = ? AND preset_slug = 'openvibely'`, accountID, id, expectedRevision, provider, models.AuthMethodOAuth)
+		result, err := execBoundSQLite(ctx, r.db, `UPDATE agent_configs SET oauth_account_id = ?, updated_at = datetime('now') WHERE id = `+customOAuthOwnerSQL+` AND oauth_config_revision = ? AND provider = ? AND auth_method = ? AND preset_slug = 'openvibely'`, accountID, id, expectedRevision, provider, models.AuthMethodOAuth)
 		if err != nil {
 			return false, err
 		}
@@ -1153,7 +1153,7 @@ func (r *LLMConfigRepo) UpdateOAuthAccountIDIfRevision(ctx context.Context, id s
 
 func (r *LLMConfigRepo) MarkOAuthNeedsReauthIfRevision(ctx context.Context, id string, expectedRevision int64, provider models.LLMProvider) (bool, error) {
 	if provider == models.ProviderOpenAICompatible {
-		result, err := execBoundSQLite(ctx, r.db, `UPDATE agent_configs SET oauth_needs_reauth = 1, updated_at = datetime('now') WHERE id = ? AND oauth_config_revision = ? AND provider = ? AND auth_method = ? AND COALESCE(oauth_connection_id, '') = ''`, id, expectedRevision, provider, models.AuthMethodOAuth)
+		result, err := execBoundSQLite(ctx, r.db, `UPDATE agent_configs SET oauth_needs_reauth = 1, updated_at = datetime('now') WHERE id = `+customOAuthOwnerSQL+` AND oauth_config_revision = ? AND provider = ? AND auth_method = ? AND COALESCE(oauth_connection_id, '') = ''`, id, expectedRevision, provider, models.AuthMethodOAuth)
 		if err != nil {
 			return false, err
 		}
@@ -1184,7 +1184,7 @@ func (r *LLMConfigRepo) UpdateCustomOAuthConnection(ctx context.Context, id, acc
 		`UPDATE agent_configs
 		 SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?,
 		     custom_auth_state_json = ?, oauth_needs_reauth = 0, updated_at = datetime('now')
-		 WHERE id = ?`,
+		 WHERE id = `+customOAuthOwnerSQL+``,
 		accessToken, refreshToken, expiresAt, stateJSON, id)
 	if err != nil {
 		return fmt.Errorf("updating custom OAuth connection: %w", err)
@@ -1203,7 +1203,7 @@ func (r *LLMConfigRepo) UpdateCustomOAuthConnectionIfRevision(ctx context.Contex
 			`UPDATE agent_configs
 		 SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?,
 		     custom_auth_state_json = ?, oauth_needs_reauth = 0, updated_at = datetime('now')
-		 WHERE id = ? AND oauth_config_revision = ? AND provider = ? AND auth_method = ?`,
+		 WHERE id = `+customOAuthOwnerSQL+` AND oauth_config_revision = ? AND provider = ? AND auth_method = ?`,
 			accessToken, refreshToken, expiresAt, stateJSON, id, expectedRevision,
 			models.ProviderOpenAICompatible, models.AuthMethodOAuth)
 		if err != nil {
@@ -1225,7 +1225,7 @@ func (r *LLMConfigRepo) AdvanceCustomOAuthRevision(ctx context.Context, id strin
 	err := queryRowBoundSQLite(ctx, r.db,
 		`UPDATE agent_configs
 		 SET oauth_config_revision = oauth_config_revision + 1
-		 WHERE id = ? AND provider = ? AND auth_method = ?
+		 WHERE id = `+customOAuthOwnerSQL+` AND provider = ? AND auth_method = ?
 		 RETURNING oauth_config_revision`,
 		id, models.ProviderOpenAICompatible, models.AuthMethodOAuth,
 	).Scan(&revision)
@@ -1250,7 +1250,7 @@ func (r *LLMConfigRepo) UpdateCustomOAuthTokensIfRevision(ctx context.Context, i
 	result, err := execBoundSQLite(ctx, r.db,
 		`UPDATE agent_configs
 		 SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, updated_at = datetime('now')
-		 WHERE id = ? AND oauth_config_revision = ? AND provider = ? AND auth_method = ?`,
+		 WHERE id = `+customOAuthOwnerSQL+` AND oauth_config_revision = ? AND provider = ? AND auth_method = ?`,
 		accessToken, refreshToken, expiresAt, id, expectedRevision,
 		models.ProviderOpenAICompatible, models.AuthMethodOAuth)
 	if err != nil {
@@ -1288,6 +1288,12 @@ func (r *LLMConfigRepo) TryAcquireOAuthRefreshLease(ctx context.Context, configI
 		changed, err := result.RowsAffected()
 		return changed == 1, err
 	}
+	ownerID, err := r.customOAuthOwner(ctx, configID)
+	if err != nil {
+		return false, err
+	}
+	configID = ownerID
+
 	result, err := execBoundSQLite(ctx, r.db,
 		`INSERT INTO oauth_refresh_leases (config_id, owner_token, lease_expires_at)
 		 VALUES (?, ?, ?)
@@ -1323,6 +1329,12 @@ func (r *LLMConfigRepo) ReleaseOAuthRefreshLease(ctx context.Context, configID, 
 		}
 		return nil
 	}
+	ownerID, err := r.customOAuthOwner(ctx, configID)
+	if err != nil {
+		return err
+	}
+	configID = ownerID
+
 	if _, err := execBoundSQLite(ctx, r.db,
 		`DELETE FROM oauth_refresh_leases WHERE config_id = ? AND owner_token = ?`,
 		strings.TrimSpace(configID), strings.TrimSpace(ownerToken)); err != nil {

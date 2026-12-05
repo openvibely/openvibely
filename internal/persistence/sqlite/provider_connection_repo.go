@@ -185,6 +185,10 @@ func (r *LLMConfigRepo) saveProviderCatalog(ctx context.Context, id string, cata
 	if err = tx.QueryRowContext(ctx, `SELECT config_id,name,catalog_source FROM provider_connections WHERE id=?`, id).Scan(&seed, &name, &previousSource); err != nil {
 		return err
 	}
+	var customOAuth bool
+	if err = tx.QueryRowContext(ctx, `SELECT provider='openai_compatible' AND auth_method='oauth' AND COALESCE(oauth_connection_id,'')='' FROM agent_configs WHERE id=?`, seed).Scan(&customOAuth); err != nil {
+		return err
+	}
 	if fingerprint != "" {
 		var current models.LLMConfig
 		if err = scanLLMConfig(tx.QueryRowContext(ctx, `SELECT `+llmConfigColumns+` FROM agent_configs a LEFT JOIN oauth_connections c ON c.id=a.oauth_connection_id AND c.provider=a.provider AND a.auth_method=? WHERE a.id=?`, models.AuthMethodOAuth, seed), &current); err != nil {
@@ -251,6 +255,14 @@ func (r *LLMConfigRepo) saveProviderCatalog(ctx context.Context, id string, cata
 			// and model and are unique even when users choose identical account names.
 			generatedName := label + " · " + name + " · " + m.ID + " · " + id[:8]
 			overrides := map[string]any{"id": modelID, "name": generatedName, "model": m.ID, "is_default": false, "reasoning_effort": m.DefaultEffort, "service_tier": "", "provider_connection_id": id, "discovery_visible": true, "discovered_model_json": string(metadata), "model_capabilities_json": "", "provider_context_window": m.ContextWindow, "provider_max_output_tokens": m.MaxOutputTokens, "context_window": 0, "default_max_tokens": 0, "compaction_threshold": 0, "max_tokens": 0, "temperature": 0, "extra_body_json": ""}
+			if customOAuth {
+				for _, field := range []string{"oauth_access_token", "oauth_refresh_token", "oauth_account_id", "oauth_client_secret", "custom_auth_state_json"} {
+					overrides[field] = ""
+				}
+				for _, field := range []string{"oauth_expires_at", "oauth_config_revision", "oauth_needs_reauth"} {
+					overrides[field] = 0
+				}
+			}
 			var cols, values []string
 			var args []any
 			for _, col := range columns {

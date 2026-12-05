@@ -94,3 +94,19 @@ Provider cards now render the saved account name in a span beside the icon, rath
 - `make build build-desktop` passed, including template regeneration (existing nonfatal warnings remain).
 - `go test ./web/templates/pages -count=1 -timeout=9m` failed and timed out at 540.292s. Reported failures: AccountUsageRail, ChangesExplorer, SavedChangesExplorer, DraftCatalogReconnect, five ModelsContent tests (OpenAICompatibleDiscoveryCancelsStaleRequest, CardsCarryOnlyBoundedListData, ModelCardsShowEffectiveSettings, MixtureEditHydratesSavedReferenceOrderLazily, KeepsRetiredConfigurationWithError), PopoverCompatibility, SettingsNavigation, SettingsClosesConversationModelPicker, SettingsRefreshesConversationModels, NewTaskAllProjectsDestinations, and NewTaskLocalCatalogTabMapping. NewTaskModelsRecoverWithUnchangedDestination was running at timeout. This broad suite is not green; these failures were not baseline-compared or fixed in this narrow heading change.
 - `git diff --check` passed.
+
+## Legacy custom OAuth credential ownership
+
+Legacy custom OAuth connections without an oauth_connections record now resolve credentials, client settings, and revision from their provider's anchor configuration. Reconnects, token rotation, reauthentication flags, and refresh leases resolve to that same owner while preserving each model's selection ID. Discovery no longer clones token/client-secret/state values into new siblings. Migration 247 removes existing sibling copies without changing model IDs, defaults, favorites, task/chat references, or unrelated accounts; rollback restores current owner credentials for older code.
+
+Regression coverage verifies two discovered models using a reconnected token in actual adapter HTTP requests; refreshed credentials and reconnect state reaching siblings; stale revision and discovery saves being rejected; shared refresh-lease contention; another account retaining its credentials; and migration preservation of saved selections.
+
+Validation on this follow-up:
+
+- `go test ./internal/persistence/sqlite ./internal/persistence/sqlite/database ./internal/llm/openai_compatible ./internal/llm/customauth ./internal/service/providerdiscovery -count=1 -timeout=9m` passed (SQLite 74.250s, migrations 91.347s).
+- The full `internal/llm/openai_compatible` suite was rerun after adding/finalizing the HTTP regression and passed (0.657s). Its first regression run exposed a fixture-selection mistake; that test was corrected to select only the new connection and use its configured transport.
+- Focused race tests for credential ownership, adapter requests, and OAuth account-change protection passed in SQLite and the compatible adapter.
+- `make build build-desktop` passed; existing nonfatal toolchain warnings remain.
+- `git diff --check` passed. No stored user credentials were accessed or changed.
+
+Previously recorded handler/page failures were not rerun or resolved by this storage/authentication fix; this does not claim the full provider-first goal is validated.
