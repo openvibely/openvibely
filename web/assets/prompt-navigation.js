@@ -39,6 +39,7 @@
         nav.append(rail, preview);
         host.append(nav);
         let entries = [], hover = null, timer = null, dismissTimer = null, frame = null, waveFrame = null, waveTime = 0, drag = null, suppressClick = false;
+        let alignRail = true;
         let disposed = false, current = null, highlighted = null, widthTarget = null, pointerY = null, pointerInRail = false;
         const history = window.createPromptHistory?.(messages, () => refresh());
         const identities = new WeakMap();
@@ -301,6 +302,7 @@
                 if (!observedTargets.has(target)) { observedTargets.add(target); intersection.observe(target); }
             });
             if (changed) {
+                alignRail = true;
                 const focusedMarker = rail.contains(document.activeElement) ? document.activeElement : null;
                 hidePreview();
                 rail.replaceChildren(...entries.map(entry => entry.marker));
@@ -335,9 +337,14 @@
             const visible = entries.filter(entry => visibleTargets.has(entry.region));
             const active = visible[0] || (entries.includes(current) ? current : null);
             entries.forEach(entry => entry.marker.setAttribute('aria-current', String(visible.includes(entry))));
-            if (active !== current) {
-                current = active;
-                if (!drag && !hover && current) {
+            if (active !== current) alignRail = true;
+            current = active;
+            if (alignRail && nav.dataset.rail === 'true' && !drag && !hover && current) {
+                alignRail = false;
+                const atLatest = !messages.hasAttribute('data-prompt-history') &&
+                    messages.scrollHeight - messages.scrollTop - messages.clientHeight <= 2;
+                if (atLatest) rail.scrollTop = rail.scrollHeight;
+                else {
                     const marker = current.marker;
                     if (marker.offsetTop < rail.scrollTop) rail.scrollTop = marker.offsetTop;
                     else if (marker.offsetTop + marker.offsetHeight > rail.scrollTop + rail.clientHeight)
