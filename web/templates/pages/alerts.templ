@@ -718,3 +718,13 @@ templ AlertBadge(count int) {
 		<span class="badge badge-error badge-sm inline-flex items-center">{ fmt.Sprintf("%d", count) }</span>
 	}
 }
+
+// AlertBadgeStatus distinguishes an incomplete remote count from a current zero.
+templ AlertBadgeStatus(count int, stale bool) {
+ <span data-remote-stale={ fmt.Sprintf("%t", stale) }>
+  @AlertBadge(count)
+  if stale {
+   <span class="text-xs opacity-60" title="Remote alert counts may be out of date" aria-label="Remote alert counts may be out of date">↻</span>
+  }
+ </span>
+}

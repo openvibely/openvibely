@@ -780,7 +780,8 @@ func (r *remoteSessions) verify(ctx context.Context, s *remoteSession) (string, 
 	return "", nil
 }
 
-// remoteProjects returns the connected server's projects for combined navigation.
+// remoteProjects returns the last authorized project snapshot immediately and
+// schedules an expired snapshot for refresh without waiting for the network.
 func (h *Handler) remoteProjects(ctx context.Context, userID string, server pages.SavedServer) []pages.RemoteProject {
 	r := &h.remoteSessions
 	key := remoteSessionKey{userID, server.ID}
@@ -794,27 +795,17 @@ func (h *Handler) remoteProjects(ctx context.Context, userID string, server page
 	if ok && time.Since(cached.at) < 30*time.Second {
 		return remoteProjectNames(cached.projects, server.Name)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
+	ctx, _ = remote.WithCachedProjections(ctx)
 	var items []models.ProjectAPIItem
 	if err := h.remoteHub().Read(ctx, server.ID, "Projects", "ListAPIProjects", nil, &items, new(error)); err != nil {
 		return remoteProjectNames(cached.projects, server.Name)
 	}
-	projects := make([]pages.RemoteProject, 0, len(items))
-	for _, p := range items {
-		projects = append(projects, pages.RemoteProject{ServerID: server.ID, ServerName: server.Name, ID: p.ID, Name: p.Name, RepoKey: p.RepoKey, RepoPending: p.RepoPending})
-	}
+	// Successful refreshes arrive through the same authorized project snapshot
+	// callback as live updates. Never overwrite a newer push with a cached read.
 	r.Lock()
-	if r.projects == nil {
-		r.projects = map[remoteSessionKey]remoteProjectsCache{}
-	}
-	if r.entries[key] == s && r.projects[key].at == cached.at {
-		r.projects[key] = remoteProjectsCache{at: time.Now(), projects: projects}
-	} else if latest, ok := r.projects[key]; ok {
-		projects = remoteProjectNames(latest.projects, server.Name)
-	}
+	latest := r.projects[key]
 	r.Unlock()
-	return projects
+	return remoteProjectNames(latest.projects, server.Name)
 }
 
 // remoteServerGroups loads projects from every connected server concurrently.
@@ -838,7 +829,8 @@ func (h *Handler) remoteServerGroups(ctx context.Context) []layout.RemoteServer 
 			go func(i int, server pages.SavedServer) {
 				defer wg.Done()
 				projects := h.remoteProjects(ctx, userID, server)
-				if s := h.remoteSessions.get(userID, server.ID); s != nil && !s.expired {
+				conn := h.remoteHub().Get(userID, server.ID)
+				if s := h.remoteSessions.get(userID, server.ID); s != nil && !s.expired && conn != nil && !conn.ProjectionUnhealthy() {
 					groups[i] = &layout.RemoteServer{ID: server.ID, Name: server.Name, Projects: projects}
 				}
 			}(i, server)
@@ -877,22 +869,18 @@ func (h *Handler) remoteHub() *remote.Hub {
 
 // remoteLiveExecutions lists running executions on every connected server.
 func (h *Handler) remoteLiveExecutions(ctx context.Context) []models.LiveExecution {
-	servers := h.remoteHub().Servers(principalUserID(ctx))
-	parts := make([][]models.LiveExecution, len(servers))
-	var wg sync.WaitGroup
-	for i, server := range servers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			callCtx, cancel := context.WithTimeout(remote.WithServer(ctx, server), 3*time.Second)
-			defer cancel()
-			parts[i], _ = h.execRepo.ListLiveExecutions(callCtx)
-		}()
-	}
-	wg.Wait()
 	var out []models.LiveExecution
-	for _, p := range parts {
-		out = append(out, p...)
+	for _, server := range h.remoteHub().AllServers(principalUserID(ctx)) {
+		session := h.remoteSessions.get(principalUserID(ctx), server)
+		if session == nil || session.expired {
+			continue
+		}
+		callCtx, status := remote.WithCachedProjections(remote.WithServer(ctx, server))
+		items, _ := h.execRepo.ListLiveExecutions(callCtx)
+		for i := range items {
+			items[i].Stale = status.Stale()
+		}
+		out = append(out, items...)
 	}
 	return out
 }
@@ -907,7 +895,7 @@ func (r *remoteSessions) projectsChanged(userID, serverID string, items []models
 	}
 	projects := make([]pages.RemoteProject, 0, len(items))
 	for _, p := range items {
-		projects = append(projects, pages.RemoteProject{ServerID: serverID, ID: p.ID, Name: p.Name, RepoKey: p.RepoKey, RepoPending: p.RepoPending})
+		projects = append(projects, pages.RemoteProject{ServerID: serverID, ID: p.ID, Name: p.Name, RepoKey: p.RepoKey, RepoPending: p.RepoPending, RepoPath: p.RepoPath})
 	}
 	if r.projects == nil {
 		r.projects = map[remoteSessionKey]remoteProjectsCache{}

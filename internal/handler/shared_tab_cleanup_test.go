@@ -128,7 +128,16 @@ func TestDeletingARemoteCopyClosesItsTab(t *testing.T) {
 	bar := createProject(t, piOwner, "Bar")
 	server := te.addServer(t, "Pi", pi.URL)
 	barID := remoteid.ID(server, bar.ID)
-	require.Eventually(t, func() bool { return !te.h.remoteDown(te.ctx, server) && len(te.h.remoteServerGroups(te.ctx)) == 1 }, 5*time.Second, 50*time.Millisecond)
+	require.Eventually(t, func() bool {
+		for _, group := range te.h.remoteServerGroups(te.ctx) {
+			for _, project := range group.Projects {
+				if project.ID == barID {
+					return true
+				}
+			}
+		}
+		return false
+	}, 5*time.Second, 50*time.Millisecond)
 	te.pin(t, barID)
 	require.Equal(t, []string{barID}, te.h.pinnedProjectIDs(te.ctx))
 	te.delete(t, barID)
