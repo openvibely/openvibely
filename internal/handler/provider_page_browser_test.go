@@ -47,12 +47,22 @@ for(const p of ['openai','anthropic','gemini']){
  form.elements.auth_method.value='oauth';window.ovProviderForm(form);
  assert(form.querySelector('[data-provider-key]').classList.contains('hidden'),'key required for OAuth');
 }
-for(const p of ['ollama','lmstudio','vllm','local']){
+for(const p of ['ollama','lmstudio','vllm','sglang','litellm','local']){
  form.elements.provider.value=p;window.ovProviderForm(form);
  assert(!form.querySelector('[data-provider-endpoint]').classList.contains('hidden'),'local endpoint hidden');
 }
 document.querySelector('[aria-label="Add provider"]').click();
 assert(document.getElementById('provider-connect').open,'dialog did not open');
+assert(form.elements.provider.options[0].value==='openvibely','OpenVibely must be first');
+const trigger=form.querySelector('[data-provider-trigger]');trigger.click();
+const popup=document.getElementById('provider-kind-dialog');assert(popup.open,'standard selector did not open');
+const search=popup.querySelector('[data-searchable-selector-search]');search.value='LiteLLM';search.dispatchEvent(new Event('input',{bubbles:true}));
+const visible=[...popup.querySelectorAll('[data-searchable-selector-option]')].filter(b=>!b.hidden);
+assert(visible.length===1&&visible[0].dataset.searchableSelectorId==='litellm','search did not filter');
+visible[0].click();assert(!popup.open&&form.elements.provider.value==='litellm','selection not saved');
+assert(form.elements.auth_method.value==='api_key','proxy authentication');
+trigger.click();window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+assert(!popup.open&&document.getElementById('provider-connect').open,'Escape should close picker only');
 document.getElementById('result').textContent='provider-form-pass';
 }catch(e){document.getElementById('result').textContent='FAIL: '+e.stack;}
 </script></body></html>`)

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	customauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	"github.com/openvibely/openvibely/internal/models"
 	gemini "github.com/openvibely/openvibely/pkg/gemini_client"
 )
@@ -27,15 +28,21 @@ const maxPages = 50
 
 // Client must enforce endpoint policy for local/custom providers. Built-in
 // endpoints are fixed here; redirects are rejected to avoid forwarding tokens.
-type Client struct{ HTTP *http.Client }
+type Client struct {
+	HTTP         *http.Client
+	prepare      func(*http.Request, []byte) error
+	customConfig *customauth.Config
+}
 
 func (c Client) request(ctx context.Context, method, endpoint string, headers http.Header, payload any, target any) error {
 	var body io.Reader
+	var exactBody []byte
 	if payload != nil {
 		raw, err := json.Marshal(payload)
 		if err != nil {
 			return err
 		}
+		exactBody = raw
 		body = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
@@ -46,6 +53,11 @@ func (c Client) request(ctx context.Context, method, endpoint string, headers ht
 	req.Header.Set("Accept", "application/json")
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.prepare != nil {
+		if err := c.prepare(req, exactBody); err != nil {
+			return fmt.Errorf("invalid custom discovery authentication")
+		}
 	}
 	client := http.Client{Timeout: 25 * time.Second}
 	if c.HTTP != nil {
@@ -164,6 +176,28 @@ func (c Client) Fetch(ctx context.Context, cfg models.LLMConfig) ([]models.Disco
 			result = append(result, models.DiscoveredModel{ID: id, Name: m.Name, Visible: true})
 		}
 	case models.ProviderOpenAICompatible:
+		var extra map[string]string
+		if strings.TrimSpace(cfg.ExtraHeadersJSON) != "" && json.Unmarshal([]byte(cfg.ExtraHeadersJSON), &extra) != nil {
+			return nil, fmt.Errorf("invalid discovery extra headers")
+		}
+		for name, value := range extra {
+			headers.Set(name, value)
+		}
+		auth, parseErr := customauth.ParseConfig(cfg.CustomAuthConfigJSON)
+		if parseErr != nil {
+			return nil, fmt.Errorf("invalid custom discovery configuration")
+		}
+		c.customConfig = &auth
+		if cfg.AuthMethod == models.AuthMethodOAuth && cfg.CustomAuthConfigJSON != "" {
+			state, err := customauth.ParseState(cfg.CustomAuthStateJSON)
+			if err != nil {
+				return nil, fmt.Errorf("invalid custom discovery state")
+			}
+			headers.Del("Authorization")
+			c.prepare = func(req *http.Request, body []byte) error {
+				return customauth.PrepareRequest(req, body, auth, state, cfg.OAuthAccessToken)
+			}
+		}
 		if cfg.AuthMethod != models.AuthMethodOAuth && cfg.APIKey != "" {
 			name := cfg.AuthHeaderName
 			if name == "" {
@@ -376,8 +410,29 @@ func (c Client) compatible(ctx context.Context, endpoint string, h http.Header, 
 			Temperature  *models.TemperatureCapabilities `json:"temperature"`
 		} `json:"data"`
 	}
-	if err := c.request(ctx, http.MethodGet, endpoint, h, nil, &d); err != nil {
+	var raw json.RawMessage
+	if err := c.request(ctx, http.MethodGet, endpoint, h, nil, &raw); err != nil {
 		return nil, err
+	}
+	if c.customConfig != nil {
+		var payload any
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return nil, err
+		}
+		entries := customauth.ExtractModels(payload, *c.customConfig)
+		data := make([]map[string]any, 0, len(entries))
+		for _, entry := range entries {
+			metadata := entry.Metadata
+			if metadata == nil {
+				metadata = map[string]any{}
+			}
+			metadata["id"] = entry.ID
+			data = append(data, metadata)
+		}
+		raw, _ = json.Marshal(map[string]any{"data": data})
+	}
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return nil, fmt.Errorf("invalid compatible model catalog")
 	}
 	var out []models.DiscoveredModel
 	for _, a := range d.Data {

@@ -60,3 +60,15 @@ Validation:
 - The additional cached-navigation test passed on a focused rerun (`go test ./internal/handler -run '^TestTaskCompactCachedNavigationInChrome$' -count=1 -timeout=2m`); the full-run timeout remains recorded, not treated as a full-suite pass.
 - Final focused verbose run passed all eight model-refresh browser scenarios, the hidden-project-default handler test, and the retired-account task-draft browser test; none were skipped.
 - `git diff --check` passed.
+
+## Provider selection and legacy authentication follow-up
+
+The Add provider form uses the shared `SearchableSelector` popup (including search, keyboard navigation, Escape handling, and shared menu lifecycle). OpenVibely is first, followed by OpenAI, Anthropic, Gemini, Ollama, LM Studio, vLLM, SGLang, LiteLLM, and Custom endpoint. Hosted presets and mixtures remain absent from new setup; existing connections and integration code remain intact. SGLang and LiteLLM default to ports 30000 and 4000 respectively and use the OpenAI-compatible `/models` discovery path. Custom endpoint supports compatible servers such as llama.cpp without separate model creation.
+
+Compatible discovery now applies saved extra headers, custom OAuth request preparation/signatures, and configured model-array/ID paths. Regression tests verify the actual request signature, token placement, headers, and parsed model metadata. Provider browser tests exercise the shared popup's search/selection/Escape behavior and available options. Handler tests create the new local/proxy connections and verify discovery populates their catalogs.
+
+Focused browser, local/proxy creation, and custom authentication tests passed. Local/proxy tests use controlled responses; no running SGLang/LiteLLM/llama.cpp instance was available for live inference validation. Full suites and build results follow.
+
+- `make build build-desktop` passed after the final production changes (existing nonfatal toolchain warnings remain).
+- `go test ./internal/service/providerdiscovery ./internal/llm/customauth ./internal/handler ./web/templates/components ./web/templates -count=1 -timeout=9m`: discovery, customauth, and components passed. Handler failed only on the four previously recorded tests: `TestAllProjectsNavigationInChrome`, `TestPageQueuedMessageLiveCancellationBrowser`, `TestPageSharedHistoryAndSteeringBrowser`, and `TestSavedTaskComputerTabStartsBeforeFirstMessage`. This is not a green full handler run. The template root package has no test files.
+- `git diff --check` passed. No stored credentials were read or changed for this follow-up.

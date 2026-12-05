@@ -179,3 +179,30 @@ func TestProviderDisappearanceRetainsRuntimeDefaultsAndChatPreferences(t *testin
 	require.JSONEq(t, `{"`+cfg.ID+`":true}`, favorites.Body.String())
 	require.NotContains(t, favorites.Body.String(), peer.ID)
 }
+
+func TestLocalProviderOptionsCreateDiscoverableConnections(t *testing.T) {
+	for kind, endpoint := range map[string]string{"sglang": "http://localhost:30000/v1", "litellm": "http://localhost:4000/v1", "local": "http://localhost:8000/v1"} {
+		t.Run(kind, func(t *testing.T) {
+			h, e, repo := setupTestHandler(t)
+			seen := make(chan models.LLMConfig, 1)
+			h.providerCatalogFetch = func(ctx context.Context, cfg models.LLMConfig) ([]models.DiscoveredModel, error) {
+				seen <- cfg
+				return []models.DiscoveredModel{{ID: "served-model", Visible: true}}, nil
+			}
+			rec := postForm(e, "/providers", url.Values{"name": {kind}, "provider": {kind}, "auth_method": {"api_key"}})
+			require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+			select {
+			case cfg := <-seen:
+				require.Equal(t, endpoint, cfg.BaseURL)
+				require.Equal(t, kind, cfg.PresetSlug)
+				require.Equal(t, "chat_completions", cfg.Transport)
+			case <-time.After(3 * time.Second):
+				t.Fatal("discovery did not run")
+			}
+			require.Eventually(t, func() bool {
+				ps, err := repo.ListProviderConnections(t.Context())
+				return err == nil && len(ps) == 1 && ps[0].CatalogSource == "live"
+			}, 3*time.Second, 10*time.Millisecond)
+		})
+	}
+}
