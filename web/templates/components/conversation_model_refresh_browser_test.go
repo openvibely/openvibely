@@ -215,6 +215,26 @@ window.fetch=async(url,opts)=>{
  catalogGate=null;releaseCatalog();
  await until(()=>sent.length===4,'unchanged fallback sends');
  assert(reads===beforeUnchanged&&sent[3].reasoning_effort==='low'&&sent[3].service_tier==='priority','unchanged model retains its captured preferences');
+ // An obsolete catalog request releases Send without touching the new destination.
+ const sendButton=form.querySelector('[id$="-primary-action"] button[type="submit"]');
+ for(const stillLoading of [false,true]){
+  form.dataset.modelProject='original';picker.disabled=false;sendButton.disabled=false;
+  catalogGate=new Promise(resolve=>releaseCatalog=resolve);refresh();
+  const oldCatalog=picker._ovModelState.catalogReady;
+  form.dataset.modelProject='new-destination';
+  window.ovModelPicker.destinationLoading(picker);
+  window._setChatCustomSelectValue(picker,'b');
+  picker.disabled=stillLoading;
+  form.dataset.destinationModelsPending=String(stillLoading);
+  // A completed destination load still sees the old catalog's lock.
+  sendButton.disabled=true;
+  const newOptions=picker.parentElement.querySelector('.chat-custom-select-options').innerHTML;
+  catalogGate=null;releaseCatalog();await oldCatalog;
+  assert(sendButton.disabled===stillLoading,'obsolete refresh must reconcile current Send state');
+  assert(picker.disabled===stillLoading&&picker.dataset.currentValue==='b','obsolete refresh changed current picker');
+  assert(picker.parentElement.querySelector('.chat-custom-select-options').innerHTML===newOptions,'obsolete refresh replaced destination catalog');
+  form.dataset.destinationModelsPending='false';
+ }
  document.body.dataset.testResult='pass';
 }catch(error){document.body.dataset.testResult='fail';document.body.dataset.testError=error.stack;}})();
 </script></body></html>`)
