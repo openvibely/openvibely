@@ -13,7 +13,7 @@ import (
 // metadata first, then bounded display tails for at most nine executions.
 func (r *ExecutionRepo) ReadPromptNavigation(ctx context.Context, projectID, taskID, anchorID, mode string) (models.PromptNavigationPage, error) {
 	page := models.PromptNavigationPage{Items: []models.PromptReference{}}
-	if mode != "index" && mode != "window" && mode != "older" && mode != "newer" && mode != "preview" {
+	if mode != "index" && mode != "window" && mode != "preview" {
 		return page, fmt.Errorf("invalid navigation mode")
 	}
 	scope := "e.task_project_id = ? AND e.task_category = 'chat'"
@@ -114,45 +114,20 @@ func (r *ExecutionRepo) ReadPromptNavigation(ctx context.Context, projectID, tas
 			if mode == "preview" {
 				size = 1
 			}
-			older, e := query("DESC", true, size+1, false)
+			older, e := query("DESC", true, size, false)
 			if e != nil {
 				return page, e
-			}
-			page.HasEarlier = len(older) > size
-			if page.HasEarlier {
-				older = older[:size]
 			}
 			reverse(older)
 			page.Items = older
 			if mode != "preview" {
-				newer, e := query("ASC", false, 5, false)
+				newer, e := query("ASC", false, 4, false)
 				if e != nil {
 					return page, e
 				}
-				page.HasNewer = len(newer) > 4
-				if page.HasNewer {
-					newer = newer[:4]
-				}
 				page.Items = append(page.Items, newer...)
 			}
-		case "older", "newer":
-			direction := "DESC"
-			if mode == "newer" {
-				direction = "ASC"
-			}
-			page.Items, err = query(direction, false, 10, false)
-			if err != nil {
-				return page, err
-			}
-			more := len(page.Items) > 9
-			if more {
-				page.Items = page.Items[:9]
-			}
-			page.HasEarlier = mode == "newer" || more
-			page.HasNewer = mode == "older" || more
-			if direction == "DESC" {
-				reverse(page.Items)
-			}
+
 		}
 		columns := strings.Replace(executionSelectColumnsLight, executionOutputSelect, "''", 1)
 		for _, item := range page.Items {

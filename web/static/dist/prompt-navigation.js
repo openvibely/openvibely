@@ -6,14 +6,13 @@
     let serial = 0;
     const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
     const userSelector = '.chat-bubble-user-msg';
-    function element(tag, className, text) {
+    function element(tag, className) {
         const node = document.createElement(tag);
         node.className = className;
-        if (text) node.textContent = text;
         return node;
     }
-    function button(className, text) {
-        const node = element('button', className, text);
+    function button(className) {
+        const node = element('button', className);
         node.type = 'button';
         return node;
     }
@@ -27,42 +26,20 @@
         nav.dataset.promptNavigation = '';
         nav.hidden = true;
         nav.setAttribute('aria-label', 'User prompts');
-        const toggle = button('ov-prompt-toggle', 'Prompts');
-        toggle.setAttribute('aria-expanded', 'false');
         const rail = element('div', 'ov-prompt-rail');
         rail.setAttribute('aria-label', 'Jump to a prompt');
-        const panel = element('div', 'ov-prompt-panel');
-        panel.id = 'prompt-list-' + ++serial;
-        panel.hidden = true;
-        toggle.setAttribute('aria-controls', panel.id);
-        const heading = element('div', 'ov-prompt-panel-heading', 'Prompts');
-        const close = button('ov-prompt-close', '×');
-        close.setAttribute('aria-label', 'Close prompts');
-        heading.append(close);
-        const search = element('input', 'ov-prompt-search');
-        search.type = 'search';
-        search.placeholder = 'Filter prompts';
-        search.setAttribute('aria-label', 'Filter prompts');
-        const older = button('ov-prompt-older', 'Load earlier prompts');
-        const newer = button('ov-prompt-older', 'Newer messages');
-        newer.hidden = true;
-        const latest = button('ov-prompt-latest', 'Return to latest');
-        latest.hidden = !messages.hasAttribute('data-prompt-history');
-        const status = element('div', 'ov-prompt-status');
-        status.setAttribute('role', 'status');
-        const list = element('div', 'ov-prompt-list');
-        panel.append(heading, search, older, newer, status, list);
+        rail.tabIndex = -1;
         const preview = element('div', 'ov-prompt-preview');
-        preview.id = 'prompt-preview-' + serial;
+        preview.id = 'prompt-preview-' + ++serial;
         preview.setAttribute('role', 'tooltip');
         preview.hidden = true;
         const title = element('div', 'ov-prompt-preview-title');
         const excerpt = element('div', 'ov-prompt-preview-excerpt');
         preview.append(title, excerpt);
-        nav.append(toggle, latest, rail, panel, preview);
+        nav.append(rail, preview);
         host.append(nav);
         let entries = [], hover = null, timer = null, frame = null, drag = null, suppressClick = false;
-        let disposed = false, loading = false, loadError = '', requestTimer = null, current = null, highlighted = null, widthTarget = null;
+        let disposed = false, current = null, highlighted = null, widthTarget = null;
         const history = window.createPromptHistory?.(messages, () => refresh());
         const identities = new WeakMap();
         const visibleTargets = new Set(), observedTargets = new Set();
@@ -99,11 +76,11 @@
             });
         }
         function showPreview(entry) {
-            if (disposed || !panel.hidden) return;
+            if (disposed) return;
             if (!entry.target?.isConnected && history && entry.execID) {
                 title.textContent = entry.label;
-                excerpt.textContent = entry.preview || 'Loading preview…';
-                excerpt.hidden = false;
+                excerpt.textContent = entry.preview ?? 'Loading preview…';
+                excerpt.hidden = entry.preview === '';
                 if (!entry.previewPending && entry.preview === undefined) {
                     entry.previewPending = true;
                     history.preview(entry.execID).then(data => {
@@ -160,18 +137,17 @@
             }
         }
         function jump(entry, scrub = false) {
+            if (!scrub && history?.revealLive(entry.execID)) return;
             if (!entry.target?.isConnected || !messages.contains(entry.target)) {
                 if (!scrub && history && entry.execID) {
-                    loadError = '';
                     park();
                     history.open(entry.execID).catch(error => {
-                        if (error.name !== 'AbortError') { loadError = error.message; setPanel(true); }
+                        if (error.name !== 'AbortError') window.showToast?.(error.message, 'error');
                     });
                 }
                 return;
             }
             history?.cancel();
-            loadError = '';
             park();
             entry.bubble = entry.reveal();
             entry.target = entry.bubble;
@@ -185,34 +161,6 @@
                     {backgroundColor: getComputedStyle(entry.bubble).backgroundColor}], {duration: 1400, easing: 'ease-out'});
             }
             schedule();
-        }
-        function setPanel(open, restoreFocus = false) {
-            hidePreview();
-            panel.hidden = !open;
-            toggle.setAttribute('aria-expanded', String(open));
-            if (open) { renderList(); search.focus(); }
-            else if (restoreFocus) toggle.focus();
-        }
-        function renderList() {
-            const query = search.value.trim().toLocaleLowerCase();
-            const focusedID = list.contains(document.activeElement) ? document.activeElement.dataset.promptId : null;
-            let focusedRow;
-            list.replaceChildren();
-            entries.forEach(entry => {
-                if (!entry.label.toLocaleLowerCase().includes(query)) return;
-                const row = button('ov-prompt-list-item', entry.label);
-                row.dataset.promptId = entry.id;
-                if (entry.id === focusedID) focusedRow = row;
-                if (entry === current) row.setAttribute('aria-current', 'true');
-                row.addEventListener('click', () => { jump(entry); setPanel(false, true); });
-                list.append(row);
-            });
-            if (focusedID) (focusedRow || search).focus({preventScroll: true});
-            older.hidden = history?.page ? !history.page.has_earlier : !history?.error && !messages.querySelector('[data-earlier-loader]');
-            newer.hidden = !history?.page?.has_newer;
-            older.disabled = loading;
-            older.textContent = loading ? 'Loading…' : history?.error ? 'Retry prompt index' : history?.page ? 'Older messages' : 'Load earlier prompts';
-            status.textContent = loadError || history?.error || (list.children.length ? '' : 'No matching prompts');
         }
         function refresh() {
             if (disposed) return;
@@ -269,14 +217,13 @@
                 hidePreview();
                 rail.replaceChildren(...entries.map(entry => entry.marker));
                 if (focusedMarker) {
-                    (rail.contains(focusedMarker) ? focusedMarker : toggle).focus({preventScroll: true});
+                    (rail.contains(focusedMarker) ? focusedMarker : rail).focus({preventScroll: true});
                 }
             }
             entries.forEach((entry, index) => {
                 entry.marker.setAttribute('aria-label', 'Jump to prompt ' + (index + 1) + ': ' + entry.label.slice(0, 160));
                 entry.marker.dataset.promptId = entry.id;
             });
-            if (!panel.hidden) renderList();
             schedule();
         }
         function schedule() {
@@ -288,9 +235,9 @@
             const bounds = messages.getBoundingClientRect();
             const available = messages.getClientRects().length && bounds.width && bounds.height &&
                 !messages.closest('[data-workspace-hidden="true"]') && !messages.hasAttribute('data-transcript-hydrating');
-            nav.hidden = !available || (!entries.length && !history?.error && !history?.page && !messages.querySelector('[data-earlier-loader]'));
+            nav.hidden = !available || !entries.length;
             if (nav.hidden) { hidePreview(); return; }
-            // Use the transcript gutter when it exists; otherwise offer the list.
+            // Show markers only when the transcript has room for a gutter.
             const first = entries.find(entry => entry.region)?.region.getBoundingClientRect();
             const hostBounds = host.getBoundingClientRect();
             const gutter = first ? first.left - hostBounds.left : 0;
@@ -314,9 +261,6 @@
             const marker = target?.closest?.('.ov-prompt-marker');
             return marker && entries.find(entry => entry.marker === marker);
         };
-        listen(toggle, 'click', () => setPanel(panel.hidden));
-        listen(close, 'click', () => setPanel(false, true));
-        listen(search, 'input', renderList);
         listen(rail, 'pointerover', event => { const entry = entryAt(event.target); if (entry && !drag) point(entry); });
         listen(rail, 'focusin', event => { const entry = entryAt(event.target); if (entry) point(entry, true); });
         listen(nav, 'focusout', event => { if (!nav.contains(event.relatedTarget)) hidePreview(); });
@@ -375,7 +319,7 @@
         listen(nav, 'keydown', event => {
             if (event.key === 'Escape') {
                 event.preventDefault(); event.stopPropagation();
-                stopDrag(); setPanel(false); hidePreview(); toggle.focus();
+                stopDrag(); hidePreview(); rail.focus({preventScroll: true});
                 return;
             }
             const entry = entryAt(event.target);
@@ -385,45 +329,9 @@
             const next = event.key === 'Home' ? 0 : event.key === 'End' ? entries.length - 1 : index + (event.key === 'ArrowDown' ? 1 : -1);
             entries[Math.max(0, Math.min(entries.length - 1, next))].marker.focus();
         });
-        listen(document, 'pointerdown', event => { if (!nav.contains(event.target)) { setPanel(false); hidePreview(); } });
+        listen(document, 'pointerdown', event => { if (!nav.contains(event.target)) hidePreview(); });
         listen(messages, 'scroll', schedule, {passive: true});
         listen(window, 'resize', schedule, {passive: true});
-        function finishLoad(failed) {
-            if (!loading || disposed) return;
-            loading = false;
-            clearTimeout(requestTimer);
-            loadError = failed ? 'Could not load earlier prompts. Try again.' : '';
-            refresh();
-        }
-        listen(latest, 'click', () => history?.close());
-        async function pageHistory(mode) {
-            const item = mode === 'older' ? history.page.items[0] : history.page.items.at(-1);
-            if (loading || !item) return;
-            loading = true; loadError = ''; renderList();
-            try { await history.open(item.id, mode); setPanel(false); }
-            catch (error) { if (error.name !== 'AbortError') loadError = error.message; }
-            finally { loading = false; renderList(); }
-        }
-        listen(newer, 'click', () => pageHistory('newer'));
-        listen(older, 'click', () => {
-            if (history?.error) { history.retry(); return; }
-            if (history?.page) { pageHistory('older'); return; }
-            const loader = messages.querySelector('[data-earlier-loader]');
-            if (!loader || loading || messages.dataset.earlierRequestLoading === 'true' || messages.dataset.earlierAnchorRestoring === 'true') return;
-            park();
-            loading = true;
-            loadError = '';
-            renderList();
-            // Reuse the authorized, cursor-based HTMX request and its scroll-anchor
-            // restoration. Do not fetch a second copy or expand all history at once.
-            const completed = event => {
-                const ok = event.detail?.successful;
-                Promise.resolve(messages._chatEarlierHydrationPromise).then(() => finishLoad(!ok));
-            };
-            loader.addEventListener('htmx:afterRequest', completed, {once: true, signal: lifetime.signal});
-            requestTimer = setTimeout(() => finishLoad(true), 30000);
-            loader.dispatchEvent(new CustomEvent('ov:load-earlier', {bubbles: true}));
-        });
         refresh();
         return {
             refresh,
@@ -432,7 +340,7 @@
                 disposed = true;
                 history?.destroy();
                 stopDrag(); lifetime.abort(); observer.disconnect(); resize.disconnect(); intersection.disconnect();
-                clearTimeout(timer); clearTimeout(requestTimer); cancelAnimationFrame(frame);
+                clearTimeout(timer); cancelAnimationFrame(frame);
                 highlighted?.cancel(); nav.remove();
             }
         };

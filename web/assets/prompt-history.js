@@ -16,7 +16,7 @@
         const source = messages._promptHistorySource;
         const state = source?._promptHistoryState || {
             api, items: [], listeners: new Set(), previews: new Map(), controller: new AbortController(), loading: false,
-            error: '', original: messages, layer: null, navigation: null
+            original: messages, layer: null, navigation: null
         };
         if (!source) { messages._promptHistoryState = state; active.add(state); }
         state.listeners.add(changed);
@@ -35,8 +35,7 @@
                     anchor = page.has_earlier ? next : '';
                 } while (anchor);
                 state.items = items;
-                state.error = '';
-            } catch (error) { if (error.name !== 'AbortError') state.error = error.message; }
+            } catch (error) { if (error.name !== 'AbortError') window.showToast?.(error.message, 'error'); }
             finally { state.loading = false; notify(); }
         }
         function close(latest = true) {
@@ -55,18 +54,18 @@
             }
             window.initPromptNavigation?.();
             if (restoreFocus) requestAnimationFrame(() => {
-                if (original.isConnected && !state.layer) original.parentElement.querySelector(':scope > [data-prompt-navigation] .ov-prompt-toggle')?.focus({preventScroll: true});
+                if (original.isConnected && !state.layer) original.parentElement.querySelector(':scope > [data-prompt-navigation] .ov-prompt-rail')?.focus({preventScroll: true});
             });
         }
-        async function open(anchor, mode = 'window') {
+        async function open(anchor) {
             state.navigation?.abort();
             const navigation = new AbortController(); state.navigation = navigation;
             const abort = () => navigation.abort();
             state.controller.signal.addEventListener('abort', abort, {once: true});
             try {
-                const page = await request(api, mode, anchor, navigation.signal);
+                const page = await request(api, 'window', anchor, navigation.signal);
                 if (navigation.signal.aborted || !state.original.isConnected) return;
-                if (!page.items.length) throw Error('No more messages in this direction.');
+                if (!page.items.length) throw Error('Prompt no longer available.');
                 const original = state.original;
                 let layer = state.layer;
                 if (!layer) {
@@ -89,7 +88,6 @@
                 template.content.querySelectorAll('[id]').forEach(node => { node.id = 'prompt-history-' + node.id; });
                 template.content.querySelectorAll('[hx-preserve]').forEach(node => node.removeAttribute('hx-preserve'));
                 viewport.replaceChildren(template.content);
-                viewport._promptHistoryPage = page;
                 if (!state.layer) {
                     state.originalDisplay = original.style.display;
                     original.style.display = 'none';
@@ -100,7 +98,7 @@
                 await window.renderVisibleChatRows?.(viewport);
                 if (navigation.signal.aborted || !viewport.isConnected) return;
                 window.initPromptNavigation?.(viewport);
-                const targetID = mode === 'window' ? anchor : mode === 'older' ? page.items.at(-1).id : page.items[0].id;
+                const targetID = anchor;
                 const pair = Array.from(viewport.querySelectorAll('[data-execution-pair]')).find(node => node.dataset.execId === targetID);
                 if (pair) viewport.scrollTop += pair.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
                 const marker = Array.from(layer.querySelectorAll('.ov-prompt-marker')).find(node => node.dataset.promptId === targetID + ':0');
@@ -115,9 +113,22 @@
         }
         return {
             get items() { return state.items; },
-            get error() { return state.error; },
-            get page() { return messages._promptHistoryPage; },
-            retry: index, open, close, cancel: () => state.navigation?.abort(),
+            open, cancel: () => state.navigation?.abort(),
+            revealLive(id) {
+                if (!source || !id) return false;
+                const original = state.original;
+                const rows = window.getChatPromptRows?.(original) || Array.from(original.querySelectorAll('.chat-bubble-user-msg'), bubble => ({target: bubble, reveal: () => bubble}));
+                const row = rows.find(row => row.target.closest('[data-execution-pair]')?.dataset.execId === id);
+                if (!row) return false;
+                close(false);
+                const bubble = row.reveal();
+                original.scrollTop += bubble.getBoundingClientRect().top - original.getBoundingClientRect().top;
+                requestAnimationFrame(() => {
+                    const marker = Array.from(original.parentElement.querySelectorAll(':scope > [data-prompt-navigation] .ov-prompt-marker')).find(node => node.dataset.promptId === id + ':0');
+                    marker?.focus({preventScroll: true});
+                });
+                return true;
+            },
             async preview(id) {
                 let promise = state.previews.get(id);
                 if (!promise) {
@@ -137,6 +148,7 @@
             }
         };
     };
+    document.addEventListener('ov:beforeThreadCache', () => active.forEach(state => { if (state.layer) state.close(false); }));
     document.addEventListener('htmx:beforeHistorySave', () => active.forEach(state => { if (state.layer) state.close(false); }));
     document.addEventListener('htmx:beforeSwap', event => {
         active.forEach(state => {

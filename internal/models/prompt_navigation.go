@@ -12,5 +12,4 @@ type PromptNavigationPage struct {
 	Items      []PromptReference `json:"items"`
 	Executions []Execution       `json:"executions,omitempty"`
 	HasEarlier bool              `json:"has_earlier"`
-	HasNewer   bool              `json:"has_newer"`
 }

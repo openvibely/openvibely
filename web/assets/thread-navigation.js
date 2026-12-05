@@ -153,6 +153,7 @@
         root.querySelector('[data-cached-thread-bootstrap]')?.remove();
     };
     function save(main) {
+        document.dispatchEvent(new Event('ov:beforeThreadCache'));
         const id = key(activeURL);
         const thread = transcript(main);
         if (!id || !thread) return;
