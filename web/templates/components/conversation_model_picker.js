@@ -999,16 +999,32 @@
   });
   function refreshModels(btn, force = false) {
     const project = modelProject(btn);
+    const existing = state(btn);
+    if (existing?.catalogLoading) return existing.catalogReady;
     if (!project || btn.disabled) return;
     init(btn);
     const s = state(btn);
-    // Reopening during a refresh must share its request, including the
-    // preference lookup, so a waiting send cannot outrun either response.
-    if (s.catalogLoading && !force) return s.catalogReady;
+    const form = btn.closest("form");
+    const send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
+    const pendingKeys = ["destinationModelsPending", "destinationAttachmentsPending", "destinationCatalogPending", "destinationOffline"];
+    const sendDisabled = send?.disabled && !pendingKeys.some(k => form.dataset[k] === "true");
+    form.dataset.modelCatalogPending = "true";
+    if (active === btn) close(false);
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    btn.querySelector(".chat-custom-select-label").textContent = "Loading models…";
+    if (send) send.disabled = true;
     s.catalogLoading = true;
     s.catalogError = "";
     const ready = refreshModelCatalog(btn, project).finally(() => {
-      if (s.catalogReady === ready) s.catalogLoading = false;
+      if (s.catalogReady !== ready) return;
+      s.catalogLoading = false;
+      delete form.dataset.modelCatalogPending;
+      btn.removeAttribute("aria-busy");
+      if (!btn.isConnected || project !== modelProject(btn)) return;
+      btn.disabled = false;
+      sync(btn);
+      if (send) send.disabled = sendDisabled || pendingKeys.some(k => form.dataset[k] === "true");
     });
     s.catalogReady = ready;
     return ready;
@@ -1038,17 +1054,18 @@
       const html = await response.text();
       if (
         !btn.isConnected ||
-        btn.disabled ||
         token !== btn._ovCatalogToken ||
         project !== modelProject(btn)
       ) return;
       const selected = btn.dataset.currentValue;
       const previousModel = current(btn);
+      const incoming = document.createElement("div");
+      incoming.innerHTML = html;
+      if (![...incoming.querySelectorAll("li[data-value]")].some(li => li.dataset.value === selected))
+        throw Error("Selected model is missing from the refreshed list.");
       container.innerHTML = html;
       btn._ovModelsStale = false;
-      const value = options(btn).some((item) => item.id === selected)
-        ? selected
-        : "default";
+      const value = selected;
       window._setChatCustomSelectValue(btn, value);
       btn.closest("form").querySelector('[name="agent_id"]').value = value;
       sync(btn);
@@ -1076,13 +1093,15 @@
         modelID: value,
       };
     } catch (error) {
-      if (token === btn._ovCatalogToken) s.catalogError = error.message;
+      // A failed catalog lookup leaves the previous options and exact account
+      // selection usable. Return no result so an already waiting Send retries.
+      if (token === btn._ovCatalogToken) s.catalogError = "";
       if (active === btn && token === btn._ovCatalogToken)
         status.textContent = error.message;
     }
   }
   function showModelPicker(btn) {
-    if (!ownerVisible(btn)) return;
+    if (!ownerVisible(btn) || btn.disabled) return;
     init(btn);
     active = btn;
     userSwitchedTab = false;
