@@ -4,12 +4,19 @@ import (
  "fmt"
  "github.com/openvibely/openvibely/internal/models"
  "github.com/openvibely/openvibely/web/templates/layout"
+ "github.com/openvibely/openvibely/web/templates"
 )
+
+type providerChoice struct { ID, Name string }
+var providerChoices = []providerChoice{
+ {"openvibely","OpenVibely"},{"openai","OpenAI"},{"anthropic","Anthropic"},{"gemini","Google Gemini"},
+ {"ollama","Ollama"},{"lmstudio","LM Studio"},{"vllm","vLLM"},{"sglang","SGLang"},{"litellm","LiteLLM"},{"local","Custom endpoint"},
+}
 
 func providerConnectionLabel(p models.ProviderConnection) string {
  if p.PresetSlug=="openvibely" {return "OpenVibely"}
  switch p.Provider {case models.ProviderOpenAI:return "OpenAI";case models.ProviderAnthropic:return "Anthropic";case models.ProviderGemini:return "Google Gemini";case models.ProviderOllama:return "Ollama"}
- switch p.PresetSlug {case "lmstudio":return "LM Studio";case "vllm":return "vLLM";case "local":return "Local models"}
+ switch p.PresetSlug {case "lmstudio":return "LM Studio";case "vllm":return "vLLM";case "sglang":return "SGLang";case "litellm":return "LiteLLM";case "local":return "Custom endpoint"}
  return "Existing connection"
 }
 func visibleProviderModels(p models.ProviderConnection) int {n:=0;for _,m:=range p.Catalog {if m.Visible {n++}};return n}
@@ -87,7 +94,21 @@ templ ProvidersContent(connections []models.ProviderConnection) {
  <h3 class="font-bold text-lg mb-4">Add provider</h3>
  <form action="/providers" method="post" class="space-y-4">
  <label class="form-control w-full"><span class="label-text mb-2">Account name</span><input class="input input-bordered w-full" name="name" placeholder="Personal, Work, MacBook…" required maxlength="160"/></label>
- <label class="form-control w-full"><span class="label-text mb-2">Provider</span><select class="select select-bordered w-full" name="provider" onchange="window.ovProviderForm(this.form)"><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option><option value="gemini">Google Gemini</option><option value="openvibely">OpenVibely</option><option value="ollama">Local · Ollama</option><option value="lmstudio">Local · LM Studio</option><option value="vllm">Local · vLLM</option><option value="local">Local · Custom endpoint</option></select></label>
+ <div class="form-control w-full" data-searchable-selector data-searchable-selector-local data-searchable-selector-left-anchor data-searchable-selector-kind="provider">
+ <span class="label-text mb-2" id="provider-kind-label">Provider</span>
+ <select hidden name="provider" aria-label="Provider" data-searchable-selector-value onchange="window.ovProviderForm(this.form)">
+ for _,choice:=range providerChoices {
+ <option value={choice.ID}>{choice.Name}</option>
+ }
+ </select>
+ <button type="button" data-provider-trigger data-searchable-selector-trigger class="select select-bordered w-full text-left" aria-labelledby="provider-kind-label provider-kind-value" aria-haspopup="dialog" aria-expanded="false" aria-controls="provider-kind-dialog"><span id="provider-kind-value" data-searchable-selector-current-label>OpenVibely</span></button>
+ @templates.SearchableSelector(templates.SearchableSelectorConfig{ID:"provider-kind",Kind:"provider",Local:true}) {
+ for _,choice:=range providerChoices {
+ <button type="button" class={templates.SearchableSelectorOptionClass} data-searchable-selector-option data-searchable-selector-id={choice.ID} data-searchable-selector-name={choice.Name} aria-selected={fmt.Sprint(choice.ID=="openvibely")}><span>{choice.Name}</span><span data-searchable-selector-current></span></button>
+ }
+ <p hidden data-searchable-selector-no-match class="px-3 py-4 text-sm opacity-60">No providers match your search.</p>
+ }
+ </div>
  <label class="form-control w-full" data-provider-auth><span class="label-text mb-2">Authentication</span><select class="select select-bordered w-full" name="auth_method" onchange="window.ovProviderForm(this.form)"><option value="oauth">OAuth</option><option value="api_key">API key</option></select></label>
  <label class="form-control w-full hidden" data-provider-key><span class="label-text mb-2">API key</span><input type="password" name="api_key" class="input input-bordered w-full" autocomplete="new-password"/></label>
  <label class="form-control w-full hidden" data-provider-endpoint><span class="label-text mb-2">Local server URL</span><input name="base_url" class="input input-bordered w-full" placeholder="http://localhost:1234/v1"/></label>
@@ -97,7 +118,7 @@ templ ProvidersContent(connections []models.ProviderConnection) {
  <script>
  window.ovProviderForm = function(form) {
   const kind=form.elements.provider.value;
-  const local=['ollama','lmstudio','vllm','local'].includes(kind);
+  const local=['ollama','lmstudio','vllm','sglang','litellm','local'].includes(kind);
   const managed=kind==='openvibely';
   const auth=form.elements.auth_method;
   if(local) auth.value='api_key';
@@ -107,6 +128,7 @@ templ ProvidersContent(connections []models.ProviderConnection) {
   form.querySelector('[data-provider-endpoint]').classList.toggle('hidden',!local);
   form.querySelector('[data-provider-oauth]').classList.toggle('hidden',auth.value!=='oauth');
  };
+ window.ovProviderForm(document.querySelector('#provider-connect form'));
  </script>
  </div>
 }

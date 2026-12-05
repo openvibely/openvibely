@@ -168,7 +168,7 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 		cfg.Provider = models.ProviderOpenAICompatible
 		configureManagedInference(cfg)
 		cfg.Model = "pending-discovery"
-	case "ollama", "lmstudio", "vllm", "local":
+	case "ollama", "lmstudio", "vllm", "sglang", "litellm", "local":
 		if auth != models.AuthMethodAPIKey {
 			return echo.NewHTTPError(400, "Local connections use an optional API key")
 		}
@@ -179,6 +179,10 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 				endpoint = "http://localhost:11434"
 			case "lmstudio":
 				endpoint = "http://localhost:1234/v1"
+			case "sglang":
+				endpoint = "http://localhost:30000/v1"
+			case "litellm":
+				endpoint = "http://localhost:4000/v1"
 			default:
 				endpoint = "http://localhost:8000/v1"
 			}

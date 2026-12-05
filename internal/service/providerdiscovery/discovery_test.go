@@ -2,6 +2,10 @@ package providerdiscovery
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -106,4 +110,40 @@ func TestGoogleOAuthGroupsEffortsAndExcludesInternalModels(t *testing.T) {
 	require.Len(t, visible, 1)
 	require.Equal(t, "gemini-next", visible[0].ID)
 	require.Equal(t, map[string]string{"low": "gemini-next-low", "high": "gemini-next-high"}, visible[0].EffortModels)
+}
+
+func TestCompatibleDiscoveryPreservesCustomAuthentication(t *testing.T) {
+	for _, oauth := range []bool{false, true} {
+		t.Run(fmt.Sprint(oauth), func(t *testing.T) {
+			cfg := models.LLMConfig{Provider: models.ProviderOpenAICompatible, BaseURL: "https://local.example/v1", AuthMethod: models.AuthMethodAPIKey, APIKey: "key", AuthHeaderName: "X-Key", ExtraHeadersJSON: `{"X-Team-ID":"team"}`}
+			if oauth {
+				cfg.AuthMethod = models.AuthMethodOAuth
+				cfg.OAuthAccessToken = "token"
+				cfg.CustomAuthConfigJSON = `{"access_token_header":"X-Token","authorization_mode":"raw","signing_secret":"secret","timestamp_header":"X-Time","signature_header":"X-Sign","models_array_path":"result.models","model_id_field":"slug"}`
+				cfg.CustomAuthStateJSON = `{"instance_id":"instance","team_id":"team"}`
+			}
+			c := Client{HTTP: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+				require.Equal(t, "/v1/models", r.URL.Path)
+				require.Equal(t, "team", r.Header.Get("X-Team-ID"))
+				if !oauth {
+					require.Equal(t, "key", r.Header.Get("X-Key"))
+					return response(`{"data":[{"id":"local-model","context_length":8192}]}`), nil
+				}
+				require.Empty(t, r.Header.Get("Authorization"))
+				require.Equal(t, "token", r.Header.Get("X-Token"))
+				timestamp := r.Header.Get("X-Time")
+				require.NotEmpty(t, timestamp)
+				bodyHash := sha256.Sum256(nil)
+				mac := hmac.New(sha256.New, []byte("secret"))
+				fmt.Fprintf(mac, "GET\n/v1/models\n%s\n%x", timestamp, bodyHash)
+				require.Equal(t, hex.EncodeToString(mac.Sum(nil)), r.Header.Get("X-Sign"))
+				return response(`{"result":{"models":[{"slug":"local-model","context_length":8192}]}}`), nil
+			})}}
+			catalog, err := c.Fetch(context.Background(), cfg)
+			require.NoError(t, err)
+			require.Len(t, catalog, 1)
+			require.Equal(t, "local-model", catalog[0].ID)
+			require.Equal(t, 8192, catalog[0].ContextWindow)
+		})
+	}
 }
