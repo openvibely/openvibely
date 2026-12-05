@@ -349,7 +349,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 				if preservedExecIDs == nil {
 					data-transcript-hydrating="true"
 				}
-				data-prompt-api={ "/tasks/" + task.ID + "/thread/prompts?project_id=" + url.QueryEscape(task.ProjectID) }
+				data-prompt-api={ threadEndpoint(ctx, task, "/prompts", "project_id="+url.QueryEscape(task.ProjectID)) }
 				data-window-limit={ fmt.Sprintf("%d", windowLimit) }
 				data-earlier-url-base={ threadEndpoint(ctx, task, "", fmt.Sprintf("limit=%d", windowLimit)) }
 				data-scroll-intent-scope={ task.ID }

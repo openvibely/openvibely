@@ -62,6 +62,7 @@ func (h *Handler) registerPluginPageRoutes(e *echo.Echo) {
 	api.POST("/chat", h.PluginChatSend)
 	api.POST("/chat/stop", h.PluginChatStop)
 	api.GET("/chat/thread", h.PluginChatThread)
+	api.GET("/chat/thread/prompts", h.PluginChatPrompts)
 	api.GET("/chat/thread/pending-inputs", h.PluginChatThreadPending)
 	api.GET("/chat/thread/composer-action", h.PluginChatComposerAction)
 	api.GET("/chat/thread/executions/:execId/fragment", h.PluginChatThreadFragment)

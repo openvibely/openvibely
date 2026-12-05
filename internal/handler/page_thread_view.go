@@ -114,3 +114,11 @@ func (h *Handler) PluginChatThreadPending(c echo.Context) error {
 		return pluginQueuedSteerURL(c.Param("instanceId"), c.QueryParam("project_id"), input)
 	}, c.Param("taskId")))
 }
+
+// PluginChatPrompts serves prompt navigation for the authorized page conversation.
+func (h *Handler) PluginChatPrompts(c echo.Context) error {
+	if err := h.pluginThreadContext(c); err != nil {
+		return err
+	}
+	return h.PromptNavigation(c)
+}

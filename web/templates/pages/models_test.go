@@ -530,7 +530,7 @@ func TestModelsContent_OpenAICompatibleDiscoveryCancelsStaleRequest(t *testing.T
 	if cancelIndex < 0 || closeIndex < 0 || cancelIndex > closeIndex {
 		t.Fatal("expected successful HTMX model save modal close to cancel stale OpenAI-compatible discovery before closing")
 	}
-	modelModalStart := strings.Index(out, `<dialog id="new_model_modal"`)
+	modelModalStart := strings.Index(out, renderedTagWithID(t, out, "new_model_modal"))
 	if modelModalStart < 0 {
 		t.Fatal("expected rendered content to include the model modal")
 	}
@@ -1174,7 +1174,7 @@ func renderedModelCard(t *testing.T, out, id string) string {
 	if end >= 0 {
 		return out[start : idx+len(marker)+end]
 	}
-	modalStart := strings.Index(out[idx:], `<dialog id="new_model_modal"`)
+	modalStart := strings.Index(out[idx:], renderedTagWithID(t, out, "new_model_modal"))
 	if modalStart < 0 {
 		t.Fatalf("expected model card %s to be followed by modal markup", id)
 	}
