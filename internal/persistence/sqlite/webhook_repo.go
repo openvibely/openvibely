@@ -359,6 +359,19 @@ func (r *WebhookRepo) SetTaskAgentAssignments(ctx context.Context, taskID string
 		"clearing task agent assignments", "inserting task agent assignment")
 }
 
+// SetTaskAgentAssignmentsInTx replaces a task's assignments using the caller's
+// store transaction, so they commit atomically with the task that owns them.
+func (r *WebhookRepo) SetTaskAgentAssignmentsInTx(ctx context.Context, tx persistence.Tx, taskID string, agentIDs []string) error {
+	exec, err := executorFromTx(tx)
+	if err != nil {
+		return err
+	}
+	return replaceOrderedAgentAssignmentsWithExecutor(ctx, exec, taskID, agentIDs,
+		`DELETE FROM task_agent_assignments WHERE task_id = ?`,
+		`INSERT INTO task_agent_assignments (task_id, agent_definition_id, position) VALUES (?, ?, ?)`,
+		"clearing task agent assignments", "inserting task agent assignment")
+}
+
 // replaceOrderedAgentAssignments atomically replaces one owner's assignments using
 // the fixed SQL and diagnostic context supplied by the typed setters.
 func (r *WebhookRepo) replaceOrderedAgentAssignments(ctx context.Context, ownerID string, agentIDs []string,
@@ -370,15 +383,24 @@ func (r *WebhookRepo) replaceOrderedAgentAssignments(ctx context.Context, ownerI
 	}
 	defer cleanup()
 
-	if _, err := tx.ExecContext(ctx, deleteSQL, ownerID); err != nil {
+	if err := replaceOrderedAgentAssignmentsWithExecutor(ctx, tx, ownerID, agentIDs, deleteSQL, insertSQL, clearError, insertError); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func replaceOrderedAgentAssignmentsWithExecutor(ctx context.Context, exec sqlExecutor, ownerID string, agentIDs []string,
+	deleteSQL, insertSQL, clearError, insertError string,
+) error {
+	if _, err := exec.ExecContext(ctx, deleteSQL, ownerID); err != nil {
 		return fmt.Errorf("%s: %w", clearError, err)
 	}
 	for i, agentID := range agentIDs {
-		if _, err := tx.ExecContext(ctx, insertSQL, ownerID, agentID, i); err != nil {
+		if _, err := exec.ExecContext(ctx, insertSQL, ownerID, agentID, i); err != nil {
 			return fmt.Errorf("%s: %w", insertError, err)
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (r *WebhookRepo) GetTaskAgentAssignments(ctx context.Context, taskID string) ([]models.TaskAgentAssignment, error) {
