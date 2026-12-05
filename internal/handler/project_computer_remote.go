@@ -144,8 +144,11 @@ var actComputerChrome = defineAction("computer.chrome", computerOwner[computerCh
 	if err != nil {
 		return computerChromeResult{}, err
 	}
+	// Same eligibility as the local handler: an agent handoff, or an enabled task.
 	state, err := svc.Get(ctx, a.ProjectID)
-	if err != nil || !state.Held || state.HandoffKind != "request_chrome_login" {
+	handoff := err == nil && state.Held && state.HandoffKind == "request_chrome_login"
+	manual := err == nil && state.Enabled && a.TaskID != ""
+	if !handoff && !manual {
 		return computerChromeResult{}, statusErr(http.StatusConflict, "No Chrome import awaiting approval")
 	}
 	if a.Profile != "" {
@@ -209,6 +212,8 @@ type computerGrantsArgs struct {
 type computerGrantsResult struct {
 	Grants []models.ComputerChromeGrant
 	More   bool
+	// ChromeAvailable is the owning server's capability for this task scope.
+	ChromeAvailable bool
 }
 
 var actComputerGrants = defineAction("computer.chrome_grants", computerOwner[computerGrantsArgs](authz.Edit), func(h *Handler, ctx context.Context, a computerGrantsArgs) (computerGrantsResult, error) {
@@ -222,7 +227,7 @@ var actComputerGrants = defineAction("computer.chrome_grants", computerOwner[com
 		}
 	}
 	grants, more, err := svc.ChromeGrantsPage(ctx, a.ProjectID, a.Offset)
-	return computerGrantsResult{Grants: grants, More: more}, err
+	return computerGrantsResult{Grants: grants, More: more, ChromeAvailable: a.TaskID != "" && svc.ChromeImportAvailable()}, err
 })
 
 // relayComputerStatus relays a remote project's computer status subscription
