@@ -27,6 +27,8 @@ const server = createServer((req, res) => {
             res.statusCode=503;res.end('{}');return;
         }
         if (mode === 'newer' && anchor === 29 && pagingFailure) {pagingFailure=false;res.statusCode=503;res.end('{}');return;}
+        if (mode === 'window' && anchor === 18) {res.statusCode=404;res.end('{}');return;}
+        if (mode === 'window' && anchor === 17) {res.end(JSON.stringify({items:[]}));return;}
         if (mode === 'preview') {res.end(JSON.stringify({response:'Response '+anchor})); return;}
         let start, end;
         if (mode === 'index') {end=anchor;start=Math.max(0,end-100);}
@@ -81,6 +83,13 @@ try {
         assert.equal(await evaluate(`document.querySelectorAll('[data-execution-pair]').length`),5);
         assert.equal(await evaluate(`document.querySelector('[data-prompt-navigation]').querySelectorAll('button').length`),125,'only marker buttons');
         assert.equal(requests.filter(x=>x.mode==='index').length,2);
+        for (const missing of [18,17]) {
+            await evaluate(`window.lastToast='';document.querySelectorAll('.ov-prompt-marker')[${missing}].click()`);
+            await new Promise(r=>setTimeout(r,200));
+            assert.ok(requests.some(x=>x.mode==='window'&&x.anchor===missing));
+            assert.equal(await evaluate(`window.lastToast`),'','missing prompt stays silent');
+            assert.equal(await evaluate(`!!document.querySelector('[data-prompt-history]')`),false,'missing prompt keeps live view');
+        }
         await new Promise(r=>setTimeout(r,100));
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[19].dispatchEvent(new PointerEvent('pointerover',{bubbles:true}))`);
         await waitFor(`document.querySelector('.ov-prompt-preview-excerpt').textContent.includes('unavailable')`);

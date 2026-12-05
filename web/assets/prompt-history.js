@@ -7,7 +7,7 @@
         url.searchParams.set('mode', mode);
         if (anchor) url.searchParams.set('anchor', anchor);
         const response = await fetch(url, {signal, headers: {Accept: 'application/json'}});
-        if (!response.ok) throw Error(response.status === 404 ? 'Prompt no longer available.' : 'Could not load prompts. Try again.');
+        if (!response.ok) throw Object.assign(Error('Could not load prompts. Try again.'), {silent: response.status === 404});
         return response.json();
     }
     window.createPromptHistory = function (messages, changed) {
@@ -35,7 +35,7 @@
                     anchor = page.has_earlier ? next : '';
                 } while (anchor);
                 state.items = items;
-            } catch (error) { if (error.name !== 'AbortError') window.showToast?.(error.message, 'error'); }
+            } catch (error) { if (error.name !== 'AbortError' && !error.silent) window.showToast?.(error.message, 'error'); }
             finally { state.loading = false; notify(); }
         }
         function close(latest = true) {
@@ -120,7 +120,7 @@
                         range.last = next.items.at(-1)?.id || range.last; range.newer = next.has_newer;
                     }
                 } catch (error) {
-                    if (error.name !== 'AbortError') window.showToast?.(error.message, 'error');
+                    if (error.name !== 'AbortError' && !error.silent) window.showToast?.(error.message, 'error');
                 } finally {
                     if (state.paging === paging) {
                         window.finishChatEarlierRequest?.(viewport);
@@ -145,7 +145,7 @@
             try {
                 const page = await request(api, 'window', anchor, navigation.signal);
                 if (navigation.signal.aborted || !state.original.isConnected) return;
-                if (!page.items.length) throw Error('Prompt no longer available.');
+                if (!page.items.length) return;
                 const original = state.original;
                 let layer = state.layer;
                 if (!layer) {

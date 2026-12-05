@@ -144,7 +144,7 @@
                 if (!scrub && history && entry.execID) {
                     park();
                     history.open(entry.execID).catch(error => {
-                        if (error.name !== 'AbortError') window.showToast?.(error.message, 'error');
+                        if (error.name !== 'AbortError' && !error.silent) window.showToast?.(error.message, 'error');
                     });
                 }
                 return;
