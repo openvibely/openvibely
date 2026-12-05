@@ -454,6 +454,7 @@ type LLMConfigStore interface {
 	ListVisionSelectionOptions(ctx context.Context) ([]models.LLMConfig, error)
 	ListWorkerCapacities(ctx context.Context) ([]models.LLMConfig, error)
 	OAuthProviderPresence(ctx context.Context) (OAuthProviderPresence, error)
+	SetDefault(ctx context.Context, id string) error
 	TransferDefaultAndDelete(ctx context.Context, deleteID string, newDefaultID string) error
 	Update(ctx context.Context, a *models.LLMConfig) error
 	UpdateCustomOAuthConnectionIfRevision(ctx context.Context, id string, expectedRevision int64, accessToken string, refreshToken string, expiresAt int64, stateJSON string) (bool, error)

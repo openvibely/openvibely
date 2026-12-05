@@ -110,3 +110,18 @@ Validation on this follow-up:
 - `git diff --check` passed. No stored user credentials were accessed or changed.
 
 Previously recorded handler/page failures were not rerun or resolved by this storage/authentication fix; this does not claim the full provider-first goal is validated.
+
+## Default selection without credential copies
+
+All default-only handlers now call an atomic SetDefault operation that validates the target and changes only default flags/timestamps. It does not hydrate or rewrite credentials, OAuth revision, or other model settings. Generic saves of custom OAuth children strip shared token/client-secret/state fields and keep the child revision empty, including when saving a hydrated record after its owner's token rotates. Model IDs and credential owners remain unchanged.
+
+Regression coverage checks raw child credential columns after default selection and generic saves, unchanged owner discovery fingerprint/revision, retention of the default after a missing-target error, current credentials after token rotation, and the provider-card default HTTP route.
+
+- Full SQLite suite passed (74.200s); full OpenAI-compatible and discovery suites passed (0.605s / 0.130s).
+- Initial full remote suite flagged SetDefault as unclassified. Added it to the write-operation classification test; reran the full remote suite successfully (3.670s). It remains excluded from remote read permissions.
+- Focused handler default/provider/owner-action tests passed (0.929s), including the new provider default regression.
+- Focused custom OAuth storage race tests passed (13.279s).
+- `make build build-desktop` passed (existing nonfatal linker/toolchain warnings).
+- `git diff --check` passed. No stored user credentials were accessed.
+
+The previously recorded full handler/page failures and timeout were not rerun or resolved in this narrow fix; these results do not claim the complete branch is green.

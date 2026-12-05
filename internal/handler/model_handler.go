@@ -1311,8 +1311,7 @@ func (h *Handler) SetDefaultModel(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("%s model %q is no longer supported; select a supported model", agent.Provider, agent.Model))
 	}
 
-	agent.IsDefault = true
-	if err := h.llmConfigRepo.Update(c.Request().Context(), agent); err != nil {
+	if err := h.llmConfigRepo.SetDefault(c.Request().Context(), agent.ID); err != nil {
 		applog.Infof("[handler] SetDefaultModel update error: %v", err)
 		return err
 	}

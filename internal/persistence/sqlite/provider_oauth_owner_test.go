@@ -93,3 +93,64 @@ func TestProviderCustomOAuthUsesOneCredentialOwner(t *testing.T) {
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM agent_configs WHERE provider_connection_id=? AND id!=? AND (oauth_access_token!='' OR oauth_refresh_token!='' OR oauth_client_secret!='' OR custom_auth_state_json!='')`, p.ID, anchor.ID).Scan(&copies))
 	require.Zero(t, copies)
 }
+
+func TestCustomOAuthDefaultAndGenericSaveDoNotCopyCredentials(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewTestDB(t)
+	repo := NewLLMConfigRepo(db)
+	owner := &models.LLMConfig{Name: "Custom owner", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, Model: "original", BaseURL: "https://example.com/v1", OAuthAccessToken: "access", OAuthRefreshToken: "refresh", OAuthClientSecret: "secret", CustomAuthStateJSON: `{"team":"one"}`}
+	require.NoError(t, repo.Create(ctx, owner))
+	conn, err := repo.AttachProviderConnection(ctx, owner.ID, "Custom")
+	require.NoError(t, err)
+	require.NoError(t, repo.SaveProviderCatalog(ctx, conn.ID, []models.DiscoveredModel{{ID: "child", Visible: true}}, "live"))
+	options, err := repo.ListPickerOptions(ctx)
+	require.NoError(t, err)
+	var id string
+	for _, option := range options {
+		if option.ProviderConnectionID == conn.ID && option.Model == "child" {
+			id = option.ID
+		}
+	}
+	require.NotEmpty(t, id)
+	before, err := repo.GetByID(ctx, owner.ID)
+	require.NoError(t, err)
+	child, err := repo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, "access", child.OAuthAccessToken)
+	assertNoCopies := func() {
+		t.Helper()
+		var access, refresh, secret, state string
+		var revision, expires int64
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT oauth_access_token,oauth_refresh_token,oauth_client_secret,custom_auth_state_json,oauth_config_revision,oauth_expires_at FROM agent_configs WHERE id=?`, id).Scan(&access, &refresh, &secret, &state, &revision, &expires))
+		require.Empty(t, access)
+		require.Empty(t, refresh)
+		require.Empty(t, secret)
+		require.Empty(t, state)
+		require.Zero(t, revision)
+		require.Zero(t, expires)
+	}
+	require.NoError(t, repo.SetDefault(ctx, id))
+	assertNoCopies()
+	saved, err := repo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.True(t, saved.IsDefault)
+	require.Equal(t, child.Name, saved.Name)
+	after, err := repo.GetByID(ctx, owner.ID)
+	require.NoError(t, err)
+	require.Equal(t, before.DiscoveryFingerprint(), after.DiscoveryFingerprint())
+	require.Equal(t, before.OAuthConfigRevision, after.OAuthConfigRevision)
+	require.Error(t, repo.SetDefault(ctx, "missing"))
+	saved, err = repo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.True(t, saved.IsDefault)
+	// A hydrated model saved after token rotation must not write stale token copies.
+	require.NoError(t, repo.UpdateOAuthTokens(ctx, owner.ID, "rotated", "rotated-refresh", 999))
+	saved.Name = "Renamed model"
+	require.NoError(t, repo.Update(ctx, saved))
+	assertNoCopies()
+	reloaded, err := repo.GetByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, "rotated", reloaded.OAuthAccessToken)
+	require.Equal(t, "Renamed model", reloaded.Name)
+	require.True(t, reloaded.IsDefault)
+}

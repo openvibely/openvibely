@@ -97,8 +97,7 @@ var actModelAccount = defineAction("model.account", func(h *Handler, ctx context
 		if !cfg.SupportedForConnection() {
 			return false, statusErr(http.StatusBadRequest, "Select a supported model")
 		}
-		cfg.IsDefault = true
-		if err := h.llmConfigRepo.Update(ctx, cfg); err != nil {
+		if err := h.llmConfigRepo.SetDefault(ctx, cfg.ID); err != nil {
 			return false, err
 		}
 	case "delete":

@@ -59,7 +59,7 @@ var writeMethods = map[string][]string{
 		"DeleteBulk", "DeleteOAuthConnection", "DisconnectLinkedOAuthConnection",
 		"MarkLinkedOAuthConnectionNeedsReauthIfRevision", "MarkOAuthNeedsReauthIfRevision",
 		"MoveModelsToOAuthConnection", "OAuthConnectionSnapshots", "ReleaseOAuthRefreshLease",
-		"RenameOAuthConnection", "ReplaceLinkedOAuthConnectionWithProfileIfRevision", "TransferDefaultAndDelete",
+		"RenameOAuthConnection", "ReplaceLinkedOAuthConnectionWithProfileIfRevision", "SetDefault", "TransferDefaultAndDelete",
 		"TryAcquireOAuthRefreshLease", "Update", "UpdateCustomOAuthConnectionIfRevision",
 		"UpdateCustomOAuthTokensIfRevision", "UpdateLinkedOAuthConnectionAccountIDIfRevision",
 		"UpdateLinkedOAuthConnectionProfileIfRevision", "UpdateLinkedOAuthConnectionTokensIfRevision",
