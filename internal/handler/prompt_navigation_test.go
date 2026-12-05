@@ -59,6 +59,15 @@ func TestPromptNavigationEndpoints(t *testing.T) {
 			require.NoError(t, json.Unmarshal(window.Body.Bytes(), &body))
 			require.Len(t, body.Items, 9)
 			require.Contains(t, body.HTML, "data-exec-id=\""+ids[4]+"\"")
+			for _, mode := range []string{"older", "newer"} {
+				adjacent := get("mode=" + mode + "&anchor=" + ids[5])
+				require.Equal(t, 200, adjacent.Code, adjacent.Body.String())
+				require.NoError(t, json.Unmarshal(adjacent.Body.Bytes(), &body))
+				require.Len(t, body.Items, 5)
+				require.NotEqual(t, ids[5], body.Items[0].ID)
+				require.Contains(t, adjacent.Body.String(), "has_newer")
+				require.Equal(t, 404, get("mode="+mode+"&anchor=unknown").Code)
+			}
 			require.Equal(t, 404, get("mode=window&anchor=unknown").Code)
 			require.Equal(t, 400, get("mode=invalid").Code)
 			other := &models.Task{ProjectID: project.ID, Title: "Other " + string(category), Category: models.CategoryActive, Status: models.StatusCompleted}

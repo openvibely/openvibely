@@ -53,7 +53,7 @@ func (h *Handler) PromptNavigation(c echo.Context) error {
 	if mode == "" {
 		mode = "index"
 	}
-	if mode != "index" && mode != "window" && mode != "preview" {
+	if mode != "index" && mode != "window" && mode != "preview" && mode != "older" && mode != "newer" {
 		return echo.NewHTTPError(http.StatusBadRequest, "Invalid navigation mode")
 	}
 	store, ok := h.execRepo.(promptNavigationStore)
@@ -110,7 +110,7 @@ func (h *Handler) PromptNavigation(c echo.Context) error {
 			return err
 		}
 	}
-	return c.JSON(http.StatusOK, map[string]any{"items": page.Items, "html": html.String()})
+	return c.JSON(http.StatusOK, map[string]any{"items": page.Items, "html": html.String(), "has_earlier": page.HasEarlier, "has_newer": page.HasNewer})
 }
 
 var promptPrivateBlocks = regexp.MustCompile(`(?s)\[Thinking\].*?(?:\[/Thinking\]|$)|\[Tool\s[^\]]*\].*?(?:\[/Tool\]|$)`)

@@ -209,7 +209,15 @@ func TestBrowserFunctional_PromptHistory(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, node, "prompt_history_test.mjs", chrome)
+	var scroll bytes.Buffer
+	if err := ChatAutoScrollScript().Render(ctx, &scroll); err != nil {
+		t.Fatal(err)
+	}
+	scrollPath := t.TempDir() + "/scroll.html"
+	if err := os.WriteFile(scrollPath, scroll.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, node, "prompt_history_test.mjs", chrome, scrollPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("prompt history: %v\n%s", err, output)
 	}

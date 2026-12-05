@@ -40,7 +40,8 @@
         }
         function close(latest = true) {
             const restoreFocus = state.layer?.contains(document.activeElement);
-            state.navigation?.abort();
+            state.navigation?.abort(); state.paging?.abort(); state.paging = null;
+            if (state.layer) window.finishChatEarlierRequest?.(state.layer.firstElementChild);
             if (state.layer) {
                 state.layer.dispatchEvent(new CustomEvent('htmx:beforeCleanupElement', {bubbles: true, detail: {elt: state.layer}}));
                 state.layer.remove(); state.layer = null;
@@ -57,8 +58,87 @@
                 if (original.isConnected && !state.layer) original.parentElement.querySelector(':scope > [data-prompt-navigation] .ov-prompt-rail')?.focus({preventScroll: true});
             });
         }
+        function fragment(html) {
+            const template = document.createElement('template'); template.innerHTML = html;
+            template.content.querySelectorAll('script').forEach(node => node.remove());
+            template.content.querySelectorAll('[id]').forEach(node => { node.id = 'prompt-history-' + node.id; });
+            template.content.querySelectorAll('[hx-preserve]').forEach(node => node.removeAttribute('hx-preserve'));
+            return template.content;
+        }
+        function bindPaging(viewport, page) {
+            state.window = {first: page.items[0].id, last: page.items.at(-1).id,
+                older: page.has_earlier, newer: page.has_newer};
+            viewport.dataset.containerId = viewport.id;
+            viewport.onscroll = async () => {
+                if (state.paging || !viewport.isConnected) return;
+                // Once the reader reaches a live row, continue in the live transcript.
+                const top = viewport.getBoundingClientRect().top;
+                const visible = Array.from(viewport.querySelectorAll('[data-execution-pair]')).find(row => row.getBoundingClientRect().bottom > top + 1);
+                const live = visible && Array.from(state.original.querySelectorAll('[data-execution-pair]')).find(row => row.dataset.execId === visible.dataset.execId);
+                if (!state.window.newer && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1) {
+                    close(); return;
+                }
+                if (live) {
+                    const tracker = window.resolveScrollTracker?.('scrollTracker_' + state.original.id, state.original);
+                    if (tracker) { tracker.userScrolledUp = true; tracker.onIntentChange?.(); }
+                    const offset = visible.getBoundingClientRect().top - top;
+                    close(false);
+                    await window.renderVisibleChatRows?.(state.original);
+                    state.original.scrollTop += live.getBoundingClientRect().top - state.original.getBoundingClientRect().top - offset;
+                    window.rebaseChatVirtualScroll?.(state.original);
+                    return;
+                }
+                const range = state.window;
+                const direction = viewport.scrollTop < 400 && range.older ? 'older' :
+                    viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 400 && range.newer ? 'newer' : null;
+                if (!direction) return;
+                const paging = new AbortController(); state.paging = paging;
+                let applied = false;
+                try {
+                    const next = await request(api, direction, direction === 'older' ? range.first : range.last, paging.signal);
+                    if (paging.signal.aborted || !viewport.isConnected || range !== state.window) return;
+                    const content = fragment(next.html);
+                    const ids = new Set(Array.from(viewport.querySelectorAll('[data-execution-pair]'), row => row.dataset.execId));
+                    content.querySelectorAll('[data-execution-pair]').forEach(row => { if (ids.has(row.dataset.execId)) row.remove(); });
+                    const height = viewport.scrollHeight, scroll = viewport.scrollTop;
+                    window.prepareChatEarlierSwap?.(viewport);
+                    if (direction === 'older') viewport.prepend(content); else viewport.append(content);
+                    if (window.afterChatEarlierSwap) {
+                        window.afterChatEarlierSwap(viewport);
+                        await window.restoreChatEarlierScroll?.(viewport);
+                    } else {
+                        window.htmx?.process(viewport);
+                        await window.openVibelyThreadController?.prepareTranscript(viewport);
+                        if (direction === 'older') viewport.scrollTop = scroll + viewport.scrollHeight - height;
+                    }
+                    await window.renderVisibleChatRows?.(viewport);
+                    if (paging.signal.aborted || range !== state.window) return;
+                    applied = next.items.length > 0;
+                    if (direction === 'older') {
+                        range.first = next.items[0]?.id || range.first; range.older = next.has_earlier;
+                    } else {
+                        range.last = next.items.at(-1)?.id || range.last; range.newer = next.has_newer;
+                    }
+                } catch (error) {
+                    if (error.name !== 'AbortError') window.showToast?.(error.message, 'error');
+                } finally {
+                    if (state.paging === paging) {
+                        window.finishChatEarlierRequest?.(viewport);
+                        state.paging = null;
+                        if (applied && !paging.signal.aborted && viewport.scrollHeight <= viewport.clientHeight) {
+                            requestAnimationFrame(() => viewport.onscroll?.());
+                        }
+                    }
+                }
+            };
+            // A wheel gesture at a hard edge does not always emit a scroll event.
+            viewport.onwheel = () => viewport.onscroll?.();
+            viewport.ontouchmove = () => viewport.onscroll?.();
+            if (viewport.scrollHeight <= viewport.clientHeight) requestAnimationFrame(() => viewport.onscroll?.());
+        }
         async function open(anchor) {
-            state.navigation?.abort();
+            state.navigation?.abort(); state.paging?.abort(); state.paging = null;
+            if (state.layer) window.finishChatEarlierRequest?.(state.layer.firstElementChild);
             const navigation = new AbortController(); state.navigation = navigation;
             const abort = () => navigation.abort();
             state.controller.signal.addEventListener('abort', abort, {once: true});
@@ -81,13 +161,9 @@
                     layer.append(viewport);
                 }
                 const viewport = layer.firstElementChild;
-                const template = document.createElement('template'); template.innerHTML = page.html;
-                // The existing live transcript owns scripts and stream connections.
-                template.content.querySelectorAll('script').forEach(node => node.remove());
-                // A snapshot may overlap the live window; never duplicate its IDs.
-                template.content.querySelectorAll('[id]').forEach(node => { node.id = 'prompt-history-' + node.id; });
-                template.content.querySelectorAll('[hx-preserve]').forEach(node => node.removeAttribute('hx-preserve'));
-                viewport.replaceChildren(template.content);
+                window.finishChatEarlierRequest?.(viewport);
+                viewport.onscroll = null;
+                viewport.replaceChildren(fragment(page.html));
                 if (!state.layer) {
                     state.originalDisplay = original.style.display;
                     original.style.display = 'none';
@@ -104,6 +180,7 @@
                 const marker = Array.from(layer.querySelectorAll('.ov-prompt-marker')).find(node => node.dataset.promptId === targetID + ':0');
                 marker?.focus({preventScroll: true});
                 if (marker) marker.parentElement.scrollTop = Math.max(0, marker.offsetTop - marker.parentElement.clientHeight / 2);
+                bindPaging(viewport, page);
             } finally { state.controller.signal.removeEventListener('abort', abort); }
         }
         if (!source) {
@@ -113,7 +190,7 @@
         }
         return {
             get items() { return state.items; },
-            open, cancel: () => state.navigation?.abort(),
+            open, cancel: () => { state.navigation?.abort(); state.paging?.abort(); },
             revealLive(id) {
                 if (!source || !id) return false;
                 const original = state.original;
@@ -141,7 +218,7 @@
             destroy() {
                 state.listeners.delete(changed);
                 if (!source) {
-                    state.controller.abort(); state.navigation?.abort(); clearInterval(state.interval);
+                    state.controller.abort(); state.navigation?.abort(); state.paging?.abort(); clearInterval(state.interval);
                     state.layer?.remove(); state.original.style.display = state.originalDisplay || '';
                     active.delete(state); delete messages._promptHistoryState;
                 }
