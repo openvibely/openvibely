@@ -83,6 +83,11 @@ return 'ready';
 
 func installGatedTerminalBrowserRenderer(browser *composerFocusCDP) {
 	browser.t.Helper()
+	// Load the renderer before wrapping it: lazy initialization re-enters
+	// renderLiveChatContent, which would otherwise enqueue behind its own gate.
+	if got := browser.evaluateAwait(`window.ensureConversationRenderer().then(()=>'ready')`); got != "ready" {
+		browser.t.Fatalf("load production terminal renderer: %s", got)
+	}
 	got := browser.evaluate(`(function(){
 var productionRenderer=window.renderLiveChatContent||window.renderStreamingContent;
 if(typeof productionRenderer!=='function')return 'missing';

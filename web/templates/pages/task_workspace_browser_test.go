@@ -42,6 +42,15 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 			fmt.Fprint(w, `["From Another Task", "feat", "ΟΣ"]`)
 			return
 		case "/tasks/new":
+			if r.URL.Query().Get("model_options") == "1" {
+				component = components.ComposerModelOptions(agents, "")
+				break
+			}
+			if r.URL.Query().Get("agent_options") == "1" {
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, `[]`)
+				return
+			}
 			component = NewTask([]models.Project{project}, &project, agents, nil)
 		case "/tasks/details-task":
 			if r.Header.Get("HX-Request") == "true" {
@@ -214,7 +223,6 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.wheel(`#task-property-picker [data-options="agent_id"] [data-value="model-1"]`, 0)
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 1, "y": 1}, nil)
 		b.waitFor("leaving picker clears hover but keeps selection", `String(getComputedStyle(document.querySelector('#task-property-picker [data-value="model-1"]')).backgroundColor===window.modelIdleBackground && document.querySelector('#task-property-picker [data-value="default"]').getAttribute('aria-pressed')==='true')`, "true")
-		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowDown"}, nil)
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowDown"}, nil)
 		b.waitFor("keyboard focuses model", `document.activeElement.dataset.value`, "model-1")
 		b.wheel(`#task-property-picker [data-options="agent_id"] [data-value="default"]`, 0)
@@ -494,6 +502,15 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 			_, _ = w.Write([]byte(`<div role="listbox"><a role="option" href="/tasks/existing">Existing task</a></div>`))
 			return
 		case "/tasks/new":
+			if r.URL.Query().Get("model_options") == "1" {
+				view = components.ComposerModelOptions(nil, "")
+				break
+			}
+			if r.URL.Query().Get("agent_options") == "1" {
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, `[]`)
+				return
+			}
 			if r.Header.Get("HX-Request") == "true" {
 				view = NewTaskContent(&project, nil, nil)
 			} else {
@@ -503,6 +520,11 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 			// Saved tasks load their composer actions. Only IDs actually created
 			// by this fixture may make these requests; drafts must still fail.
 			for id := int32(1); id <= sends.Load(); id++ {
+				if r.Method == http.MethodGet && r.URL.Path == fmt.Sprintf("/tasks/created-%d/thread/prompts", id) {
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprint(w, `{"items":[],"has_earlier":false,"has_newer":false}`)
+					return
+				}
 				if r.Method == http.MethodGet && r.URL.Path == fmt.Sprintf("/tasks/created-%d/changes", id) && r.URL.Query().Get("composer_action") == "1" {
 					w.WriteHeader(http.StatusOK)
 					return
@@ -568,6 +590,8 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
 		b.evaluate(`document.querySelector('input[name="title"]').value=''`)
 		b.click("#task-message-input")
+		// Catalog and model fetches settle independently of the HTMX page swap.
+		b.waitFor("composer destination ready", `(function(){var data=document.getElementById('task-thread-form').dataset;return String(data.destinationCatalogPending==='false' && data.destinationModelsPending==='false');})()`, "true")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
 		b.waitFor("first message navigation", `location.pathname`, "/tasks/created-1")
 		b.waitFor("app shell retained after first send", `String(Boolean(window.originalSidebar && window.originalSidebar.isConnected && document.getElementById('sidebar')===window.originalSidebar && window.originalSidebar.getClientRects().length && document.querySelector('#main-content #created-thread')))`, "true")
@@ -588,6 +612,8 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 			b.waitFor("new task never restores the previous message", `document.getElementById('task-message-input').value`, "")
 			b.click("#task-message-input")
 			b.typeText("Implement this feature")
+			// Catalog and model fetches settle independently of the HTMX page swap.
+			b.waitFor("composer destination ready", `(function(){var data=document.getElementById('task-thread-form').dataset;return String(data.destinationCatalogPending==='false' && data.destinationModelsPending==='false');})()`, "true")
 			b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
 			b.waitFor("next message navigation", `location.pathname`, fmt.Sprintf("/tasks/created-%d", attempt+1))
 		}

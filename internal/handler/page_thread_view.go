@@ -116,6 +116,17 @@ func (h *Handler) PluginChatThreadPending(c echo.Context) error {
 }
 
 // PluginChatPrompts serves prompt navigation for the authorized page conversation.
+// @Summary Get page conversation prompt navigation
+// @Tags plugin-pages
+// @Produce json
+// @Param instanceId path string true "Page instance ID"
+// @Param project_id query string false "Project ID"
+// @Param mode query string false "Navigation mode" Enums(index,window,preview,older,newer)
+// @Param anchor query string false "Prompt execution ID"
+// @Success 200 {object} map[string]interface{}
+// @Failure 400 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /api/plugin-pages/{instanceId}/chat/thread/prompts [get]
 func (h *Handler) PluginChatPrompts(c echo.Context) error {
 	if err := h.pluginThreadContext(c); err != nil {
 		return err

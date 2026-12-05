@@ -206,12 +206,14 @@ func (c *composerFocusCDP) saveChromeTrace(path string) {
 }
 
 func (c *composerFocusCDP) click(selector string) {
+	c.t.Helper()
 	c.clickTarget(selector, false)
 }
 
 // Dismiss at a control’s coordinates, requiring the menu backdrop to receive
 // the gesture and verifying that the control cannot hover behind the menu.
 func (c *composerFocusCDP) clickMenuBackdrop(selector string) {
+	c.t.Helper()
 	c.clickTarget(selector, true)
 }
 

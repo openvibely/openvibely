@@ -171,9 +171,24 @@ func TestBrowserFunctional_AllProjectsDefaultServer(t *testing.T) {
 					w.WriteHeader(http.StatusNoContent)
 					return
 				}
+				if r.URL.Query().Get("model_options") == "1" {
+					if err := components.ComposerModelOptions(nil, "").Render(r.Context(), w); err != nil {
+						t.Error(err)
+					}
+					return
+				}
+				if r.URL.Query().Get("agent_options") == "1" {
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprint(w, `[]`)
+					return
+				}
 				ctx := templateui.WithLocalComposerEnabled(templateui.WithProjectNames(r.Context(), projects), tc.local)
 				all := models.AllProjectsOption()
-				if err := NewTask(projects, &all, nil, nil).Render(ctx, w); err != nil {
+				view := NewTask(projects, &all, nil, nil)
+				if r.Header.Get("HX-Request") == "true" {
+					view = NewTaskContent(&all, nil, nil)
+				}
+				if err := view.Render(ctx, w); err != nil {
 					t.Error(err)
 				}
 			}))
@@ -181,6 +196,7 @@ func TestBrowserFunctional_AllProjectsDefaultServer(t *testing.T) {
 			runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id="+models.AllProjectsID, "default-server", func(b *composerFocusCDP) {
 				b.waitFor("ready", `document.readyState`, "complete")
 				b.waitFor("default server", `document.querySelector('[data-composer-server]').dataset.currentValue || ''`, tc.want)
+				b.waitFor("destination catalog settled", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
 				b.waitFor("project requires selection", `document.getElementById('new-task-project').value`, "")
 			})
 		})
