@@ -128,8 +128,11 @@ func TestBrowserFunctional_SharedChatResumesSelectedConversation(t *testing.T) {
 					b.waitFor("composer unavailable during resolution", `String(document.querySelector('#shared-chat-composer')?.inert && document.querySelector('#shared-chat-form textarea')?.getClientRects().length === 0)`, "true")
 					b.evaluate(`document.body.addEventListener('htmx:beforeRequest',function(e){if(String(e.detail.requestConfig.path).includes('/chat?')) window.composerHiddenDuringNavigation=document.querySelector('#shared-chat-composer').inert;});'installed'`)
 					if mode == "disconnect" {
-						b.evaluate(`document.body.addEventListener('htmx:beforeRequest',function(e){if(String(e.detail.requestConfig.path).includes('/chat?')) setTimeout(function(){document.getElementById('shared-chat-form').dataset.destinationOffline='true';},20);});'installed'`)
+						b.evaluate(`document.body.addEventListener('htmx:beforeRequest',function(e){if(String(e.detail.requestConfig.path).includes('/chat?')) window.resumeNavigationStarted=true;});'installed'`)
 						release <- struct{}{}
+						// Disconnect only after navigation starts, while the server holds its response.
+						b.waitFor("navigation in flight", `String(window.resumeNavigationStarted)`, "true")
+						b.evaluate(`document.getElementById('shared-chat-form').dataset.destinationOffline='true';'disconnected'`)
 						b.waitFor("offline composer editable", `String(document.querySelector('#shared-chat-composer')?.inert === false)`, "true")
 						b.evaluate(`document.querySelector('#shared-chat-form textarea').value='keep text after disconnect';'typed'`)
 						b.evaluate(`fetch('/release-navigation').then(function(){setTimeout(function(){window.lateNavigationSettled=true;},300);});'released'`)

@@ -14,8 +14,12 @@ const scrollHelpers = process.argv[3] ? await readFile(process.argv[3], 'utf8') 
 const renderer = await readFile(new URL('../../assets/conversation-renderer.js', import.meta.url), 'utf8');
 const htmx = await readFile(new URL('../../static/dist/vendor/htmx.min.js', import.meta.url), 'utf8');
 const virtual = await readFile(new URL('../../assets/chat-virtual-list.js', import.meta.url), 'utf8');
-const requests = [];
+// Keep each surface's requests separate: the previous document can still
+// have a request in transit when the next surface starts.
+const surfaceRequests = new Map();
+let requests = [];
 let previewFailure = true, windowFailure = true, pagingFailure = true, releasePage = null;
+let holdReplacement = false, releaseReplacement = null, releaseOldPage = null;
 let holdLatest = false, releaseLatest = null, latestAborted = false;
 const item = i => ({id:String(i), label:'Prompt '+i, show_prompt:true});
 const pair = i => `<div id="chat-execution-${i}" class="pair" data-execution-pair="true" data-exec-id="${i}"><div class="chat-bubble-user-msg"><div class="chat-bubble-inner"><div class="whitespace-pre-wrap">Prompt ${i}</div></div></div></div>`;
@@ -24,7 +28,7 @@ const server = createServer((req, res) => {
     if (url.pathname === '/latest') {
         const id=url.searchParams.get('surface');
         res.setHeader('Content-Type','text/html');
-        const respond = () => res.end(`<div id="${id}" class="messages" data-transcript-hydrating="true" data-chat-transcript data-prompt-api="/api" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div>`);
+        const respond = () => res.end(`<div id="${id}" class="messages" data-transcript-hydrating="true" data-chat-transcript data-prompt-api="/api?surface=${id}" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div>`);
         if (holdLatest) {
             res.on('close', () => { if (!res.writableEnded) latestAborted = true; });
             releaseLatest = respond;
@@ -33,7 +37,7 @@ const server = createServer((req, res) => {
     }
     if (url.pathname === '/api') {
         const mode = url.searchParams.get('mode'), anchor = Number(url.searchParams.get('anchor') || 125);
-        requests.push({mode,anchor});
+        surfaceRequests.get(url.searchParams.get('surface')).push({mode,anchor});
         res.setHeader('Content-Type','application/json');
         if ((mode === 'preview' && anchor === 19 && previewFailure) || (mode === 'window' && anchor === 40 && windowFailure)) {
             if (mode === 'preview') previewFailure=false; else windowFailure=false;
@@ -50,13 +54,15 @@ const server = createServer((req, res) => {
         else {start=Math.max(0,anchor-4);end=Math.min(125,anchor+5);}
         const items=Array.from({length:end-start},(_,i)=>item(start+i));
         const respond = () => res.end(JSON.stringify({items,has_earlier:start>0,has_newer:end<125,html:mode==='index'?undefined:items.map(x=>pair(x.id)).join('')}));
+        if (holdReplacement && mode === 'window' && anchor === 80) {releaseReplacement=respond;return;}
+        if (holdReplacement && mode === 'older' && anchor === 96) {releaseOldPage=respond;return;}
         if (mode === 'newer' && anchor === 24) {releasePage=respond;return;}
         if((mode==='window' && anchor===30) || (mode==='newer' && (anchor===29 || anchor===54))) setTimeout(respond,200); else respond();
         return;
     }
     res.setHeader('Content-Type', 'text/html');
     const id=url.searchParams.get('surface') || 'chat-messages';
-    res.end(`<style>${css}[data-transcript-hydrating="true"]{visibility:hidden}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="task-thread-view" data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-api="/api" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div></div><button data-chat-latest-message data-messages-id="${id}" data-tracker-key="scrollTracker_${id}">Latest message</button><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${htmx}</script><script>${navigation}</script><script>window.showToast=message=>window.lastToast=message;</script><script>${renderer}</script><script>${virtual}</script>${scrollHelpers}<script>${history}</script><script>${source}</script><script>document.getElementById("${id}").scrollTop=100000;</script>`);
+    res.end(`<style>${css}[data-transcript-hydrating="true"]{visibility:hidden}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="task-thread-view" data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-api="/api?surface=${id}" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div></div><button data-chat-latest-message data-messages-id="${id}" data-tracker-key="scrollTracker_${id}">Latest message</button><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${htmx}</script><script>${navigation}</script><script>window.showToast=message=>window.lastToast=message;</script><script>${renderer}</script><script>${virtual}</script>${scrollHelpers}<script>${history}</script><script>${source}</script><script>document.getElementById("${id}").scrollTop=100000;</script>`);
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const profile = await mkdtemp(join(tmpdir(), 'prompt-pointer-'));
@@ -91,7 +97,7 @@ try {
         throw Error('Timed out: '+expression+' '+JSON.stringify(await evaluate(`({toast:window.lastToast,rows:[...document.querySelectorAll('[data-prompt-history] [data-execution-pair]')].map(r=>r.dataset.execId),scroll:document.querySelector('[data-prompt-history]')?.scrollTop})`))+' requests '+JSON.stringify(requests));
     };
     for (const surface of ['chat-messages','task-thread-messages']) {
-        requests.length=0;previewFailure=true;windowFailure=true;pagingFailure=true;
+        requests=[];surfaceRequests.set(surface,requests);previewFailure=true;windowFailure=true;pagingFailure=true;
         await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/tasks/example?surface=${surface}`},sessionId);
         await waitFor(`document.querySelectorAll('.ov-prompt-marker').length===125`);
         await waitFor(`(()=>{const r=document.querySelector('.ov-prompt-rail');return r.scrollHeight>r.clientHeight && r.scrollHeight-r.clientHeight-r.scrollTop<=1})()`);
@@ -123,6 +129,8 @@ try {
         await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='66'`);
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[124].click()`);
         await waitFor(`!document.querySelector('[data-prompt-history]')`);
+        // Replacing the live transcript starts a fresh asynchronous prompt index.
+        await waitFor(`document.querySelectorAll('.ov-prompt-marker').length===125`);
         await waitFor(`getComputedStyle(document.getElementById('${surface}')).visibility==='visible'`);
         assert.ok(await evaluate(`document.getElementById('${surface}').textContent.includes('Prompt 124')`),'newest prompt remains visible');
         // The existing Latest control must fetch the live tail, not scroll the old window.
@@ -132,6 +140,8 @@ try {
         await waitFor(`!document.querySelector('[data-chat-latest-message]').hidden`);
         await evaluate(`document.querySelector('[data-chat-latest-message]').click()`);
         await waitFor(`!document.querySelector('[data-prompt-history]')`);
+        // Replacing the live transcript starts a fresh asynchronous prompt index.
+        await waitFor(`document.querySelectorAll('.ov-prompt-marker').length===125`);
         assert.equal(await evaluate(`document.getElementById('${surface}').firstElementChild.dataset.execId`),'120','Latest fetches newest messages directly');
         assert.ok(await evaluate(`window.chatAutoScroll.isNearBottom(document.getElementById('${surface}'))`),'Latest reaches bottom');
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[40].click()`);
@@ -192,6 +202,8 @@ try {
         }
 
         await waitFor(`!document.querySelector('[data-prompt-history]')`);
+        // Replacing the live transcript starts a fresh asynchronous prompt index.
+        await waitFor(`document.querySelectorAll('.ov-prompt-marker').length===125`);
         assert.equal(await evaluate(`document.getElementById('${surface}').style.display`),'');
         assert.equal(await evaluate(`document.getElementById('${surface}').children.length`),5,'latest window fetched fresh');
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[40].click()`);
@@ -202,6 +214,8 @@ try {
         await waitFor(`document.querySelector('[data-prompt-history]')?.scrollTop===1500`);
         await evaluate(`(()=>{const form=document.querySelector('form');form.dispatchEvent(new CustomEvent('htmx:confirm',{bubbles:true,cancelable:true,detail:{elt:form,issueRequest:()=>{window.sendResumed=true}}}))})()`);
         await waitFor(`!document.querySelector('[data-prompt-history]')`);
+        // Replacing the live transcript starts a fresh asynchronous prompt index.
+        await waitFor(`document.querySelectorAll('.ov-prompt-marker').length===125`);
         await waitFor(`window.sendResumed===true`);
         // A new rail selection cancels an in-flight return to live messages,
         // whether the selected prompt is already mounted or needs a new window.
@@ -239,6 +253,8 @@ try {
         assert.equal(await evaluate(`window.waitingSends`),0,'Send waits for latest messages');
         releaseLatest();holdLatest=false;
         await waitFor(`!document.querySelector('[data-prompt-history]')`);
+        // Replacing the live transcript starts a fresh asynchronous prompt index.
+        await waitFor(`document.querySelectorAll('.ov-prompt-marker').length===125`);
         await waitFor(`window.waitingSends===1`);
         await new Promise(r=>setTimeout(r,50));
         assert.equal(await evaluate(`window.waitingSends`),1,'pending send issued exactly once');
@@ -263,13 +279,24 @@ try {
         await new Promise(r=>setTimeout(r,50));
         assert.equal(await evaluate(`JSON.parse(document.querySelector('[data-prompt-history]').dataset.promptWindow).last`),'104','obsolete render cannot restore old paging cursors');
 
+        // The old window starts paging after a replacement request has begun.
+        holdReplacement=true;releaseReplacement=null;releaseOldPage=null;
         await evaluate(`(()=>{const style=document.createElement('style');style.textContent='.pair{height:20px}';document.head.append(style);document.querySelectorAll('.ov-prompt-marker')[80].click()})()`);
+        for (let i=0;i<150&&!releaseReplacement;i++) await new Promise(r=>setTimeout(r,20));
+        assert.ok(releaseReplacement,'replacement request is held in flight');
+        await evaluate(`(()=>{const v=document.querySelector('[data-prompt-history]');v.scrollTop=0;v.dispatchEvent(new Event('scroll'))})()`);
+        for (let i=0;i<150&&!releaseOldPage;i++) await new Promise(r=>setTimeout(r,20));
+        assert.ok(releaseOldPage,'old window starts paging during replacement fetch');
+        releaseReplacement();holdReplacement=false;
         await waitFor(`(()=>{const v=document.querySelector('[data-prompt-history]');return v && v.scrollHeight>v.clientHeight && v.querySelectorAll('[data-execution-pair]').length>9})()`);
+        releaseOldPage();
     }
     console.log('Prompt index, previews, bidirectional paging, cancellation and live reconnection passed');
 } finally {
-    chrome.kill('SIGKILL');
-    await new Promise(resolve => chrome.once('exit', resolve));
+    // Let Chrome shut down its cache-writing children before removing the profile.
+    const exited = new Promise(resolve => chrome.once('exit', resolve));
+    await send('Browser.close');
+    await exited;
     server.close();
     await rm(profile, {recursive:true, force:true});
 }

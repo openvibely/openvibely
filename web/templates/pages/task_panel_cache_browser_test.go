@@ -28,6 +28,11 @@ func TestBrowserFunctional_TaskPanelCachedNavigation(t *testing.T) {
 			serveBrowserLiveFixtureWithComputer(w, r, nil, true)
 			return
 		}
+		if r.URL.Path == "/tasks/one/thread/prompts" || r.URL.Path == "/tasks/two/thread/prompts" {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"items":[],"has_earlier":false,"has_newer":false}`)
+			return
+		}
 		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/tasks/"), "/thread")
 		if id != "one" && id != "two" {
 			w.WriteHeader(http.StatusNoContent)

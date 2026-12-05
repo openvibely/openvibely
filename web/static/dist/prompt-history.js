@@ -194,6 +194,9 @@
                 if (navigation.signal.aborted || !messages.isConnected) return;
                 if (!page.items.length) return;
                 const viewport = messages;
+                // The old window can start paging while this window request is
+                // in flight. It must not hold the replacement's paging lock.
+                state.paging?.abort(); state.paging = null;
                 viewport.onscroll = null;
                 releaseRows();
                 viewport.dataset.promptHistory = '';

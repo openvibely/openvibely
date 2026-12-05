@@ -250,6 +250,10 @@ Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{windo
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/changes/summary"):
 			fmt.Fprint(w, `{"files":0,"insertions":0,"deletions":0}`)
+		case strings.HasSuffix(r.URL.Path, "/thread/prompts"):
+			// Prompt navigation loads alongside the computer tab. Return its real
+			// empty-index shape so it cannot emit an unrelated startup error toast.
+			fmt.Fprint(w, `{"items":[],"has_earlier":false,"has_newer":false}`)
 		case strings.HasSuffix(r.URL.Path, "/thread"):
 			w.Header().Set("Content-Type", "text/html")
 			require.NoError(t, components.TaskThreadView(&models.Task{ID: "task", ProjectID: "project", Title: "Preview", Category: models.CategoryActive, Status: models.StatusPending}, nil, nil, nil, nil, nil, false, 50).Render(r.Context(), w))

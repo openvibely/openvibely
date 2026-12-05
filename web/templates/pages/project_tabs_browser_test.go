@@ -429,6 +429,7 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				beforeDrop = nil
 				dragTab("p01", -130)
 				browser.waitFor("original pin order restored", `document.getElementById('desktop-project-titlebar').dataset.pinnedProjects`, originalPins)
+				browser.waitFor("restored pin navigation settled", `String(new URLSearchParams(location.search).get('project_id') === 'p01' && !window.openVibelyProtectedProjectID)`, "true")
 				// Drag the last tab into the + section without releasing the mouse.
 				browser.evaluate(`document.getElementById('desktop-project-tabs').scrollLeft = 100000; 'ready'`)
 				var wall struct{ X, Y float64 }
@@ -441,6 +442,9 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					t.Fatal("last tab must stop at its resting position", got)
 				}
 				browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": 1200, "y": wall.Y, "button": "left", "buttons": 0, "clickCount": 1}, nil)
+				// Pressing p23 starts navigation, whose completion scrolls it back into view.
+				// Finish that navigation before measuring and clicking p00.
+				browser.waitFor("wall drag navigation settled", `String(new URLSearchParams(location.search).get('project_id') === 'p23' && !window.openVibelyProtectedProjectID)`, "true")
 				browser.evaluate(`document.querySelector('[data-project-tab="p00"]').scrollIntoView({block:'nearest',inline:'start'}); 'ready'`)
 				browser.waitFor("wall drag settled", `String(Array.from(document.querySelectorAll(".desktop-project-tab")).every(t=>t.getAnimations().length===0))`, "true")
 				browser.click(`[data-project-tab="p00"]`)

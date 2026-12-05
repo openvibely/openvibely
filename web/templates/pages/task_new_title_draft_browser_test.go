@@ -11,6 +11,7 @@ import (
 	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
+	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
@@ -65,6 +66,15 @@ func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testin
 			}
 			fmt.Fprint(w, render(Tasks(projects, project, nil, nil, nil, "", "")))
 		case "/tasks/new":
+			if r.URL.Query().Get("model_options") == "1" {
+				fmt.Fprint(w, render(components.ComposerModelOptions(agents, "")))
+				return
+			}
+			if r.URL.Query().Get("agent_options") == "1" {
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, `[]`)
+				return
+			}
 			project := projectByID(r.URL.Query().Get("project_id"))
 			if r.Header.Get("HX-Request") == "true" {
 				fmt.Fprint(w, render(NewTaskContent(project, agents, nil)))
@@ -86,7 +96,7 @@ func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testin
 				t.Fatalf("history navigation %d = %q, want %q", delta, got, want)
 			}
 		}
-		b.waitFor("Project A task board", `String(!!document.querySelector('a[hx-get^="/tasks/new"]'))`, "true")
+		b.waitFor("Project A task board", `String(document.readyState === 'complete' && !!document.querySelector('a[hx-get^="/tasks/new"]'))`, "true")
 		b.click(`a[hx-get^="/tasks/new"]`)
 		b.waitFor("Project A new task form", `(function(){var root=document.querySelector('#task-detail-content');return String(!!(root && root.dataset.projectId==='title-project-a' && root.querySelector('input[name="title"]')))})()`, "true")
 		b.click(`input[name="title"]`)
@@ -144,6 +154,8 @@ func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testin
 		b.evaluate(`(function(){var form=document.getElementById('task-thread-form');form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,successful:false,xhr:{status:500}}}));return 'failed request dispatched';})()`)
 		b.waitFor("failed create keeps its title draft", `sessionStorage.getItem('openvibely.new-task-title.title-project-b')`, "Project B draft")
 		b.waitFor("failed create keeps composer", `JSON.parse(sessionStorage.getItem('openvibely.new-task-composer.title-project-b')).message`, "Project B message")
+		// Restoring history also refreshes the destination catalog asynchronously.
+		b.waitFor("restored composer destination ready", `(function(){var data=document.getElementById('task-thread-form').dataset;return String(data.destinationCatalogPending==='false' && data.destinationModelsPending==='false');})()`, "true")
 		if got := b.evaluateAwait(`new Promise(function(resolve){var form=document.getElementById('task-thread-form');form.addEventListener('htmx:afterRequest',function(event){resolve(String(event.detail.xhr.status));},{once:true});form.requestSubmit();})`); got != "204" {
 			t.Fatalf("model setup guard status = %q, want 204", got)
 		}
