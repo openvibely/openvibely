@@ -837,6 +837,7 @@ type WebhookStore interface {
 	RotateSecret(ctx context.Context, id string) (string, error)
 	SetEndpointAgents(ctx context.Context, endpointID string, agentIDs []string) error
 	SetTaskAgentAssignments(ctx context.Context, taskID string, agentIDs []string) error
+	SetTaskAgentAssignmentsInTx(ctx context.Context, tx Tx, taskID string, agentIDs []string) error
 	Update(ctx context.Context, w *models.WebhookEndpoint) error
 }
 
