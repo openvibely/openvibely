@@ -483,13 +483,28 @@ func (h *Handler) renderNewTask(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	defaultID := ""
+	if project.DefaultAgentConfigID != nil {
+		defaultID = *project.DefaultAgentConfigID
+	}
+	agents, err = h.retainProviderModelOption(ctx, agents, defaultID)
+	if err != nil {
+		return err
+	}
 	if c.QueryParam("model_options") == "1" {
 		if models.IsAggregateProject(project.ID) {
 			return echo.NewHTTPError(http.StatusBadRequest, "Choose a destination project.")
 		}
-		defaultID := ""
-		if project.DefaultAgentConfigID != nil {
-			defaultID = *project.DefaultAgentConfigID
+		if currentID := c.QueryParam("current_id"); currentID != "" && currentID != "default" && currentID != "auto" {
+			owner, _ := remoteid.ServerOf(currentID)
+			server, _ := remoteid.ServerOf(project.ID)
+			if owner != server {
+				return echo.NewHTTPError(http.StatusBadRequest, "model belongs to a different server")
+			}
+			agents, err = h.retainProviderModelOption(ctx, agents, currentID)
+			if err != nil {
+				return err
+			}
 		}
 		return render(c, http.StatusOK, components.ComposerModelOptions(agents, defaultID))
 	}
