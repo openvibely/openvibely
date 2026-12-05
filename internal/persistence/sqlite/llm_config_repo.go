@@ -940,6 +940,29 @@ func (r *LLMConfigRepo) Create(ctx context.Context, a *models.LLMConfig) error {
 	return nil
 }
 
+// SetDefault changes only model selection, without rewriting hydrated credentials.
+func (r *LLMConfigRepo) SetDefault(ctx context.Context, id string) error {
+	tx, cleanup, err := beginImmediateTx(ctx, r.db)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if err := requireCredentialActor(ctx, tx); err != nil {
+		return err
+	}
+	var cfg models.LLMConfig
+	if err := tx.QueryRowContext(ctx, `SELECT id, provider, model, auth_method, provider_connection_id, discovered_model_json FROM agent_configs WHERE id=?`, id).Scan(&cfg.ID, &cfg.Provider, &cfg.Model, &cfg.AuthMethod, &cfg.ProviderConnectionID, &cfg.DiscoveredModelJSON); err != nil {
+		return fmt.Errorf("reading default model: %w", err)
+	}
+	if cfg.Model == "pending-discovery" || !cfg.SupportedForConnection() {
+		return fmt.Errorf("model %q is not supported", cfg.Model)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET is_default = (id = ?), updated_at = datetime('now') WHERE is_default = 1 OR id = ?`, id, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (r *LLMConfigRepo) Update(ctx context.Context, a *models.LLMConfig) error {
 	if err := validateLLMConfigModel(a); err != nil {
 		return err
@@ -989,11 +1012,19 @@ func (r *LLMConfigRepo) Update(ctx context.Context, a *models.LLMConfig) error {
 	} else {
 		a.OAuthConnectionID = ""
 	}
+	var customOAuthChild bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_configs a JOIN provider_connections p ON p.id=a.provider_connection_id WHERE a.id=? AND p.config_id!=a.id AND a.provider='openai_compatible' AND a.auth_method='oauth' AND COALESCE(a.oauth_connection_id,'')='')`, a.ID).Scan(&customOAuthChild); err != nil {
+		return err
+	}
+	legacyClientSecret, legacyState := a.OAuthClientSecret, a.CustomAuthStateJSON
 	legacyAccessToken, legacyRefreshToken := a.OAuthAccessToken, a.OAuthRefreshToken
 	legacyExpiresAt, legacyAccountID, legacyNeedsReauth := a.OAuthExpiresAt, a.OAuthAccountID, a.OAuthNeedsReauth
-	if a.OAuthConnectionID != "" {
+	if a.OAuthConnectionID != "" || customOAuthChild {
 		legacyAccessToken, legacyRefreshToken = "", ""
 		legacyExpiresAt, legacyAccountID, legacyNeedsReauth = 0, "", false
+	}
+	if customOAuthChild {
+		legacyClientSecret, legacyState = "", ""
 	}
 	_, err = tx.ExecContext(ctx,
 		`UPDATE agent_configs SET name = ?, provider = ?, model = ?, reasoning_effort = ?, service_tier = ?, api_key = ?,
@@ -1005,17 +1036,17 @@ func (r *LLMConfigRepo) Update(ctx context.Context, a *models.LLMConfig) error {
 		 auth_header_name = ?, auth_header_value_prefix = ?, extra_headers_json = ?, extra_body_json = ?,
 		 default_max_tokens = ?, context_window = ?, compaction_threshold = ?, provider_context_window = ?, provider_max_output_tokens = ?, token_exchange_format = ?, token_refresh_format = ?, custom_auth_config_json = ?, custom_auth_state_json = ?, mixture_config_json = ?, auto_start_tasks = ?, model_capabilities_json = ?,
 		 oauth_connection_id = ?,
-		 oauth_config_revision = oauth_config_revision + 1,
+		 oauth_config_revision = CASE WHEN ? THEN 0 ELSE oauth_config_revision + 1 END,
 		 updated_at = datetime('now')
 		 WHERE id = ?`,
 		a.Name, a.Provider, a.Model, a.ReasoningEffort, a.ServiceTier, a.APIKey, a.MaxTokens, a.Temperature, a.IsDefault,
 		a.AuthMethod, legacyAccessToken, legacyRefreshToken, legacyExpiresAt, legacyAccountID, legacyNeedsReauth,
 		a.MaxWorkers, a.WorkerTimeout,
-		a.OAuthClientID, a.OAuthClientSecret, a.OAuthAuthorizeURL, a.OAuthTokenURL, a.OAuthScopes,
+		a.OAuthClientID, legacyClientSecret, a.OAuthAuthorizeURL, a.OAuthTokenURL, a.OAuthScopes,
 		a.OllamaBaseURL, a.BaseURL, a.Transport, a.PresetSlug, a.ModelsURL,
 		a.AuthHeaderName, a.AuthHeaderValuePrefix, a.ExtraHeadersJSON, a.ExtraBodyJSON,
-		a.DefaultMaxTokens, a.ContextWindow, a.CompactionThreshold, a.ProviderContextWindow, a.ProviderMaxOutputTokens, a.TokenExchangeFormat, a.TokenRefreshFormat, a.CustomAuthConfigJSON, a.CustomAuthStateJSON, a.MixtureConfigJSON, a.AutoStartTasks, a.ModelCapabilitiesJSON,
-		nullStringArg(a.OAuthConnectionID), a.ID)
+		a.DefaultMaxTokens, a.ContextWindow, a.CompactionThreshold, a.ProviderContextWindow, a.ProviderMaxOutputTokens, a.TokenExchangeFormat, a.TokenRefreshFormat, a.CustomAuthConfigJSON, legacyState, a.MixtureConfigJSON, a.AutoStartTasks, a.ModelCapabilitiesJSON,
+		nullStringArg(a.OAuthConnectionID), customOAuthChild, a.ID)
 	if err != nil {
 		return fmt.Errorf("updating model config: %w", err)
 	}
@@ -1028,7 +1059,7 @@ func (r *LLMConfigRepo) Update(ctx context.Context, a *models.LLMConfig) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit update model config tx: %w", err)
 	}
-	if a.OAuthConnectionID == "" {
+	if a.OAuthConnectionID == "" && !customOAuthChild {
 		a.OAuthConfigRevision++
 	}
 	return nil

@@ -206,3 +206,26 @@ func TestLocalProviderOptionsCreateDiscoverableConnections(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderDefaultPreservesCredentialOwner(t *testing.T) {
+	_, e, repo := setupTestHandler(t)
+	ctx := t.Context()
+	owner := &models.LLMConfig{Name: "Custom OAuth", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, Model: "original", BaseURL: "https://example.com/v1", OAuthAccessToken: "access", OAuthRefreshToken: "refresh"}
+	require.NoError(t, repo.Create(ctx, owner))
+	conn, err := repo.AttachProviderConnection(ctx, owner.ID, owner.Name)
+	require.NoError(t, err)
+	require.NoError(t, repo.SaveProviderCatalog(ctx, conn.ID, []models.DiscoveredModel{{ID: "child", Visible: true}}, "live"))
+	before, err := repo.GetByID(ctx, owner.ID)
+	require.NoError(t, err)
+	rec := postForm(e, "/providers/"+conn.ID+"/default", url.Values{"model": {"child"}})
+	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+	current, err := repo.GetDefault(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "child", current.Model)
+	require.Equal(t, conn.ID, current.ProviderConnectionID)
+	require.Equal(t, "access", current.OAuthAccessToken)
+	after, err := repo.GetByID(ctx, owner.ID)
+	require.NoError(t, err)
+	require.Equal(t, before.DiscoveryFingerprint(), after.DiscoveryFingerprint())
+	require.Equal(t, before.OAuthConfigRevision, after.OAuthConfigRevision)
+}

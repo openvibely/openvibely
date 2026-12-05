@@ -522,6 +522,7 @@ var paramNames = map[string]map[string][]string{
 		"ReplaceLinkedOAuthConnectionWithProfileIfRevision": {"modelID", "connectionID", "expectedRevision", "provider", "accessToken", "refreshToken", "expiresAt", "accountID", "displayName", "principalHash"},
 		"SaveProviderCatalog":                               {"id", "catalog", "source"},
 		"SaveProviderCatalogIfCurrent":                      {"id", "catalog", "source", "fingerprint"},
+		"SetDefault":                                        {"id"},
 		"SetProviderDiscoveryError":                         {"id", "message"},
 		"SetProviderDiscoveryErrorIfCurrent":                {"id", "message", "fingerprint"},
 		"TransferDefaultAndDelete":                          {"deleteID", "newDefaultID"},
@@ -3985,6 +3986,13 @@ func (s *LLMConfigStore) SaveProviderCatalogIfCurrent(ctx context.Context, a1 st
 		return
 	}
 	return s.local.SaveProviderCatalogIfCurrent(ctx, a1, a2, a3, a4)
+}
+
+func (s *LLMConfigStore) SetDefault(ctx context.Context, a1 string) (r0 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "SetDefault", []any{a1}, func() []any { r0 = s.local.SetDefault(ctx, a1); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SetDefault(ctx, a1)
 }
 
 func (s *LLMConfigStore) SetProviderDiscoveryError(ctx context.Context, a1 string, a2 string) (r0 error) {

@@ -269,15 +269,7 @@ func (h *Handler) SetProviderDefault(c echo.Context) error {
 	}
 	for _, cfg := range configs {
 		if cfg.ProviderConnectionID == c.Param("id") && cfg.Model == c.FormValue("model") {
-			full, err := h.llmConfigRepo.GetByID(c.Request().Context(), cfg.ID)
-			if err != nil {
-				return err
-			}
-			if full == nil {
-				break
-			}
-			full.IsDefault = true
-			if err = h.llmConfigRepo.Update(c.Request().Context(), full); err != nil {
+			if err = h.llmConfigRepo.SetDefault(c.Request().Context(), cfg.ID); err != nil {
 				return err
 			}
 			return c.Redirect(http.StatusSeeOther, "/providers")
