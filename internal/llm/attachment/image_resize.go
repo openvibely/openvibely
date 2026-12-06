@@ -398,12 +398,15 @@ func encodeJPEG(src image.Image, quality int) ([]byte, error) {
 
 // discardAlpha operates on a privately owned image. Preserve the stored RGB
 // channels, including colors under fully transparent pixels, for JPEG output.
+// An opaque NRGBA raster is returned as an RGBA view over the same pixels, so
+// the JPEG encoder takes its RGBA fast path instead of per-pixel color boxing.
 func discardAlpha(src image.Image) image.Image {
 	switch img := src.(type) {
 	case *image.NRGBA:
 		for i := 3; i < len(img.Pix); i += 4 {
 			img.Pix[i] = 0xff
 		}
+		return &image.RGBA{Pix: img.Pix, Stride: img.Stride, Rect: img.Rect}
 	case *image.NRGBA64:
 		for i := 6; i < len(img.Pix); i += 8 {
 			img.Pix[i], img.Pix[i+1] = 0xff, 0xff
