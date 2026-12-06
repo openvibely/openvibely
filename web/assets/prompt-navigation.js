@@ -97,7 +97,7 @@
                 centers = entries.map(entry => railTop + entry.marker.offsetTop + entry.marker.offsetHeight / 2);
             }
             rail.dataset.wave = 'liquid';
-            const sigma = 21;
+            const sigma = 18;
             let needsMore = false;
             for (let i = 0; i < entries.length; i++) {
                 const entry = entries[i];
