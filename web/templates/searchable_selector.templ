@@ -191,7 +191,6 @@ templ searchableSelectorScript() {
 				options(root).forEach(function(option) {
 					var current = option.getAttribute('data-searchable-selector-id') === value;
 					option.setAttribute('aria-selected', current ? 'true' : 'false');
-					var marker = option.querySelector('[data-searchable-selector-current]'); if (marker) marker.textContent = current ? '✓' : '';
 					if (current) name = option.getAttribute('data-searchable-selector-name') || '';
 				});
 				var label = root.querySelector('[data-searchable-selector-current-label]'); if (label && name) label.textContent = name;
