@@ -25,8 +25,12 @@ func (h *Handler) pinValidationCatalog(ctx context.Context, servers []layout.Rem
 		snapshot, ok := r.projects[remoteSessionKey{userID, server.ID}]
 		if !ok || snapshot.at.IsZero() || time.Since(snapshot.at) >= 30*time.Second {
 			waiting[server.ID] = server.Name
+		}
+		if !ok {
 			continue
 		}
+		// A previous snapshot can confirm a new pin while it refreshes.
+		// Only a fresh snapshot can confirm absence and remove an old pin.
 		server.Projects = remoteProjectNames(snapshot.projects, server.Name)
 		loaded = append(loaded, server)
 	}
