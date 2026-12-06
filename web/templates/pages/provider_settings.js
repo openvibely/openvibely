@@ -124,12 +124,19 @@
   };
   // Alphabetical text with numeric portions descending; default status never affects order.
   function compareModelNames(a, b) {
-    const left = a.label.toLowerCase().match(/\d+|\D+/g) || [];
-    const right = b.label.toLowerCase().match(/\d+|\D+/g) || [];
+    const left = a.label.toLowerCase().match(/\d+(?:\.\d+)*|\D+/g) || [];
+    const right = b.label.toLowerCase().match(/\d+(?:\.\d+)*|\D+/g) || [];
     for (let i = 0; i < Math.min(left.length, right.length); i++) {
       if (left[i] === right[i]) continue;
-      const numeric = /^\d+$/.test(left[i]) && /^\d+$/.test(right[i]);
-      const order = numeric ? Number(right[i]) - Number(left[i]) : left[i].localeCompare(right[i]);
+      const numeric = /^\d/.test(left[i]) && /^\d/.test(right[i]);
+      let order = 0;
+      if (numeric) {
+        const aParts = left[i].split('.').map(Number), bParts = right[i].split('.').map(Number);
+        for (let j = 0; j < Math.max(aParts.length, bParts.length); j++) {
+          order = (bParts[j] || 0) - (aParts[j] || 0);
+          if (order) break;
+        }
+      } else order = left[i].localeCompare(right[i]);
       if (order) return order;
     }
     return right.length - left.length || a.label.localeCompare(b.label) || a.id.localeCompare(b.id);
