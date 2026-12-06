@@ -15,8 +15,11 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
-// EnsureGuest reuses the persisted bearer until expiration. Hosted has no guest
-// refresh grant: expiration requires issuance of a new credential.
+// GuestRenewalMargin avoids expiry races caused by network delay and clock skew.
+const GuestRenewalMargin = 5 * time.Minute
+
+// EnsureGuest reuses the persisted bearer until it approaches expiration.
+// Hosted has no guest refresh grant: renewal issues a new credential.
 func EnsureGuest(ctx context.Context, repo persistence.LLMConfigStore, cfg models.LLMConfig, client *http.Client) (models.LLMConfig, error) {
 	if repo == nil || !cfg.IsManagedGuest() || cfg.BaseURL != Origin+"/inference/v1" {
 		return cfg, fmt.Errorf("invalid guest connection")
@@ -39,7 +42,7 @@ func EnsureGuest(ctx context.Context, repo persistence.LLMConfigStore, cfg model
 		if err != nil {
 			return customauth.TokenSet{}, false, err
 		}
-		return customauth.TokenSet{AccessToken: current.OAuthAccessToken, ExpiresAt: current.OAuthExpiresAt}, current.OAuthAccessToken != "" && current.OAuthExpiresAt > time.Now().UnixMilli(), nil
+		return customauth.TokenSet{AccessToken: current.OAuthAccessToken, ExpiresAt: current.OAuthExpiresAt}, current.OAuthAccessToken != "" && current.OAuthExpiresAt > time.Now().Add(GuestRenewalMargin).UnixMilli(), nil
 	}
 	tokens, err := customauth.CoordinatedRefreshDistributed(ctx, fmt.Sprintf("guest:%p:%s:%d", repo, cfg.ProviderConnectionID, cfg.OAuthConfigRevision), repo, cfg.ID, observe, func() (customauth.TokenSet, error) {
 		existing, valid, err := observe()
@@ -50,6 +53,7 @@ func EnsureGuest(ctx context.Context, repo persistence.LLMConfigStore, cfg model
 		if err != nil {
 			return customauth.TokenSet{}, err
 		}
+		requestedAt := time.Now()
 		resp, err := client.Do(req)
 		if err != nil {
 			return customauth.TokenSet{}, fmt.Errorf("unable to connect to free models")
@@ -69,7 +73,7 @@ func EnsureGuest(ctx context.Context, repo persistence.LLMConfigStore, cfg model
 		if !strings.HasPrefix(data.AccessToken, "ovg_") || len(data.AccessToken) != 47 || data.TokenType != "Bearer" || data.ExpiresIn <= 0 || data.ExpiresIn > 31*24*3600 {
 			return customauth.TokenSet{}, fmt.Errorf("invalid guest credential response")
 		}
-		expiry := time.Now().Add(time.Duration(data.ExpiresIn) * time.Second).UnixMilli()
+		expiry := requestedAt.Add(time.Duration(data.ExpiresIn) * time.Second).UnixMilli()
 		updated, err := repo.UpdateCustomOAuthTokensIfRevision(ctx, cfg.ID, cfg.OAuthConfigRevision, data.AccessToken, "", expiry)
 		if err != nil {
 			return customauth.TokenSet{}, err

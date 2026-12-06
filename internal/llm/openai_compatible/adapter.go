@@ -180,7 +180,8 @@ func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaicl
 }
 
 // Guests use the same bounded request retry as OAuth accounts, but only issue
-// a replacement after expiration. A still-valid rejected token is not replaced.
+// a replacement near expiration. Rejected tokens outside the renewal window
+// are not replaced.
 func (a *Adapter) setGuestRecovery(client *openaiclient.Client, agent models.LLMConfig, issuer *http.Client) {
 	client.SetOAuthUnauthorizedHandler(func(ctx context.Context, tokenUsed string) (openaiclient.OAuthTokens, bool, error) {
 		fresh, err := managedinference.EnsureGuest(ctx, a.configRepo, agent, issuer)

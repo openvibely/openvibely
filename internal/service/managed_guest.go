@@ -32,7 +32,7 @@ func SyncManagedGuest(ctx context.Context, repo persistence.LLMConfigStore, clie
 		if cfg.OAuthNeedsReauth {
 			continue
 		}
-		if p.FetchedAt != nil && time.Since(*p.FetchedAt) < 6*time.Hour && cfg.OAuthExpiresAt > time.Now().UnixMilli() {
+		if p.FetchedAt != nil && time.Since(*p.FetchedAt) < 6*time.Hour && cfg.OAuthExpiresAt > time.Now().Add(managedinference.GuestRenewalMargin).UnixMilli() {
 			continue
 		}
 		fresh, err := managedinference.EnsureGuest(ctx, repo, *cfg, client)
