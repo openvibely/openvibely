@@ -2082,10 +2082,9 @@ func trimCompactionInputWithOverhead(inputItems []any, overhead int, model strin
 		return append([]any(nil), inputItems...), nil
 	}
 	safetyMargin := max(1024, contextWindow/50)
-	safeInputBudget := contextWindow - 16384 - safetyMargin
-	if safeInputBudget <= 0 {
-		return nil, llmcontracts.NewCategorizedError(llmcontracts.ErrorCompactionInputInfeasible, "OpenAI compaction preflight", fmt.Errorf("context window %d cannot reserve output and safety margin", contextWindow))
-	}
+	// This estimate guides best-effort trimming, not admission. The provider
+	// decides whether the remaining protected content fits its actual budget.
+	safeInputBudget := max(0, contextWindow-16384-safetyMargin)
 
 	itemTokens := make([]int, len(inputItems))
 	totalTokens := overhead
@@ -2125,13 +2124,10 @@ func trimCompactionInputWithOverhead(inputItems []any, overhead int, model strin
 		}
 
 		// Every removable group is gone. Keep protected messages intact and
-		// report infeasibility through the existing compaction error path.
+		// let the provider decide whether the compaction request fits.
 		break
 	}
 
-	if totalTokens+32 > safeInputBudget {
-		return nil, llmcontracts.NewCategorizedError(llmcontracts.ErrorCompactionInputInfeasible, "OpenAI compaction preflight", fmt.Errorf("trimmed compaction request exceeds safe budget %d", safeInputBudget))
-	}
 	trimmed := make([]any, 0, len(inputItems)-removedCount)
 	for i, item := range inputItems {
 		if removedItems[i] {

@@ -4093,26 +4093,17 @@ func TestIsCodexGeneratedInputItem_CoversToolCallTypes(t *testing.T) {
 }
 
 func TestTrimCompactionInputItemsToFitContextWindow_UsesConfiguredWindowForUnknownModel(t *testing.T) {
-	calls := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		http.Error(w, "must not be called", http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-	old := OpenAIAPIBaseURL
-	OpenAIAPIBaseURL = srv.URL + "/v1/"
-	defer func() { OpenAIAPIBaseURL = old }()
-
-	client := newHTTPTestAPIKeyClient("sk-test")
-	items := []any{map[string]any{"type": "message", "role": "user", "content": strings.Repeat("dense!", 2000)}}
-	_, _, err := client.compactAgenticInputItems(context.Background(), items, nil, &AgenticOptions{
-		Model: "unknown-first-party-model", ContextWindow: 4096, MaxOutputTokens: 1024,
-	}, false)
-	if err == nil || !llmcontracts.ErrorIs(err, llmcontracts.ErrorCompactionInputInfeasible) {
-		t.Fatalf("error = %v, want typed compaction infeasibility", err)
+	objective := agenticInputItem{"type": "message", "role": "user", "content": strings.Repeat("dense!", 2000)}
+	latest := agenticInputItem{"type": "message", "role": "user", "content": "latest"}
+	items := []any{objective, agenticInputItem{"type": "message", "role": "user", "content": "older removable message"}, latest}
+	got, err := trimCompactionInputItemsToFitContextWindow(items, nil, "", "unknown-first-party-model", 4096)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if calls != 0 {
-		t.Fatalf("legacy compact HTTP calls = %d, want zero", calls)
+	want, _ := json.Marshal([]any{objective, latest})
+	actual, _ := json.Marshal(got)
+	if string(actual) != string(want) {
+		t.Fatal("small configured window must remove eligible history but preserve protected messages")
 	}
 }
 
@@ -4142,10 +4133,11 @@ func TestTrimCompactionInputItemsToFitContextWindow_DoesNotOrphanProtectedToolPa
 		agenticInputItem{"type": "function_call", "call_id": "trailing", "name": "bash", "arguments": `{}`},
 	}
 	window := contextWindowForSafeInputBudget(estimateCompactionRequestTokens(items, nil, "") + 31)
-	_, err := trimCompactionInputItemsToFitContextWindow(items, nil, "", "unknown-model", window)
-	if llmcontracts.ErrorCategoryOf(err) != llmcontracts.ErrorCompactionInputInfeasible {
-		t.Fatalf("error = %v, want infeasible budget because the remaining output belongs to the protected call", err)
+	got, err := trimCompactionInputItemsToFitContextWindow(items, nil, "", "unknown-model", window)
+	if err != nil {
+		t.Fatal(err)
 	}
+	require.Equal(t, items, got, "preserve the original tool pair and the protected latest item intact")
 }
 
 func TestTrimCompactionInputItemsToFitContextWindow_TrimsTrailingFunctionCall(t *testing.T) {
@@ -4179,15 +4171,15 @@ func TestTrimCompactionInputItemsToFitContextWindow_TrimsTrailingFunctionCall(t 
 	}
 }
 
-func TestTrimCompactionInputItemsToFitContextWindow_RejectsOversizedProtectedMessage(t *testing.T) {
+func TestTrimCompactionInputItemsToFitContextWindow_PreservesOversizedProtectedMessage(t *testing.T) {
 	content := strings.Repeat("!", 2_664_043)
 	input := []any{agenticInputItem{"type": "message", "role": "user", "content": content}}
 	trimmed, err := trimCompactionInputItemsToFitContextWindow(input, nil, strings.Repeat("system", 1000), "gpt-5.3-codex")
-	if !llmcontracts.ErrorIs(err, llmcontracts.ErrorCompactionInputInfeasible) {
-		t.Fatalf("error = %v, want existing compaction infeasibility error", err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if trimmed != nil {
-		t.Fatal("infeasible request returned shortened history")
+	if len(trimmed) != 1 || trimmed[0].(map[string]any)["content"] != content {
+		t.Fatal("oversized protected message must be sent unchanged")
 	}
 	if input[0].(map[string]any)["content"] != content {
 		t.Fatal("protected message was modified")
