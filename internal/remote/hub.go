@@ -195,6 +195,7 @@ type Conn struct {
 
 	mu               sync.Mutex
 	ws               *websocket.Conn
+	writeGate        chan struct{}
 	ready            chan struct{}
 	pending          map[string]chan Frame
 	subs             map[string]*subscription
@@ -488,16 +489,61 @@ func (c *Conn) write(v any) error {
 	return c.writeContext(c.ctx, v)
 }
 
+// writeContext lets a caller stop waiting without cancelling an in-flight
+// write on the shared socket. Only the connection lifetime and write deadline
+// may interrupt that write, since websocket cancellation closes the socket.
 func (c *Conn) writeContext(parent context.Context, v any) error {
+	if err := parent.Err(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	ws := c.ws
+	if c.writeGate == nil {
+		c.writeGate = make(chan struct{}, 1)
+	}
+	gate := c.writeGate
 	c.mu.Unlock()
 	if ws == nil {
 		return ErrUnavailable
 	}
-	ctx, stop := context.WithTimeout(parent, 30*time.Second)
-	defer stop()
-	return wsjson.Write(ctx, ws, v)
+	queue, stopQueue := context.WithTimeout(c.ctx, 30*time.Second)
+	defer stopQueue()
+	select {
+	case gate <- struct{}{}:
+	case <-parent.Done():
+		return parent.Err()
+	case <-queue.Done():
+		return queue.Err()
+	}
+	if err := parent.Err(); err != nil {
+		<-gate
+		return err
+	}
+	// Encode before returning control to the caller, which may reuse v.
+	data, err := json.Marshal(v)
+	if err != nil {
+		<-gate
+		return err
+	}
+	if err := parent.Err(); err != nil {
+		<-gate
+		return err
+	}
+	done := make(chan error, 1)
+	go func() {
+		defer func() { <-gate }()
+		ctx, stop := context.WithTimeout(c.ctx, 30*time.Second)
+		defer stop()
+		done <- ws.Write(ctx, websocket.MessageText, data)
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-parent.Done():
+		return parent.Err()
+	case <-c.ctx.Done():
+		return c.ctx.Err()
+	}
 }
 
 func (c *Conn) waitReady(ctx context.Context) error {
@@ -588,7 +634,8 @@ func (c *Conn) Subscribe(ctx context.Context, cmd map[string]any) (<-chan Frame,
 			close(s.ch)
 		}
 		c.mu.Unlock()
-		_ = c.write(map[string]string{"op": "unsubscribe", "id": id})
+		// Cleanup must not delay a cancelled subscriber behind its own send.
+		go func() { _ = c.write(map[string]string{"op": "unsubscribe", "id": id}) }()
 	}
 	cmd["id"] = id
 	if err := c.writeContext(ctx, cmd); err != nil {
