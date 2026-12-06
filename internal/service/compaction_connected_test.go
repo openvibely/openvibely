@@ -85,9 +85,12 @@ func connectedModelServer(t *testing.T, transport string, handler http.Handler) 
 func TestConnectedOpenAICompactionLifecycle(t *testing.T) {
 	for _, transport := range []string{"http", "websocket", "http_v2", "websocket_v2"} {
 		for _, phase := range []string{"preturn", "inturn", "steering"} {
-			mediaCases := []string{"text", "image", "tool_image"}
+			mediaCases := []string{"text", "image", "tool_image", "image_history", "oversized_protected"}
 			for _, media := range mediaCases {
 				for _, outcome := range []string{"below_limit", "success", "failure"} {
+					if (media == "image_history" || media == "oversized_protected") && outcome == "below_limit" {
+						continue
+					}
 					t.Run(transport+"/"+phase+"/"+media+"/"+outcome, func(t *testing.T) {
 						stores := teststores.New(t).Stores
 						ctx, cancel := context.WithTimeout(compactionTestContext(), 30*time.Second)
@@ -125,6 +128,24 @@ func TestConnectedOpenAICompactionLifecycle(t *testing.T) {
 								map[string]any{"type": "function_call_output", "call_id": "previous_image", "output": "TOOL_CONNECTED"},
 								map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_image", "image_url": "data:image/png;base64," + strings.Repeat("A", 1000000)}}})
 						}
+						// Forty images exceed the 64K retention budget but fit the initial
+						// request. Oversized protected content arrives before compaction:
+						// as the original task, or as the latest assistant response.
+						oversized := ""
+						if media == "oversized_protected" {
+							oversized = "PROTECTED_START" + strings.Repeat("x", 800000) + "PROTECTED_END"
+						}
+						if media == "image_history" {
+							for i := 0; i < 40; i++ {
+								initial = append(initial, map[string]any{"type": "message", "role": "user", "content": []any{
+									map[string]any{"type": "input_text", "text": fmt.Sprintf("Screenshot %d", i)},
+									map[string]any{"type": "input_image", "image_url": "https://example.test/screenshot.png"},
+								}})
+							}
+						}
+						if media == "oversized_protected" && phase == "preturn" {
+							initial[0].(map[string]any)["content"] = oversized
+						}
 						native, _ := json.Marshal(initial)
 						handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 							raw, err := io.ReadAll(r.Body)
@@ -140,6 +161,11 @@ func TestConnectedOpenAICompactionLifecycle(t *testing.T) {
 							}
 							if restarted {
 								followups++
+								if media == "image_history" && strings.HasSuffix(transport, "_v2") && outcome == "success" {
+									count := strings.Count(text, `"input_image"`)
+									assert.Positive(t, count, "reload must preserve retained images")
+									assert.LessOrEqual(t, count, 34, "reload must not restore discarded images")
+								}
 								if strings.Contains(text, localContextCompactionInstruction) || strings.HasSuffix(r.URL.Path, "/compact") {
 									t.Error("follow-up unnecessarily compacted")
 									compactionServerError(w, 401, "stop", "stop")
@@ -164,6 +190,9 @@ func TestConnectedOpenAICompactionLifecycle(t *testing.T) {
 							}
 							if strings.HasSuffix(r.URL.Path, "/responses/compact") || strings.Contains(text, "compaction_trigger") {
 								compactions++
+								if media == "oversized_protected" && !strings.Contains(text, oversized) && !strings.Contains(text, "previous_response_id") {
+									t.Error("compaction shortened protected content")
+								}
 								// WebSocket v2 may refer to the preceding request rather
 								// than resend its image bytes.
 								if media == "tool_image" && !strings.Contains(text, "input_image") && !(sawToolImage && strings.Contains(text, "previous_response_id")) {
@@ -172,14 +201,21 @@ func TestConnectedOpenAICompactionLifecycle(t *testing.T) {
 								if outcome == "below_limit" {
 									t.Error("image or duplicate history triggered compaction")
 								}
-								if phase == "inturn" && !strings.Contains(text, "TOOL_CONNECTED") {
+								if phase == "inturn" && media != "oversized_protected" && !strings.Contains(text, "TOOL_CONNECTED") {
 									t.Error("compaction lost tool result")
+								}
+								if phase == "inturn" && media == "oversized_protected" && strings.Contains(text, "TOOL_CONNECTED") {
+									t.Error("oversized protected content should cause eligible tool history to be removed")
 								}
 								if strings.Contains(text, "STEER_CONNECTED") {
 									t.Error("pending steering consumed before compaction")
 								}
 								if outcome == "failure" {
-									compactionServerError(w, 400, "invalid_request_error", "context management failed")
+									if media == "oversized_protected" {
+										compactionServerError(w, 400, "context_length_exceeded", "maximum context length exceeded")
+									} else {
+										compactionServerError(w, 400, "invalid_request_error", "context management failed")
+									}
 									return
 								}
 								compacted := []any{map[string]any{"type": "compaction", "encrypted_content": "SAVED_CONNECTED"}}
@@ -213,7 +249,11 @@ func TestConnectedOpenAICompactionLifecycle(t *testing.T) {
 								if phase == "inturn" {
 									tool = file
 								}
-								compactionServerReply(rec, models.ProviderOpenAI, "FIRST_CONNECTED", tool)
+								reply := "FIRST_CONNECTED"
+								if media == "oversized_protected" {
+									reply += oversized
+								}
+								compactionServerReply(rec, models.ProviderOpenAI, reply, tool)
 								body := rec.Body.String()
 								if media == "tool_image" {
 									body = strings.ReplaceAll(body, `"name":"read_file"`, `"name":"view_image"`)
@@ -301,6 +341,12 @@ func TestConnectedOpenAICompactionLifecycle(t *testing.T) {
 						saved, readErr := stores.Executions.GetChatCompactionCheckpoint(ctx, "task", task.ID)
 						require.NoError(t, readErr)
 						require.NotNil(t, saved)
+						if media == "image_history" && strings.HasSuffix(transport, "_v2") && outcome == "success" {
+							imageCount := strings.Count(saved.ProviderStateJSON, `"input_image"`)
+							require.Positive(t, imageCount, "retain images that fit")
+							require.LessOrEqual(t, imageCount, 34, "images must fit the 64K retention budget")
+							require.Less(t, imageCount, 40, "discard images over budget before saving")
+						}
 						history, readErr := stores.Executions.ListByTaskChronological(ctx, task.ID)
 						require.NoError(t, readErr)
 						next := models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "NEXT_CONNECTED"}
