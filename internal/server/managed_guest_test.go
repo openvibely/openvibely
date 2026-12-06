@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/config"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
@@ -70,20 +71,46 @@ func TestStart_GuestSetupUsesFakeService(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	cfg.DatabaseDriver = teststores.Driver()
-	inst, err := Start(ctx, cfg, Options{GuestHTTPClient: fakeGuestHTTPClient(t)})
+	// Hold issuance until Start returns, exercising setup that outlasts the
+	// splash-screen wait without relying on machine speed.
+	ready := make(chan struct{})
+	client := fakeGuestHTTPClient(t)
+	transport := client.Transport
+	client.Transport = guestTestTransport(func(r *http.Request) (*http.Response, error) {
+		select {
+		case <-ready:
+			return transport.RoundTrip(r)
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		}
+	})
+	inst, err := Start(ctx, cfg, Options{GuestHTTPClient: client})
 	if err != nil {
 		t.Fatal(err)
 	}
-	inst.Shutdown()
+	defer inst.Shutdown()
+	close(ready)
 	backend := teststores.OpenBackend(t, cfg.DatabasePath, nil)
 	defer backend.Close()
-	selected, err := backend.Stores().LLMConfigs.GetDefault(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	waitCtx, stopWaiting := context.WithTimeout(ctx, 10*time.Second)
+	defer stopWaiting()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		selected, err := backend.Stores().LLMConfigs.GetDefault(waitCtx)
+		if err != nil {
+			t.Fatalf("read guest setup state: %v", err)
+		}
+		if selected != nil && selected.Model == "test-free-model" && selected.OAuthAccessToken == "ovg_"+strings.Repeat("t", 43) {
+			break
+		}
+		select {
+		case <-ticker.C:
+		case <-waitCtx.Done():
+			t.Fatal("timed out waiting for the fake guest credential and default model to be saved")
+		}
 	}
-	if selected == nil || selected.Model != "test-free-model" || selected.OAuthAccessToken != "ovg_"+strings.Repeat("t", 43) {
-		t.Fatal("startup did not persist the fake guest credential and select its free model")
-	}
+
 }
 
 // No client is supplied: the test-only factory would fail if startup tried
