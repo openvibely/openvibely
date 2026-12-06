@@ -98,6 +98,15 @@ func TestCapturedProviderResponses(t *testing.T) {
 		require.Equal(t, "gemini-4-hydrogen-high", m.EffortModels["high"])
 		require.Positive(t, m.ContextWindow)
 		require.False(t, catalogModel(t, list, "tab_flash_lite_preview").Visible)
+		require.Equal(t, "medium", m.DefaultEffort, "other groups retain their own default")
+		neon := catalogModel(t, list, "gemini-4-neon")
+		require.Equal(t, "high", neon.DefaultEffort)
+		raw, err := json.Marshal(neon)
+		require.NoError(t, err)
+		cfg := models.LLMConfig{Provider: models.ProviderGemini, Model: neon.ID, ProviderConnectionID: "account", DiscoveredModelJSON: string(raw)}
+		require.Equal(t, "gemini-4-neon-high", neon.EffortModels[cfg.EffectiveEffort()])
+		cfg.ReasoningEffort = "low"
+		require.Equal(t, "gemini-4-neon-low", neon.EffortModels[cfg.EffectiveEffort()], "explicit user selection wins")
 	})
 }
 
@@ -142,8 +151,8 @@ func TestBundledCatalogMatchesCapturedResponses(t *testing.T) {
 					}
 					require.Equal(t, levels, got.ReasoningEfforts, want.ID)
 				}
-				// Anthropic does not supply defaults; Neon High is Google's account default.
-				if want.DefaultEffort != "" && want.ID != "gemini-4-neon" {
+				// Anthropic does not supply defaults.
+				if want.DefaultEffort != "" {
 					require.Equal(t, want.DefaultEffort, got.DefaultEffort, want.ID)
 				}
 				if want.SupportsSearch != nil {

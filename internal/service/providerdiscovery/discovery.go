@@ -615,6 +615,12 @@ func (c Client) googleOAuth(ctx context.Context, cfg models.LLMConfig, h http.He
 				if variants["medium"] != "" {
 					combined.DefaultEffort = "medium"
 				}
+				for effort, variant := range variants {
+					if variant == d.Default {
+						combined.DefaultEffort = effort
+						break
+					}
+				}
 				out = append(out, combined)
 			}
 		}
