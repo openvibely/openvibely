@@ -213,8 +213,8 @@ func TestClaudeCodeMaxOutputTokensOverrideClampsToUpperLimit(t *testing.T) {
 	if got := claudeCodeMaxOutputTokens("claude-opus-4-7"); got != 128000 {
 		t.Fatalf("opus 4.7 override = %d, want 128000", got)
 	}
-	if got := claudeCodeMaxOutputTokens("claude-sonnet-4-6"); got != 64000 {
-		t.Fatalf("sonnet 4.6 override = %d, want 64000", got)
+	if got := claudeCodeMaxOutputTokens("claude-sonnet-4-6"); got != 128000 {
+		t.Fatalf("sonnet 4.6 override = %d, want 128000", got)
 	}
 }
 
@@ -228,7 +228,7 @@ func TestClaudeCodeMaxOutputTokensOverrideUsesParseIntSemantics(t *testing.T) {
 		{"numeric prefix", "20000extra", 20000},
 		{"leading whitespace", " 20000", 20000},
 		{"plus sign", "+20000", 20000},
-		{"positive overflow caps", "999999999999999999999999999999999999999999", 64000},
+		{"positive overflow caps", "999999999999999999999999999999999999999999", 128000},
 		{"negative prefix falls back", "-1", 32000},
 		{"invalid falls back", "not-a-number", 32000},
 	}
