@@ -119,29 +119,43 @@
     const error = form.querySelector('[data-provider-error]');
     error.textContent = '';
     const submit = event.submitter;
-    const label = submit?.textContent;
-    const controls = [...dialog.querySelectorAll('input, select, textarea, button')].filter(el => !el.disabled);
+    const label = form._providerSaveLabel || submit?.textContent;
+    form._providerSaveLabel = label;
+    const controls = form._providerSaveControls || [...dialog.querySelectorAll('input, select, textarea, button')].filter(el => !el.disabled);
+    form._providerSaveControls = controls;
     dialog._providerSaving = true;
     dialog.setAttribute('aria-busy', 'true');
     controls.forEach(el => { el.disabled = true; });
-    if (submit) submit.textContent = 'Saving…';
+    if (submit) submit.textContent = form._providerSaved ? 'Refreshing…' : 'Saving…';
     try {
-      const response = await fetch(actionURL(new URL(form.action).pathname), {method:'POST', body});
-      if (!response.ok) {
-        let message = 'Could not save. Please retry.';
-        try { const data = await response.json(); message = data.message || data.error || message; } catch (_) {}
-        throw Error(message);
+      if (!form._providerSaved) {
+        // Do not follow the success redirect: loading the cards is a separate step.
+        const response = await fetch(actionURL(new URL(form.action).pathname), {method:'POST', body, redirect:'manual'});
+        if (!response.ok && response.type !== 'opaqueredirect') {
+          let message = 'Could not save. Please retry.';
+          try { const data = await response.json(); message = data.message || data.error || message; } catch (_) {}
+          throw Error(message);
+        }
+        form._providerSaved = true;
+        if (form.elements.oauth_setup_session) form.elements.oauth_setup_session.value = '';
       }
-      if (form.elements.oauth_setup_session) form.elements.oauth_setup_session.value = '';
       if (window.htmx && document.getElementById('main-content')) await window.htmx.ajax('GET', actionURL('/providers'), {target:'#main-content', swap:'innerHTML'});
       else window.location.assign(actionURL('/providers'));
+      form._providerSaved = false;
       dialog.close();
-    } catch (e) { error.textContent = e.message; }
+    } catch (e) { error.textContent = form._providerSaved ? 'Account saved; couldn’t refresh the page. Retry the page refresh.' : e.message; }
     finally {
       dialog._providerSaving = false;
       dialog.removeAttribute('aria-busy');
       controls.forEach(el => { el.disabled = false; });
-      if (submit) submit.textContent = label;
+      if (form._providerSaved) {
+        form.querySelectorAll('input, select, textarea, button').forEach(el => { el.disabled = true; });
+        if (submit) { submit.disabled = false; submit.textContent = 'Refresh page'; }
+      } else {
+        delete form._providerSaveControls;
+        delete form._providerSaveLabel;
+        if (submit) submit.textContent = label;
+      }
     }
   };
   root.querySelectorAll('dialog').forEach(dialog => {
@@ -151,7 +165,7 @@
     dialog.addEventListener('close', () => {
       if (dialog.open) return;
       dialog.querySelectorAll('form').forEach(form => {
-        if (!form.elements.oauth_setup_session) return;
+        if (form._providerSaved || !form.elements.oauth_setup_session) return;
         window.ovProviderCancel(form);
         if (form.matches('[data-provider-create]')) window.ovProviderForm(form);
       });
