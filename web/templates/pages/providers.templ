@@ -77,7 +77,7 @@ templ ProvidersContent(connections []models.ProviderConnection, options ...bool)
 						<div class="absolute top-4 right-4" onclick="event.stopPropagation()">
 							@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for " + p.Name}) {
 								<li><button type="button" data-provider-id={ p.ID } onclick="window.ovProviderEdit(this.dataset.providerId)">Edit</button></li>
-								<li><form method="post" action={ templ.SafeURL("/providers/" + p.ID + "/refresh") }><button type="submit">Refresh models</button></form></li>
+								<li><form method="post" action={ templ.SafeURL("/providers/" + p.ID + "/refresh") }><button type="submit" class="ov-menu-option w-full">Refresh models</button></form></li>
 								if p.AuthMethod==models.AuthMethodOAuth {
 									<li><button type="button" data-provider-id={ p.ID } onclick="window.ovProviderEdit(this.dataset.providerId, true)">Reconnect</button></li>
 								}
