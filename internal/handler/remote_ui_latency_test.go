@@ -34,6 +34,13 @@ func TestLocalUIPagesDoNotWaitForUnresponsiveRemote(t *testing.T) {
 	proxy := httputil.NewSingleHostReverseProxy(base)
 	var stalled atomic.Bool
 	var reads atomic.Int32
+	var projectionChanges atomic.Int32
+	hub := te.h.remoteHub()
+	onChange := hub.OnProjectionChange
+	hub.OnProjectionChange = func(user, server string) {
+		onChange(user, server)
+		projectionChanges.Add(1)
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/events/ws" {
 			proxy.ServeHTTP(w, r)
@@ -111,8 +118,13 @@ func TestLocalUIPagesDoNotWaitForUnresponsiveRemote(t *testing.T) {
 		})
 	}
 	require.Eventually(t, func() bool { return reads.Load() > 0 }, time.Second, 5*time.Millisecond)
-	// Allow the background read to detect the outage; the picker must retain names.
-	require.Eventually(t, func() bool { return te.h.remoteHub().Get(models.BootstrapUserID, sid).ProjectionUnhealthy() }, 3*time.Second, 10*time.Millisecond)
+	// A failed read must not mark a still-connected peer offline. Cached data
+	// remains usable while the read backs off independently.
+	require.Eventually(t, func() bool { return projectionChanges.Load() > 0 }, 3*time.Second, 10*time.Millisecond)
+	require.False(t, te.h.remoteDown(te.ctx, sid))
+	// Actual connection loss still shows cached project names as offline.
+	te.h.remoteHub().Close(models.BootstrapUserID, sid)
+
 	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
 	groups := te.h.navigationServers(ctx, te.h.remoteServerGroups(ctx))
 	require.Len(t, groups, 1)

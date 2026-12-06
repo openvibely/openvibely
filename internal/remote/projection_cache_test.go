@@ -110,13 +110,18 @@ func TestCachedProjectionsDoNotWaitForStalledRemote(t *testing.T) {
 	// A different server refreshes independently while the first is stuck.
 	readNow(fast)
 	eventuallyProjection(t, func() bool { _, status, err := readNow(fast); return err == nil && !status.Stale() })
-	eventuallyProjection(t, slow.ProjectionUnhealthy)
-	start := time.Now()
-	if _, err := slow.Act(context.Background(), Action{}); err != ErrUnavailable {
-		t.Fatal("known unavailable remote accepted an action")
-	}
-	if time.Since(start) > 100*time.Millisecond {
-		t.Fatal("action waited on known unavailable remote")
+	eventuallyProjection(t, func() bool {
+		slow.mu.Lock()
+		defer slow.mu.Unlock()
+		for _, entry := range slow.projections {
+			if entry.failed && !entry.refreshing {
+				return true
+			}
+		}
+		return false
+	})
+	if !slow.Connected() {
+		t.Fatal("failed projection disconnected responsive socket")
 	}
 	for i := 0; i < 20; i++ {
 		readNow(slow)
@@ -133,7 +138,7 @@ func TestCachedProjectionsDoNotWaitForStalledRemote(t *testing.T) {
 	slow.mu.Unlock()
 	readNow(slow)
 	eventuallyProjection(t, func() bool { _, status, err := readNow(slow); return err == nil && !status.Stale() })
-	if slow.ProjectionUnhealthy() {
+	if !slow.Connected() {
 		t.Fatal("recovered remote still unhealthy")
 	}
 	// A warm projection remains readable, explicitly stale, during another outage.
@@ -193,12 +198,12 @@ func TestProjectionDenialDiscardsCachedData(t *testing.T) {
 	conn.mu.Unlock()
 	readNow()
 	eventuallyProjection(t, func() bool { return readNow() != nil })
-	if conn.ProjectionUnhealthy() {
+	if !conn.Connected() {
 		t.Fatal("permission denial is not a connection failure")
 	}
 }
 
-func TestLiveReadRecoversProjectionFailure(t *testing.T) {
+func TestOlderProjectionTimeoutDoesNotBlockResponsiveRemote(t *testing.T) {
 	var changes atomic.Int32
 	hub := &Hub{OnProjectionChange: func(string, string) { changes.Add(1) }}
 	var stalled atomic.Bool
@@ -207,46 +212,26 @@ func TestLiveReadRecoversProjectionFailure(t *testing.T) {
 	conn := projectionPeer(t, hub, "box", &stalled, &calls, nil)
 	ctx, status := WithCachedProjections(context.Background())
 	_, _ = conn.cachedProjection(ctx, Read{Store: "Alerts", Method: "CountUnread"}, status)
-	eventuallyProjection(t, func() bool { return conn.ProjectionUnhealthy() && changes.Load() == 1 })
-
-	// Another timed-out live read must not falsely restore availability.
-	failed, cancelFailed := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancelFailed()
-	if _, err := conn.Call(failed, Read{Store: "Tasks", Method: "GetByID"}); err == nil {
-		t.Fatal("stalled live read unexpectedly succeeded")
-	}
-	if !conn.ProjectionUnhealthy() {
-		t.Fatal("failed live read cleared outage")
-	}
-
+	eventuallyProjection(t, func() bool { return calls.Load() == 1 })
+	// The newer live read succeeds before the older background check times out.
 	stalled.Store(false)
-	live, cancel := context.WithTimeout(context.Background(), time.Second)
+	live, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := conn.Call(live, Read{Store: "Tasks", Method: "GetByID"}); err != nil {
 		t.Fatal(err)
 	}
-	if conn.ProjectionUnhealthy() {
-		t.Fatal("successful live read left remote blocked")
+	eventuallyProjection(t, func() bool { return changes.Load() == 1 })
+	if !conn.Connected() {
+		t.Fatal("older timeout marked working remote unavailable")
 	}
-	if changes.Load() != 2 {
-		t.Fatalf("recovery did not notify UI once: %d", changes.Load())
-	}
-
-	// Recovery re-enables actions without waiting for the failed cache's retry.
 	if _, err := conn.Act(live, Action{}); err != nil {
-		t.Fatalf("action still blocked: %v", err)
-	}
-	if _, err := conn.Call(live, Read{Store: "Tasks", Method: "GetByID"}); err != nil {
-		t.Fatal(err)
-	}
-	if changes.Load() != 2 {
-		t.Fatal("healthy reads emitted redundant recovery notifications")
+		t.Fatalf("action blocked by unrelated read timeout: %v", err)
 	}
 	conn.mu.Lock()
 	defer conn.mu.Unlock()
 	for _, entry := range conn.projections {
 		if !entry.failed || entry.valid || entry.backoff == 0 {
-			t.Fatal("live read incorrectly marked unrelated cached data fresh")
+			t.Fatal("failed projection must remain stale and retry independently")
 		}
 	}
 }
