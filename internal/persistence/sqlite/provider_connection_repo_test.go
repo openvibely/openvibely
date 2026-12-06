@@ -230,3 +230,48 @@ func TestProviderHiddenDefaultStillCountsAsConfigured(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, configured, "discovery visibility must not disable an existing default")
 }
+
+func TestConcurrentProviderCreationRejectsDuplicateNames(t *testing.T) {
+	ctx := t.Context()
+	repo := NewLLMConfigRepo(testutil.NewTestDB(t))
+	configs := []*models.LLMConfig{
+		{Name: "seed-a", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, Model: "test"},
+		{Name: "seed-b", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, Model: "test"},
+	}
+	for _, cfg := range configs {
+		require.NoError(t, repo.Create(ctx, cfg))
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for i, cfg := range configs {
+		go func(id, name string) {
+			<-start
+			_, err := repo.AttachProviderConnection(ctx, id, name)
+			results <- err
+		}(cfg.ID, []string{"Backup", " backup "}[i])
+	}
+	close(start)
+	successes, conflicts := 0, 0
+	for range configs {
+		err := <-results
+		if err == nil {
+			successes++
+		} else {
+			require.ErrorIs(t, err, persistence.ErrProviderNameConflict)
+			conflicts++
+		}
+	}
+	require.Equal(t, 1, successes)
+	require.Equal(t, 1, conflicts)
+	connections, err := repo.ListProviderConnections(ctx)
+	require.NoError(t, err)
+	require.Len(t, connections, 1)
+	for _, cfg := range configs {
+		saved, err := repo.GetByID(ctx, cfg.ID)
+		require.NoError(t, err)
+		if saved.ProviderConnectionID == "" {
+			_, err = repo.AttachProviderConnection(ctx, cfg.ID, "Other")
+			require.NoError(t, err, "rejected creation must leave no partial connection")
+		}
+	}
+}

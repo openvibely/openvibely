@@ -6,6 +6,8 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
+var ErrProviderNameConflict = errors.New("Choose a distinct connection name")
+
 var ErrProviderDiscoveryStale = errors.New("provider changed during discovery")
 
 // ProviderConnectionStore owns catalog snapshots and stable model identities.

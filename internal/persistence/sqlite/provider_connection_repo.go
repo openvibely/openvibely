@@ -80,6 +80,10 @@ func (r *LLMConfigRepo) AttachProviderConnection(ctx context.Context, configID, 
 		if _, err = tx.ExecContext(ctx, `INSERT INTO provider_connections(id,name,config_id) VALUES(?,?,?)`, existing, name, configID); err != nil {
 			return nil, err
 		}
+		// Validate under the same write lock as insertion; conflicts roll back the new row.
+		if err = validateProviderRename(ctx, tx, existing, name); err != nil {
+			return nil, err
+		}
 		if oauth != "" {
 			if _, err = tx.ExecContext(ctx, `UPDATE oauth_connections SET name=? WHERE id=?`, name, oauth); err != nil {
 				return nil, err
@@ -152,7 +156,7 @@ func validateProviderRename(ctx context.Context, tx sqlExecutor, id, name string
 			return err
 		}
 		if strings.EqualFold(strings.TrimSpace(existing), name) {
-			return fmt.Errorf("Choose a distinct connection name")
+			return persistence.ErrProviderNameConflict
 		}
 	}
 	return rows.Err()
