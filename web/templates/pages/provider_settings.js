@@ -43,6 +43,16 @@
   window.ovProviderForm = function(form) {
     const kind = form.elements.provider.value;
     const local = ['ollama','lmstudio','vllm','sglang','litellm','local'].includes(kind);
+    const compatible = ['openvibely','lmstudio','vllm','sglang','litellm','local'].includes(kind);
+    const names = Array.from(root.querySelectorAll('[data-provider-card]')).filter(card =>
+      compatible ? card.dataset.providerType === 'openai_compatible' && card.dataset.providerPreset === kind : card.dataset.providerType === kind
+    ).map(card => card.dataset.providerName.trim().toLowerCase());
+    const name = form.elements.name;
+    name.required = names.length > 0;
+    name.placeholder = names.length ? '' : form.elements.provider.selectedOptions[0].textContent;
+    form.querySelector('[data-provider-name-label]').textContent = names.length ? 'Name' : 'Name (optional)';
+    name.oninput = () => name.setCustomValidity(names.includes(name.value.trim().toLowerCase()) ? 'Choose a distinct connection name' : '');
+    name.oninput();
     const managed = kind === 'openvibely';
     const auth = form.elements.auth_method;
     if (local) auth.value = 'api_key';

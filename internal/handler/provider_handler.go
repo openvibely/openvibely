@@ -180,7 +180,7 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 		return echo.NewHTTPError(400, "Invalid connection")
 	}
 	name := strings.TrimSpace(c.FormValue("name"))
-	if name == "" || len(name) > 160 {
+	if len(name) > 160 {
 		return echo.NewHTTPError(400, "Enter an account name of 1–160 characters")
 	}
 	auth := models.AuthMethod(c.FormValue("auth_method"))
@@ -239,6 +239,27 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 		}
 	default:
 		return echo.NewHTTPError(400, "Unsupported provider")
+	}
+	connections, err := h.llmConfigRepo.ListProviderConnections(c.Request().Context())
+	if err != nil {
+		return err
+	}
+	for _, existing := range connections {
+		if existing.Provider != cfg.Provider || (cfg.Provider == models.ProviderOpenAICompatible && existing.PresetSlug != cfg.PresetSlug) {
+			continue
+		}
+		if name == "" {
+			return echo.NewHTTPError(400, "Enter a name for this additional connection")
+		}
+		if strings.EqualFold(strings.TrimSpace(existing.Name), name) {
+			return echo.NewHTTPError(400, "Choose a distinct connection name")
+		}
+	}
+	if name == "" {
+		name = map[string]string{
+			"openvibely": "OpenVibely", "openai": "OpenAI", "anthropic": "Anthropic", "gemini": "Google Gemini",
+			"ollama": "Ollama", "lmstudio": "LM Studio", "vllm": "vLLM", "sglang": "SGLang", "litellm": "LiteLLM", "local": "Custom endpoint",
+		}[kind]
 	}
 	var setupKey string
 	if cfg.AuthMethod == models.AuthMethodOAuth {
