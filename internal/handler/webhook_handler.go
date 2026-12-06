@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -196,8 +197,26 @@ func (h *Handler) createWebhookTaskWithUniqueTitle(ctx context.Context, task *mo
 			return err
 		}
 		baseTitle := task.Title
-		for i := 2; i <= 100; i++ {
+		// Probe sequential suffixes first so ordinary collisions keep their
+		// familiar "(n)" titles. The probe count is fixed, so the cost of a
+		// collision does not grow with the project's task history.
+		for i := 2; i <= webhookTitleSequentialSuffixLimit; i++ {
 			task.Title = fmt.Sprintf("%s (%d)", baseTitle, i)
+			if retryErr := h.taskRepo.Create(ctx, task); retryErr == nil {
+				return nil
+			} else if !errors.Is(retryErr, persistence.ErrDuplicateTask) {
+				return retryErr
+			}
+		}
+		// Sequential titles are exhausted for this base title. Fall back to
+		// random suffixes, which are collision-resistant. The database
+		// uniqueness constraint still resolves any concurrent collision.
+		for i := 0; i < webhookTitleRandomSuffixAttempts; i++ {
+			suffix, randErr := randomWebhookTitleSuffix()
+			if randErr != nil {
+				return randErr
+			}
+			task.Title = fmt.Sprintf("%s (%s)", baseTitle, suffix)
 			if retryErr := h.taskRepo.Create(ctx, task); retryErr == nil {
 				return nil
 			} else if !errors.Is(retryErr, persistence.ErrDuplicateTask) {
@@ -207,6 +226,19 @@ func (h *Handler) createWebhookTaskWithUniqueTitle(ctx context.Context, task *mo
 		return err
 	}
 	return nil
+}
+
+const (
+	webhookTitleSequentialSuffixLimit = 100
+	webhookTitleRandomSuffixAttempts  = 5
+)
+
+func randomWebhookTitleSuffix() (string, error) {
+	b := make([]byte, 4)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generating webhook task title suffix: %w", err)
+	}
+	return hex.EncodeToString(b), nil
 }
 
 func verifyWebhookAuth(req *http.Request, secret string, body []byte) bool {
