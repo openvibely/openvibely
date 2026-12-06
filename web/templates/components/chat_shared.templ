@@ -8156,12 +8156,11 @@ func pickerDefaultDetail(agents []models.LLMConfig, defaultID string) string {
 	if agent.ID == "" {
 		return ""
 	}
-	detail := pickerProvider(agent)
- if agent.ProviderConnectionName != "" { detail += " · " + agent.ProviderConnectionName }
-	if agent.Model != "" {
-		detail += " · " + agent.Model
+	connection := strings.TrimSpace(agent.ProviderConnectionName)
+	if connection == "" {
+		connection = pickerProvider(agent)
 	}
-	return detail
+	return pickerModelLabel(agent) + " · " + connection
 }
 
 func chatAuthorLabel(ctx context.Context, role string, author []string) string {
