@@ -1059,6 +1059,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/providers/:id/rename", h.RenameProvider)
 	e.POST("/providers/:id/remove", h.DeleteProvider)
 	e.POST("/providers/:id/api-key", h.UpdateProviderKey)
+	e.POST("/providers/:id/oauth", h.SaveProviderOAuth)
 	e.POST("/providers/:id/default", h.SetProviderDefault)
 	e.POST("/models", h.CreateModel)
 	e.GET("/models/:id/edit-details", h.GetModelEditDetails)
