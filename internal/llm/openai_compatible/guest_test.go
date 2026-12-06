@@ -124,3 +124,70 @@ func TestManagedGuestUpgradeRefreshesExistingModel(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "renewed-account", saved.OAuthAccessToken)
 }
+
+func TestManagedGuestExpirationBetweenToolCalls(t *testing.T) {
+	for _, failure := range []string{"expired", "revoked", "unexpired", "retry-revoked"} {
+		t.Run(failure, func(t *testing.T) {
+			ctx := t.Context()
+			repo := teststores.New(t).Stores.LLMConfigs
+			cfg := models.LLMConfig{Name: "Guest", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, PresetSlug: "openvibely", BaseURL: managedinference.Origin + "/inference/v1", OAuthScopes: "openvibely:guest", Model: "free", Transport: "chat_completions", OAuthAccessToken: "ovg_" + strings.Repeat("a", 43), OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
+			require.NoError(t, repo.Create(ctx, &cfg))
+			adapter := NewWithConfigRepo(repo, nil, nil)
+			client, finalize, err := adapter.client(ctx, cfg)
+			require.NoError(t, err)
+			issued, calls := 0, 0
+			replacement := "ovg_" + strings.Repeat("b", 43)
+			issuer := &http.Client{Transport: guestTestTransport(func(r *http.Request) (*http.Response, error) {
+				issued++
+				assert.Equal(t, "/inference/guest/token", r.URL.Path)
+				return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"access_token":%q,"token_type":"Bearer","expires_in":2592000}`, replacement)))}, nil
+			})}
+			adapter.setGuestRecovery(client, cfg, issuer)
+			client.SetHTTPClient(managedinference.GuestHTTPClient(&http.Client{Transport: guestTestTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				status := 200
+				body := "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+				if calls == 1 {
+					body = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-1\",\"type\":\"function\",\"function\":{\"name\":\"inspect\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n"
+				} else if calls == 2 || failure == "retry-revoked" {
+					status = 401
+					code := "invalid_token"
+					if failure == "revoked" || (failure == "retry-revoked" && calls == 3) {
+						code = "guest_revoked"
+					}
+					body = fmt.Sprintf(`{"error":{"code":%q}}`, code)
+				}
+				if calls <= 2 {
+					assert.Equal(t, "Bearer "+cfg.OAuthAccessToken, r.Header.Get("Authorization"))
+				} else {
+					assert.Equal(t, "Bearer "+replacement, r.Header.Get("Authorization"))
+				}
+				return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}, repo, cfg))
+			_, err = client.SendCompletions(ctx, "inspect", &openaiclient.CompletionsOptions{Model: "free", ManagedInference: true, SkipDefaultTools: true, MaxTurns: 3, MaxOutputTokens: 100, FinalizeRequest: finalize, ExtraTools: []openaiclient.ToolDefinition{{Name: "inspect", Description: "inspect", Parameters: json.RawMessage(`{"type":"object","properties":{}}`)}}, ToolExecutor: func(context.Context, string, json.RawMessage) (string, bool, error) {
+				if failure != "unexpired" {
+					ok, err := repo.UpdateCustomOAuthTokensIfRevision(ctx, cfg.ID, cfg.OAuthConfigRevision, cfg.OAuthAccessToken, "", time.Now().Add(-time.Minute).UnixMilli())
+					require.NoError(t, err)
+					require.True(t, ok)
+				}
+				return "checked", false, nil
+			}})
+			if failure == "expired" {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+			saved, loadErr := repo.GetByID(ctx, cfg.ID)
+			require.NoError(t, loadErr)
+			if failure == "expired" || failure == "retry-revoked" {
+				require.Equal(t, 1, issued)
+				require.Equal(t, 3, calls)
+				require.Equal(t, replacement, saved.OAuthAccessToken)
+			} else {
+				require.Zero(t, issued)
+				require.Equal(t, 2, calls)
+			}
+			require.Equal(t, failure == "revoked" || failure == "retry-revoked", saved.OAuthNeedsReauth)
+		})
+	}
+}

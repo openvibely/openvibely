@@ -123,7 +123,8 @@ func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaicl
 			if err != nil {
 				return nil, nil, err
 			}
-			client = openaiclient.NewWithCompatibleAPIKey(agent.OAuthAccessToken, agent.BaseURL, "Authorization", "Bearer ")
+			client = openaiclient.NewWithCompatibleOAuthToken(agent.OAuthAccessToken, "", agent.OAuthExpiresAt, agent.BaseURL)
+			a.setGuestRecovery(client, agent, llmcustomauth.NewHTTPClient(10*time.Second, false))
 			break
 		}
 		agent, err = a.ensureFreshOAuth(ctx, agent, false, "")
@@ -176,6 +177,21 @@ func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaicl
 		return llmcustomauth.PrepareRequest(req, body, cfg, state, token)
 	}
 	return client, finalize, nil
+}
+
+// Guests use the same bounded request retry as OAuth accounts, but only issue
+// a replacement after expiration. A still-valid rejected token is not replaced.
+func (a *Adapter) setGuestRecovery(client *openaiclient.Client, agent models.LLMConfig, issuer *http.Client) {
+	client.SetOAuthUnauthorizedHandler(func(ctx context.Context, tokenUsed string) (openaiclient.OAuthTokens, bool, error) {
+		fresh, err := managedinference.EnsureGuest(ctx, a.configRepo, agent, issuer)
+		if err != nil {
+			return openaiclient.OAuthTokens{}, false, err
+		}
+		if fresh.OAuthAccessToken == tokenUsed {
+			return openaiclient.OAuthTokens{}, false, nil
+		}
+		return openaiclient.OAuthTokens{AccessToken: fresh.OAuthAccessToken, ExpiresAt: fresh.OAuthExpiresAt}, true, nil
+	})
 }
 
 func (a *Adapter) currentOAuthAgent(ctx context.Context, snapshot models.LLMConfig) (models.LLMConfig, error) {

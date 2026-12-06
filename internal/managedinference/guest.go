@@ -128,7 +128,9 @@ func (t guestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		} `json:"error"`
 	}
 	if json.Unmarshal(body, &data) == nil && data.Error.Code == "guest_revoked" {
-		_, err = t.repo.MarkManagedGuestRevoked(req.Context(), t.cfg.ID, t.cfg.OAuthConfigRevision, t.cfg.OAuthAccessToken)
+		// A running client may have replaced its bearer since this transport
+		// was created. Bind revocation to the token used on this request.
+		_, err = t.repo.MarkManagedGuestRevoked(req.Context(), t.cfg.ID, t.cfg.OAuthConfigRevision, strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "))
 		if err != nil {
 			resp.Body.Close()
 			return nil, fmt.Errorf("could not save guest revocation: %w", err)
