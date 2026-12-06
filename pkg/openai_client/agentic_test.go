@@ -4179,20 +4179,18 @@ func TestTrimCompactionInputItemsToFitContextWindow_TrimsTrailingFunctionCall(t 
 	}
 }
 
-func TestTrimCompactionInputItemsToFitContextWindow_BoundsSingleProtectedMessage(t *testing.T) {
-	input := []any{agenticInputItem{"type": "message", "role": "user", "content": strings.Repeat("!", 2_664_043)}}
+func TestTrimCompactionInputItemsToFitContextWindow_RejectsOversizedProtectedMessage(t *testing.T) {
+	content := strings.Repeat("!", 2_664_043)
+	input := []any{agenticInputItem{"type": "message", "role": "user", "content": content}}
 	trimmed, err := trimCompactionInputItemsToFitContextWindow(input, nil, strings.Repeat("system", 1000), "gpt-5.3-codex")
-	if err != nil {
-		t.Fatal(err)
+	if !llmcontracts.ErrorIs(err, llmcontracts.ErrorCompactionInputInfeasible) {
+		t.Fatalf("error = %v, want existing compaction infeasibility error", err)
 	}
-	limit := 272000 - 16384 - max(1024, 272000/50)
-	if got := estimateCompactionRequestTokens(trimmed, nil, strings.Repeat("system", 1000)) + 32; got > limit {
-		t.Fatalf("compaction request tokens = %d, safe limit = %d", got, limit)
+	if trimmed != nil {
+		t.Fatal("infeasible request returned shortened history")
 	}
-	item := trimmed[0].(map[string]any)
-	content := item["content"].(string)
-	if !strings.Contains(content, "tokens truncated") {
-		t.Fatal("bounded protected message lacks visible omission marker")
+	if input[0].(map[string]any)["content"] != content {
+		t.Fatal("protected message was modified")
 	}
 }
 

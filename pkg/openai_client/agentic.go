@@ -2105,7 +2105,6 @@ func trimCompactionInputWithOverhead(inputItems []any, overhead int, model strin
 	generatedCandidates, fallbackCandidates := compactionTrimCandidateOrder(inputItems, groupByIndex, protected)
 	removedGroups := make([]bool, len(groups))
 	removedItems := make([]bool, len(inputItems))
-	replacements := make(map[int]any)
 	generatedCursor, fallbackCursor := 0, 0
 	removedCount := 0
 
@@ -2125,33 +2124,9 @@ func trimCompactionInputWithOverhead(inputItems []any, overhead int, model strin
 			continue
 		}
 
-		// A protected objective or recent message can itself exceed the budget.
-		// Bound the larger protected message and retry without rescanning the history.
-		candidate := objectiveIndex
-		if recentIndex >= 0 && itemTokens[recentIndex] > itemTokens[candidate] {
-			candidate = recentIndex
-		}
-		item, ok := replacements[candidate].(map[string]any)
-		if !ok {
-			item, ok = inputItems[candidate].(map[string]any)
-		}
-		if !ok {
-			return nil, llmcontracts.NewCategorizedError(llmcontracts.ErrorCompactionInputInfeasible, "OpenAI compaction preflight", fmt.Errorf("protected input item cannot be bounded"))
-		}
-		oldItemTokens := itemTokens[candidate]
-		overhead := totalTokens - oldItemTokens + 32
-		messageBudget := safeInputBudget - overhead - 256
-		bounded, ok := truncateRetainedMessageForOpenAIRemoteCompactionV2(item, messageBudget)
-		if !ok {
-			return nil, llmcontracts.NewCategorizedError(llmcontracts.ErrorCompactionInputInfeasible, "OpenAI compaction preflight", fmt.Errorf("protected input item exceeds safe compaction budget %d", safeInputBudget))
-		}
-		newItemTokens := estimateAgenticInputItemTokens(bounded)
-		if newItemTokens >= oldItemTokens {
-			return nil, llmcontracts.NewCategorizedError(llmcontracts.ErrorCompactionInputInfeasible, "OpenAI compaction preflight", fmt.Errorf("protected input item exceeds safe compaction budget %d", safeInputBudget))
-		}
-		replacements[candidate] = bounded
-		itemTokens[candidate] = newItemTokens
-		totalTokens += newItemTokens - oldItemTokens
+		// Every removable group is gone. Keep protected messages intact and
+		// report infeasibility through the existing compaction error path.
+		break
 	}
 
 	if totalTokens+32 > safeInputBudget {
@@ -2161,9 +2136,6 @@ func trimCompactionInputWithOverhead(inputItems []any, overhead int, model strin
 	for i, item := range inputItems {
 		if removedItems[i] {
 			continue
-		}
-		if replacement, ok := replacements[i]; ok {
-			item = replacement
 		}
 		trimmed = append(trimmed, item)
 	}
