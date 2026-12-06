@@ -522,6 +522,7 @@ var paramNames = map[string]map[string][]string{
 		"ReplaceLinkedOAuthConnectionWithProfileIfRevision": {"modelID", "connectionID", "expectedRevision", "provider", "accessToken", "refreshToken", "expiresAt", "accountID", "displayName", "principalHash"},
 		"SaveProviderCatalog":                               {"id", "catalog", "source"},
 		"SaveProviderCatalogIfCurrent":                      {"id", "catalog", "source", "fingerprint"},
+		"SaveProviderSettings":                              {"id", "name", "anchor", "edits", "defaultID", "fingerprint"},
 		"SetDefault":                                        {"id"},
 		"SetProviderDiscoveryError":                         {"id", "message"},
 		"SetProviderDiscoveryErrorIfCurrent":                {"id", "message", "fingerprint"},
@@ -3986,6 +3987,13 @@ func (s *LLMConfigStore) SaveProviderCatalogIfCurrent(ctx context.Context, a1 st
 		return
 	}
 	return s.local.SaveProviderCatalogIfCurrent(ctx, a1, a2, a3, a4)
+}
+
+func (s *LLMConfigStore) SaveProviderSettings(ctx context.Context, a1 string, a2 string, a3 *models.LLMConfig, a4 []models.ProviderModelSettings, a5 string, a6 string) (r0 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "SaveProviderSettings", []any{a1, a2, a3, a4, a5, a6}, func() []any { r0 = s.local.SaveProviderSettings(ctx, a1, a2, a3, a4, a5, a6); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.SaveProviderSettings(ctx, a1, a2, a3, a4, a5, a6)
 }
 
 func (s *LLMConfigStore) SetDefault(ctx context.Context, a1 string) (r0 error) {

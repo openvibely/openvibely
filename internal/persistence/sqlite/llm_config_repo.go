@@ -973,6 +973,13 @@ func (r *LLMConfigRepo) Update(ctx context.Context, a *models.LLMConfig) error {
 		return fmt.Errorf("begin update model config tx: %w", err)
 	}
 	defer cleanup()
+	if err := r.updateConfigTx(ctx, tx, a); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *LLMConfigRepo) updateConfigTx(ctx context.Context, tx *manualTx, a *models.LLMConfig) error {
 	if err := requireCredentialActor(ctx, tx); err != nil {
 		return err
 	}
@@ -1055,9 +1062,6 @@ func (r *LLMConfigRepo) Update(ctx context.Context, a *models.LLMConfig) error {
 	}
 	if err := r.ensureDefaultModelTx(ctx, tx); err != nil {
 		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit update model config tx: %w", err)
 	}
 	if a.OAuthConnectionID == "" && !customOAuthChild {
 		a.OAuthConfigRevision++

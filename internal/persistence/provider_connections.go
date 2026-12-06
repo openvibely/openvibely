@@ -11,6 +11,7 @@ var ErrProviderDiscoveryStale = errors.New("provider changed during discovery")
 // ProviderConnectionStore owns catalog snapshots and stable model identities.
 // Catalog writes are atomic; a failed refresh must not replace the snapshot.
 type ProviderConnectionStore interface {
+	SaveProviderSettings(context.Context, string, string, *models.LLMConfig, []models.ProviderModelSettings, string, string) error
 	DeleteProviderConnection(context.Context, string) error
 	ListProviderConnections(context.Context) ([]models.ProviderConnection, error)
 	GetProviderConnection(context.Context, string) (*models.ProviderConnection, error)

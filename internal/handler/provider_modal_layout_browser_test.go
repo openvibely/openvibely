@@ -1,0 +1,66 @@
+package handler
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/web/templates/pages"
+	"github.com/stretchr/testify/require"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestProviderModalBrowserLayout(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser test")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome unavailable")
+	}
+	var content bytes.Buffer
+	require.NoError(t, pages.ProvidersContent([]models.ProviderConnection{{ID: "local", Name: "MacBook", Provider: models.ProviderOpenAICompatible, PresetSlug: "vllm", AuthMethod: models.AuthMethodAPIKey}}).Render(t.Context(), &content))
+	css, err := os.ReadFile("../../web/static/dist/app.css")
+	require.NoError(t, err)
+	utilities, err := os.ReadFile("../../web/static/dist/app-utilities.css")
+	require.NoError(t, err)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<!doctype html><html data-theme="dark"><head><style>`+string(css)+string(utilities)+`</style><style>body{padding:24px}.ov-modal-close{position:absolute;top:1.625rem;right:1.5rem;z-index:1210}</style></head><body>`+content.String()+`<div id="result"></div><script>
+ (async()=>{try{
+ const assert=(v,m)=>{if(!v)throw Error(m)};
+ window.fetch=async()=>({ok:true,json:async()=>({name:'MacBook',api_key:'fixture-key',base_url:'http://localhost:8000/v1',models:[{id:'local-model',label:'Qwen',temperature:0.7,context_window:32768,default_max_tokens:8192,compaction_threshold:24000,max_workers:0,worker_timeout:1800,auto_start_tasks:false,reasoning_effort:'',service_tier:'',supports_temperature:true,efforts:[]}]})});
+ await window.ovProviderEdit('local');
+ const dialog=document.getElementById('provider-edit-local'),form=dialog.querySelector('[data-provider-edit]');
+ form.querySelectorAll('[role="tab"]')[1].click();
+ await new Promise(resolve=>setTimeout(resolve,100));
+ const box=dialog.querySelector('.modal-box').getBoundingClientRect(),footer=form.querySelector('.provider-footer').getBoundingClientRect(),body=form.querySelector('.provider-section-body');
+ assert(footer.bottom<=box.bottom&&footer.top>=box.top,'footer outside modal');
+ assert(box.height<=window.innerHeight-24,'modal exceeds viewport');
+ assert(getComputedStyle(body).overflowY==='auto','body is not scrollable');
+ assert(form.querySelectorAll('button[type="submit"]').length===1,'more than one save');
+ assert(form.querySelector('[data-provider-section="connection"]').hidden,'inactive panel visible');
+ document.getElementById('result').textContent='layout-pass';
+ }catch(e){document.getElementById('result').textContent='FAIL: '+e.stack}})();
+ </script></body></html>`)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	args := []string{"--headless=new", "--no-sandbox", "--disable-gpu", "--dump-dom", "--virtual-time-budget=3000", "--window-size=1200,900", "--user-data-dir=" + t.TempDir()}
+	if path := os.Getenv("PROVIDER_MODAL_SCREENSHOT"); path != "" {
+		args = append(args, "--screenshot="+path)
+	}
+	args = append(args, srv.URL)
+	out, err := exec.CommandContext(ctx, chrome, args...).CombinedOutput()
+	if strings.Contains(string(out), `<div id="result">layout-pass</div>`) {
+		return
+	}
+	require.NoError(t, err, string(out))
+	t.Fatalf("layout assertions did not pass: %s", out)
+}

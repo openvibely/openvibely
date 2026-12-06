@@ -1056,6 +1056,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/models", h.ListProviders) // Old bookmarks now open provider management.
 	e.GET("/providers", h.ListProviders)
 	e.POST("/providers", h.CreateProvider)
+	e.GET("/providers/:id/settings", h.GetProviderSettings)
+	e.POST("/providers/:id/settings", h.SaveProviderSettings)
 	e.POST("/providers/:id/refresh", h.RefreshProvider)
 	e.POST("/providers/:id/rename", h.RenameProvider)
 	e.POST("/providers/:id/remove", h.DeleteProvider)
