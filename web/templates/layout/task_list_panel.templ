@@ -449,7 +449,7 @@ templ TaskListPanel(currentProjectID string) {
                 var reviewing = !settingsPane && !!changes && !changes.classList.contains('hidden');
                 root.classList.toggle('changes-explorer-active', reviewing);
                 if (window.syncChangesExplorer) window.syncChangesExplorer(reviewing);
-                var settings = appearance || workers || !!document.querySelector('#main-content #servers-container, #main-content #shortcuts-container, #main-content #models-container, #main-content #agents-container, #main-content #skills-container, #main-content #channels-container, #main-content #organization-container, #main-content #plugin-settings, #main-content #computer-settings-content, #main-content #update-settings-content');
+                var settings = appearance || workers || !!document.querySelector('#main-content #servers-container, #main-content #shortcuts-container, #main-content #providers-container, #main-content #agents-container, #main-content #skills-container, #main-content #channels-container, #main-content #organization-container, #main-content #plugin-settings, #main-content #computer-settings-content, #main-content #update-settings-content');
                 // Polling fragments also settle here. Only a change of destination
                 // may replace the preference shared with other browser tabs.
                 var settingsVisit = settings ? location.pathname + location.search + location.hash : '';

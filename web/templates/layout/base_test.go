@@ -378,8 +378,8 @@ func TestBasePurgesSensitiveHTMXHistoryBeforeHTMXLoads(t *testing.T) {
 	if htmx < 0 || cleanup > htmx || invocation > htmx {
 		t.Fatal("sensitive HTMX history cleanup must run before HTMX loads")
 	}
-	if !strings.Contains(html, "new URL(entry.url, window.location.href).pathname !== '/models'") {
-		t.Fatal("history cleanup must remove Models URLs including query and fragment variants")
+	if !strings.Contains(html, "!['/models', '/providers'].includes(new URL(entry.url, window.location.href).pathname)") {
+		t.Fatal("history cleanup must remove Models and Providers URLs including query and fragment variants")
 	}
 }
 
