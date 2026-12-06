@@ -3,12 +3,16 @@
 package static
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
 	"io/fs"
+	"mime"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -76,8 +80,92 @@ func Handler() http.Handler {
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")
 		}
+		w.Header().Add("Vary", "Accept-Encoding")
+		// Range and conditional requests keep going through http.FileServer so they get the
+		// 206/304 handling it provides; only plain requests get the gzip representation.
+		if acceptsGzip(r) && !hasRangeOrConditional(r) {
+			if body, ok := gzipped(name); ok {
+				if ct := mime.TypeByExtension(path.Ext(name)); ct != "" {
+					w.Header().Set("Content-Type", ct)
+				}
+				w.Header().Set("Content-Encoding", "gzip")
+				w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+				w.WriteHeader(http.StatusOK)
+				if r.Method != http.MethodHead {
+					_, _ = w.Write(body)
+				}
+				return
+			}
+		}
 		fileServer.ServeHTTP(w, r)
 	})
+}
+
+// hasRangeOrConditional reports whether r carries a Range or conditional request header.
+func hasRangeOrConditional(r *http.Request) bool {
+	if r.Header.Get("Range") != "" {
+		return true
+	}
+	for _, h := range []string{"If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since", "If-Range"} {
+		if _, ok := r.Header[http.CanonicalHeaderKey(h)]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// acceptsGzip reports whether the request lists gzip in Accept-Encoding without a q=0 weight.
+func acceptsGzip(r *http.Request) bool {
+	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+		coding, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		if !strings.EqualFold(coding, "gzip") {
+			continue
+		}
+		q := strings.TrimSpace(params)
+		if v, ok := strings.CutPrefix(q, "q="); ok {
+			weight, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			return err != nil || weight > 0
+		}
+		return true
+	}
+	return false
+}
+
+// gzipEntry caches the compressed body of one asset. once guards its computation, so
+// compressing one asset never blocks requests for other assets.
+type gzipEntry struct {
+	once sync.Once
+	body []byte
+	ok   bool
+}
+
+var gzipCache sync.Map // asset name -> *gzipEntry
+
+// gzipped returns the gzip-compressed body of a text asset. Results are computed once per
+// asset and kept for the life of the process. Binary assets are not compressed.
+func gzipped(name string) ([]byte, bool) {
+	ct := mime.TypeByExtension(path.Ext(name))
+	if !strings.HasPrefix(ct, "text/") && !strings.Contains(ct, "javascript") && !strings.Contains(ct, "json") && !strings.Contains(ct, "svg") {
+		return nil, false
+	}
+	v, _ := gzipCache.LoadOrStore(name, &gzipEntry{})
+	e := v.(*gzipEntry)
+	e.once.Do(func() {
+		data, err := fs.ReadFile(dist, name)
+		if err != nil {
+			return
+		}
+		var buf bytes.Buffer
+		zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+		if _, err := zw.Write(data); err != nil {
+			return
+		}
+		if err := zw.Close(); err != nil {
+			return
+		}
+		e.body, e.ok = buf.Bytes(), true
+	})
+	return e.body, e.ok
 }
 
 // ServeAsset serves r from the embedded assets when its path is under Prefix and reports
