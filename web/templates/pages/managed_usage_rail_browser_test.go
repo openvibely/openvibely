@@ -79,7 +79,7 @@ func TestBrowserFunctional_ManagedUsageRail(t *testing.T) {
 		guest = true
 		mu.Unlock()
 		b.evaluate(`document.querySelector('#rail-account-popup [data-action="refresh"]').click(); 'refresh'`)
-		b.waitFor("guest popup without credit", `String(document.getElementById('rail-account-popup').textContent.includes('Free guest access') && !document.getElementById('rail-account-popup').textContent.includes('$') && !document.querySelector('#rail-account-popup [role="meter"]') && !!document.querySelector('#rail-account-popup [data-action="sign-in"]'))`, "true")
+		b.waitFor("guest popup without credit", `String(JSON.stringify([...document.getElementById('rail-account-popup').children].map(n=>n.textContent)) === JSON.stringify(['OpenVibely', 'Free guest', 'Sign in']) && !document.getElementById('rail-account-popup').textContent.includes('$') && !document.querySelector('#rail-account-popup [role="meter"]') && !!document.querySelector('#rail-account-popup [data-action="sign-in"]'))`, "true")
 		b.waitFor("guest rail uses OV icon without allowance", `String(document.querySelectorAll('[data-key="ov"] svg circle').length===0 && !!document.querySelector('[data-key="ov"] .ov-provider-icon-light'))`, "true")
 		b.evaluate(`window.open = () => ({opener:null, close(){}}); window.htmx.ajax=async()=>{}; window.ovProviderEdit=async(id,reconnect,browser)=>{window.guestSignIn=[id,reconnect,!!browser]}; document.querySelector('#rail-account-popup [data-action="sign-in"]').click(); 'sign-in'`)
 		b.waitFor("guest sign in reserves browser during click", `JSON.stringify(window.guestSignIn)`, `["guest-provider",true,true]`)
