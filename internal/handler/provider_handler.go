@@ -28,10 +28,11 @@ func (h *Handler) ListProviders(c echo.Context) error {
 	for _, p := range connections {
 		h.refreshProviderLater(context.WithoutCancel(c.Request().Context()), p, false)
 	}
+	_, workspaceToken := managedinference.WorkspaceCredential()
 	projectID, _ := h.getCurrentProjectID(c)
 	return h.renderCardBrowserPage(c, projectID, h.parseCardPageRequest(c), false,
-		pages.ProvidersContent(connections), func(projects []models.Project, id string) templ.Component {
-			return pages.ProvidersPage(projects, id, connections)
+		pages.ProvidersContent(connections, workspaceToken != "", h.desktopMode), func(projects []models.Project, id string) templ.Component {
+			return pages.ProvidersPage(projects, id, connections, workspaceToken != "", h.desktopMode)
 		})
 }
 
@@ -203,8 +204,18 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 	default:
 		return echo.NewHTTPError(400, "Unsupported provider")
 	}
-	if auth == models.AuthMethodOAuth {
+	var setupKey string
+	if cfg.AuthMethod == models.AuthMethodOAuth {
 		cfg.APIKey = ""
+		cfg.OAuthConnectionID = strings.TrimSpace(c.FormValue("oauth_connection_id"))
+		var err error
+		setupKey, err = h.attachModelOAuthSetup(c, cfg)
+		if err != nil {
+			return err
+		}
+		if setupKey == "" {
+			return echo.NewHTTPError(http.StatusBadRequest, "Connect your account before saving.")
+		}
 	}
 	// The connection name is independent of the internal, globally unique row name.
 	cfg.Name = fmt.Sprintf("%s · %d", name, time.Now().UnixNano())
@@ -216,6 +227,46 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 		_ = h.llmConfigRepo.Delete(c.Request().Context(), cfg.ID)
 		return err
 	}
+	if setupKey != "" {
+		removeModelOAuthSetup(setupKey)
+	}
+	h.refreshProviderLater(context.WithoutCancel(c.Request().Context()), *p, true)
+	h.syncAccountUsage()
+	return c.Redirect(http.StatusSeeOther, "/providers")
+}
+
+// SaveProviderOAuth applies a completed temporary sign-in to the existing account.
+func (h *Handler) SaveProviderOAuth(c echo.Context) error {
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 16384)
+	p, err := h.llmConfigRepo.GetProviderConnection(c.Request().Context(), c.Param("id"))
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		return echo.NewHTTPError(http.StatusNotFound, "Provider not found")
+	}
+	cfg, err := h.llmConfigRepo.GetByID(c.Request().Context(), p.ConfigID)
+	if err != nil {
+		return err
+	}
+	if cfg == nil || cfg.AuthMethod != models.AuthMethodOAuth {
+		return echo.NewHTTPError(http.StatusBadRequest, "Choose an OAuth connection")
+	}
+	// Reconnect this identity, never substitute another saved account.
+	if c.FormValue("oauth_connection_id") != cfg.OAuthConnectionID {
+		return echo.NewHTTPError(http.StatusConflict, "Account selection changed")
+	}
+	key, err := h.attachModelOAuthSetup(c, cfg)
+	if err != nil {
+		return err
+	}
+	if key == "" {
+		return echo.NewHTTPError(http.StatusBadRequest, "Complete sign-in before saving")
+	}
+	if err = h.llmConfigRepo.Update(c.Request().Context(), cfg); err != nil {
+		return err
+	}
+	removeModelOAuthSetup(key)
 	h.refreshProviderLater(context.WithoutCancel(c.Request().Context()), *p, true)
 	h.syncAccountUsage()
 	return c.Redirect(http.StatusSeeOther, "/providers")

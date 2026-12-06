@@ -34,7 +34,7 @@ func TestProvidersBrowserAccountForm(t *testing.T) {
 	}).Render(t.Context(), &page))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `<!doctype html><html><body>`+page.String()+`<div id="result"></div><script>
-try {
+(async()=>{try {
 const assert=(ok,msg)=>{if(!ok)throw Error(msg)},form=document.querySelector('#provider-connect form');
 assert(document.querySelectorAll('#providers-container .card').length===3,'one card per connection');
 assert(document.body.textContent.includes('Existing hosted account'),'legacy account retained');
@@ -63,14 +63,57 @@ visible[0].click();assert(!popup.open&&form.elements.provider.value==='litellm',
 assert(form.elements.auth_method.value==='api_key','proxy authentication');
 trigger.click();window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
 assert(!popup.open&&document.getElementById('provider-connect').open,'Escape should close picker only');
+assert(!document.querySelector('#providers-container details'),'accordion remains');
+const addDialog=document.getElementById('provider-connect');addDialog.close();addDialog.dispatchEvent(new Event('close'));
+window.ovProviderEdit('personal');
+assert(document.getElementById('provider-edit-personal').open,'card edit dialog');
+document.getElementById('provider-edit-personal').close();
+addDialog.showModal();
+form.elements.provider.value='anthropic';form.elements.auth_method.value='oauth';window.ovProviderForm(form);
+let saved=0,cancelled=0,failSave=true,refreshes=0;
+window.open=()=>({location:{},close(){}});
+window.htmx={ajax:async()=>{refreshes++}};
+const main=document.createElement('div');main.id='main-content';document.body.append(main);
+window.fetch=async(path,options={})=>{
+ if(path==='/models/oauth/setup'&&options.method==='POST'){
+  assert(options.body.get('anthropic_auth_type')==='oauth','legacy auth selector missing');
+  return {ok:true,json:async()=>({session_id:'temporary',connection_id:'account',authorization_url:'https://example.test/auth'})};
+ }
+ if(path==='/models/oauth/setup/status')return {ok:true,json:async()=>({connected:true})};
+ if(path==='/models/oauth/setup'&&options.method==='DELETE'){cancelled++;return {ok:true};}
+ if(path==='/providers'){saved++;return {ok:!failSave,json:async()=>({message:'Save failed'})};}
+ throw Error('unexpected request '+path);
+};
+const save=form.querySelector('[data-provider-save]');
+assert(save.disabled,'OAuth save enabled before connection');
+await window.ovProviderConnect(form);
+assert(!save.disabled&&saved===0,'connection must not save provider');
+assert(form.querySelector('[data-provider-status]').textContent==='Connected. Save to apply.','connected state');
+await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
+assert(addDialog.open&&form.elements.oauth_setup_session.value==='temporary','failed save lost session');
+failSave=false;
+await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
+assert(!addDialog.open&&refreshes===1,'save did not close and refresh');
+addDialog.dispatchEvent(new Event('close'));
+addDialog.showModal();await window.ovProviderConnect(form);
+addDialog.close();addDialog.dispatchEvent(new Event('close'));
+assert(cancelled>0&&!form.elements.oauth_setup_session.value,'close did not cancel temporary session');
+const normalFetch=window.fetch;let resolveSetup;
+window.fetch=(path,options)=>path==='/models/oauth/setup'&&options?.method==='POST'?new Promise(resolve=>{resolveSetup=resolve}):normalFetch(path,options);
+addDialog.showModal();const connecting=window.ovProviderConnect(form);
+addDialog.close();addDialog.dispatchEvent(new Event('close'));
+const beforeCancel=cancelled;
+resolveSetup({ok:true,json:async()=>({session_id:'late-session',authorization_url:'https://example.test/auth'})});
+await connecting;
+assert(cancelled>beforeCancel&&!form.elements.oauth_setup_session.value&&save.disabled,'late connection survived cancellation');
 document.getElementById('result').textContent='provider-form-pass';
-}catch(e){document.getElementById('result').textContent='FAIL: '+e.stack;}
+}catch(e){document.getElementById('result').textContent='FAIL: '+e.stack;}})();
 </script></body></html>`)
 	}))
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--dump-dom", "--user-data-dir="+t.TempDir(), srv.URL).CombinedOutput()
+	out, err := exec.CommandContext(ctx, chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--dump-dom", "--virtual-time-budget=5000", "--user-data-dir="+t.TempDir(), srv.URL).CombinedOutput()
 	// Chrome on macOS can exit nonzero during teardown after dumping a
 	// successful DOM; assert the executed fixture result, as other browser tests do.
 	if strings.Contains(string(out), `<div id="result">provider-form-pass</div>`) {

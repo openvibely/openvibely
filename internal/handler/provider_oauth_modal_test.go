@@ -1,0 +1,98 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/service"
+	"github.com/stretchr/testify/require"
+)
+
+func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
+	for _, provider := range []string{"openai", "anthropic"} {
+		t.Run(provider, func(t *testing.T) {
+			t.Setenv("OAUTH_REDIRECT_MODE", "hosted")
+			t.Setenv("APP_BASE_URL", "https://app.example.com")
+			token := "first-token"
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				json.NewEncoder(w).Encode(map[string]any{"access_token": token, "refresh_token": "refresh", "expires_in": 3600})
+			}))
+			defer upstream.Close()
+			t.Setenv(strings.ToUpper(provider)+"_OAUTH_TOKEN_URL", upstream.URL)
+			h, e, repo := setupTestHandler(t)
+			h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) {
+				return []models.DiscoveredModel{{ID: "model-one", Visible: true}, {ID: "model-two", Visible: true}}, nil
+			}
+			h.openAIIdentityResolver = func(context.Context, string) (service.OpenAIOAuthIdentity, error) {
+				return service.OpenAIOAuthIdentity{AccountID: "account", DisplayName: "Account", PrincipalHash: "principal"}, nil
+			}
+			h.oauthIdentityResolver = func(context.Context, string) (service.AnthropicOAuthIdentity, error) {
+				return service.AnthropicOAuthIdentity{AccountID: "account", DisplayName: "Account", PrincipalHash: "principal"}, nil
+			}
+			before, err := repo.ListProviderConnections(t.Context())
+			require.NoError(t, err)
+			form := url.Values{"name": {"Work"}, "provider": {provider}, "auth_method": {"oauth"}, provider + "_auth_type": {"oauth"}, "oauth_connection_id": {"new"}}
+			rec := postForm(e, "/providers", form)
+			require.Equal(t, 400, rec.Code, rec.Body.String())
+			start := func(values url.Values) (string, string) {
+				t.Helper()
+				rec := postForm(e, "/models/oauth/setup", values)
+				require.Equal(t, 200, rec.Code, rec.Body.String())
+				var flow struct {
+					Session    string `json:"session_id"`
+					URL        string `json:"authorization_url"`
+					Connection string `json:"connection_id"`
+				}
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &flow))
+				t.Cleanup(func() { removeModelOAuthSetup(flow.Session) })
+				u, err := url.Parse(flow.URL)
+				require.NoError(t, err)
+				result := h.completeOAuthFlow(u.Query().Get("state"), "code")
+				require.Equal(t, oauthCompletionSucceeded, result.Outcome, result.Err)
+				return flow.Session, flow.Connection
+			}
+			session, connection := start(form)
+			after, err := repo.ListProviderConnections(t.Context())
+			require.NoError(t, err)
+			require.Len(t, after, len(before), "sign-in must not create a provider card")
+			form.Set("oauth_setup_session", session)
+			form.Set("oauth_connection_id", connection)
+			rec = postForm(e, "/providers", form)
+			require.Equal(t, 303, rec.Code, rec.Body.String())
+			after, err = repo.ListProviderConnections(t.Context())
+			require.NoError(t, err)
+			require.Len(t, after, len(before)+1)
+			var p models.ProviderConnection
+			for _, candidate := range after {
+				if candidate.Name == "Work" {
+					p = candidate
+				}
+			}
+			require.NotEmpty(t, p.ID)
+			saved, err := repo.GetByID(t.Context(), p.ConfigID)
+			require.NoError(t, err)
+			require.Equal(t, "first-token", saved.OAuthAccessToken)
+			token = "reconnected-token"
+			reconnect := url.Values{"provider_connection_id": {p.ID}}
+			session, connection = start(reconnect)
+			unchanged, err := repo.GetByID(t.Context(), p.ConfigID)
+			require.NoError(t, err)
+			require.Equal(t, "first-token", unchanged.OAuthAccessToken, "reconnect waits for Save")
+			reconnect.Set("oauth_setup_session", session)
+			reconnect.Set("oauth_connection_id", connection)
+			rec = postForm(e, "/providers/"+p.ID+"/oauth", reconnect)
+			require.Equal(t, 303, rec.Code, rec.Body.String())
+			savedAfter, err := repo.GetByID(t.Context(), p.ConfigID)
+			require.NoError(t, err)
+			require.Equal(t, saved.ID, savedAfter.ID)
+			require.Equal(t, saved.OAuthConnectionID, savedAfter.OAuthConnectionID)
+			require.Equal(t, "reconnected-token", savedAfter.OAuthAccessToken)
+		})
+	}
+}

@@ -78,8 +78,28 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 	}
 
 	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 1<<20)
+	var providerConfig *models.LLMConfig
+	if id := strings.TrimSpace(c.FormValue("provider_connection_id")); id != "" {
+		p, err := h.llmConfigRepo.GetProviderConnection(c.Request().Context(), id)
+		if err != nil {
+			return err
+		}
+		if p == nil {
+			return echo.NewHTTPError(http.StatusNotFound, "Provider not found")
+		}
+		providerConfig, err = h.llmConfigRepo.GetByID(c.Request().Context(), p.ConfigID)
+		if err != nil {
+			return err
+		}
+		if providerConfig == nil {
+			return echo.NewHTTPError(http.StatusNotFound, "Provider not found")
+		}
+	}
 	provider, auth := resolveFormProviderAndAuth(c)
-	if provider == models.ProviderOpenAICompatible && c.FormValue("preset_slug") != "openvibely" {
+	if providerConfig != nil {
+		provider, auth = providerConfig.Provider, providerConfig.AuthMethod
+	}
+	if providerConfig == nil && provider == models.ProviderOpenAICompatible && c.FormValue("preset_slug") != "openvibely" {
 		auth = models.AuthMethod(c.FormValue("custom_auth_method"))
 	}
 	if auth != models.AuthMethodOAuth || (provider != models.ProviderOpenAI && provider != models.ProviderAnthropic && provider != models.ProviderGemini && provider != models.ProviderOpenAICompatible) {
@@ -88,7 +108,14 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 	config := &models.LLMConfig{Provider: provider, AuthMethod: auth}
 	mode := modelFormCreate
 	targetID := strings.TrimSpace(c.FormValue("model_config_id"))
-	if targetID != "" {
+	if providerConfig != nil {
+		targetID = providerConfig.ID
+		*config = *providerConfig
+		clearOAuthCredentials(config)
+		config.ID = ""
+		config.OAuthConnectionID = ""
+		mode = modelFormUpdate
+	} else if targetID != "" {
 		saved, err := h.llmConfigRepo.GetByID(c.Request().Context(), targetID)
 		if err != nil {
 			return err
@@ -104,8 +131,10 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 			mode = modelFormUpdate
 		}
 	}
-	applyModelOAuthForm(c, config, mode)
-	if provider == models.ProviderOpenAICompatible {
+	if providerConfig == nil {
+		applyModelOAuthForm(c, config, mode)
+	}
+	if providerConfig == nil && provider == models.ProviderOpenAICompatible {
 		if err := applyOpenAICompatibleForm(c, config); err != nil {
 			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 		}
@@ -120,6 +149,9 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 		}
 		draft := &models.PendingModelOAuth{OAuthConnection: models.OAuthConnection{Provider: provider}, ObservedCredentials: revisions}
 		selected := strings.TrimSpace(c.FormValue("oauth_connection_id"))
+		if providerConfig != nil {
+			selected = providerConfig.OAuthConnectionID
+		}
 		if selected != "" && selected != "new" {
 			connection, err := h.llmConfigRepo.GetOAuthConnectionByID(c.Request().Context(), selected)
 			if err != nil {
@@ -131,6 +163,9 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 			draft.ID, draft.Revision = connection.ID, connection.Revision
 		}
 		config.PendingOAuthConnection = draft
+		if providerConfig != nil {
+			config.OAuthConnectionID = draft.ID
+		}
 	}
 	keyBytes := make([]byte, 32)
 	if _, err := rand.Read(keyBytes); err != nil {
