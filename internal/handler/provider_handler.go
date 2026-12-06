@@ -169,7 +169,7 @@ func (h *Handler) RefreshProvider(c echo.Context) error {
 func (h *Handler) RenameProvider(c echo.Context) error {
 	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 8192)
 	if err := h.llmConfigRepo.RenameProviderConnection(c.Request().Context(), c.Param("id"), c.FormValue("name")); err != nil {
-		return echo.NewHTTPError(400, "Enter an account name of 1–160 characters")
+		return echo.NewHTTPError(400, err.Error())
 	}
 	return providerActionSaved(c)
 }

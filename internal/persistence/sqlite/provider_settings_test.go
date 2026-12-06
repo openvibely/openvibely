@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"fmt"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
@@ -77,4 +78,36 @@ func TestProviderSettingsCredentialSavePreservesConcurrentModelChanges(t *testin
 	other, err := repo.GetByID(ctx, personal.ID)
 	require.NoError(t, err)
 	require.True(t, other.IsDefault)
+}
+
+func TestProviderRenameRequiresDistinctName(t *testing.T) {
+	for _, settings := range []bool{false, true} {
+		t.Run(fmt.Sprint("settings=", settings), func(t *testing.T) {
+			ctx := t.Context()
+			repo := NewLLMConfigRepo(testutil.NewTestDB(t))
+			create := func(name, preset string) *models.ProviderConnection {
+				cfg := &models.LLMConfig{Name: name, Provider: models.ProviderOpenAICompatible, PresetSlug: preset, AuthMethod: models.AuthMethodAPIKey, Model: "test-model", BaseURL: "http://localhost:8000/v1"}
+				require.NoError(t, repo.Create(ctx, cfg))
+				p, err := repo.AttachProviderConnection(ctx, cfg.ID, name)
+				require.NoError(t, err)
+				return p
+			}
+			create("Work", "vllm")
+			backup := create("Backup", "vllm")
+			other := create("Other", "lmstudio")
+			rename := func(id, name string) error {
+				if settings {
+					return repo.SaveProviderSettings(ctx, id, name, nil, nil, "", "")
+				}
+				return repo.RenameProviderConnection(ctx, id, name)
+			}
+			require.ErrorContains(t, rename(backup.ID, " wOrK "), "distinct")
+			saved, err := repo.GetProviderConnection(ctx, backup.ID)
+			require.NoError(t, err)
+			require.Equal(t, "Backup", saved.Name)
+			require.NoError(t, rename(backup.ID, "Backup"))
+			require.NoError(t, rename(backup.ID, "Personal"))
+			require.NoError(t, rename(other.ID, "Work"))
+		})
+	}
 }
