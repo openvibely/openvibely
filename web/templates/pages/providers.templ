@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/templates"
+ "github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
@@ -87,7 +88,9 @@ templ ProvidersContent(connections []models.ProviderConnection, options ...bool)
 						<div class="pr-12 min-w-0 max-w-full">
 							<h3 class="font-bold flex items-center gap-2">
 								<button type="button" class="flex items-center gap-2 text-left" data-provider-id={ p.ID } onclick="window.ovProviderEdit(this.dataset.providerId)">
-									@providerIcon(p.Provider)
+									<span class="h-5 w-5 shrink-0" aria-hidden="true" data-provider-icon={ components.ProviderIconKey(p.Provider, p.PresetSlug) }>
+                                        <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path></svg>
+                                    </span>
 									<span>{ p.Name }</span>
 								</button>
 							</h3>
@@ -149,6 +152,7 @@ templ ProvidersContent(connections []models.ProviderConnection, options ...bool)
  </div></template>
  @components.SecretInputVisibilityScript()
 		@ProviderModalStyle()
+		<script src={ static.URL("model-provider-icons.js") }></script>
 		@templ.Raw("<script>" + providerSettingsJS + "</script>")
 	</div>
 }
