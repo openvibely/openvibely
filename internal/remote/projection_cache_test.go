@@ -37,7 +37,7 @@ func projectionPeer(t *testing.T, hub *Hub, id string, stalled *atomic.Bool, cal
 			if wsjson.Read(r.Context(), ws, &cmd) != nil {
 				return
 			}
-			if cmd.Op != "read" {
+			if cmd.Op != "read" && cmd.Op != "action" {
 				continue
 			}
 			calls.Add(1)
@@ -195,5 +195,58 @@ func TestProjectionDenialDiscardsCachedData(t *testing.T) {
 	eventuallyProjection(t, func() bool { return readNow() != nil })
 	if conn.ProjectionUnhealthy() {
 		t.Fatal("permission denial is not a connection failure")
+	}
+}
+
+func TestLiveReadRecoversProjectionFailure(t *testing.T) {
+	var changes atomic.Int32
+	hub := &Hub{OnProjectionChange: func(string, string) { changes.Add(1) }}
+	var stalled atomic.Bool
+	var calls atomic.Int32
+	stalled.Store(true)
+	conn := projectionPeer(t, hub, "box", &stalled, &calls, nil)
+	ctx, status := WithCachedProjections(context.Background())
+	_, _ = conn.cachedProjection(ctx, Read{Store: "Alerts", Method: "CountUnread"}, status)
+	eventuallyProjection(t, func() bool { return conn.ProjectionUnhealthy() && changes.Load() == 1 })
+
+	// Another timed-out live read must not falsely restore availability.
+	failed, cancelFailed := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancelFailed()
+	if _, err := conn.Call(failed, Read{Store: "Tasks", Method: "GetByID"}); err == nil {
+		t.Fatal("stalled live read unexpectedly succeeded")
+	}
+	if !conn.ProjectionUnhealthy() {
+		t.Fatal("failed live read cleared outage")
+	}
+
+	stalled.Store(false)
+	live, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, err := conn.Call(live, Read{Store: "Tasks", Method: "GetByID"}); err != nil {
+		t.Fatal(err)
+	}
+	if conn.ProjectionUnhealthy() {
+		t.Fatal("successful live read left remote blocked")
+	}
+	if changes.Load() != 2 {
+		t.Fatalf("recovery did not notify UI once: %d", changes.Load())
+	}
+
+	// Recovery re-enables actions without waiting for the failed cache's retry.
+	if _, err := conn.Act(live, Action{}); err != nil {
+		t.Fatalf("action still blocked: %v", err)
+	}
+	if _, err := conn.Call(live, Read{Store: "Tasks", Method: "GetByID"}); err != nil {
+		t.Fatal(err)
+	}
+	if changes.Load() != 2 {
+		t.Fatal("healthy reads emitted redundant recovery notifications")
+	}
+	conn.mu.Lock()
+	defer conn.mu.Unlock()
+	for _, entry := range conn.projections {
+		if !entry.failed || entry.valid || entry.backoff == 0 {
+			t.Fatal("live read incorrectly marked unrelated cached data fresh")
+		}
 	}
 }

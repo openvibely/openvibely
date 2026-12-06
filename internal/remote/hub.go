@@ -564,7 +564,11 @@ func (c *Conn) waitReady(ctx context.Context) error {
 
 // Call runs one read on the remote server.
 func (c *Conn) Call(ctx context.Context, read Read) (Result, error) {
-	return c.request(ctx, map[string]any{"op": "read", "read": read}, 60*time.Second)
+	result, err := c.request(ctx, map[string]any{"op": "read", "read": read}, 60*time.Second)
+	if err == nil && resultError(result) == nil {
+		c.liveReadSucceeded()
+	}
+	return result, err
 }
 
 // Act runs one named action on the remote server.
