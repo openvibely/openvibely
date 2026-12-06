@@ -146,6 +146,9 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 			return echo.NewHTTPError(http.StatusBadRequest, "This sign-in is for custom OAuth endpoints.")
 		}
 	}
+	if config.IsManagedGuest() {
+		configureManagedInference(config)
+	}
 	if config.SupportsSharedOAuth() {
 		revisions, err := h.llmConfigRepo.OAuthConnectionSnapshots(c.Request().Context(), provider)
 		if err != nil {

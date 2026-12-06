@@ -90,6 +90,9 @@ func (h *Handler) managedInferenceBalance(ctx context.Context, agent *models.LLM
 }
 
 func (h *Handler) managedInferenceBalanceWithClient(ctx context.Context, agent *models.LLMConfig, client *http.Client) (map[string]any, error) {
+	if agent != nil && agent.IsManagedGuest() {
+		return map[string]any{"guest": true, "connected": true}, nil
+	}
 	origin, token := managedinference.WorkspaceCredential()
 	workspace := token != ""
 	if !workspace {
@@ -150,6 +153,17 @@ func (h *Handler) managedInferenceBalanceWithClient(ctx context.Context, agent *
 	return nil, echo.NewHTTPError(502, "Unable to load model credit.")
 }
 func (h *Handler) managedAccountUsage(ctx context.Context, cfg models.LLMConfig) (*models.AccountUsageResult, error) {
+	if cfg.IsManagedGuest() {
+		status := "Free guest access"
+		if cfg.OAuthNeedsReauth {
+			status = "Guest access revoked. Sign in to continue."
+		} else if p, err := h.llmConfigRepo.GetProviderConnection(ctx, cfg.ProviderConnectionID); err != nil {
+			return nil, err
+		} else if p != nil && p.LastError != "" {
+			status = p.LastError
+		}
+		return &models.AccountUsageResult{Provider: "openvibely", Guest: true, GuestProviderID: cfg.ProviderConnectionID, GuestStatus: status, AccountDisplayName: "Free guest", PlanType: "Free guest", FetchedAt: time.Now()}, nil
+	}
 	raw, err := h.managedInferenceBalance(ctx, &cfg)
 	if err != nil {
 		return nil, err

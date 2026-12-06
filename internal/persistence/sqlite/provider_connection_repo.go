@@ -12,13 +12,13 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
-const providerConnectionColumns = `p.id,p.name,p.config_id,a.provider,a.auth_method,a.preset_slug,p.catalog_json,p.catalog_source,p.fetched_at,p.last_error,p.created_at`
+const providerConnectionColumns = `p.id,p.name,p.config_id,a.provider,a.auth_method,a.preset_slug,(a.oauth_scopes='openvibely:guest'),p.catalog_json,p.catalog_source,p.fetched_at,p.last_error,p.created_at`
 
 func scanProviderConnection(row interface{ Scan(...any) error }) (*models.ProviderConnection, error) {
 	var p models.ProviderConnection
 	var raw string
 	var fetched sql.NullTime
-	if err := row.Scan(&p.ID, &p.Name, &p.ConfigID, &p.Provider, &p.AuthMethod, &p.PresetSlug, &raw, &p.CatalogSource, &fetched, &p.LastError, &p.CreatedAt); err != nil {
+	if err := row.Scan(&p.ID, &p.Name, &p.ConfigID, &p.Provider, &p.AuthMethod, &p.PresetSlug, &p.Guest, &raw, &p.CatalogSource, &fetched, &p.LastError, &p.CreatedAt); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(raw), &p.Catalog); err != nil {
@@ -321,12 +321,36 @@ func (r *LLMConfigRepo) saveProviderCatalog(ctx context.Context, id string, cata
 			}
 		}
 	}
+	// A completed guest sign-in keeps its selected model when the account can
+	// use it. If discovery was delayed, repair that default on the first live
+	// account catalog, without changing defaults in any other provider.
+	if source == "live" && previousSource == "guest_upgrade" {
+		if _, err = tx.ExecContext(ctx, `UPDATE agent_configs SET is_default=0 WHERE provider_connection_id=? AND is_default=1 AND discovery_visible=0`, id); err != nil {
+			return err
+		}
+	}
 	var fetched any
 	if source == "live" {
 		fetched = time.Now().UTC()
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE provider_connections SET catalog_json=?,catalog_source=?,fetched_at=?,last_error=CASE WHEN ?='live' THEN '' ELSE last_error END WHERE id=?`, string(raw), source, fetched, source, id); err != nil {
 		return err
+	}
+	// Guest defaults follow Hosted catalog order, without replacing user choices.
+	var guest bool
+	if err := tx.QueryRowContext(ctx, `SELECT oauth_scopes='openvibely:guest' FROM agent_configs WHERE id=?`, seed).Scan(&guest); err != nil {
+		return err
+	}
+	if guest {
+		for _, m := range catalog {
+			if !m.IsFree || m.SupportsTools == nil || !*m.SupportsTools {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET is_default=1 WHERE id=(SELECT id FROM agent_configs WHERE provider_connection_id=? AND model=? LIMIT 1) AND NOT EXISTS(SELECT 1 FROM agent_configs WHERE is_default=1)`, id, m.ID); err != nil {
+				return err
+			}
+			break
+		}
 	}
 	if err := r.ensureDefaultModelTx(ctx, tx); err != nil {
 		return err

@@ -512,6 +512,7 @@ var paramNames = map[string]map[string][]string{
 		"ListVisionSelectionOptions":                           {},
 		"ListWorkerCapacities":                                 {},
 		"MarkLinkedOAuthConnectionNeedsReauthIfRevision":    {"modelID", "connectionID", "expectedRevision", "provider"},
+		"MarkManagedGuestRevoked":                           {"id", "revision", "token"},
 		"MarkOAuthNeedsReauthIfRevision":                    {"id", "expectedRevision", "provider"},
 		"MoveModelsToOAuthConnection":                       {"modelIDs", "connectionID"},
 		"OAuthConnectionSnapshots":                          {"provider"},
@@ -3914,6 +3915,13 @@ func (s *LLMConfigStore) MarkLinkedOAuthConnectionNeedsReauthIfRevision(ctx cont
 		return
 	}
 	return s.local.MarkLinkedOAuthConnectionNeedsReauthIfRevision(ctx, a1, a2, a3, a4)
+}
+
+func (s *LLMConfigStore) MarkManagedGuestRevoked(ctx context.Context, a1 string, a2 int64, a3 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "MarkManagedGuestRevoked", []any{a1, a2, a3}, func() []any { r0, r1 = s.local.MarkManagedGuestRevoked(ctx, a1, a2, a3); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.MarkManagedGuestRevoked(ctx, a1, a2, a3)
 }
 
 func (s *LLMConfigStore) MarkOAuthNeedsReauthIfRevision(ctx context.Context, a1 string, a2 int64, a3 models.LLMProvider) (r0 bool, r1 error) {

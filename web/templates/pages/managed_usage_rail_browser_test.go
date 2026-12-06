@@ -14,7 +14,7 @@ import (
 func TestBrowserFunctional_ManagedUsageRail(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	var mu sync.Mutex
-	free, failed := false, false
+	free, failed, guest := false, false, false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -34,7 +34,7 @@ func TestBrowserFunctional_ManagedUsageRail(t *testing.T) {
 				return
 			}
 			mu.Lock()
-			isFree, isFailed := free, failed
+			isFree, isFailed, isGuest := free, failed, guest
 			mu.Unlock()
 			daily, weekly, monthly := 25.0, 50.0, 75.0
 			if isFree {
@@ -49,6 +49,10 @@ func TestBrowserFunctional_ManagedUsageRail(t *testing.T) {
 				{"limit_key": "weekly", "label": "Weekly limit", "window_minutes": 10080, "used_percent": weekly},
 				{"limit_key": "monthly", "label": "Monthly limit", "used_percent": monthly},
 			}, "managed_credit": map[string]any{"included_micro_usd": 0, "purchased_micro_usd": 1234567, "use_extra_credit": true, "billing_url": "https://openvibely.ai/billing/inference"}}
+			if isGuest {
+				account = map[string]any{"provider": "openvibely", "guest": true, "guest_provider_id": "guest-provider", "guest_status": "Free guest access", "plan_type": "Free guest"}
+				errText = ""
+			}
 			json.NewEncoder(w).Encode(map[string]any{"snapshots": map[string]any{"ov": map[string]any{"account_limits": []any{account}, "error": errText, "resets": map[string]any{"available_count": 0}}}})
 		default:
 			w.WriteHeader(204)
@@ -71,5 +75,13 @@ func TestBrowserFunctional_ManagedUsageRail(t *testing.T) {
 		mu.Unlock()
 		b.evaluate(`document.querySelector('#rail-account-popup [data-action="refresh"]').click(); 'refresh'`)
 		b.waitFor("stale warning retains credit", `String(document.getElementById('rail-account-popup').textContent.includes('Usage is stale') && document.getElementById('rail-account-popup').textContent.includes('$1.234567'))`, "true")
+		mu.Lock()
+		guest = true
+		mu.Unlock()
+		b.evaluate(`document.querySelector('#rail-account-popup [data-action="refresh"]').click(); 'refresh'`)
+		b.waitFor("guest popup without credit", `String(document.getElementById('rail-account-popup').textContent.includes('Free guest access') && !document.getElementById('rail-account-popup').textContent.includes('$') && !document.querySelector('#rail-account-popup [role="meter"]') && !!document.querySelector('#rail-account-popup [data-action="sign-in"]'))`, "true")
+		b.waitFor("guest rail uses OV icon without allowance", `String(document.querySelectorAll('[data-key="ov"] svg circle').length===0 && !!document.querySelector('[data-key="ov"] .ov-provider-icon-light'))`, "true")
+		b.evaluate(`window.open = () => ({opener:null, close(){}}); window.htmx.ajax=async()=>{}; window.ovProviderEdit=async(id,reconnect,browser)=>{window.guestSignIn=[id,reconnect,!!browser]}; document.querySelector('#rail-account-popup [data-action="sign-in"]').click(); 'sign-in'`)
+		b.waitFor("guest sign in reserves browser during click", `JSON.stringify(window.guestSignIn)`, `["guest-provider",true,true]`)
 	})
 }

@@ -134,6 +134,9 @@ func accountUsageProviderFallbackIdentity(provider models.LLMProvider) string {
 }
 
 func accountUsageDisplayIdentity(cfg models.LLMConfig) string {
+	if cfg.IsManagedGuest() {
+		return "Free guest"
+	}
 	if identity := strings.TrimSpace(cfg.OAuthProviderDisplayName); identity != "" {
 		return preferredAccountIdentity(identity)
 	}
@@ -1013,6 +1016,7 @@ func accountViewFromResult(snapshot models.AccountUsageResult) models.AccountUsa
 	extraLimits := accountExtraLimitViews(snapshot)
 	limits := composeAccountLimits(primaryLimit, secondaryLimit, extraLimits)
 	view := models.AccountUsageView{
+		Guest: snapshot.Guest, GuestProviderID: snapshot.GuestProviderID, GuestStatus: snapshot.GuestStatus,
 		ManagedCredit:        snapshot.ManagedCredit,
 		Provider:             snapshot.Provider,
 		AccountIdentity:      accountUsageResultIdentity(snapshot),
@@ -1126,6 +1130,9 @@ func accountUsageKey(provider, accountID, agentConfigID string) string {
 }
 
 func accountUsageCredentialOwnerKeyForConfig(cfg models.LLMConfig) string {
+	if cfg.IsManagedGuest() {
+		return "openvibely\x00guest\x00" + cfg.ProviderConnectionID
+	}
 	provider := accountUsageProvider(cfg)
 	if connectionID := strings.TrimSpace(cfg.OAuthConnectionID); connectionID != "" {
 		return provider + "\x00connection\x00" + connectionID
@@ -1134,6 +1141,9 @@ func accountUsageCredentialOwnerKeyForConfig(cfg models.LLMConfig) string {
 }
 
 func accountUsageKeyForConfig(cfg models.LLMConfig) string {
+	if cfg.IsManagedGuest() {
+		return "openvibely\x00guest\x00" + cfg.ProviderConnectionID
+	}
 	if managedUsageConfig(cfg) && cfg.AuthMethod == models.AuthMethodAPIKey {
 		return "openvibely\x00workspace"
 	}

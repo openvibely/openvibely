@@ -1729,6 +1729,13 @@ func (h *Handler) fetchOpenAICompatibleDiscoveryURL(ctx context.Context, client 
 }
 
 func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *models.LLMConfig, client *http.Client, tokenUsed string) error {
+	if agent != nil && agent.IsManagedGuest() {
+		fresh, err := managedinference.EnsureGuest(ctx, h.llmConfigRepo, *agent, client)
+		if err == nil {
+			*agent = fresh
+		}
+		return err
+	}
 	if agent == nil {
 		return fmt.Errorf("custom OAuth token cannot be refreshed")
 	}

@@ -426,6 +426,7 @@ type OAuthConnectionStore interface {
 
 // LLMConfigStore persists model configurations.
 type LLMConfigStore interface {
+	MarkManagedGuestRevoked(ctx context.Context, id string, revision int64, token string) (bool, error)
 	ProviderConnectionStore
 	OAuthRefreshStore
 	OAuthConnectionStore

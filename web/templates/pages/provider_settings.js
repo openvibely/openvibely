@@ -70,11 +70,11 @@
     form.querySelector('[data-provider-save]').disabled = needsOAuth && !form.elements.oauth_setup_session.value;
     syncFormSelects(form);
   };
-  window.ovProviderConnect = async function(form) {
+  window.ovProviderConnect = async function(form, reservedPopup) {
     window.ovProviderCancel(form);
     const generation = form._oauthGeneration;
     const dialog = form.closest('dialog');
-    const popup = root.dataset.desktop === 'true' ? null : window.open('about:blank', '_blank');
+    const popup = root.dataset.desktop === 'true' ? null : (reservedPopup || window.open('about:blank', '_blank'));
     if (popup) popup.opener = null;
     const body = new URLSearchParams(new FormData(form));
     for (const provider of ['openai', 'anthropic', 'gemini']) body.set(provider + '_auth_type', 'oauth');
@@ -110,6 +110,7 @@
           form.querySelector('[data-provider-save]').disabled = false;
           form.querySelector('[data-provider-callback]').classList.add('hidden');
           status(form, 'Connected. Save to apply.');
+          if (form._guest) form.requestSubmit(form.querySelector('[data-provider-save]'));
           return;
         }
         if (state.progress) status(form, state.progress);
@@ -193,7 +194,8 @@
     form.querySelector('[data-provider-save]').disabled = auth === 'oauth' && !form._existingConnection && !form.elements.oauth_setup_session.value;
     if (oauth && !form.elements.oauth_setup_session.value) {
       status(form, form._existingConnection ? (form._connected ? 'Connected' : 'Sign-in needs attention. Reconnect to continue.') : 'Connect your account before saving.');
-      form.querySelector('[data-provider-connect]').textContent = form._existingConnection ? 'Reconnect' : 'Connect OAuth';
+      form.querySelector('[data-provider-connect]').textContent = form._guest ? 'Sign in' : form._existingConnection ? 'Reconnect' : 'Connect OAuth';
+      if (form._guest) status(form, 'Free guest access');
     }
     syncFormSelects(form);
   };
@@ -249,9 +251,9 @@
     form.querySelector('[data-model-default]').checked = model.id === selectedDefault;
     form.querySelector('[data-model-default]').disabled = model.id === form._originalDefault && !form.elements.default_id.value;
   };
-  window.ovProviderEdit = async function(id, reconnect) {
+  window.ovProviderEdit = async function(id, reconnect, signInWindow) {
     const dialog = document.getElementById('provider-edit-' + id);
-    if (!dialog || dialog.open) return;
+    if (!dialog || dialog.open) { if (signInWindow) signInWindow.close(); return; }
     const form = dialog.querySelector('[data-provider-edit]');
     form.reset();
     form._models = null; form._selectedModel = null;
@@ -266,9 +268,10 @@
     controls.forEach(el => { el.disabled = true; });
     try {
       const details = await request('/providers/' + encodeURIComponent(id) + '/settings');
-      if (!dialog.open || form._loadGeneration !== generation) return;
+      if (!dialog.open || form._loadGeneration !== generation) { if (signInWindow) signInWindow.close(); return; }
       controls.forEach(el => { el.disabled = false; });
       form.elements.name.value = details.name;
+      form._guest = !!details.guest;
       form._accountLabel = details.account_label || details.name;
       form._initialAuth = details.auth_method || (form.elements.oauth_connection_id ? 'oauth' : 'api_key'); form._connected = details.connected; form._editAuth = form._initialAuth;
       if (form.elements.auth_method) form.elements.auth_method.value = form._initialAuth;
@@ -291,8 +294,9 @@
       picker.replaceChildren(...details.models.map(m => { const option = new Option(m.label, m.id); option.dataset.default = String(m.is_default); return option; }));
       window.ovProviderSelectModel(form);
       window.ovProviderEditAuth(form);
-      if (reconnect && form.elements.oauth_setup_session) window.ovProviderConnect(form);
+      if (reconnect && form.elements.oauth_setup_session) window.ovProviderConnect(form, signInWindow);
     } catch (error) {
+      if (signInWindow) signInWindow.close();
       if (dialog.open && form._loadGeneration === generation) form.querySelector('[data-provider-error]').textContent = error.message;
     }
   };
@@ -404,6 +408,8 @@
     });
   });
   root.querySelectorAll('[name="gemini_account_type"]').forEach(select => select.addEventListener('change', () => { window.ovProviderCancel(select.form); if (select.form.matches('[data-provider-create]')) window.ovProviderForm(select.form); }));
+  const guestSignIn = new URLSearchParams(window.location.search).get('guest_sign_in');
+  if (guestSignIn && document.getElementById('provider-edit-' + guestSignIn)) window.ovProviderEdit(guestSignIn);
   root.querySelectorAll('[data-provider-edit]').forEach(form => {
     form.querySelector('[data-provider-google]')?.classList.toggle('hidden', form.dataset.providerKind !== 'gemini');
   });

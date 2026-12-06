@@ -57,7 +57,7 @@ var writeMethods = map[string][]string{
 		"AttachProviderConnection", "SaveProviderCatalog", "SaveProviderCatalogIfCurrent", "RenameProviderConnection", "SaveProviderSettings", "SetProviderDiscoveryError", "SetProviderDiscoveryErrorIfCurrent", "DeleteProviderConnection",
 		"AdoptUnrefreshableOpenAIConnectionIfPrincipalMatches", "AdvanceCustomOAuthRevision", "Create", "Delete",
 		"DeleteBulk", "DeleteOAuthConnection", "DisconnectLinkedOAuthConnection",
-		"MarkLinkedOAuthConnectionNeedsReauthIfRevision", "MarkOAuthNeedsReauthIfRevision",
+		"MarkManagedGuestRevoked", "MarkLinkedOAuthConnectionNeedsReauthIfRevision", "MarkOAuthNeedsReauthIfRevision",
 		"MoveModelsToOAuthConnection", "OAuthConnectionSnapshots", "ReleaseOAuthRefreshLease",
 		"RenameOAuthConnection", "ReplaceLinkedOAuthConnectionWithProfileIfRevision", "SetDefault", "TransferDefaultAndDelete",
 		"TryAcquireOAuthRefreshLease", "Update", "UpdateCustomOAuthConnectionIfRevision",

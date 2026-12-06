@@ -23,6 +23,9 @@ func accountUsageProvider(c models.LLMConfig) string {
 }
 func accountUsageEligible(c models.LLMConfig) bool {
 	if managedUsageConfig(c) {
+		if c.IsManagedGuest() {
+			return true
+		}
 		origin, token := managedinference.WorkspaceCredential()
 		if token != "" {
 			return c.AuthMethod == models.AuthMethodAPIKey && c.BaseURL == origin+"/inference/v1"

@@ -118,6 +118,14 @@ func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaicl
 		}
 		client = openaiclient.NewWithCompatibleAPIKey(strings.TrimSpace(agent.APIKey), agent.BaseURL, agent.GetAuthHeaderName(), agent.GetAuthHeaderValuePrefix())
 	case models.AuthMethodOAuth:
+		if agent.IsManagedGuest() {
+			agent, err = managedinference.EnsureGuest(ctx, a.configRepo, agent, llmcustomauth.NewHTTPClient(10*time.Second, false))
+			if err != nil {
+				return nil, nil, err
+			}
+			client = openaiclient.NewWithCompatibleAPIKey(agent.OAuthAccessToken, agent.BaseURL, "Authorization", "Bearer ")
+			break
+		}
 		agent, err = a.ensureFreshOAuth(ctx, agent, false, "")
 		if err != nil {
 			return nil, nil, err
@@ -145,7 +153,11 @@ func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaicl
 		if _, err := llmcustomauth.ValidateEndpoint(agent.BaseURL, requestPrivate); err != nil {
 			return nil, nil, fmt.Errorf("invalid custom provider base URL: %w", err)
 		}
-		client.SetHTTPClient(llmcustomauth.NewModelHTTPClient(requestPrivate))
+		httpClient := llmcustomauth.NewModelHTTPClient(requestPrivate)
+		if agent.IsManagedGuest() {
+			httpClient = managedinference.GuestHTTPClient(httpClient, a.configRepo, agent)
+		}
+		client.SetHTTPClient(httpClient)
 	}
 	finalize := func(req *http.Request, body []byte) error {
 		if agent.AuthMethod == models.AuthMethodOAuth {
@@ -208,6 +220,9 @@ func presetUsesPrivateEndpoints(preset string) bool {
 }
 
 func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, force bool, tokenUsed string) (models.LLMConfig, error) {
+	if agent.IsManagedGuest() {
+		return managedinference.EnsureGuest(ctx, a.configRepo, agent, llmcustomauth.NewHTTPClient(10*time.Second, false))
+	}
 	if agent.OAuthNeedsReauth {
 		return agent, llmcustomauth.ErrReauthenticationRequired
 	}
