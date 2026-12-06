@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/openvibely/openvibely/internal/llm/customauth"
 	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/providerdiscovery"
@@ -54,7 +53,7 @@ func SyncManagedGuest(ctx context.Context, repo persistence.LLMConfigStore, clie
 
 // StartManagedGuest runs independently of the splash/UI. Each attempt is bounded
 // and cancellation follows server shutdown. The first attempt starts immediately.
-func StartManagedGuest(ctx context.Context, repo persistence.LLMConfigStore, changed func()) <-chan struct{} {
+func StartManagedGuest(ctx context.Context, repo persistence.LLMConfigStore, client *http.Client, changed func()) <-chan struct{} {
 	first := make(chan struct{})
 	go func() {
 		firstPending := true
@@ -86,7 +85,7 @@ func StartManagedGuest(ctx context.Context, repo persistence.LLMConfigStore, cha
 				}
 			}
 			work, cancel := context.WithTimeout(ctx, 30*time.Second)
-			err = SyncManagedGuest(work, repo, customauth.NewHTTPClient(10*time.Second, false))
+			err = SyncManagedGuest(work, repo, client)
 			cancel()
 			if firstPending {
 				close(first)
