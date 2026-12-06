@@ -416,12 +416,12 @@ func ProvidersContent(connections []models.ProviderConnection, options ...bool) 
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, "\"><input type=\"hidden\" name=\"confirm\" value=\"remove\"><div class=\"modal-action\"><button type=\"button\" class=\"btn btn-ghost\" onclick=\"this.closest('dialog').close()\">Cancel</button><button class=\"btn btn-error\" type=\"submit\">Remove</button></div></form></div><form method=\"dialog\" class=\"modal-backdrop\"><button>Close</button></form></dialog>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, "\"><input type=\"hidden\" name=\"confirm\" value=\"remove\"><div class=\"modal-action\"><button type=\"button\" class=\"btn\" onclick=\"this.closest('dialog').close()\">Cancel</button><button class=\"btn btn-error\" type=\"submit\">Remove</button></div></form></div><form method=\"dialog\" class=\"modal-backdrop\"><button>Close</button></form></dialog>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, "</div><dialog id=\"provider-connect\" class=\"modal\"><div class=\"modal-box\"><button data-tooltip-disabled type=\"button\" class=\"btn btn-circle btn-ghost btn-xs ov-modal-close\" onclick=\"document.getElementById('provider-connect').close()\" aria-label=\"Close provider connection\">×</button><h3 class=\"font-bold text-lg mb-4\">Add provider</h3><form action=\"/providers\" method=\"post\" class=\"space-y-4\" data-provider-create onsubmit=\"window.ovProviderSave(event)\"><label class=\"form-control w-full\"><span class=\"label-text mb-2\">Account name</span><input class=\"input input-bordered w-full\" name=\"name\" placeholder=\"Personal, Work, MacBook…\" required maxlength=\"160\"></label><div class=\"form-control w-full\" data-searchable-selector data-searchable-selector-local data-searchable-selector-left-anchor data-searchable-selector-kind=\"provider\"><span class=\"label-text mb-2\" id=\"provider-kind-label\">Provider</span> <select hidden name=\"provider\" aria-label=\"Provider\" data-searchable-selector-value onchange=\"window.ovProviderForm(this.form)\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, "</div><dialog id=\"provider-connect\" class=\"modal provider-settings-modal\"><div class=\"modal-box\"><button data-tooltip-disabled type=\"button\" class=\"btn btn-circle btn-ghost btn-xs ov-modal-close\" onclick=\"document.getElementById('provider-connect').close()\" aria-label=\"Close provider connection\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" aria-hidden=\"true\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M6 18L18 6M6 6l12 12\"></path></svg></button><h3 class=\"font-bold text-lg mb-4\">Add provider</h3><form action=\"/providers\" method=\"post\" data-provider-create onsubmit=\"window.ovProviderSave(event)\"><div class=\"tabs tabs-bordered provider-tabs\" role=\"tablist\"><button type=\"button\" class=\"tab tab-active\" role=\"tab\" aria-selected=\"true\" onclick=\"window.ovProviderTab(this, 'connection')\">Provider</button><button type=\"button\" class=\"tab\" role=\"tab\" aria-selected=\"false\" onclick=\"window.ovProviderTab(this, 'models')\">Models</button></div><div class=\"provider-section-body\"><section data-provider-section=\"connection\"><label class=\"form-control w-full\"><span class=\"label-text mb-2\">Name</span><input class=\"input input-bordered w-full\" name=\"name\" placeholder=\"Personal, Work, MacBook…\" required maxlength=\"160\"></label><div class=\"provider-auth-grid\"><div class=\"form-control w-full\" data-searchable-selector data-searchable-selector-local data-searchable-selector-left-anchor data-searchable-selector-kind=\"provider\"><span class=\"label-text mb-2\" id=\"provider-kind-label\">Provider</span> <select hidden name=\"provider\" aria-label=\"Provider\" data-searchable-selector-value onchange=\"window.ovProviderForm(this.form)\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -433,7 +433,7 @@ func ProvidersContent(connections []models.ProviderConnection, options ...bool) 
 			var templ_7745c5c3_Var20 string
 			templ_7745c5c3_Var20, templ_7745c5c3_Err = templruntime.NewAttributeExpression(choice.ID).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 122, Col: 33}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 124, Col: 33}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var20)
 			if templ_7745c5c3_Err != nil {
@@ -446,7 +446,7 @@ func ProvidersContent(connections []models.ProviderConnection, options ...bool) 
 			var templ_7745c5c3_Var21 string
 			templ_7745c5c3_Var21, templ_7745c5c3_Err = templ.JoinStringErrs(choice.Name)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 122, Col: 49}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 124, Col: 49}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var21))
 			if templ_7745c5c3_Err != nil {
@@ -503,7 +503,7 @@ func ProvidersContent(connections []models.ProviderConnection, options ...bool) 
 					var templ_7745c5c3_Var25 string
 					templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression(choice.ID).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 128, Col: 151}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 130, Col: 151}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var25)
 					if templ_7745c5c3_Err != nil {
@@ -516,7 +516,7 @@ func ProvidersContent(connections []models.ProviderConnection, options ...bool) 
 					var templ_7745c5c3_Var26 string
 					templ_7745c5c3_Var26, templ_7745c5c3_Err = templruntime.NewAttributeExpression(choice.Name).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 128, Col: 197}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 130, Col: 197}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var26)
 					if templ_7745c5c3_Err != nil {
@@ -529,7 +529,7 @@ func ProvidersContent(connections []models.ProviderConnection, options ...bool) 
 					var templ_7745c5c3_Var27 string
 					templ_7745c5c3_Var27, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(choice.ID == "openvibely")).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 128, Col: 253}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 130, Col: 253}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var27)
 					if templ_7745c5c3_Err != nil {
@@ -556,7 +556,7 @@ func ProvidersContent(connections []models.ProviderConnection, options ...bool) 
 				var templ_7745c5c3_Var28 string
 				templ_7745c5c3_Var28, templ_7745c5c3_Err = templ.JoinStringErrs(choice.Name)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 128, Col: 275}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 130, Col: 275}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var28))
 				if templ_7745c5c3_Err != nil {
@@ -577,7 +577,15 @@ func ProvidersContent(connections []models.ProviderConnection, options ...bool) 
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "</div><label class=\"form-control w-full\" data-provider-auth><span class=\"label-text mb-2\">Authentication</span><select class=\"select select-bordered w-full\" name=\"auth_method\" onchange=\"window.ovProviderForm(this.form)\"><option value=\"oauth\">OAuth</option><option value=\"api_key\">API key</option></select></label> <label class=\"form-control w-full hidden\" data-provider-key><span class=\"label-text mb-2\">API key</span><input type=\"password\" name=\"api_key\" class=\"input input-bordered w-full\" autocomplete=\"new-password\"></label> <label class=\"form-control w-full hidden\" data-provider-endpoint><span class=\"label-text mb-2\">Local server URL</span><input name=\"base_url\" class=\"input input-bordered w-full\" placeholder=\"http://localhost:1234/v1\"></label>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "</div><label class=\"form-control w-full\" data-provider-auth><span class=\"label-text mb-2\">Authentication</span><select class=\"select select-bordered w-full\" name=\"auth_method\" onchange=\"window.ovProviderForm(this.form)\"><option value=\"oauth\">OAuth</option><option value=\"api_key\">API key</option></select></label></div><label class=\"form-control w-full hidden\" data-provider-key><span class=\"label-text mb-2\">API key</span>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = components.SecretInput(components.SecretInputConfig{ID: "provider-create-key", Name: "api_key", Class: "input input-bordered w-full pr-10 font-mono text-xs", AutoComplete: "off", AriaLabel: "Toggle API key visibility"}).Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "</label> <label class=\"form-control w-full hidden\" data-provider-endpoint><span class=\"label-text mb-2\">Local server URL</span><input name=\"base_url\" class=\"input input-bordered w-full\" placeholder=\"http://localhost:1234/v1\"></label>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -585,7 +593,15 @@ func ProvidersContent(connections []models.ProviderConnection, options ...bool) 
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "<p data-provider-error role=\"alert\" class=\"text-sm text-error\"></p><div class=\"modal-action\"><button type=\"button\" class=\"btn btn-ghost\" onclick=\"document.getElementById('provider-connect').close()\">Cancel</button><button data-provider-save type=\"submit\" class=\"btn btn-primary\">Save</button></div></form></div><form method=\"dialog\" class=\"modal-backdrop\"><button>Close</button></form></dialog>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "</section><section data-provider-section=\"models\" hidden><p class=\"text-sm opacity-60\">Models are discovered when you save this connection. Open it again to configure individual models.</p></section></div><p data-provider-error role=\"alert\" class=\"text-sm text-error\"></p><div class=\"modal-action provider-footer\"><button type=\"button\" class=\"btn\" onclick=\"document.getElementById('provider-connect').close()\">Cancel</button><button data-provider-save type=\"submit\" class=\"btn btn-primary\">Save</button></div></form></div><form method=\"dialog\" class=\"modal-backdrop\"><button>Close</button></form></dialog>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = components.SecretInputVisibilityScript().Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = ProviderModalStyle().Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -593,7 +609,7 @@ func ProvidersContent(connections []models.ProviderConnection, options ...bool) 
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "</div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 47, "</div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -618,7 +634,7 @@ func ProviderOAuthControls() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 47, "<div data-provider-oauth class=\"space-y-3\"><input type=\"hidden\" name=\"oauth_setup_session\"> <input type=\"hidden\" name=\"oauth_connection_id\" value=\"new\"><div data-provider-google class=\"hidden\"><label class=\"form-control\"><span class=\"label-text mb-2\">Google account type</span><select name=\"gemini_account_type\" class=\"select select-bordered\"><option value=\"personal\">Personal</option><option value=\"business\">Business</option></select></label></div><div class=\"flex gap-2\"><button type=\"button\" class=\"btn btn-outline\" data-provider-connect onclick=\"window.ovProviderConnect(this.form)\">Connect OAuth</button><button type=\"button\" class=\"btn btn-ghost hidden\" data-provider-cancel onclick=\"window.ovProviderCancel(this.form)\">Cancel sign-in</button></div><p data-provider-status class=\"text-sm opacity-70\" role=\"status\" aria-live=\"polite\">Connect your account before saving.</p><div data-provider-callback class=\"hidden\"><label class=\"form-control\"><span class=\"label-text mb-2\">If the callback page fails, paste its full URL here.</span><input data-provider-callback-url class=\"input input-bordered w-full\" autocomplete=\"off\"></label><button type=\"button\" class=\"btn btn-sm mt-2\" onclick=\"window.ovProviderCallback(this.form)\">Complete OAuth</button></div></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "<div data-provider-oauth class=\"space-y-3\"><input type=\"hidden\" name=\"oauth_setup_session\"> <input type=\"hidden\" name=\"oauth_connection_id\" value=\"new\"><div data-provider-google class=\"hidden\"><label class=\"form-control\"><span class=\"label-text mb-2\">Google account type</span><select name=\"gemini_account_type\" class=\"select select-bordered\"><option value=\"personal\">Personal</option><option value=\"business\">Business</option></select></label></div><div class=\"form-control\"><span class=\"label label-text\">OAuth account</span><div class=\"provider-oauth-row\"><p data-provider-status class=\"text-sm\" role=\"status\" aria-live=\"polite\">Connect your account before saving.</p><button type=\"button\" class=\"btn btn-outline\" data-provider-connect onclick=\"window.ovProviderConnect(this.form)\">Connect OAuth</button></div><button type=\"button\" class=\"btn btn-ghost btn-sm hidden\" data-provider-cancel onclick=\"window.ovProviderCancel(this.form)\">Cancel sign-in</button></div><div data-provider-callback class=\"hidden\"><label class=\"form-control\"><span class=\"label-text mb-2\">If the callback page fails, paste its full URL here.</span><input data-provider-callback-url class=\"input input-bordered w-full\" autocomplete=\"off\"></label><button type=\"button\" class=\"btn btn-sm mt-2\" onclick=\"window.ovProviderCallback(this.form)\">Complete OAuth</button></div></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -643,254 +659,152 @@ func ProviderEditModal(p models.ProviderConnection) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "<dialog id=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 49, "<dialog id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var31 string
 		templ_7745c5c3_Var31, templ_7745c5c3_Err = templruntime.NewAttributeExpression("provider-edit-" + p.ID).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 159, Col: 37}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 162, Col: 37}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var31)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 49, "\" class=\"modal\"><div class=\"modal-box\"><button data-tooltip-disabled type=\"button\" class=\"btn btn-circle btn-ghost btn-xs ov-modal-close\" onclick=\"this.closest('dialog').close()\" aria-label=\"Close provider settings\">×</button><h3 class=\"font-bold text-lg mb-4\">Edit provider</h3><form method=\"post\" action=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, "\" class=\"modal provider-settings-modal\"><div class=\"modal-box\"><button data-tooltip-disabled type=\"button\" class=\"btn btn-circle btn-ghost btn-xs ov-modal-close\" onclick=\"this.closest('dialog').close()\" aria-label=\"Close provider settings\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" aria-hidden=\"true\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M6 18L18 6M6 6l12 12\"></path></svg></button><h3 class=\"font-bold text-lg mb-4 pr-10\">Edit provider</h3><form method=\"post\" action=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var32 string
-		templ_7745c5c3_Var32, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL("/providers/" + p.ID + "/rename")).ResolveURL(ctx)
+		templ_7745c5c3_Var32, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL("/providers/" + p.ID + "/settings")).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 163, Col: 79}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 166, Col: 81}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var32)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, "\" class=\"space-y-3\" onsubmit=\"window.ovProviderSave(event)\"><label class=\"form-control\"><span class=\"label-text mb-2\">Account name</span><input class=\"input input-bordered w-full\" name=\"name\" value=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 51, "\" data-provider-edit data-provider-kind=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var33 string
-		templ_7745c5c3_Var33, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.Name).Resolve(ctx)
+		templ_7745c5c3_Var33, templ_7745c5c3_Err = templruntime.NewAttributeExpression(string(p.Provider)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 163, Col: 286}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 166, Col: 142}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var33)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 51, "\" required maxlength=\"160\"></label><p data-provider-error role=\"alert\" class=\"text-sm text-error\"></p><button type=\"submit\" class=\"btn btn-primary\">Save name</button></form>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 52, "\" onsubmit=\"window.ovProviderSave(event)\"><input type=\"hidden\" name=\"provider_connection_id\" value=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var34 string
+		templ_7745c5c3_Var34, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.ID).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 167, Col: 67}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var34)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 53, "\"> <input type=\"hidden\" name=\"model_settings\"> <input type=\"hidden\" name=\"default_id\"><div class=\"tabs tabs-bordered provider-tabs\" role=\"tablist\"><button type=\"button\" class=\"tab tab-active\" role=\"tab\" aria-selected=\"true\" onclick=\"window.ovProviderTab(this, 'connection')\">Provider</button><button type=\"button\" class=\"tab\" role=\"tab\" aria-selected=\"false\" onclick=\"window.ovProviderTab(this, 'models')\">Models</button></div><div class=\"provider-section-body\"><section data-provider-section=\"connection\"><label class=\"form-control\"><span class=\"label label-text\">Name</span><input class=\"input input-bordered w-full\" name=\"name\" value=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var35 string
+		templ_7745c5c3_Var35, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.Name).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 173, Col: 145}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var35)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 54, "\" required maxlength=\"160\"></label> <label class=\"form-control\"><span class=\"label label-text\">Provider</span><input class=\"input input-bordered w-full\" value=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var36 string
+		templ_7745c5c3_Var36, templ_7745c5c3_Err = templruntime.NewAttributeExpression(providerConnectionLabel(p)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 174, Col: 157}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var36)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, "\" readonly></label> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if p.AuthMethod == models.AuthMethodOAuth {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 52, "<form method=\"post\" action=\"")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			var templ_7745c5c3_Var34 string
-			templ_7745c5c3_Var34, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL("/providers/" + p.ID + "/oauth")).ResolveURL(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 165, Col: 79}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var34)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 53, "\" class=\"mt-6 space-y-3\" data-provider-reconnect data-provider-kind=\"")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			var templ_7745c5c3_Var35 string
-			templ_7745c5c3_Var35, templ_7745c5c3_Err = templruntime.NewAttributeExpression(string(p.Provider)).Resolve(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 165, Col: 168}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var35)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 54, "\" onsubmit=\"window.ovProviderSave(event)\"><input type=\"hidden\" name=\"provider_connection_id\" value=\"")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			var templ_7745c5c3_Var36 string
-			templ_7745c5c3_Var36, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.ID).Resolve(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 166, Col: 68}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var36)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, "\">")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
 			templ_7745c5c3_Err = ProviderOAuthControls().Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 56, "<p data-provider-error role=\"alert\" class=\"text-sm text-error\"></p><button data-provider-save type=\"submit\" class=\"btn btn-primary\" disabled>Save connection</button></form>")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
 		} else if p.PresetSlug != "openvibely" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 57, "<form method=\"post\" action=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 56, "<div class=\"form-control\"><label class=\"label label-text\" for=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var37 string
-			templ_7745c5c3_Var37, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL("/providers/" + p.ID + "/api-key")).ResolveURL(ctx)
+			templ_7745c5c3_Var37, templ_7745c5c3_Err = templruntime.NewAttributeExpression("provider-key-" + p.ID).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 171, Col: 81}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 178, Col: 91}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var37)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 58, "\" class=\"mt-6 space-y-3\" onsubmit=\"window.ovProviderSave(event)\"><label class=\"form-control\"><span class=\"label-text mb-2\">Replacement API key</span><input type=\"password\" name=\"api_key\" class=\"input input-bordered w-full\" required autocomplete=\"new-password\"></label><p data-provider-error role=\"alert\" class=\"text-sm text-error\"></p><button type=\"submit\" class=\"btn btn-primary\">Update key</button></form>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 57, "\">API key</label>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = components.SecretInput(components.SecretInputConfig{ID: "provider-key-" + p.ID, Name: "api_key", Class: "input input-bordered w-full pr-10 font-mono text-xs", AutoComplete: "off", AriaLabel: "Toggle API key visibility"}).Render(ctx, templ_7745c5c3_Buffer)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 58, "</div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 59, "<h4 class=\"font-bold mt-6 mb-2\">Models</h4>")
+		if p.Provider == models.ProviderOllama || (p.Provider == models.ProviderOpenAICompatible && p.PresetSlug != "openvibely") {
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 59, "<label class=\"form-control\"><span class=\"label label-text\">Server URL</span><input class=\"input input-bordered w-full\" name=\"base_url\" required></label>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 60, "</section><section data-provider-section=\"models\" hidden><label class=\"form-control\"><span class=\"label label-text\">Model</span><select data-provider-model class=\"select select-bordered w-full\" onchange=\"window.ovProviderSelectModel(this.form)\"></select></label><div data-provider-model-fields><label class=\"label justify-start gap-2\"><input type=\"checkbox\" class=\"checkbox checkbox-sm\" data-model-default onchange=\"window.ovProviderDefault(this.form)\"><span class=\"label-text\">Default model</span></label><h4 class=\"font-semibold mt-4 mb-2\">Generation</h4><div class=\"provider-settings-grid\"><label class=\"form-control\" data-model-thinking><span class=\"label label-text\">Thinking</span><select data-setting=\"thinking\" class=\"select select-bordered w-full\" onchange=\"window.ovProviderThinking(this.form)\"><option value=\"\">Default</option><option value=\"enabled\">On</option><option value=\"disabled\">Off</option></select></label> <label class=\"form-control\" data-model-temperature><span class=\"label label-text\">Temperature</span><input data-setting=\"temperature\" type=\"number\" step=\"0.1\" min=\"0\" max=\"2\" class=\"input input-bordered w-full\"></label> <label class=\"form-control\" data-model-reasoning><span class=\"label label-text\">Reasoning effort</span><select data-setting=\"reasoning_effort\" class=\"select select-bordered w-full\"></select></label> <label class=\"form-control\" data-model-speed><span class=\"label label-text\">Speed</span><select data-setting=\"service_tier\" class=\"select select-bordered w-full\"><option value=\"\">Default</option><option value=\"default\">Standard</option><option value=\"priority\">Fast</option></select></label> <label class=\"form-control\"><span class=\"label label-text\">Context window</span><input data-setting=\"context_window\" type=\"number\" min=\"0\" class=\"input input-bordered w-full\"><span class=\"text-xs opacity-60\">0 uses the model default. Does not resize a local server.</span></label> <label class=\"form-control\"><span class=\"label label-text\">Max output tokens</span><input data-setting=\"default_max_tokens\" type=\"number\" min=\"0\" class=\"input input-bordered w-full\"><span class=\"text-xs opacity-60\">0 uses the model default.</span></label> <label class=\"form-control\"><span class=\"label label-text\">Compact at tokens</span><input data-setting=\"compaction_threshold\" type=\"number\" min=\"0\" class=\"input input-bordered w-full\"><span class=\"text-xs opacity-60\">0 uses automatic compaction.</span></label></div><h4 class=\"font-semibold mt-4 mb-2\">Task execution</h4><label class=\"label justify-start gap-2\"><input data-setting=\"auto_start_tasks\" type=\"checkbox\" class=\"checkbox checkbox-sm\"><span class=\"label-text\">Start created tasks automatically</span></label><div class=\"provider-settings-grid\"><label class=\"form-control\"><span class=\"label label-text\">Max workers</span><input data-setting=\"max_workers\" type=\"number\" min=\"0\" class=\"input input-bordered w-full\"><span class=\"text-xs opacity-60\">0 uses the global setting.</span></label> <label class=\"form-control\"><span class=\"label label-text\">Worker timeout (seconds)</span><input data-setting=\"worker_timeout\" type=\"number\" min=\"0\" class=\"input input-bordered w-full\"><span class=\"text-xs opacity-60\">0 uses the global setting.</span></label></div></div><p data-provider-no-models class=\"text-sm opacity-60\" hidden>No models available yet. Save the connection and refresh models.</p></section></div><p data-provider-error role=\"alert\" class=\"text-sm text-error\"></p><div class=\"modal-action provider-footer\"><button type=\"button\" class=\"btn\" onclick=\"this.closest('dialog').close()\">Cancel</button><button data-provider-save type=\"submit\" class=\"btn btn-primary\">Save</button></div></form></div><form method=\"dialog\" class=\"modal-backdrop\"><button>Close</button></form></dialog>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		if p.LastError != "" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 60, "<p class=\"text-sm text-warning mb-2\">")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			var templ_7745c5c3_Var38 string
-			templ_7745c5c3_Var38, templ_7745c5c3_Err = templ.JoinStringErrs(p.LastError)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 175, Col: 54}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var38))
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 61, " Your saved model list is kept.</p>")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
+		return nil
+	})
+}
+
+func ProviderModalStyle() templ.Component {
+	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
+		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
+			return templ_7745c5c3_CtxErr
 		}
-		if p.CatalogSource != "live" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 62, "<p class=\"text-sm opacity-60 mb-2\">Saved model list; availability has not been verified.</p>")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-		} else if p.FetchedAt != nil {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 63, "<p class=\"text-sm opacity-60 mb-2\">Last refreshed ")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			var templ_7745c5c3_Var39 string
-			templ_7745c5c3_Var39, templ_7745c5c3_Err = templ.JoinStringErrs(p.FetchedAt.Format("Jan 2, 15:04 MST"))
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 180, Col: 94}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var39))
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 64, "</p>")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 65, "<ul class=\"text-sm space-y-1 max-h-48 overflow-y-auto\">")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		for _, m := range p.Catalog {
-			if m.Visible {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 66, "<li>")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
+		templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
+		if !templ_7745c5c3_IsBuffer {
+			defer func() {
+				templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
+				if templ_7745c5c3_Err == nil {
+					templ_7745c5c3_Err = templ_7745c5c3_BufErr
 				}
-				var templ_7745c5c3_Var40 string
-				templ_7745c5c3_Var40, templ_7745c5c3_Err = templ.JoinStringErrs(m.Name)
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 185, Col: 18}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var40))
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 67, "</li>")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-			}
+			}()
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 68, "</ul>")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		if visibleProviderModels(p) > 0 {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 69, "<form method=\"post\" action=\"")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			var templ_7745c5c3_Var41 string
-			templ_7745c5c3_Var41, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL("/providers/" + p.ID + "/default")).ResolveURL(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 190, Col: 81}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var41)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 70, "\" class=\"mt-4 space-y-3\" onsubmit=\"window.ovProviderSave(event)\"><label class=\"form-control\"><span class=\"label-text mb-2\">Default model</span> <select name=\"model\" aria-label=\"Default model\" class=\"select select-bordered w-full\">")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			for _, m := range p.Catalog {
-				if m.Visible {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 71, "<option value=\"")
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					var templ_7745c5c3_Var42 string
-					templ_7745c5c3_Var42, templ_7745c5c3_Err = templruntime.NewAttributeExpression(m.ID).Resolve(ctx)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 196, Col: 29}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var42)
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 72, "\">")
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					var templ_7745c5c3_Var43 string
-					templ_7745c5c3_Var43, templ_7745c5c3_Err = templ.JoinStringErrs(m.Name)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/providers.templ`, Line: 196, Col: 40}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var43))
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 73, "</option>")
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-				}
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 74, "</select></label><p data-provider-error role=\"alert\" class=\"text-sm text-error\"></p><button type=\"submit\" class=\"btn btn-outline\">Set default</button></form>")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 75, "<div class=\"modal-action\"><button type=\"button\" class=\"btn\" onclick=\"this.closest('dialog').close()\">Done</button></div></div><form method=\"dialog\" class=\"modal-backdrop\"><button>Close</button></form></dialog>")
+		ctx = templ.InitializeContext(ctx)
+		ctx = templ.ClearChildren(ctx)
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 61, "<style>\n .provider-settings-modal > .modal-box { display:flex;flex-direction:column;height:min(46rem,calc(100dvh - 2rem));max-height:calc(100dvh - 2rem);overflow:hidden!important; }\n .provider-settings-modal .modal-box > form {display:flex;flex:1;flex-direction:column;min-height:0;}\n .provider-settings-modal .form-control {margin-bottom:.5rem;}\n .provider-settings-modal .label {padding:.25rem 0;}\n .provider-settings-modal input,.provider-settings-modal select {min-width:0;}\n .provider-section-body {flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:.25rem 1rem .5rem 0;}\n .provider-tabs {display:flex;flex-shrink:0;margin-bottom:.75rem;}\n .provider-tabs .tab {flex:1;white-space:nowrap;}\n .provider-footer {flex-shrink:0;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--fallback-b3, oklch(var(--b3)));}\n .provider-oauth-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.5rem;}\n .provider-auth-grid {display:grid;grid-template-columns:minmax(0,1fr);gap:0 1rem;}\n @media(min-width:641px){.provider-auth-grid:has(>[data-provider-auth]:not(.hidden)){grid-template-columns:repeat(2,minmax(0,1fr));}}\n .provider-settings-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;align-items:start;}\n @media(max-width:640px){.provider-settings-grid{grid-template-columns:1fr;}}\n </style>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

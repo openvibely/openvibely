@@ -288,3 +288,37 @@ func TestProviderModalSaveExplicitConfirmation(t *testing.T) {
 	require.Len(t, connections, 1)
 	require.Equal(t, "live", connections[0].CatalogSource)
 }
+
+func TestProviderUnifiedSettingsSave(t *testing.T) {
+	h, e, repo := setupTestHandler(t)
+	h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) {
+		return []models.DiscoveredModel{{ID: "local-model", Visible: true}}, nil
+	}
+	rec := postForm(e, "/providers", url.Values{"name": {"Local"}, "provider": {"vllm"}, "auth_method": {"api_key"}, "base_url": {"http://localhost:8000/v1"}, "api_key": {"saved-key"}})
+	require.Equal(t, 303, rec.Code, rec.Body.String())
+	ps, err := repo.ListProviderConnections(t.Context())
+	require.NoError(t, err)
+	require.Len(t, ps, 1)
+	details := htmxGet(e, "/providers/"+ps[0].ID+"/settings")
+	require.Equal(t, 200, details.Code)
+	require.Equal(t, "no-store", details.Header().Get("Cache-Control"))
+	require.Contains(t, details.Body.String(), "saved-key")
+	require.Contains(t, details.Body.String(), `"supports_temperature":true`)
+	options, err := repo.ListPickerOptions(t.Context())
+	require.NoError(t, err)
+	var id string
+	for _, m := range options {
+		if m.ProviderConnectionID == ps[0].ID {
+			id = m.ID
+		}
+	}
+	require.NotEmpty(t, id)
+	rec = postForm(e, "/providers/"+ps[0].ID+"/settings", url.Values{"name": {"Local renamed"}, "model_settings": {`[{"id":"` + id + `","context_window":32000,"default_max_tokens":4096,"temperature":0.6,"max_workers":3}]`}, "default_id": {id}})
+	require.Equal(t, 303, rec.Code, rec.Body.String())
+	cfg, err := repo.GetByID(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, 32000, cfg.ContextWindow)
+	require.Equal(t, 4096, cfg.DefaultMaxTokens)
+	require.Equal(t, "saved-key", cfg.APIKey)
+	require.True(t, cfg.IsDefault)
+}

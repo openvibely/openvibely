@@ -128,12 +128,12 @@ await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
 assert(!addDialog.open&&refreshes===1,'save did not close and refresh');
 assert(saved===savesBeforeRetry,'refresh retry submitted account again');
 addDialog.dispatchEvent(new Event('close'));
-addDialog.showModal();await window.ovProviderConnect(form);
+form.elements.provider.value='anthropic';form.elements.auth_method.value='oauth';window.ovProviderForm(form);addDialog.showModal();await window.ovProviderConnect(form);
 addDialog.close();addDialog.dispatchEvent(new Event('close'));
 assert(cancelled>0&&!form.elements.oauth_setup_session.value,'close did not cancel temporary session');
 const normalFetch=window.fetch;let resolveSetup;
 window.fetch=(path,options)=>path==='/models/oauth/setup'&&options?.method==='POST'?new Promise(resolve=>{resolveSetup=resolve}):normalFetch(path,options);
-addDialog.showModal();const connecting=window.ovProviderConnect(form);
+form.elements.provider.value='anthropic';form.elements.auth_method.value='oauth';window.ovProviderForm(form);addDialog.showModal();const connecting=window.ovProviderConnect(form);
 addDialog.close();addDialog.dispatchEvent(new Event('close'));
 const beforeCancel=cancelled;
 resolveSetup({ok:true,json:async()=>({session_id:'late-session',authorization_url:'https://example.test/auth'})});
@@ -149,6 +149,39 @@ assert(keySaves===1&&save.textContent==='Refresh page','API key refresh failure 
 window.htmx.ajax=async()=>{refreshes++};
 await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
 assert(keySaves===1&&!addDialog.open,'API key retry did not only refresh');
+// The editor stages every section and sends one request, never per-field saves.
+const settings={name:'Work',api_key:'fixture-saved-key',base_url:'http://localhost:8000/v1',models:[
+ {id:'work-one',label:'one',is_default:true,supports_temperature:true,efforts:['low','high'],supports_fast:false,temperature:0.5,context_window:32000,default_max_tokens:4096,compaction_threshold:0,reasoning_effort:'',service_tier:'',auto_start_tasks:false,max_workers:0,worker_timeout:0},
+ {id:'work-two',label:'two',is_default:false,supports_temperature:false,efforts:[],supports_fast:false,temperature:0,context_window:16000,default_max_tokens:2048,compaction_threshold:0,reasoning_effort:'',service_tier:'',auto_start_tasks:false,max_workers:0,worker_timeout:0}
+]};
+let editWrites=0,editedBody;
+window.fetch=async(path,options={})=>{
+ assert(path==='/providers/work/settings','editor used unexpected endpoint '+path);
+ if(options.method==='POST'){editWrites++;editedBody=options.body;return {ok:true,json:async()=>({saved:true})};}
+ return {ok:true,json:async()=>structuredClone(settings)};
+};
+await window.ovProviderEdit('work');
+const editor=document.querySelector('#provider-edit-work [data-provider-edit]');
+assert(editor.querySelectorAll('button[type="submit"]').length===1,'multiple save actions');
+assert(editor.elements.api_key.type==='password'&&editor.elements.api_key.value==='fixture-saved-key','saved key unavailable');
+editor.querySelector('.password-toggle-btn').click();assert(editor.elements.api_key.type==='text','reveal control failed');
+editor.elements.name.value='Renamed';
+const tabs=editor.querySelectorAll('[role="tab"]');tabs[1].click();
+editor.querySelector('[data-setting="context_window"]').value='64000';
+const models=editor.querySelector('[data-provider-model]');models.value='work-two';window.ovProviderSelectModel(editor);
+assert(editor.querySelector('[data-model-temperature]').hidden,'unsupported temperature shown');
+models.value='work-one';window.ovProviderSelectModel(editor);
+assert(editor.querySelector('[data-setting="context_window"]').value==='64000','switching models lost draft');
+assert(editWrites===0,'editing wrote before Save');
+editor.closest('dialog').close();editor.closest('dialog').dispatchEvent(new Event('close'));
+await window.ovProviderEdit('work');
+assert(editor.elements.name.value==='Work'&&editor.querySelector('[data-setting="context_window"]').value==='32000','Cancel retained edits');
+editor.elements.name.value='Renamed';tabs[1].click();editor.querySelector('[data-setting="context_window"]').value='64000';
+await window.ovProviderSave({preventDefault(){},target:editor,submitter:editor.querySelector('[data-provider-save]')});
+assert(editWrites===1&&editedBody.get('name')==='Renamed','single save missing name');
+assert(editedBody.get('api_key_changed')==='false','untouched key overwritten');
+const edits=JSON.parse(editedBody.get('model_settings'));
+assert(edits.length===1&&edits[0].id==='work-one'&&edits[0].context_window===64000,'wrong model override');
 document.getElementById('result').textContent='provider-form-pass';
 }catch(e){document.getElementById('result').textContent='FAIL: '+e.stack;}})();
 </script></body></html>`)

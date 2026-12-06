@@ -19,13 +19,13 @@
     const key = form.elements.oauth_setup_session?.value;
     if (key) fetch(actionURL('/models/oauth/setup'), {method:'DELETE', headers:{'X-Model-OAuth-Setup':key}}).catch(() => {});
     if (form.elements.oauth_setup_session) form.elements.oauth_setup_session.value = '';
-    if (form.elements.oauth_connection_id) form.elements.oauth_connection_id.value = 'new';
+    if (form.elements.oauth_connection_id) form.elements.oauth_connection_id.value = form._savedOAuthID ?? 'new';
     unlock(form);
     form.querySelector('[data-provider-callback]')?.classList.add('hidden');
     const callback = form.querySelector('[data-provider-callback-url]');
     if (callback) callback.value = '';
-    if (form.querySelector('[data-provider-status]')) status(form, 'Connect your account before saving.');
-    if (form.querySelector('[data-provider-save]')) form.querySelector('[data-provider-save]').disabled = true;
+    if (form.querySelector('[data-provider-status]')) status(form, form._existingConnection ? 'Using saved connection.' : 'Connect your account before saving.');
+    if (form.querySelector('[data-provider-save]')) form.querySelector('[data-provider-save]').disabled = !form._existingConnection;
   };
   window.ovProviderForm = function(form) {
     const kind = form.elements.provider.value;
@@ -43,7 +43,7 @@
     form.elements.api_key.required = !local && !managed && auth.value === 'api_key';
     form.querySelector('[data-provider-endpoint]').classList.toggle('hidden', !local);
     form.querySelector('[data-provider-oauth]').classList.toggle('hidden', !needsOAuth);
-    form.querySelector('[data-provider-google]').classList.toggle('hidden', kind !== 'gemini');
+    form.querySelector('[data-provider-google]')?.classList.toggle('hidden', kind !== 'gemini');
     form.querySelector('[data-provider-save]').disabled = needsOAuth && !form.elements.oauth_setup_session.value;
   };
   window.ovProviderConnect = async function(form) {
@@ -103,19 +103,111 @@
       status(form, 'Sign-in completed. Checking connection…');
     } catch (error) { status(form, error.message); }
   };
-  window.ovProviderEdit = function(id, reconnect) {
+  window.ovProviderTab = function(button, name) {
+    const form = button.closest('form');
+    form.querySelectorAll('[data-provider-section]').forEach(section => { section.hidden = section.dataset.providerSection !== name; });
+    button.parentElement.querySelectorAll('button').forEach(tab => { tab.classList.toggle('tab-active', tab === button); tab.setAttribute('aria-selected', String(tab === button)); tab.tabIndex = tab === button ? 0 : -1; });
+  };
+  function captureModel(form) {
+    const model = form._models?.find(m => m.id === form._selectedModel);
+    if (!model) return;
+    form.querySelectorAll('[data-setting]').forEach(input => {
+      if (input.disabled) return;
+      const value = input.type === 'checkbox' ? input.checked : input.type === 'number' ? Number(input.value) : input.value;
+      if (model[input.dataset.setting] !== value) { model[input.dataset.setting] = value; model.dirty = true; }
+    });
+  }
+  window.ovProviderThinking = function(form) {
+    const model = form._models?.find(m => m.id === form._selectedModel);
+    if (!model) return;
+    const mode = form.querySelector('[data-setting="thinking"]').value;
+    const thinking = mode === 'enabled' || (mode === '' && model.thinking_enabled);
+    const temp = form.querySelector('[data-setting="temperature"]');
+    temp.disabled = !model.supports_temperature || (model.temperature_needs_thinking_off && thinking);
+  };
+  window.ovProviderDefault = function(form) {
+    form.elements.default_id.value = form.querySelector('[data-model-default]').checked ? form._selectedModel : '';
+  };
+  window.ovProviderSelectModel = function(form) {
+    captureModel(form);
+    form._selectedModel = form.querySelector('[data-provider-model]').value;
+    const model = form._models?.find(m => m.id === form._selectedModel);
+    form.querySelector('[data-provider-model-fields]').hidden = !model;
+    form.querySelector('[data-provider-no-models]').hidden = !!model;
+    if (!model) return;
+    const effort = form.querySelector('[data-setting="reasoning_effort"]');
+    effort.replaceChildren(new Option('Default', ''), ...(model.efforts || []).map(e => new Option(e,e)));
+    if (model.reasoning_effort && !(model.efforts || []).includes(model.reasoning_effort)) effort.add(new Option(model.reasoning_effort,model.reasoning_effort));
+    form.querySelector('[data-model-thinking]').hidden = !model.can_disable_thinking;
+    form.querySelector('[data-model-temperature]').hidden = !model.supports_temperature;
+    form.querySelector('[data-model-reasoning]').hidden = !model.efforts?.length;
+    form.querySelector('[data-model-speed]').hidden = !model.supports_fast;
+    form.querySelectorAll('[data-setting]').forEach(input => {
+      input.disabled = input.closest('label').hidden;
+      if (input.type === 'checkbox') input.checked = !!model[input.dataset.setting];
+      else input.value = model[input.dataset.setting] ?? '';
+    });
+    window.ovProviderThinking(form);
+    const selectedDefault = form.elements.default_id.value || form._originalDefault;
+    form.querySelector('[data-model-default]').checked = model.id === selectedDefault;
+    form.querySelector('[data-model-default]').disabled = model.id === form._originalDefault && !form.elements.default_id.value;
+  };
+  window.ovProviderEdit = async function(id, reconnect) {
     const dialog = document.getElementById('provider-edit-' + id);
-    if (!dialog) return;
+    if (!dialog || dialog.open) return;
+    const form = dialog.querySelector('[data-provider-edit]');
+    form.reset();
+    form._models = null; form._selectedModel = null;
+    delete form._providerSaved; delete form._providerSaveControls; delete form._providerSaveLabel;
+    form.querySelector('[data-provider-error]').textContent = '';
+    form.querySelector('[data-provider-save]').textContent = 'Save';
+    window.ovProviderTab(form.querySelector('[role="tab"]'), 'connection');
+    const generation = (form._loadGeneration || 0) + 1;
+    form._loadGeneration = generation;
     dialog.showModal();
-    const form = dialog.querySelector('[data-provider-reconnect]');
-    if (reconnect && form) window.ovProviderConnect(form);
+    const controls = [...form.querySelectorAll('input, select, textarea, button')];
+    controls.forEach(el => { el.disabled = true; });
+    try {
+      const details = await request('/providers/' + encodeURIComponent(id) + '/settings');
+      if (!dialog.open || form._loadGeneration !== generation) return;
+      controls.forEach(el => { el.disabled = false; });
+      form.elements.name.value = details.name;
+      if (form.elements.gemini_account_type) form.elements.gemini_account_type.value = details.gemini_account_type || 'personal';
+      form._initialKey = details.api_key;
+      form._initialEndpoint = details.base_url;
+      if (form.elements.api_key) { form.elements.api_key.value = details.api_key; form.elements.api_key.type = 'password'; }
+      if (form.elements.base_url) form.elements.base_url.value = details.base_url;
+      if (form.elements.oauth_connection_id) {
+        form._savedOAuthID = details.oauth_connection_id;
+        form.elements.oauth_connection_id.value = details.oauth_connection_id;
+        form._existingConnection = true;
+        status(form, details.connected ? 'Connected' : 'Sign-in needs attention. Reconnect to continue.');
+        form.querySelector('[data-provider-connect]').textContent = 'Reconnect';
+      }
+      form._models = details.models;
+      form._originalDefault = details.models.find(m => m.is_default)?.id || '';
+      const picker = form.querySelector('[data-provider-model]');
+      picker.replaceChildren(...details.models.map(m => new Option(m.label, m.id)));
+      window.ovProviderSelectModel(form);
+      if (reconnect && form.elements.oauth_setup_session) window.ovProviderConnect(form);
+    } catch (error) {
+      if (dialog.open && form._loadGeneration === generation) form.querySelector('[data-provider-error]').textContent = error.message;
+    }
   };
   window.ovProviderSave = async function(event) {
     event.preventDefault();
     const form = event.target;
     const dialog = form.closest('dialog');
     if (dialog._providerSaving) return;
+    if (form.matches('[data-provider-edit]') && !form._providerSaved) {
+      captureModel(form);
+      form.elements.model_settings.value = JSON.stringify((form._models || []).filter(m => m.dirty));
+    }
     const body = new URLSearchParams(new FormData(form));
+    if (form.matches('[data-provider-edit]')) {
+      body.set('api_key_changed', String(!!form.elements.api_key && form.elements.api_key.value !== form._initialKey));
+      body.set('endpoint_changed', String(!!form.elements.base_url && form.elements.base_url.value !== form._initialEndpoint));
+    }
     const error = form.querySelector('[data-provider-error]');
     error.textContent = '';
     const submit = event.submitter;
@@ -159,25 +251,59 @@
         delete form._providerSaveControls;
         delete form._providerSaveLabel;
         if (submit) submit.textContent = label;
+        if (form.matches('[data-provider-edit]')) window.ovProviderSelectModel(form);
       }
     }
   };
+  root.querySelectorAll('[role="tablist"]').forEach(list => {
+    const tabs = [...list.querySelectorAll('[role="tab"]')];
+    const panels = [...list.closest('form').querySelectorAll('[data-provider-section]')];
+    tabs.forEach((tab,index) => {
+      tab.id = list.closest('dialog').id + '-tab-' + index;
+      tab.tabIndex = index === 0 ? 0 : -1;
+      if (panels[index]) {
+        panels[index].id = tab.id + '-panel';
+        panels[index].setAttribute('role','tabpanel');
+        panels[index].setAttribute('aria-labelledby',tab.id);
+        tab.setAttribute('aria-controls',panels[index].id);
+      }
+    });
+    list.addEventListener('keydown', event => {
+      const index = tabs.indexOf(document.activeElement);
+      if (index < 0 || !['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length-1 : (index + (event.key === 'ArrowRight' ? 1 : tabs.length-1)) % tabs.length;
+      if (!tabs[next].disabled) { tabs[next].click(); tabs[next].focus(); }
+    });
+  });
   root.querySelectorAll('dialog').forEach(dialog => {
     dialog.addEventListener('cancel', event => {
       if (dialog._providerSaving) event.preventDefault();
     });
     dialog.addEventListener('close', () => {
       if (dialog.open) return;
+      const edit = dialog.querySelector('[data-provider-edit]');
+      if (edit) edit._loadGeneration = (edit._loadGeneration || 0) + 1;
       dialog.querySelectorAll('form').forEach(form => {
-        if (form._providerSaved || !form.elements.oauth_setup_session) return;
-        window.ovProviderCancel(form);
-        if (form.matches('[data-provider-create]')) window.ovProviderForm(form);
+        if (form._providerSaved) return;
+        if (form.elements.oauth_setup_session) window.ovProviderCancel(form);
+        if (form.matches('[data-provider-create], [data-provider-edit]')) {
+          form.reset();
+          if (form.elements.api_key) { form.elements.api_key.value = ''; window.resetSecretInputVisibility?.(form.elements.api_key.id); }
+          form._models = null; form._selectedModel = null;
+          const tab = form.querySelector('[role="tab"]');
+          if (tab) window.ovProviderTab(tab, 'connection');
+        }
+        if (form.matches('[data-provider-create]')) {
+          form.elements.provider.dispatchEvent(new Event('change', {bubbles:true}));
+          window.ovProviderForm(form);
+        }
       });
     });
   });
   root.querySelectorAll('[name="gemini_account_type"]').forEach(select => select.addEventListener('change', () => { window.ovProviderCancel(select.form); if (select.form.matches('[data-provider-create]')) window.ovProviderForm(select.form); }));
-  root.querySelectorAll('[data-provider-reconnect]').forEach(form => {
-    form.querySelector('[data-provider-google]').classList.toggle('hidden', form.dataset.providerKind !== 'gemini');
+  root.querySelectorAll('[data-provider-edit]').forEach(form => {
+    form.querySelector('[data-provider-google]')?.classList.toggle('hidden', form.dataset.providerKind !== 'gemini');
   });
   window.ovProviderForm(root.querySelector('[data-provider-create]'));
 })();
