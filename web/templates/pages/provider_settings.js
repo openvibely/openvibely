@@ -139,7 +139,6 @@
       button.dataset.searchableSelectorId = option.value; button.dataset.searchableSelectorName = option.textContent;
       const label = document.createElement('span'); label.textContent = option.textContent; button.append(label);
       if (option.dataset.default === 'true') { const badge = document.createElement('span'); badge.className = 'badge badge-sm ov-badge-default'; badge.textContent = 'Default'; button.append(badge); }
-      const marker = document.createElement('span'); marker.setAttribute('data-searchable-selector-current',''); button.append(marker);
       return button;
     }));
     wrapper.querySelector('[data-searchable-selector-trigger]').disabled = select.disabled;

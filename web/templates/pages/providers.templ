@@ -127,7 +127,7 @@ templ ProvidersContent(connections []models.ProviderConnection, options ...bool)
 						<button type="button" data-provider-trigger data-searchable-selector-trigger class="select select-bordered w-full text-left" aria-labelledby="provider-kind-label provider-kind-value" aria-haspopup="dialog" aria-expanded="false" aria-controls="provider-kind-dialog"><span id="provider-kind-value" data-searchable-selector-current-label>OpenVibely</span></button>
 						@templates.SearchableSelector(templates.SearchableSelectorConfig{ID: "provider-kind", Kind: "provider", Local: true}) {
 							for _,choice:=range providerChoices {
-								<button type="button" class={ templates.SearchableSelectorOptionClass } data-searchable-selector-option data-searchable-selector-id={ choice.ID } data-searchable-selector-name={ choice.Name } aria-selected={ fmt.Sprint(choice.ID == "openvibely") }><span>{ choice.Name }</span><span data-searchable-selector-current></span></button>
+								<button type="button" class={ templates.SearchableSelectorOptionClass } data-searchable-selector-option data-searchable-selector-id={ choice.ID } data-searchable-selector-name={ choice.Name } aria-selected={ fmt.Sprint(choice.ID == "openvibely") }><span>{ choice.Name }</span></button>
 							}
 							<p hidden data-searchable-selector-no-match class="px-3 py-4 text-sm opacity-60">No providers match your search.</p>
 						}
@@ -229,6 +229,7 @@ templ ProviderModalStyle() {
  .provider-settings-modal .form-control {margin-bottom:.5rem;}
  .provider-settings-modal .label {padding:.25rem 0;}
  .provider-settings-modal input,.provider-settings-modal select {min-width:0;}
+ .provider-settings-modal [data-searchable-selector-trigger] {display:flex;align-items:center;}
  .provider-section-body {flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:.25rem 1rem .5rem 0;}
  .provider-tabs {display:flex;flex-shrink:0;margin-bottom:.75rem;}
  .provider-tabs .tab {flex:1;white-space:nowrap;}

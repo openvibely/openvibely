@@ -45,7 +45,21 @@ func TestProviderModalBrowserLayout(t *testing.T) {
  assert(getComputedStyle(body).overflowY==='auto','body is not scrollable');
  assert(form.querySelectorAll('button[type="submit"]').length===1,'more than one save');
  assert(form.querySelector('[data-provider-section="connection"]').hidden,'inactive panel visible');
- if(location.search.includes('menu')){form.querySelector('[data-provider-model]').closest('[data-searchable-selector]').querySelector('[data-searchable-selector-trigger]').click();}
+ const selector=form.querySelector('[data-provider-model]').closest('[data-searchable-selector]'),trigger=selector.querySelector('[data-searchable-selector-trigger]');
+ const label=trigger.querySelector('[data-searchable-selector-current-label]'),tr=trigger.getBoundingClientRect(),lr=label.getBoundingClientRect();
+ assert(Math.abs((tr.top+tr.bottom-lr.top-lr.bottom)/2)<1,'selector text is not vertically centered');
+ trigger.click();
+ const selected=selector.querySelector('[aria-selected="true"]');
+ assert(selected&&!selected.querySelector('[data-searchable-selector-current]')&&!selected.textContent.includes('✓'),'selection uses a checkmark');
+ const selectedBackground=getComputedStyle(selected).backgroundColor;
+ assert(selectedBackground!=='rgba(0, 0, 0, 0)'&&selectedBackground!=='transparent','selected row lacks shared highlight');
+ const other=selected.cloneNode(true);other.setAttribute('aria-selected','false');other.removeAttribute('data-selector-active');other.textContent='Other model';selected.parentElement.append(other);
+ other.setAttribute('data-selector-active','');
+ const hoverBackground=getComputedStyle(other).backgroundColor;
+ assert(hoverBackground!=='rgba(0, 0, 0, 0)'&&hoverBackground!=='transparent','navigation row lacks shared highlight');
+ assert(hoverBackground!==selectedBackground,'selected and navigation highlights are not distinct');
+ other.remove();
+ if(!location.search.includes('menu')) selector.querySelector('dialog').close();
  document.getElementById('result').textContent='layout-pass';
  }catch(e){document.getElementById('result').textContent='FAIL: '+e.stack}})();
  </script></body></html>`)
