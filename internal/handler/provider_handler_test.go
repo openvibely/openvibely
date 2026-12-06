@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"testing"
@@ -21,21 +22,13 @@ func TestProviderConnectionsDiscoverModelsWithoutManualConfiguration(t *testing.
 		require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
 		require.Equal(t, "/providers", rec.Header().Get("Location"))
 	}
-	require.Eventually(t, func() bool {
-		ps, err := repo.ListProviderConnections(t.Context())
-		if err != nil || len(ps) != 2 {
-			return false
-		}
-		for _, p := range ps {
-			if p.CatalogSource != "live" {
-				return false
-			}
-		}
-		return true
-	}, 3*time.Second, 10*time.Millisecond)
+
 	ps, err := repo.ListProviderConnections(t.Context())
 	require.NoError(t, err)
 	require.Len(t, ps, 2)
+	for _, p := range ps {
+		require.Equal(t, "live", p.CatalogSource, "Save must finish discovery before redirecting")
+	}
 	options, err := repo.ListPickerOptions(t.Context())
 	require.NoError(t, err)
 	seen := map[string]string{}
@@ -55,6 +48,8 @@ func TestProviderConnectionsDiscoverModelsWithoutManualConfiguration(t *testing.
 	require.Contains(t, page.Body.String(), "Work")
 	require.NotContains(t, page.Body.String(), "secret-Personal")
 	require.NotContains(t, page.Body.String(), "OpenRouter")
+	require.NotContains(t, page.Body.String(), `hx-trigger="every`)
+	require.NotContains(t, page.Body.String(), `hx-get="/providers"`)
 	require.NotContains(t, page.Body.String(), "name=\"model\" required")
 }
 
@@ -113,7 +108,16 @@ func TestProviderReconnectDuringDiscoveryQueuesFreshCatalog(t *testing.T) {
 	require.NoError(t, err)
 	// Saving the connection invalidates the in-flight snapshot even if the account ID is unchanged.
 	require.NoError(t, repo.Update(ctx, current))
-	h.refreshProviderLater(ctx, *p, true)
+	actionDone := make(chan struct{})
+	go func() {
+		h.refreshProviderForAction(ctx, *p)
+		close(actionDone)
+	}()
+	require.Eventually(t, func() bool {
+		h.providerRefreshMu.Lock()
+		defer h.providerRefreshMu.Unlock()
+		return h.providerRefreshPending[p.ID]
+	}, 3*time.Second, time.Millisecond)
 	close(releaseOld)
 	select {
 	case n := <-entered:
@@ -124,7 +128,17 @@ func TestProviderReconnectDuringDiscoveryQueuesFreshCatalog(t *testing.T) {
 	cached, err := repo.GetProviderConnection(ctx, p.ID)
 	require.NoError(t, err)
 	require.Equal(t, "saved", cached.Catalog[0].ID)
+	select {
+	case <-actionDone:
+		t.Fatal("action returned before the reconnected catalog was saved")
+	default:
+	}
 	close(releaseNew)
+	select {
+	case <-actionDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("action did not finish after discovery")
+	}
 	require.Eventually(t, func() bool {
 		cached, err := repo.GetProviderConnection(ctx, p.ID)
 		return err == nil && cached.Catalog[0].ID == "fresh"
@@ -228,4 +242,26 @@ func TestProviderDefaultPreservesCredentialOwner(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, before.DiscoveryFingerprint(), after.DiscoveryFingerprint())
 	require.Equal(t, before.OAuthConfigRevision, after.OAuthConfigRevision)
+}
+
+func TestProviderExplicitRefreshReturnsSavedResultWithoutPolling(t *testing.T) {
+	h, e, repo := setupTestHandler(t)
+	cfg := &models.LLMConfig{Name: "Work", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, Model: "saved", APIKey: "test-key"}
+	require.NoError(t, repo.Create(t.Context(), cfg))
+	p, err := repo.AttachProviderConnection(t.Context(), cfg.ID, "Work")
+	require.NoError(t, err)
+	require.NoError(t, repo.SaveProviderCatalog(t.Context(), p.ID, []models.DiscoveredModel{{ID: "saved", Visible: true}}, "live"))
+	for _, fail := range []bool{false, true} {
+		h.providerCatalogFetch = func(ctx context.Context, cfg models.LLMConfig) ([]models.DiscoveredModel, error) {
+			if fail {
+				return nil, errors.New("discovery unavailable")
+			}
+			return []models.DiscoveredModel{{ID: "new-model", Visible: true}}, nil
+		}
+		response := postForm(e, "/providers/"+p.ID+"/refresh", url.Values{})
+		require.Equal(t, http.StatusSeeOther, response.Code)
+		cached, err := repo.GetProviderConnection(t.Context(), p.ID)
+		require.NoError(t, err)
+		require.Equal(t, "new-model", cached.Catalog[0].ID, "response must reflect completed discovery; failure keeps cache")
+	}
 }
