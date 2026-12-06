@@ -45,6 +45,18 @@ func (c *Conn) ProjectionUnhealthy() bool {
 	return c.ws == nil || c.projectionFailed
 }
 
+// liveReadSucceeded restores availability without making old cached values
+// fresh. Notify the UI only when this read actually clears an outage.
+func (c *Conn) liveReadSucceeded() {
+	c.mu.Lock()
+	changed := c.projectionFailed
+	c.projectionFailed = false
+	c.mu.Unlock()
+	if changed && c.hub != nil && c.hub.Get(c.userID, c.serverID) == c && c.hub.OnProjectionChange != nil {
+		c.hub.OnProjectionChange(c.userID, c.serverID)
+	}
+}
+
 func (c *Conn) cachedProjection(ctx context.Context, read Read, status *ProjectionStatus) (Result, error) {
 	if c.ctx.Err() != nil {
 		status.stale.Store(true)
@@ -101,7 +113,9 @@ func (c *Conn) refreshProjection(key string, read Read, entry *projectionEntry) 
 	c.mu.Lock()
 	projectRevision := c.projectRevision
 	c.mu.Unlock()
-	result, err := c.Call(ctx, read)
+	// Publish background health and cache changes together below. Live Call
+	// recovery must not notify listeners before this cache entry is updated.
+	result, err := c.request(ctx, map[string]any{"op": "read", "read": read}, 60*time.Second)
 	if err == nil {
 		err = resultError(result)
 	}
