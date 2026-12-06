@@ -73,7 +73,7 @@ templ ProvidersContent(connections []models.ProviderConnection, options ...bool)
 				<div class="text-center py-12"><p class="opacity-50 mb-4">No providers connected yet.</p><button class="btn btn-primary" onclick="document.getElementById('provider-connect').showModal()">Add provider</button></div>
 			}
 			for _,p:=range connections {
-				<div class="card bg-base-100 shadow-sm border border-base-300 hover:border-primary/40 hover:shadow-md transition-all cursor-pointer w-full min-w-0 max-w-full" data-provider-card={ p.ID } onclick="if(event.target.closest('button,a,input,select,form')) return; window.ovProviderEdit(this.dataset.providerCard)">
+				<div class="card bg-base-100 shadow-sm border border-base-300 hover:border-primary/40 hover:shadow-md transition-all cursor-pointer w-full min-w-0 max-w-full" data-provider-card={ p.ID } data-provider-type={ string(p.Provider) } data-provider-preset={ p.PresetSlug } data-provider-name={ p.Name } onclick="if(event.target.closest('button,a,input,select,form')) return; window.ovProviderEdit(this.dataset.providerCard)">
 					<div class="card-body relative">
 						<div class="absolute top-4 right-4" onclick="event.stopPropagation()">
 							@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for " + p.Name}) {
@@ -118,7 +118,7 @@ templ ProvidersContent(connections []models.ProviderConnection, options ...bool)
 				<h3 class="font-bold text-lg mb-4">Add provider</h3>
 				<form action="/providers" method="post" data-provider-create onsubmit="window.ovProviderSave(event)">
 					<div class="tabs tabs-bordered provider-tabs" role="tablist"><button type="button" class="tab tab-active" role="tab" aria-selected="true" onclick="window.ovProviderTab(this, 'connection')">Provider</button><button type="button" class="tab" role="tab" aria-selected="false" onclick="window.ovProviderTab(this, 'models')">Models</button></div>
- <div class="provider-section-body"><section data-provider-section="connection"><label class="form-control w-full"><span class="label-text mb-2">Name</span><input class="input input-bordered w-full" name="name" placeholder="Personal, Work, MacBook…" required maxlength="160"/></label>
+ <div class="provider-section-body"><section data-provider-section="connection">
 					<div class="provider-auth-grid">
 <div class="form-control w-full" data-searchable-selector data-searchable-selector-local data-searchable-selector-match-width data-searchable-selector-left-anchor data-searchable-selector-kind="provider">
 						<span class="label-text mb-2" id="provider-kind-label">Provider</span>
@@ -136,6 +136,7 @@ templ ProvidersContent(connections []models.ProviderConnection, options ...bool)
 						}
 					</div>
 					<label class="form-control w-full" data-provider-auth><span class="label-text mb-2">Authentication</span><select class="select select-bordered w-full" name="auth_method" onchange="window.ovProviderForm(this.form)"><option value="oauth">OAuth</option><option value="api_key">API key</option></select></label></div>
+					<label class="form-control w-full"><span class="label-text mb-2" data-provider-name-label>Name (optional)</span><input class="input input-bordered w-full" name="name" placeholder="OpenVibely" maxlength="160"/></label>
 					<label class="form-control w-full hidden" data-provider-key><span class="label-text mb-2">API key</span>@components.SecretInput(components.SecretInputConfig{ID:"provider-create-key", Name:"api_key", Class:"input input-bordered w-full pr-10 font-mono text-xs", AutoComplete:"off", AriaLabel:"Toggle API key visibility"})</label>
 					<label class="form-control w-full hidden" data-provider-endpoint><span class="label-text mb-2">Local server URL</span><input name="base_url" class="input input-bordered w-full" placeholder="http://localhost:1234/v1"/></label>
 					@ProviderOAuthControls()
@@ -179,8 +180,8 @@ templ ProviderEditModal(p models.ProviderConnection) {
     <div class="tabs tabs-bordered provider-tabs" role="tablist"><button type="button" class="tab tab-active" role="tab" aria-selected="true" onclick="window.ovProviderTab(this, 'connection')">Provider</button><button type="button" class="tab" role="tab" aria-selected="false" onclick="window.ovProviderTab(this, 'models')">Models</button></div>
     <div class="provider-section-body">
      <section data-provider-section="connection">
-      <label class="form-control"><span class="label label-text">Name</span><input class="input input-bordered w-full" name="name" value={ p.Name } required maxlength="160"/></label>
       <label class="form-control"><span class="label label-text">Provider</span><input class="input input-bordered w-full" value={ providerConnectionLabel(p) } readonly/></label>
+      <label class="form-control"><span class="label label-text">Name</span><input class="input input-bordered w-full" name="name" value={ p.Name } required maxlength="160"/></label>
       if p.Provider==models.ProviderOpenAI || p.Provider==models.ProviderAnthropic || p.Provider==models.ProviderGemini {
        <label class="form-control"><span class="label label-text">Authentication</span><select name="auth_method" class="select select-bordered" onchange="window.ovProviderEditAuth(this.form)"><option value="oauth">OAuth</option><option value="api_key">API key</option></select></label>
        @ProviderOAuthControls()

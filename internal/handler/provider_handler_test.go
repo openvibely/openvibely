@@ -366,3 +366,30 @@ func TestProviderSettingsOutputControlVisibility(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderOptionalFirstConnectionName(t *testing.T) {
+	h, e, repo := setupTestHandler(t)
+	h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) {
+		return []models.DiscoveredModel{{ID: "test-model", Visible: true}}, nil
+	}
+	create := func(kind, name string, status int) {
+		t.Helper()
+		rec := postForm(e, "/providers", url.Values{"name": {name}, "provider": {kind}, "auth_method": {"api_key"}, "api_key": {"test-key"}})
+		require.Equal(t, status, rec.Code, rec.Body.String())
+	}
+	create("anthropic", "  ", http.StatusSeeOther)
+	create("anthropic", "", http.StatusBadRequest)
+	create("anthropic", " ANTHROPIC ", http.StatusBadRequest)
+	create("anthropic", "Work", http.StatusSeeOther)
+	create("anthropic", "work", http.StatusBadRequest)
+	create("vllm", "", http.StatusSeeOther)
+	create("lmstudio", "", http.StatusSeeOther)
+	create("vllm", "", http.StatusBadRequest)
+	connections, err := repo.ListProviderConnections(t.Context())
+	require.NoError(t, err)
+	names := []string{}
+	for _, p := range connections {
+		names = append(names, p.Name)
+	}
+	require.ElementsMatch(t, []string{"Anthropic", "Work", "vLLM", "LM Studio"}, names)
+}
