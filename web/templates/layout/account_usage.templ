@@ -672,12 +672,14 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       el(
         "div",
         "rail-usage-heading",
-        provider(a) + (a.data?.plan_type ? " · " + a.data.plan_type : ""),
+        provider(a) + (!a.data?.guest && a.data?.plan_type ? " · " + a.data.plan_type : ""),
       ),
-      el("div", "rail-usage-meta", identity(a)),
+      el("div", "rail-usage-meta", a.data?.guest ? "Free guest" : identity(a)),
     );
     if (a.data?.guest) {
-      popup.append(el("p", "rail-usage-meta", a.data.guest_status || "Free guest access"));
+      if (a.data.guest_status && a.data.guest_status !== "Free guest access") {
+        popup.append(el("p", "rail-usage-meta", a.data.guest_status));
+      }
       const signin = el("a", "btn btn-ghost btn-sm", "Sign in");
       signin.href = "/providers?guest_sign_in=" + encodeURIComponent(a.data.guest_provider_id);
       signin.dataset.action = "sign-in";
