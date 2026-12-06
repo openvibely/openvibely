@@ -150,8 +150,8 @@ window.htmx.ajax=async()=>{refreshes++};
 await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
 assert(keySaves===1&&!addDialog.open,'API key retry did not only refresh');
 // The editor stages every section and sends one request, never per-field saves.
-const settings={name:'Work',api_key:'fixture-saved-key',base_url:'http://localhost:8000/v1',models:[
- {id:'work-one',label:'one',is_default:true,supports_temperature:true,efforts:['low','high'],supports_fast:false,temperature:0.5,context_window:32000,default_max_tokens:4096,compaction_threshold:0,reasoning_effort:'',service_tier:'',auto_start_tasks:false,max_workers:0,worker_timeout:0},
+const settings={auth_method:'api_key',name:'Work',api_key:'fixture-saved-key',base_url:'http://localhost:8000/v1',models:[
+ {id:'work-one',label:'one',is_default:true,supports_temperature:true,efforts:['low','high'],supports_fast:false,temperature:0.5,context_window:0,default_max_tokens:0,effective:{context_window:32000,default_max_tokens:4096,compaction_threshold:28000,max_workers:25,worker_timeout:1800,reasoning_effort:'high',service_tier:'default'},defaults:{reasoning_effort:'high',service_tier:'default'},compaction_threshold:0,reasoning_effort:'',service_tier:'',auto_start_tasks:false,max_workers:0,worker_timeout:0},
  {id:'work-two',label:'two',is_default:false,supports_temperature:false,efforts:[],supports_fast:false,temperature:0,context_window:16000,default_max_tokens:2048,compaction_threshold:0,reasoning_effort:'',service_tier:'',auto_start_tasks:false,max_workers:0,worker_timeout:0}
 ]};
 let editWrites=0,editedBody;
@@ -163,8 +163,29 @@ window.fetch=async(path,options={})=>{
 await window.ovProviderEdit('work');
 const editor=document.querySelector('#provider-edit-work [data-provider-edit]');
 assert(editor.querySelectorAll('button[type="submit"]').length===1,'multiple save actions');
+const authMenu=editor.elements.auth_method.closest('[data-searchable-selector]');
+authMenu.querySelector('[data-searchable-selector-trigger]').click();
+assert(authMenu.querySelector('dialog').open,'auth menu is not shared popup');
+authMenu.querySelector('[data-searchable-selector-id="oauth"]').click();
+assert(editor.elements.auth_method.value==='oauth'&&!editor.querySelector('[data-provider-oauth]').classList.contains('hidden'),'OAuth switching failed');
+assert(editor.querySelector('[data-provider-save]').disabled,'new OAuth selection saved without connecting');
+authMenu.querySelector('[data-searchable-selector-trigger]').click();
+authMenu.querySelector('[data-searchable-selector-id="api_key"]').click();
+assert(!editor.querySelector('[data-provider-key]').classList.contains('hidden')&&!editor.querySelector('[data-provider-save]').disabled,'API key switching failed');
+
 assert(editor.elements.api_key.type==='password'&&editor.elements.api_key.value==='fixture-saved-key','saved key unavailable');
 editor.querySelector('.password-toggle-btn').click();assert(editor.elements.api_key.type==='text','reveal control failed');
+assert(editor.querySelector('[data-setting="context_window"]').value==='32000','effective context not displayed');
+assert(editor.querySelector('[data-setting="worker_timeout"]').value==='1800','effective timeout not displayed');
+const modelMenu=editor.querySelector('[data-provider-model]').closest('[data-searchable-selector]');
+modelMenu.querySelector('[data-searchable-selector-trigger]').click();
+assert(modelMenu.querySelector('dialog').open,'model picker is not standard popup');
+const modelSearch=modelMenu.querySelector('[data-searchable-selector-search]');modelSearch.value='two';modelSearch.dispatchEvent(new Event('input',{bubbles:true}));
+assert([...modelMenu.querySelectorAll('[data-searchable-selector-option]')].filter(x=>!x.hidden).length===1,'model search failed');
+modelMenu.querySelector('dialog').close();
+const effortMenu=editor.querySelector('[data-setting="reasoning_effort"]').closest('[data-searchable-selector]');
+assert(effortMenu.querySelector('[data-searchable-selector-id="high"] .ov-badge-default'),'actual effort default lacks badge');
+assert(![...effortMenu.querySelectorAll('[data-searchable-selector-option]')].some(x=>x.dataset.searchableSelectorName==='Default'),'ambiguous Default option');
 editor.elements.name.value='Renamed';
 const tabs=editor.querySelectorAll('[role="tab"]');tabs[1].click();
 editor.querySelector('[data-setting="context_window"]').value='64000';
@@ -181,6 +202,7 @@ await window.ovProviderSave({preventDefault(){},target:editor,submitter:editor.q
 assert(editWrites===1&&editedBody.get('name')==='Renamed','single save missing name');
 assert(editedBody.get('api_key_changed')==='false','untouched key overwritten');
 const edits=JSON.parse(editedBody.get('model_settings'));
+assert(edits[0].default_max_tokens===0&&edits[0].worker_timeout===0,'displaying effective defaults created overrides');
 assert(edits.length===1&&edits[0].id==='work-one'&&edits[0].context_window===64000,'wrong model override');
 document.getElementById('result').textContent='provider-form-pass';
 }catch(e){document.getElementById('result').textContent='FAIL: '+e.stack;}})();

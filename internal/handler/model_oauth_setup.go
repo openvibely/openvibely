@@ -98,6 +98,9 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 	provider, auth := resolveFormProviderAndAuth(c)
 	if providerConfig != nil {
 		provider, auth = providerConfig.Provider, providerConfig.AuthMethod
+		if c.FormValue("auth_method") == "oauth" && (provider == models.ProviderOpenAI || provider == models.ProviderAnthropic || provider == models.ProviderGemini) {
+			auth = models.AuthMethodOAuth
+		}
 	}
 	if providerConfig == nil && provider == models.ProviderOpenAICompatible && c.FormValue("preset_slug") != "openvibely" {
 		auth = models.AuthMethod(c.FormValue("custom_auth_method"))
@@ -111,6 +114,7 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 	if providerConfig != nil {
 		targetID = providerConfig.ID
 		*config = *providerConfig
+		config.AuthMethod = auth
 		clearOAuthCredentials(config)
 		config.ID = ""
 		config.OAuthConnectionID = ""

@@ -94,6 +94,41 @@ func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
 			require.Equal(t, saved.ID, savedAfter.ID)
 			require.Equal(t, saved.OAuthConnectionID, savedAfter.OAuthConnectionID)
 			require.Equal(t, "reconnected-token", savedAfter.OAuthAccessToken)
+			// Authentication switches keep every model ID but change the shared auth route.
+			all, err := repo.List(t.Context())
+			require.NoError(t, err)
+			var ids []string
+			for _, model := range all {
+				if model.ProviderConnectionID == p.ID {
+					ids = append(ids, model.ID)
+				}
+			}
+			keyForm := url.Values{"name": {"Work"}, "auth_method": {"api_key"}, "api_key": {"new-api-key"}}
+			rec = postForm(e, "/providers/"+p.ID+"/settings", keyForm)
+			require.Equal(t, 303, rec.Code, rec.Body.String())
+			for _, id := range ids {
+				model, err := repo.GetByID(t.Context(), id)
+				require.NoError(t, err)
+				require.Equal(t, models.AuthMethodAPIKey, model.AuthMethod)
+				require.Equal(t, "new-api-key", model.APIKey)
+				require.Empty(t, model.OAuthConnectionID)
+			}
+			reconnect.Set("auth_method", "oauth")
+			reconnect.Del("oauth_setup_session")
+			reconnect.Del("oauth_connection_id")
+			session, connection = start(reconnect)
+			reconnect.Set("oauth_setup_session", session)
+			reconnect.Set("oauth_connection_id", connection)
+			rec = postForm(e, "/providers/"+p.ID+"/settings", reconnect)
+			require.Equal(t, 303, rec.Code, rec.Body.String())
+			for _, id := range ids {
+				model, err := repo.GetByID(t.Context(), id)
+				require.NoError(t, err)
+				require.Equal(t, models.AuthMethodOAuth, model.AuthMethod)
+				require.Equal(t, "reconnected-token", model.OAuthAccessToken)
+				require.NotEmpty(t, model.OAuthConnectionID)
+			}
+
 		})
 	}
 }

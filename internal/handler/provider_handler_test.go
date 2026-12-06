@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -292,18 +293,32 @@ func TestProviderModalSaveExplicitConfirmation(t *testing.T) {
 func TestProviderUnifiedSettingsSave(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) {
-		return []models.DiscoveredModel{{ID: "local-model", Visible: true}}, nil
+		return []models.DiscoveredModel{{ID: "local-model", Visible: true, ContextWindow: 128000, MaxOutputTokens: 8192}}, nil
 	}
 	rec := postForm(e, "/providers", url.Values{"name": {"Local"}, "provider": {"vllm"}, "auth_method": {"api_key"}, "base_url": {"http://localhost:8000/v1"}, "api_key": {"saved-key"}})
 	require.Equal(t, 303, rec.Code, rec.Body.String())
 	ps, err := repo.ListProviderConnections(t.Context())
 	require.NoError(t, err)
 	require.Len(t, ps, 1)
+	require.NoError(t, h.workerRepo.SetMaxWorkers(t.Context(), 7))
 	details := htmxGet(e, "/providers/"+ps[0].ID+"/settings")
 	require.Equal(t, 200, details.Code)
 	require.Equal(t, "no-store", details.Header().Get("Cache-Control"))
 	require.Contains(t, details.Body.String(), "saved-key")
 	require.Contains(t, details.Body.String(), `"supports_temperature":true`)
+	var payload struct {
+		Models []providerSettingsModel `json:"models"`
+	}
+	require.NoError(t, json.Unmarshal(details.Body.Bytes(), &payload))
+	require.NotEmpty(t, payload.Models)
+	entry := payload.Models[0]
+	require.Zero(t, entry.ContextWindow, "default must remain inherited in storage")
+	require.EqualValues(t, 128000, entry.Effective["context_window"])
+	require.EqualValues(t, 8192, entry.Effective["default_max_tokens"])
+	require.EqualValues(t, 7, entry.Effective["max_workers"])
+	require.EqualValues(t, 1800, entry.Effective["worker_timeout"])
+	require.Equal(t, entry.Defaults["context_window"], entry.Effective["context_window"])
+
 	options, err := repo.ListPickerOptions(t.Context())
 	require.NoError(t, err)
 	var id string
