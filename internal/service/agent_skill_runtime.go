@@ -45,10 +45,14 @@ func (s *LLMService) agentDeclaredSkillRuntimeTools(ctx context.Context, task mo
 		// their dependencies or wait for permission to install document tools.
 		var readers *llmcontracts.RuntimeTools
 		if agentExplicitlyAllowsAnyTool(agent, "skills_list", "agent_list", "agent_view") {
-			catalog = mergeSkillCatalogs(task.ID+":skill-tools", s.standaloneSkillCatalog(task, projectRoot), catalog)
-			readers = agentskills.FilteredSkillRuntimeTools(catalog, s.globalSkillRoot, projectRoot, inspector, func(path string) bool {
+			// The full standalone catalog is readable only through skill_view, so
+			// merge it only when broad viewing is granted alongside discovery.
+			if agentExplicitlyAllowsTool(agent, "skill_view") {
+				catalog = mergeSkillCatalogs(task.ID+":skill-tools", s.standaloneSkillCatalog(task, projectRoot), catalog)
+			}
+			readers = restrictSkillReaderGrants(agent, agentskills.FilteredSkillRuntimeTools(catalog, s.globalSkillRoot, projectRoot, inspector, func(path string) bool {
 				return curatorMayInspectSkill(s.globalSkillRoot, path)
-			})
+			}))
 		} else if agentExplicitlyAllowsTool(agent, "skill_view") {
 			readers = agentskills.InspectSelectedSkillRuntimeTools(catalog)
 		}
@@ -127,6 +131,32 @@ func (s *LLMService) agentSkillImporter(task models.Task) *agentlibrary.Importer
 	}
 	roots := agentlibrary.SkillRoots{Global: s.globalSkillRoot, Project: projectRoot}
 	return agentlibrary.NewImporter(roots, agentlibrary.NewRepoApplier(s.agentRepo, s.lifecycleRepo))
+}
+
+// restrictSkillReaderGrants keeps each reader definition only when the agent
+// explicitly grants that tool. A discovery grant must not attach skill_view or
+// the other library readers from the shared bundle.
+func restrictSkillReaderGrants(agent *models.Agent, rt *llmcontracts.RuntimeTools) *llmcontracts.RuntimeTools {
+	if rt == nil {
+		return nil
+	}
+	out := *rt
+	out.Definitions = nil
+	for _, def := range rt.Definitions {
+		if agentExplicitlyAllowsTool(agent, def.Name) {
+			out.Definitions = append(out.Definitions, def)
+		}
+	}
+	out.Filter = func(name string) (bool, bool) {
+		if rt.HasDefinition(name) && !agentExplicitlyAllowsTool(agent, name) {
+			return false, true
+		}
+		if rt.Filter != nil {
+			return rt.Filter(name)
+		}
+		return false, false
+	}
+	return &out
 }
 
 func agentExplicitlyAllowsAnyTool(agent *models.Agent, names ...string) bool {
