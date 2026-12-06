@@ -1882,7 +1882,7 @@ func buildAgenticRemoteCompactionV2History(inputItems []any, compactionItem any)
 		if tokens > remaining {
 			truncated, ok := truncateRetainedMessageForOpenAIRemoteCompactionV2(item, remaining)
 			if !ok {
-				continue
+				break // Do not backfill with older messages past an oversized boundary.
 			}
 			retained = append(retained, truncated)
 			break
@@ -1921,33 +1921,36 @@ func isRetainedForOpenAIRemoteCompactionV2(item map[string]any) bool {
 
 func retainedMessageTokenCountForOpenAIRemoteCompactionV2(item map[string]any) int {
 	if strings.EqualFold(strings.TrimSpace(stringFromAny(item["type"])), "message") {
-		if textTokens := messageTextTokenCountForOpenAIRemoteCompactionV2(item); textTokens > 0 {
-			return textTokens
+		switch content := item["content"].(type) {
+		case string:
+			return approxOpenAITokenCount(content)
+		case []any:
+			total := 0
+			for _, block := range content {
+				total += retainedContentTokenCountForOpenAIRemoteCompactionV2(block)
+			}
+			return total
 		}
 	}
 	return estimateAgenticInputItemTokens(item)
 }
 
-func messageTextTokenCountForOpenAIRemoteCompactionV2(item map[string]any) int {
-	switch content := item["content"].(type) {
-	case string:
-		return approxOpenAITokenCount(content)
-	case []any:
-		total := 0
-		for _, raw := range content {
-			block, ok := raw.(map[string]any)
-			if !ok {
-				continue
+func retainedContentTokenCountForOpenAIRemoteCompactionV2(raw any) int {
+	if block, ok := raw.(map[string]any); ok {
+		switch strings.TrimSpace(stringFromAny(block["type"])) {
+		case "input_text", "output_text":
+			return approxOpenAITokenCount(firstNonEmpty(stringFromAny(block["text"]), stringFromAny(block["content"])))
+		case "input_image":
+			// Reuse the context estimator's resized/original image costs. URL-only
+			// images also pay the fallback cost; their short URL is not their size.
+			imageBytes := openAIResizedImageBytesEstimate
+			if strings.EqualFold(strings.TrimSpace(stringFromAny(block["detail"])), "original") {
+				imageBytes = estimateAgenticOriginalImageBytes(firstNonEmpty(stringFromAny(block["image_url"]), stringFromAny(block["url"])))
 			}
-			switch strings.TrimSpace(stringFromAny(block["type"])) {
-			case "input_text", "output_text":
-				total += approxOpenAITokenCount(firstNonEmpty(stringFromAny(block["text"]), stringFromAny(block["content"])))
-			}
+			return approxOpenAITokensFromByteCount(imageBytes)
 		}
-		return total
-	default:
-		return 0
 	}
+	return estimateAgenticInputItemTokens(raw)
 }
 
 func truncateRetainedMessageForOpenAIRemoteCompactionV2(item map[string]any, tokenBudget int) (map[string]any, bool) {
@@ -1966,34 +1969,39 @@ func truncateRetainedMessageForOpenAIRemoteCompactionV2(item map[string]any, tok
 	case []any:
 		remaining := tokenBudget
 		out := make([]any, 0, len(content))
-		for _, raw := range content {
-			block, ok := raw.(map[string]any)
-			if !ok {
+		// Retain the newest suffix, keeping images whole and charging them to
+		// the same budget as text. Never modify the original replay blocks.
+		for i := len(content) - 1; i >= 0 && remaining > 0; i-- {
+			raw := content[i]
+			tokens := retainedContentTokenCountForOpenAIRemoteCompactionV2(raw)
+			if tokens <= remaining {
 				out = append(out, raw)
+				remaining -= tokens
 				continue
 			}
-			block = cloneAgenticMap(block)
-			switch strings.TrimSpace(stringFromAny(block["type"])) {
-			case "input_text", "output_text":
-				text := strings.TrimSpace(firstNonEmpty(stringFromAny(block["text"]), stringFromAny(block["content"])))
-				if text == "" || remaining <= 0 {
-					continue
+			if block, ok := raw.(map[string]any); ok {
+				switch strings.TrimSpace(stringFromAny(block["type"])) {
+				case "input_text", "output_text":
+					text := firstNonEmpty(stringFromAny(block["text"]), stringFromAny(block["content"]))
+					truncated := truncateTextToOpenAITokenBudget(text, remaining)
+					if truncated != "" {
+						block = cloneAgenticMap(block)
+						if _, ok := block["text"]; ok {
+							block["text"] = truncated
+						} else {
+							block["content"] = truncated
+						}
+						out = append(out, block)
+					}
 				}
-				truncated := truncateTextToOpenAITokenBudget(text, remaining)
-				if truncated == "" {
-					continue
-				}
-				if _, ok := block["text"]; ok {
-					block["text"] = truncated
-				} else {
-					block["content"] = truncated
-				}
-				remaining -= approxOpenAITokenCount(truncated)
 			}
-			out = append(out, block)
+			break
 		}
 		if len(out) == 0 {
 			return nil, false
+		}
+		for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+			out[i], out[j] = out[j], out[i]
 		}
 		cloned["content"] = out
 		return cloned, true
