@@ -225,6 +225,12 @@ for (const id of ['local-vllm','local-ollama']) {
  for(let i=0;i<10;i++) await Promise.resolve();
  assert(saves===1&&body.get('name')==='Renamed local'&&body.get('api_key')==='','local rename did not save without a key');
 }
+window.fetch=async()=>({ok:true,json:async()=>({...structuredClone(settings),auth_method:'oauth',connected:true,account_label:'alex@example.com'})});
+await window.ovProviderEdit('work');
+assert(editor.querySelector('[data-provider-account]').textContent==='alex@example.com','saved account identity missing');
+assert(!editor.querySelector('[data-provider-connected]').classList.contains('hidden'),'connected badge missing');
+assert(editor.querySelector('[data-provider-status]').textContent==='','redundant Connected status');
+assert(editor.querySelector('[data-provider-connect]').textContent==='Reconnect','reconnect action missing');
 document.getElementById('result').textContent='provider-form-pass';
 }catch(e){document.getElementById('result').textContent='FAIL: '+e.stack;}})();
 </script></body></html>`)
