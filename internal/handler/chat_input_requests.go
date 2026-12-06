@@ -69,6 +69,9 @@ type chatInputRequest struct {
 	ExpiresAt    time.Time
 	answerCh     chan []chatInputRequestAnswer
 	resolved     bool
+	// reserved marks an answer that is validated and being persisted; the waiter
+	// is not notified until commit, and release returns the request to pending.
+	reserved bool
 }
 
 func newChatInputRequestBroker() *chatInputRequestBroker {
@@ -138,6 +141,54 @@ func (b *chatInputRequestBroker) resolve(id, projectID string, answers []chatInp
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	req, err := b.resolvableLocked(id, projectID, answers, installation...)
+	if err != nil {
+		return nil, err
+	}
+	req.resolved = true
+	req.Answers = cloneChatInputAnswers(answers)
+	req.answerCh <- cloneChatInputAnswers(req.Answers)
+	close(req.answerCh)
+	return cloneChatInputRequest(req), nil
+}
+
+// reserve validates an answer and marks the request as in-flight without
+// notifying the waiter. Persist the answer, then call commit; call release if
+// persistence fails so the request stays answerable.
+func (b *chatInputRequestBroker) reserve(id, projectID string, answers []chatInputRequestAnswer) (*chatInputRequest, error) {
+	if b == nil {
+		return nil, echo.NewHTTPError(http.StatusGone, "input request broker unavailable")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	req, err := b.resolvableLocked(id, projectID, answers)
+	if err != nil {
+		return nil, err
+	}
+	req.reserved = true
+	return req, nil
+}
+
+// commit delivers a reserved answer to the waiter exactly once.
+func (b *chatInputRequestBroker) commit(req *chatInputRequest, answers []chatInputRequestAnswer) *chatInputRequest {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	req.reserved = false
+	req.resolved = true
+	req.Answers = cloneChatInputAnswers(answers)
+	req.answerCh <- cloneChatInputAnswers(req.Answers)
+	close(req.answerCh)
+	return cloneChatInputRequest(req)
+}
+
+// release makes a reserved request answerable again after a failed persist.
+func (b *chatInputRequestBroker) release(req *chatInputRequest) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	req.reserved = false
+}
+
+func (b *chatInputRequestBroker) resolvableLocked(id, projectID string, answers []chatInputRequestAnswer, installation ...bool) (*chatInputRequest, error) {
 	b.cleanupLocked(b.now())
 	req := b.requests[strings.TrimSpace(id)]
 	if req == nil {
@@ -149,17 +200,16 @@ func (b *chatInputRequestBroker) resolve(id, projectID string, answers []chatInp
 	if req.resolved {
 		return nil, echo.NewHTTPError(http.StatusConflict, "input request already resolved")
 	}
+	if req.reserved {
+		return nil, echo.NewHTTPError(http.StatusConflict, "input request is already being resolved")
+	}
 	if strings.TrimSpace(projectID) == "" || strings.TrimSpace(projectID) != req.ProjectID {
 		return nil, echo.NewHTTPError(http.StatusForbidden, "input request does not belong to this project")
 	}
 	if err := validateChatInputAnswers(req.Questions, answers); err != nil {
 		return nil, echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
-	req.resolved = true
-	req.Answers = cloneChatInputAnswers(answers)
-	req.answerCh <- cloneChatInputAnswers(req.Answers)
-	close(req.answerCh)
-	return cloneChatInputRequest(req), nil
+	return req, nil
 }
 
 func (b *chatInputRequestBroker) listProject(projectID string) []*chatInputRequest {
@@ -358,8 +408,9 @@ func (h *Handler) answerChatInput(ctx context.Context, a inputAnswerArgs) error 
 			}
 		}
 	}
-	resolved, err := h.chatInputRequests.resolve(id, projectID, payload.Answers)
+	reserved, err := h.chatInputRequests.reserve(id, projectID, payload.Answers)
 	recovered := false
+	var resolved *chatInputRequest
 	if err != nil {
 		if httpErr, ok := err.(*echo.HTTPError); !ok || httpErr.Code != http.StatusGone {
 			return err
@@ -369,8 +420,15 @@ func (h *Handler) answerChatInput(ctx context.Context, a inputAnswerArgs) error 
 		if recoveredErr != nil {
 			return recoveredErr
 		}
-	} else if err := h.persistChatInputRequestResolution(ctx, id, projectID, resolved.Answers); err != nil {
-		return err
+	} else {
+		// Persist before waking the waiting tool call, so a failed save leaves the
+		// request pending and answerable again. The deferred release also covers
+		// early returns and panics; after commit it only clears an already-cleared flag.
+		defer h.chatInputRequests.release(reserved)
+		if err := h.persistChatInputRequestResolution(ctx, id, projectID, cloneChatInputAnswers(payload.Answers)); err != nil {
+			return err
+		}
+		resolved = h.chatInputRequests.commit(reserved, payload.Answers)
 	}
 	if recovered {
 		h.completeRecoveredChatInputExecution(ctx, resolved)
