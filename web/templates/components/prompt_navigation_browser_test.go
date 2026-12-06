@@ -70,7 +70,8 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
         assert(messages.querySelectorAll('.chat-bubble-user-msg').length<=originalCount,id+' preview mounted history');
         await wait(30);
         assert(new DOMMatrix(getComputedStyle(marker,'::before').transform).a>.99,id+' hover expansion did not animate to full width');
-        assert(getComputedStyle(marker,'::before').backgroundImage.includes('linear-gradient'),id+' tapered fade gradient missing');
+        assert(getComputedStyle(marker,'::before').backgroundImage==='none',id+' hovered tick not solid');
+        assert(getComputedStyle(rail.children[2],'::before').backgroundImage.includes('linear-gradient'),id+' neighbor tapered fade gradient missing');
         const nextBounds=rail.children[4].getBoundingClientRect();
         rail.children[4].dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerType:'mouse',clientX:nextBounds.left+10,clientY:nextBounds.top+5}));
         if(matchMedia('(prefers-reduced-motion: reduce)').matches){
