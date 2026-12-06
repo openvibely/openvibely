@@ -138,20 +138,18 @@ func (h *Handler) SaveUIPreferences(c echo.Context) error {
 		for _, project := range projects {
 			available[project.ID] = true
 		}
-		servers := h.remoteServerGroups(ctx)
+		servers, waiting, err := h.pinValidationCatalog(ctx, h.remoteServerGroups(ctx))
+		if err != nil {
+			return err
+		}
 		for _, server := range servers {
 			for _, project := range server.Projects {
 				available[project.ID] = true
 			}
 		}
 		// A shared tab stays pinned while any one of its copies is reachable.
-		for _, shared := range h.repoGroups(ctx, servers) {
+		for _, shared := range groupSharedProjects(h.repositoryProjects(ctx), servers) {
 			available[shared.ID] = true
-		}
-		// Tabs of saved servers that are not connected yet stay until they can be checked.
-		waiting, err := h.waitingServers(ctx, servers)
-		if err != nil {
-			return err
 		}
 		wasPinned := map[string]bool{}
 		for _, id := range h.pinnedProjectIDs(ctx) {
