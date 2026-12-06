@@ -58,6 +58,18 @@ func (r *LLMConfigRepo) SaveProviderSettings(ctx context.Context, id, name strin
 		if err = r.updateConfigTx(ctx, tx, anchor); err != nil {
 			return err
 		}
+		if anchor.AuthMethod != current.AuthMethod {
+			// Switch all models in this connection, never another account sharing OAuth.
+			if _, err = tx.ExecContext(ctx, `UPDATE agent_configs SET auth_method=?,oauth_connection_id=?,oauth_access_token='',oauth_refresh_token='',oauth_expires_at=0,oauth_account_id='',oauth_needs_reauth=0,api_key='',discovered_model_json='' WHERE provider_connection_id=? AND id!=?`, anchor.AuthMethod, nullStringArg(anchor.OAuthConnectionID), id, configID); err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE agent_configs SET discovered_model_json='' WHERE id=?`, configID); err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE provider_connections SET catalog_json='[]',catalog_source='',fetched_at=NULL,discovery_revision=discovery_revision+1 WHERE id=?`, id); err != nil {
+				return err
+			}
+		}
 	}
 	for _, e := range edits {
 		if math.IsNaN(e.Temperature) || math.IsInf(e.Temperature, 0) || e.Temperature < 0 || e.Temperature > 2 || e.ContextWindow < 0 || e.DefaultMaxTokens < 0 || e.CompactionThreshold < 0 || e.MaxWorkers < 0 || e.WorkerTimeout < 0 {

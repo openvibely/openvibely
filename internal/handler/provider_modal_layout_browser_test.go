@@ -34,7 +34,7 @@ func TestProviderModalBrowserLayout(t *testing.T) {
 		fmt.Fprint(w, `<!doctype html><html data-theme="dark"><head><style>`+string(css)+string(utilities)+`</style><style>body{padding:24px}.ov-modal-close{position:absolute;top:1.625rem;right:1.5rem;z-index:1210}</style></head><body>`+content.String()+`<div id="result"></div><script>
  (async()=>{try{
  const assert=(v,m)=>{if(!v)throw Error(m)};
- window.fetch=async()=>({ok:true,json:async()=>({name:'MacBook',api_key:'fixture-key',base_url:'http://localhost:8000/v1',models:[{id:'local-model',label:'Qwen',temperature:0.7,context_window:32768,default_max_tokens:8192,compaction_threshold:24000,max_workers:0,worker_timeout:1800,auto_start_tasks:false,reasoning_effort:'',service_tier:'',supports_temperature:true,efforts:[]}]})});
+ window.fetch=async()=>({ok:true,json:async()=>({name:'MacBook',api_key:'fixture-key',base_url:'http://localhost:8000/v1',models:[{id:'local-model',label:'Qwen',temperature:0.7,context_window:32768,default_max_tokens:8192,compaction_threshold:24000,max_workers:0,effective:{max_workers:25,worker_timeout:1800},worker_timeout:0,auto_start_tasks:false,reasoning_effort:'',service_tier:'',supports_temperature:true,efforts:[]}]})});
  await window.ovProviderEdit('local');
  const dialog=document.getElementById('provider-edit-local'),form=dialog.querySelector('[data-provider-edit]');
  form.querySelectorAll('[role="tab"]')[1].click();
@@ -45,6 +45,7 @@ func TestProviderModalBrowserLayout(t *testing.T) {
  assert(getComputedStyle(body).overflowY==='auto','body is not scrollable');
  assert(form.querySelectorAll('button[type="submit"]').length===1,'more than one save');
  assert(form.querySelector('[data-provider-section="connection"]').hidden,'inactive panel visible');
+ if(location.search.includes('menu')){form.querySelector('[data-provider-model]').closest('[data-searchable-selector]').querySelector('[data-searchable-selector-trigger]').click();}
  document.getElementById('result').textContent='layout-pass';
  }catch(e){document.getElementById('result').textContent='FAIL: '+e.stack}})();
  </script></body></html>`)
@@ -56,7 +57,11 @@ func TestProviderModalBrowserLayout(t *testing.T) {
 	if path := os.Getenv("PROVIDER_MODAL_SCREENSHOT"); path != "" {
 		args = append(args, "--screenshot="+path)
 	}
-	args = append(args, srv.URL)
+	pageURL := srv.URL
+	if os.Getenv("PROVIDER_MODAL_MENU_SCREENSHOT") != "" {
+		pageURL += "?menu"
+	}
+	args = append(args, pageURL)
 	out, err := exec.CommandContext(ctx, chrome, args...).CombinedOutput()
 	if strings.Contains(string(out), `<div id="result">layout-pass</div>`) {
 		return

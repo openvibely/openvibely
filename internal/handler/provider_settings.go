@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/llm/contextlimits"
 	llmcustomauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	"github.com/openvibely/openvibely/internal/models"
 	geminiclient "github.com/openvibely/openvibely/pkg/gemini_client"
@@ -11,9 +12,11 @@ import (
 )
 
 type providerSettingsModel struct {
-	CanDisableThinking          bool `json:"can_disable_thinking"`
-	TemperatureNeedsThinkingOff bool `json:"temperature_needs_thinking_off"`
-	ThinkingEnabled             bool `json:"thinking_enabled"`
+	Defaults                    map[string]any `json:"defaults"`
+	Effective                   map[string]any `json:"effective"`
+	CanDisableThinking          bool           `json:"can_disable_thinking"`
+	TemperatureNeedsThinkingOff bool           `json:"temperature_needs_thinking_off"`
+	ThinkingEnabled             bool           `json:"thinking_enabled"`
 	models.ProviderModelSettings
 	Label               string   `json:"label"`
 	IsDefault           bool     `json:"is_default"`
@@ -41,6 +44,10 @@ func (h *Handler) GetProviderSettings(c echo.Context) error {
 		return echo.NewHTTPError(404)
 	}
 	configs, err := h.llmConfigRepo.List(ctx)
+	if err != nil {
+		return err
+	}
+	globalWorkers, err := h.workerRepo.GetMaxWorkers(ctx)
 	if err != nil {
 		return err
 	}
@@ -81,7 +88,33 @@ func (h *Handler) GetProviderSettings(c echo.Context) error {
 			}
 		}
 
-		items = append(items, providerSettingsModel{CanDisableThinking: canDisable, TemperatureNeedsThinkingOff: needsOff, ThinkingEnabled: thinkingEnabled, ProviderModelSettings: models.ProviderModelSettings{Thinking: thinking, ID: cfg.ID, Temperature: cfg.Temperature, ContextWindow: cfg.ContextWindow, DefaultMaxTokens: cfg.DefaultMaxTokens, CompactionThreshold: cfg.CompactionThreshold, ReasoningEffort: cfg.ReasoningEffort, ServiceTier: cfg.ServiceTier, AutoStartTasks: cfg.AutoStartTasks, MaxWorkers: cfg.MaxWorkers, WorkerTimeout: cfg.WorkerTimeout}, Label: cfg.Model, IsDefault: cfg.IsDefault, SupportsTemperature: temperatureSupported, SupportsFast: cfg.SupportsFastMode(), Efforts: spec.ReasoningEfforts})
+		baseline := cfg
+		baseline.ContextWindow, baseline.DefaultMaxTokens, baseline.CompactionThreshold = 0, 0, 0
+		baseline.ReasoningEffort, baseline.ServiceTier = "", ""
+		limits, defaults := contextlimits.Resolve(cfg), contextlimits.Resolve(baseline)
+		defaultThinking := "disabled"
+		if caps != nil && caps.Reasoning != nil {
+			baseline.ExtraBodyJSON = ""
+			if baseline.ManagedThinkingEnabled(caps.Reasoning) {
+				defaultThinking = "enabled"
+			}
+		}
+		workers, timeout := cfg.MaxWorkers, cfg.WorkerTimeout
+		if workers <= 0 {
+			workers = globalWorkers
+		}
+		if timeout <= 0 {
+			timeout = int(chatProcessingTimeout.Seconds())
+		}
+		tier := cfg.ServiceTier
+		if tier == "" {
+			tier = "default"
+		}
+		effectiveThinking := thinking
+		if effectiveThinking == "" {
+			effectiveThinking = defaultThinking
+		}
+		items = append(items, providerSettingsModel{Defaults: map[string]any{"context_window": defaults.EffectiveInputWindow, "default_max_tokens": defaults.EffectiveOutputCap, "compaction_threshold": defaults.TriggerLimit, "max_workers": globalWorkers, "worker_timeout": int(chatProcessingTimeout.Seconds()), "reasoning_effort": baseline.EffectiveEffort(), "service_tier": "default", "thinking": defaultThinking}, Effective: map[string]any{"context_window": limits.EffectiveInputWindow, "default_max_tokens": limits.EffectiveOutputCap, "compaction_threshold": limits.TriggerLimit, "max_workers": workers, "worker_timeout": timeout, "reasoning_effort": cfg.EffectiveEffort(), "service_tier": tier, "thinking": effectiveThinking}, CanDisableThinking: canDisable, TemperatureNeedsThinkingOff: needsOff, ThinkingEnabled: thinkingEnabled, ProviderModelSettings: models.ProviderModelSettings{Thinking: thinking, ID: cfg.ID, Temperature: cfg.Temperature, ContextWindow: cfg.ContextWindow, DefaultMaxTokens: cfg.DefaultMaxTokens, CompactionThreshold: cfg.CompactionThreshold, ReasoningEffort: cfg.ReasoningEffort, ServiceTier: cfg.ServiceTier, AutoStartTasks: cfg.AutoStartTasks, MaxWorkers: cfg.MaxWorkers, WorkerTimeout: cfg.WorkerTimeout}, Label: cfg.Model, IsDefault: cfg.IsDefault, SupportsTemperature: temperatureSupported, SupportsFast: cfg.SupportsFastMode(), Efforts: spec.ReasoningEfforts})
 	}
 	endpoint := anchor.BaseURL
 	if anchor.Provider == models.ProviderOllama {
@@ -95,7 +128,7 @@ func (h *Handler) GetProviderSettings(c echo.Context) error {
 	if cfgType := geminiclient.OAuthAuthMethod(anchor.OAuthRefreshToken); anchor.Provider == models.ProviderGemini && cfgType == "gcp" {
 		accountType = "business"
 	}
-	return c.JSON(200, map[string]any{"gemini_account_type": accountType, "name": p.Name, "api_key": key, "base_url": endpoint, "oauth_connection_id": anchor.OAuthConnectionID, "connected": anchor.HasValidOAuthToken(), "models": items})
+	return c.JSON(200, map[string]any{"auth_method": anchor.AuthMethod, "gemini_account_type": accountType, "name": p.Name, "api_key": key, "base_url": endpoint, "oauth_connection_id": anchor.OAuthConnectionID, "connected": anchor.HasValidOAuthToken(), "models": items})
 }
 
 func (h *Handler) SaveProviderSettings(c echo.Context) error {
@@ -146,11 +179,42 @@ func (h *Handler) SaveProviderSettings(c echo.Context) error {
 		}
 	}
 	fingerprint := cfg.DiscoveryFingerprint()
+	oldAuth := cfg.AuthMethod
+	requestedAuth := models.AuthMethod(c.FormValue("auth_method"))
+	if requestedAuth == "" {
+		requestedAuth = oldAuth
+	}
+	switching := requestedAuth != oldAuth
+	if switching {
+		if cfg.Provider != models.ProviderOpenAI && cfg.Provider != models.ProviderAnthropic && cfg.Provider != models.ProviderGemini {
+			return echo.NewHTTPError(400, "Authentication cannot be changed for this provider")
+		}
+		if requestedAuth != models.AuthMethodOAuth && requestedAuth != models.AuthMethodAPIKey {
+			return echo.NewHTTPError(400, "Invalid authentication method")
+		}
+		clearOAuthCredentials(cfg)
+		cfg.OAuthConnectionID = ""
+		cfg.APIKey = ""
+		cfg.AuthMethod = requestedAuth
+	}
+
 	var changed *models.LLMConfig
 	setupKey := ""
+	if switching {
+		changed = cfg
+	}
+	if switching && requestedAuth == models.AuthMethodOAuth && c.FormValue("oauth_setup_session") == "" {
+		return echo.NewHTTPError(400, "Connect OAuth before saving")
+	}
 	if c.FormValue("oauth_setup_session") != "" {
-		if cfg.AuthMethod != models.AuthMethodOAuth || c.FormValue("oauth_connection_id") != cfg.OAuthConnectionID {
+		if cfg.AuthMethod != models.AuthMethodOAuth || (!switching && c.FormValue("oauth_connection_id") != cfg.OAuthConnectionID) {
 			return echo.NewHTTPError(409, "Account selection changed")
+		}
+		if switching {
+			cfg.OAuthConnectionID = c.FormValue("oauth_connection_id")
+			if cfg.OAuthConnectionID == "new" {
+				cfg.OAuthConnectionID = ""
+			}
 		}
 		setupKey, err = h.attachModelOAuthSetup(c, cfg)
 		if err != nil {
@@ -158,7 +222,7 @@ func (h *Handler) SaveProviderSettings(c echo.Context) error {
 		}
 		changed = cfg
 	}
-	if cfg.AuthMethod == models.AuthMethodAPIKey && cfg.PresetSlug != "openvibely" && c.FormValue("api_key_changed") == "true" {
+	if cfg.AuthMethod == models.AuthMethodAPIKey && cfg.PresetSlug != "openvibely" && (switching || c.FormValue("api_key_changed") == "true") {
 		if strings.TrimSpace(c.FormValue("api_key")) == "" && (cfg.Provider == models.ProviderOpenAI || cfg.Provider == models.ProviderAnthropic || cfg.Provider == models.ProviderGemini) {
 			return echo.NewHTTPError(400, "API key is required")
 		}

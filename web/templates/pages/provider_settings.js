@@ -45,6 +45,7 @@
     form.querySelector('[data-provider-oauth]').classList.toggle('hidden', !needsOAuth);
     form.querySelector('[data-provider-google]')?.classList.toggle('hidden', kind !== 'gemini');
     form.querySelector('[data-provider-save]').disabled = needsOAuth && !form.elements.oauth_setup_session.value;
+    syncFormSelects(form);
   };
   window.ovProviderConnect = async function(form) {
     window.ovProviderCancel(form);
@@ -108,13 +109,60 @@
     form.querySelectorAll('[data-provider-section]').forEach(section => { section.hidden = section.dataset.providerSection !== name; });
     button.parentElement.querySelectorAll('button').forEach(tab => { tab.classList.toggle('tab-active', tab === button); tab.setAttribute('aria-selected', String(tab === button)); tab.tabIndex = tab === button ? 0 : -1; });
   };
+  let selectorID = 0;
+  function syncSelect(select) {
+    if (!select) return;
+    let wrapper = select.closest('[data-searchable-selector]');
+    if (!wrapper) {
+      wrapper = document.getElementById('provider-select-template').content.firstElementChild.cloneNode(true);
+      const id = 'provider-field-' + (++selectorID);
+      select.before(wrapper); wrapper.prepend(select);
+      select.hidden = true; select.setAttribute('data-searchable-selector-value','');
+      const dialog = wrapper.querySelector('dialog'), search = wrapper.querySelector('[data-searchable-selector-search]'), results = wrapper.querySelector('[data-searchable-selector-results]');
+      dialog.id = id + '-dialog'; search.id = id + '-search'; results.id = id + '-results';
+      wrapper.querySelector('label').htmlFor = search.id;
+      search.setAttribute('aria-controls', results.id);
+      wrapper.querySelector('[data-searchable-selector-trigger]').setAttribute('aria-controls',dialog.id);
+      select.addEventListener('change', () => syncSelect(select));
+    }
+    const results = wrapper.querySelector('[data-searchable-selector-results]');
+    results.replaceChildren(...[...select.options].map(option => {
+      const button = document.createElement('button'); button.type = 'button';
+      button.className = wrapper.querySelector('dialog').dataset.searchableSelectorOptionClass;
+      button.setAttribute('data-searchable-selector-option','');
+      button.dataset.searchableSelectorId = option.value; button.dataset.searchableSelectorName = option.textContent;
+      const label = document.createElement('span'); label.textContent = option.textContent; button.append(label);
+      if (option.dataset.default === 'true') { const badge = document.createElement('span'); badge.className = 'badge badge-sm ov-badge-default'; badge.textContent = 'Default'; button.append(badge); }
+      const marker = document.createElement('span'); marker.setAttribute('data-searchable-selector-current',''); button.append(marker);
+      return button;
+    }));
+    wrapper.querySelector('[data-searchable-selector-trigger]').disabled = select.disabled;
+    window.openVibelySearchableSelector?.sync(wrapper,select.value);
+  }
+  function syncFormSelects(form) { form.querySelectorAll('select').forEach(syncSelect); }
+  window.ovProviderEditAuth = function(form) {
+    const auth = form.elements.auth_method?.value || form._initialAuth;
+    if (form._editAuth && form._editAuth !== auth) window.ovProviderCancel(form);
+    form._editAuth = auth;
+    form._existingConnection = auth === form._initialAuth;
+    const oauth = form.querySelector('[data-provider-oauth]'), key = form.querySelector('[data-provider-key]');
+    if (oauth) oauth.classList.toggle('hidden', auth !== 'oauth');
+    if (key) key.classList.toggle('hidden', auth !== 'api_key');
+    if (form.elements.api_key) form.elements.api_key.required = auth === 'api_key';
+    form.querySelector('[data-provider-save]').disabled = auth === 'oauth' && !form._existingConnection && !form.elements.oauth_setup_session.value;
+    if (oauth && !form.elements.oauth_setup_session.value) {
+      status(form, form._existingConnection ? (form._connected ? 'Connected' : 'Sign-in needs attention. Reconnect to continue.') : 'Connect your account before saving.');
+      form.querySelector('[data-provider-connect]').textContent = form._existingConnection ? 'Reconnect' : 'Connect OAuth';
+    }
+    syncFormSelects(form);
+  };
   function captureModel(form) {
     const model = form._models?.find(m => m.id === form._selectedModel);
     if (!model) return;
     form.querySelectorAll('[data-setting]').forEach(input => {
       if (input.disabled) return;
       const value = input.type === 'checkbox' ? input.checked : input.type === 'number' ? Number(input.value) : input.value;
-      if (model[input.dataset.setting] !== value) { model[input.dataset.setting] = value; model.dirty = true; }
+      if (String(value) !== input.dataset.displayValue) { model[input.dataset.setting] = value; model.dirty = true; input.dataset.displayValue = String(value); }
     });
   }
   window.ovProviderThinking = function(form) {
@@ -127,6 +175,8 @@
   };
   window.ovProviderDefault = function(form) {
     form.elements.default_id.value = form.querySelector('[data-model-default]').checked ? form._selectedModel : '';
+    const picker = form.querySelector('[data-provider-model]');
+    [...picker.options].forEach(option => { option.dataset.default = String(option.value === (form.elements.default_id.value || form._originalDefault)); }); syncSelect(picker);
   };
   window.ovProviderSelectModel = function(form) {
     captureModel(form);
@@ -136,7 +186,8 @@
     form.querySelector('[data-provider-no-models]').hidden = !!model;
     if (!model) return;
     const effort = form.querySelector('[data-setting="reasoning_effort"]');
-    effort.replaceChildren(new Option('Default', ''), ...(model.efforts || []).map(e => new Option(e,e)));
+    effort.replaceChildren(...(model.efforts || []).map(e => new Option(e,e)));
+    if (model.efforts?.length && !model.reasoning_effort && !model.effective?.reasoning_effort) { const unknown = new Option('Not specified by provider', ''); unknown.disabled = true; effort.prepend(unknown); }
     if (model.reasoning_effort && !(model.efforts || []).includes(model.reasoning_effort)) effort.add(new Option(model.reasoning_effort,model.reasoning_effort));
     form.querySelector('[data-model-thinking]').hidden = !model.can_disable_thinking;
     form.querySelector('[data-model-temperature]').hidden = !model.supports_temperature;
@@ -145,9 +196,13 @@
     form.querySelectorAll('[data-setting]').forEach(input => {
       input.disabled = input.closest('label').hidden;
       if (input.type === 'checkbox') input.checked = !!model[input.dataset.setting];
-      else input.value = model[input.dataset.setting] ?? '';
+      else input.value = model[input.dataset.setting] || model.effective?.[input.dataset.setting] || (input.dataset.setting === 'temperature' ? 0 : '');
+      if (input.dataset.setting === 'max_workers') input.placeholder = model.effective?.max_workers === 0 ? 'Unlimited' : '';
+      input.dataset.displayValue = String(input.type === 'checkbox' ? input.checked : input.type === 'number' ? Number(input.value) : input.value);
+      if (input.tagName === 'SELECT') [...input.options].forEach(option => { option.dataset.default = String(option.value === model.defaults?.[input.dataset.setting]); });
     });
     window.ovProviderThinking(form);
+    syncFormSelects(form);
     const selectedDefault = form.elements.default_id.value || form._originalDefault;
     form.querySelector('[data-model-default]').checked = model.id === selectedDefault;
     form.querySelector('[data-model-default]').disabled = model.id === form._originalDefault && !form.elements.default_id.value;
@@ -172,6 +227,8 @@
       if (!dialog.open || form._loadGeneration !== generation) return;
       controls.forEach(el => { el.disabled = false; });
       form.elements.name.value = details.name;
+      form._initialAuth = details.auth_method || (form.elements.oauth_connection_id ? 'oauth' : 'api_key'); form._connected = details.connected; form._editAuth = form._initialAuth;
+      if (form.elements.auth_method) form.elements.auth_method.value = form._initialAuth;
       if (form.elements.gemini_account_type) form.elements.gemini_account_type.value = details.gemini_account_type || 'personal';
       form._initialKey = details.api_key;
       form._initialEndpoint = details.base_url;
@@ -187,8 +244,9 @@
       form._models = details.models;
       form._originalDefault = details.models.find(m => m.is_default)?.id || '';
       const picker = form.querySelector('[data-provider-model]');
-      picker.replaceChildren(...details.models.map(m => new Option(m.label, m.id)));
+      picker.replaceChildren(...details.models.map(m => { const option = new Option(m.label, m.id); option.dataset.default = String(m.is_default); return option; }));
       window.ovProviderSelectModel(form);
+      window.ovProviderEditAuth(form);
       if (reconnect && form.elements.oauth_setup_session) window.ovProviderConnect(form);
     } catch (error) {
       if (dialog.open && form._loadGeneration === generation) form.querySelector('[data-provider-error]').textContent = error.message;
@@ -276,12 +334,12 @@
       if (!tabs[next].disabled) { tabs[next].click(); tabs[next].focus(); }
     });
   });
-  root.querySelectorAll('dialog').forEach(dialog => {
+  root.querySelectorAll('dialog.modal').forEach(dialog => {
     dialog.addEventListener('cancel', event => {
       if (dialog._providerSaving) event.preventDefault();
     });
-    dialog.addEventListener('close', () => {
-      if (dialog.open) return;
+    dialog.addEventListener('close', event => {
+      if (event.target !== dialog || dialog.open) return;
       const edit = dialog.querySelector('[data-provider-edit]');
       if (edit) edit._loadGeneration = (edit._loadGeneration || 0) + 1;
       dialog.querySelectorAll('form').forEach(form => {
@@ -305,5 +363,6 @@
   root.querySelectorAll('[data-provider-edit]').forEach(form => {
     form.querySelector('[data-provider-google]')?.classList.toggle('hidden', form.dataset.providerKind !== 'gemini');
   });
+  root.querySelectorAll('form[data-provider-create],form[data-provider-edit]').forEach(syncFormSelects);
   window.ovProviderForm(root.querySelector('[data-provider-create]'));
 })();
