@@ -130,10 +130,14 @@
     try {
       if (!form._providerSaved) {
         // Do not follow the success redirect: loading the cards is a separate step.
-        const response = await fetch(actionURL(new URL(form.action).pathname), {method:'POST', body, redirect:'manual'});
-        if (!response.ok && response.type !== 'opaqueredirect') {
+        const response = await fetch(actionURL(new URL(form.action).pathname), {method:'POST', body, redirect:'manual', headers:{'Accept':'application/json', 'HX-Request':'true'}});
+        if (response.status === 401 || response.type === 'opaqueredirect') {
+          throw Error('Your app session expired. Sign in again, then retry saving.');
+        }
+        const result = await response.json();
+        if (!response.ok || result.saved !== true) {
           let message = 'Could not save. Please retry.';
-          try { const data = await response.json(); message = data.message || data.error || message; } catch (_) {}
+          message = result.message || result.error || message;
           throw Error(message);
         }
         form._providerSaved = true;

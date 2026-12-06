@@ -146,6 +146,14 @@ func (h *Handler) refreshProviderForAction(ctx context.Context, p models.Provide
 	}
 }
 
+// Modal saves require explicit confirmation; regular forms retain redirect behavior.
+func providerActionSaved(c echo.Context) error {
+	if strings.Contains(c.Request().Header.Get("Accept"), "application/json") {
+		return c.JSON(http.StatusOK, map[string]bool{"saved": true})
+	}
+	return c.Redirect(http.StatusSeeOther, "/providers")
+}
+
 func (h *Handler) RefreshProvider(c echo.Context) error {
 	p, err := h.llmConfigRepo.GetProviderConnection(c.Request().Context(), c.Param("id"))
 	if err != nil {
@@ -155,7 +163,7 @@ func (h *Handler) RefreshProvider(c echo.Context) error {
 		return echo.NewHTTPError(404, "Provider connection not found")
 	}
 	h.refreshProviderForAction(c.Request().Context(), *p)
-	return c.Redirect(http.StatusSeeOther, "/providers")
+	return providerActionSaved(c)
 }
 
 func (h *Handler) RenameProvider(c echo.Context) error {
@@ -163,7 +171,7 @@ func (h *Handler) RenameProvider(c echo.Context) error {
 	if err := h.llmConfigRepo.RenameProviderConnection(c.Request().Context(), c.Param("id"), c.FormValue("name")); err != nil {
 		return echo.NewHTTPError(400, "Enter an account name of 1–160 characters")
 	}
-	return c.Redirect(http.StatusSeeOther, "/providers")
+	return providerActionSaved(c)
 }
 
 func (h *Handler) CreateProvider(c echo.Context) error {
@@ -260,7 +268,7 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 	}
 	h.refreshProviderForAction(c.Request().Context(), *p)
 	h.syncAccountUsage()
-	return c.Redirect(http.StatusSeeOther, "/providers")
+	return providerActionSaved(c)
 }
 
 // SaveProviderOAuth applies a completed temporary sign-in to the existing account.
@@ -297,7 +305,7 @@ func (h *Handler) SaveProviderOAuth(c echo.Context) error {
 	removeModelOAuthSetup(key)
 	h.refreshProviderForAction(c.Request().Context(), *p)
 	h.syncAccountUsage()
-	return c.Redirect(http.StatusSeeOther, "/providers")
+	return providerActionSaved(c)
 }
 
 func (h *Handler) DeleteProvider(c echo.Context) error {
@@ -308,7 +316,7 @@ func (h *Handler) DeleteProvider(c echo.Context) error {
 		return echo.NewHTTPError(409, err.Error())
 	}
 	h.syncAccountUsage()
-	return c.Redirect(http.StatusSeeOther, "/providers")
+	return providerActionSaved(c)
 }
 func (h *Handler) UpdateProviderKey(c echo.Context) error {
 	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 16384)
@@ -338,7 +346,7 @@ func (h *Handler) UpdateProviderKey(c echo.Context) error {
 		return err
 	}
 	h.refreshProviderForAction(c.Request().Context(), *p)
-	return c.Redirect(http.StatusSeeOther, "/providers")
+	return providerActionSaved(c)
 }
 
 func (h *Handler) SetProviderDefault(c echo.Context) error {
@@ -351,7 +359,7 @@ func (h *Handler) SetProviderDefault(c echo.Context) error {
 			if err = h.llmConfigRepo.SetDefault(c.Request().Context(), cfg.ID); err != nil {
 				return err
 			}
-			return c.Redirect(http.StatusSeeOther, "/providers")
+			return providerActionSaved(c)
 		}
 	}
 	return echo.NewHTTPError(400, "Choose an available model from this account")
