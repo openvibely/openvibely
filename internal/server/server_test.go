@@ -1292,5 +1292,5 @@ func TestOpenPersistence_SQLiteDriverOpensBackend(t *testing.T) {
 func startTestServer(t *testing.T, ctx context.Context, cfg *config.Config) (*Instance, error) {
 	t.Helper()
 	cfg.DatabaseDriver = teststores.Driver()
-	return Start(ctx, cfg)
+	return Start(ctx, cfg, Options{GuestHTTPClient: fakeGuestHTTPClient(t)})
 }

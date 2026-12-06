@@ -32,6 +32,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/handler"
 	"github.com/openvibely/openvibely/internal/lifecycle"
+	"github.com/openvibely/openvibely/internal/llm/customauth"
 	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/memory"
 	"github.com/openvibely/openvibely/internal/models"
@@ -444,8 +445,14 @@ func stopUpdateCoordinatorChecks(coordinator updateCoordinatorStarter) {
 	}
 }
 
-// Options supplies optional platform integrations before HTTP serving starts.
+var defaultGuestHTTPClient = func() (*http.Client, error) {
+	return customauth.NewHTTPClient(10*time.Second, false), nil
+}
+
+// Options supplies optional integrations before HTTP serving starts.
 type Options struct {
+	// GuestHTTPClient overrides guest issuance and catalog discovery transport.
+	GuestHTTPClient     *http.Client
 	ProjectFolderPicker handler.ProjectFolderPicker
 	DesktopFileSaver    handler.DesktopFileSaver
 }
@@ -457,6 +464,19 @@ type Options struct {
 // The caller is responsible for calling Instance.Shutdown when done, or
 // listening for OS signals and calling it from a signal handler.
 func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instance, error) {
+	var guestClient *http.Client
+	for _, option := range options {
+		if option.GuestHTTPClient != nil {
+			guestClient = option.GuestHTTPClient
+		}
+	}
+	if guestClient == nil {
+		var err error
+		guestClient, err = defaultGuestHTTPClient()
+		if err != nil {
+			return nil, err
+		}
+	}
 	startupPhase := time.Now()
 	logStartupPhase := func(name string) {
 		applog.Infof("[startup] %s elapsed=%s", name, time.Since(startupPhase))
@@ -1231,7 +1251,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	h.SetUsageAnalyticsService(usageAnalyticsSvc)
 	var guestFirstAttempt <-chan struct{}
 	if guestBootstrap {
-		guestFirstAttempt = service.StartManagedGuest(srvCtx, localStores.LLMConfigs, func() {
+		guestFirstAttempt = service.StartManagedGuest(srvCtx, localStores.LLMConfigs, guestClient, func() {
 			usageAnalyticsSvc.SyncSharedAccountUsage()
 			broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated})
 		})
