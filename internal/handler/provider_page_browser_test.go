@@ -231,6 +231,17 @@ assert(editor.querySelector('[data-provider-account]').textContent==='alex@examp
 assert(!editor.querySelector('[data-provider-connected]').classList.contains('hidden'),'connected badge missing');
 assert(editor.querySelector('[data-provider-status]').textContent==='','redundant Connected status');
 assert(editor.querySelector('[data-provider-connect]').textContent==='Reconnect','reconnect action missing');
+window.fetch=async()=>({ok:false,json:async()=>({message:'Reconnect failed'})});
+await window.ovProviderConnect(editor);
+assert(editor.querySelector('[data-provider-account]').textContent==='alex@example.com','failed reconnect erased saved identity');
+assert(!editor.querySelector('[data-provider-connected]').classList.contains('hidden'),'failed reconnect hid connected badge');
+assert(editor.querySelector('[data-provider-status]').textContent==='Reconnect failed','reconnect error missing');
+assert(!editor.querySelector('[data-provider-save]').disabled,'failed reconnect blocked saved connection');
+// A failed first sign-in must not claim that an account is connected.
+editor._existingConnection=false;editor._connected=false;
+await window.ovProviderConnect(editor);
+assert(editor.querySelector('[data-provider-connected]').classList.contains('hidden'),'failed first sign-in shows connected badge');
+assert(editor.querySelector('[data-provider-account]').textContent==='No account connected','failed first sign-in shows saved identity');
 document.getElementById('result').textContent='provider-form-pass';
 }catch(e){document.getElementById('result').textContent='FAIL: '+e.stack;}})();
 </script></body></html>`)
