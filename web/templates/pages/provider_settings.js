@@ -113,25 +113,41 @@
   window.ovProviderSave = async function(event) {
     event.preventDefault();
     const form = event.target;
+    const dialog = form.closest('dialog');
+    if (dialog._providerSaving) return;
+    const body = new URLSearchParams(new FormData(form));
     const error = form.querySelector('[data-provider-error]');
     error.textContent = '';
     const submit = event.submitter;
-    if (submit) submit.disabled = true;
+    const label = submit?.textContent;
+    const controls = [...dialog.querySelectorAll('input, select, textarea, button')].filter(el => !el.disabled);
+    dialog._providerSaving = true;
+    dialog.setAttribute('aria-busy', 'true');
+    controls.forEach(el => { el.disabled = true; });
+    if (submit) submit.textContent = 'Saving…';
     try {
-      const response = await fetch(actionURL(new URL(form.action).pathname), {method:'POST', body:new URLSearchParams(new FormData(form))});
+      const response = await fetch(actionURL(new URL(form.action).pathname), {method:'POST', body});
       if (!response.ok) {
         let message = 'Could not save. Please retry.';
         try { const data = await response.json(); message = data.message || data.error || message; } catch (_) {}
         throw Error(message);
       }
       if (form.elements.oauth_setup_session) form.elements.oauth_setup_session.value = '';
-      form.closest('dialog').close();
       if (window.htmx && document.getElementById('main-content')) await window.htmx.ajax('GET', actionURL('/providers'), {target:'#main-content', swap:'innerHTML'});
       else window.location.assign(actionURL('/providers'));
+      dialog.close();
     } catch (e) { error.textContent = e.message; }
-    finally { if (submit) submit.disabled = false; }
+    finally {
+      dialog._providerSaving = false;
+      dialog.removeAttribute('aria-busy');
+      controls.forEach(el => { el.disabled = false; });
+      if (submit) submit.textContent = label;
+    }
   };
   root.querySelectorAll('dialog').forEach(dialog => {
+    dialog.addEventListener('cancel', event => {
+      if (dialog._providerSaving) event.preventDefault();
+    });
     dialog.addEventListener('close', () => {
       if (dialog.open) return;
       dialog.querySelectorAll('form').forEach(form => {
