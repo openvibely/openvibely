@@ -265,7 +265,6 @@ func TestCollectionMutationMarkupPreservesValidatedListState(t *testing.T) {
 
 	for _, marker := range []string{
 		"cardCollectionActionURL(document.getElementById('agents-container')",
-		"cardCollectionActionURL(document.getElementById('models-container')",
 	} {
 		require.Contains(t, automations.String()+renderCollectionPageScripts(t), marker)
 	}
@@ -273,10 +272,9 @@ func TestCollectionMutationMarkupPreservesValidatedListState(t *testing.T) {
 
 func renderCollectionPageScripts(t *testing.T) string {
 	t.Helper()
-	var agents, modelsPage bytes.Buffer
+	var agents bytes.Buffer
 	require.NoError(t, pages.AgentsContentPageWithState(nil, nil, false, pages.CardListState{}).Render(t.Context(), &agents))
-	require.NoError(t, pages.ModelsContentPageWithPaginationAndState(nil, nil, nil, false, false, pages.CardListState{}).Render(t.Context(), &modelsPage))
-	return agents.String() + modelsPage.String()
+	return agents.String()
 }
 
 func TestAlertsEmptyStateRecognizesEveryActiveFilter(t *testing.T) {
@@ -996,20 +994,20 @@ func TestCardPaginationProductionBrowserLoadsSequentialPagesAndResetsSearch(t *t
 		t.Skip("Chrome/Chromium executable not found")
 	}
 
-	initialModels := make([]models.LLMConfig, 20)
+	initialModels := make([]models.Agent, 20)
 	for i := range initialModels {
-		initialModels[i] = models.LLMConfig{Name: fmt.Sprintf("Browser page %02d", i), Provider: models.ProviderTest, Model: fmt.Sprintf("browser-page-%02d", i), ID: fmt.Sprintf("browser-%02d", i)}
+		initialModels[i] = models.Agent{Name: fmt.Sprintf("Browser page %02d", i), Model: fmt.Sprintf("browser-page-%02d", i), ID: fmt.Sprintf("browser-%02d", i)}
 	}
-	pageOne := []models.LLMConfig{
-		{ID: "browser-20", Name: "Browser page 20", Provider: models.ProviderTest, Model: "browser-page-20"},
-		{ID: "browser-21", Name: "Browser page 21", Provider: models.ProviderTest, Model: "browser-page-21"},
+	pageOne := []models.Agent{
+		{ID: "browser-20", Name: "Browser page 20", Model: "browser-page-20"},
+		{ID: "browser-21", Name: "Browser page 21", Model: "browser-page-21"},
 	}
-	pageTwo := []models.LLMConfig{{ID: "browser-22", Name: "Browser page 22", Provider: models.ProviderTest, Model: "browser-page-22"}}
-	late := []models.LLMConfig{{ID: "browser-late", Name: "Late search result", Provider: models.ProviderTest, Model: "late-model"}}
+	pageTwo := []models.Agent{{ID: "browser-22", Name: "Browser page 22", Model: "browser-page-22"}}
+	late := []models.Agent{{ID: "browser-late", Name: "Late search result", Model: "late-model"}}
 
-	render := func(cards []models.LLMConfig) string {
+	render := func(cards []models.Agent) string {
 		var buf bytes.Buffer
-		if err := pages.ModelsContentPageWithPagination(cards, cards, map[string]int{}, false, true).Render(context.Background(), &buf); err != nil {
+		if err := pages.AgentsContentPage(cards, nil, true).Render(context.Background(), &buf); err != nil {
 			t.Fatalf("render models fragment: %v", err)
 		}
 		return buf.String()
@@ -1041,7 +1039,7 @@ func TestCardPaginationProductionBrowserLoadsSequentialPagesAndResetsSearch(t *t
     document.body.appendChild(node);
   }
   function fail(error) { result('fail', String(error && error.stack || error)); }
-  function cards() { return document.querySelectorAll('#models-card-list [data-model-provider]'); }
+  function cards() { return document.querySelectorAll('#agents-card-list [data-agent-enabled]'); }
   function scrollToSentinel() {
     var sentinel = document.querySelector('[data-card-pagination-sentinel]');
     if (!sentinel) return;
@@ -1062,7 +1060,7 @@ func TestCardPaginationProductionBrowserLoadsSequentialPagesAndResetsSearch(t *t
     if (list.length === 23) {
       setTimeout(function() {
         try {
-          var input = document.querySelector('input[data-card-search="models"]');
+          var input = document.querySelector('input[data-card-search="agents"]');
           input.value = 'late';
           input.dispatchEvent(new Event('input', {bubbles: true}));
           waitForSearch();
@@ -1074,9 +1072,9 @@ func TestCardPaginationProductionBrowserLoadsSequentialPagesAndResetsSearch(t *t
   }
   function waitForSearch() {
     var list = cards();
-    var late = document.querySelector('[data-model-id="browser-late"]');
-    if (list.length === 1 && late && !document.querySelector('[data-model-id="browser-22"]')) {
-      var root = document.getElementById('models-container');
+    var late = document.querySelector('[data-agent-id="browser-late"]');
+    if (list.length === 1 && late && !document.querySelector('[data-agent-id="browser-22"]')) {
+      var root = document.getElementById('agents-container');
       var state = root && root._openVibelyCardPaginationState;
       if (state && state.hasMore === false) return result('pass', 'sequential pages and search reset applied');
     }
@@ -1093,7 +1091,7 @@ func TestCardPaginationProductionBrowserLoadsSequentialPagesAndResetsSearch(t *t
 		if static.ServeAsset(w, r) {
 			return
 		}
-		if r.URL.Path == "/models" {
+		if r.URL.Path == "/agents" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			switch r.URL.Query().Get("page") {
 			case "1":
@@ -1156,13 +1154,13 @@ func TestCardPaginationProductionBrowserDoesNotRestoreClearedURLSearchAfterRefre
 		t.Skip("Chrome/Chromium executable not found")
 	}
 
-	modelsForPage := []models.LLMConfig{
-		{ID: "url-search-foo", Name: "Foo model", Provider: models.ProviderTest, Model: "foo-model"},
-		{ID: "url-search-other", Name: "Other model", Provider: models.ProviderTest, Model: "other-model"},
+	modelsForPage := []models.Agent{
+		{ID: "url-search-foo", Name: "Foo model", Model: "foo-model"},
+		{ID: "url-search-other", Name: "Other model", Model: "other-model"},
 	}
-	render := func(cards []models.LLMConfig) string {
+	render := func(cards []models.Agent) string {
 		var buf bytes.Buffer
-		if err := pages.ModelsContentPageWithPagination(cards, cards, map[string]int{}, false, true).Render(context.Background(), &buf); err != nil {
+		if err := pages.AgentsContentPage(cards, nil, true).Render(context.Background(), &buf); err != nil {
 			t.Fatalf("render models fragment: %v", err)
 		}
 		return buf.String()
@@ -1190,8 +1188,8 @@ func TestCardPaginationProductionBrowserDoesNotRestoreClearedURLSearchAfterRefre
     document.body.appendChild(node);
   }
   function fail(error) { result('fail', String(error && error.stack || error)); }
-  function input() { return document.querySelector('input[data-card-search="models"]'); }
-  function otherCard() { return document.querySelector('[data-model-id="url-search-other"]'); }
+  function input() { return document.querySelector('input[data-card-search="agents"]'); }
+  function otherCard() { return document.querySelector('[data-agent-id="url-search-other"]'); }
   function waitForInitial() {
     var field = input(), other = otherCard();
     if (!field || !other || field.value !== 'foo') {
@@ -1210,10 +1208,10 @@ func TestCardPaginationProductionBrowserDoesNotRestoreClearedURLSearchAfterRefre
     fetch('/card-search-state').then(function(response) { return response.text(); }).then(function(value) {
       var field = input(), other = otherCard();
       if (value === 'ready' && field && field.value === '' && other && getComputedStyle(other).display !== 'none') {
-        var oldRoot = document.getElementById('models-container');
+        var oldRoot = document.getElementById('agents-container');
         document.body.dispatchEvent(new CustomEvent('htmx:beforeSwap', {detail: {target: oldRoot}}));
         oldRoot.outerHTML = `+string(refreshHTMLJSON)+`;
-        var nextRoot = document.getElementById('models-container');
+        var nextRoot = document.getElementById('agents-container');
         document.body.dispatchEvent(new CustomEvent('htmx:afterSettle', {detail: {elt: nextRoot}}));
         waitForRefreshedRoot();
         return;
@@ -1253,7 +1251,7 @@ func TestCardPaginationProductionBrowserDoesNotRestoreClearedURLSearchAfterRefre
 			}
 			return
 		}
-		if r.URL.Path == "/models" {
+		if r.URL.Path == "/agents" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			if r.URL.Query().Get("page") == "0" && r.URL.Query().Get("search") == "" {
 				clearedSearchRequests.Add(1)
@@ -1427,21 +1425,21 @@ func TestCardPaginationProductionBrowserPreservesGenericFocusAndPartialWindowCur
 		t.Skip("Chrome/Chromium executable not found")
 	}
 
-	makeCards := func(start, end int) []models.LLMConfig {
-		cards := make([]models.LLMConfig, 0, end-start)
+	makeCards := func(start, end int) []models.Agent {
+		cards := make([]models.Agent, 0, end-start)
 		for i := start; i < end; i++ {
-			cards = append(cards, models.LLMConfig{ID: fmt.Sprintf("focus-%02d", i), Name: fmt.Sprintf("Focus model %02d", i), Provider: models.ProviderTest, Model: fmt.Sprintf("focus-%02d", i)})
+			cards = append(cards, models.Agent{ID: fmt.Sprintf("focus-%02d", i), Name: fmt.Sprintf("Focus model %02d", i), Model: fmt.Sprintf("focus-%02d", i)})
 		}
 		return cards
 	}
-	render := func(cards []models.LLMConfig, hasMore bool) string {
+	render := func(cards []models.Agent, hasMore bool) string {
 		var buf bytes.Buffer
-		cursorState := cardcursor.New("models", "name_asc", "fixture", "")
+		cursorState := cardcursor.New("agents", "name_asc", "fixture", "")
 		cursorCtx := cardcursor.With(context.Background(), cursorState)
 		_, _, err := cardcursor.Finish(cursorCtx, cards, len(cards))
 		require.NoError(t, err)
 		state := pages.CardListState{Preserved: []pages.CardListQueryValue{{Key: "partial", Value: "1"}}}
-		require.NoError(t, pages.ModelsContentPageWithPaginationAndState(cards, nil, map[string]int{}, false, hasMore, state).Render(cursorCtx, &buf))
+		require.NoError(t, pages.AgentsContentPageWithState(cards, nil, hasMore, state).Render(cursorCtx, &buf))
 		return buf.String()
 	}
 	initialHTML := render(makeCards(0, 35), false)
@@ -1481,7 +1479,7 @@ func TestCardPaginationProductionBrowserPreservesGenericFocusAndPartialWindowCur
   function fail(message) { result('fail', String(message && message.stack || message)); }
   window.addEventListener('error', function(event) { fail(event.error || event.message); });
   function modelCard(id) {
-    return document.querySelector('[data-model-id="' + id + '"][data-model-provider]');
+    return document.querySelector('[data-agent-id="' + id + '"][data-agent-enabled]');
   }
   function cardButton(id, label) {
     var card = modelCard(id);
@@ -1491,7 +1489,7 @@ func TestCardPaginationProductionBrowserPreservesGenericFocusAndPartialWindowCur
     return null;
   }
   function decorateVisibleActions(scope) {
-    var cards = scope.querySelectorAll('[data-model-id][data-model-provider]');
+    var cards = scope.querySelectorAll('[data-agent-id][data-agent-enabled]');
     for (var i = 0; i < cards.length; i++) {
       if (cards[i].querySelector('[data-fixture-visible-action]')) continue;
       var button = document.createElement('button');
@@ -1528,17 +1526,17 @@ func TestCardPaginationProductionBrowserPreservesGenericFocusAndPartialWindowCur
     shell.innerHTML = html;
     decorateVisibleActions(shell.content);
     if (disabledVisibleActionID) {
-      var disabledCard = shell.content.querySelector('[data-model-id="' + disabledVisibleActionID + '"][data-model-provider]');
+      var disabledCard = shell.content.querySelector('[data-agent-id="' + disabledVisibleActionID + '"][data-agent-enabled]');
       var disabledAction = disabledCard && disabledCard.querySelector('[data-fixture-visible-action]');
       if (disabledAction) disabledAction.disabled = true;
     }
-    window.replaceSearchableCardContainer(document.getElementById('models-container'), shell.innerHTML);
+    window.replaceSearchableCardContainer(document.getElementById('agents-container'), shell.innerHTML);
   }
   function waitForInitial() {
     document.body.setAttribute('data-fixture-stage', 'waiting-initial');
     decorateVisibleActions(document);
     var button = visibleAction('focus-10');
-    var root = document.getElementById('models-container');
+    var root = document.getElementById('agents-container');
     if (!button || !root || !root._openVibelyCardPaginationState) return setTimeout(waitForInitial, 30);
     document.body.setAttribute('data-fixture-stage', 'replace-hidden-survivor');
     var hiddenControl = focusHiddenAction('focus-09', 'Delete');
@@ -1574,7 +1572,7 @@ func TestCardPaginationProductionBrowserPreservesGenericFocusAndPartialWindowCur
     if (cardHasVisibleMenu(previous)) return fail('previous-card fallback opened its dropdown');
     previous.focus();
     replace(`+string(emptyHTMLJSON)+`);
-    var search = document.querySelector('input[data-card-search="models"]');
+    var search = document.querySelector('input[data-card-search="agents"]');
     if (!search || document.activeElement !== search || !isVisibleEnabled(search)) return fail('empty replacement did not focus the visible search fallback');
     document.body.setAttribute('data-fixture-stage', 'replace-partial');
     replace(`+string(partialHTMLJSON)+`);
@@ -1587,14 +1585,14 @@ func TestCardPaginationProductionBrowserPreservesGenericFocusAndPartialWindowCur
     waitForContinuation();
   }
   function waitForContinuation() {
-    var cards = document.querySelectorAll('#models-card-list [data-model-id][data-model-provider]');
+    var cards = document.querySelectorAll('#agents-card-list [data-agent-id][data-agent-enabled]');
     if (cards.length === 41) {
-      var root = document.getElementById('models-container');
+      var root = document.getElementById('agents-container');
       var state = root._openVibelyCardPaginationState;
       var boundary = root.querySelector('[data-card-pagination-status]');
       if (!state.cursor || boundary.getAttribute('data-card-pagination-cursor') !== state.cursor || boundary.getAttribute('data-card-pagination-has-more') !== 'false') return fail('continuation was not saved for history restoration');
       var seen = Object.create(null);
-      for (var i = 0; i < cards.length; i++) seen[cards[i].getAttribute('data-model-id')] = (seen[cards[i].getAttribute('data-model-id')] || 0) + 1;
+      for (var i = 0; i < cards.length; i++) seen[cards[i].getAttribute('data-agent-id')] = (seen[cards[i].getAttribute('data-agent-id')] || 0) + 1;
       for (var n = 0; n < 41; n++) {
         var id = 'focus-' + String(n).padStart(2, '0');
         if (seen[id] !== 1) return fail('partial-window continuation lost or duplicated ' + id);
@@ -1606,8 +1604,8 @@ func TestCardPaginationProductionBrowserPreservesGenericFocusAndPartialWindowCur
   window.addEventListener('load', function() { setTimeout(waitForInitial, 50); });
   setTimeout(function() {
     if (!document.getElementById('browser-result')) {
-      var root = document.getElementById('models-container');
-      fail('fixture timed out: stage=' + document.body.getAttribute('data-fixture-stage') + ' cards=' + document.querySelectorAll('#models-card-list [data-model-id][data-model-provider]').length + ' button=' + !!visibleAction('focus-10') + ' root=' + !!root + ' state=' + !!(root && root._openVibelyCardPaginationState) + ' loading=' + !!(root && root._openVibelyCardPaginationState && root._openVibelyCardPaginationState.loading));
+      var root = document.getElementById('agents-container');
+      fail('fixture timed out: stage=' + document.body.getAttribute('data-fixture-stage') + ' cards=' + document.querySelectorAll('#agents-card-list [data-agent-id][data-agent-enabled]').length + ' button=' + !!visibleAction('focus-10') + ' root=' + !!root + ' state=' + !!(root && root._openVibelyCardPaginationState) + ' loading=' + !!(root && root._openVibelyCardPaginationState && root._openVibelyCardPaginationState.loading));
     }
   }, 8000);
 })();
@@ -1620,9 +1618,9 @@ func TestCardPaginationProductionBrowserPreservesGenericFocusAndPartialWindowCur
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if r.URL.Path == "/models" && r.URL.Query().Get("partial") == "1" {
+		if r.URL.Path == "/agents" && r.URL.Query().Get("partial") == "1" {
 			continuationRequests.Add(1)
-			state := cardcursor.New("models", "name_asc", "fixture", r.URL.Query().Get("cursor"))
+			state := cardcursor.New("agents", "name_asc", "fixture", r.URL.Query().Get("cursor"))
 			if state.Err != nil || r.URL.Query().Get("offset") != "" || len(state.Token.Sources[""]) != 3 || state.Token.Sources[""][2] != "focus-34" {
 				wrongCursors.Add(1)
 			}
@@ -1673,30 +1671,30 @@ func TestCardPaginationProductionBrowserRejectsStalePagesAndRecoversLiveRefresh(
 		t.Skip("Chrome/Chromium executable not found")
 	}
 
-	makeModel := func(id, name string) models.LLMConfig {
-		return models.LLMConfig{ID: id, Name: name, Provider: models.ProviderTest, Model: id}
+	makeModel := func(id, name string) models.Agent {
+		return models.Agent{ID: id, Name: name, Model: id}
 	}
-	initial := make([]models.LLMConfig, 20)
+	initial := make([]models.Agent, 20)
 	for i := range initial {
 		initial[i] = makeModel(fmt.Sprintf("race-%02d", i), fmt.Sprintf("Race model %02d", i))
 	}
-	stale := []models.LLMConfig{makeModel("stale-page", "Stale page result")}
-	fresh := []models.LLMConfig{makeModel("fresh-result", "Fresh search result")}
-	retry := []models.LLMConfig{makeModel("retry-result", "Retry result")}
-	liveInitial := make([]models.LLMConfig, 20)
+	stale := []models.Agent{makeModel("stale-page", "Stale page result")}
+	fresh := []models.Agent{makeModel("fresh-result", "Fresh search result")}
+	retry := []models.Agent{makeModel("retry-result", "Retry result")}
+	liveInitial := make([]models.Agent, 20)
 	for i := range liveInitial {
 		liveInitial[i] = makeModel(fmt.Sprintf("live-%02d", i), fmt.Sprintf("Live model %02d", i))
 	}
-	liveLater := []models.LLMConfig{makeModel("live-later", "Live later result")}
+	liveLater := []models.Agent{makeModel("live-later", "Live later result")}
 
-	renderWithState := func(cards []models.LLMConfig, state pages.CardListState) string {
+	renderWithState := func(cards []models.Agent, state pages.CardListState) string {
 		var buf bytes.Buffer
-		if err := pages.ModelsContentPageWithPaginationAndState(cards, cards, map[string]int{}, false, true, state).Render(context.Background(), &buf); err != nil {
+		if err := pages.AgentsContentPageWithState(cards, nil, true, state).Render(context.Background(), &buf); err != nil {
 			t.Fatalf("render models fragment: %v", err)
 		}
 		return buf.String()
 	}
-	render := func(cards []models.LLMConfig) string {
+	render := func(cards []models.Agent) string {
 		return renderWithState(cards, pages.CardListState{})
 	}
 	initialHTML := render(initial)
@@ -1725,7 +1723,7 @@ func TestCardPaginationProductionBrowserRejectsStalePagesAndRecoversLiveRefresh(
     document.body.appendChild(node);
   }
   function fail(error) { result('fail', String(error && error.stack || error)); }
-  function cards() { return document.querySelectorAll('#models-card-list [data-model-provider]'); }
+  function cards() { return document.querySelectorAll('#agents-card-list [data-agent-enabled]'); }
   function scrollToSentinel() {
     var sentinel = document.querySelector('[data-card-pagination-sentinel]');
     if (!sentinel) return;
@@ -1737,12 +1735,12 @@ func TestCardPaginationProductionBrowserRejectsStalePagesAndRecoversLiveRefresh(
     window.dispatchEvent(new Event('scroll'));
   }
   function setSearch(value) {
-    var input = document.querySelector('input[data-card-search="models"]');
+    var input = document.querySelector('input[data-card-search="agents"]');
     input.value = value;
     input.dispatchEvent(new Event('input', {bubbles: true}));
   }
   function waitForPageOneStart() {
-    fetch('/models-state').then(function(response) { return response.text(); }).then(function(value) {
+    fetch('/agents-state').then(function(response) { return response.text(); }).then(function(value) {
       if (value === 'started') {
         setSearch('fresh');
         waitForFresh();
@@ -1753,7 +1751,7 @@ func TestCardPaginationProductionBrowserRejectsStalePagesAndRecoversLiveRefresh(
     }).catch(fail);
   }
   function waitForFresh() {
-    if (document.querySelector('[data-model-id="fresh-result"]') && cards().length === 1) {
+    if (document.querySelector('[data-agent-id="fresh-result"]') && cards().length === 1) {
       fetch('/release-stale').then(function() { setSearch('retry'); waitForRetryError(); }).catch(fail);
       return;
     }
@@ -1770,10 +1768,10 @@ func TestCardPaginationProductionBrowserRejectsStalePagesAndRecoversLiveRefresh(
     setTimeout(waitForRetryError, 30);
   }
   function waitForRetryResult() {
-    var card = document.querySelector('[data-model-id="retry-result"]');
+    var card = document.querySelector('[data-agent-id="retry-result"]');
     var error = document.querySelector('[data-card-pagination-error]');
     if (card && cards().length === 1 && error && error.classList.contains('hidden')) {
-      var oldRoot = document.getElementById('models-container');
+      var oldRoot = document.getElementById('agents-container');
       var oldState = oldRoot._openVibelyCardPaginationState;
       var teardown = {aborted: false, disconnected: false, staleScrolls: 0};
       if (oldState.observer) oldState.observer.disconnect();
@@ -1788,17 +1786,17 @@ func TestCardPaginationProductionBrowserRejectsStalePagesAndRecoversLiveRefresh(
       if (!teardown.aborted || !teardown.disconnected || teardown.staleScrolls !== 0) {
         return fail('direct replacement did not tear down the detached loader');
       }
-      var nextRoot = document.getElementById('models-container');
+      var nextRoot = document.getElementById('agents-container');
       waitForLiveResult();
       return;
     }
     setTimeout(waitForRetryResult, 30);
   }
   function waitForLiveResult() {
-    var card = document.querySelector('[data-model-id="live-later"]');
-    var old = document.querySelector('[data-model-id="retry-result"]');
+    var card = document.querySelector('[data-agent-id="live-later"]');
+    var old = document.querySelector('[data-agent-id="retry-result"]');
     if (card && cards().length === 21 && !old) {
-      var root = document.getElementById('models-container');
+      var root = document.getElementById('agents-container');
       var state = root && root._openVibelyCardPaginationState;
 	      var searchStateInURL = new URL(window.location.href).searchParams.get('search') === 'retry';
 	      if (state && state.hasMore === false && searchStateInURL) {
@@ -1813,9 +1811,9 @@ func TestCardPaginationProductionBrowserRejectsStalePagesAndRecoversLiveRefresh(
   });
   setTimeout(function() {
     if (!document.getElementById('browser-result')) {
-      var root = document.getElementById('models-container');
+      var root = document.getElementById('agents-container');
       var state = root && root._openVibelyCardPaginationState;
-      fail('pagination race fixture timed out; cards=' + Array.prototype.map.call(cards(), function(card) { return card.getAttribute('data-model-id'); }).join(',') + '; hasMore=' + (state && state.hasMore) + '; page=' + (state && state.page) + '; location=' + window.location.href + '; initial=' + window._paginationInitialLocation + '; url=' + (root && root.getAttribute('data-card-pagination-url')) + '; search=' + (document.querySelector('input[data-card-search="models"]') || {}).value);
+      fail('pagination race fixture timed out; cards=' + Array.prototype.map.call(cards(), function(card) { return card.getAttribute('data-agent-id'); }).join(',') + '; hasMore=' + (state && state.hasMore) + '; page=' + (state && state.page) + '; location=' + window.location.href + '; initial=' + window._paginationInitialLocation + '; url=' + (root && root.getAttribute('data-card-pagination-url')) + '; search=' + (document.querySelector('input[data-card-search="agents"]') || {}).value);
     }
   }, 10000);
 })();
@@ -1831,7 +1829,7 @@ func TestCardPaginationProductionBrowserRejectsStalePagesAndRecoversLiveRefresh(
 		if static.ServeAsset(w, r) {
 			return
 		}
-		if r.URL.Path == "/models-state" {
+		if r.URL.Path == "/agents-state" {
 			if staleStarted.Load() {
 				_, _ = w.Write([]byte("started"))
 			} else {
@@ -1845,7 +1843,7 @@ func TestCardPaginationProductionBrowserRejectsStalePagesAndRecoversLiveRefresh(
 			}
 			return
 		}
-		if r.URL.Path == "/models" {
+		if r.URL.Path == "/agents" {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			if r.URL.Query().Get("live") == "1" {
 				if r.URL.Query().Get("page") == "1" {

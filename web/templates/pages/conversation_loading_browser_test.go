@@ -32,7 +32,7 @@ func TestBrowserFunctional_ConversationLoadingMeasurements(t *testing.T) {
 	if err := Schedule(nil, nil, nil, 0, nil, nil).Render(context.Background(), &schedule); err != nil {
 		t.Fatal(err)
 	}
-	if err := Models(nil, "", nil, nil, false).Render(context.Background(), &models); err != nil {
+	if err := ProvidersPage(nil, "", nil).Render(context.Background(), &models); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -101,9 +101,9 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 			component = Schedule(nil, nil, nil, 0, nil, nil)
 		case "/models":
 			if r.Header.Get("HX-Request") == "true" {
-				component = ModelsContent(nil, nil, false)
+				component = ProvidersContent(nil)
 			} else {
-				component = Models(nil, project.ID, nil, nil, false)
+				component = ProvidersPage(nil, project.ID, nil)
 			}
 		case "/chat":
 			if r.Header.Get("HX-Request") == "true" {

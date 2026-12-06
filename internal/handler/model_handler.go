@@ -62,9 +62,6 @@ func modelCardListState(projectID string, filter persistence.ModelCardListFilter
 	}
 }
 
-// ListModels preserves handler compatibility without restoring model setup UI.
-func (h *Handler) ListModels(c echo.Context) error { return h.ListProviders(c) }
-
 type modelEditDetails struct {
 	ID                      string             `json:"id"`
 	Name                    string             `json:"name"`

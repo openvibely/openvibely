@@ -144,7 +144,6 @@ func TestBrowserFunctional_CardMenuOpeningClickSurvivesReleasePaint(t *testing.T
 		content templ.Component
 	}{
 		{"agents", AgentsContent([]models.Agent{{ID: "agent", Name: "Planner", Enabled: true}}, nil)},
-		{"models", ModelsContent([]models.LLMConfig{{ID: "model", Name: "Model", Provider: models.ProviderOpenAI, Model: "test"}}, nil, false)},
 		{"skills", SkillsContent([]SkillCard{{Handle: "skill", Name: "Skill", Scope: "project", Enabled: true}}, true)},
 		{"alerts", AlertsContent([]models.AlertSummary{{ID: "alert", Title: "Alert"}}, "project", 1)},
 		{"channels", SettingsContent(channels)},

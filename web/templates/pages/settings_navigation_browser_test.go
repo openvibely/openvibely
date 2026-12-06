@@ -31,7 +31,7 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 			content = ShortcutsContent()
 		case "/themes":
 			content = ThemesContent(nil)
-		case "/models", "/agents", "/skills", "/channels":
+		case "/providers", "/agents", "/skills", "/channels":
 			content = templ.Raw(`<div id="` + r.URL.Path[1:] + `-container">Configuration</div>`)
 		case "/settings/updates":
 			content = UpdateSettingsContent("project", update.CoordinatorSnapshot{AutomaticUpdates: true, AutomaticUpdatesSupported: true}, true, false, "")
@@ -128,24 +128,24 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		waitFor("layout previews", `String(!document.querySelector('[data-settings-section="layout"]').hidden && document.querySelector('[data-settings-section="themes"]').hidden && !!document.querySelector('[data-settings-section="layout"] .display-preview'))`, "true")
 		b.evaluate(`document.querySelector('[data-settings-link="chat"]').click();'chat'`)
 		waitFor("chat previews", `String(!document.querySelector('[data-settings-section="chat"]').hidden && !!document.querySelector('[data-settings-section="chat"] .display-preview'))`, "true")
-		for _, route := range []string{"models", "shortcuts", "channels", "skills", "agents"} {
+		for _, route := range []string{"providers", "shortcuts", "channels", "skills", "agents"} {
 			b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/` + route + `"] ').click();'configuration'`)
 			waitFor("settings navigation survives "+route, `String(!!document.getElementById('`+route+`-container') && document.documentElement.classList.contains('appearance-settings') && !document.documentElement.classList.contains('task-list-collapsed'))`, "true")
 			waitFor("settings rail selected", `String(document.querySelector('.sidebar-aside [data-settings-entry]').getAttribute('aria-current')==='page')`, "true")
 			if route == "shortcuts" {
 				b.evaluate(`history.back();'back from shortcuts'`)
-				waitFor("models before shortcuts", `String(!!document.getElementById('models-container'))`, "true")
+				waitFor("providers before shortcuts", `String(!!document.getElementById('providers-container'))`, "true")
 				b.evaluate(`history.forward();'forward to shortcuts'`)
 				waitFor("shortcuts restored", `String(!!document.getElementById('shortcuts-container'))`, "true")
 				b.evaluate(`var shortcutSearch=document.querySelector('[data-shortcut-search]');shortcutSearch.value='steer';shortcutSearch.dispatchEvent(new Event('input'));'search restored page'`)
 				waitFor("restored shortcuts search works", `Array.from(document.querySelectorAll('[data-shortcut-row]:not([hidden]) [data-shortcut-action]')).map(el=>el.textContent).join('|')`, "Steer the current turn")
 			}
-			if route == "models" {
+			if route == "providers" {
 				b.evaluate(`history.back();'back within settings'`)
 				waitFor("themes restored by browser back", `String(!!document.getElementById('themes-container'))`, "true")
 				waitFor("workspace survives settings history", `String(window.originalWorkspace.isConnected && document.getElementById('settings-workspace')===window.originalWorkspace)`, "true")
 				b.evaluate(`history.forward();'forward within settings'`)
-				waitFor("models restored by browser forward", `String(!!document.getElementById('models-container') && window.originalWorkspace.isConnected)`, "true")
+				waitFor("providers restored by browser forward", `String(!!document.getElementById('providers-container') && window.originalWorkspace.isConnected)`, "true")
 
 			}
 
@@ -265,8 +265,8 @@ func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 		switch r.URL.Path {
 		case "/agents":
 			content = templ.Raw(`<div id="agents-container">Agents</div>`)
-		case "/models":
-			content = templ.Raw(`<div id="models-container">Models</div>`)
+		case "/providers":
+			content = templ.Raw(`<div id="providers-container">Providers</div>`)
 		case "/chat", "/tasks/picker-thread":
 			content = components.ChatInputForm(components.ChatInputFormConfig{
 				FormID: "picker-form", InputID: "picker-message", TargetID: "messages",
@@ -307,9 +307,9 @@ func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 				b.evaluate(`window.restoreSettingsWorkspace(false);window.ovModelPicker.open(window.originalPickerButton);'reopened'`)
 				b.waitFor("retained picker usable", `String(window.originalPickerButton.isConnected && !document.getElementById('conversation-model-picker').hidden)`, "true")
 				b.click(`#conversation-model-picker .ov-mp-rail-action`)
-				b.waitFor("manage models gear dismisses picker and navigates to models", `String(document.getElementById('conversation-model-picker').hidden && !!document.getElementById('models-container') && !!window.originalPickerButton.closest('#settings-retained-workspace'))`, "true")
-				b.evaluate(`window.restoreSettingsWorkspace(false);window.ovModelPicker.open(window.originalPickerButton);'reopened-after-models'`)
-				b.waitFor("picker reopens after returning from models", `String(window.originalPickerButton.isConnected && !document.getElementById('conversation-model-picker').hidden)`, "true")
+				b.waitFor("manage providers gear dismisses picker and navigates to providers", `String(document.getElementById('conversation-model-picker').hidden && !!document.getElementById('providers-container') && !!window.originalPickerButton.closest('#settings-retained-workspace'))`, "true")
+				b.evaluate(`window.restoreSettingsWorkspace(false);window.ovModelPicker.open(window.originalPickerButton);'reopened-after-providers'`)
+				b.waitFor("picker reopens after returning from providers", `String(window.originalPickerButton.isConnected && !document.getElementById('conversation-model-picker').hidden)`, "true")
 				// Every shared menu consumes dismissal before Settings' capture handler.
 				windowClose := `window.ovModelPicker.close(false);`
 				for _, menu := range []struct{ name, open, closed string }{
@@ -528,8 +528,8 @@ func TestBrowserFunctional_SettingsRefreshesConversationModels(t *testing.T) {
 		switch r.URL.Path {
 		case "/agents":
 			content = templ.Raw(`<div id="agents-container">Agents</div>`)
-		case "/models":
-			content = templ.Raw(`<div id="models-container">Models</div>`)
+		case "/providers":
+			content = templ.Raw(`<div id="providers-container">Providers</div>`)
 		case "/ui/model-favorites":
 			w.Header().Set("Content-Type", "application/json")
 			w.Write([]byte(`{}`))
@@ -581,8 +581,8 @@ func TestBrowserFunctional_SettingsRefreshesConversationModels(t *testing.T) {
 				b.waitFor("composer ready", `String(document.readyState==='complete' && !!window.ovModelPicker && !!window.restoreSettingsWorkspace)`, "true")
 				b.evaluate(`window.originalPicker=document.querySelector('.chat-model-select');document.getElementById('picker-message').value='Unsent draft';document.querySelector('[data-settings-entry]').click();'settings'`)
 				b.waitFor("settings retains composer", `String(!!document.getElementById('agents-container') && !!window.originalPicker.closest('#settings-retained-workspace') && !document.querySelector('.htmx-settling,.htmx-swapping'))`, "true")
-				b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/models"]').click();'models'`)
-				b.waitFor("models settled", `String(!!document.getElementById('models-container') && !document.querySelector('.htmx-settling,.htmx-swapping'))`, "true")
+				b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/providers"]').click();'providers'`)
+				b.waitFor("providers settled", `String(!!document.getElementById('providers-container') && !document.querySelector('.htmx-settling,.htmx-swapping'))`, "true")
 				b.waitFor("original model list is retained", `String(!window.originalPicker.parentElement.querySelector('li[data-value="added"]'))`, "true")
 				b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
 				b.waitFor("model catalog refreshed", `String(!document.getElementById('settings-retained-workspace') && !!window.originalPicker.parentElement.querySelector('li[data-value="added"]'))`, "true")

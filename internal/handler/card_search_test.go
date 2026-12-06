@@ -50,9 +50,9 @@ func TestCollectionSelectionGutterDoesNotShiftCardContent(t *testing.T) {
 		t.Skip("Chrome/Chromium executable not found")
 	}
 
-	cards := []models.LLMConfig{{ID: "stable", Name: "Stable", Provider: models.ProviderTest, Model: "stable"}}
+	cards := []models.Agent{{ID: "stable", Name: "Stable", Model: "stable"}}
 	var content bytes.Buffer
-	require.NoError(t, pages.ModelsContentPageWithPaginationAndState(cards, cards, map[string]int{}, false, false, pages.CardListState{}).Render(t.Context(), &content))
+	require.NoError(t, pages.AgentsContentPageWithState(cards, nil, false, pages.CardListState{}).Render(t.Context(), &content))
 	var base bytes.Buffer
 	require.NoError(t, layout.Base("Stable selection gutter", nil, "").Render(t.Context(), &base))
 	var local []string
@@ -63,7 +63,7 @@ func TestCollectionSelectionGutterDoesNotShiftCardContent(t *testing.T) {
 	page = strings.Replace(page, "</main>", content.String()+"</main>", 1)
 	page = strings.Replace(page, "</body>", `<script>
 	(function() {
-		var title=document.querySelector('[data-model-id="stable"] h3');
+		var title=document.querySelector('[data-agent-id="stable"] h3');
 		var initialLeft=title.getBoundingClientRect().left;
 		requestAnimationFrame(function(){ requestAnimationFrame(function(){
 			var finalLeft=title.getBoundingClientRect().left;
@@ -119,29 +119,29 @@ func TestCollectionSelectionProductionBrowserInteractions(t *testing.T) {
 		t.Skip("Chrome/Chromium executable not found")
 	}
 
-	renderWithState := func(cards []models.LLMConfig, state pages.CardListState) string {
+	renderWithState := func(cards []models.Agent, state pages.CardListState) string {
 		var out bytes.Buffer
-		require.NoError(t, pages.ModelsContentPageWithPaginationAndState(cards, cards, map[string]int{}, false, false, state).Render(t.Context(), &out))
+		require.NoError(t, pages.AgentsContentPageWithState(cards, nil, false, state).Render(t.Context(), &out))
 		return out.String()
 	}
-	render := func(cards []models.LLMConfig) string {
+	render := func(cards []models.Agent) string {
 		return renderWithState(cards, pages.CardListState{})
 	}
-	initial := []models.LLMConfig{
-		{ID: "default", Name: "Default", Provider: models.ProviderTest, Model: "default", IsDefault: true},
-		{ID: "a", Name: "Alpha", Provider: models.ProviderTest, Model: "alpha"},
-		{ID: "b", Name: "Bravo", Provider: models.ProviderTest, Model: "bravo"},
-		{ID: "c", Name: "Charlie", Provider: models.ProviderTest, Model: "charlie"},
+	initial := []models.Agent{
+		{ID: "default", Name: "Default", Model: "default", GeneratedStatus: models.AgentStatusProtected},
+		{ID: "a", Name: "Alpha", Model: "alpha"},
+		{ID: "b", Name: "Bravo", Model: "bravo"},
+		{ID: "c", Name: "Charlie", Model: "charlie"},
 	}
-	replacement := []models.LLMConfig{
-		{ID: "default", Name: "Default", Provider: models.ProviderTest, Model: "default", IsDefault: true},
-		{ID: "b", Name: "Bravo", Provider: models.ProviderTest, Model: "bravo"},
-		{ID: "c", Name: "Charlie", Provider: models.ProviderTest, Model: "charlie"},
-		{ID: "e", Name: "Echo", Provider: models.ProviderTest, Model: "echo"},
+	replacement := []models.Agent{
+		{ID: "default", Name: "Default", Model: "default", GeneratedStatus: models.AgentStatusProtected},
+		{ID: "b", Name: "Bravo", Model: "bravo"},
+		{ID: "c", Name: "Charlie", Model: "charlie"},
+		{ID: "e", Name: "Echo", Model: "echo"},
 	}
-	finalCards := []models.LLMConfig{
-		{ID: "default", Name: "Default", Provider: models.ProviderTest, Model: "default", IsDefault: true},
-		{ID: "survivor", Name: "Survivor", Provider: models.ProviderTest, Model: "survivor"},
+	finalCards := []models.Agent{
+		{ID: "default", Name: "Default", Model: "default", GeneratedStatus: models.AgentStatusProtected},
+		{ID: "survivor", Name: "Survivor", Model: "survivor"},
 	}
 	replacementJSON, err := json.Marshal(render(replacement))
 	require.NoError(t, err)
@@ -164,7 +164,7 @@ func TestCollectionSelectionProductionBrowserInteractions(t *testing.T) {
 	for _, line := range strings.Split(base.String(), "\n") {
 		local = append(local, stripExternalAssetTags(line))
 	}
-	initialHTML := renderWithState(initial, pages.CardListState{Filters: map[string]string{"provider": "openai"}})
+	initialHTML := renderWithState(initial, pages.CardListState{Filters: map[string]string{"enabled": "true"}})
 	// Use production styles so icons and selection gutters have their real geometry.
 	page := strings.Replace(strings.Join(local, "\n"), "</head>",
 		`<script src="`+static.URL("permission-errors.js")+`"></script><link rel="stylesheet" href="`+static.URL("app.css")+`"><link rel="stylesheet" href="`+static.URL("app-utilities.css")+`"></head>`, 1)
@@ -173,7 +173,7 @@ func TestCollectionSelectionProductionBrowserInteractions(t *testing.T) {
 (function() {
 	  function result(status, message) { var n=document.createElement('div'); n.id='browser-result'; n.dataset.status=status; n.textContent=message||status; document.body.appendChild(n); fetch('/browser-result', {method:'POST', headers:{'X-Browser-Status':status}, body:message||status, keepalive:true}).catch(function(){}); }  function fail(message) { throw new Error(message); }
   function wait(ms) { return new Promise(function(resolve) { setTimeout(resolve, ms); }); }
-  function card(id) { return document.querySelector('[data-model-id="'+id+'"]'); }
+  function card(id) { return document.querySelector('[data-agent-id="'+id+'"]'); }
   function checkbox(id) { return card(id).querySelector('[data-card-selection-gutter] input'); }
 	  function selectedCount() { return document.querySelector('[data-card-selected-count]').textContent.trim(); }
 	  function verifyMixedCollection(key) {
@@ -189,10 +189,10 @@ func TestCollectionSelectionProductionBrowserInteractions(t *testing.T) {
 	    root.remove();
 	  }
 	  async function run() {    await wait(100);
-    var chip=document.querySelector('[data-card-filter-chip="provider"]'), clear=document.querySelector('[data-card-clear-filters]');
-    if (!chip || !clear || !chip.textContent.includes('OpenAI')) fail('server-rendered active filter chip or Clear all is missing');
+    var chip=document.querySelector('[data-card-filter-chip="enabled"]'), clear=document.querySelector('[data-card-clear-filters]');
+    if (!chip || !clear || !chip.textContent.includes('Enabled')) fail('server-rendered active filter chip or Clear all is missing');
 	    clear.addEventListener('click', function(event) { event.preventDefault(); window.selectionNavigation=clear.getAttribute('href'); }, {once:true});
-	    clear.click();    if (!window.selectionNavigation || window.selectionNavigation.includes('provider=')) fail('Clear all did not navigate without the active filter');
+	    clear.click();    if (!window.selectionNavigation || window.selectionNavigation.includes('enabled=')) fail('Clear all did not navigate without the active filter');
 	    var filterButton=document.querySelector('[data-card-filters-button]'), filterDropdown=filterButton.closest('.dropdown');
 	    filterButton.click();
 	    if (!filterDropdown.classList.contains('dropdown-open') || filterButton.getAttribute('aria-expanded') !== 'true') fail('Filters did not open accessibly');
@@ -232,13 +232,13 @@ func TestCollectionSelectionProductionBrowserInteractions(t *testing.T) {
 	    var disabled=checkbox('default'), help=document.getElementById(disabled.getAttribute('aria-describedby'));
     if (!disabled.disabled || !help || !help.textContent.trim()) fail('disabled selection control lacks an accessible explanation');
     window.openVibelyNavigate=function(path){window.selectionNavigation=path;};
-    var provider=document.querySelector('[name="provider"]'); provider.value='openai'; provider.form.requestSubmit();
-    if (Object.keys(window._openVibelyCardSelections.models.ids).length !== 0 || !window.selectionNavigation.includes('provider=openai')) fail('query change did not clear selection state');
+    var provider=document.querySelector('[name="enabled"]'); provider.value='true'; provider.form.requestSubmit();
+    if (Object.keys(window._openVibelyCardSelections.agents.ids).length !== 0 || !window.selectionNavigation.includes('enabled=true')) fail('query change did not clear selection state');
     document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
     checkbox('a').click();
-    var root=document.getElementById('models-container');
-	    var appended=card('c').cloneNode(true); appended.setAttribute('data-model-id','appended'); appended.setAttribute('data-card-select-id','appended'); appended.querySelector('[data-card-selection-gutter]').remove(); document.querySelector('#models-card-list .grid').appendChild(appended);
-	    var fixed=card('c').cloneNode(true); fixed.setAttribute('data-model-id','fixed'); fixed.removeAttribute('data-card-select-id'); fixed.removeAttribute('data-card-select-eligible'); fixed.querySelector('[data-card-selection-gutter]').remove(); document.querySelector('#models-card-list .grid').appendChild(fixed);
+    var root=document.getElementById('agents-container');
+	    var appended=card('c').cloneNode(true); appended.setAttribute('data-agent-id','appended'); appended.setAttribute('data-card-select-id','appended'); appended.querySelector('[data-card-selection-gutter]').remove(); document.querySelector('#agents-card-list .grid').appendChild(appended);
+	    var fixed=card('c').cloneNode(true); fixed.setAttribute('data-agent-id','fixed'); fixed.removeAttribute('data-card-select-id'); fixed.removeAttribute('data-card-select-eligible'); fixed.querySelector('[data-card-selection-gutter]').remove(); document.querySelector('#agents-card-list .grid').appendChild(fixed);
 	    root._openVibelyInstallSelectionCards();
 	    var fixedCheckbox=checkbox('fixed');
 	    if (!checkbox('a').checked || !checkbox('appended') || checkbox('appended').checked) fail('loaded-card reconciliation changed selection or missed the new checkbox');
@@ -253,12 +253,12 @@ func TestCollectionSelectionProductionBrowserInteractions(t *testing.T) {
     if (selectedCount() !== '0 selected' || !mobile.classList.contains('hidden')) fail('mobile cancel did not clear mode');
     document.querySelector('[data-card-select-loaded]').click(); document.querySelector('[data-card-delete-selected]').click();
     var dialog=document.querySelector('[data-card-bulk-confirm]');
-    if (!dialog.open || !dialog.textContent.includes('3 selected models')) fail('bulk confirmation did not open with the selected count');
+    if (!dialog.open || !dialog.textContent.includes('3 selected agents')) fail('bulk confirmation did not open with the selected count');
     dialog.querySelector('[data-card-bulk-confirm-delete]').click();
     for (var i=0;i<80 && !window.bulkFinished;i++) await wait(25);
     if (!window.bulkFinished) fail('bulk deletion did not finish');
-	    for (var j=0;j<80 && document.querySelectorAll('#models-card-list [data-card-select-id]').length!==2;j++) await wait(25);
-		    if (document.querySelectorAll('#models-card-list [data-card-select-id]').length !== 2 || document.activeElement !== document.querySelector('[data-card-search]')) fail('bulk refresh was not authoritative or did not restore focus');
+	    for (var j=0;j<80 && document.querySelectorAll('#agents-card-list [data-card-select-id]').length!==2;j++) await wait(25);
+		    if (document.querySelectorAll('#agents-card-list [data-card-select-id]').length !== 2 || document.activeElement !== document.querySelector('[data-card-search]')) fail('bulk refresh was not authoritative or did not restore focus');
 		    var replacementMaster=document.querySelector('[data-card-select-loaded]'), replacementFilter=document.querySelector('[data-card-filters-button]'), replacementSecondary=document.querySelector('[data-card-query-secondary]');
 		    replacementMaster.click();
 		    if (!replacementMaster.checked || !checkbox('survivor').checked || selectedCount()!=='1 selected') fail('replacement master checkbox was not reinitialized after bulk refresh');
@@ -267,8 +267,8 @@ func TestCollectionSelectionProductionBrowserInteractions(t *testing.T) {
 		    replacementFilter.click();
 		    if (!replacementFilter.closest('.dropdown').classList.contains('dropdown-open') || replacementFilter.getAttribute('aria-expanded')!=='true') fail('replacement toolbar controls were not reinitialized after bulk refresh');
 		    replacementFilter.click();
-		    history.replaceState({}, '', '/models?provider=anthropic&sort=provider');	    var authoritativeMutation=window.cardCollectionActionURL(document.getElementById('models-container'), '/models/example');
-	    if (!authoritativeMutation.includes('provider=openai') || authoritativeMutation.includes('anthropic') || authoritativeMutation.includes('sort=')) fail('mutation URL did not use server-rendered root state');
+		    history.replaceState({}, '', '/agents?enabled=false&sort=name_desc');	    var authoritativeMutation=window.cardCollectionActionURL(document.getElementById('agents-container'), '/agents/example');
+	    if (!authoritativeMutation.includes('enabled=true') || authoritativeMutation.includes('enabled=false') || authoritativeMutation.includes('sort=')) fail('mutation URL did not use server-rendered root state');
 	    history.replaceState({}, '', '/skills?enabled=true');    var parsed=new DOMParser().parseFromString(UNMANAGED_SKILLS_HTML, 'text/html'), skillsRoot=parsed.getElementById('skills-container');
     document.querySelector('main').appendChild(document.importNode(skillsRoot, true));
     skillsRoot=document.getElementById('skills-container');
@@ -333,7 +333,7 @@ func TestCollectionSelectionProductionBrowserInteractions(t *testing.T) {
 			default:
 			}
 			w.WriteHeader(http.StatusNoContent)
-		case r.URL.Path == "/models/bulk" && r.Method == http.MethodDelete:
+		case r.URL.Path == "/agents/bulk" && r.Method == http.MethodDelete:
 			var request bulkIDsRequest
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -345,8 +345,8 @@ func TestCollectionSelectionProductionBrowserInteractions(t *testing.T) {
 			deletes.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"deleted":3}`))
-		case r.URL.Path == "/models" && r.Method == http.MethodGet:
-			_, _ = w.Write([]byte(renderWithState(finalCards, pages.CardListState{Filters: map[string]string{"provider": "openai"}})))
+		case r.URL.Path == "/agents" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(renderWithState(finalCards, pages.CardListState{Filters: map[string]string{"enabled": "true"}})))
 		case r.URL.Path == "/bulk-finished":
 			if deletes.Load() > 0 {
 				_, _ = w.Write([]byte("true"))
@@ -359,7 +359,7 @@ func TestCollectionSelectionProductionBrowserInteractions(t *testing.T) {
 	}))
 	defer fixture.Close()
 
-	cmd := exec.Command(chrome, "--headless=new", "--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage", "--disable-background-networking", "--disable-extensions", "--no-first-run", "--window-size=390,844", fixture.URL+"?provider=openai")
+	cmd := exec.Command(chrome, "--headless=new", "--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage", "--disable-background-networking", "--disable-extensions", "--no-first-run", "--window-size=390,844", fixture.URL+"?enabled=true")
 	var chromeOutput bytes.Buffer
 	cmd.Stdout = &chromeOutput
 	cmd.Stderr = &chromeOutput
