@@ -133,12 +133,40 @@ func (r *LLMConfigRepo) SetProviderDiscoveryErrorIfCurrent(ctx context.Context, 
 	})
 	return err
 }
+
+// validateProviderRename keeps connection names distinct within a provider/preset.
+func validateProviderRename(ctx context.Context, tx sqlExecutor, id, name string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT p.name FROM provider_connections p
+ JOIN agent_configs a ON a.id=p.config_id
+ JOIN provider_connections current ON current.id=?
+ JOIN agent_configs owner ON owner.id=current.config_id
+ WHERE p.id!=current.id AND a.provider=owner.provider
+ AND (a.provider!=? OR COALESCE(a.preset_slug,'')=COALESCE(owner.preset_slug,''))`, id, models.ProviderOpenAICompatible)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var existing string
+		if err := rows.Scan(&existing); err != nil {
+			return err
+		}
+		if strings.EqualFold(strings.TrimSpace(existing), name) {
+			return fmt.Errorf("Choose a distinct connection name")
+		}
+	}
+	return rows.Err()
+}
+
 func (r *LLMConfigRepo) RenameProviderConnection(ctx context.Context, id, name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 160 {
 		return fmt.Errorf("provider name must contain 1–160 characters")
 	}
 	_, err := authorizedCredentialWrite(ctx, r.db, func(tx sqlExecutor) (bool, error) {
+		if err := validateProviderRename(ctx, tx, id, name); err != nil {
+			return false, err
+		}
 		result, err := tx.ExecContext(ctx, `UPDATE provider_connections SET name=? WHERE id=?`, name, id)
 		if err != nil {
 			return false, err

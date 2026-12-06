@@ -24,6 +24,9 @@ func (r *LLMConfigRepo) SaveProviderSettings(ctx context.Context, id, name strin
 	if err = requireCredentialActor(ctx, tx); err != nil {
 		return err
 	}
+	if err = validateProviderRename(ctx, tx, id, name); err != nil {
+		return err
+	}
 	var configID string
 	if err = tx.QueryRowContext(ctx, `SELECT config_id FROM provider_connections WHERE id=?`, id).Scan(&configID); err != nil {
 		return err
