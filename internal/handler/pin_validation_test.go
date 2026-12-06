@@ -96,6 +96,24 @@ func TestPinValidationWhileRemoteCatalogLoads(t *testing.T) {
 			// the old database value nor a delayed snapshot may restore a pin.
 			te.pin(t, local.ID)
 			require.Equal(t, []string{local.ID}, te.h.pinnedProjectIDs(te.ctx))
+
+			// Pin the repository for the first time: the picker can still
+			// offer it from the last loaded list while that list refreshes.
+			start = time.Now()
+			te.pin(t, local.ID, sharedID)
+			require.Less(t, time.Since(start), 500*time.Millisecond)
+			want = []string{local.ID}
+			if tc.snapshot != nil {
+				for _, p := range tc.snapshot.projects {
+					if p.RepoKey == repoKey {
+						want = append(want, sharedID)
+						break
+					}
+				}
+			}
+			require.Equal(t, want, te.h.pinnedProjectIDs(te.ctx), "new pins must use the last loaded list")
+			te.pin(t, local.ID)
+			require.Equal(t, []string{local.ID}, te.h.pinnedProjectIDs(te.ctx))
 		})
 	}
 	t.Run("offline", func(t *testing.T) {
