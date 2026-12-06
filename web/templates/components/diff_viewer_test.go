@@ -1514,6 +1514,41 @@ func TestDiffViewerWithReview_InlineCommentRowsSupportEditAndDelete(t *testing.T
 	}
 }
 
+func TestDiffViewerWithReview_InlineCommentRowsHaveKeyboardEditButton(t *testing.T) {
+	diff := `diff --git a/main.go b/main.go
+--- a/main.go
++++ b/main.go
+@@ -1,3 +1,4 @@
+ package main
++import "fmt"
+ func main() {
+ }
+`
+	comments := []models.ReviewComment{
+		{ID: "c1", FilePath: "main.go", LineNumber: 2, LineType: "new", CommentText: "Why?", ReviewedBy: "user"},
+	}
+
+	var buf bytes.Buffer
+	if err := DiffViewer(diff, "task123", comments, "inline").Render(context.Background(), &buf); err != nil {
+		t.Fatalf("render failed: %v", err)
+	}
+	for _, view := range []string{"inline", "split"} {
+		if err := DiffChunk([]DiffFile{ParseDiffOutput(diff)[0]}, 0, view, "task123", comments, 0, "").Render(context.Background(), &buf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := buf.String()
+
+	serverEdit := `class="btn btn-circle btn-ghost btn-xs review-edit-btn" onclick="startEditReviewComment(event)" aria-label="Edit review comment"`
+	if strings.Count(body, serverEdit) < 2 {
+		t.Error("expected saved inline comment rows in both inline and split views to render a keyboard-focusable Edit review comment button")
+	}
+	dynamicEdit := `'<button type="button" class="btn btn-circle btn-ghost btn-xs review-edit-btn" onclick="startEditReviewComment(event)" aria-label="Edit review comment">'`
+	if !strings.Contains(body, dynamicEdit) {
+		t.Error("expected dynamically inserted comment boxes to render the same keyboard-focusable Edit review comment button")
+	}
+}
+
 func TestReviewTargetForDiffLineSharedLookupMetadata(t *testing.T) {
 	commentMap := buildCommentMap([]models.ReviewComment{
 		{ID: "new-comment", FilePath: "main.go", LineNumber: 4, LineType: "new", CommentText: "new line"},
