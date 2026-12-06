@@ -464,13 +464,14 @@ type Options struct {
 // The caller is responsible for calling Instance.Shutdown when done, or
 // listening for OS signals and calling it from a signal handler.
 func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instance, error) {
+	guestSetupDisabled := strings.EqualFold(strings.TrimSpace(os.Getenv("OPENVIBELY_DISABLE_GUEST_SETUP")), "true")
 	var guestClient *http.Client
 	for _, option := range options {
 		if option.GuestHTTPClient != nil {
 			guestClient = option.GuestHTTPClient
 		}
 	}
-	if guestClient == nil {
+	if !guestSetupDisabled && guestClient == nil {
 		var err error
 		guestClient, err = defaultGuestHTTPClient()
 		if err != nil {
@@ -1177,7 +1178,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	srvCtx, srvCancel := context.WithCancel(ctx)
 	guestBootstrap := false
 	_, workspaceCredential := managedinference.WorkspaceCredential()
-	if cfg.AuthMode != auth.AuthModeHostedSSO && workspaceCredential == "" {
+	if !guestSetupDisabled && cfg.AuthMode != auth.AuthModeHostedSSO && workspaceCredential == "" {
 		if bootstrap, ok := localStores.LLMConfigs.(interface{ BootstrapManagedGuest(context.Context) error }); ok {
 			if err := bootstrap.BootstrapManagedGuest(srvCtx); err != nil {
 				applog.Infof("guest setup: %v", err)
