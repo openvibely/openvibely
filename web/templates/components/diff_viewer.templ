@@ -812,13 +812,15 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 					findInlineCommentRows(lineRow).forEach(function(commentRow) {
 						commentRow.style.display = '';
 					});
-					formRow.replaceWith(buildInlineCommentRow({
+					var restoredRow = buildInlineCommentRow({
 						id: formRow.dataset.commentId || '',
 						filePath: formRow.dataset.filePath || '',
 						lineNum: formRow.dataset.lineNum || '',
 						lineType: formRow.dataset.lineType || '',
 						commentText: formRow.dataset.originalText || ''
-					}, formRow.dataset.reviewLayout || 'inline'));
+					}, formRow.dataset.reviewLayout || 'inline');
+					formRow.replaceWith(restoredRow);
+					focusReviewCommentEditButton(restoredRow);
 					return;
 				}
 				formRow.remove();
@@ -1109,6 +1111,9 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 				var text = escapeHtml(comment.commentText || '');
 				return '<div class="review-inline-comment-box p-2 pl-3 pr-8 text-xs cursor-text" data-comment-id="' + escapeHtml(comment.id || '') + '" onclick="startEditReviewComment(event)">' +
 					'<span class="review-inline-comment-bar"></span>' +
+					'<button type="button" class="btn btn-circle btn-ghost btn-xs review-edit-btn" onclick="startEditReviewComment(event)" aria-label="Edit review comment">' +
+						'<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>' +
+					'</button>' +
 					'<button type="button" class="btn btn-circle btn-ghost btn-xs review-delete-btn" onclick="deleteReviewComment(event)" aria-label="Delete review comment">' +
 						'<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>' +
 					'</button>' +
@@ -1187,6 +1192,16 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 				});
 				row.replaceWith(formRow);
 				lineRow.classList.add('diff-review-line-open');
+				var editTextarea = formRow.querySelector('textarea');
+				if (editTextarea) {
+					editTextarea.focus();
+					editTextarea.setSelectionRange(editTextarea.value.length, editTextarea.value.length);
+				}
+			}
+
+			function focusReviewCommentEditButton(commentRow) {
+				var btn = commentRow && commentRow.querySelector ? commentRow.querySelector('.review-edit-btn') : null;
+				if (btn) btn.focus();
 			}
 
 			function scopedReviewURL(path) {
@@ -1235,14 +1250,19 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 							}
 						});
 						formRow.remove();
+						existingRows.forEach(function(commentRow) {
+							if (commentRow.dataset.commentId === commentId) focusReviewCommentEditButton(commentRow);
+						});
 					} else {
-						formRow.replaceWith(buildInlineCommentRow({
+						var savedRow = buildInlineCommentRow({
 							id: commentId,
 							filePath: formRow.dataset.filePath || '',
 							lineNum: formRow.dataset.lineNum || '',
 							lineType: formRow.dataset.lineType || '',
 							commentText: text
-						}, formRow.dataset.reviewLayout || 'inline'));
+						}, formRow.dataset.reviewLayout || 'inline');
+						formRow.replaceWith(savedRow);
+						focusReviewCommentEditButton(savedRow);
 					}
 					if (lineRow) lineRow.classList.remove('diff-review-line-open');
 					if (taskId) {
@@ -1493,6 +1513,26 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 			.review-inline-comment-box .review-delete-btn:hover {
 				background: rgb(255 255 255 / 0.12);
 			}
+			.review-inline-comment-box .review-edit-btn {
+				position: absolute;
+				bottom: 0.25rem;
+				right: 0.25rem;
+				min-height: 1.5rem;
+				height: 1.5rem;
+				min-width: 1.5rem;
+				width: 1.5rem;
+				padding: 0;
+				line-height: 1;
+				color: white;
+				z-index: 1;
+			}
+			.review-inline-comment-box .review-edit-btn:hover {
+				background: rgb(255 255 255 / 0.12);
+			}
+			.review-inline-comment-box .review-edit-btn:focus-visible {
+				outline: 2px solid white;
+				outline-offset: 2px;
+			}
 		</style>
 	</div>
 }
@@ -1590,6 +1630,9 @@ templ reviewInlineCommentRow(comment models.ReviewComment, filePath string, targ
 		<td class="p-0 bg-warning/15">
 			<div class="review-inline-comment-box p-2 pl-3 pr-8 text-xs cursor-text" data-comment-id={ comment.ID } onclick="startEditReviewComment(event)">
 				<span class="review-inline-comment-bar"></span>
+				<button type="button" class="btn btn-circle btn-ghost btn-xs review-edit-btn" onclick="startEditReviewComment(event)" aria-label="Edit review comment">
+					<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+				</button>
 				<button type="button" class="btn btn-circle btn-ghost btn-xs review-delete-btn" onclick="deleteReviewComment(event)" aria-label="Delete review comment">
 					<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
 				</button>
