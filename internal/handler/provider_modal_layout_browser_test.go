@@ -53,6 +53,21 @@ func TestProviderModalBrowserLayout(t *testing.T) {
  assert(node?.querySelector('svg')?.innerHTML===expected.innerHTML,'shared icon missing: '+key);
  }
  assert(document.querySelector('[data-provider-card="custom"] [data-provider-icon] svg'),'custom endpoint lost fallback');
+ for (const expected of [
+ ['GPT-6.10-Astra','GPT-6.2-Astra','GPT-6.2-Sol','GPT-6.1-Sol','GPT-6-Astra','GPT-5.6-Luna'],
+ ['Claude Fable 5.2','Claude Fable 5.1','Claude Fable 5','Claude Opus 5.5','Claude Opus 5'],
+ ['Qwen 3.5','Qwen 3','Qwen 2.5'],
+ ['Local 1.10.2','Local 1.10.1','Local 1.2','Local 1']
+ ]) {
+ const models=[...expected].reverse().map((label,i)=>({id:'sort-'+i,label,is_default:i===0,efforts:[],effective:{},defaults:{}}));
+ window.fetch=async()=>({ok:true,json:async()=>({name:'Sorting',api_key:'fixture-key',models})});
+ await window.ovProviderEdit('local');
+ const form=document.querySelector('#provider-edit-local [data-provider-edit]');
+ assert(JSON.stringify([...form.querySelector('[data-provider-model]').options].map(o=>o.textContent))===JSON.stringify(expected),'model version sort: '+expected.join(','));
+ assert(form._originalDefault==='sort-0','sorting changed default identity');
+ document.getElementById('provider-edit-local').close();
+ }
+
  window.fetch=async()=>({ok:true,json:async()=>({name:'MacBook',api_key:'fixture-key',base_url:'http://localhost:8000/v1',models:[{id:'local-model',label:'Qwen',is_default:true,temperature:0.7,context_window:32768,default_max_tokens:8192,compaction_threshold:24000,max_workers:0,effective:{max_workers:25,worker_timeout:1800},worker_timeout:0,auto_start_tasks:false,reasoning_effort:'',service_tier:'',supports_temperature:true,supports_output_limit:true,efforts:[]}]})});
  await window.ovProviderEdit('local');
  const dialog=document.getElementById('provider-edit-local'),form=dialog.querySelector('[data-provider-edit]');
