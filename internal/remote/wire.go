@@ -107,6 +107,8 @@ func errorCode(err error) (string, string) {
 		return "denied", err.Error()
 	case errors.Is(err, persistence.ErrNotFound):
 		return "not_found", err.Error()
+	case errors.Is(err, persistence.ErrProviderNameConflict):
+		return "provider_name_conflict", err.Error()
 	case errors.Is(err, sql.ErrNoRows):
 		return "no_rows", err.Error()
 	}
@@ -119,6 +121,8 @@ func resultError(r Result) error {
 		return persistence.ErrProjectDenied
 	case r.Code == "not_found":
 		return persistence.ErrNotFound
+	case r.Code == "provider_name_conflict":
+		return persistence.ErrProviderNameConflict
 	case r.Code == "no_rows":
 		return sql.ErrNoRows
 	case strings.HasPrefix(r.Code, "role:"):
