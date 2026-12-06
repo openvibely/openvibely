@@ -997,6 +997,14 @@
       refreshModels(btn, true);
     });
   });
+  document.addEventListener("openvibely:guest-ready", () => {
+    document.querySelectorAll(".chat-model-select").forEach(btn => {
+      // Guest setup can finish after the composer first rendered. Refresh the
+      // catalog in place, preserving the draft and any explicit model choice.
+      btn._ovModelsStale = true;
+      refreshModels(btn, true);
+    });
+  });
   function refreshModels(btn, force = false) {
     const project = modelProject(btn);
     const existing = state(btn);

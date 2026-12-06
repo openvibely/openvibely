@@ -165,7 +165,7 @@ var unwrappedMethods = map[string]string{
 	"GitHubPRFeedback":     "RecordForwarded",
 	"Insights":             "GetKnowledge",
 	"Lifecycle":            "HasNewerTaskRun ListExecutionEvents ListExecutionsForTask",
-	"LLMConfigs":           "Count LinkOAuthConnection ListCards ListCardsPage UpdateCustomOAuthConnection UpdateOAuthTokens",
+	"LLMConfigs":           "BootstrapManagedGuest Count LinkOAuthConnection ListCards ListCardsPage UpdateCustomOAuthConnection UpdateOAuthTokens", // Bootstrap is local-only during startup.
 	"OpenAIAsyncToolCalls": "CancelByExecution GetByExecutionCallID ListRecoverable",
 	"Projects":             "Delete ListRepoRoots",
 	"ReviewComments":       "CountByTask",

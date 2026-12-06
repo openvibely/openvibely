@@ -254,8 +254,17 @@ func (c *LLMConfig) GetDefaultMaxTokens(fallback int) int {
 	return fallback
 }
 
+// IsManagedGuest identifies the server-owned guest bearer. It uses the existing
+// credential storage, but never participates in OAuth refresh or shared accounts.
+func (c LLMConfig) IsManagedGuest() bool {
+	return c.Provider == ProviderOpenAICompatible && c.PresetSlug == "openvibely" && c.AuthMethod == AuthMethodOAuth && c.OAuthScopes == "openvibely:guest"
+}
+
 // SupportsSharedOAuth limits shared credentials to built-in, trusted providers.
 func (c LLMConfig) SupportsSharedOAuth() bool {
+	if c.IsManagedGuest() {
+		return false
+	}
 	return c.Provider == ProviderOpenAI || c.Provider == ProviderAnthropic || c.Provider == ProviderGemini ||
 		(c.Provider == ProviderOpenAICompatible && c.PresetSlug == "openvibely" && c.BaseURL == "https://openvibely.ai/inference/v1")
 }

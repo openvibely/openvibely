@@ -88,8 +88,16 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 		if err != nil || cfg == nil {
 			return
 		}
+		if cfg.IsManagedGuest() {
+			fresh, err := managedinference.EnsureGuest(work, h.llmConfigRepo, *cfg, llmcustomauth.NewHTTPClient(10*time.Second, false))
+			if err != nil {
+				_ = h.llmConfigRepo.SetProviderDiscoveryErrorIfCurrent(work, p.ID, err.Error(), cfg.DiscoveryFingerprint())
+				return
+			}
+			cfg = &fresh
+		}
 		fingerprint := cfg.DiscoveryFingerprint()
-		if len(p.Catalog) == 0 {
+		if len(p.Catalog) == 0 && !cfg.IsManagedGuest() {
 			fallback := providerdiscovery.Bundled(*cfg)
 			if len(fallback) > 0 {
 				_ = h.llmConfigRepo.SaveProviderCatalogIfCurrent(work, p.ID, fallback, "bundled", fingerprint)
@@ -105,7 +113,11 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 		}
 		fetch := h.providerCatalogFetch
 		if fetch == nil {
-			fetch = (providerdiscovery.Client{HTTP: llmcustomauth.NewHTTPClient(25*time.Second, private)}).Fetch
+			client := llmcustomauth.NewHTTPClient(25*time.Second, private)
+			if cfg.IsManagedGuest() {
+				client = managedinference.GuestHTTPClient(client, h.llmConfigRepo, *cfg)
+			}
+			fetch = (providerdiscovery.Client{HTTP: client}).Fetch
 		}
 		catalog, err := fetch(work, *cfg)
 		if err != nil {
@@ -312,6 +324,11 @@ func (h *Handler) SaveProviderOAuth(c echo.Context) error {
 	if cfg == nil || cfg.AuthMethod != models.AuthMethodOAuth {
 		return echo.NewHTTPError(http.StatusBadRequest, "Choose an OAuth connection")
 	}
+	fingerprint := cfg.DiscoveryFingerprint()
+	if cfg.IsManagedGuest() {
+		configureManagedInference(cfg)
+		cfg.OAuthConnectionID = c.FormValue("oauth_connection_id")
+	}
 	// Reconnect this identity, never substitute another saved account.
 	if c.FormValue("oauth_connection_id") != cfg.OAuthConnectionID {
 		return echo.NewHTTPError(http.StatusConflict, "Account selection changed")
@@ -323,7 +340,7 @@ func (h *Handler) SaveProviderOAuth(c echo.Context) error {
 	if key == "" {
 		return echo.NewHTTPError(http.StatusBadRequest, "Complete sign-in before saving")
 	}
-	if err = h.llmConfigRepo.Update(c.Request().Context(), cfg); err != nil {
+	if err = h.llmConfigRepo.SaveProviderSettings(c.Request().Context(), p.ID, p.Name, cfg, nil, "", fingerprint); err != nil {
 		return err
 	}
 	removeModelOAuthSetup(key)

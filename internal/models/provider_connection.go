@@ -11,6 +11,7 @@ import (
 // its credential-bearing configuration; model configurations remain stable so
 // existing task, conversation and favorite references survive migration.
 type ProviderConnection struct {
+	Guest         bool              `json:"guest,omitempty"`
 	ID            string            `json:"id"`
 	Name          string            `json:"name"`
 	ConfigID      string            `json:"config_id"`
@@ -28,6 +29,8 @@ type ProviderConnection struct {
 // Nil capabilities mean unknown, not unsupported. App transport restrictions
 // are applied separately when constructing a runnable configuration.
 type DiscoveredModel struct {
+	IsFree                    bool               `json:"is_free"`
+	SupportsTools             *bool              `json:"supports_tools,omitempty"`
 	EffortModels              map[string]string  `json:"effort_models,omitempty" remote:"raw"`
 	ManagedCapabilities       *ModelCapabilities `json:"managed_capabilities,omitempty"`
 	ID                        string             `json:"id" remote:"raw"`

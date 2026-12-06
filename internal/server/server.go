@@ -32,6 +32,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/handler"
 	"github.com/openvibely/openvibely/internal/lifecycle"
+	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/memory"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/pageplugins"
@@ -1154,6 +1155,17 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 
 	// Start background services
 	srvCtx, srvCancel := context.WithCancel(ctx)
+	guestBootstrap := false
+	_, workspaceCredential := managedinference.WorkspaceCredential()
+	if cfg.AuthMode != auth.AuthModeHostedSSO && workspaceCredential == "" {
+		if bootstrap, ok := localStores.LLMConfigs.(interface{ BootstrapManagedGuest(context.Context) error }); ok {
+			if err := bootstrap.BootstrapManagedGuest(srvCtx); err != nil {
+				applog.Infof("guest setup: %v", err)
+			} else {
+				guestBootstrap = true
+			}
+		}
+	}
 	sharedAccountUsage := usageAnalyticsSvc.EnableSharedAccountUsage(srvCtx, func() {
 		// Global invalidation only; snapshots remain behind the admin-only API.
 		broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated})
@@ -1217,6 +1229,13 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		}
 	}
 	h.SetUsageAnalyticsService(usageAnalyticsSvc)
+	var guestFirstAttempt <-chan struct{}
+	if guestBootstrap {
+		guestFirstAttempt = service.StartManagedGuest(srvCtx, localStores.LLMConfigs, func() {
+			usageAnalyticsSvc.SyncSharedAccountUsage()
+			broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated})
+		})
+	}
 	h.SetLiveLimits(cfg.LiveLimits)
 	h.SetChatBroadcaster(chatBroadcaster)
 	h.SetExecutionStreamHub(executionStreamHub)
@@ -1374,6 +1393,17 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	local.start()
 	h.RegisterRoutes(e)
 
+	// Give the initial free connection a short splash-screen head start. Offline
+	// startup remains usable and the same attempt continues in the background.
+	if guestFirstAttempt != nil {
+		timer := time.NewTimer(750 * time.Millisecond)
+		select {
+		case <-guestFirstAttempt:
+		case <-timer.C:
+		case <-srvCtx.Done():
+		}
+		timer.Stop()
+	}
 	// Bind listener explicitly so we know the actual port before serving.
 	addr := fmt.Sprintf(":%s", cfg.Port)
 	ln, listenErr := net.Listen("tcp", addr)

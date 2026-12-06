@@ -139,7 +139,7 @@ func (h *Handler) GetProviderSettings(c echo.Context) error {
 	if cfgType := geminiclient.OAuthAuthMethod(anchor.OAuthRefreshToken); anchor.Provider == models.ProviderGemini && cfgType == "gcp" {
 		accountType = "business"
 	}
-	return c.JSON(200, map[string]any{"account_label": accountLabel, "auth_method": anchor.AuthMethod, "gemini_account_type": accountType, "name": p.Name, "api_key": key, "base_url": endpoint, "oauth_connection_id": anchor.OAuthConnectionID, "connected": anchor.HasValidOAuthToken(), "models": items})
+	return c.JSON(200, map[string]any{"guest": anchor.IsManagedGuest(), "account_label": accountLabel, "auth_method": anchor.AuthMethod, "gemini_account_type": accountType, "name": p.Name, "api_key": key, "base_url": endpoint, "oauth_connection_id": anchor.OAuthConnectionID, "connected": anchor.HasValidOAuthToken(), "models": items})
 }
 
 func (h *Handler) SaveProviderSettings(c echo.Context) error {
@@ -218,6 +218,10 @@ func (h *Handler) SaveProviderSettings(c echo.Context) error {
 		return echo.NewHTTPError(400, "Connect OAuth before saving")
 	}
 	if c.FormValue("oauth_setup_session") != "" {
+		if cfg.IsManagedGuest() {
+			configureManagedInference(cfg)
+			cfg.OAuthConnectionID = c.FormValue("oauth_connection_id")
+		}
 		if cfg.AuthMethod != models.AuthMethodOAuth || (!switching && c.FormValue("oauth_connection_id") != cfg.OAuthConnectionID) {
 			return echo.NewHTTPError(409, "Account selection changed")
 		}

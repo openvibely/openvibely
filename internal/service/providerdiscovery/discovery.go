@@ -221,11 +221,17 @@ func (c Client) Fetch(ctx context.Context, cfg models.LLMConfig) ([]models.Disco
 		return nil, err
 	}
 	if len(result) == 0 {
+		if cfg.IsManagedGuest() {
+			return nil, fmt.Errorf("no free models are available right now; sign in or connect another provider")
+		}
 		return nil, fmt.Errorf("provider returned no usable models; keeping the previous catalog")
 	}
 	seen := map[string]bool{}
 	out := make([]models.DiscoveredModel, 0, len(result))
 	for _, m := range result {
+		if cfg.IsManagedGuest() && (!m.IsFree || m.SupportsTools == nil || !*m.SupportsTools) {
+			continue
+		}
 		m.ID = strings.TrimSpace(m.ID)
 		if m.ID == "" || len(m.ID) > 256 || strings.ContainsAny(m.ID, "\r\n\x00") || seen[m.ID] {
 			continue
@@ -243,9 +249,14 @@ func (c Client) Fetch(ctx context.Context, cfg models.LLMConfig) ([]models.Disco
 		}
 	}
 	if visible == 0 {
+		if cfg.IsManagedGuest() {
+			return nil, fmt.Errorf("no free models with tool support are available; sign in or connect another provider")
+		}
 		return nil, fmt.Errorf("provider returned no selectable models; keeping the previous catalog")
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	if !cfg.IsManagedGuest() {
+		sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	}
 	return out, nil
 }
 
@@ -401,13 +412,15 @@ func (c Client) codex(ctx context.Context, h http.Header) ([]models.DiscoveredMo
 func (c Client) compatible(ctx context.Context, endpoint string, h http.Header, managed bool) ([]models.DiscoveredModel, error) {
 	var d struct {
 		Data []struct {
-			ID           string                          `json:"id"`
-			Name         string                          `json:"name"`
-			Context      int                             `json:"context_length"`
-			MaxOutput    int                             `json:"max_output_tokens"`
-			Capabilities *models.ModelCapabilities       `json:"capabilities"`
-			Reasoning    *models.ReasoningCapabilities   `json:"reasoning"`
-			Temperature  *models.TemperatureCapabilities `json:"temperature"`
+			IsFree        bool                            `json:"is_free"`
+			SupportsTools *bool                           `json:"supports_tools"`
+			ID            string                          `json:"id"`
+			Name          string                          `json:"name"`
+			Context       int                             `json:"context_length"`
+			MaxOutput     int                             `json:"max_output_tokens"`
+			Capabilities  *models.ModelCapabilities       `json:"capabilities"`
+			Reasoning     *models.ReasoningCapabilities   `json:"reasoning"`
+			Temperature   *models.TemperatureCapabilities `json:"temperature"`
 		} `json:"data"`
 	}
 	var raw json.RawMessage
@@ -436,7 +449,7 @@ func (c Client) compatible(ctx context.Context, endpoint string, h http.Header, 
 	}
 	var out []models.DiscoveredModel
 	for _, a := range d.Data {
-		m := models.DiscoveredModel{ID: a.ID, Name: a.Name, Visible: true, ContextWindow: a.Context, MaxOutputTokens: a.MaxOutput}
+		m := models.DiscoveredModel{ID: a.ID, Name: a.Name, Visible: true, ContextWindow: a.Context, MaxOutputTokens: a.MaxOutput, IsFree: a.IsFree, SupportsTools: a.SupportsTools}
 		// Managed inference exposes these fields directly on the model. Keep
 		// accepting the nested form for existing compatible endpoints.
 		if managed && (a.Reasoning != nil || a.Temperature != nil) {

@@ -96,9 +96,13 @@ templ ProvidersContent(connections []models.ProviderConnection, options ...bool)
 							</h3>
 							<p class="text-sm opacity-60 mt-1">{ providerConnectionLabel(p) }</p>
 							<div class="flex flex-wrap gap-2 mt-2">
-								<span class="badge badge-outline badge-sm">{ string(p.AuthMethod) }</span><span class="badge badge-outline badge-sm">{ fmt.Sprintf("%d available models",visibleProviderModels(p)) }</span>
+								if p.Guest {
+ <span class="badge badge-outline badge-sm">Free guest</span>
+ } else {
+ <span class="badge badge-outline badge-sm">{ string(p.AuthMethod) }</span>
+ }<span class="badge badge-outline badge-sm">{ fmt.Sprintf("%d available models",visibleProviderModels(p)) }</span>
 								if p.LastError!="" {
-									<span class="badge badge-warning badge-sm">Needs attention</span>
+									<span class="text-sm opacity-70" role="status">{ p.LastError }</span>
 								} else if p.CatalogSource=="live" {
 									<span class="badge badge-success badge-sm">Connected</span>
 								} else {

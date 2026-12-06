@@ -452,7 +452,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       }
     };
     // Keep each style's existing logo geometry, without implying a live allowance.
-    if (a.needsReauth || a.awaitingFreshUsage) {
+    if (a.data?.guest || a.needsReauth || a.awaitingFreshUsage) {
       if (style === "fill") logo(5,4,30,"var(--ov-usage-remaining)");
       else if (style === "bars") logo(8,1,24,"var(--ov-usage-remaining)");
       else if (style === "circle-dots" || style === "circle-dots-number") {
@@ -594,7 +594,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
   });
   function drawRail() {
     const focused = document.activeElement?.dataset.key;
-    const nodes = state.accounts.filter((a) => a.needsReauth || a.awaitingFreshUsage || limits(a).some((l) => percent(l) !== null)).map((a) => {
+    const nodes = state.accounts.filter((a) => a.data?.guest || a.needsReauth || a.awaitingFreshUsage || limits(a).some((l) => percent(l) !== null)).map((a) => {
       const button = el("button", "rail-account");
       button.type = "button";
       button.dataset.key = a.key;
@@ -626,6 +626,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
           : info
             ? " · " + info
             : " · Loading usage");
+      if (a.data?.guest) button.title = "OpenVibely · Free guest";
       button.setAttribute("aria-label", button.title);
       button.dataset.needsReauth = String(!!a.needsReauth);
       button.append(svgFor(a));
@@ -675,6 +676,31 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       ),
       el("div", "rail-usage-meta", identity(a)),
     );
+    if (a.data?.guest) {
+      popup.append(el("p", "rail-usage-meta", a.data.guest_status || "Free guest access"));
+      const signin = el("a", "btn btn-ghost btn-sm", "Sign in");
+      signin.href = "/providers?guest_sign_in=" + encodeURIComponent(a.data.guest_provider_id);
+      signin.dataset.action = "sign-in";
+      signin.onclick = async event => {
+        if (!window.htmx || !document.getElementById("main-content")) return;
+        event.preventDefault();
+        const desktop = document.documentElement.getAttribute("data-openvibely-runtime") === "desktop";
+        const browser = desktop ? null : window.open("about:blank", "_blank");
+        if (browser) browser.opener = null;
+        usageMenu.close();
+        try {
+          await window.htmx.ajax("GET", "/providers", {target:"#main-content", swap:"innerHTML"});
+          await window.ovProviderEdit(a.data.guest_provider_id, true, browser);
+        } catch (_) {
+          if (browser) browser.close();
+          if (window.showToast) window.showToast("Could not open sign-in. Try again in Providers.", "error");
+        }
+      };
+      popup.append(signin);
+      position(popup, host.querySelector('[data-key="' + CSS.escape(a.key) + '"]'));
+      if (focus) signin.focus();
+      return;
+    }
     if (a.needsReauth) {
       popup.append(el("div", "rail-usage-heading text-warning", "Reconnect required"));
       popup.append(el("p", "rail-usage-meta", "Reconnect this account in Providers to resume requests and usage updates."));
@@ -847,7 +873,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
     );
     if (focus) {
       const target = popup.querySelector('[data-action="' + CSS.escape(focus) + '"]');
-      (target && !target.disabled ? target : popup.querySelector(a.needsReauth ? '[data-action="reconnect"]' : '[data-action="refresh"]'))?.focus();
+      (target && !target.disabled ? target : popup.querySelector(a.data?.guest ? '[data-action="sign-in"]' : a.needsReauth ? '[data-action="reconnect"]' : '[data-action="refresh"]'))?.focus();
     }
   }
   function applySnapshot(a, snapshot) {
@@ -863,6 +889,10 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
     }
     a.needsReauth = needsReauth;
     a.data = snapshot.account_limits?.[0] || null;
+    if (a.data?.guest && a.data.guest_status === "Free guest access" && !a.guestReady) {
+      a.guestReady = true;
+      document.dispatchEvent(new CustomEvent("openvibely:guest-ready"));
+    }
     a.error = snapshot.error || a.data?.error || "";
     a.resets = snapshot.resets || null;
     a.resetError = !!snapshot.reset_error;
@@ -893,7 +923,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
     usageMenu.open();
     drawRail();
     drawPopup();
-    if (event.detail === 0) popup.querySelector(a.needsReauth ? '[data-action="reconnect"]' : '[data-action="refresh"]')?.focus();
+    if (event.detail === 0) popup.querySelector(a.data?.guest ? '[data-action="sign-in"]' : a.needsReauth ? '[data-action="reconnect"]' : '[data-action="refresh"]')?.focus();
     await loadResets(a);
   }
   async function redeem(a, c) {
