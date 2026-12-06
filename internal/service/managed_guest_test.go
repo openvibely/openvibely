@@ -117,6 +117,7 @@ func TestManagedGuestBootstrapLifecycle(t *testing.T) {
 	})}, repo, *selected)
 	req, err := http.NewRequestWithContext(ctx, "POST", "https://openvibely.ai/inference/v1/chat/completions", nil)
 	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+selected.OAuthAccessToken)
 	resp, err := revokedClient.Do(req)
 	require.NoError(t, err)
 	resp.Body.Close()
@@ -127,6 +128,7 @@ func TestManagedGuestBootstrapLifecycle(t *testing.T) {
 	revokedClient = managedinference.GuestHTTPClient(&http.Client{Transport: guestRoundTrip(func(*http.Request) (*http.Response, error) {
 		return guestResponse(401, `{"error":{"code":"guest_revoked"}}`), nil
 	})}, repo, fresh)
+	req.Header.Set("Authorization", "Bearer "+fresh.OAuthAccessToken)
 	resp, err = revokedClient.Do(req)
 	require.NoError(t, err)
 	resp.Body.Close()
