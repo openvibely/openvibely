@@ -149,6 +149,7 @@ templ searchableSelectorScript() {
 				var pointerAnchor = root && root.hasAttribute('data-searchable-selector-pointer-x-anchor') ? Number(root.__openVibelySearchableSelectorAnchorX) : NaN;
 				var anchorLeft = isFinite(pointerAnchor) ? pointerAnchor : (root.hasAttribute('data-searchable-selector-left-anchor') ? trigger.left : (caret ? caret.getBoundingClientRect().left : trigger.right));
 				dialog.style.maxHeight = '';
+                if (root.hasAttribute('data-searchable-selector-match-width')) dialog.style.width = Math.min(trigger.width, window.innerWidth - margin * 2) + 'px';
 				var width = dialog.offsetWidth, height = dialog.offsetHeight;
 				var left = Math.max(margin, Math.min(anchorLeft, window.innerWidth - width - margin));
 				var belowTop = trigger.bottom + gap, below = window.innerHeight - belowTop - margin, above = trigger.top - gap - margin;

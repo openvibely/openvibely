@@ -65,9 +65,11 @@ func TestProviderModalBrowserLayout(t *testing.T) {
  assert(form.querySelectorAll('button[type="submit"]').length===1,'more than one save');
  assert(form.querySelector('[data-provider-section="connection"]').hidden,'inactive panel visible');
  const selector=form.querySelector('[data-provider-model]').closest('[data-searchable-selector]'),trigger=selector.querySelector('[data-searchable-selector-trigger]');
+ selector.style.width='300px';
  const label=trigger.querySelector('[data-searchable-selector-current-label]'),tr=trigger.getBoundingClientRect(),lr=label.getBoundingClientRect();
  assert(Math.abs((tr.top+tr.bottom-lr.top-lr.bottom)/2)<1,'selector text is not vertically centered');
  trigger.click();
+ assert(Math.abs(selector.querySelector('dialog').getBoundingClientRect().width-tr.width)<2,'popup width differs from control');
  const selected=selector.querySelector('[aria-selected="true"]');
  assert(selected&&!selected.querySelector('[data-searchable-selector-current]')&&!selected.textContent.includes('✓'),'selection uses a checkmark');
  const selectedBackground=getComputedStyle(selected).backgroundColor;
