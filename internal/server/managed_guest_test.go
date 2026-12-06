@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +14,14 @@ import (
 	"github.com/openvibely/openvibely/internal/config"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
+
+// Tests opt in to guest setup individually, using a fake HTTP client.
+func TestMain(m *testing.M) {
+	if err := os.Setenv("OPENVIBELY_DISABLE_GUEST_SETUP", "true"); err != nil {
+		panic(err)
+	}
+	os.Exit(m.Run())
+}
 
 var errGuestTestClientRequired = errors.New("server tests must provide a fake GuestHTTPClient")
 
@@ -47,6 +56,7 @@ func fakeGuestHTTPClient(t *testing.T) *http.Client {
 }
 
 func TestStart_RequiresFakeGuestClientInTests(t *testing.T) {
+	t.Setenv("OPENVIBELY_DISABLE_GUEST_SETUP", "false")
 	_, err := Start(context.Background(), &config.Config{})
 	if !errors.Is(err, errGuestTestClientRequired) {
 		t.Fatalf("expected missing test client error, got %v", err)
@@ -54,11 +64,13 @@ func TestStart_RequiresFakeGuestClientInTests(t *testing.T) {
 }
 
 func TestStart_GuestSetupUsesFakeService(t *testing.T) {
+	t.Setenv("OPENVIBELY_DISABLE_GUEST_SETUP", "false")
 	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 	cfg := &config.Config{Mode: config.ModeServer, Port: "0", AppDataDir: filepath.Join(t.TempDir(), "appdata"), Environment: "test", UpdateServiceURL: mockUpdateServiceURL(t)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	inst, err := startTestServer(t, ctx, cfg)
+	cfg.DatabaseDriver = teststores.Driver()
+	inst, err := Start(ctx, cfg, Options{GuestHTTPClient: fakeGuestHTTPClient(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,5 +83,28 @@ func TestStart_GuestSetupUsesFakeService(t *testing.T) {
 	}
 	if selected == nil || selected.Model != "test-free-model" || selected.OAuthAccessToken != "ovg_"+strings.Repeat("t", 43) {
 		t.Fatal("startup did not persist the fake guest credential and select its free model")
+	}
+}
+
+// No client is supplied: the test-only factory would fail if startup tried
+// to initialize guest networking despite the default test environment.
+func TestStart_GuestSetupDisabled(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+	cfg := &config.Config{Mode: config.ModeServer, Port: "0", AppDataDir: filepath.Join(t.TempDir(), "appdata"), Environment: "test", UpdateServiceURL: mockUpdateServiceURL(t)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	inst, err := startTestServer(t, ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.Shutdown()
+	backend := teststores.OpenBackend(t, cfg.DatabasePath, nil)
+	defer backend.Close()
+	providers, err := backend.Stores().LLMConfigs.ListProviderConnections(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(providers) != 0 {
+		t.Fatalf("disabled guest setup created %d providers", len(providers))
 	}
 }
