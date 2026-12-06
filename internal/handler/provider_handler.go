@@ -38,12 +38,12 @@ func (h *Handler) ListProviders(c echo.Context) error {
 
 // Discovery never blocks a picker and retries at most once per five minutes.
 // Each Handler owns its work, so independent stores cannot share credentials.
-func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderConnection, force bool) {
+func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderConnection, force bool) <-chan struct{} {
 	if remote.RoutingServer(ctx) != "" {
-		return
+		return nil
 	}
 	if !force && p.FetchedAt != nil && time.Since(*p.FetchedAt) < 6*time.Hour {
-		return
+		return nil
 	}
 	h.providerRefreshMu.Lock()
 	if h.providerRefresh == nil {
@@ -57,12 +57,19 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 			}
 			h.providerRefreshPending[p.ID] = true
 		}
+		done := h.providerRefreshDone[p.ID]
 		h.providerRefreshMu.Unlock()
-		return
+		return done
 	}
+	if h.providerRefreshDone == nil {
+		h.providerRefreshDone = make(map[string]chan struct{})
+	}
+	done := make(chan struct{})
+	h.providerRefreshDone[p.ID] = done
 	h.providerRefresh[p.ID] = time.Time{}
 	h.providerRefreshMu.Unlock()
 	go func() {
+		defer close(done)
 		defer func() {
 			h.providerRefreshMu.Lock()
 			again := h.providerRefreshPending[p.ID]
@@ -116,6 +123,27 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 		}
 
 	}()
+	return done
+}
+
+// Explicit actions return updated cards after discovery; page loads and scheduled
+// refreshes continue to use the cached catalog without waiting.
+func (h *Handler) refreshProviderForAction(ctx context.Context, p models.ProviderConnection) {
+	done := h.refreshProviderLater(context.WithoutCancel(ctx), p, true)
+	for done != nil {
+		select {
+		case <-ctx.Done():
+			return
+		case <-done:
+		}
+		// A reconnect during discovery can queue another fetch. Wait for it too.
+		h.providerRefreshMu.Lock()
+		done = nil
+		if last, ok := h.providerRefresh[p.ID]; ok && last.IsZero() {
+			done = h.providerRefreshDone[p.ID]
+		}
+		h.providerRefreshMu.Unlock()
+	}
 }
 
 func (h *Handler) RefreshProvider(c echo.Context) error {
@@ -126,7 +154,7 @@ func (h *Handler) RefreshProvider(c echo.Context) error {
 	if p == nil {
 		return echo.NewHTTPError(404, "Provider connection not found")
 	}
-	h.refreshProviderLater(context.WithoutCancel(c.Request().Context()), *p, true)
+	h.refreshProviderForAction(c.Request().Context(), *p)
 	return c.Redirect(http.StatusSeeOther, "/providers")
 }
 
@@ -230,7 +258,7 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 	if setupKey != "" {
 		removeModelOAuthSetup(setupKey)
 	}
-	h.refreshProviderLater(context.WithoutCancel(c.Request().Context()), *p, true)
+	h.refreshProviderForAction(c.Request().Context(), *p)
 	h.syncAccountUsage()
 	return c.Redirect(http.StatusSeeOther, "/providers")
 }
@@ -267,7 +295,7 @@ func (h *Handler) SaveProviderOAuth(c echo.Context) error {
 		return err
 	}
 	removeModelOAuthSetup(key)
-	h.refreshProviderLater(context.WithoutCancel(c.Request().Context()), *p, true)
+	h.refreshProviderForAction(c.Request().Context(), *p)
 	h.syncAccountUsage()
 	return c.Redirect(http.StatusSeeOther, "/providers")
 }
@@ -309,7 +337,7 @@ func (h *Handler) UpdateProviderKey(c echo.Context) error {
 	if err = h.llmConfigRepo.Update(c.Request().Context(), cfg); err != nil {
 		return err
 	}
-	h.refreshProviderLater(context.WithoutCancel(c.Request().Context()), *p, true)
+	h.refreshProviderForAction(c.Request().Context(), *p)
 	return c.Redirect(http.StatusSeeOther, "/providers")
 }
 

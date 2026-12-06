@@ -60,7 +60,7 @@ templ ProvidersPage(projects []models.Project, currentProjectID string, connecti
 }
 
 templ ProvidersContent(connections []models.ProviderConnection, options ...bool) {
-	<div id="providers-container" data-hosted={ fmt.Sprint(len(options) > 0 && options[0]) } data-desktop={ fmt.Sprint(len(options) > 1 && options[1]) } hx-history="false" hx-get="/providers" hx-trigger="every 10s [!document.querySelector('#providers-container dialog[open]')]" hx-target="this" hx-swap="outerHTML">
+	<div id="providers-container" data-hosted={ fmt.Sprint(len(options) > 0 && options[0]) } data-desktop={ fmt.Sprint(len(options) > 1 && options[1]) } hx-history="false">
 		@layout.PageTitle("Providers")
 		<div data-page-header class="flex items-center justify-between mb-6">
 			<h2 class="text-2xl font-bold">Providers</h2>

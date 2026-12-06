@@ -33,6 +33,7 @@ type Handler struct {
 	providerRefreshMu          sync.Mutex
 	providerRefresh            map[string]time.Time
 	providerRefreshPending     map[string]bool
+	providerRefreshDone        map[string]chan struct{}
 	remotePluginHandles        sync.Map
 	pagePlugins                *pageplugins.Manager
 	diffChunks                 diffChunkCache
