@@ -18,6 +18,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/config"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/internal/update"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -251,6 +252,17 @@ func TestDesktopStartupServesDocumentWithoutRedirect(t *testing.T) {
 			t.Errorf("startup document missing %s", marker)
 		}
 	}
+	// Unrelated desktop startup must leave the provider list empty.
+	store := teststores.OpenBackend(t, filepath.Join(root, "test.db"), nil)
+	defer store.Close()
+	providers, err := store.Stores().LLMConfigs.ListProviderConnections(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(providers) != 0 {
+		t.Fatalf("desktop test startup created %d providers", len(providers))
+	}
+
 }
 
 func TestDesktopWindowProxiesEphemeralBackendWithPersistentStorage(t *testing.T) {
