@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -264,4 +266,25 @@ func TestProviderExplicitRefreshReturnsSavedResultWithoutPolling(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "new-model", cached.Catalog[0].ID, "response must reflect completed discovery; failure keeps cache")
 	}
+}
+
+func TestProviderModalSaveExplicitConfirmation(t *testing.T) {
+	h, e, repo := setupTestHandler(t)
+	h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) {
+		return []models.DiscoveredModel{{ID: "test-model", Visible: true}}, nil
+	}
+	values := url.Values{"name": {"Work"}, "provider": {"openai"}, "auth_method": {"api_key"}, "api_key": {"test-key"}}
+	req := httptest.NewRequest(http.MethodPost, "/providers", strings.NewReader(values.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.JSONEq(t, `{"saved":true}`, rec.Body.String())
+	require.Empty(t, rec.Header().Get("Location"))
+	connections, err := repo.ListProviderConnections(t.Context())
+	require.NoError(t, err)
+	require.Len(t, connections, 1)
+	require.Equal(t, "live", connections[0].CatalogSource)
 }

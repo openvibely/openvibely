@@ -81,7 +81,7 @@ window.fetch=async(path,options={})=>{
  }
  if(path==='/models/oauth/setup/status')return {ok:true,json:async()=>({connected:true})};
  if(path==='/models/oauth/setup'&&options.method==='DELETE'){cancelled++;return {ok:true};}
- if(path==='/providers'){assert(options.redirect==='manual','save must not follow page redirect');saved++;return {ok:!failSave,json:async()=>({message:'Save failed'})};}
+ if(path==='/providers'){assert(options.redirect==='manual','save must not follow page redirect');saved++;return {ok:!failSave,json:async()=>({saved:!failSave,message:'Save failed'})};}
  throw Error('unexpected request '+path);
 };
 const save=form.querySelector('[data-provider-save]');
@@ -89,6 +89,14 @@ assert(save.disabled,'OAuth save enabled before connection');
 await window.ovProviderConnect(form);
 assert(!save.disabled&&saved===0,'connection must not save provider');
 assert(form.querySelector('[data-provider-status]').textContent==='Connected. Save to apply.','connected state');
+const authenticatedFetch=window.fetch;
+for (const denied of [{ok:false,status:401},{ok:false,type:'opaqueredirect'}]) {
+ window.fetch=async()=>denied;
+ await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
+ assert(!form._providerSaved&&form.elements.oauth_setup_session.value==='temporary','expired session marked saved or discarded OAuth setup');
+ assert(!save.disabled&&form.querySelector('[data-provider-error]').textContent.includes('Sign in again'),'expired session missing actionable error');
+}
+window.fetch=authenticatedFetch;
 const immediateFetch=window.fetch;let finishSave;
 window.fetch=(path,options)=>path==='/providers'?new Promise(resolve=>{
  assert(options.body.get('name')===form.elements.name.value,'disabled controls omitted save fields');
@@ -133,7 +141,7 @@ await connecting;
 assert(cancelled>beforeCancel&&!form.elements.oauth_setup_session.value&&save.disabled,'late connection survived cancellation');
 form.elements.provider.value='openai';form.elements.auth_method.value='api_key';window.ovProviderForm(form);
 let keySaves=0;
-window.fetch=async()=>{keySaves++;return {ok:false,type:'opaqueredirect'}};
+window.fetch=async()=>{keySaves++;return {ok:true,json:async()=>({saved:true})}};
 window.htmx.ajax=async()=>{throw Error('offline')};
 await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
 await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
