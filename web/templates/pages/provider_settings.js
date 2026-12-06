@@ -2,7 +2,13 @@
   const root = document.getElementById('providers-container');
   if (!root) return;
   const actionURL = path => window.cardCollectionActionURL ? window.cardCollectionActionURL(root, path) : path;
-  const status = (form, message) => { form.querySelector('[data-provider-status]').textContent = message; };
+  const status = (form, message) => {
+    const connected = message === 'Connected' || message === 'Connected. Save to apply.' || (message === 'Using saved connection.' && form._connected);
+    const identity = form.querySelector('[data-provider-account]');
+    if (identity) identity.textContent = connected ? (message === 'Connected. Save to apply.' ? 'Newly connected account' : (form._accountLabel || form.elements.name?.value || 'Connected account')) : 'No account connected';
+    form.querySelector('[data-provider-connected]')?.classList.toggle('hidden', !connected);
+    form.querySelector('[data-provider-status]').textContent = message === 'Connected' || (message === 'Using saved connection.' && connected) ? '' : message;
+  };
   async function request(path, options) {
     const response = await fetch(actionURL(path), options);
     const data = await response.json();
@@ -228,6 +234,7 @@
       if (!dialog.open || form._loadGeneration !== generation) return;
       controls.forEach(el => { el.disabled = false; });
       form.elements.name.value = details.name;
+      form._accountLabel = details.account_label || details.name;
       form._initialAuth = details.auth_method || (form.elements.oauth_connection_id ? 'oauth' : 'api_key'); form._connected = details.connected; form._editAuth = form._initialAuth;
       if (form.elements.auth_method) form.elements.auth_method.value = form._initialAuth;
       if (form.elements.gemini_account_type) form.elements.gemini_account_type.value = details.gemini_account_type || 'personal';

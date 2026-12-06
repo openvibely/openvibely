@@ -125,11 +125,21 @@ func (h *Handler) GetProviderSettings(c echo.Context) error {
 	if anchor.AuthMethod == models.AuthMethodAPIKey && anchor.PresetSlug != "openvibely" {
 		key = anchor.APIKey
 	}
+	accountLabel := p.Name
+	if anchor.AuthMethod == models.AuthMethodOAuth && anchor.OAuthConnectionID != "" {
+		connection, err := h.llmConfigRepo.GetOAuthConnectionByID(ctx, anchor.OAuthConnectionID)
+		if err != nil {
+			return err
+		}
+		if connection != nil && connection.ProviderDisplayName != "" {
+			accountLabel = connection.ProviderDisplayName
+		}
+	}
 	accountType := "personal"
 	if cfgType := geminiclient.OAuthAuthMethod(anchor.OAuthRefreshToken); anchor.Provider == models.ProviderGemini && cfgType == "gcp" {
 		accountType = "business"
 	}
-	return c.JSON(200, map[string]any{"auth_method": anchor.AuthMethod, "gemini_account_type": accountType, "name": p.Name, "api_key": key, "base_url": endpoint, "oauth_connection_id": anchor.OAuthConnectionID, "connected": anchor.HasValidOAuthToken(), "models": items})
+	return c.JSON(200, map[string]any{"account_label": accountLabel, "auth_method": anchor.AuthMethod, "gemini_account_type": accountType, "name": p.Name, "api_key": key, "base_url": endpoint, "oauth_connection_id": anchor.OAuthConnectionID, "connected": anchor.HasValidOAuthToken(), "models": items})
 }
 
 func (h *Handler) SaveProviderSettings(c echo.Context) error {
