@@ -236,7 +236,7 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	 // Default option lives in Favorites tab and exposes effective model effort.
 	 pinsBtn.click();
 	 const defaultRow=panel.querySelector('.ov-mp-pick[data-model=default]');
-	 assert(defaultRow.querySelector('.ov-mp-name').textContent==='Default'&&defaultRow.querySelector('.ov-mp-detail').textContent==='OpenAI · gpt-5.5','global default uses provider and model subtext');
+	 assert(defaultRow.querySelector('.ov-mp-name').textContent==='Default'&&defaultRow.querySelector('.ov-mp-detail').textContent==='gpt-5.5 · OpenAI','global default uses model and provider subtext');
 	 defaultRow.click();await trigger._ovModelState.ready;
 	 assert(trigger.dataset.currentValue==='default'&&!panel.querySelector('.ov-mp-effort').hidden,'global default exposes effort without changing selection');
 	 const defaultSlider=panel.querySelector('input[type=range]');defaultSlider.value='2';defaultSlider.dispatchEvent(new Event('input'));
@@ -459,7 +459,7 @@ func TestBrowserFunctional_TaskModelPickerPersistence(t *testing.T) {
 	 search.value='';search.dispatchEvent(new Event('input'));
 	 panel.querySelector('.ov-mp-rail-btn[data-tab="pins"]').click();
 	 const defaultRow=panel.querySelector('.ov-mp-pick[data-model=default]');
-	 assert(defaultRow,'Favorites tab exposes the default option'); assert(defaultRow.querySelector('.ov-mp-name').textContent==='Default'&&defaultRow.querySelector('.ov-mp-detail').textContent==='OpenAI · gpt-5.5','project default uses provider and model subtext');
+	 assert(defaultRow,'Favorites tab exposes the default option'); assert(defaultRow.querySelector('.ov-mp-name').textContent==='Default'&&defaultRow.querySelector('.ov-mp-detail').textContent==='gpt-5.5 · OpenAI','project default uses model and provider subtext');
  defaultRow.click();await trigger._ovModelState.ready;
  assert(modelInput.value==='default'&&effort.value==='high'&&!panel.querySelector('.ov-mp-effort').hidden,'default keeps its selection and loads project model effort');
  const defaultSlider=panel.querySelector('input[type=range]');defaultSlider.value='1';defaultSlider.dispatchEvent(new Event('input'));defaultSlider.dispatchEvent(new Event('change'));
