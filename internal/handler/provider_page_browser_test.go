@@ -154,7 +154,7 @@ assert(keySaves===1&&!addDialog.open,'API key retry did not only refresh');
 // The editor stages every section and sends one request, never per-field saves.
 const settings={auth_method:'api_key',name:'Work',api_key:'fixture-saved-key',base_url:'http://localhost:8000/v1',models:[
  {id:'work-one',label:'one',is_default:true,supports_temperature:true,efforts:['low','high'],supports_fast:false,temperature:0.5,context_window:0,default_max_tokens:0,effective:{context_window:32000,default_max_tokens:4096,compaction_threshold:28000,max_workers:25,worker_timeout:1800,reasoning_effort:'high',service_tier:'default'},defaults:{reasoning_effort:'high',service_tier:'default'},compaction_threshold:0,reasoning_effort:'',service_tier:'',auto_start_tasks:false,max_workers:0,worker_timeout:0},
- {id:'work-two',label:'two',is_default:false,supports_temperature:false,efforts:[],supports_fast:false,temperature:0,context_window:16000,default_max_tokens:2048,compaction_threshold:0,reasoning_effort:'',service_tier:'',auto_start_tasks:false,max_workers:0,worker_timeout:0}
+ {id:'work-two',label:'two',is_default:false,supports_temperature:false,supports_output_limit:true,efforts:[],supports_fast:false,temperature:0,context_window:16000,default_max_tokens:2048,compaction_threshold:0,reasoning_effort:'',service_tier:'',auto_start_tasks:false,max_workers:0,worker_timeout:0}
 ]};
 let editWrites=0,editedBody;
 window.fetch=async(path,options={})=>{
@@ -177,6 +177,7 @@ assert(!editor.querySelector('[data-provider-key]').classList.contains('hidden')
 
 assert(editor.elements.api_key.type==='password'&&editor.elements.api_key.value==='fixture-saved-key','saved key unavailable');
 editor.querySelector('.password-toggle-btn').click();assert(editor.elements.api_key.type==='text','reveal control failed');
+assert(editor.querySelector('[data-model-output-limit]').hidden&&editor.querySelector('[data-setting="default_max_tokens"]').disabled,'unsupported output setting is editable');
 assert(editor.querySelector('[data-setting="context_window"]').value==='32000','effective context not displayed');
 assert(editor.querySelector('[data-setting="worker_timeout"]').value==='1800','effective timeout not displayed');
 const modelMenu=editor.querySelector('[data-provider-model]').closest('[data-searchable-selector]');
@@ -193,6 +194,7 @@ const tabs=editor.querySelectorAll('[role="tab"]');tabs[1].click();
 editor.querySelector('[data-setting="context_window"]').value='64000';
 const models=editor.querySelector('[data-provider-model]');models.value='work-two';window.ovProviderSelectModel(editor);
 assert(editor.querySelector('[data-model-temperature]').hidden,'unsupported temperature shown');
+assert(!editor.querySelector('[data-model-output-limit]').hidden&&!editor.querySelector('[data-setting="default_max_tokens"]').disabled,'supported output control hidden');
 models.value='work-one';window.ovProviderSelectModel(editor);
 assert(editor.querySelector('[data-setting="context_window"]').value==='64000','switching models lost draft');
 assert(editWrites===0,'editing wrote before Save');

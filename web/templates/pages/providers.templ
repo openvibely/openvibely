@@ -201,7 +201,7 @@ templ ProviderEditModal(p models.ProviderConnection) {
         <label class="form-control" data-model-reasoning><span class="label label-text">Reasoning effort</span><select data-setting="reasoning_effort" class="select select-bordered w-full"></select></label>
         <label class="form-control" data-model-speed><span class="label label-text">Speed</span><select data-setting="service_tier" class="select select-bordered w-full"><option value="default">Standard</option><option value="priority">Fast</option></select></label>
         <label class="form-control"><span class="label label-text">Context window</span><input data-setting="context_window" type="number" min="0" class="input input-bordered w-full"/></label>
-        <label class="form-control"><span class="label label-text">Max output tokens</span><input data-setting="default_max_tokens" type="number" min="0" class="input input-bordered w-full"/></label>
+        <label class="form-control" data-model-output-limit><span class="label label-text">Max output tokens</span><input data-setting="default_max_tokens" type="number" min="0" class="input input-bordered w-full"/></label>
         <label class="form-control"><span class="label label-text">Compact at tokens</span><input data-setting="compaction_threshold" type="number" min="0" class="input input-bordered w-full"/></label>
        </div>
        <h4 class="font-semibold mt-4 mb-2">Task execution</h4>

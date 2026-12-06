@@ -34,7 +34,7 @@ func TestProviderModalBrowserLayout(t *testing.T) {
 		fmt.Fprint(w, `<!doctype html><html data-theme="dark"><head><style>`+string(css)+string(utilities)+`</style><style>body{padding:24px}.ov-modal-close{position:absolute;top:1.625rem;right:1.5rem;z-index:1210}</style></head><body>`+content.String()+`<div id="result"></div><script>
  (async()=>{try{
  const assert=(v,m)=>{if(!v)throw Error(m)};
- window.fetch=async()=>({ok:true,json:async()=>({name:'MacBook',api_key:'fixture-key',base_url:'http://localhost:8000/v1',models:[{id:'local-model',label:'Qwen',temperature:0.7,context_window:32768,default_max_tokens:8192,compaction_threshold:24000,max_workers:0,effective:{max_workers:25,worker_timeout:1800},worker_timeout:0,auto_start_tasks:false,reasoning_effort:'',service_tier:'',supports_temperature:true,efforts:[]}]})});
+ window.fetch=async()=>({ok:true,json:async()=>({name:'MacBook',api_key:'fixture-key',base_url:'http://localhost:8000/v1',models:[{id:'local-model',label:'Qwen',temperature:0.7,context_window:32768,default_max_tokens:8192,compaction_threshold:24000,max_workers:0,effective:{max_workers:25,worker_timeout:1800},worker_timeout:0,auto_start_tasks:false,reasoning_effort:'',service_tier:'',supports_temperature:true,supports_output_limit:true,efforts:[]}]})});
  await window.ovProviderEdit('local');
  const dialog=document.getElementById('provider-edit-local'),form=dialog.querySelector('[data-provider-edit]');
  form.querySelectorAll('[role="tab"]')[1].click();
