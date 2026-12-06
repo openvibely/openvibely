@@ -120,7 +120,7 @@ templ ProvidersContent(connections []models.ProviderConnection, options ...bool)
 					<div class="tabs tabs-bordered provider-tabs" role="tablist"><button type="button" class="tab tab-active" role="tab" aria-selected="true" onclick="window.ovProviderTab(this, 'connection')">Provider</button><button type="button" class="tab" role="tab" aria-selected="false" onclick="window.ovProviderTab(this, 'models')">Models</button></div>
  <div class="provider-section-body"><section data-provider-section="connection"><label class="form-control w-full"><span class="label-text mb-2">Name</span><input class="input input-bordered w-full" name="name" placeholder="Personal, Work, MacBook…" required maxlength="160"/></label>
 					<div class="provider-auth-grid">
-<div class="form-control w-full" data-searchable-selector data-searchable-selector-local data-searchable-selector-left-anchor data-searchable-selector-kind="provider">
+<div class="form-control w-full" data-searchable-selector data-searchable-selector-local data-searchable-selector-match-width data-searchable-selector-left-anchor data-searchable-selector-kind="provider">
 						<span class="label-text mb-2" id="provider-kind-label">Provider</span>
 						<select hidden name="provider" aria-label="Provider" data-searchable-selector-value onchange="window.ovProviderForm(this.form)">
 							for _,choice:=range providerChoices {
@@ -146,7 +146,7 @@ templ ProvidersContent(connections []models.ProviderConnection, options ...bool)
 			<form method="dialog" class="modal-backdrop"><button>Close</button></form>
 		</dialog>
 		<template id="provider-select-template">
- <div data-searchable-selector data-searchable-selector-local data-searchable-selector-left-anchor data-searchable-selector-kind="option">
+ <div data-searchable-selector data-searchable-selector-local data-searchable-selector-match-width data-searchable-selector-left-anchor data-searchable-selector-kind="option">
  <button type="button" class="select select-bordered w-full text-left" data-searchable-selector-trigger aria-haspopup="dialog" aria-expanded="false"><span data-searchable-selector-current-label></span></button>
  @templates.SearchableSelector(templates.SearchableSelectorConfig{ID:"provider-option", Kind:"option", Local:true}) {}
  </div></template>

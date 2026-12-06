@@ -122,6 +122,18 @@
     form.querySelectorAll('[data-provider-section]').forEach(section => { section.hidden = section.dataset.providerSection !== name; });
     button.parentElement.querySelectorAll('button').forEach(tab => { tab.classList.toggle('tab-active', tab === button); tab.setAttribute('aria-selected', String(tab === button)); tab.tabIndex = tab === button ? 0 : -1; });
   };
+  // Alphabetical text with numeric portions descending; default status never affects order.
+  function compareModelNames(a, b) {
+    const left = a.label.toLowerCase().match(/\d+|\D+/g) || [];
+    const right = b.label.toLowerCase().match(/\d+|\D+/g) || [];
+    for (let i = 0; i < Math.min(left.length, right.length); i++) {
+      if (left[i] === right[i]) continue;
+      const numeric = /^\d+$/.test(left[i]) && /^\d+$/.test(right[i]);
+      const order = numeric ? Number(right[i]) - Number(left[i]) : left[i].localeCompare(right[i]);
+      if (order) return order;
+    }
+    return right.length - left.length || a.label.localeCompare(b.label) || a.id.localeCompare(b.id);
+  }
   let selectorID = 0;
   function syncSelect(select) {
     if (!select) return;
@@ -255,6 +267,7 @@
         status(form, details.connected ? 'Connected' : 'Sign-in needs attention. Reconnect to continue.');
         form.querySelector('[data-provider-connect]').textContent = 'Reconnect';
       }
+      details.models.sort(compareModelNames);
       form._models = details.models;
       form._originalDefault = details.models.find(m => m.is_default)?.id || '';
       const picker = form.querySelector('[data-provider-model]');
