@@ -81,7 +81,7 @@ window.fetch=async(path,options={})=>{
  }
  if(path==='/models/oauth/setup/status')return {ok:true,json:async()=>({connected:true})};
  if(path==='/models/oauth/setup'&&options.method==='DELETE'){cancelled++;return {ok:true};}
- if(path==='/providers'){saved++;return {ok:!failSave,json:async()=>({message:'Save failed'})};}
+ if(path==='/providers'){assert(options.redirect==='manual','save must not follow page redirect');saved++;return {ok:!failSave,json:async()=>({message:'Save failed'})};}
  throw Error('unexpected request '+path);
 };
 const save=form.querySelector('[data-provider-save]');
@@ -109,8 +109,16 @@ assert(form.querySelector('[data-provider-error]').textContent==='Save failed','
 window.fetch=immediateFetch;
 assert(addDialog.open&&form.elements.oauth_setup_session.value==='temporary','failed save lost session');
 failSave=false;
+window.htmx.ajax=async()=>{throw Error('page refresh failed')};
+await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
+assert(addDialog.open&&save.textContent==='Refresh page'&&!save.disabled,'missing refresh-only retry');
+assert(form.elements.name.disabled&&form.querySelector('[data-provider-error]').textContent.includes('Account saved'),'saved form incorrectly editable or reported unsaved');
+const savesBeforeRetry=saved;
+assert(!form.elements.oauth_setup_session.value,'successful save retained consumed OAuth session');
+window.htmx.ajax=async()=>{refreshes++};
 await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
 assert(!addDialog.open&&refreshes===1,'save did not close and refresh');
+assert(saved===savesBeforeRetry,'refresh retry submitted account again');
 addDialog.dispatchEvent(new Event('close'));
 addDialog.showModal();await window.ovProviderConnect(form);
 addDialog.close();addDialog.dispatchEvent(new Event('close'));
@@ -123,6 +131,16 @@ const beforeCancel=cancelled;
 resolveSetup({ok:true,json:async()=>({session_id:'late-session',authorization_url:'https://example.test/auth'})});
 await connecting;
 assert(cancelled>beforeCancel&&!form.elements.oauth_setup_session.value&&save.disabled,'late connection survived cancellation');
+form.elements.provider.value='openai';form.elements.auth_method.value='api_key';window.ovProviderForm(form);
+let keySaves=0;
+window.fetch=async()=>{keySaves++;return {ok:false,type:'opaqueredirect'}};
+window.htmx.ajax=async()=>{throw Error('offline')};
+await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
+await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
+assert(keySaves===1&&save.textContent==='Refresh page','API key refresh failure created duplicate connection');
+window.htmx.ajax=async()=>{refreshes++};
+await window.ovProviderSave({preventDefault(){},target:form,submitter:save});
+assert(keySaves===1&&!addDialog.open,'API key retry did not only refresh');
 document.getElementById('result').textContent='provider-form-pass';
 }catch(e){document.getElementById('result').textContent='FAIL: '+e.stack;}})();
 </script></body></html>`)
