@@ -31,12 +31,14 @@ func TestProvidersBrowserAccountForm(t *testing.T) {
 		{ID: "personal", ConfigID: "a", Name: "Personal", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth},
 		{ID: "work", ConfigID: "b", Name: "Work", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey},
 		{ID: "legacy", ConfigID: "c", Name: "Existing hosted account", Provider: models.ProviderOpenAICompatible, PresetSlug: "openrouter", AuthMethod: models.AuthMethodAPIKey},
+		{ID: "local-vllm", ConfigID: "d", Name: "vLLM", Provider: models.ProviderOpenAICompatible, PresetSlug: "vllm", AuthMethod: models.AuthMethodAPIKey},
+		{ID: "local-ollama", ConfigID: "e", Name: "Ollama", Provider: models.ProviderOllama, AuthMethod: models.AuthMethodAPIKey},
 	}).Render(t.Context(), &page))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `<!doctype html><html><body>`+page.String()+`<div id="result"></div><script>
 (async()=>{try {
 const assert=(ok,msg)=>{if(!ok)throw Error(msg)},form=document.querySelector('#provider-connect form');
-assert(document.querySelectorAll('#providers-container .card').length===3,'one card per connection');
+assert(document.querySelectorAll('#providers-container .card').length===5,'one card per connection');
 assert(document.body.textContent.includes('Existing hosted account'),'legacy account retained');
 assert(![...form.elements.provider.options].some(o=>o.value==='openrouter'),'hosted preset offered');
 assert(!form.elements.model,'manual model entry returned');
@@ -204,6 +206,23 @@ assert(editedBody.get('api_key_changed')==='false','untouched key overwritten');
 const edits=JSON.parse(editedBody.get('model_settings'));
 assert(edits[0].default_max_tokens===0&&edits[0].worker_timeout===0,'displaying effective defaults created overrides');
 assert(edits.length===1&&edits[0].id==='work-one'&&edits[0].context_window===64000,'wrong model override');
+assert(editor.elements.api_key.required,'hosted API key requirement removed');
+// Native form submission must permit editing unauthenticated local servers.
+for (const id of ['local-vllm','local-ollama']) {
+ let saves=0,body;
+ window.fetch=async(path,options={})=>{
+  assert(path==='/providers/'+id+'/settings','wrong local connection');
+  if(options.method==='POST'){saves++;body=options.body;return {ok:true,json:async()=>({saved:true})};}
+  return {ok:true,json:async()=>({auth_method:'api_key',name:id,api_key:'',base_url:'http://localhost:8000/v1',models:[]})};
+ };
+ await window.ovProviderEdit(id);
+ const localEditor=document.querySelector('#provider-edit-'+id+' [data-provider-edit]');
+ localEditor.elements.name.value='Renamed local';
+ assert(!localEditor.elements.api_key.required&&localEditor.checkValidity(),'empty local key blocks editing');
+ localEditor.requestSubmit(localEditor.querySelector('[data-provider-save]'));
+ for(let i=0;i<10;i++) await Promise.resolve();
+ assert(saves===1&&body.get('name')==='Renamed local'&&body.get('api_key')==='','local rename did not save without a key');
+}
 document.getElementById('result').textContent='provider-form-pass';
 }catch(e){document.getElementById('result').textContent='FAIL: '+e.stack;}})();
 </script></body></html>`)

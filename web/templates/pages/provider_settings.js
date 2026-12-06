@@ -148,7 +148,7 @@
     const oauth = form.querySelector('[data-provider-oauth]'), key = form.querySelector('[data-provider-key]');
     if (oauth) oauth.classList.toggle('hidden', auth !== 'oauth');
     if (key) key.classList.toggle('hidden', auth !== 'api_key');
-    if (form.elements.api_key) form.elements.api_key.required = auth === 'api_key';
+    if (form.elements.api_key) form.elements.api_key.required = auth === 'api_key' && ['openai', 'anthropic', 'gemini'].includes(form.dataset.providerKind);
     form.querySelector('[data-provider-save]').disabled = auth === 'oauth' && !form._existingConnection && !form.elements.oauth_setup_session.value;
     if (oauth && !form.elements.oauth_setup_session.value) {
       status(form, form._existingConnection ? (form._connected ? 'Connected' : 'Sign-in needs attention. Reconnect to continue.') : 'Connect your account before saving.');
