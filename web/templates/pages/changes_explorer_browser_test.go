@@ -72,8 +72,8 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			if err := layout.Base("Tasks", []models.Project{project}, project.ID).Render(templ.WithChildren(r.Context(), content), w); err != nil {
 				t.Error(err)
 			}
-		case "/models":
-			fmt.Fprint(w, `<div id="models-container">Models</div>`)
+		case "/providers":
+			fmt.Fprint(w, `<div id="providers-container">Providers</div>`)
 		case "/themes":
 			if err := ThemesContent(nil).Render(r.Context(), w); err != nil && r.Context().Err() == nil && !errors.Is(err, syscall.EPIPE) && !errors.Is(err, syscall.ECONNRESET) {
 				t.Error(err)
@@ -269,8 +269,8 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.evaluate(`window.settingsShortcutURL=location.href;window.settingsShortcutHistory=history.length;window.hiddenInspectorState=document.getElementById('task-details-panel').hidden;window.hiddenChangesState=document.getElementById('tab-changes').className;window.taskShortcutsIgnored=['KeyB','KeyD','ArrowUp','ArrowDown','KeyL'].every(code=>{var mac=/Mac|iPhone|iPad/.test(navigator.platform);var e=new KeyboardEvent('keydown',{code:code,key:code,metaKey:mac,ctrlKey:!mac,shiftKey:true,bubbles:true,cancelable:true});document.body.dispatchEvent(e);return !e.defaultPrevented;});'shortcuts in settings'`)
 		b.waitFor("hidden task shortcuts ignored in settings", `String(window.taskShortcutsIgnored && location.href===window.settingsShortcutURL && history.length===window.settingsShortcutHistory && document.getElementById('task-details-panel').hidden===window.hiddenInspectorState && document.getElementById('tab-changes').className===window.hiddenChangesState)`, "true")
 
-		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/models"]').click();'models'`)
-		b.waitFor("models ready", `String(!!document.getElementById('models-container') && !document.querySelector('#settings-content.htmx-settling'))`, "true")
+		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/providers"]').click();'providers'`)
+		b.waitFor("providers ready", `String(!!document.getElementById('providers-container') && !document.querySelector('#settings-content.htmx-settling'))`, "true")
 		b.evaluate(`history.back();'back within settings'`)
 		b.waitFor("themes after back", `String(!!document.getElementById('themes-container') && !document.querySelector('#settings-content.htmx-settling'))`, "true")
 		b.waitFor("changes task retained after settings history", `String(window.retainedTaskComposer.isConnected && document.getElementById('task-message-input')===window.retainedTaskComposer && window.retainedTaskComposer.value==='Unsent history draft')`, "true")
