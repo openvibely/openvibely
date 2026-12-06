@@ -321,6 +321,7 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
  [...optionList.querySelectorAll('li[data-picker-provider="OpenAI"]')].forEach((li,i)=>{
   li.dataset.pickerConnection=i<6?'personal':'work';li.dataset.pickerAccount=i<6?'Personal':'Work';
   li.dataset.pickerName='GPT · '+li.dataset.pickerAccount;
+  li.dataset.pickerDisplayName='GPT Display '+i;
  });
  trigger.click();await favoritesSettled();
  const personal=panel.querySelector('[data-provider="personal"]'),work=panel.querySelector('[data-provider="work"]');
@@ -328,6 +329,11 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
  work.click();await wait();
  assert(panel.querySelectorAll('.ov-mp-pick').length===6,'work icon shows only work models');
  assert([...panel.querySelectorAll('.ov-mp-pick')].every(b=>Number(b.dataset.model.slice(1))>=6),'personal account models excluded');
+ assert([...panel.querySelectorAll('.ov-mp-pick .ov-mp-name')].every(n=>/^GPT Display /.test(n.textContent)&&!n.textContent.includes('Work')),'model-only display headings');
+ assert([...panel.querySelectorAll('.ov-mp-pick .ov-mp-detail')].every(n=>n.textContent==='Work'),'connection name is the subtitle');
+ assert(!panel.querySelector('.ov-mp-empty'),'no redundant account heading');
+ panel.querySelector('[data-provider="Anthropic"]').click();await wait();
+ assert([...panel.querySelectorAll('.ov-mp-pick .ov-mp-detail')].every(n=>n.textContent==='Anthropic'),'unnamed connection uses provider subtitle');
  document.body.setAttribute('data-test-result','pass');
  }catch(e){document.body.setAttribute('data-test-result','fail');document.body.setAttribute('data-test-error',e.stack);document.getElementById('browser-result').textContent=String(e);}
  })();</script></body></html>`)

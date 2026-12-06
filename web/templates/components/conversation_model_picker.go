@@ -97,3 +97,14 @@ func pickerDefaultEffort(c models.LLMConfig) string {
 }
 
 func pickerModelName(c models.LLMConfig) string { return c.ModelDisplayName() }
+
+// pickerModelLabel is the model-only heading used inside the composer menu.
+func pickerModelLabel(c models.LLMConfig) string {
+	if metadata := c.DiscoveryMetadata(); metadata != nil && strings.TrimSpace(metadata.Name) != "" {
+		return metadata.Name
+	}
+	if c.Model != "" {
+		return c.Model
+	}
+	return c.Name
+}

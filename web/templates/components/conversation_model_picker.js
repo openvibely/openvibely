@@ -178,6 +178,7 @@
       (li) => ({
         id: li.dataset.value,
         name: li.dataset.pickerName || li.textContent.trim(),
+        displayName: li.dataset.pickerDisplayName || li.dataset.pickerModel || li.dataset.pickerName || li.textContent.trim(),
         model: li.dataset.pickerModel || "",
         provider: li.dataset.pickerProvider || "",
         connection: li.dataset.pickerConnection || li.dataset.pickerProvider || "",
@@ -627,13 +628,13 @@
       String(m.id === active.dataset.currentValue),
     );
     const copy = el("span", "ov-mp-copy");
-    copy.append(el("span", "ov-mp-name", m.name));
-    if (m.provider || m.detail)
+    copy.append(el("span", "ov-mp-name", m.displayName || m.name));
+    if (m.account || m.provider || m.detail)
       copy.append(
         el(
           "span",
           "ov-mp-detail",
-          m.detail || m.provider + (m.model ? " · " + m.model : ""),
+          m.detail || m.account || m.provider,
         ),
       );
     pick.append(copy);
@@ -745,7 +746,7 @@
     clear.hidden = !q;
     if (q) {
       const matches = all.filter((m) =>
-        (m.name + " " + m.provider + " " + m.model + " " + m.detail)
+        (m.name + " " + m.displayName + " " + m.account + " " + m.provider + " " + m.model + " " + m.detail)
           .toLowerCase()
           .includes(q),
       );
@@ -772,7 +773,6 @@
       const group = sortModelsByName(
         all.filter((m) => m.connection === activeTab),
       );
-      if (group[0]?.account) list.append(el("div", "ov-mp-empty", group[0].account));
       group.forEach((m) => row(m, list));
       if (!group.length)
         list.append(el("div", "ov-mp-empty", "No models for this provider"));
