@@ -830,7 +830,7 @@ func (h *Handler) remoteServerGroups(ctx context.Context) []layout.RemoteServer 
 				defer wg.Done()
 				projects := h.remoteProjects(ctx, userID, server)
 				conn := h.remoteHub().Get(userID, server.ID)
-				if s := h.remoteSessions.get(userID, server.ID); s != nil && !s.expired && conn != nil && !conn.ProjectionUnhealthy() {
+				if s := h.remoteSessions.get(userID, server.ID); s != nil && !s.expired && conn != nil && conn.Connected() {
 					groups[i] = &layout.RemoteServer{ID: server.ID, Name: server.Name, Projects: projects}
 				}
 			}(i, server)

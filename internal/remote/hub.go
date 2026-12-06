@@ -32,10 +32,9 @@ type Frame struct {
 
 const liveSubscriptionID = "hub-live"
 
-// silenceTimeout drops a socket that has sent no frame or ping for this long.
-// A remote pings every 15 seconds, so silence means the link is dead even when
-// no error arrives (power loss, Wi-Fi drop, sleep).
-var silenceTimeout = 60 * time.Second
+// silenceTimeout is measured from the last incoming frame, ping, or pong.
+// Heartbeats run every third of this window (5 seconds in production).
+var silenceTimeout = 15 * time.Second
 
 type connKey struct{ userID, serverID string }
 
@@ -193,19 +192,18 @@ type Conn struct {
 	onExpired func()
 	seq       atomic.Uint64
 
-	mu               sync.Mutex
-	ws               *websocket.Conn
-	writeGate        chan struct{}
-	ready            chan struct{}
-	pending          map[string]chan Frame
-	subs             map[string]*subscription
-	projectUpdates   sync.Mutex
-	projectionFailed bool
-	projectRevision  uint64
-	projections      map[string]*projectionEntry
-	version          string
-	machineType      string
-	down             bool
+	mu              sync.Mutex
+	ws              *websocket.Conn
+	writeGate       chan struct{}
+	ready           chan struct{}
+	pending         map[string]chan Frame
+	subs            map[string]*subscription
+	projectUpdates  sync.Mutex
+	projectRevision uint64
+	projections     map[string]*projectionEntry
+	version         string
+	machineType     string
+	down            bool
 }
 
 func (c *Conn) ServerID() string { return c.serverID }
@@ -308,6 +306,7 @@ func (c *Conn) session() (expired bool, err error) {
 	ws, resp, err := websocket.Dial(dialCtx, c.wsURL, &websocket.DialOptions{
 		HTTPHeader:     c.header(),
 		OnPingReceived: func(context.Context, []byte) bool { heard(); return true },
+		OnPongReceived: func(context.Context, []byte) { heard() },
 		HTTPClient:     c.httpClient(),
 		Subprotocols:   []string{"openvibely-live"},
 	})
@@ -336,7 +335,6 @@ func (c *Conn) session() (expired bool, err error) {
 	c.version = hello.Version
 	c.machineType = machinetype.Normalize(hello.MachineType)
 	c.down = false
-	c.projectionFailed = false
 	for _, entry := range c.projections {
 		entry.next = time.Time{}
 	}
@@ -344,28 +342,14 @@ func (c *Conn) session() (expired bool, err error) {
 	c.mu.Unlock()
 	defer c.disconnected()
 	c.changed()
+	heard()
+	watchCtx, stopWatch := context.WithCancel(c.ctx)
+	defer stopWatch()
+	go monitorSocket(watchCtx, ws, &lastHeard, silenceTimeout)
 	if err := wsjson.Write(c.ctx, ws, map[string]any{"op": "live", "id": liveSubscriptionID, "project_id": models.AllProjectsID, "local_only": true}); err != nil {
 		return false, err
 	}
-	heard()
-	timeout := silenceTimeout
-	watchCtx, stopWatch := context.WithCancel(c.ctx)
-	defer stopWatch()
-	go func() {
-		tick := time.NewTicker(timeout / 4)
-		defer tick.Stop()
-		for {
-			select {
-			case <-watchCtx.Done():
-				return
-			case <-tick.C:
-				if time.Since(time.Unix(0, lastHeard.Load())) > timeout {
-					ws.CloseNow()
-					return
-				}
-			}
-		}
-	}()
+
 	for {
 		var f Frame
 		err := wsjson.Read(c.ctx, ws, &f)
@@ -374,6 +358,36 @@ func (c *Conn) session() (expired bool, err error) {
 		}
 		heard()
 		c.dispatch(f)
+	}
+}
+
+// monitorSocket owns connection health. A single slow application request does
+// not affect it. Keep at most one ping in flight, while the independent timer
+// still observes other traffic if that ping's pong never arrives.
+func monitorSocket(ctx context.Context, ws *websocket.Conn, lastHeard *atomic.Int64, timeout time.Duration) {
+	tick := time.NewTicker(timeout / 3)
+	defer tick.Stop()
+	var pingDone chan error
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case err := <-pingDone:
+			pingDone = nil
+			if err != nil {
+				ws.CloseNow()
+				return
+			}
+		case <-tick.C:
+			if time.Since(time.Unix(0, lastHeard.Load())) > timeout {
+				ws.CloseNow()
+				return
+			}
+			if pingDone == nil {
+				pingDone = make(chan error, 1)
+				go func(done chan<- error) { done <- ws.Ping(ctx) }(pingDone)
+			}
+		}
 	}
 }
 
@@ -564,16 +578,12 @@ func (c *Conn) waitReady(ctx context.Context) error {
 
 // Call runs one read on the remote server.
 func (c *Conn) Call(ctx context.Context, read Read) (Result, error) {
-	result, err := c.request(ctx, map[string]any{"op": "read", "read": read}, 60*time.Second)
-	if err == nil && resultError(result) == nil {
-		c.liveReadSucceeded()
-	}
-	return result, err
+	return c.request(ctx, map[string]any{"op": "read", "read": read}, 60*time.Second)
 }
 
 // Act runs one named action on the remote server.
 func (c *Conn) Act(ctx context.Context, action Action) (Result, error) {
-	if c.ProjectionUnhealthy() {
+	if !c.Connected() {
 		return Result{}, ErrUnavailable
 	}
 	return c.request(ctx, map[string]any{"op": "action", "action": action}, 15*time.Minute)

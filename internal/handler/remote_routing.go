@@ -163,11 +163,11 @@ func (h *Handler) remoteSignedIn(ctx context.Context, server string) bool {
 	return s != nil && !s.expired && h.remoteHub().Get(userID, server) != nil
 }
 
-// remoteDown reports a signed-in server whose socket is not open or whose
-// application reads have stopped answering.
+// remoteDown reports a signed-in server whose socket is not open.
+// Individual request timeouts do not determine connection availability.
 func (h *Handler) remoteDown(ctx context.Context, server string) bool {
 	conn := h.remoteHub().Get(principalUserID(ctx), server)
-	return conn != nil && conn.ProjectionUnhealthy()
+	return conn != nil && !conn.Connected()
 }
 
 // waitingServers maps the names of enabled saved servers that are not connected, by ID.
