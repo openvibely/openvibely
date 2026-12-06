@@ -282,6 +282,9 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 	p, err := h.llmConfigRepo.AttachProviderConnection(c.Request().Context(), cfg.ID, name)
 	if err != nil {
 		_ = h.llmConfigRepo.Delete(c.Request().Context(), cfg.ID)
+		if errors.Is(err, persistence.ErrProviderNameConflict) {
+			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		}
 		return err
 	}
 	if setupKey != "" {
