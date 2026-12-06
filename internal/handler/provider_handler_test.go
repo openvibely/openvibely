@@ -337,3 +337,32 @@ func TestProviderUnifiedSettingsSave(t *testing.T) {
 	require.Equal(t, "saved-key", cfg.APIKey)
 	require.True(t, cfg.IsDefault)
 }
+
+func TestProviderSettingsOutputControlVisibility(t *testing.T) {
+	for _, tc := range []struct {
+		provider string
+		want     bool
+	}{
+		{"openai", false}, {"anthropic", false}, {"gemini", false}, {"vllm", true}, {"ollama", true},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			h, e, repo := setupTestHandler(t)
+			h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) {
+				return []models.DiscoveredModel{{ID: "test-model", Visible: true, MaxOutputTokens: 128000}}, nil
+			}
+			rec := postForm(e, "/providers", url.Values{"name": {"Test"}, "provider": {tc.provider}, "auth_method": {"api_key"}, "api_key": {"test-key"}, "base_url": {"http://localhost:8000/v1"}})
+			require.Equal(t, 303, rec.Code, rec.Body.String())
+			ps, err := repo.ListProviderConnections(t.Context())
+			require.NoError(t, err)
+			require.Len(t, ps, 1)
+			details := htmxGet(e, "/providers/"+ps[0].ID+"/settings")
+			require.Equal(t, 200, details.Code)
+			var payload struct {
+				Models []providerSettingsModel `json:"models"`
+			}
+			require.NoError(t, json.Unmarshal(details.Body.Bytes(), &payload))
+			require.NotEmpty(t, payload.Models)
+			require.Equal(t, tc.want, payload.Models[0].SupportsOutputLimit)
+		})
+	}
+}

@@ -193,6 +193,7 @@
     form.querySelector('[data-model-temperature]').hidden = !model.supports_temperature;
     form.querySelector('[data-model-reasoning]').hidden = !model.efforts?.length;
     form.querySelector('[data-model-speed]').hidden = !model.supports_fast;
+    form.querySelector('[data-model-output-limit]').hidden = !model.supports_output_limit;
     form.querySelectorAll('[data-setting]').forEach(input => {
       input.disabled = input.closest('label').hidden;
       if (input.type === 'checkbox') input.checked = !!model[input.dataset.setting];
