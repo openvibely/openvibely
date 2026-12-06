@@ -28,11 +28,11 @@ func TestBrowserFunctional_ConversationLoadingMeasurements(t *testing.T) {
 	if err := os.MkdirAll(out, 0755); err != nil {
 		t.Fatal(err)
 	}
-	var schedule, models bytes.Buffer
+	var schedule, providers bytes.Buffer
 	if err := Schedule(nil, nil, nil, 0, nil, nil).Render(context.Background(), &schedule); err != nil {
 		t.Fatal(err)
 	}
-	if err := ProvidersPage(nil, "", nil).Render(context.Background(), &models); err != nil {
+	if err := ProvidersPage(nil, "", nil).Render(context.Background(), &providers); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -43,8 +43,8 @@ func TestBrowserFunctional_ConversationLoadingMeasurements(t *testing.T) {
 		switch r.URL.Path {
 		case "/schedule":
 			w.Write(schedule.Bytes())
-		case "/models":
-			w.Write(models.Bytes())
+		case "/providers":
+			w.Write(providers.Bytes())
 		case "/blank":
 			w.Write([]byte("<!doctype html><title>Blank</title>"))
 		default:
@@ -52,7 +52,7 @@ func TestBrowserFunctional_ConversationLoadingMeasurements(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	for _, page := range []string{"schedule", "models"} {
+	for _, page := range []string{"schedule", "providers"} {
 		runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL+"/blank", "renderer-measurement-"+page, func(b *composerFocusCDP) {
 			b.call("Network.enable", nil, nil)
 			b.call("Network.setCacheDisabled", map[string]any{"cacheDisabled": true}, nil)
@@ -99,7 +99,7 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 		switch r.URL.Path {
 		case "/schedule":
 			component = Schedule(nil, nil, nil, 0, nil, nil)
-		case "/models":
+		case "/providers":
 			if r.Header.Get("HX-Request") == "true" {
 				component = ProvidersContent(nil)
 			} else {
@@ -142,12 +142,12 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	for _, entry := range []string{"/schedule", "/models", "/chat", "/tasks/lazy-task", "/alerts", "/alerts?closed", "/organization", "/models?preview"} {
+	for _, entry := range []string{"/schedule", "/providers", "/chat", "/tasks/lazy-task", "/alerts", "/alerts?closed", "/organization", "/providers?preview"} {
 		t.Run(entry, func(t *testing.T) {
 			before := requests.Load()
 			initial := entry
 			if strings.HasPrefix(entry, "/alerts") {
-				initial = "/models"
+				initial = "/providers"
 			}
 			runComposerFocusCDP(t, chatNavigationChromePath(t), server.URL+initial, "lazy-renderer", func(b *composerFocusCDP) {
 				defer func() {
@@ -168,7 +168,7 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 					}
 					return
 				}
-				if entry == "/models?preview" {
+				if entry == "/providers?preview" {
 					b.waitFor("viewer ready", `String(!!window.OVFileViewer)`, "true")
 					b.evaluate(`window.OVFileViewer.open('/fixture/preview.md');'opened'`)
 					b.waitFor("renderer requested", `String(!!document.querySelector('script[src*="conversation-renderer.js"]'))`, "true")
@@ -204,7 +204,7 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 					b.waitFor("reopened alert", `document.querySelector('[data-alert-detail-container]')?.dataset.alertDetailState||''`, "loaded")
 					b.waitFor("alert code and copy control", `String(!!document.querySelector('[data-alert-markdown] pre code') && !!document.querySelector('[data-alert-markdown] .code-copy-btn'))`, "true")
 				} else {
-					if entry == "/models" || entry == "/schedule" {
+					if entry == "/providers" || entry == "/schedule" {
 						if got := b.evaluate("typeof window.renderChatMarkdown"); got != "undefined" {
 							t.Fatalf("%s loaded renderer: %s", entry, got)
 						}
@@ -221,7 +221,7 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 						}
 						// Restore serialized HTML while the first asset request is still pending.
 						b.waitFor("Chat URL committed", "location.pathname", "/chat")
-						b.evaluateAwait(`window.openVibelyNavigate('/models').then(()=>"away")`)
+						b.evaluateAwait(`window.openVibelyNavigate('/providers').then(()=>"away")`)
 						b.evaluate(`history.back();'back while loading'`)
 						b.waitFor("pending history transcript", "String(!!document.getElementById('chat-messages'))", "true")
 					}
@@ -231,8 +231,8 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 					if got := b.evaluate(`String(!!document.querySelector('.chat-stream-content pre code'))`); got != "true" {
 						t.Fatal("code missing")
 					}
-					b.evaluate(`window.openVibelyNavigate('/models');'navigating'`)
-					b.waitFor("models navigation", "location.pathname", "/models")
+					b.evaluate(`window.openVibelyNavigate('/providers');'navigating'`)
+					b.waitFor("providers navigation", "location.pathname", "/providers")
 					b.evaluate(`history.back();'back'`)
 					b.waitFor("history Markdown", `document.querySelector('.chat-stream-content strong')?.textContent||''`, "Rendered first")
 					b.waitFor("history copy control", `String(!!document.querySelector('.chat-stream-content .code-copy-btn'))`, "true")

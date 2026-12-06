@@ -806,7 +806,7 @@ func TestBrowserFunctional_SidebarContextSearch(t *testing.T) {
 		b.waitFor("query remains visible", `String(toggle.getAttribute('aria-expanded')==='true' && document.querySelector('[data-task-list-row="search-two"]').hidden)`, "true")
 		b.evaluate(`document.getElementById('task-list-search-clear').click();'clear'`)
 		b.waitFor("clear restores tasks and focus", `String(!document.querySelector('[data-task-list-row="search-two"]').hidden && document.activeElement===search)`, "true")
-		b.evaluate(`document.getElementById('main-content').innerHTML='<div id="models-container"></div>';window.syncAppearanceSettings();'settings'`)
+		b.evaluate(`document.getElementById('main-content').innerHTML='<div id="providers-container"></div>';window.syncAppearanceSettings();'settings'`)
 		b.waitFor("settings search scope", `search.getAttribute('aria-label')`, "Search settings")
 		b.evaluate(`document.querySelector('#appearance-settings-nav details').open=false;toggle.click();search.value='themes';search.dispatchEvent(new Event('input'));'settings filter'`)
 		b.waitFor("settings child match expands parent", `String(search.getBoundingClientRect().height>0 && document.querySelector('#appearance-settings-nav details').open && !document.querySelector('#appearance-settings-nav [data-settings-link="themes"]').hidden && document.querySelector('#appearance-settings-nav [data-settings-link="layout"]').hidden && !document.querySelector('[data-task-list-row="search-two"]').hidden)`, "true")
