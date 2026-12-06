@@ -229,6 +229,9 @@ templ ProviderModalStyle() {
  .provider-settings-modal .form-control {margin-bottom:.5rem;}
  .provider-settings-modal .label {padding:.25rem 0;}
  .provider-settings-modal input,.provider-settings-modal select {min-width:0;}
+ .provider-settings-modal input[type="number"] {appearance:textfield;-moz-appearance:textfield;}
+ .provider-settings-modal input[type="number"]::-webkit-inner-spin-button,.provider-settings-modal input[type="number"]::-webkit-outer-spin-button {-webkit-appearance:none;margin:0;}
+ .provider-settings-modal [data-searchable-selector-option] > .ov-badge-default {margin-left:auto;flex-shrink:0;}
  .provider-settings-modal [data-searchable-selector-trigger] {display:flex;align-items:center;}
  .provider-section-body {flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:.25rem 1rem .5rem 0;}
  .provider-tabs {display:flex;flex-shrink:0;margin-bottom:.75rem;}
