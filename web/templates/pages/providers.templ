@@ -136,7 +136,7 @@ templ ProvidersContent(connections []models.ProviderConnection, options ...bool)
 						}
 					</div>
 					<label class="form-control w-full" data-provider-auth><span class="label-text mb-2">Authentication</span><select class="select select-bordered w-full" name="auth_method" onchange="window.ovProviderForm(this.form)"><option value="oauth">OAuth</option><option value="api_key">API key</option></select></label></div>
-					<label class="form-control w-full"><span class="label-text mb-2" data-provider-name-label>Name (optional)</span><input class="input input-bordered w-full" name="name" placeholder="OpenVibely" maxlength="160"/></label>
+					<label class="form-control w-full provider-name-field"><span class="label-text mb-2" data-provider-name-label>Name (optional)</span><input class="input input-bordered w-full" name="name" placeholder="OpenVibely" maxlength="160"/></label>
 					<label class="form-control w-full hidden" data-provider-key><span class="label-text mb-2">API key</span>@components.SecretInput(components.SecretInputConfig{ID:"provider-create-key", Name:"api_key", Class:"input input-bordered w-full pr-10 font-mono text-xs", AutoComplete:"off", AriaLabel:"Toggle API key visibility"})</label>
 					<label class="form-control w-full hidden" data-provider-endpoint><span class="label-text mb-2">Local server URL</span><input name="base_url" class="input input-bordered w-full" placeholder="http://localhost:1234/v1"/></label>
 					@ProviderOAuthControls()
@@ -180,10 +180,14 @@ templ ProviderEditModal(p models.ProviderConnection) {
     <div class="tabs tabs-bordered provider-tabs" role="tablist"><button type="button" class="tab tab-active" role="tab" aria-selected="true" onclick="window.ovProviderTab(this, 'connection')">Provider</button><button type="button" class="tab" role="tab" aria-selected="false" onclick="window.ovProviderTab(this, 'models')">Models</button></div>
     <div class="provider-section-body">
      <section data-provider-section="connection">
-      <label class="form-control"><span class="label label-text">Provider</span><input class="input input-bordered w-full" value={ providerConnectionLabel(p) } readonly/></label>
-      <label class="form-control"><span class="label label-text">Name</span><input class="input input-bordered w-full" name="name" value={ p.Name } required maxlength="160"/></label>
+      <div class="provider-auth-grid">
+       <label class="form-control"><span class="label label-text">Provider</span><input class="input input-bordered w-full" value={ providerConnectionLabel(p) } readonly/></label>
+       if p.Provider==models.ProviderOpenAI || p.Provider==models.ProviderAnthropic || p.Provider==models.ProviderGemini {
+        <label class="form-control" data-provider-auth><span class="label label-text">Authentication</span><select name="auth_method" class="select select-bordered w-full" onchange="window.ovProviderEditAuth(this.form)"><option value="oauth">OAuth</option><option value="api_key">API key</option></select></label>
+       }
+      </div>
+      <label class="form-control provider-name-field"><span class="label label-text">Name</span><input class="input input-bordered w-full" name="name" value={ p.Name } required maxlength="160"/></label>
       if p.Provider==models.ProviderOpenAI || p.Provider==models.ProviderAnthropic || p.Provider==models.ProviderGemini {
-       <label class="form-control"><span class="label label-text">Authentication</span><select name="auth_method" class="select select-bordered" onchange="window.ovProviderEditAuth(this.form)"><option value="oauth">OAuth</option><option value="api_key">API key</option></select></label>
        @ProviderOAuthControls()
        <div class="form-control" data-provider-key><label class="label label-text" for={ "provider-key-"+p.ID }>API key</label>@components.SecretInput(components.SecretInputConfig{ID:"provider-key-"+p.ID, Name:"api_key", Class:"input input-bordered w-full pr-10 font-mono text-xs", AutoComplete:"off", AriaLabel:"Toggle API key visibility"})</div>
       } else if p.AuthMethod==models.AuthMethodOAuth {
@@ -244,6 +248,8 @@ templ ProviderModalStyle() {
  .provider-footer {flex-shrink:0;margin-top:1rem;padding-top:1rem;border-top:1px solid var(--fallback-b3, oklch(var(--b3)));}
  .provider-account-identity {display:flex;align-items:center;flex-wrap:wrap;gap:.625rem;min-width:0;overflow-wrap:anywhere;}
  .provider-oauth-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.5rem;}
+ .provider-section-body > section {max-width:36rem;}
+ .provider-name-field {max-width:17.5rem;}
  .provider-auth-grid {display:grid;grid-template-columns:minmax(0,1fr);gap:0 1rem;}
  @media(min-width:641px){.provider-auth-grid:has(>[data-provider-auth]:not(.hidden)){grid-template-columns:repeat(2,minmax(0,1fr));}}
  .provider-settings-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;align-items:start;}
