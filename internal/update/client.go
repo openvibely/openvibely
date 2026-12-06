@@ -316,11 +316,13 @@ func (c *Client) CheckIfDue(ctx context.Context, current CurrentBuild) (*Verifie
 		state.Cached = nil
 	}
 	state.LastSuccessfulCheck, state.Failures, state.NextAttempt = now, 0, now.Add(24*time.Hour+c.cfg.Random(time.Hour))
-	saveErr := c.saveState(state)
-	if installIDPersistenceFailed {
-		saveErr = nil
+	// The install ID is part of state, so this save also retries a failed
+	// install-ID write. A failure here means rollback protection is not durable
+	// and the release must not be reported as successfully checked.
+	if err := c.saveState(state); err != nil {
+		return nil, true, err
 	}
-	return verified, true, saveErr
+	return verified, true, nil
 }
 
 func (c *Client) cachedReleaseForCurrent(state persistedClientState, current CurrentBuild, now time.Time) *VerifiedRelease {
