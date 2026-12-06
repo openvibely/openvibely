@@ -3,7 +3,7 @@
   if (!root) return;
   const actionURL = path => window.cardCollectionActionURL ? window.cardCollectionActionURL(root, path) : path;
   const status = (form, message) => {
-    const connected = message === 'Connected' || message === 'Connected. Save to apply.' || (message === 'Using saved connection.' && form._connected);
+    const connected = message === 'Connected' || message === 'Connected. Save to apply.' || (form._existingConnection && form._connected);
     const identity = form.querySelector('[data-provider-account]');
     if (identity) identity.textContent = connected ? (message === 'Connected. Save to apply.' ? 'Newly connected account' : (form._accountLabel || form.elements.name?.value || 'Connected account')) : 'No account connected';
     form.querySelector('[data-provider-connected]')?.classList.toggle('hidden', !connected);
