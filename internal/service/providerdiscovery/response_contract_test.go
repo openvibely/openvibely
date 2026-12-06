@@ -6,6 +6,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/openvibely/openvibely/internal/llm/contextlimits"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/stretchr/testify/require"
 )
@@ -110,9 +111,9 @@ func TestCompatibleNestedCapabilitiesStillSupported(t *testing.T) {
 	require.False(t, *list[0].SupportsTemperature)
 }
 
-// Updating snapshots is an explicit maintenance operation using sanitized,
-// reviewed fixtures, never the developer's live credentials.
-func TestBundledSnapshotsMatchCapturedResponses(t *testing.T) {
+// Bootstrap facts must track captured provider responses, subject to explicit
+// app restrictions and conservative account entitlements.
+func TestBundledCatalogMatchesCapturedResponses(t *testing.T) {
 	for name, cfg := range map[string]models.LLMConfig{
 		"openai":     {Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "fixture"},
 		"anthropic":  {Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "fixture"},
@@ -120,29 +121,56 @@ func TestBundledSnapshotsMatchCapturedResponses(t *testing.T) {
 		"openvibely": {Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "fixture", BaseURL: "https://openvibely.ai/inference/v1"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			want := fixtureCatalog(t, name, cfg)
-			// Bootstrap menus must not expose hidden/internal entries. Raw Gemini
-			// variants remain in the response fixture; grouped entries carry routing.
-			visible := want[:0]
-			for _, m := range want {
-				if m.Visible {
-					visible = append(visible, m)
+			live := fixtureCatalog(t, name, cfg)
+			bundled := Bundled(cfg)
+			count := 0
+			for _, want := range live {
+				if !want.Visible {
+					continue
 				}
+				count++
+				got := catalogModel(t, bundled, want.ID)
+				require.Equal(t, want.ContextWindow, got.ContextWindow, want.ID)
+				require.Equal(t, want.MaxOutputTokens, got.MaxOutputTokens, want.ID)
+				require.Equal(t, want.MaxContextWindow, got.MaxContextWindow, want.ID)
+				if want.ReasoningEfforts != nil {
+					levels := make([]string, 0, len(want.ReasoningEfforts))
+					for _, e := range want.ReasoningEfforts {
+						if cfg.Provider != models.ProviderOpenAI || e != "ultra" {
+							levels = append(levels, e)
+						}
+					}
+					require.Equal(t, levels, got.ReasoningEfforts, want.ID)
+				}
+				// Anthropic does not supply defaults; Neon High is Google's account default.
+				if want.DefaultEffort != "" && want.ID != "gemini-4-neon" {
+					require.Equal(t, want.DefaultEffort, got.DefaultEffort, want.ID)
+				}
+				if want.SupportsSearch != nil {
+					require.Equal(t, want.SupportsSearch, got.SupportsSearch, want.ID)
+				}
+				if want.SupportsCompaction != nil {
+					require.Equal(t, want.SupportsCompaction, got.SupportsCompaction, want.ID)
+				}
+				if want.SupportsTemperature != nil {
+					require.Equal(t, want.SupportsTemperature, got.SupportsTemperature, want.ID)
+				}
+				require.Equal(t, want.EffortModels, got.EffortModels, want.ID)
+				require.Equal(t, want.ManagedCapabilities, got.ManagedCapabilities, want.ID)
+				require.Equal(t, want.InputModalities, got.InputModalities, want.ID)
 			}
-			if os.Getenv("OV_UPDATE_PROVIDER_SNAPSHOTS") == "1" {
-				b, err := json.MarshalIndent(visible, "", "  ")
-				require.NoError(t, err)
-				require.NoError(t, os.WriteFile("snapshots/"+name+".json", append(b, '\n'), 0644))
-				return // go:embed is refreshed on the next build.
-			}
-			require.Equal(t, visible, Bundled(cfg))
+			require.Len(t, bundled, count)
 			first := Bundled(cfg)
 			first[0].Name = "mutated"
-			require.NotEqual(t, "mutated", Bundled(cfg)[0].Name, "connections must not share mutable snapshots")
+			if len(first[0].ReasoningEfforts) > 0 {
+				first[0].ReasoningEfforts[0] = "mutated"
+			}
+			if first[0].SupportsThinking != nil {
+				*first[0].SupportsThinking = false
+			}
+			require.Equal(t, bundled, Bundled(cfg), "connections cannot mutate the shared catalog")
 		})
 	}
-	require.Empty(t, snapshotName(models.LLMConfig{Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey}))
-	require.Empty(t, snapshotName(models.LLMConfig{Provider: models.ProviderGemini, AuthMethod: models.AuthMethodAPIKey}))
 	require.Empty(t, Bundled(models.LLMConfig{Provider: models.ProviderOpenAICompatible, PresetSlug: "custom"}))
 }
 
@@ -187,4 +215,41 @@ func TestLegacyCompatibleReasoningDoesNotUseManagedSchema(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, list[0].ManagedCapabilities)
 	require.Nil(t, list[0].SupportsThinking)
+}
+
+func TestCatalogFallbackPreservesAppPolicyAndProviderScope(t *testing.T) {
+	openai := models.LLMConfig{Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth}
+	sol := catalogModel(t, Bundled(openai), "gpt-6.2-sol")
+	require.NotContains(t, sol.ReasoningEfforts, "ultra")
+	require.NotContains(t, sol.ServiceTiers, "ultrafast", "bootstrap cannot assume either account's entitlement")
+	for _, m := range Bundled(openai) {
+		require.NotEqual(t, "gpt-5.6-sol", m.ID, "hidden models must not be bootstrap choices")
+	}
+	direct, _ := models.LookupModel(models.ProviderOpenAI, "gpt-6.2-sol")
+	managed := catalogModel(t, Bundled(models.LLMConfig{Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodOAuth}), "gpt-6.2-sol")
+	require.Equal(t, 500000, direct.ContextWindow)
+	require.Equal(t, 1050000, managed.ContextWindow)
+	require.Equal(t, 8192, managed.MaxOutputTokens)
+	_, ok := models.LookupModel(models.ProviderOpenAICompatible, "gpt-6.2-sol")
+	require.False(t, ok, "arbitrary compatible servers must not inherit OV facts")
+	// Direct Anthropic capacity is a fact; opting into it is a separate app setting.
+	claude := models.LLMConfig{Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodOAuth, Model: "claude-haiku-5-5", ProviderConnectionID: "work"}
+	m := catalogModel(t, Bundled(claude), claude.Model)
+	require.Equal(t, 1000000, m.ContextWindow)
+	raw, err := json.Marshal(m)
+	require.NoError(t, err)
+	claude.DiscoveredModelJSON = string(raw)
+	claude.ProviderContextWindow = m.ContextWindow
+	require.Equal(t, 200000, contextlimits.Resolve(claude).EffectiveInputWindow)
+	claude.ContextWindow = 1000000
+	require.Equal(t, 1000000, contextlimits.Resolve(claude).EffectiveInputWindow)
+	require.True(t, *m.SupportsSearch)
+	require.True(t, *m.SupportsCompaction)
+	// Mutating one connection's nested metadata cannot alter the next fallback.
+	cfg := models.LLMConfig{Provider: models.ProviderGemini, AuthMethod: models.AuthMethodOAuth, OAuthRefreshToken: "ov-gemini-v1:eyJhY2NvdW50X3R5cGUiOiJwZXJzb25hbCJ9"}
+	neon := catalogModel(t, Bundled(cfg), "gemini-4-neon")
+	neon.EffortModels["high"] = "other-account"
+	require.Equal(t, "gemini-4-neon-high", catalogModel(t, Bundled(cfg), "gemini-4-neon").EffortModels["high"])
+	managed.ManagedCapabilities.Reasoning.SupportedEfforts[0] = "mutated"
+	require.Equal(t, "low", catalogModel(t, Bundled(models.LLMConfig{Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodAPIKey}), "gpt-6.2-sol").ManagedCapabilities.Reasoning.SupportedEfforts[0])
 }

@@ -1,54 +1,47 @@
 package providerdiscovery
 
 import (
-	"embed"
-	"encoding/json"
+	"sort"
 
 	"github.com/openvibely/openvibely/internal/models"
 	gemini "github.com/openvibely/openvibely/pkg/gemini_client"
 )
 
-// Snapshots use the same schema as the per-connection persistent cache.
-//
-//go:embed snapshots/*.json
-var snapshots embed.FS
-
-func snapshotName(cfg models.LLMConfig) string {
-	if cfg.Provider == models.ProviderOpenAICompatible && cfg.PresetSlug == "openvibely" {
-		return "openvibely"
-	}
-	if cfg.AuthMethod != models.AuthMethodOAuth {
-		return ""
-	}
-	switch cfg.Provider {
-	case models.ProviderOpenAI:
-		return "openai"
-	case models.ProviderAnthropic:
-		return "anthropic"
-	case models.ProviderGemini:
-		if gemini.OAuthAuthMethod(cfg.OAuthRefreshToken) == "consumer" {
-			return "gemini"
-		}
-	}
-	return ""
-}
-
-// Bundled is a conservative bootstrap catalog. Once an account has returned a
-// catalog, only its persisted snapshot may be used during an outage.
+// Bundled uses the maintained Go catalog. A successful account-specific cache
+// always takes precedence; this bootstrap list does not establish account access.
 func Bundled(cfg models.LLMConfig) []models.DiscoveredModel {
 	var out []models.DiscoveredModel
-	if name := snapshotName(cfg); name != "" {
-		if raw, err := snapshots.ReadFile("snapshots/" + name + ".json"); err == nil && json.Unmarshal(raw, &out) == nil && len(out) > 0 {
-			return out
-		}
-	}
-	out = nil
-	for _, m := range models.ProviderModels(cfg.Provider) {
-		if !models.BuiltInModelSupportedForAuth(cfg.Provider, m.ID, cfg.AuthMethod) {
+	for _, spec := range models.ProviderModels(cfg.Provider) {
+		if spec.PresetSlug != cfg.PresetSlug && (spec.PresetSlug != "" || cfg.Provider == models.ProviderOpenAICompatible) {
 			continue
 		}
-		out = append(out, models.DiscoveredModel{ID: m.ID, Name: m.Label, Visible: true, ContextWindow: m.ContextWindow, MaxOutputTokens: m.MaxOutputTokens, ReasoningEfforts: m.ReasoningEfforts, DefaultEffort: m.DefaultReasoningEffort, SupportsTemperature: boolptr(m.SupportsTemperature), SupportsSearch: boolptr(m.SupportsWebSearch), SupportsCompaction: boolptr(m.SupportsNativeCompaction)})
+		if !models.BuiltInModelSupportedForAuth(cfg.Provider, spec.ID, cfg.AuthMethod) {
+			continue
+		}
+		// Personal Google OAuth has a different catalog from Code Assist/API keys.
+		oauthCatalog := cfg.AuthMethod == models.AuthMethodOAuth && (cfg.Provider != models.ProviderGemini || gemini.OAuthAuthMethod(cfg.OAuthRefreshToken) == "consumer")
+		if oauthCatalog && !spec.OAuthListed {
+			continue
+		}
+		efforts := spec.ReasoningEfforts
+		if oauthCatalog && spec.OAuthReasoningEfforts != nil {
+			efforts = spec.OAuthReasoningEfforts
+		}
+		contextWindow := spec.ContextWindow
+		if spec.CatalogContextWindow > 0 {
+			contextWindow = spec.CatalogContextWindow
+		}
+		out = append(out, models.DiscoveredModel{
+			ID: spec.ID, Name: spec.Label, Visible: true,
+			ContextWindow: contextWindow, MaxContextWindow: spec.MaxContextWindow, MaxOutputTokens: spec.MaxOutputTokens,
+			ReasoningEfforts: efforts, DefaultEffort: spec.DefaultReasoningEffort,
+			SupportsTemperature: boolPtr(spec.SupportsTemperature), SupportsSearch: boolPtr(spec.SupportsWebSearch), SupportsCompaction: boolPtr(spec.SupportsNativeCompaction),
+			SupportsThinking: spec.SupportsThinking, SupportsAdaptiveThinking: spec.SupportsAdaptiveThinking, CanDisableThinking: spec.CanDisableThinking,
+			SupportsStructuredOutputs: spec.SupportsStructuredOutputs, SupportsParallelTools: spec.SupportsParallelTools,
+			InputModalities: spec.InputModalities, ServiceTiers: spec.ServiceTiers, EffortModels: spec.EffortModels,
+			ManagedCapabilities: spec.ManagedCapabilities, Lifecycle: spec.Lifecycle, MinimumClientVersion: spec.MinimumClientVersion,
+		})
 	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
-func boolptr(v bool) *bool { return &v }
