@@ -182,3 +182,63 @@ func TestManagedGuestReadyOnFirstAttempt(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, providers[0].LastError)
 }
+
+func TestManagedGuestEarlyRenewalWithCachedCatalog(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		remaining  time.Duration
+		revoked    bool
+		wantIssued int
+	}{
+		{"fresh", 6 * time.Minute, false, 0},
+		{"near expiry", 4 * time.Minute, false, 1},
+		{"revoked near expiry", 4 * time.Minute, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			db := testutil.NewTestDB(t)
+			_, err := db.Exec(`DELETE FROM agent_configs`)
+			require.NoError(t, err)
+			repo := sqlite.NewLLMConfigRepo(db)
+			require.NoError(t, repo.BootstrapManagedGuest(ctx))
+			providers, err := repo.ListProviderConnections(ctx)
+			require.NoError(t, err)
+			p := providers[0]
+			cfg, err := repo.GetByID(ctx, p.ConfigID)
+			require.NoError(t, err)
+			token := "ovg_" + strings.Repeat("a", 43)
+			replacement := "ovg_" + strings.Repeat("b", 43)
+			ok, err := repo.UpdateCustomOAuthTokensIfRevision(ctx, cfg.ID, cfg.OAuthConfigRevision, token, "", time.Now().Add(tc.remaining).UnixMilli())
+			require.NoError(t, err)
+			require.True(t, ok)
+			tools := true
+			require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "free", Visible: true, IsFree: true, SupportsTools: &tools}}, "live"))
+			if tc.revoked {
+				ok, err = repo.MarkManagedGuestRevoked(ctx, cfg.ID, cfg.OAuthConfigRevision, token)
+				require.NoError(t, err)
+				require.True(t, ok)
+			}
+			issued := 0
+			client := &http.Client{Transport: guestRoundTrip(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == "/inference/guest/token" {
+					issued++
+					return guestResponse(200, fmt.Sprintf(`{"access_token":%q,"token_type":"Bearer","expires_in":2592000}`, replacement)), nil
+				}
+				require.Equal(t, "/inference/v1/models", r.URL.Path)
+				require.Equal(t, "Bearer "+replacement, r.Header.Get("Authorization"))
+				return guestResponse(200, `{"data":[{"id":"free","is_free":true,"supports_tools":true}]}`), nil
+			})}
+			require.NoError(t, SyncManagedGuest(ctx, repo, client))
+			require.Equal(t, tc.wantIssued, issued)
+			saved, err := repo.GetByID(ctx, cfg.ID)
+			require.NoError(t, err)
+			if tc.wantIssued == 1 {
+				require.Equal(t, replacement, saved.OAuthAccessToken)
+			} else {
+				require.Equal(t, token, saved.OAuthAccessToken)
+			}
+			require.NoError(t, SyncManagedGuest(ctx, repo, client))
+			require.Equal(t, tc.wantIssued, issued, "reuse the replacement on the next sync")
+		})
+	}
+}

@@ -126,7 +126,7 @@ func TestManagedGuestUpgradeRefreshesExistingModel(t *testing.T) {
 }
 
 func TestManagedGuestExpirationBetweenToolCalls(t *testing.T) {
-	for _, failure := range []string{"expired", "revoked", "unexpired", "retry-revoked"} {
+	for _, failure := range []string{"expired", "expiring", "revoked", "unexpired", "retry-revoked"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx := t.Context()
 			repo := teststores.New(t).Stores.LLMConfigs
@@ -166,20 +166,24 @@ func TestManagedGuestExpirationBetweenToolCalls(t *testing.T) {
 			})}, repo, cfg))
 			_, err = client.SendCompletions(ctx, "inspect", &openaiclient.CompletionsOptions{Model: "free", ManagedInference: true, SkipDefaultTools: true, MaxTurns: 3, MaxOutputTokens: 100, FinalizeRequest: finalize, ExtraTools: []openaiclient.ToolDefinition{{Name: "inspect", Description: "inspect", Parameters: json.RawMessage(`{"type":"object","properties":{}}`)}}, ToolExecutor: func(context.Context, string, json.RawMessage) (string, bool, error) {
 				if failure != "unexpired" {
-					ok, err := repo.UpdateCustomOAuthTokensIfRevision(ctx, cfg.ID, cfg.OAuthConfigRevision, cfg.OAuthAccessToken, "", time.Now().Add(-time.Minute).UnixMilli())
+					expiry := time.Now().Add(-time.Minute)
+					if failure == "expiring" {
+						expiry = time.Now().Add(time.Minute)
+					}
+					ok, err := repo.UpdateCustomOAuthTokensIfRevision(ctx, cfg.ID, cfg.OAuthConfigRevision, cfg.OAuthAccessToken, "", expiry.UnixMilli())
 					require.NoError(t, err)
 					require.True(t, ok)
 				}
 				return "checked", false, nil
 			}})
-			if failure == "expired" {
+			if failure == "expired" || failure == "expiring" {
 				require.NoError(t, err)
 			} else {
 				require.Error(t, err)
 			}
 			saved, loadErr := repo.GetByID(ctx, cfg.ID)
 			require.NoError(t, loadErr)
-			if failure == "expired" || failure == "retry-revoked" {
+			if failure == "expired" || failure == "expiring" || failure == "retry-revoked" {
 				require.Equal(t, 1, issued)
 				require.Equal(t, 3, calls)
 				require.Equal(t, replacement, saved.OAuthAccessToken)
