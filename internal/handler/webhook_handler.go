@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -241,12 +242,28 @@ func extractStringField(payload map[string]interface{}, keys ...string) string {
 	return ""
 }
 
+// webhookPlaceholderRe matches template placeholders with optional whitespace
+// inside the braces, e.g. {{event_type}} or {{ event_type }}.
+var webhookPlaceholderRe = regexp.MustCompile(`\{\{\s*(event_type|summary|name)\s*\}\}`)
+
+// renderWebhookTemplate substitutes known placeholders in tmpl, tolerating
+// interior whitespace inside the braces. Unknown placeholders are left as-is.
+func renderWebhookTemplate(tmpl, eventType, summary, name string) string {
+	return webhookPlaceholderRe.ReplaceAllStringFunc(tmpl, func(m string) string {
+		switch webhookPlaceholderRe.FindStringSubmatch(m)[1] {
+		case "event_type":
+			return eventType
+		case "summary":
+			return summary
+		default:
+			return name
+		}
+	})
+}
+
 func buildWebhookTaskTitle(endpoint *models.WebhookEndpoint, eventType, summary string) string {
 	if endpoint.TitleTemplate != "" {
-		title := endpoint.TitleTemplate
-		title = strings.ReplaceAll(title, "{{event_type}}", eventType)
-		title = strings.ReplaceAll(title, "{{summary}}", summary)
-		title = strings.ReplaceAll(title, "{{name}}", endpoint.Name)
+		title := renderWebhookTemplate(endpoint.TitleTemplate, eventType, summary, endpoint.Name)
 		if title != "" {
 			return title
 		}
@@ -285,10 +302,7 @@ func buildWebhookTaskPrompt(endpoint *models.WebhookEndpoint, eventType, summary
 
 	// Prompt template or default
 	if endpoint.PromptTemplate != "" {
-		prompt := endpoint.PromptTemplate
-		prompt = strings.ReplaceAll(prompt, "{{event_type}}", eventType)
-		prompt = strings.ReplaceAll(prompt, "{{summary}}", summary)
-		prompt = strings.ReplaceAll(prompt, "{{name}}", endpoint.Name)
+		prompt := renderWebhookTemplate(endpoint.PromptTemplate, eventType, summary, endpoint.Name)
 		sb.WriteString(prompt)
 		sb.WriteString("\n\n")
 	} else {

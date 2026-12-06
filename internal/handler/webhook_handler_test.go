@@ -302,6 +302,30 @@ func TestBuildWebhookTaskTitleTruncatesAtUTF8Boundary(t *testing.T) {
 	}
 }
 
+func TestBuildWebhookTaskTitle_SpacedPlaceholdersAreResolved(t *testing.T) {
+	endpoint := &models.WebhookEndpoint{Name: "Ops", TitleTemplate: "{{ event_type }}: {{ summary }} ({{name}})"}
+	got := buildWebhookTaskTitle(endpoint, "alert", "CPU 100%")
+	want := "alert: CPU 100% (Ops)"
+	if got != want {
+		t.Fatalf("buildWebhookTaskTitle() = %q, want %q", got, want)
+	}
+	if strings.Contains(got, "{{") {
+		t.Fatalf("buildWebhookTaskTitle() left unresolved placeholder: %q", got)
+	}
+}
+
+func TestBuildWebhookTaskPrompt_SpacedPlaceholdersAreResolved(t *testing.T) {
+	endpoint := &models.WebhookEndpoint{Name: "Ops", PromptTemplate: "Handle this {{ event_type }} from {{ name }}: {{ summary }}"}
+	got := buildWebhookTaskPrompt(endpoint, "alert", "CPU 100%", "{}")
+	want := "Handle this alert from Ops: CPU 100%\n\n"
+	if !strings.HasPrefix(got, want) {
+		t.Fatalf("buildWebhookTaskPrompt() = %q, want prefix %q", got, want)
+	}
+	if strings.Contains(got, "{{") {
+		t.Fatalf("buildWebhookTaskPrompt() left unresolved placeholder: %q", got)
+	}
+}
+
 func TestWebhookInbound_LongUnicodeSummaryPreservesTaskTitleUTF8(t *testing.T) {
 	wtc := newWebhookTestContext(t)
 	project := wtc.CreateProject().WithName("WH Unicode Summary").Build()
