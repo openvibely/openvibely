@@ -25,15 +25,34 @@ func TestProviderModalBrowserLayout(t *testing.T) {
 		t.Skip("Chrome unavailable")
 	}
 	var content bytes.Buffer
-	require.NoError(t, pages.ProvidersContent([]models.ProviderConnection{{ID: "local", Name: "MacBook", Provider: models.ProviderOpenAICompatible, PresetSlug: "vllm", AuthMethod: models.AuthMethodAPIKey}}).Render(t.Context(), &content))
+	require.NoError(t, pages.ProvidersContent([]models.ProviderConnection{
+		{ID: "local", Name: "MacBook", Provider: models.ProviderOpenAICompatible, PresetSlug: "vllm", AuthMethod: models.AuthMethodAPIKey},
+		{ID: "ov", Name: "OV", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely"},
+		{ID: "ollama", Name: "Ollama", Provider: models.ProviderOllama},
+		{ID: "lm", Name: "LM Studio", Provider: models.ProviderOpenAICompatible, PresetSlug: "lm_studio"},
+		{ID: "sg", Name: "SGLang", Provider: models.ProviderOpenAICompatible, PresetSlug: "sglang"},
+		{ID: "lite", Name: "LiteLLM", Provider: models.ProviderOpenAICompatible, PresetSlug: "litellm"},
+		{ID: "custom", Name: "Custom", Provider: models.ProviderOpenAICompatible, PresetSlug: "custom"},
+	}).Render(t.Context(), &content))
 	css, err := os.ReadFile("../../web/static/dist/app.css")
 	require.NoError(t, err)
 	utilities, err := os.ReadFile("../../web/static/dist/app-utilities.css")
 	require.NoError(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/model-provider-icons.js") {
+			w.Header().Set("Content-Type", "application/javascript")
+			http.ServeFile(w, r, "../../web/assets/model-provider-icons.js")
+			return
+		}
 		fmt.Fprint(w, `<!doctype html><html data-theme="dark"><head><style>`+string(css)+string(utilities)+`</style><style>body{padding:24px}.ov-modal-close{position:absolute;top:1.625rem;right:1.5rem;z-index:1210}</style></head><body>`+content.String()+`<div id="result"></div><script>
  (async()=>{try{
  const assert=(v,m)=>{if(!v)throw Error(m)};
+ for(const key of ['OpenVibely','Ollama','LM Studio','Local vLLM','SGLang','LiteLLM']) {
+ const node=[...document.querySelectorAll('[data-provider-icon]')].find(n=>n.dataset.providerIcon===key);
+ const holder=document.createElement('div');holder.innerHTML=window._ovModelProviderIcons[key];const expected=holder.firstElementChild;
+ assert(node?.querySelector('svg')?.innerHTML===expected.innerHTML,'shared icon missing: '+key);
+ }
+ assert(document.querySelector('[data-provider-card="custom"] [data-provider-icon] svg'),'custom endpoint lost fallback');
  window.fetch=async()=>({ok:true,json:async()=>({name:'MacBook',api_key:'fixture-key',base_url:'http://localhost:8000/v1',models:[{id:'local-model',label:'Qwen',is_default:true,temperature:0.7,context_window:32768,default_max_tokens:8192,compaction_threshold:24000,max_workers:0,effective:{max_workers:25,worker_timeout:1800},worker_timeout:0,auto_start_tasks:false,reasoning_effort:'',service_tier:'',supports_temperature:true,supports_output_limit:true,efforts:[]}]})});
  await window.ovProviderEdit('local');
  const dialog=document.getElementById('provider-edit-local'),form=dialog.querySelector('[data-provider-edit]');

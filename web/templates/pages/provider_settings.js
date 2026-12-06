@@ -1,6 +1,13 @@
 (() => {
   const root = document.getElementById('providers-container');
   if (!root) return;
+  root.querySelectorAll('[data-provider-icon]').forEach(icon => {
+    const svg = window._ovModelProviderIcons?.[icon.dataset.providerIcon];
+    if (svg) {
+      icon.innerHTML = svg;
+      icon.querySelector('svg')?.setAttribute('class', 'h-5 w-5');
+    }
+  });
   const actionURL = path => window.cardCollectionActionURL ? window.cardCollectionActionURL(root, path) : path;
   const status = (form, message) => {
     const connected = message === 'Connected' || message === 'Connected. Save to apply.' || (form._existingConnection && form._connected);
