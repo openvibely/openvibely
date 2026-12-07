@@ -263,6 +263,13 @@ func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 		}
 		var content templ.Component
 		switch r.URL.Path {
+		case "/conversation/model-options":
+			if err := components.ComposerModelOptions([]models.LLMConfig{
+				{ID: "model", Name: "Test model", Provider: models.ProviderOpenAI, Model: "test"},
+			}, "model").Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+			return
 		case "/agents":
 			content = templ.Raw(`<div id="agents-container">Agents</div>`)
 		case "/providers":
@@ -304,11 +311,12 @@ func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 				b.click(`#sidebar [data-settings-entry]`)
 				b.waitFor("workspace hidden in settings", `String(!!document.getElementById('agents-container') && !!window.originalPickerButton.closest('#settings-retained-workspace'))`, "true")
 				b.waitFor("picker dismissed", `String(document.getElementById('conversation-model-picker').hidden && window.originalPickerButton.getAttribute('aria-expanded')==='false')`, "true")
-				b.evaluate(`window.restoreSettingsWorkspace(false);window.ovModelPicker.open(window.originalPickerButton);'reopened'`)
+				// Restoring starts an asynchronous catalog refresh that disables the picker.
+				b.evaluateAwait(`(async()=>{window.restoreSettingsWorkspace(false);await window.originalPickerButton._ovModelState.catalogReady;window.ovModelPicker.open(window.originalPickerButton);return 'reopened';})()`)
 				b.waitFor("retained picker usable", `String(window.originalPickerButton.isConnected && !document.getElementById('conversation-model-picker').hidden)`, "true")
 				b.click(`#conversation-model-picker .ov-mp-rail-action`)
 				b.waitFor("manage providers gear dismisses picker and navigates to providers", `String(document.getElementById('conversation-model-picker').hidden && !!document.getElementById('providers-container') && !!window.originalPickerButton.closest('#settings-retained-workspace'))`, "true")
-				b.evaluate(`window.restoreSettingsWorkspace(false);window.ovModelPicker.open(window.originalPickerButton);'reopened-after-providers'`)
+				b.evaluateAwait(`(async()=>{window.restoreSettingsWorkspace(false);await window.originalPickerButton._ovModelState.catalogReady;window.ovModelPicker.open(window.originalPickerButton);return 'reopened-after-providers';})()`)
 				b.waitFor("picker reopens after returning from providers", `String(window.originalPickerButton.isConnected && !document.getElementById('conversation-model-picker').hidden)`, "true")
 				// Every shared menu consumes dismissal before Settings' capture handler.
 				windowClose := `window.ovModelPicker.close(false);`
@@ -325,7 +333,7 @@ func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 					b.waitFor(menu.name+" first click only dismisses", `String((`+menu.closed+`) && location.href===window.pickerOriginalURL && window.pickerNavigationRequests===0 && !document.getElementById('settings-retained-workspace'))`, "true")
 					b.click(`#sidebar [data-settings-entry]`)
 					b.waitFor(menu.name+" second click navigates", `String(!!document.getElementById('settings-retained-workspace'))`, "true")
-					b.evaluate(`window.restoreSettingsWorkspace(false);document.getElementById('dismiss-test')?.remove();'restored'`)
+					b.evaluateAwait(`(async()=>{window.restoreSettingsWorkspace(false);await window.originalPickerButton._ovModelState.catalogReady;document.getElementById('dismiss-test')?.remove();return 'restored';})()`)
 				}
 
 				// The same lifecycle must work without Settings or HTMX events.
@@ -587,7 +595,7 @@ func TestBrowserFunctional_SettingsRefreshesConversationModels(t *testing.T) {
 				b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
 				b.waitFor("model catalog refreshed", `String(!document.getElementById('settings-retained-workspace') && !!window.originalPicker.parentElement.querySelector('li[data-value="added"]'))`, "true")
 				b.evaluate(`window.ovModelPicker.open(window.originalPicker);'open models'`)
-				b.waitFor("new model visible in menu", `String(!document.getElementById('conversation-model-picker').hidden && document.querySelector('#conversation-model-picker .ov-mp-list').textContent.includes('Added in Settings'))`, "true")
+				b.waitFor("new model visible in menu", `String(!document.getElementById('conversation-model-picker').hidden && document.querySelector('#conversation-model-picker [data-model="added"] .ov-mp-name')?.textContent==='added')`, "true")
 				b.waitFor("draft and selection preserved", `String(document.querySelector('.chat-model-select')===window.originalPicker && window.originalPicker.dataset.currentValue==='model' && document.getElementById('picker-message').value==='Unsent draft')`, "true")
 				b.evaluate(`document.querySelector('#conversation-model-picker [data-model="added"]').click();'choose added model'`)
 				b.waitFor("new model can be selected", `document.querySelector('#picker-form [name="agent_id"]').value`, "added")
