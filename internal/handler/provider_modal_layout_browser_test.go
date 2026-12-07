@@ -55,7 +55,10 @@ func TestProviderModalBrowserLayout(t *testing.T) {
  assert(document.querySelector('[data-provider-card="custom"] [data-provider-icon] svg'),'custom endpoint lost fallback');
  for (const expected of [
  ['GPT-6.10-Astra','GPT-6.2-Astra','GPT-6.2-Sol','GPT-6.1-Sol','GPT-6-Astra','GPT-5.6-Luna'],
- ['Claude Fable 5.2','Claude Fable 5.1','Claude Fable 5','Claude Opus 5.5','Claude Opus 5'],
+ ['Claude Haiku 5.5','Claude Opus 5.5','Claude Sonnet 5.5','Claude Fable 5.2','Claude Fable 5.1','Claude Fable 5','Claude Opus 5','Claude Opus 4.8','Claude Haiku 4.5'],
+ ['claude-sonnet-4-6','claude-opus-4-5-20251101','claude-haiku-3-5-20241022'],
+ ['Claude Opus 4.6','claude-3-7-sonnet-20250219','Claude Haiku 3.5','claude-3-5-sonnet-20241022','claude-3-opus-20240229'],
+ ['Claude Sonnet 3.7','claude-3-5-haiku-20241022','Claude Opus 3','claude-2-1'],
  ['Qwen 3.5','Qwen 3','Qwen 2.5'],
  ['Local 1.10.2','Local 1.10.1','Local 1.2','Local 1'],
  ['Local ６．１０','Local 6.2'],
