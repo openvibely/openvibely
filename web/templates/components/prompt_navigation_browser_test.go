@@ -144,6 +144,10 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
         await until(()=>rail.children.length===50,id+' focused marker not removed');
         assert(document.activeElement===rail,id+' removed marker lost fallback focus');
         assert(!nav.querySelector('input') && nav.querySelectorAll('button').length===50,id+' unexpected navigation controls');
+        const composer=document.createElement('div');composer.style.height='150px';host.after(composer);
+        await until(()=>{const r=rail.getBoundingClientRect(),h=host.getBoundingClientRect();return Math.abs((r.top+r.bottom)/2-(h.top+composer.getBoundingClientRect().bottom)/2)<2},id+' rail not centered over transcript and composer');
+        composer.remove();
+        await until(()=>{const r=rail.getBoundingClientRect(),h=host.getBoundingClientRect();return Math.abs((r.top+r.bottom)/2-(h.top+h.bottom)/2)<2},id+' rail not recentered after composer removed');
         rail.children[12].click();
         await until(()=>Math.abs(messages.scrollTop-12*292)<5,id+' marker jump');
         host.style.width='380px';
