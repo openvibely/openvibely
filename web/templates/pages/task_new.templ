@@ -352,7 +352,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       // Preserve the saved identity even if navigation interrupts its lookup.
       model.value = saved.model;
       var option = Array.from(picker.parentElement.querySelectorAll('li[data-value]')).find(function(item) { return item.dataset.value === saved.model; });
-      if (option) setDetailsModel(pageRoot, saved.model, option.dataset.pickerName || option.textContent.trim());
+      if (option) setDetailsModel(pageRoot, saved.model, option.dataset.pickerDisplayName || option.dataset.pickerName || option.textContent.trim());
       if (picker.closest('form').dataset.destinationModelsPending === 'true') {
        pageRoot._pendingDraftModel = saved.model;
        return;
