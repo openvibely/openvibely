@@ -167,11 +167,12 @@ func TestRemotePluginPageOwnerIsolation(t *testing.T) {
 	require.NoError(t, owner.execRepo.Complete(context.Background(), started.ExecID, models.ExecCompleted, "Remote answer", "", 0, 0))
 	require.NoError(t, owner.taskRepo.UpdateStatus(context.Background(), started.TaskID, models.StatusCompleted))
 	for _, mode := range []string{"index", "window", "preview"} {
-		query := "&mode=" + mode
-		if mode != "index" {
-			query += "&anchor=" + analyzed.Result.ExecID
-		}
-		rec = request("GET", pluginAPI(instance, project, "/chat/thread/prompts")+query, "")
+		rec = promptNavigationResponse(t, h, models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID}), liveCommand{ProjectID: project, InstanceID: instance, Mode: mode, Anchor: func() string {
+			if mode == "index" {
+				return ""
+			}
+			return analyzed.Result.ExecID
+		}()})
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		if mode == "preview" {
 			require.Contains(t, rec.Body.String(), "Remote answer")

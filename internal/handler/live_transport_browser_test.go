@@ -63,6 +63,39 @@ frame(socket,{id,event:'retry'});sub.close();
 assert(timers.size===0,'closed subscription retained retry');
 `},
 
+		{name: "prompt_requests_use_shared_socket", script: `
+frame(sockets[0],{event:'ready'});
+const socket=sockets[0], scope={project_id:'p',task_id:'t'};
+let got, failed=false, aborted=false;
+openVibelyLive.promptNavigation(scope,'index','').then(value=>got=value);
+let cmd=socket.sent.at(-1);
+assert(cmd.op==='prompt_navigation' && cmd.project_id==='p' && cmd.mode==='index','wrong request');
+frame(socket,{id:cmd.id,event:'done',data:{items:[{id:'one'}]}});
+await Promise.resolve();
+assert(got.items[0].id==='one' && timers.size===0,'response not delivered or deadline leaked');
+const controller=new AbortController();
+openVibelyLive.promptNavigation(scope,'window','old',controller.signal).catch(error=>aborted=error.name==='AbortError');
+cmd=socket.sent.at(-1);controller.abort();
+assert(socket.sent.at(-1).op==='unsubscribe','abort did not cancel server work');
+frame(socket,{id:cmd.id,event:'done',data:{items:[]}});
+await Promise.resolve();assert(aborted && timers.size===0,'abort cleanup failed');
+openVibelyLive.promptNavigation(scope,'index','').catch(()=>failed=true);
+cmd=socket.sent.at(-1);frame(socket,{id:cmd.id,event:'error',data:'denied'});
+await Promise.resolve();assert(failed && timers.size===0,'failed request retained resources');
+let disconnected=false;
+openVibelyLive.promptNavigation(scope,'index','').catch(()=>disconnected=true);
+socket.close();await Promise.resolve();assert(disconnected,'disconnect left request hanging');
+fireTimer(delay=>delay<1000);frame(sockets[1],{event:'ready'});
+assert(!sockets[1].sent.some(c=>c.op==='prompt_navigation'),'stale request replayed');
+let recovered=false;
+openVibelyLive.promptNavigation(scope,'index','').then(()=>recovered=true);
+cmd=sockets[1].sent.at(-1);frame(sockets[1],{id:cmd.id,event:'done',data:{items:[]}});
+await Promise.resolve();assert(recovered && timers.size===0,'request after reconnect failed');
+let timedOut=false;
+openVibelyLive.promptNavigation(scope,'index','').catch(()=>timedOut=true);
+fireTimer(delay=>delay===35000);await Promise.resolve();assert(timedOut && timers.size===0,'deadline did not clean up');
+assert(sockets.length===2,'request created its own connection');
+`},
 		{name: "byte_exact_replay", script: `
 const encoder = new TextEncoder();
 const length = value => encoder.encode(value).length;

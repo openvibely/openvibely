@@ -58,12 +58,12 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 		}
 	}
 
-	index := orgRequest(app, http.MethodGet, "/chat/prompts?project_id="+models.AllProjectsID, nil, aliceCookie)
+	index := promptNavigationResponse(t, h, aliceCtx, liveCommand{ProjectID: models.AllProjectsID, Mode: "index"})
 	require.Equal(t, http.StatusOK, index.Code, index.Body.String())
 	require.Contains(t, index.Body.String(), alice.PromptSent)
 	for _, ex := range []*models.Execution{legacy, admin, bob} {
 		require.NotContains(t, index.Body.String(), ex.PromptSent)
-		window := orgRequest(app, http.MethodGet, "/chat/prompts?project_id="+models.AllProjectsID+"&mode=window&anchor="+ex.ID, nil, aliceCookie)
+		window := promptNavigationResponse(t, h, aliceCtx, liveCommand{ProjectID: models.AllProjectsID, Mode: "window", Anchor: ex.ID})
 		require.Equal(t, http.StatusNotFound, window.Code, window.Body.String())
 	}
 
