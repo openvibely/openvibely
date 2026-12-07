@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -101,6 +102,11 @@ func parseTaskAttachmentForm(c echo.Context, logScope string) (*multipart.Form, 
 	form, err := parseBoundedMultipartForm(c, filecontent.MaxVideoBytes, maxTaskAttachmentFilesPerRequest)
 	if err == nil {
 		if form != nil {
+			// Only the "files" field is persisted by task attachment handlers, so only it is counted.
+			if len(form.File["files"]) > maxTaskAttachmentFilesPerRequest {
+				_ = form.RemoveAll()
+				return nil, echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("maximum %d files per upload", maxTaskAttachmentFilesPerRequest))
+			}
 			for _, files := range form.File {
 				for _, file := range files {
 					if validationErr := validateFileUpload(file); validationErr != nil {
