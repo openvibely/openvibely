@@ -123,6 +123,12 @@ try {
         assert.equal(await evaluate(`document.querySelector('[data-prompt-navigation]').querySelectorAll('button').length`),125,'only marker buttons');
         assert.equal(requests.filter(x=>x.mode==='index').length,2);
         assert.equal(await evaluate('window.railFrames.every(count=>count===0||count===125)'),true,'first load never renders a partial rail');
+        // A late viewport resize must not hide the latest accented ticks.
+        await evaluate(`(()=>{const m=document.getElementById('${surface}');m.style.height='400px';m.scrollTop=m.scrollHeight;})()`);
+        await new Promise(r=>setTimeout(r,100));
+        assert.ok(await evaluate(`(()=>{const r=document.querySelector('.ov-prompt-rail');return r.scrollHeight-r.clientHeight-r.scrollTop<=1})()`),'resized rail keeps newest ticks visible');
+        await evaluate(`(()=>{const m=document.getElementById('${surface}');m.style.height='500px';m.scrollTop=m.scrollHeight;})()`);
+        await new Promise(r=>setTimeout(r,100));
         // Rebuild the mounted view as same-project sidebar navigation does.
         // Cached metadata must be available on the first paint without a fetch.
         await evaluate(`window.savedThread=document.querySelector('#${surface}').outerHTML`);
