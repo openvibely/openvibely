@@ -15,9 +15,9 @@
         const api = messages.dataset.promptApi;
         if (!api) return null;
         const scope = new URL(api, location.origin);
-        const taskMatch = scope.pathname.match(/^\/tasks\/([^/]+)\/thread\/prompts$/);
+        const taskID = messages.closest('#task-thread-view')?.dataset.taskId || null;
         const state = {
-            taskID: taskMatch ? decodeURIComponent(taskMatch[1]) : null,
+            taskID,
             projectID: scope.searchParams.get('project_id') || '',
             api, items: [], listeners: new Set([changed]), previews: new Map(), controller: new AbortController(), loading: false,
             messages, navigation: null, window: null, resuming: false

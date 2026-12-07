@@ -22,21 +22,24 @@ const emit = (name, detail) => {
     window.dispatchEvent(event);
 };
 const settle = () => new Promise(resolve => setTimeout(resolve, 15));
-const create = api => window.createPromptHistory({
-    dataset: {promptApi: api}, hasAttribute: () => false
+const create = (api, taskID = null) => window.createPromptHistory({
+    dataset: {promptApi: api}, hasAttribute: () => false,
+    closest: () => taskID === null ? null : ({dataset: {taskId: taskID}})
 }, () => {});
-const task = create('/tasks/local/thread/prompts?project_id=p');
-const remote = create('/tasks/remote%3Atask/thread/prompts?project_id=remote%3Ap');
+const task = create('/tasks/local/thread/prompts?project_id=p', 'local');
+const remote = create('/tasks/remote%3Atask/thread/prompts?project_id=remote%3Ap', 'remote:task');
 const chat = create('/chat/prompts?project_id=p');
 const remoteChat = create('/chat/prompts?project_id=remote%3Ap');
+const sideChat = create('/api/plugin-pages/example/chat/thread/prompts?project_id=p', 'page-task');
 await settle();
-assert.equal(calls.length, 4, 'each open fetches its index');
+assert.equal(calls.length, 5, 'each open fetches its index');
 calls.length = 0;
 emit('sse-task-event', {type: 'task_thread_execution_started', task_id: 'other', project_id: 'p'});
 emit('sse-chat-live-event', {type: 'chat_new_message', project_id: 'other'});
 await settle();
 assert.equal(calls.length, 0, 'unrelated events do not refresh');
 for (const [name, detail, expected] of [
+    ['sse-task-event', {type: 'task_thread_execution_started', task_id: 'page-task'}, '/api/plugin-pages/example/chat/thread/prompts?'],
     ['sse-task-event', {type: 'task_thread_execution_started', task_id: 'local'}, '/tasks/local/'],
     ['sse-task-event', {type: 'task_thread_execution_started', task_id: 'remote:task'}, '/tasks/remote%3Atask/'],
     ['sse-chat-live-event', {type: 'chat_new_message', project_id: 'p'}, '/chat/prompts?project_id=p&'],
@@ -60,10 +63,10 @@ calls.length = 0;
 fail = true;
 emit('sse-live-connected', {reconnected: true});
 await settle(); await settle();
-assert.equal(calls.length, 4, 'reconnect refreshes all views without failure retry loops');
+assert.equal(calls.length, 5, 'reconnect refreshes all views without failure retry loops');
 assert.equal(task.items.length, 1, 'failure retains previous index');
 fail = false;
-for (const history of [task, remote, chat, remoteChat]) history.destroy();
+for (const history of [task, remote, chat, remoteChat, sideChat]) history.destroy();
 calls.length = 0;
 emit('sse-live-connected', {reconnected: true});
 emit('sse-task-event', {type: 'task_thread_execution_started', task_id: 'local'});
