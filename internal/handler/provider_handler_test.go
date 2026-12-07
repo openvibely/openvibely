@@ -295,7 +295,7 @@ func TestProviderUnifiedSettingsSave(t *testing.T) {
 	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	h, e, repo := setupTestHandler(t)
 	h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) {
-		return []models.DiscoveredModel{{ID: "local-model", Visible: true, ContextWindow: 128000, MaxOutputTokens: 8192}}, nil
+		return []models.DiscoveredModel{{ID: "local-model", Name: " \t\u00a0", Visible: true, ContextWindow: 128000, MaxOutputTokens: 8192}}, nil
 	}
 	rec := postForm(e, "/providers", url.Values{"name": {"Local"}, "provider": {"vllm"}, "auth_method": {"api_key"}, "base_url": {"http://localhost:8000/v1"}, "api_key": {"saved-key"}})
 	require.Equal(t, 303, rec.Code, rec.Body.String())
@@ -314,6 +314,7 @@ func TestProviderUnifiedSettingsSave(t *testing.T) {
 	require.NoError(t, json.Unmarshal(details.Body.Bytes(), &payload))
 	require.NotEmpty(t, payload.Models)
 	entry := payload.Models[0]
+	require.Equal(t, "local-model", entry.Label)
 	require.Zero(t, entry.ContextWindow, "default must remain inherited in storage")
 	require.EqualValues(t, 128000, entry.Effective["context_window"])
 	require.EqualValues(t, 8192, entry.Effective["default_max_tokens"])

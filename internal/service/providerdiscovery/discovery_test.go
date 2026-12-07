@@ -64,6 +64,29 @@ func TestAnthropicAuthAndPagination(t *testing.T) {
 		})
 	}
 }
+func TestDiscoveryUsesModelIDForBlankNames(t *testing.T) {
+	c := Client{HTTP: &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
+		return response(`{"models":[
+			{"slug":"missing-name","visibility":"list"},
+			{"slug":"empty-name","display_name":"","visibility":"list"},
+			{"slug":"whitespace-name","display_name":" \t\u00a0","visibility":"list"},
+			{"slug":"named","display_name":"Model Name","visibility":"list"}
+		]}`), nil
+	})}}
+	catalog, err := c.Fetch(t.Context(), models.LLMConfig{Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "token", OAuthAccountID: "account"})
+	require.NoError(t, err)
+	names := make(map[string]string, len(catalog))
+	for _, model := range catalog {
+		names[model.ID] = model.Name
+	}
+	require.Equal(t, map[string]string{
+		"missing-name":    "missing-name",
+		"empty-name":      "empty-name",
+		"whitespace-name": "whitespace-name",
+		"named":           "Model Name",
+	}, names)
+}
+
 func TestDiscoveryRejectsEmptyAndHTTPFailuresWithoutLeakingBody(t *testing.T) {
 	for _, status := range []int{200, 401, 500, 302} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
