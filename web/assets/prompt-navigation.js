@@ -340,7 +340,7 @@
             }
             const extend = paneBottom - hostBounds.bottom;
             nav.style.bottom = -extend + 'px';
-            rail.style.maxHeight = Math.min((hostBounds.height + extend) * .7, 640) + 'px';
+            rail.style.maxHeight = Math.min(bounds.height * .7, 640) + 'px';
             const visible = entries.filter(entry => visibleTargets.has(entry.region));
             const active = visible[0] || (entries.includes(current) ? current : null);
             entries.forEach(entry => entry.marker.setAttribute('aria-current', String(visible.includes(entry))));
