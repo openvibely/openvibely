@@ -198,6 +198,7 @@ func TestProviderDisappearanceRetainsRuntimeDefaultsAndChatPreferences(t *testin
 }
 
 func TestLocalProviderOptionsCreateDiscoverableConnections(t *testing.T) {
+	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	for kind, endpoint := range map[string]string{"sglang": "http://localhost:30000/v1", "litellm": "http://localhost:4000/v1", "local": "http://localhost:8000/v1"} {
 		t.Run(kind, func(t *testing.T) {
 			h, e, repo := setupTestHandler(t)
@@ -291,6 +292,7 @@ func TestProviderModalSaveExplicitConfirmation(t *testing.T) {
 }
 
 func TestProviderUnifiedSettingsSave(t *testing.T) {
+	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	h, e, repo := setupTestHandler(t)
 	h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) {
 		return []models.DiscoveredModel{{ID: "local-model", Visible: true, ContextWindow: 128000, MaxOutputTokens: 8192}}, nil
@@ -339,6 +341,7 @@ func TestProviderUnifiedSettingsSave(t *testing.T) {
 }
 
 func TestProviderSettingsOutputControlVisibility(t *testing.T) {
+	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	for _, tc := range []struct {
 		provider string
 		want     bool
@@ -368,6 +371,7 @@ func TestProviderSettingsOutputControlVisibility(t *testing.T) {
 }
 
 func TestProviderOptionalFirstConnectionName(t *testing.T) {
+	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
 	h, e, repo := setupTestHandler(t)
 	h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) {
 		return []models.DiscoveredModel{{ID: "test-model", Visible: true}}, nil

@@ -15,7 +15,7 @@ import (
 
 func TestBrowserFunctional_ModelRefreshLoadsEffectivePreferences(t *testing.T) {
 	chrome := testChromePath(t)
-	for _, scope := range []string{"chat", "task", "chat-fallback", "task-fallback", "chat-pending-fallback", "task-pending-fallback", "chat-late-pending-fallback", "task-late-pending-fallback"} {
+	for _, scope := range []string{"chat", "task", "page-side-chat", "chat-fallback", "task-fallback", "chat-pending-fallback", "task-pending-fallback", "chat-late-pending-fallback", "task-late-pending-fallback"} {
 		t.Run(scope, func(t *testing.T) {
 			agents := []models.LLMConfig{
 				{ID: "a", Name: "Personal", ProviderConnectionID: "personal", ProviderConnectionName: "Personal", DiscoveryVisible: true, Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol", ReasoningEffort: "medium"},
@@ -26,7 +26,13 @@ func TestBrowserFunctional_ModelRefreshLoadsEffectivePreferences(t *testing.T) {
 				config.TaskID = "task"
 			}
 			var content bytes.Buffer
-			if err := ChatInputForm(config).Render(context.Background(), &content); err != nil {
+			ctx := context.Background()
+			component := ChatInputForm(config)
+			if scope == "page-side-chat" {
+				ctx = WithThreadSurface(ctx, ThreadSurface{BaseURL: "/pages/example/chat", ProjectID: "project"})
+				component = PageSideChat(PageChatView{ChatTask: &models.Task{ID: "page-chat", ProjectID: "project", AgentID: &agents[0].ID}, Agents: agents})
+			}
+			if err := component.Render(ctx, &content); err != nil {
 				t.Fatal(err)
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -49,9 +55,10 @@ window.fetch=async(url,opts)=>{
  const path=new URL(url,location.href);
  if(path.pathname==='/ui/model-favorites')return new Response('{}');
  if(path.pathname==='/conversation/model-options'){
+  const snapshot=catalogDefault;
   if(catalogGate)await catalogGate;
-  if(failCatalog){failCatalog=false;return new Response('unavailable',{status:503});}
-  return originalFetch('/catalog/'+catalogDefault);
+  if(failCatalog)return new Response('unavailable',{status:503});
+  return originalFetch('/catalog/'+snapshot);
  }
  if(path.pathname==='/conversation/model-settings'){
   if(opts?.method==='POST'){writes++;return new Response(null,{status:204});}
@@ -69,11 +76,27 @@ window.fetch=async(url,opts)=>{
 (async()=>{try{
  const assert=(v,m)=>{if(!v)throw Error(m)},wait=()=>new Promise(r=>setTimeout(r,20));
  const until=async(test,label)=>{for(let i=0;i<150;i++){if(test())return;await wait();}throw Error('Timed out: '+label);};
- const form=document.getElementById('refresh-form'),picker=form.querySelector('.chat-model-select'),message=form.querySelector('[name=message]');
+ const form=document.querySelector('form.chat-input-container'),picker=form.querySelector('.chat-model-select'),message=form.querySelector('[name=message]');
  const effort=form.querySelector('[name=reasoning_effort]'),tier=form.querySelector('[name=service_tier]');
  const select=async(value)=>{window._setChatCustomSelectValue(picker,value);picker.dispatchEvent(new CustomEvent('chat-select-change',{detail:{value},bubbles:true}));await picker._ovModelState.ready;};
  const refresh=()=>document.dispatchEvent(new CustomEvent('openvibely:workspace-restored'));
  await picker._ovModelState.ready;
+ // Settings can return before an earlier catalog request delivers its answer.
+ await select('a');
+ let releaseFirst;catalogGate=new Promise(resolve=>releaseFirst=resolve);refresh();
+ const first=picker._ovModelState.catalogReady;
+ catalogGate=null;catalogDefault='removed';refresh();
+ const latest=picker._ovModelState.catalogReady;
+ assert(first!==latest,'Settings reused the previous request');
+ await latest;releaseFirst();await first;
+ const submitButton=form.querySelector('[id$="-primary-action"] button[type="submit"]');
+ assert(submitButton.disabled,'removed model enabled Send');
+ assert(!picker.parentElement.querySelector('li[data-value="a"]'),'older response restored a removed model');
+ assert(picker.dataset.currentValue==='a','missing model was silently replaced');
+ await select('b');
+ assert(!submitButton.disabled,'choosing an available model did not unlock Send');
+ if(`+fmt.Sprint(scope == "page-side-chat")+`){document.body.dataset.testResult='pass';return;}
+ catalogDefault='a';refresh();await picker._ovModelState.catalogReady;
  await select('default');writes=0;
  message.value='Keep this draft';
  const before=reads;refresh();
@@ -140,7 +163,8 @@ window.fetch=async(url,opts)=>{
  form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
  catalogGate=null;releaseCatalog();
  await until(()=>!picker._ovModelState.catalogLoading,'catalog failure and picker retry');
- await wait();assert(sent.length===1,'catalog failure cannot send stale overrides');
+ await wait();assert(sent.length===1&&submitButton.disabled,'catalog failure cannot send stale overrides');
+ failCatalog=false;
  window.ovModelPicker.close(false);window.ovModelPicker.open(picker);
  await picker._ovModelState.catalogReady;
  assert(!picker._ovModelState.catalogError&&!picker._ovModelsStale,'catalog retry succeeds');

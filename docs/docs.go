@@ -2676,6 +2676,15 @@ const docTemplate = `{
                 "extra_usage_used_usd": {
                     "type": "number"
                 },
+                "guest": {
+                    "type": "boolean"
+                },
+                "guest_provider_id": {
+                    "type": "string"
+                },
+                "guest_status": {
+                    "type": "string"
+                },
                 "limits": {
                     "type": "array",
                     "items": {

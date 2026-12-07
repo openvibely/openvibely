@@ -919,7 +919,7 @@
     renderList();
     renderEffort();
     status.textContent =
-      inlineSettingsError(state(active)) || favoritesError || "";
+      state(active).catalogError || inlineSettingsError(state(active)) || favoritesError || "";
     position();
   }
   function position() {
@@ -991,49 +991,60 @@
   }
   // Settings retains the composer DOM, including its original model options.
   // Refresh only the catalog so drafts and per-model preferences survive.
-  document.addEventListener("openvibely:workspace-restored", () => {
+  function refreshComposerModels(event) {
     document.querySelectorAll(".chat-model-select").forEach((btn) => {
+      // A task draft refreshes both pickers using its saved model and destination.
+      const refresh = new CustomEvent("composer-destination-catalog-updated", {
+        cancelable: true,
+        detail: { requireFresh: event.type === "openvibely:workspace-restored" },
+      });
+      if (!btn.closest("form").dispatchEvent(refresh)) return;
       btn._ovModelsStale = true;
-      refreshModels(btn, true);
+      refreshModels(btn, refresh.detail.requireFresh);
     });
-  });
-  document.addEventListener("openvibely:guest-ready", () => {
-    document.querySelectorAll(".chat-model-select").forEach(btn => {
-      // Guest setup can finish after the composer first rendered. Refresh the
-      // catalog in place, preserving the draft and any explicit model choice.
-      btn._ovModelsStale = true;
-      refreshModels(btn, true);
-    });
-  });
-  function refreshModels(btn, force = false) {
+  }
+  document.addEventListener("openvibely:workspace-restored", refreshComposerModels);
+  document.addEventListener("openvibely:guest-ready", refreshComposerModels);
+  function updateCatalogSendLock(btn, locked) {
+    const form = btn.closest("form");
+    const s = state(btn);
+    const send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
+    const destinationBlocked = ["destinationModelsPending", "destinationAttachmentsPending", "destinationCatalogPending", "destinationOffline"]
+      .some(key => form.dataset[key] === "true");
+    if (locked) {
+      if (!form.dataset.modelCatalogPending)
+        s.sendDisabledBeforeRefresh = !!send?.disabled && !destinationBlocked;
+      form.dataset.modelCatalogPending = "true";
+    } else {
+      delete form.dataset.modelCatalogPending;
+    }
+    if (send) send.disabled = locked || destinationBlocked || s.sendDisabledBeforeRefresh;
+    if (!locked) delete s.sendDisabledBeforeRefresh;
+  }
+  function refreshModels(btn, requireFresh = false) {
     const project = modelProject(btn);
     const existing = state(btn);
-    if (existing?.catalogLoading) return existing.catalogReady;
-    if (!project || btn.disabled) return;
+    if (existing?.catalogLoading && !requireFresh) return existing.catalogReady;
+    if (!project || (btn.disabled && !existing?.catalogLoading)) return;
     init(btn);
     const s = state(btn);
-    const form = btn.closest("form");
-    const send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
-    const pendingKeys = ["destinationModelsPending", "destinationAttachmentsPending", "destinationCatalogPending", "destinationOffline"];
-    const sendDisabled = send?.disabled && !pendingKeys.some(k => form.dataset[k] === "true");
-    form.dataset.modelCatalogPending = "true";
+    updateCatalogSendLock(btn, true);
     if (active === btn) close(false);
     btn.disabled = true;
     btn.setAttribute("aria-busy", "true");
     btn.querySelector(".chat-custom-select-label").textContent = "Loading models…";
-    if (send) send.disabled = true;
     s.catalogLoading = true;
     s.catalogError = "";
     const ready = refreshModelCatalog(btn, project).finally(() => {
       if (s.catalogReady !== ready) return;
       s.catalogLoading = false;
-      delete form.dataset.modelCatalogPending;
       btn.removeAttribute("aria-busy");
       if (!btn.isConnected) return;
       const sameDestination = project === modelProject(btn);
       // Release this request's Send lock even if its destination is obsolete.
       // The new destination owns its picker and any remaining loading flags.
-      if (send) send.disabled = (sameDestination && sendDisabled) || pendingKeys.some(k => form.dataset[k] === "true");
+      if (!sameDestination) delete s.sendDisabledBeforeRefresh;
+      updateCatalogSendLock(btn, sameDestination && !!s.catalogError);
       if (!sameDestination) return;
       btn.disabled = false;
       sync(btn);
@@ -1073,10 +1084,17 @@
       const previousModel = current(btn);
       const incoming = document.createElement("div");
       incoming.innerHTML = html;
-      if (![...incoming.querySelectorAll("li[data-value]")].some(li => li.dataset.value === selected))
-        throw Error("Selected model is missing from the refreshed list.");
-      container.innerHTML = html;
+      container.replaceChildren(...incoming.childNodes);
+      btn.dispatchEvent(new CustomEvent("composer-model-options-updated", {
+        bubbles: true,
+        detail: options(btn).filter(model => !model.hidden),
+      }));
       btn._ovModelsStale = false;
+      if (!current(btn)) {
+        btn.querySelector(".chat-custom-select-label").textContent = "Saved model unavailable — choose a model";
+        s.catalogError = "Selected model is missing from the refreshed list.";
+        return;
+      }
       const value = selected;
       window._setChatCustomSelectValue(btn, value);
       btn.closest("form").querySelector('[name="agent_id"]').value = value;
@@ -1105,11 +1123,10 @@
         modelID: value,
       };
     } catch (error) {
-      // A failed catalog lookup leaves the previous options and exact account
-      // selection usable. Return no result so an already waiting Send retries.
-      if (token === btn._ovCatalogToken) s.catalogError = "";
-      if (active === btn && token === btn._ovCatalogToken)
-        status.textContent = error.message;
+      if (token !== btn._ovCatalogToken || project !== modelProject(btn)) return;
+      s.catalogError = error.message;
+      btn.querySelector(".chat-custom-select-label").textContent = "Models unavailable";
+      if (active === btn) status.textContent = error.message;
     }
   }
   function showModelPicker(btn) {
@@ -1159,6 +1176,8 @@
     destinationLoading(btn) {
       init(btn);
       const s = state(btn);
+      if (s.catalogError && !s.catalogLoading) updateCatalogSendLock(btn, false);
+      s.catalogError = "";
       s.loadToken++;
       s.selectionPending = null;
       s.error = "";
@@ -1175,6 +1194,10 @@
     changed(btn) {
       init(btn);
       const s = state(btn);
+      if (s.catalogError && !s.catalogLoading && !btn._ovModelsStale && current(btn)) {
+        s.catalogError = "";
+        updateCatalogSendLock(btn, false);
+      }
       s.loadToken++;
       s.initialLoad = false;
       s.loading = false;
@@ -1396,6 +1419,7 @@
       // leave it on the form for a later Send if loading or saving fails.
       form._chatNextSubmissionPayload = null;
       const catalogReady = s.catalogLoading ? s.catalogReady : null;
+      const catalogAtSubmit = s.catalogReady;
       const catalogSelection = btn.dataset.currentValue;
       const catalogProject = modelProject(btn);
       const snapshotEndpoint = settingsEndpoint(btn);
@@ -1459,6 +1483,8 @@
             error.toastOnly = s.permissionError;
             throw error;
           }
+          if (s.catalogError || s.catalogLoading || catalogAtSubmit !== s.catalogReady)
+            throw Error("Model selection changed or could not refresh. Please retry sending.");
           if (!form.isConnected) return;
           const draft = message?.value;
           const draftAttachments = attachment?.value;
