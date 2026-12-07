@@ -4960,6 +4960,8 @@ templ ChatAutoScrollScript() {
 
 			container.addEventListener('scroll', function() {
 				if (container.dataset.earlierAnchorRestoring === 'true') return;
+				// Hydration scrolls the hidden transcript; that is not a request for older messages.
+				if (container.hasAttribute('data-transcript-hydrating')) return;
 				if (container.scrollTop > 12) {
 					resetGestureForNewUserIntent();
 					return;
