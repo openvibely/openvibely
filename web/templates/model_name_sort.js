@@ -15,11 +15,12 @@ function compareModelNames(aLabel, bLabel, aID, bID) {
     // A fixed order between token types keeps numeric and text comparisons consistent.
     if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
     if (aNumeric) {
-      const aParts = left[i].split('.').map(Number);
-      const bParts = right[i].split('.').map(Number);
+      const aParts = left[i].split('.').map(BigInt);
+      const bParts = right[i].split('.').map(BigInt);
       for (let j = 0; j < Math.max(aParts.length, bParts.length); j++) {
-        const order = (bParts[j] || 0) - (aParts[j] || 0);
-        if (order) return order;
+        const aPart = aParts[j] ?? 0n;
+        const bPart = bParts[j] ?? 0n;
+        if (aPart !== bPart) return aPart > bPart ? -1 : 1;
       }
     } else {
       const order = left[i].localeCompare(right[i]);

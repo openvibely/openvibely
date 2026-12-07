@@ -59,6 +59,7 @@ func TestProviderModalBrowserLayout(t *testing.T) {
  ['Qwen 3.5','Qwen 3','Qwen 2.5'],
  ['Local 1.10.2','Local 1.10.1','Local 1.2','Local 1'],
  ['Local ６．１０','Local 6.2'],
+ ['Local 9007199254740993','Local 9007199254740992'],
  ['6 Local','５ Local','4 Local'],
  ['6 Local','4 Local','⑤ Local']
  ]) {
