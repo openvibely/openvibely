@@ -22,7 +22,12 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	for i := 0; i < 24; i++ {
 		provider := models.ProviderOpenAI
 		model := "gpt-5.5"
-		if i >= 12 {
+		switch {
+		case i == 1:
+			model = "gpt-6-astra"
+		case i == 2:
+			model = "gpt-6.1-sol"
+		case i >= 12:
 			provider = models.ProviderAnthropic
 			model = "claude-opus-5-5"
 		}
@@ -135,6 +140,8 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	 // Active model m0 (OpenAI) is not favorited yet, so opening shows OpenAI with m0 selected.
 	 assert(panel.querySelector('.ov-mp-provider[data-provider="OpenAI"]').getAttribute('aria-selected')==='true','unfavorited active model opens on its provider tab');
 	 assert(panel.querySelector('.ov-mp-pick[data-model="m0"]').closest('.ov-mp-row').dataset.selected==='true','active model visible and marked selected');
+	 const openAIModels=[...panel.querySelectorAll('.ov-mp-pick')].map(button=>button.dataset.model);
+	 assert(openAIModels.slice(0,3).join(',')==='m2,m1,m0','provider models sort by displayed name with descending version numbers');
 	 const originalLeft=panel.getBoundingClientRect().left;
 	 const originalTriggerRect=trigger.getBoundingClientRect.bind(trigger);
 	 trigger.getBoundingClientRect=()=>{const r=originalTriggerRect();return {...r,left:r.left-2};};
@@ -244,7 +251,7 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	 trigger.scrollIntoView({block:'end'});await nextFrame();
 	 panel.querySelector('.ov-mp-provider[data-provider="OpenAI"]').click();
 	 for(let i=0;i<8;i++){
-	   const unpinned=panel.querySelector('.ov-mp-star[aria-pressed=false]');
+	   const unpinned=panel.querySelector('.ov-mp-star[aria-pressed=false]:not([data-id="m10"])');
 	   unpinned.click();
 	   const bounds=panel.getBoundingClientRect();
 	   assert(bounds.top>=8&&bounds.bottom<=innerHeight-8,'favorite growth keeps primary menu in viewport: '+JSON.stringify({top:bounds.top,bottom:bounds.bottom,height:innerHeight,trigger:trigger.getBoundingClientRect().top}));

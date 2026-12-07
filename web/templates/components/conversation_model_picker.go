@@ -5,10 +5,13 @@ import (
 	"strings"
 
 	"github.com/openvibely/openvibely/internal/models"
+	templateui "github.com/openvibely/openvibely/web/templates"
 )
 
 //go:embed conversation_model_picker.js
-var conversationModelPickerJS string
+var conversationModelPickerSource string
+
+var conversationModelPickerJS = templateui.WithModelNameSort(conversationModelPickerSource)
 
 //go:embed conversation_model_picker.css
 var conversationModelPickerCSS string
