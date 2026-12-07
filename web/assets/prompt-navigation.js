@@ -39,7 +39,7 @@
         nav.append(rail, preview);
         host.append(nav);
         let entries = [], hover = null, timer = null, dismissTimer = null, frame = null, waveFrame = null, waveTime = 0, drag = null, suppressClick = false;
-        let alignRail = true;
+        let alignRail = true, railHeight = 0;
         let disposed = false, current = null, highlighted = null, widthTarget = null, pointerY = null, pointerInRail = false;
         const history = window.createPromptHistory?.(messages, () => refresh());
         const identities = new WeakMap();
@@ -352,6 +352,11 @@
             const extend = paneBottom - hostBounds.bottom;
             nav.style.bottom = -extend + 'px';
             rail.style.maxHeight = Math.min(bounds.height * .7, 640) + 'px';
+            // A smaller viewport can hide the current ticks without changing
+            // which prompt is active. Recheck alignment after layout changes.
+            const nextRailHeight = rail.clientHeight;
+            if (nextRailHeight !== railHeight) alignRail = true;
+            railHeight = nextRailHeight;
             const active = visible[0] || (entries.includes(current) ? current : null);
             if (active !== current) alignRail = true;
             current = active;
