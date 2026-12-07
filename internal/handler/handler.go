@@ -828,6 +828,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/ui/project-catalog", h.ProjectCatalog)
 	e.GET("/ui/model-favorites", h.GetModelFavorites)
 	e.POST("/ui/model-favorites", h.SaveModelFavorites)
+	e.POST("/ui/model-picker-trace", h.ModelPickerTrace)
 
 	// Machine-readable system update state and administrator actions.
 	e.GET("/api/system/update", h.SystemUpdate)
