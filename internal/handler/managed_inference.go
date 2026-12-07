@@ -16,35 +16,8 @@ import (
 	"github.com/openvibely/openvibely/internal/service"
 )
 
-// Managed endpoints and credentials are configured by OV, never by browser input.
 func configureManagedInference(agent *models.LLMConfig) {
-	agent.PresetSlug = "openvibely"
-	agent.AuthMethod = models.AuthMethodOAuth
-	agent.BaseURL = "https://openvibely.ai/inference/v1"
-	agent.ModelsURL = agent.BaseURL + "/models"
-	agent.Transport = "chat_completions"
-	agent.OAuthAuthorizeURL = "https://openvibely.ai/oauth/authorize"
-	agent.OAuthTokenURL = "https://openvibely.ai/oauth/token"
-	agent.OAuthClientID = "openvibely"
-	agent.OAuthClientSecret = ""
-	agent.OAuthScopes = "inference"
-	agent.APIKey = ""
-	agent.AuthHeaderName = ""
-	agent.AuthHeaderValuePrefix = ""
-	agent.ExtraHeadersJSON = ""
-	agent.ExtraBodyJSON = ""
-	agent.CustomAuthConfigJSON = llmcustomauth.MarshalConfig(llmcustomauth.Config{
-		Enabled: true, PKCE: true, StandardTokenFields: true,
-		TokenRequestFormat: "form", RefreshRequestFormat: "form",
-		RefreshURL: agent.OAuthTokenURL, RefreshIncludeGrantType: true, RefreshIncludeClient: true,
-		AuthorizationMode: "bearer", CallbackParameter: "redirect_uri", LocalCallbackHost: "localhost", LocalCallbackPath: "/callback",
-	})
-	if origin, token := managedinference.WorkspaceCredential(); token != "" {
-		agent.AuthMethod = models.AuthMethodAPIKey
-		agent.BaseURL = origin + "/inference/v1"
-		agent.ModelsURL = agent.BaseURL + "/models"
-		agent.CustomAuthConfigJSON = ""
-	}
+	managedinference.Configure(agent)
 }
 
 // ManagedInferenceAccount returns account metadata using server-held credentials.

@@ -4,13 +4,19 @@ import (
 	"context"
 	"database/sql"
 
+	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
-// BootstrapManagedGuest reserves one permanent OpenVibely connection atomically.
-// Missing connections receive guest access; existing accounts are reused unchanged.
+// BootstrapManagedGuest enables guest access for local initial setup.
 func (r *LLMConfigRepo) BootstrapManagedGuest(ctx context.Context) error {
+	return r.BootstrapManagedProvider(ctx, true)
+}
+
+// BootstrapManagedProvider reserves a permanent connection independently of guest access.
+// Existing connections retain their credentials, models, and selections.
+func (r *LLMConfigRepo) BootstrapManagedProvider(ctx context.Context, allowGuest bool) error {
 	tx, cleanup, err := beginImmediateTx(ctx, r.db)
 	if err != nil {
 		return err
@@ -32,9 +38,16 @@ func (r *LLMConfigRepo) BootstrapManagedGuest(ctx context.Context) error {
 		}
 		return tx.Commit()
 	}
-	scopes, name, status := "openvibely:guest", "OpenVibely · Free guest", "Connecting to free models…"
+	seed := models.LLMConfig{Name: "OpenVibely", Provider: models.ProviderOpenAICompatible}
+	managedinference.Configure(&seed)
+	status := "Sign in to connect"
+	if seed.AuthMethod == models.AuthMethodAPIKey {
+		status = ""
+	} else if allowGuest {
+		seed.Name, seed.OAuthScopes, status = "OpenVibely · Free guest", "openvibely:guest", "Connecting to free models…"
+	}
 	id, providerID := persistence.NewID(), persistence.NewID()
-	_, err = tx.ExecContext(ctx, `INSERT INTO agent_configs(id,name,provider,model,auth_method,oauth_scopes,base_url,models_url,transport,preset_slug,max_tokens,provider_connection_id,discovery_visible) VALUES(?, ?, ?, 'pending-discovery', ?, ?, 'https://openvibely.ai/inference/v1','https://openvibely.ai/inference/v1/models','chat_completions','openvibely',0,?,0)`, id, name, models.ProviderOpenAICompatible, models.AuthMethodOAuth, scopes, providerID)
+	_, err = tx.ExecContext(ctx, `INSERT INTO agent_configs(id,name,provider,model,auth_method,oauth_scopes,base_url,models_url,transport,preset_slug,max_tokens,provider_connection_id,discovery_visible,oauth_authorize_url,oauth_token_url,oauth_client_id,custom_auth_config_json) VALUES(?, ?, ?, 'pending-discovery', ?, ?, ?, ?, 'chat_completions','openvibely',0,?,0,?,?,?,?)`, id, seed.Name, seed.Provider, seed.AuthMethod, seed.OAuthScopes, seed.BaseURL, seed.ModelsURL, providerID, seed.OAuthAuthorizeURL, seed.OAuthTokenURL, seed.OAuthClientID, seed.CustomAuthConfigJSON)
 	if err != nil {
 		return err
 	}

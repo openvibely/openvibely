@@ -131,7 +131,40 @@ func TestStart_GuestSetupDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(providers) != 0 {
-		t.Fatalf("disabled guest setup created %d providers", len(providers))
+	if len(providers) != 1 || !providers[0].Builtin || providers[0].Guest {
+		t.Fatalf("disabled guest setup must retain one non-guest built-in provider: %+v", providers)
 	}
+}
+
+func assertBuiltinNonGuestProvider(t *testing.T, databasePath string) {
+	t.Helper()
+	backend := teststores.OpenBackend(t, databasePath, nil)
+	defer backend.Close()
+	repo := backend.Stores().LLMConfigs
+	providers, err := repo.ListProviderConnections(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(providers) != 1 || !providers[0].Builtin || providers[0].Guest {
+		t.Fatalf("expected one permanent non-guest provider: %+v", providers)
+	}
+	if err := repo.DeleteProviderConnection(t.Context(), providers[0].ID); err == nil {
+		t.Fatal("built-in provider was removable")
+	}
+}
+
+func TestStart_WorkspaceProtectsBuiltinWithoutGuestSetup(t *testing.T) {
+	t.Setenv("OPENVIBELY_DISABLE_GUEST_SETUP", "false")
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "true")
+	t.Setenv("OPENVIBELY_HOSTED_CONTROL_URL", "https://openvibely.ai")
+	t.Setenv("OPENVIBELY_HOSTED_AGENT_TOKEN", "test-workspace-secret")
+	cfg := &config.Config{Mode: config.ModeServer, Port: "0", AppDataDir: filepath.Join(t.TempDir(), "appdata"), Environment: "test", UpdateServiceURL: mockUpdateServiceURL(t)}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	inst, err := startTestServer(t, ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.Shutdown()
+	assertBuiltinNonGuestProvider(t, cfg.DatabasePath)
 }
