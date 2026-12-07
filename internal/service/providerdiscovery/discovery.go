@@ -237,7 +237,7 @@ func (c Client) Fetch(ctx context.Context, cfg models.LLMConfig) ([]models.Disco
 			continue
 		}
 		seen[m.ID] = true
-		if m.Name == "" {
+		if strings.TrimSpace(m.Name) == "" {
 			m.Name = m.ID
 		}
 		out = append(out, m)

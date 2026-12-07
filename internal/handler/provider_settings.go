@@ -115,7 +115,7 @@ func (h *Handler) GetProviderSettings(c echo.Context) error {
 		if effectiveThinking == "" {
 			effectiveThinking = defaultThinking
 		}
-		items = append(items, providerSettingsModel{Defaults: map[string]any{"context_window": defaults.EffectiveInputWindow, "default_max_tokens": defaults.EffectiveOutputCap, "compaction_threshold": defaults.TriggerLimit, "max_workers": globalWorkers, "worker_timeout": int(chatProcessingTimeout.Seconds()), "reasoning_effort": baseline.EffectiveEffort(), "service_tier": "default", "thinking": defaultThinking}, Effective: map[string]any{"context_window": limits.EffectiveInputWindow, "default_max_tokens": limits.EffectiveOutputCap, "compaction_threshold": limits.TriggerLimit, "max_workers": workers, "worker_timeout": timeout, "reasoning_effort": cfg.EffectiveEffort(), "service_tier": tier, "thinking": effectiveThinking}, CanDisableThinking: canDisable, TemperatureNeedsThinkingOff: needsOff, ThinkingEnabled: thinkingEnabled, ProviderModelSettings: models.ProviderModelSettings{Thinking: thinking, ID: cfg.ID, Temperature: cfg.Temperature, ContextWindow: cfg.ContextWindow, DefaultMaxTokens: cfg.DefaultMaxTokens, CompactionThreshold: cfg.CompactionThreshold, ReasoningEffort: cfg.ReasoningEffort, ServiceTier: cfg.ServiceTier, AutoStartTasks: cfg.AutoStartTasks, MaxWorkers: cfg.MaxWorkers, WorkerTimeout: cfg.WorkerTimeout}, Label: providerModelLabel(cfg), IsDefault: cfg.IsDefault, SupportsTemperature: temperatureSupported, SupportsOutputLimit: cfg.Provider == models.ProviderOpenAICompatible || cfg.Provider == models.ProviderOllama, SupportsFast: cfg.SupportsFastMode(), Efforts: spec.ReasoningEfforts})
+		items = append(items, providerSettingsModel{Defaults: map[string]any{"context_window": defaults.EffectiveInputWindow, "default_max_tokens": defaults.EffectiveOutputCap, "compaction_threshold": defaults.TriggerLimit, "max_workers": globalWorkers, "worker_timeout": int(chatProcessingTimeout.Seconds()), "reasoning_effort": baseline.EffectiveEffort(), "service_tier": "default", "thinking": defaultThinking}, Effective: map[string]any{"context_window": limits.EffectiveInputWindow, "default_max_tokens": limits.EffectiveOutputCap, "compaction_threshold": limits.TriggerLimit, "max_workers": workers, "worker_timeout": timeout, "reasoning_effort": cfg.EffectiveEffort(), "service_tier": tier, "thinking": effectiveThinking}, CanDisableThinking: canDisable, TemperatureNeedsThinkingOff: needsOff, ThinkingEnabled: thinkingEnabled, ProviderModelSettings: models.ProviderModelSettings{Thinking: thinking, ID: cfg.ID, Temperature: cfg.Temperature, ContextWindow: cfg.ContextWindow, DefaultMaxTokens: cfg.DefaultMaxTokens, CompactionThreshold: cfg.CompactionThreshold, ReasoningEffort: cfg.ReasoningEffort, ServiceTier: cfg.ServiceTier, AutoStartTasks: cfg.AutoStartTasks, MaxWorkers: cfg.MaxWorkers, WorkerTimeout: cfg.WorkerTimeout}, Label: cfg.ModelLabel(), IsDefault: cfg.IsDefault, SupportsTemperature: temperatureSupported, SupportsOutputLimit: cfg.Provider == models.ProviderOpenAICompatible || cfg.Provider == models.ProviderOllama, SupportsFast: cfg.SupportsFastMode(), Efforts: spec.ReasoningEfforts})
 	}
 	endpoint := anchor.BaseURL
 	if anchor.Provider == models.ProviderOllama {
@@ -269,11 +269,4 @@ func (h *Handler) SaveProviderSettings(c echo.Context) error {
 	}
 	h.syncAccountUsage()
 	return providerActionSaved(c)
-}
-
-func providerModelLabel(cfg models.LLMConfig) string {
-	if metadata := cfg.DiscoveryMetadata(); metadata != nil && metadata.Name != "" {
-		return metadata.Name
-	}
-	return cfg.Model
 }
