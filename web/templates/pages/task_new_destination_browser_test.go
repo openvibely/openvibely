@@ -36,7 +36,7 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 			if server, remote := remoteid.ServerOf(r.URL.Query().Get("project_id")); remote {
 				id = remoteid.ID(server, "model")
 			}
-			choices := []models.LLMConfig{{ID: id, Name: "Server model", Provider: models.ProviderTest, Model: "test"}}
+			choices := []models.LLMConfig{{ID: id, Name: "Server model", Provider: models.ProviderTest, Model: "test", ProviderConnectionID: id + "-connection", DiscoveryVisible: true}}
 			if id == "local-model" && omitLocalModel.Load() {
 				choices = nil
 			}
@@ -64,6 +64,12 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.waitFor("default Local enables models without selecting a project", `String(!document.getElementById('task-thread-form-agent-select').disabled && !!document.querySelector('#task-thread-form-agent-select + ul li[data-value="local-model"]') && document.getElementById('new-task-project').value==='')`, "true")
 		b.evaluate(`window.modelFavoriteURLs=[];const modelFetch=window.fetch;window.fetch=function(url,options){if(String(url).startsWith('/ui/model-favorites'))window.modelFavoriteURLs.push(String(url));return modelFetch.apply(this,arguments)}; 'tracking'`)
 		b.waitFor("destination arrows match model spacing", `String((()=>{const model=document.querySelector('.chat-model-select');const gap=el=>el.querySelector('svg').getBoundingClientRect().left-el.querySelector('.chat-custom-select-label').getBoundingClientRect().right;return [...document.querySelectorAll('[data-composer-server],.chat-project-select')].every(el=>Math.abs(gap(el)-gap(model))<1)})())`, "true")
+		b.click("#task-thread-form-agent-select")
+		b.typeText("Server model")
+		b.waitFor("initial local model visible", `String(!!document.querySelector('[data-model="local-model"]'))`, "true")
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape", "code": "Escape"}, nil)
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Escape", "code": "Escape"}, nil)
+		b.waitFor("initial model menu closed", `String(document.getElementById('conversation-model-picker').hidden)`, "true")
 		b.click("[data-composer-server]")
 		b.waitFor("one entry per server", `Array.from(document.querySelectorAll('[data-composer-destination-picker] button[data-value]')).map(el=>el.textContent.trim()).join('|')`, "Local|Server one|Server two")
 		b.waitFor("full width server rows with trailing icons", `String([...document.querySelectorAll('[data-composer-destination-picker] button[data-value]')].every(row=>{const icon=row.querySelector('[data-server-icon]');const r=row.getBoundingClientRect(),p=row.parentElement.getBoundingClientRect();return Math.abs(r.width-p.width)<1&&(row.dataset.value==='local' ? !icon : icon?.querySelector('svg')&&icon.getBoundingClientRect().left>row.firstElementChild.getBoundingClientRect().right)}))`, "true")
@@ -97,10 +103,13 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.click("#task-thread-form-agent-select")
 		b.typeText("Server model")
 		b.waitFor("remote model menu ready", `String(!!document.querySelector('[data-model="r-0123456789abcdef-model"]'))`, "true")
+		b.waitFor("local model removed from remote menu", `String(!!document.querySelector('#conversation-model-picker [data-model="local-model"]'))`, "false")
 		b.click(`[data-model="r-0123456789abcdef-model"]`)
 		b.waitFor("favorites belong to selected remote before project", `String(window.modelFavoriteURLs.some(url=>url.includes('project_id=r-0123456789abcdef-one')))`, "true")
 		b.waitFor("model chosen without project", `document.getElementById('task-thread-form-agent-id').value+':'+document.getElementById('new-task-project').value`, "r-0123456789abcdef-model:")
-		b.evaluate(`window.ovModelPicker.close(false); 'closed'`)
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape", "code": "Escape"}, nil)
+		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Escape", "code": "Escape"}, nil)
+		b.waitFor("remote model menu closes with Escape", `String(document.getElementById('conversation-model-picker').hidden)`, "true")
 		b.waitFor("server change leaves project menu closed", `document.getElementById('task-thread-form-project-select').getAttribute('aria-expanded')`, "false")
 		b.click("#task-thread-form-project-select")
 		b.waitFor("remote projects only", `Array.from(document.querySelectorAll('[data-composer-destination-picker] button[data-value]')).map(el=>el.dataset.value).join('|')`, projects[1].ID)

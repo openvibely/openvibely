@@ -674,10 +674,16 @@
       railTabs.children.length === listProviders.length + 1 &&
       existing.length === listProviders.length &&
       existing.every((p, i) => {
- const account=all.find(m => m.connection===p);
- const title=account.account ? account.provider + " · " + account.account : account.provider;
- return p===listProviders[i] && railTabs.querySelectorAll(".ov-mp-provider")[i].title===title;
- });
+        // Switching servers can replace every connection while keeping the
+        // same provider count. Only inspect accounts still in this catalog.
+        if (p !== listProviders[i]) return false;
+        const account = all.find((m) => m.connection === p);
+        if (!account) return false;
+        const title = account.account
+          ? account.provider + " · " + account.account
+          : account.provider;
+        return railTabs.querySelectorAll(".ov-mp-provider")[i].title === title;
+      });
     if (sameProviders) {
       syncRailSelection();
       return;
