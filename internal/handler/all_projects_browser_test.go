@@ -175,9 +175,10 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  assert(chainModels.value==='' && chainForm.elements.chain_child_model.value==='','chain editor restored stale values');
  document.getElementById('task-chain-editor').close();
 
- assert(document.getElementById('task-thread-form-agent-id').value==='default','old server model was retained');
+ assert(document.getElementById('task-thread-form-agent-id').value==='old-server-model','missing same-server selection was silently replaced');
+ assert(document.getElementById('task-thread-form').dataset.destinationModelChoiceRequired==='true','missing model did not require a choice');
  const detailModelRow=document.querySelector('[data-detail-property="agent_id"]');
- assert(detailModelRow.dataset.value==='default','Details retained the old model');
+ assert(detailModelRow.dataset.value==='old-server-model' && detailModelRow.textContent.includes('Saved model unavailable'),'Details did not identify the unavailable model');
  const detailModels=document.querySelector('#task-property-picker [data-options="agent_id"]');
  assert(detailModels.querySelectorAll('button').length===2,'Details retained old server options');
  assert(detailModels.querySelector('[data-value="destination-model"]'),'destination model missing from Details');
@@ -186,8 +187,8 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  detailModels.querySelector('[data-value="destination-model"]').click();
  assert(document.getElementById('task-thread-form-agent-id').value==='destination-model','Details did not update composer model');
  assert(document.getElementById('task-thread-form-agent-select').dataset.currentValue==='destination-model','composer label retained old model');
+ assert(document.getElementById('task-thread-form').dataset.destinationModelsPending==='false','explicit choice did not unblock submission');
 
- window.fetch=originalModelFetch;
  await wait(()=>document.getElementById('new-task-project').value==='` + project.ID + `');
  assert(projectRow.querySelector('[data-property-label]').textContent.trim()==='Second browser project · Local','project label did not update: '+JSON.stringify(projectRow.querySelector('[data-property-label]').textContent));
  assert(new FormData(document.getElementById('task-thread-form')).get('destination_project')==='` + project.ID + `','destination not submitted');
@@ -246,6 +247,7 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  await new Promise(resolve=>setTimeout(resolve,80));
  assert(resumedRequests.length===1,'cancelled send resumed on later selection');
  draftForm.removeEventListener('htmx:beforeRequest',captureSend);
+ window.fetch=originalModelFetch;
 
  for (const scope of ['` + project.ID + `','__all_projects__']) {
   window.openVibelyNavigate('/tasks/` + task.ID + `?project_id='+scope);

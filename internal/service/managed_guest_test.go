@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,8 +15,8 @@ import (
 
 	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/models"
-	"github.com/openvibely/openvibely/internal/persistence/sqlite"
-	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
 
@@ -26,12 +27,24 @@ func guestResponse(status int, body string) *http.Response {
 	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}
 }
 
+type guestTestStore interface {
+	persistence.LLMConfigStore
+	BootstrapManagedGuest(context.Context) error
+}
+
+func guestStore(t *testing.T, store persistence.LLMConfigStore) guestTestStore {
+	t.Helper()
+	repo, ok := store.(guestTestStore)
+	require.True(t, ok, "local model store must support guest bootstrap")
+	return repo
+}
+
 func TestManagedGuestBootstrapLifecycle(t *testing.T) {
 	ctx := context.Background()
-	db := testutil.NewTestDB(t)
-	_, err := db.Exec(`DELETE FROM agent_configs`)
-	require.NoError(t, err)
-	repo := sqlite.NewLLMConfigRepo(db)
+	path := filepath.Join(t.TempDir(), "guest.db")
+	backend := teststores.OpenBackend(t, path, nil)
+	repo := guestStore(t, backend.Stores().LLMConfigs)
+	teststores.ClearLLMConfigs(t, repo)
 	require.NoError(t, repo.BootstrapManagedGuest(ctx))
 	require.NoError(t, repo.BootstrapManagedGuest(ctx))
 	providers, err := repo.ListProviderConnections(ctx)
@@ -72,7 +85,8 @@ func TestManagedGuestBootstrapLifecycle(t *testing.T) {
 	require.Equal(t, token, stored.OAuthAccessToken)
 	unavailable.Store(false)
 	// Retry/restart reuses the saved credential, even after discovery failed.
-	repo = sqlite.NewLLMConfigRepo(db)
+	require.NoError(t, backend.Close())
+	repo = guestStore(t, teststores.OpenBackend(t, path, nil).Stores().LLMConfigs)
 	require.NoError(t, SyncManagedGuest(ctx, repo, client))
 	require.EqualValues(t, 1, issued.Load())
 	selected, err := repo.GetDefault(ctx)
@@ -144,10 +158,8 @@ func TestManagedGuestBootstrapLifecycle(t *testing.T) {
 
 func TestManagedGuestPreservesExistingConfiguration(t *testing.T) {
 	ctx := context.Background()
-	db := testutil.NewTestDB(t)
-	_, err := db.Exec(`DELETE FROM agent_configs`)
-	require.NoError(t, err)
-	repo := sqlite.NewLLMConfigRepo(db)
+	repo := guestStore(t, teststores.New(t).LLMConfigs)
+	teststores.ClearLLMConfigs(t, repo)
 	cfg := &models.LLMConfig{Name: "Existing", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "secret", Model: "test"}
 	require.NoError(t, repo.Create(ctx, cfg))
 	require.NoError(t, repo.BootstrapManagedGuest(ctx))
@@ -160,10 +172,8 @@ func TestManagedGuestPreservesExistingConfiguration(t *testing.T) {
 
 func TestManagedGuestReadyOnFirstAttempt(t *testing.T) {
 	ctx := context.Background()
-	db := testutil.NewTestDB(t)
-	_, err := db.Exec(`DELETE FROM agent_configs`)
-	require.NoError(t, err)
-	repo := sqlite.NewLLMConfigRepo(db)
+	repo := guestStore(t, teststores.New(t).LLMConfigs)
+	teststores.ClearLLMConfigs(t, repo)
 	require.NoError(t, repo.BootstrapManagedGuest(ctx))
 	client := &http.Client{Transport: guestRoundTrip(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path == "/inference/guest/token" {
@@ -196,10 +206,8 @@ func TestManagedGuestEarlyRenewalWithCachedCatalog(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
-			db := testutil.NewTestDB(t)
-			_, err := db.Exec(`DELETE FROM agent_configs`)
-			require.NoError(t, err)
-			repo := sqlite.NewLLMConfigRepo(db)
+			repo := guestStore(t, teststores.New(t).LLMConfigs)
+			teststores.ClearLLMConfigs(t, repo)
 			require.NoError(t, repo.BootstrapManagedGuest(ctx))
 			providers, err := repo.ListProviderConnections(ctx)
 			require.NoError(t, err)

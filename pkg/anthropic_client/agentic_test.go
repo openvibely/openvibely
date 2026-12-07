@@ -2144,7 +2144,7 @@ func TestNormalizeEffortRejectsUnsupportedModelCombinations(t *testing.T) {
 		{"claude-opus-4-7", "xhigh", "xhigh"},
 		{"claude-opus-4-6", "xhigh", ""},
 		{"claude-sonnet-4-6", "max", "max"},
-		{"claude-opus-4-5-20251101", "high", ""},
+		{"claude-opus-4-5-20251101", "high", "high"},
 		{"claude-opus-4-5-20251101", "xhigh", ""},
 		{"claude-opus-4-5-20251101", "max", ""},
 		{"claude-sonnet-4-5-20250929", "low", ""},
