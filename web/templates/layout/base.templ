@@ -307,6 +307,11 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 				button.onclick = function() { window.editPendingThreadInput(button); };
 				actions.appendChild(button);
 			};
+			window.setPendingInputPreview = function(preview, message) {
+                message = message || '';
+                preview.setAttribute('data-pending-input-original', message);
+                preview.textContent = message.replace(/[\u2028\u2029]/g, ' ');
+            };
 			window.editPendingThreadInput = async function(button) {
 				if (document.getElementById('pending-input-editor') || window._pendingInputEditorOpening) return;
 				var row = button.closest('[data-thread-input-id]');
@@ -515,7 +520,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						if (!response.ok) throw new Error(result.message || 'Failed to edit message');
 						var currentRow = document.getElementById('thread-input-' + inputID);
 						var currentPreview = currentRow && currentRow.querySelector('[data-pending-input-content]');
-						if (currentPreview) currentPreview.textContent = result.content;
+						if (currentPreview) window.setPendingInputPreview(currentPreview, result.content);
                         released = true;
 						dialog.close();
 					} catch (err) {
