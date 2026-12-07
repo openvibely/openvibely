@@ -68,7 +68,7 @@ templ ChangesExplorerScript() {
             }
             if (!fromScroll && window._refreshDiffPerformance) window._refreshDiffPerformance();
         }
-        var positionFrame = 0, positionResize = new ResizeObserver(queuePosition);
+        var positionFrame = 0, treeNeedsReveal = false, positionResize = new ResizeObserver(queuePosition);
         function queuePosition() {
             if (!positionFrame) positionFrame = requestAnimationFrame(syncPosition);
         }
@@ -94,7 +94,8 @@ templ ChangesExplorerScript() {
                 if (card.getBoundingClientRect().top <= top) { current = middle; low = middle + 1; }
                 else high = middle - 1;
             }
-            if (selected === files[current].path) return;
+            if (selected === files[current].path && !treeNeedsReveal) return;
+            treeNeedsReveal = false;
             selected = files[current].path; save();
             var query = search.value.trim().toLowerCase();
             var matching = files.filter(function(file) { return !query || file.path.toLowerCase().includes(query); });
@@ -118,7 +119,13 @@ templ ChangesExplorerScript() {
             // Keep existing rows and folders mounted during pagination so keyboard
             // focus and folder state survive loading the next batch.
             var retained = append ? tree.querySelectorAll('[data-explorer-path]').length : 0;
-            if (!append) tree.replaceChildren();
+            if (!append) {
+                tree.replaceChildren();
+                // Rebuilding can remove the current row even though the diff
+                // selection has not changed (for example, clearing a filter).
+                treeNeedsReveal = true;
+                queuePosition();
+            }
             var folders = new Map(), query = search.value.trim().toLowerCase(), shown = 0;
             if (append) tree.querySelectorAll('details').forEach(function(details) {
                 folders.set(details.dataset.folder, details.lastElementChild);
