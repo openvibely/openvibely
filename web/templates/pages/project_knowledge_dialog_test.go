@@ -63,6 +63,12 @@ func TestBrowserFunctional_ProjectDialogStableTabHeight(t *testing.T) {
 				if static.ServeAsset(w, r) {
 					return
 				}
+				// Only the page route renders a dialog; ancillary browser requests
+				// must not start a render that can outlive their canceled request.
+				if r.URL.Path != "/" {
+					http.NotFound(w, r)
+					return
+				}
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				fmt.Fprintf(w, `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="%s"><link rel="stylesheet" href="%s"><style>*,*::before,*::after { animation: none !important; transition: none !important; }</style></head><body>`, static.URL("app.css"), static.URL("app-utilities.css"))
 				dialog := NewProjectDialog(nil, true, 4)

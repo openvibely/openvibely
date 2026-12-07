@@ -61,6 +61,8 @@ func TestBrowserFunctional_ManagedUsageRail(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL, "managed-usage-rail", func(b *composerFocusCDP) {
 		b.waitFor("managed meter", `String(!!document.querySelector('.rail-account[data-key="ov"]'))`, "true")
+		// This scenario exercises the two-ring logo style, not the default dots.
+		b.evaluate(`openVibelyDisplay.set('meters','logos'); 'ring style'`)
 		b.waitFor("two rings and existing theme icon", `String(document.querySelectorAll('[data-key="ov"] svg circle').length===2 && !!document.querySelector('[data-key="ov"] .ov-provider-icon-light') && !!document.querySelector('[data-key="ov"] .ov-provider-icon-dark'))`, "true")
 		b.click(`[data-key="ov"]`)
 		b.waitFor("three popup meters", `String(document.querySelectorAll('#rail-account-popup [role="meter"]').length)`, "3")
