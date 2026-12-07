@@ -11,6 +11,7 @@ import (
 // its credential-bearing configuration; model configurations remain stable so
 // existing task, conversation and favorite references survive migration.
 type ProviderConnection struct {
+	Builtin       bool              `json:"builtin,omitempty"`
 	Guest         bool              `json:"guest,omitempty"`
 	ID            string            `json:"id"`
 	Name          string            `json:"name"`
