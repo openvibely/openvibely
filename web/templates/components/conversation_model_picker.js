@@ -95,61 +95,6 @@
     favoritesLoadToken = 0,
     favoriteWrites = Promise.resolve();
 
-  // Temporary diagnosis of native server-switch failures. Never include draft
-  // text, credentials, response bodies, or provider account names.
-  const traceSession = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
-  let traceSequence = 0;
-  function trace(event, btn, detail = {}) {
-    try {
-      if (traceSequence >= 200) return;
-      btn = btn || active || document.getElementById("task-thread-form-agent-select");
-      if (!btn || !btn.closest('#task-detail-content')?.querySelector('#new-task-project')) return;
-      const form = btn.closest("form");
-      const models = options(btn);
-      const connections = [...new Set(models.filter(m => m.provider && !m.hidden).map(m => m.connection))];
-      const owners = {};
-      for (const m of models) {
-        if (m.id === "auto" || m.id === "default") continue;
-        const owner = m.id.match(/^r-([a-f0-9]{16})-/)?.[1] || "local";
-        owners[owner] = (owners[owner] || 0) + 1;
-      }
-      const data = {
-        ...detail,
-        selectedServer: form.querySelector('[data-composer-server]')?.dataset.currentValue || "",
-        project: modelProject(btn),
-        selectedModel: btn.dataset.currentValue || "",
-        disabled: btn.disabled,
-        modelsPending: form.dataset.destinationModelsPending,
-        modelCount: models.length,
-        modelOwners: owners,
-        connectionCount: connections.length,
-        connectionIDs: connections.slice(0, 12),
-        renderedConnections: [...railTabs.querySelectorAll('.ov-mp-provider')].map(b => b.dataset.provider).slice(0, 12),
-        renderedModels: [...list.querySelectorAll('[data-model]')].map(b => b.dataset.model).slice(0, 12),
-        panelHidden: panel.hidden,
-        activeTrigger: active?.id || "",
-        triggerConnected: btn.isConnected,
-        panelConnected: panel.isConnected,
-      };
-      const entry = {session: traceSession, sequence: ++traceSequence, event, data};
-      const body = JSON.stringify(entry);
-      console.info("[model-picker-trace]", body);
-      // Logging must never block the menu or produce another unhandled error.
-      fetch('/ui/model-picker-trace', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body,
-        keepalive: true,
-      }).catch(() => {});
-    } catch (_) {}
-  }
-  function traceError(event, error) {
-    trace(event, null, {
-      message: String(error?.message || error || "Unknown error").slice(0, 1000),
-      stack: String(error?.stack || "").slice(0, 4000),
-    });
-  }
-  window.addEventListener('error', event => traceError('window-error', event.error || event.message));
-  window.addEventListener('unhandledrejection', event => traceError('unhandled-rejection', event.reason));
-
   const favoritesEndpoint = "/ui/model-favorites";
   function modelProject(btn) {
     const form = btn?.closest("form");
@@ -566,7 +511,6 @@
     if (active) modelMenu(active).close(focus);
   }
   function hideModelPicker() {
-    trace('menu-close', active);
     ownerObserver.disconnect();
     const btn = active;
     panel.hidden = true;
@@ -578,7 +522,6 @@
   function choose(m) {
     const btn = active;
     if (!btn) return;
-    trace('model-selected', btn, {chosenModel: m.id});
     state(btn).loadToken++;
     state(btn).loading = false;
     window._setChatCustomSelectValue(btn, m.id);
@@ -1193,7 +1136,6 @@
     }
   }
   function showModelPicker(btn) {
-    trace('menu-open-start', btn);
     if (!ownerVisible(btn) || btn.disabled) return;
     init(btn);
     active = btn;
@@ -1202,13 +1144,7 @@
     search.value = "";
     panel.hidden = false;
     btn.setAttribute("aria-expanded", "true");
-    try {
-      render();
-    } catch (error) {
-      traceError('menu-render-error', error);
-      throw error;
-    }
-    trace('menu-rendered', btn);
+    render();
     scrollSelectedIntoView();
     loadFavorites();
     if (btn._ovModelsStale) refreshModels(btn);
@@ -1224,7 +1160,6 @@
     }
   }
   window.ovModelPicker = {
-    trace,
     preferencesReady(btn) {
       const s = btn && state(btn);
       // A catalog request alone does not invalidate loaded overrides; the
