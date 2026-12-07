@@ -79,7 +79,7 @@ func TestBuiltinOpenVibelyReusesConnection(t *testing.T) {
 	require.NoError(t, repo.DeleteProviderConnection(ctx, extra.ID))
 }
 
-func TestBuiltinOpenVibelyDoesNotRestoreGuest(t *testing.T) {
+func TestBuiltinOpenVibelyCreatesGuestAfterPreviousRemoval(t *testing.T) {
 	ctx := t.Context()
 	db := testutil.NewTestDB(t)
 	_, err := db.Exec(`DELETE FROM agent_configs`)
@@ -93,7 +93,7 @@ func TestBuiltinOpenVibelyDoesNotRestoreGuest(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, providers, 1)
 	require.True(t, providers[0].Builtin)
-	require.False(t, providers[0].Guest)
+	require.True(t, providers[0].Guest)
 	cfg, err := repo.GetByID(ctx, providers[0].ConfigID)
 	require.NoError(t, err)
 	require.Empty(t, cfg.OAuthAccessToken)

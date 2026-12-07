@@ -173,7 +173,18 @@ func TestManagedGuestPreservesExistingConfiguration(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, providers, 1)
 	require.True(t, providers[0].Builtin)
-	require.False(t, providers[0].Guest)
+	require.True(t, providers[0].Guest)
+	tools := true
+	require.NoError(t, repo.SaveProviderCatalog(ctx, providers[0].ID, []models.DiscoveredModel{{ID: "free", Visible: true, IsFree: true, SupportsTools: &tools}}, "live"))
+	require.NoError(t, repo.BootstrapManagedGuest(ctx))
+	selected, err = repo.GetDefault(ctx)
+	require.NoError(t, err)
+	require.Equal(t, cfg.ID, selected.ID)
+	restarted, err := repo.ListProviderConnections(ctx)
+	require.NoError(t, err)
+	require.Len(t, restarted, 1)
+	require.Equal(t, providers[0].ID, restarted[0].ID)
+	require.True(t, restarted[0].Guest)
 }
 
 func TestManagedGuestReadyOnFirstAttempt(t *testing.T) {
