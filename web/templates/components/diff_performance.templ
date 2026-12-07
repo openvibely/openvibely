@@ -466,6 +466,7 @@ templ diffViewerPerformanceScript() {
      headers.set(sentinel,header); stickyObserver.observe(sentinel);
     });
     pump();
+    if (window.refreshChangesExplorerPosition) window.refreshChangesExplorerPosition();
    }
    return {refresh:refresh, restoreAnchor:restoreAnchor, cancelAnchor:cancelAnchor, destroy:function() {
     stopped = true;
