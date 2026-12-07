@@ -75,6 +75,12 @@ func TestBrowserFunctional_ManagedUsageRail(t *testing.T) {
 		mu.Unlock()
 		b.evaluate(`document.querySelector('#rail-account-popup [data-action="refresh"]').click(); 'refresh'`)
 		b.waitFor("stale warning retains credit", `String(document.getElementById('rail-account-popup').textContent.includes('Usage is stale') && document.getElementById('rail-account-popup').textContent.includes('$1.234567'))`, "true")
+		b.evaluate(`window.open = () => ({opener:null, close(){}}); window.htmx.ajax=async(method,url)=>{window.reconnectURL=url}; window.ovProviderEdit=async(id,reconnect,browser)=>{window.reconnectArgs=[id,reconnect,!!browser]}; const a=window.openVibelyAccountRail.accounts[0]; a.needsReauth=true; a.provider_connection_id='ov-connection'; document.querySelector('[data-key="ov"]').click(); document.querySelector('[data-key="ov"]').click(); 'ready'`)
+		b.click(`#rail-account-popup [data-action="reconnect"]`)
+		b.waitFor("reconnect preserves project", `window.reconnectURL`, `/providers?project_id=project`)
+		b.waitFor("reconnect opens correct account", `JSON.stringify(window.reconnectArgs)`, `["ov-connection",true,true]`)
+		b.click(`[data-key="ov"]`)
+		b.evaluate(`window.openVibelyAccountRail.accounts[0].needsReauth=false; document.querySelector('[data-key="ov"]').click(); document.querySelector('[data-key="ov"]').click(); 'reset'`)
 		mu.Lock()
 		guest = true
 		mu.Unlock()

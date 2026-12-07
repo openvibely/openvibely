@@ -707,7 +707,28 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       popup.append(el("div", "rail-usage-heading text-warning", "Reconnect required"));
       popup.append(el("p", "rail-usage-meta", "Reconnect this account in Providers to resume requests and usage updates."));
       const reconnect = el("a", "btn btn-ghost btn-sm", "Reconnect in Providers");
-      reconnect.href = "/providers";
+      const destination = new URL("/providers", window.location.origin);
+      const project = document.getElementById("project-selector")?.value;
+      if (project) destination.searchParams.set("project_id", project);
+      const connectionID = a.provider_connection_id;
+      if (connectionID) destination.searchParams.set("guest_sign_in", connectionID);
+      reconnect.href = destination.pathname + destination.search;
+      reconnect.onclick = async event => {
+        if (!window.htmx || !document.getElementById("main-content")) return;
+        event.preventDefault();
+        const desktop = document.documentElement.getAttribute("data-openvibely-runtime") === "desktop";
+        const browser = connectionID && !desktop ? window.open("about:blank", "_blank") : null;
+        if (browser) browser.opener = null;
+        usageMenu.close();
+        try {
+          destination.searchParams.delete("guest_sign_in");
+          await window.htmx.ajax("GET", destination.pathname + destination.search, {target:"#main-content", swap:"innerHTML"});
+          if (connectionID) await window.ovProviderEdit(connectionID, true, browser);
+        } catch (_) {
+          if (browser) browser.close();
+          window.showToast?.("Could not open reconnect. Try again in Providers.", "error");
+        }
+      };
       reconnect.dataset.action = "reconnect";
       popup.append(reconnect);
     }
