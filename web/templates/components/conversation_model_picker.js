@@ -203,14 +203,6 @@
     }
     return all;
   }
-  function sortModelsByName(models) {
-    return models.sort((a, b) => {
-      const byName = a.name.localeCompare(b.name, undefined, {
-        sensitivity: "base",
-      });
-      return byName || a.id.localeCompare(b.id);
-    });
-  }
   function compareModelDisplayNames(a, b) {
     return compareModelNames(a.displayName, b.displayName, a.id, b.id);
   }
@@ -770,9 +762,9 @@
       return;
     }
     if (activeTab === "pins") {
-      const fav = sortModelsByName(
-        all.filter((m) => m.provider && favorites[m.id]),
-      );
+      const fav = all
+        .filter((m) => m.provider && favorites[m.id])
+        .sort(compareModelDisplayNames);
       fav.forEach((m) => row(m, list));
       const defaults = all.filter((m) => !m.provider);
       if (defaults.length) {

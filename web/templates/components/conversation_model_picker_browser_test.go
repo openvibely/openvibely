@@ -265,6 +265,9 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	 window.ovModelPicker.close(false);localStorage.clear();trigger.click();await favoritesSettled();
 	 assert(panel.querySelector('.ov-mp-rail-btn[data-tab="pins"]').getAttribute('aria-selected')==='true','reopening with Default opens Favorites tab');
 	 assert(panel.querySelectorAll('.ov-mp-star[aria-pressed=true]').length===9,'favorites load from server after local storage is cleared');
+	 const favoriteOpenAIModels=[...panel.querySelectorAll('.ov-mp-star[aria-pressed=true]')]
+	   .map(star=>star.dataset.id).filter(id=>openAIModels.includes(id));
+	 assert(favoriteOpenAIModels.slice(0,3).join(',')==='m2,m1,m0','Favorites uses the same version order as the provider tab');
 	 // Select a favorited model (m0) and verify reopen opens on Favorites with m0 visible.
 	 panel.querySelector('.ov-mp-pick[data-model="m0"]').click();await trigger._ovModelState.ready;
 	 window.ovModelPicker.close(false);localStorage.setItem('openvibely-model-favorites',JSON.stringify({m10:true}));trigger.click();await favoritesSettled();
