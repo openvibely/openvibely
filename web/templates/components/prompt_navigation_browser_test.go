@@ -259,3 +259,15 @@ func TestBrowserFunctional_PromptHistory(t *testing.T) {
 		t.Fatalf("prompt history: %v\n%s", err, output)
 	}
 }
+
+func TestPromptHistoryLiveEvents(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node unavailable")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if output, err := exec.CommandContext(ctx, node, "prompt_history_events_test.mjs").CombinedOutput(); err != nil {
+		t.Fatalf("prompt history events: %v\n%s", err, output)
+	}
+}

@@ -14,14 +14,19 @@
     window.createPromptHistory = function (messages, changed) {
         const api = messages.dataset.promptApi;
         if (!api) return null;
+        const scope = new URL(api, location.origin);
+        const taskMatch = scope.pathname.match(/^\/tasks\/([^/]+)\/thread\/prompts$/);
         const state = {
+            taskID: taskMatch ? decodeURIComponent(taskMatch[1]) : null,
+            projectID: scope.searchParams.get('project_id') || '',
             api, items: [], listeners: new Set([changed]), previews: new Map(), controller: new AbortController(), loading: false,
             messages, navigation: null, window: null, resuming: false
         };
         active.add(state);
         const notify = () => state.listeners.forEach(fn => fn());
         async function index() {
-            if (state.loading || state.controller.signal.aborted) return;
+            if (state.controller.signal.aborted) return;
+            if (state.loading) { state.indexDirty = true; return; }
             state.loading = true;
             let anchor = '', items = [];
             try {
@@ -35,7 +40,13 @@
                 } while (anchor);
                 state.items = items;
             } catch { /* Retain the current index; failed requests are logged by the server. */ }
-            finally { state.loading = false; notify(); }
+            finally {
+                state.loading = false;
+                if (!state.controller.signal.aborted) {
+                    notify();
+                    if (state.indexDirty) { state.indexDirty = false; state.refreshIndex(); }
+                }
+            }
         }
         function cancelLatest() {
             if (!state.resuming) return;
@@ -223,8 +234,13 @@
             const range = JSON.parse(messages.dataset.promptWindow);
             bindPaging(messages, {items: [{id: range.first}, {id: range.last}], has_earlier: range.older, has_newer: range.newer});
         }
+        state.refreshIndex = () => {
+            if (state.controller.signal.aborted) return;
+            if (state.loading) { state.indexDirty = true; return; }
+            if (state.indexTimer != null) return;
+            state.indexTimer = setTimeout(() => { state.indexTimer = null; index(); }, 0);
+        };
         index();
-        state.interval = setInterval(index, 30000);
         state.resumeLatest = resumeLatest;
         return {
             get items() { return state.items; },
@@ -239,12 +255,33 @@
                 return promise;
             },
             destroy() {
-                state.controller.abort(); state.navigation?.abort(); state.paging?.abort(); clearInterval(state.interval);
+                state.controller.abort(); state.navigation?.abort(); state.paging?.abort(); clearTimeout(state.indexTimer);
                 active.delete(state);
                 messages.onscroll = messages.onwheel = messages.ontouchmove = null;
             }
         };
     };
+    // The shared live connection already forwards local and remote conversation events.
+    const promptEvents = new Set([
+        'task_thread_execution_started', 'task_thread_input_applied', 'task_thread_input_steered',
+        'chat_new_message', 'chat_thread_input_applied', 'chat_turn_steered', 'chat_response_done'
+    ]);
+    function refreshFromEvent(event) {
+        const data = event.detail || {};
+        if (!promptEvents.has(data.type)) return;
+        active.forEach(state => {
+            const matches = state.taskID !== null
+                ? data.task_id === state.taskID
+                : data.type.startsWith('chat_') && data.project_id === state.projectID && !data.is_task_followup;
+            if (matches) state.refreshIndex();
+        });
+    }
+    window.addEventListener('sse-task-event', refreshFromEvent);
+    window.addEventListener('sse-chat-live-event', refreshFromEvent);
+    // Also reconcile the first connection: an event may precede subscription readiness.
+    window.addEventListener('sse-live-connected', () => {
+        active.forEach(state => state.refreshIndex());
+    });
     window.resumePromptHistoryLatest = function (messages) {
         const state = [...active].find(state => state.messages === messages && state.window);
         if (!state) return false;
