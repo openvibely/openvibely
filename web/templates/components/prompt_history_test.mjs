@@ -20,7 +20,7 @@ const surfaceRequests = new Map();
 let requests = [];
 let previewFailure = true, windowFailure = true, pagingFailure = true, releasePage = null;
 let holdReplacement = false, releaseReplacement = null, releaseOldPage = null;
-let indexFailure = 0;
+let indexFailure = 0, indexDelay = 0;
 let holdLatest = false, releaseLatest = null, latestAborted = false;
 const item = i => ({id:String(i), label:'Prompt '+i, show_prompt:true});
 const pair = i => `<div id="chat-execution-${i}" class="pair" data-execution-pair="true" data-exec-id="${i}"><div class="chat-bubble-user-msg"><div class="chat-bubble-inner"><div class="whitespace-pre-wrap">Prompt ${i}</div></div></div></div>`;
@@ -48,28 +48,30 @@ const server = createServer((req, res) => {
         if (mode === 'newer' && anchor === 29 && pagingFailure) {pagingFailure=false;res.statusCode=503;res.end('{}');return;}
         if (mode === 'window' && anchor === 18) {res.statusCode=404;res.end('{}');return;}
         if (mode === 'window' && anchor === 17) {res.end(JSON.stringify({items:[]}));return;}
-        if (mode === 'preview') {res.end(JSON.stringify({response:'Response '+anchor})); return;}
+        if (mode === 'preview') {res.end(JSON.stringify({prompt:'Prompt '+anchor,response:'Response '+anchor})); return;}
         let start, end;
         if (mode === 'index') {end=anchor;start=Math.max(0,end-100);}
         else if (mode === 'older') {start=Math.max(0,anchor-5);end=anchor;}
         else if (mode === 'newer') {start=anchor+1;end=Math.min(125,anchor+6);}
         else {start=Math.max(0,anchor-4);end=Math.min(125,anchor+5);}
-        const items=Array.from({length:end-start},(_,i)=>item(start+i));
+        const items=Array.from({length:end-start},(_,i)=>mode==='index'?{id:String(start+i)}:item(start+i));
         const respond = () => res.end(JSON.stringify({items,has_earlier:start>0,has_newer:end<125,html:mode==='index'?undefined:items.map(x=>pair(x.id)).join('')}));
         if (holdReplacement && mode === 'window' && anchor === 80) {releaseReplacement=respond;return;}
         if (holdReplacement && mode === 'older' && anchor === 96) {releaseOldPage=respond;return;}
         if (mode === 'newer' && anchor === 24) {releasePage=respond;return;}
+        if(mode==='index' && indexDelay) {setTimeout(respond,indexDelay);return;}
         if((mode==='window' && anchor===30) || (mode==='newer' && (anchor===29 || anchor===54))) setTimeout(respond,200); else respond();
         return;
     }
     res.setHeader('Content-Type', 'text/html');
     const id=url.searchParams.get('surface') || 'chat-messages';
-    res.end(`<style>${css}[data-transcript-hydrating="true"]{visibility:hidden}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="task-thread-view" data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-project-id="${id}" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div></div><button data-chat-latest-message data-messages-id="${id}" data-tracker-key="scrollTracker_${id}">Latest message</button><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${htmx}</script><script>${navigation}</script><script>window.lastToast='';window.showToast=message=>window.lastToast=message;
+    res.end(`<style>${css}[data-transcript-hydrating="true"]{visibility:hidden}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="task-thread-view" data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-project-id="${id}" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div></div><button data-chat-latest-message data-messages-id="${id}" data-tracker-key="scrollTracker_${id}">Latest message</button><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),prompts:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${htmx}</script><script>${navigation}</script><script>window.lastToast='';window.showToast=message=>window.lastToast=message;
 // This fixture isolates history rendering; the transport has separate socket tests.
 window.openVibelyLive={promptNavigation:async(scope,mode,anchor,signal)=>{
 const url=new URL('/api',location.origin);url.searchParams.set('surface',scope.project_id);url.searchParams.set('mode',mode);if(anchor)url.searchParams.set('anchor',anchor);
 const response=await fetch(url,{signal});if(!response.ok)throw Error('Prompt request failed');return response.json();}};
-window.failedPromptRequests=[];const originalFetch=window.fetch;window.fetch=async(...args)=>{const response=await originalFetch(...args);if(!response.ok)window.failedPromptRequests.push(String(args[0]));return response;};</script><script>${renderer}</script><script>${virtual}</script>${scrollHelpers}<script>${history}</script><script>${source}</script><script>document.getElementById("${id}").scrollTop=100000;</script>`);
+window.failedPromptRequests=[];const originalFetch=window.fetch;window.fetch=async(...args)=>{const response=await originalFetch(...args);if(!response.ok)window.failedPromptRequests.push(String(args[0]));return response;};</script><script>${renderer}</script><script>${virtual}</script>${scrollHelpers}<script>${history}</script><script>${source}</script><script>document.getElementById("${id}").scrollTop=100000;
+window.railFrames=[];function sampleRail(){const count=document.querySelectorAll('.ov-prompt-marker').length;window.railFrames.push(count);if(count!==125)requestAnimationFrame(sampleRail);}requestAnimationFrame(sampleRail);</script>`);
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const profile = await mkdtemp(join(tmpdir(), 'prompt-pointer-'));
@@ -112,7 +114,7 @@ try {
             assert.equal(await evaluate(`window.lastToast`),'','failed index stays silent: '+status);
             assert.equal(await evaluate(`document.querySelectorAll('[data-execution-pair]').length`),5,'failed index preserves conversation');
         }
-        indexFailure=0;requests.length=0;
+        indexFailure=0;indexDelay=100;requests.length=0;
         await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/tasks/example?surface=${surface}`},sessionId);
         await waitFor(`document.querySelectorAll('.ov-prompt-marker').length===125`);
         await waitFor(`(()=>{const r=document.querySelector('.ov-prompt-rail');return r.scrollHeight>r.clientHeight && r.scrollHeight-r.clientHeight-r.scrollTop<=1})()`);
@@ -120,6 +122,20 @@ try {
         assert.equal(await evaluate(`document.querySelectorAll('[data-execution-pair]').length`),5);
         assert.equal(await evaluate(`document.querySelector('[data-prompt-navigation]').querySelectorAll('button').length`),125,'only marker buttons');
         assert.equal(requests.filter(x=>x.mode==='index').length,2);
+        assert.equal(await evaluate('window.railFrames.every(count=>count===0||count===125)'),true,'first load never renders a partial rail');
+        // Rebuild the mounted view as same-project sidebar navigation does.
+        // Cached metadata must be available on the first paint without a fetch.
+        await evaluate(`window.savedThread=document.querySelector('#${surface}').outerHTML`);
+        for(let revisit=0;revisit<3;revisit++) {
+            await evaluate(`document.querySelector('#${surface}').remove();window.initPromptNavigation();
+                document.querySelector('.host').insertAdjacentHTML('afterbegin',window.savedThread);
+                document.querySelector('#${surface}').scrollTop=100000;
+                window.initPromptNavigation();
+                window.cachedRailVisible=!document.querySelector('[data-prompt-navigation]').hidden;`);
+            await waitFor(`document.querySelectorAll('.ov-prompt-marker').length===125`);
+            assert.equal(requests.filter(x=>x.mode==='index').length,2,'return uses the complete cached index');
+            assert.equal(await evaluate('window.cachedRailVisible'),true,'cached rail is visible before the first paint');
+        }
         for (const missing of [18,17]) {
             await evaluate(`window.lastToast='';document.querySelectorAll('.ov-prompt-marker')[${missing}].click()`);
             await new Promise(r=>setTimeout(r,200));
@@ -144,7 +160,7 @@ try {
         await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='66'`);
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[124].click()`);
         await waitFor(`!document.querySelector('[data-prompt-history]')`);
-        // Replacing the live transcript starts a fresh asynchronous prompt index.
+        // Replacing the live transcript reuses the complete cached prompt index.
         await waitFor(`document.querySelectorAll('.ov-prompt-marker').length===125`);
         await waitFor(`getComputedStyle(document.getElementById('${surface}')).visibility==='visible'`);
         assert.ok(await evaluate(`document.getElementById('${surface}').textContent.includes('Prompt 124')`),'newest prompt remains visible');
@@ -155,7 +171,7 @@ try {
         await waitFor(`!document.querySelector('[data-chat-latest-message]').hidden`);
         await evaluate(`document.querySelector('[data-chat-latest-message]').click()`);
         await waitFor(`!document.querySelector('[data-prompt-history]')`);
-        // Replacing the live transcript starts a fresh asynchronous prompt index.
+        // Replacing the live transcript reuses the complete cached prompt index.
         await waitFor(`document.querySelectorAll('.ov-prompt-marker').length===125`);
         assert.equal(await evaluate(`document.getElementById('${surface}').firstElementChild.dataset.execId`),'120','Latest fetches newest messages directly');
         assert.ok(await evaluate(`window.chatAutoScroll.isNearBottom(document.getElementById('${surface}'))`),'Latest reaches bottom');
@@ -219,7 +235,7 @@ try {
         }
 
         await waitFor(`!document.querySelector('[data-prompt-history]')`);
-        // Replacing the live transcript starts a fresh asynchronous prompt index.
+        // Replacing the live transcript reuses the complete cached prompt index.
         await waitFor(`document.querySelectorAll('.ov-prompt-marker').length===125`);
         assert.equal(await evaluate(`document.getElementById('${surface}').style.display`),'');
         assert.equal(await evaluate(`document.getElementById('${surface}').children.length`),5,'latest window fetched fresh');
@@ -231,7 +247,7 @@ try {
         await waitFor(`document.querySelector('[data-prompt-history]')?.scrollTop===1500`);
         await evaluate(`(()=>{const form=document.querySelector('form');form.dispatchEvent(new CustomEvent('htmx:confirm',{bubbles:true,cancelable:true,detail:{elt:form,issueRequest:()=>{window.sendResumed=true}}}))})()`);
         await waitFor(`!document.querySelector('[data-prompt-history]')`);
-        // Replacing the live transcript starts a fresh asynchronous prompt index.
+        // Replacing the live transcript reuses the complete cached prompt index.
         await waitFor(`document.querySelectorAll('.ov-prompt-marker').length===125`);
         await waitFor(`window.sendResumed===true`);
         // A new rail selection cancels an in-flight return to live messages,
@@ -270,7 +286,7 @@ try {
         assert.equal(await evaluate(`window.waitingSends`),0,'Send waits for latest messages');
         releaseLatest();holdLatest=false;
         await waitFor(`!document.querySelector('[data-prompt-history]')`);
-        // Replacing the live transcript starts a fresh asynchronous prompt index.
+        // Replacing the live transcript reuses the complete cached prompt index.
         await waitFor(`document.querySelectorAll('.ov-prompt-marker').length===125`);
         await waitFor(`window.waitingSends===1`);
         await new Promise(r=>setTimeout(r,50));

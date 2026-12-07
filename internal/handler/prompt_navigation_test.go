@@ -50,9 +50,15 @@ func TestPromptNavigationReader(t *testing.T) {
 			require.Len(t, page.Items, 12)
 			require.Empty(t, page.Executions)
 			require.NotContains(t, index.Body.String(), "Public response")
+			require.NotContains(t, index.Body.String(), "Prompt 4")
+			require.NotContains(t, index.Body.String(), `"label"`)
+			reference := get("mode=reference&anchor=" + ids[4])
+			require.Equal(t, 200, reference.Code)
+			require.NotContains(t, reference.Body.String(), "Prompt 4")
 			preview := get("mode=preview&anchor=" + ids[4])
 			require.Equal(t, 200, preview.Code, preview.Body.String())
 			require.Contains(t, preview.Body.String(), "Public response")
+			require.Contains(t, preview.Body.String(), `"prompt":"Prompt 4"`)
 			require.NotContains(t, preview.Body.String(), "private")
 			require.NotContains(t, preview.Body.String(), "secret")
 			window := get("mode=window&anchor=" + ids[4])
@@ -115,7 +121,7 @@ func TestRemotePromptNavigation(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, page.Executions, 1)
 		require.Equal(t, remoteid.ID(serverID, ex.ID), page.Executions[0].ID)
-		for _, mode := range []string{"index", "preview", "window"} {
+		for _, mode := range []string{"index", "reference", "preview", "window"} {
 			cmd := liveCommand{Op: "prompt_navigation", ID: string(category) + mode, ProjectID: remoteid.ID(serverID, project.ID), TaskID: taskID, Mode: mode}
 			if mode != "index" {
 				cmd.Anchor = remoteid.ID(serverID, ex.ID)

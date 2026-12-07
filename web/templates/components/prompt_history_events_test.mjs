@@ -2,76 +2,107 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
-const window = new EventTarget();
-const document = new EventTarget();
+const window = new EventTarget(), document = new EventTarget();
+document.getElementById = () => null;
 const calls = [];
-let hold, fail = false;
+const watches = new Map();
+let release, delay = false, fail = false;
 window.openVibelyLive = {promptNavigation: async (scope, mode, anchor, signal) => {
     calls.push({...scope, mode, anchor});
-    if (hold) await new Promise(resolve => { hold = resolve; });
+    if (delay) await new Promise(resolve => { release = resolve; });
     if (fail) throw Error('unavailable');
-    return {items: [{id: 'one'}], has_earlier: false};
+    if (mode === 'preview') return {prompt:'A prompt', response:'An answer'};
+    if (mode === 'reference') return {items:[{id:anchor, order:'2', started_at:'2026'}]};
+    return {items: [{id: 'one', task_id:scope.task_id || 'chat-task', order:'1', started_at:'2026'}], has_earlier: false};
+}, live(project, task, handlers) {
+    assert.equal(task,'');
+    watches.set(project,handlers);
+    setTimeout(()=>handlers.onopen(),0);
+    return {close(){watches.delete(project);}};
 }};
-vm.runInNewContext(readFileSync(new URL('../../assets/prompt-history.js', import.meta.url), 'utf8'), {
-    window, document, URL, AbortController, location: {origin: 'http://localhost'},
-    setTimeout, clearTimeout,
-    setInterval() { throw Error('Prompt indexes must not poll'); },
-    fetch() { throw Error('Prompt indexes must use WebSocket'); }
-});
-const emit = (name, detail) => {
-    const event = new Event(name);
-    event.detail = detail;
-    window.dispatchEvent(event);
+const context = vm.createContext({window, document, URL, URLSearchParams, AbortController, TextEncoder, TextDecoder,
+    location: {origin: 'http://localhost', search:''}, setTimeout, clearTimeout, setInterval:()=>0, clearInterval,
+    fetch() { throw Error('Prompt indexes must use WebSocket'); }});
+for (const file of ['thread-snapshots.js','prompt-history.js']) vm.runInContext(readFileSync(new URL('../../assets/'+file, import.meta.url), 'utf8'), context);
+const emit = (name, detail) => { const event = new Event(name); event.detail = detail; window.dispatchEvent(event);
+    if(name==='sse-task-event'||name==='sse-chat-live-event') {
+        const project=detail.project_id || (detail.task_id?.startsWith('remote:')?'remote:p':'p');
+        watches.get(project)?.listeners[detail.type]?.({data:JSON.stringify(detail)});
+    }
 };
 const settle = () => new Promise(resolve => setTimeout(resolve, 15));
 const create = (projectID, taskID = null, instanceID = '') => window.createPromptHistory({
     dataset: {promptProjectId: projectID, promptInstanceId: instanceID}, hasAttribute: () => false,
     closest: () => taskID === null ? null : ({dataset: {taskId: taskID}})
 }, () => {});
-const task = create('p', 'local');
-const remote = create('remote:p', 'remote:task');
-const chat = create('p');
-const remoteChat = create('remote:p');
-const sideChat = create('p', 'page-task', 'example');
+let task = create('p', 'local');
+let remote = create('remote:p', 'remote:task');
+const chat = create('p'), remoteChat = create('remote:p'), sideChat = create('p', 'page-task', 'example');
 await settle();
-assert.equal(calls.length, 5, 'each open fetches its index');
+assert.equal(calls.length, 5);
+assert.equal(task.ready, true);
 calls.length = 0;
-emit('sse-task-event', {type: 'task_thread_execution_started', task_id: 'other', project_id: 'p'});
-emit('sse-chat-live-event', {type: 'chat_new_message', project_id: 'other'});
+await Promise.all([task.preview('one'), task.preview('one')]);
+assert.equal(calls.length, 1, 'pending preview requests are shared');
+task.destroy(); task = create('p','local');
+assert.equal(task.ready, true, 'return is synchronously ready');
+assert.equal(task.items.length, 1);
+await task.preview('one');
 await settle();
-assert.equal(calls.length, 0, 'unrelated events do not refresh');
-for (const [name, detail, expected] of [
-    ['sse-task-event', {type: 'task_thread_execution_started', task_id: 'page-task'}, {task_id:'page-task', instance_id:'example'}],
-    ['sse-task-event', {type: 'task_thread_execution_started', task_id: 'local'}, {task_id:'local'}],
-    ['sse-task-event', {type: 'task_thread_execution_started', task_id: 'remote:task'}, {task_id:'remote:task'}],
-    ['sse-chat-live-event', {type: 'chat_new_message', project_id: 'p'}, {task_id:'', project_id:'p'}],
-    ['sse-chat-live-event', {type: 'chat_new_message', project_id: 'remote:p'}, {task_id:'', project_id:'remote:p'}]
-]) {
-    calls.length = 0;
-    emit(name, detail); emit(name, detail);
-    await settle();
-    assert.equal(calls.length, 1, 'bursts coalesce for matching scope');
-    for (const [key, value] of Object.entries(expected)) assert.equal(calls[0][key], value);
-}
+assert.equal(calls.length, 1, 'return and repeated hover do not fetch');
+emit('sse-live-connected',{reconnected:true}); await settle();
+assert.equal(calls.length,1,'sidebar retarget is not a cache reconnect');
+assert.equal(watches.size,2,'one live subscription per cached project');
 calls.length = 0;
-hold = true;
-emit('sse-task-event', {type: 'task_thread_execution_started', task_id: 'local'});
+remote.destroy();
+const event = {type:'task_thread_execution_started',task_id:'remote:task',exec_id:'two'};
+emit('sse-task-event',event); emit('sse-task-event',event);
 await settle();
-emit('sse-task-event', {type: 'task_thread_input_applied', task_id: 'local'});
-const release = hold; hold = null; release();
+assert.equal(calls.length, 1);
+assert.equal(calls[0].mode, 'reference', 'only new execution metadata is fetched');
+remote = create('remote:p','remote:task');
+assert.equal(remote.items.length, 2, 'remote changes update the offscreen cached rail');
 await settle();
-assert.equal(calls.length, 2, 'event during fetch is reconciled afterward');
-calls.length = 0;
-fail = true;
-emit('sse-live-connected', {reconnected: true});
-await settle(); await settle();
-assert.equal(calls.length, 5, 'reconnect refreshes all views without failure retry loops');
-assert.equal(task.items.length, 1, 'failure retains previous index');
-fail = false;
-for (const history of [task, remote, chat, remoteChat, sideChat]) history.destroy();
-calls.length = 0;
-emit('sse-live-connected', {reconnected: true});
-emit('sse-task-event', {type: 'task_thread_execution_started', task_id: 'local'});
+assert.equal(calls.length, 1, 'reopening remote thread needs no fetch');
+// Existing prompt updates invalidate previews without reloading IDs.
+calls.length=0;
+emit('sse-task-event',{type:'task_thread_input_applied',task_id:'local',exec_id:'one'});
 await settle();
-assert.equal(calls.length, 0, 'destroyed views no longer fetch');
-console.log('Prompt history live-event checks passed');
+assert.equal(calls.length,0);
+await task.preview('one');
+assert.equal(calls.length,1);
+// Deleting a chat turn removes its ticks without fetching the rest again.
+calls.length=0;
+emit('sse-task-event',{type:'task_deleted',project_id:'p',task_id:'chat-task'});
+assert.equal(chat.items.length,0);
+assert.equal(calls.length,0);
+// Initial loads stay hidden and events arriving during them are merged afterward.
+delay=true;
+const slow=create('p','slow');
+assert.equal(slow.ready,false);
+emit('sse-task-event',{type:'task_thread_execution_started',task_id:'slow',exec_id:'two'});
+await settle(); delay=false; release(); await settle();
+assert.equal(slow.ready,true);
+assert.equal(slow.items.length,2);
+// A failed reconciliation must not replace a complete rail with partial data.
+fail=true; calls.length=0;
+for(const watcher of watches.values()) watcher.onopen();
+await settle();
+assert.equal(remote.items.length,2);
+assert.equal(remote.ready,true);
+assert.equal(calls.length,6);
+fail=false;
+for(const history of [task,remote,chat,remoteChat,sideChat,slow]) history.destroy();
+// Shared cache limits apply to prompt-only threads as well.
+for(let i=0;i<25;i++){const h=create('p','idle-'+i); await settle(); h.destroy();}
+window.openVibelyThreadCache.sweep();
+assert.ok(window.openVibelyThreadCache.prompts.size<=20);
+delay=true;
+const evicted=create('p','evicted'); await settle();
+window.openVibelyThreadCache.clear();
+delay=false; release(); await settle();
+assert.equal(evicted.ready,false,'late index response cannot resurrect an evicted record');
+evicted.destroy();
+assert.equal(window.openVibelyThreadCache.prompts.size,0);
+assert.equal(watches.size,0,'eviction releases event subscriptions');
+console.log('Prompt history cache and live-event checks passed');

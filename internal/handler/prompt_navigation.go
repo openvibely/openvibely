@@ -80,7 +80,7 @@ func (h *Handler) readPromptNavigation(ctx context.Context, cmd liveCommand) (an
 	if mode == "" {
 		mode = "index"
 	}
-	if mode != "index" && mode != "window" && mode != "preview" && mode != "older" && mode != "newer" {
+	if mode != "index" && mode != "reference" && mode != "window" && mode != "preview" && mode != "older" && mode != "newer" {
 		return nil, echo.NewHTTPError(http.StatusBadRequest, "Invalid navigation mode")
 	}
 	store, ok := h.execRepo.(promptNavigationStore)
@@ -98,7 +98,7 @@ func (h *Handler) readPromptNavigation(ctx context.Context, cmd liveCommand) (an
 	if err != nil {
 		return nil, err
 	}
-	if mode == "index" {
+	if mode == "index" || mode == "reference" {
 		return page, nil
 	}
 	if mode == "preview" {
@@ -117,7 +117,11 @@ func (h *Handler) readPromptNavigation(ctx context.Context, cmd liveCommand) (an
 		if len(runes) > 240 {
 			text = string(runes[:240]) + "…"
 		}
-		return map[string]string{"response": text}, nil
+		prompt := ""
+		if len(page.Items) > 0 {
+			prompt = page.Items[0].Label
+		}
+		return map[string]string{"prompt": prompt, "response": text}, nil
 	}
 	var attachments map[string][]models.ChatAttachment
 	if task != nil {
