@@ -7,6 +7,10 @@ function modelNameParts(label) {
   const claude = normalized.replace(
     /^claude[ -]+([a-z]+)[ -]+(\d+(?:\.\d+)*(?:-\d{1,2}(?!\d))?)(.*)$/,
     (_, family, version, suffix) => `claude ${version.replace('-', '.')} ${family}${suffix}`,
+  ).replace(
+    // Older Claude IDs put the version before the family (claude-3-7-sonnet).
+    /^claude[ -]+(\d+(?:\.\d+)*(?:-\d{1,2}(?!\d))?)[ -]+([a-z]+)(.*)$/,
+    (_, version, family, suffix) => `claude ${version.replace('-', '.')} ${family}${suffix}`,
   );
   return claude.match(/\d+(?:\.\d+)*|\D+/g) || [];
 }
