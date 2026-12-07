@@ -53,6 +53,11 @@ func serveBrowserLiveFixtureWithComputer(w http.ResponseWriter, r *http.Request,
 		case <-ctx.Done():
 			return
 		case cmd := <-commands:
+			if cmd["op"] == "prompt_navigation" {
+				if wsjson.Write(ctx, conn, map[string]any{"id": cmd["id"], "event": "done", "data": map[string]any{"items": []any{}, "has_earlier": false, "has_newer": false}}) != nil {
+					return
+				}
+			}
 			if cmd["op"] == "computer" {
 				if wsjson.Write(ctx, conn, map[string]any{"id": cmd["id"], "event": "subscribed"}) != nil {
 					return

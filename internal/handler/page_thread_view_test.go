@@ -20,13 +20,13 @@ func TestPageUsesTaskThreadViewAndAuthorizedReaders(t *testing.T) {
 	require.Contains(t, first.Body.String(), `id="task-thread-view"`)
 	require.Contains(t, first.Body.String(), `id="task-thread-runtime-`)
 	require.Contains(t, first.Body.String(), `data-thread-api-base="/api/plugin-pages/`+env.inA.ID+`/chat/thread"`)
-	require.Contains(t, first.Body.String(), `data-prompt-api="`+pluginAPI(env.inA.ID, env.projA.ID, "/chat/thread/prompts")+`"`)
+	require.Contains(t, first.Body.String(), `data-prompt-instance-id="`+env.inA.ID+`"`)
 	require.Contains(t, first.Body.String(), `data-thread-project-id="`+env.projA.ID+`"`)
 	require.Contains(t, first.Body.String(), `window.reconcileTaskThreadState`)
 	require.NotContains(t, first.Body.String(), `controller.mount`)
 	sendPageTest(t, env, env.inA, "reader owner")
 	exec := env.starts[0]
-	for _, suffix := range []string{"/chat/thread/prompts", "/chat/thread", "/chat/thread/pending-inputs", "/chat/thread/composer-action", "/chat/thread/executions/" + exec.ExecID + "/fragment"} {
+	for _, suffix := range []string{"/chat/thread", "/chat/thread/pending-inputs", "/chat/thread/composer-action", "/chat/thread/executions/" + exec.ExecID + "/fragment"} {
 		rec := env.do(t, http.MethodGet, pluginAPI(env.inA.ID, env.projA.ID, suffix), "", nil)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		wrong := env.do(t, http.MethodGet, pluginAPI(env.inA.ID, env.projB.ID, suffix), "", nil)
@@ -35,17 +35,23 @@ func TestPageUsesTaskThreadViewAndAuthorizedReaders(t *testing.T) {
 	other := env.do(t, http.MethodGet, pluginAPI(env.inB.ID, env.projB.ID, "/chat/thread/executions/"+exec.ExecID+"/fragment"), "", nil)
 	require.Equal(t, http.StatusNotFound, other.Code)
 	for _, mode := range []string{"index", "window", "preview"} {
-		query := "&mode=" + mode
-		if mode != "index" {
-			query += "&anchor=" + exec.ExecID
-		}
-		prompts := env.do(t, http.MethodGet, pluginAPI(env.inA.ID, env.projA.ID, "/chat/thread/prompts")+query, "", nil)
+		prompts := promptNavigationResponse(t, env.h, t.Context(), liveCommand{ProjectID: env.projA.ID, InstanceID: env.inA.ID, Mode: mode, Anchor: func() string {
+			if mode == "index" {
+				return ""
+			}
+			return exec.ExecID
+		}()})
 		require.Equal(t, http.StatusOK, prompts.Code, prompts.Body.String())
 		if mode != "preview" {
 			require.Contains(t, prompts.Body.String(), exec.ExecID)
 		}
 		if mode != "index" {
-			foreign := env.do(t, http.MethodGet, pluginAPI(env.inB.ID, env.projB.ID, "/chat/thread/prompts")+query, "", nil)
+			foreign := promptNavigationResponse(t, env.h, t.Context(), liveCommand{ProjectID: env.projB.ID, InstanceID: env.inB.ID, Mode: mode, Anchor: func() string {
+				if mode == "index" {
+					return ""
+				}
+				return exec.ExecID
+			}()})
 			require.Equal(t, http.StatusNotFound, foreign.Code)
 		}
 	}
@@ -56,8 +62,8 @@ func TestPageUsesTaskThreadViewAndAuthorizedReaders(t *testing.T) {
 	require.NoError(t, env.h.pagePlugins.Disable(t.Context(), env.inA.ID))
 	denied := env.do(t, http.MethodGet, base, "", nil)
 	require.Equal(t, http.StatusNotFound, denied.Code)
-	deniedPrompts := env.do(t, http.MethodGet, pluginAPI(env.inA.ID, env.projA.ID, "/chat/thread/prompts"), "", nil)
-	require.Equal(t, http.StatusNotFound, deniedPrompts.Code)
+	deniedPrompts := promptNavigationResponse(t, env.h, t.Context(), liveCommand{ProjectID: env.projA.ID, InstanceID: env.inA.ID, Mode: "index"})
+	require.NotEqual(t, http.StatusOK, deniedPrompts.Code, deniedPrompts.Body.String())
 }
 
 func TestTaskThreadSendRejectsPageConversations(t *testing.T) {

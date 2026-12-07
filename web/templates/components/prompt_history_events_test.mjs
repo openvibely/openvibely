@@ -6,15 +6,17 @@ const window = new EventTarget();
 const document = new EventTarget();
 const calls = [];
 let hold, fail = false;
+window.openVibelyLive = {promptNavigation: async (scope, mode, anchor, signal) => {
+    calls.push({...scope, mode, anchor});
+    if (hold) await new Promise(resolve => { hold = resolve; });
+    if (fail) throw Error('unavailable');
+    return {items: [{id: 'one'}], has_earlier: false};
+}};
 vm.runInNewContext(readFileSync(new URL('../../assets/prompt-history.js', import.meta.url), 'utf8'), {
     window, document, URL, AbortController, location: {origin: 'http://localhost'},
     setTimeout, clearTimeout,
     setInterval() { throw Error('Prompt indexes must not poll'); },
-    fetch: async url => {
-        calls.push(String(url));
-        if (hold) await new Promise(resolve => { hold = resolve; });
-        return {ok: !fail, status: 503, json: async () => ({items: [{id: 'one'}], has_earlier: false})};
-    }
+    fetch() { throw Error('Prompt indexes must use WebSocket'); }
 });
 const emit = (name, detail) => {
     const event = new Event(name);
@@ -22,15 +24,15 @@ const emit = (name, detail) => {
     window.dispatchEvent(event);
 };
 const settle = () => new Promise(resolve => setTimeout(resolve, 15));
-const create = (api, taskID = null) => window.createPromptHistory({
-    dataset: {promptApi: api}, hasAttribute: () => false,
+const create = (projectID, taskID = null, instanceID = '') => window.createPromptHistory({
+    dataset: {promptProjectId: projectID, promptInstanceId: instanceID}, hasAttribute: () => false,
     closest: () => taskID === null ? null : ({dataset: {taskId: taskID}})
 }, () => {});
-const task = create('/tasks/local/thread/prompts?project_id=p', 'local');
-const remote = create('/tasks/remote%3Atask/thread/prompts?project_id=remote%3Ap', 'remote:task');
-const chat = create('/chat/prompts?project_id=p');
-const remoteChat = create('/chat/prompts?project_id=remote%3Ap');
-const sideChat = create('/api/plugin-pages/example/chat/thread/prompts?project_id=p', 'page-task');
+const task = create('p', 'local');
+const remote = create('remote:p', 'remote:task');
+const chat = create('p');
+const remoteChat = create('remote:p');
+const sideChat = create('p', 'page-task', 'example');
 await settle();
 assert.equal(calls.length, 5, 'each open fetches its index');
 calls.length = 0;
@@ -39,17 +41,17 @@ emit('sse-chat-live-event', {type: 'chat_new_message', project_id: 'other'});
 await settle();
 assert.equal(calls.length, 0, 'unrelated events do not refresh');
 for (const [name, detail, expected] of [
-    ['sse-task-event', {type: 'task_thread_execution_started', task_id: 'page-task'}, '/api/plugin-pages/example/chat/thread/prompts?'],
-    ['sse-task-event', {type: 'task_thread_execution_started', task_id: 'local'}, '/tasks/local/'],
-    ['sse-task-event', {type: 'task_thread_execution_started', task_id: 'remote:task'}, '/tasks/remote%3Atask/'],
-    ['sse-chat-live-event', {type: 'chat_new_message', project_id: 'p'}, '/chat/prompts?project_id=p&'],
-    ['sse-chat-live-event', {type: 'chat_new_message', project_id: 'remote:p'}, '/chat/prompts?project_id=remote%3Ap&']
+    ['sse-task-event', {type: 'task_thread_execution_started', task_id: 'page-task'}, {task_id:'page-task', instance_id:'example'}],
+    ['sse-task-event', {type: 'task_thread_execution_started', task_id: 'local'}, {task_id:'local'}],
+    ['sse-task-event', {type: 'task_thread_execution_started', task_id: 'remote:task'}, {task_id:'remote:task'}],
+    ['sse-chat-live-event', {type: 'chat_new_message', project_id: 'p'}, {task_id:'', project_id:'p'}],
+    ['sse-chat-live-event', {type: 'chat_new_message', project_id: 'remote:p'}, {task_id:'', project_id:'remote:p'}]
 ]) {
     calls.length = 0;
     emit(name, detail); emit(name, detail);
     await settle();
     assert.equal(calls.length, 1, 'bursts coalesce for matching scope');
-    assert.ok(calls[0].includes(expected));
+    for (const [key, value] of Object.entries(expected)) assert.equal(calls[0][key], value);
 }
 calls.length = 0;
 hold = true;

@@ -3,23 +3,18 @@
     'use strict';
     const active = new Set();
     const pendingForms = new WeakSet();
-    async function request(api, mode, anchor, signal) {
-        const url = new URL(api, location.origin);
-        url.searchParams.set('mode', mode);
-        if (anchor) url.searchParams.set('anchor', anchor);
-        const response = await fetch(url, {signal, headers: {Accept: 'application/json'}});
-        if (!response.ok) throw Error('Prompt request failed: ' + response.status);
-        return response.json();
+    function request(scope, mode, anchor, signal) {
+        return window.openVibelyLive.promptNavigation(scope, mode, anchor, signal);
     }
     window.createPromptHistory = function (messages, changed) {
-        const api = messages.dataset.promptApi;
-        if (!api) return null;
-        const scope = new URL(api, location.origin);
+        const projectID = messages.dataset.promptProjectId;
+        if (!projectID) return null;
         const taskID = messages.closest('#task-thread-view')?.dataset.taskId || null;
+        const scope = {project_id: projectID, task_id: taskID || '', instance_id: messages.dataset.promptInstanceId || ''};
         const state = {
             taskID,
-            projectID: scope.searchParams.get('project_id') || '',
-            api, items: [], listeners: new Set([changed]), previews: new Map(), controller: new AbortController(), loading: false,
+            projectID,
+            items: [], listeners: new Set([changed]), previews: new Map(), controller: new AbortController(), loading: false,
             messages, navigation: null, window: null, resuming: false
         };
         active.add(state);
@@ -32,7 +27,7 @@
             try {
                 // No silent marker cap: exhaust metadata pages, not output pages.
                 do {
-                    const page = await request(api, 'index', anchor, state.controller.signal);
+                    const page = await request(scope, 'index', anchor, state.controller.signal);
                     items = [...page.items, ...items];
                     const next = page.items[0]?.id;
                     if (page.has_earlier && (!next || next === anchor)) throw Error('Prompt index stopped advancing. Try again.');
@@ -63,7 +58,7 @@
             window.finishChatEarlierRequest?.(messages);
             resuming.promise = (async () => {
                 try {
-                    const url = new URL(messages.dataset.earlierUrlBase || api.replace(/\/prompts(?=\?|$)/, ''), location.origin);
+                    const url = new URL(messages.dataset.earlierUrlBase, location.origin);
                     url.searchParams.delete('before'); url.searchParams.delete('poll');
                     await window.htmx.ajax('GET', url.pathname + url.search, {
                         source: messages, target: messages, select: '#' + messages.id, swap: 'outerHTML'
@@ -142,7 +137,7 @@
                 const paging = new AbortController(); state.paging = paging;
                 let applied = false;
                 try {
-                    const next = await request(api, direction, direction === 'older' ? range.first : range.last, paging.signal);
+                    const next = await request(scope, direction, direction === 'older' ? range.first : range.last, paging.signal);
                     if (paging.signal.aborted || !viewport.isConnected || range !== state.window) return;
                     const content = fragment(next.html);
                     const ids = new Set(Array.from(viewport.querySelectorAll('[data-execution-pair]'), row => row.dataset.execId));
@@ -200,7 +195,7 @@
             const abort = () => navigation.abort();
             state.controller.signal.addEventListener('abort', abort, {once: true});
             try {
-                const page = await request(api, 'window', anchor, navigation.signal);
+                const page = await request(scope, 'window', anchor, navigation.signal);
                 if (navigation.signal.aborted || !messages.isConnected) return;
                 if (!page.items.length) return;
                 const viewport = messages;
@@ -248,7 +243,7 @@
             async preview(id) {
                 let promise = state.previews.get(id);
                 if (!promise) {
-                    promise = request(api, 'preview', id, state.controller.signal);
+                    promise = request(scope, 'preview', id, state.controller.signal);
                     state.previews.set(id, promise);
                     promise.catch(() => state.previews.delete(id));
                 }

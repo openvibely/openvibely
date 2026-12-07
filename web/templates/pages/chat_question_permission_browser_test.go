@@ -17,13 +17,6 @@ func TestBrowserFunctional_ChatQuestionPermissionPreservesAnswer(t *testing.T) {
 		if static.ServeAsset(w, r) {
 			return
 		}
-		// Prompt history initializes asynchronously and requires a JSON index.
-		// An empty 204 produces an unrelated error toast that races the permission toast.
-		if r.URL.Path == "/chat/prompts" {
-			w.Header().Set("Content-Type", "application/json")
-			w.Write([]byte(`{"items":[],"has_earlier":false}`))
-			return
-		}
 		if r.URL.Path == "/chat/input-requests" {
 			_ = ChatInputRequestCards(requests).Render(r.Context(), w)
 			return

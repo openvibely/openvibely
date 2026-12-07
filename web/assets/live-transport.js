@@ -134,7 +134,12 @@
             window.dispatchEvent(new CustomEvent('live-transport-disconnected'));
             // Connection failures are not execution failures. Keep buffers and
             // offsets and replay only unapplied bytes after the new handshake.
-            subscriptions.forEach(function (entry) { entry.retry.cancel(); });
+            subscriptions.forEach(function (entry) {
+                if (entry.command.op === 'prompt_navigation') {
+                    entry.close();
+                    notify(entry, 'error', 'Live connection interrupted');
+                } else entry.retry.cancel();
+            });
             connectionRetry.fail();
         };
         ws.onerror = function () { ws.close(); };
@@ -165,7 +170,33 @@
         if (!socket) connectionRetry.start();
         return entry;
     }
+    function promptNavigation(scope, mode, anchor, signal) {
+        return new Promise(function (resolve, reject) {
+            if (signal?.aborted) { reject(new DOMException('Aborted', 'AbortError')); return; }
+            var entry, timer;
+            function finish(error, data) {
+                clearTimeout(timer);
+                signal?.removeEventListener('abort', abort);
+                entry?.close();
+                if (error) reject(error); else resolve(data);
+            }
+            function abort() { finish(new DOMException('Aborted', 'AbortError')); }
+            entry = subscribe(Object.assign({}, scope, {op:'prompt_navigation', mode:mode, anchor:anchor || ''}), {
+                listeners: {
+                    done: function (event) {
+                        try { finish(null, JSON.parse(event.data)); }
+                        catch (error) { finish(error); }
+                    },
+                    error: function () { finish(Error('Prompt request failed')); },
+                    retry: function () { finish(Error('Prompt request unavailable')); }
+                }
+            });
+            signal?.addEventListener('abort', abort, {once:true});
+            timer = setTimeout(function () { finish(Error('Prompt request timed out')); }, 35000);
+        });
+    }
     window.openVibelyLive = {
+        promptNavigation: promptNavigation,
         execution: function (execID, offset, projectID) {
             var selector = document.getElementById('project-selector');
             projectID = projectID || (selector && selector.value) || new URLSearchParams(location.search).get('project_id');

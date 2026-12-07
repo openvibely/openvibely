@@ -11,6 +11,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/machinetype"
 	"github.com/openvibely/openvibely/internal/models"
@@ -25,6 +26,8 @@ import (
 // A subscription ID belongs to one view generation, not to an execution. Late
 // frames from an unsubscribed view can therefore never modify its replacement.
 type liveCommand struct {
+	Mode   string `json:"mode,omitempty"`
+	Anchor string `json:"anchor,omitempty"`
 	// LocalOnly keeps server-to-server subscriptions from exporting imported events.
 	LocalOnly  bool   `json:"local_only,omitempty"`
 	InstanceID string `json:"instance_id,omitempty"`
@@ -322,7 +325,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			if !all && !projects[cmd.ProjectID] && !models.IsAggregateProject(cmd.ProjectID) {
 				continue
 			}
-			if !h.liveSubscriptionAllowed(ctx, cmd) {
+			if cmd.Op == "prompt_navigation" || !h.liveSubscriptionAllowed(ctx, cmd) {
 				subscription.stop()
 				delete(subscriptions, id)
 				writeFrame(liveFrame{ID: id, Event: "error", Data: "access blocked"})
@@ -416,7 +419,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "subscription limit reached"})
 				continue
 			}
-			if cmd.Op != "execution" && cmd.Op != "live" && cmd.Op != "computer" && cmd.Op != "account_usage" && cmd.Op != "page" {
+			if cmd.Op != "execution" && cmd.Op != "live" && cmd.Op != "computer" && cmd.Op != "account_usage" && cmd.Op != "page" && cmd.Op != "prompt_navigation" {
 				return nil
 			}
 			if !authorized() {
@@ -444,18 +447,18 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: map[string]string{"reconnect": "/servers?reconnect=" + url.QueryEscape(server)}})
 				continue
 			}
-			if cmd.Offset < 0 || !h.liveSubscriptionAllowed(ctx, cmd) {
+			if cmd.Offset < 0 || (cmd.Op != "prompt_navigation" && !h.liveSubscriptionAllowed(ctx, cmd)) {
 				updateWatchProjects()
 				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "subscription denied"})
 				continue
 			}
-			if models.IsAggregateProject(cmd.ProjectID) {
+			if cmd.Op != "prompt_navigation" && models.IsAggregateProject(cmd.ProjectID) {
 				if err := h.refreshLiveVisibility(ctx, visible); err != nil {
 					updateWatchProjects()
 					writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "subscription denied"})
 					continue
 				}
-			} else if cmd.Op != "account_usage" {
+			} else if cmd.Op != "account_usage" && cmd.Op != "prompt_navigation" {
 				visible[cmd.ProjectID] = true
 			}
 			subctx, stop := context.WithCancel(ctx)
@@ -483,7 +486,19 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					f.subscription = subscription
 					return send(f)
 				}
-				if cmd.Op == "execution" {
+				if cmd.Op == "prompt_navigation" {
+					requestctx, cancelRequest := context.WithTimeout(subctx, 30*time.Second)
+					defer cancelRequest()
+					result, err := h.readPromptNavigation(requestctx, cmd)
+					if err != nil {
+						if subctx.Err() == nil {
+							applog.Infof("[prompt-navigation] request failed project=%s task=%s instance=%s mode=%s: %v", cmd.ProjectID, cmd.TaskID, cmd.InstanceID, cmd.Mode, err)
+							emit(liveFrame{Event: "error", Data: "Prompt request failed"})
+						}
+					} else {
+						emit(liveFrame{Event: "done", Data: result})
+					}
+				} else if cmd.Op == "execution" {
 					h.streamExecution(subctx, cmd, emit)
 				} else if cmd.Op == "page" {
 					h.streamPluginEvents(subctx, cmd, emit)

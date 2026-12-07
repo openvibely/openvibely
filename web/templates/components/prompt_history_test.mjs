@@ -29,7 +29,7 @@ const server = createServer((req, res) => {
     if (url.pathname === '/latest') {
         const id=url.searchParams.get('surface');
         res.setHeader('Content-Type','text/html');
-        const respond = () => res.end(`<div id="${id}" class="messages" data-transcript-hydrating="true" data-chat-transcript data-prompt-api="/api?surface=${id}" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div>`);
+        const respond = () => res.end(`<div id="${id}" class="messages" data-transcript-hydrating="true" data-chat-transcript data-prompt-project-id="${id}" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div>`);
         if (holdLatest) {
             res.on('close', () => { if (!res.writableEnded) latestAborted = true; });
             releaseLatest = respond;
@@ -64,7 +64,11 @@ const server = createServer((req, res) => {
     }
     res.setHeader('Content-Type', 'text/html');
     const id=url.searchParams.get('surface') || 'chat-messages';
-    res.end(`<style>${css}[data-transcript-hydrating="true"]{visibility:hidden}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="task-thread-view" data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-api="/api?surface=${id}" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div></div><button data-chat-latest-message data-messages-id="${id}" data-tracker-key="scrollTracker_${id}">Latest message</button><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${htmx}</script><script>${navigation}</script><script>window.lastToast='';window.showToast=message=>window.lastToast=message;
+    res.end(`<style>${css}[data-transcript-hydrating="true"]{visibility:hidden}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="task-thread-view" data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-project-id="${id}" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div></div><button data-chat-latest-message data-messages-id="${id}" data-tracker-key="scrollTracker_${id}">Latest message</button><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${htmx}</script><script>${navigation}</script><script>window.lastToast='';window.showToast=message=>window.lastToast=message;
+// This fixture isolates history rendering; the transport has separate socket tests.
+window.openVibelyLive={promptNavigation:async(scope,mode,anchor,signal)=>{
+const url=new URL('/api',location.origin);url.searchParams.set('surface',scope.project_id);url.searchParams.set('mode',mode);if(anchor)url.searchParams.set('anchor',anchor);
+const response=await fetch(url,{signal});if(!response.ok)throw Error('Prompt request failed');return response.json();}};
 window.failedPromptRequests=[];const originalFetch=window.fetch;window.fetch=async(...args)=>{const response=await originalFetch(...args);if(!response.ok)window.failedPromptRequests.push(String(args[0]));return response;};</script><script>${renderer}</script><script>${virtual}</script>${scrollHelpers}<script>${history}</script><script>${source}</script><script>document.getElementById("${id}").scrollTop=100000;</script>`);
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
