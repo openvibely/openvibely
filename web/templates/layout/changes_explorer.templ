@@ -55,7 +55,7 @@ templ ChangesExplorerScript() {
             observeMore();
         }
         function save() { if (scope) states.set(scope, {selected: selected, query: search.value}); }
-        function applySelection(expand) {
+        function applySelection(expand, fromScroll) {
             if (!viewer) return;
             var file = files.find(function(f) { return f.path === selected; });
             if (!file) return;
@@ -66,7 +66,52 @@ templ ChangesExplorerScript() {
             if (expand) {
                 if (window.diffFileStateBucket && window.diffFileStateBucket()[file.index] === false && window.toggleDiffFile) window.toggleDiffFile(Number(file.index));
             }
-            if (window._refreshDiffPerformance) window._refreshDiffPerformance();
+            if (!fromScroll && window._refreshDiffPerformance) window._refreshDiffPerformance();
+        }
+        var positionFrame = 0, positionResize = new ResizeObserver(queuePosition);
+        function queuePosition() {
+            if (!positionFrame) positionFrame = requestAnimationFrame(syncPosition);
+        }
+        window.refreshChangesExplorerPosition = queuePosition;
+        document.addEventListener('scroll', function(event) {
+            if (viewer && event.target === viewer.closest('#tab-changes')) queuePosition();
+        }, {capture:true, passive:true});
+        function syncPosition() {
+            positionFrame = 0;
+            if (!viewer || !nav.isConnected || !viewer.getClientRects().length || !files.length) return;
+            var scroller = viewer.closest('#tab-changes');
+            var panel = viewer.querySelector('#diff-content-inline:not(.hidden), #diff-content-split:not(.hidden)');
+            if (!scroller || !panel) return;
+            var prefix = panel.id === 'diff-content-split' ? 'diff-file-split-' : 'diff-file-';
+            var top = scroller.getBoundingClientRect().top + (parseFloat(viewer.style.getPropertyValue('--diff-toolbar-height')) || 0) + 1;
+            // Cards remain ordered, including unloaded slots. Binary search keeps
+            // scrolling inexpensive even for changes with thousands of files.
+            var low = 0, high = files.length - 1, current = 0;
+            while (low <= high) {
+                var middle = Math.floor((low + high) / 2);
+                var card = document.getElementById(prefix + files[middle].index);
+                if (!card) return;
+                if (card.getBoundingClientRect().top <= top) { current = middle; low = middle + 1; }
+                else high = middle - 1;
+            }
+            if (selected === files[current].path) return;
+            selected = files[current].path; save();
+            var query = search.value.trim().toLowerCase();
+            var matching = files.filter(function(file) { return !query || file.path.toLowerCase().includes(query); });
+            var index = matching.findIndex(function(file) { return file.path === selected; });
+            if (index >= shownLimit) { shownLimit = Math.ceil((index + 1) / pageSize) * pageSize; render(true); }
+            applySelection(false, true);
+            var row = tree.querySelector('[aria-current="page"]');
+            if (!row) return; // Preserve an explicit search that excludes this file.
+            for (var parent = row.parentElement; parent && parent !== tree; parent = parent.parentElement) {
+                if (parent.tagName === 'DETAILS') parent.open = true;
+            }
+            if (scrollHost && scrollHost.clientHeight) {
+                var bounds = scrollHost.getBoundingClientRect(), rect = row.getBoundingClientRect();
+                // Scroll only the tree, leaving the diff position and focus alone.
+                if (rect.top < bounds.top) scrollHost.scrollTop += rect.top - bounds.top;
+                else if (rect.bottom > bounds.bottom) scrollHost.scrollTop += rect.bottom - bounds.bottom;
+            }
         }
         function render(append) {
             var closed = new Set(Array.from(tree.querySelectorAll('details')).filter(function(d) { return !d.open; }).map(function(d) { return d.dataset.folder; }));
@@ -131,7 +176,7 @@ templ ChangesExplorerScript() {
         window.setChangesExplorerSearch = function(query) { search.value = query; shownLimit = pageSize; save(); render(); };
         window.getChangesExplorerSearch = function() { return search.value; };
         window.syncChangesExplorer = function(active) {
-            if (!active) { attachScrollHost(null); nav.remove(); return; }
+            if (!active) { attachScrollHost(null); positionResize.disconnect(); nav.remove(); return; }
             var host = document.getElementById(document.documentElement.hasAttribute('data-shell-frame') ? 'changes-explorer-host' : 'changes-explorer-mobile');
             if (host && nav.parentNode !== host) host.append(nav);
             attachScrollHost(host);
@@ -147,6 +192,9 @@ templ ChangesExplorerScript() {
             }
             var changed = viewer !== nextViewer || signature !== nextSignature;
             viewer = nextViewer; signature = nextSignature; files = nextFiles;
+            positionResize.disconnect();
+            if (viewer) { positionResize.observe(viewer); positionResize.observe(viewer.closest('#tab-changes')); }
+            queuePosition();
             if (!files.some(function(f) { return f.path === selected; })) selected = files.length ? files[0].path : '';
             if (changed || !tree.childElementCount) render();
             applySelection(changed);
