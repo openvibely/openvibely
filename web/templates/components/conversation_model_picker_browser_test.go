@@ -195,7 +195,10 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	 const defaultIndex=menuRows.findIndex(e=>e.querySelector('[data-model="default"]'));
 	 assert(firstFavIndex===0&&firstFavIndex<autoIndex&&autoIndex<defaultIndex,'Favorites tab puts pinned models on top above Auto and Default');
 	 // Search across all providers.
-	 const search=panel.querySelector('input');search.value='Configuration 23';search.dispatchEvent(new Event('input'));
+	 const search=panel.querySelector('input');search.value='GPT';search.dispatchEvent(new Event('input'));
+	 const matchingModels=[...panel.querySelectorAll('.ov-mp-pick')].map(button=>button.dataset.model);
+	 assert(matchingModels.slice(0,3).join(',')==='m2,m1,m0','search results use descending version order');
+	 search.value='Configuration 23';search.dispatchEvent(new Event('input'));
 	 assert(panel.querySelectorAll('.ov-mp-pick').length===1,'search all providers');
 	 panel.querySelector('.ov-mp-pick').click();
 	 assert(!panel.hidden && trigger.dataset.currentValue==='m23','select keeps picker open');
