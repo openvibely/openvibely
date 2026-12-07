@@ -60,7 +60,14 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id="+models.AllProjectsID, "all-project-destinations", func(b *composerFocusCDP) {
+		// Startup can enable the picker before the destination catalog starts a
+		// second model request. Settle both requests before interacting or reloading.
+		// An unavailable saved model keeps Send pending but enables a new choice.
+		waitForCatalog := func() {
+			b.waitFor("destination and model catalogs settled", `String((()=>{const f=document.getElementById('task-thread-form');return f?.dataset.destinationCatalogPending==='false' && !f.querySelector('#task-thread-form-agent-select').disabled && (f.dataset.destinationModelsPending!=='true' || f.dataset.destinationModelChoiceRequired==='true')})())`, "true")
+		}
 		b.waitFor("ready", `document.readyState`, "complete")
+		waitForCatalog()
 		b.waitFor("default Local enables models without selecting a project", `String(!document.getElementById('task-thread-form-agent-select').disabled && !!document.querySelector('#task-thread-form-agent-select + ul li[data-value="local-model"]') && document.getElementById('new-task-project').value==='')`, "true")
 		b.evaluate(`window.modelFavoriteURLs=[];const modelFetch=window.fetch;window.fetch=function(url,options){if(String(url).startsWith('/ui/model-favorites'))window.modelFavoriteURLs.push(String(url));return modelFetch.apply(this,arguments)}; 'tracking'`)
 		b.waitFor("destination arrows match model spacing", `String((()=>{const model=document.querySelector('.chat-model-select');const gap=el=>el.querySelector('svg').getBoundingClientRect().left-el.querySelector('.chat-custom-select-label').getBoundingClientRect().right;return [...document.querySelectorAll('[data-composer-server],.chat-project-select')].every(el=>Math.abs(gap(el)-gap(model))<1)})())`, "true")
@@ -131,10 +138,12 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.waitFor("local model draft saved", `JSON.parse(sessionStorage.getItem('openvibely.new-task-composer.__all_projects__')).model`, "local-model")
 		b.evaluate(`localStorage.removeItem("ov.composer.destination.__all_projects__"); "cleared old destination"`)
 		b.reload()
+		waitForCatalog()
 		b.waitFor("models loaded after reload", `String(!document.getElementById('task-thread-form-agent-select').disabled && !!document.querySelector('#task-thread-form-agent-select + ul li[data-value="local-model"]'))`, "true")
 		b.waitFor("restore model without project", `document.getElementById('task-thread-form-agent-id').value`, "local-model")
 		omitLocalModel.Store(true)
 		b.reload()
+		waitForCatalog()
 		b.waitFor("missing saved model requires a choice", `String(document.getElementById('task-thread-form')?.dataset.destinationModelChoiceRequired==='true')`, "true")
 		b.waitFor("saved model retained", `document.getElementById('task-thread-form-agent-id').value`, "local-model")
 		b.waitFor("missing model blocks Send", `String(document.querySelector('#task-thread-form button[type="submit"]').disabled)`, "true")
