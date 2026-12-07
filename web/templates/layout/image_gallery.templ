@@ -62,6 +62,10 @@ templ ImageGallery() {
  [data-theme="light"] .attachment-file-icon[data-file-icon="video"] { --file-icon-color:#5d4fb1; }
  [data-theme="light"] .attachment-file-icon[data-file-icon="archive"] { --file-icon-color:#706048; }
  .attachment-gallery-open { cursor:pointer; display:flex; align-items:center; gap:12px; min-width:0; flex:1; border-radius:8px; padding:4px 12px; text-align:left; }
+ .attachment-video-thumbnail { position:relative; display:block; flex:0 0 auto; width:48px; height:48px; overflow:hidden; border-radius:6px; background:color-mix(in srgb,currentColor 10%,transparent); }
+ .attachment-video-thumbnail video { position:absolute; inset:0; display:block; width:100%; height:100%; object-fit:cover; opacity:0; pointer-events:none; }
+ .attachment-video-play { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:white; text-shadow:0 1px 4px black; font-size:18px; pointer-events:none; }
+ .thread-video-attachment { display:flex; align-items:center; gap:12px; width:320px; max-width:100%; min-width:0; margin-bottom:6px; cursor:pointer; }
  .attachment-gallery-row:hover { background:var(--ov-hover-subtle); background:color-mix(in srgb,currentColor 5%,transparent); }
  .attachment-gallery-open img, [data-pending-attachment] img { width:48px; height:48px; object-fit:cover; border-radius:6px; }
  #image-gallery [hidden]{display:none!important}
