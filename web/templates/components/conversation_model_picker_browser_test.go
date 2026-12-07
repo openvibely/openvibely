@@ -332,6 +332,8 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
  assert([...panel.querySelectorAll('.ov-mp-pick .ov-mp-name')].every(n=>/^GPT Display /.test(n.textContent)&&!n.textContent.includes('Work')),'model-only display headings');
  assert([...panel.querySelectorAll('.ov-mp-pick .ov-mp-detail')].every(n=>n.textContent==='Work'),'connection name is the subtitle');
  assert(!panel.querySelector('.ov-mp-empty'),'no redundant account heading');
+ window._setChatCustomSelectValue(trigger,'m6');
+ assert(trigger.querySelector('.chat-custom-select-label').textContent==='GPT Display 6','composer button uses model display name without account suffix');
  panel.querySelector('[data-provider="Anthropic"]').click();await wait();
  assert([...panel.querySelectorAll('.ov-mp-pick .ov-mp-detail')].every(n=>n.textContent==='Anthropic'),'unnamed connection uses provider subtitle');
  document.body.setAttribute('data-test-result','pass');

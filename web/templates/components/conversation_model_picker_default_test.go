@@ -28,3 +28,14 @@ func TestPickerDefaultDetail(t *testing.T) {
 		t.Fatalf("missing default: %q", got)
 	}
 }
+
+func TestComposerSelectedModelLabel(t *testing.T) {
+	agent := models.LLMConfig{ID: "model", Model: "gpt-example", ProviderConnectionID: "work", ProviderConnectionName: "OpenAI Backup", DiscoveredModelJSON: `{"id":"gpt-example","name":"GPT Example"}`}
+	if got := selectedAgentLabel(agent.ID, []models.LLMConfig{agent}); got != "GPT Example" {
+		t.Fatalf("display name: %q", got)
+	}
+	agent.DiscoveredModelJSON = ""
+	if got := selectedAgentLabel(agent.ID, []models.LLMConfig{agent}); got != "gpt-example" {
+		t.Fatalf("ID fallback: %q", got)
+	}
+}
