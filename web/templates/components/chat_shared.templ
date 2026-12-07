@@ -373,7 +373,10 @@ templ ChatBubbleWithAttachments(role, content string, attachments []models.ChatA
 								</div>
 							</div>
 						} else if FilePreviewKind(att.FileName)=="video" {
-							<a href={ templ.SafeURL(MessageAttachmentDownloadURL(att, projectID)) } data-image-gallery-item="" data-media-kind="video" data-image-name={ att.FileName }><video muted preload="metadata" src={ templ.SafeURL(MessageAttachmentDownloadURL(att, projectID)) } style="max-height:240px;max-width:100%"></video><span>{ att.FileName }</span></a>
+							<a href={ templ.SafeURL(MessageAttachmentDownloadURL(att, projectID)) } class="thread-video-attachment" data-image-gallery-item="" data-media-kind="video" data-image-name={ att.FileName }>
+                                @VideoAttachmentThumbnail(MessageAttachmentDownloadURL(att, projectID))
+                                <span class="min-w-0"><span class="block text-sm break-all">{ att.FileName }</span><span class="block text-xs opacity-60">{ FormatFileSize(att.FileSize) }</span></span>
+                            </a>
 						} else {
 							<div class="flex items-center gap-2 text-xs opacity-90 mb-1.5">
 								@AttachmentFileIcon(att.FileName, att.MediaType)
