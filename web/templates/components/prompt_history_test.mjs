@@ -123,6 +123,15 @@ try {
         assert.equal(await evaluate(`document.querySelector('[data-prompt-navigation]').querySelectorAll('button').length`),125,'only marker buttons');
         assert.equal(requests.filter(x=>x.mode==='index').length,2);
         assert.equal(await evaluate('window.railFrames.every(count=>count===0||count===125)'),true,'first load never renders a partial rail');
+        // Late composer controls consume transcript space without changing the
+        // full pane. The rail's outer geometry must remain unchanged.
+        const railBounds = await evaluate(`(()=>{const r=document.querySelector('.ov-prompt-rail').getBoundingClientRect();return {top:r.top,height:r.height}})()`);
+        await evaluate(`(()=>{const m=document.getElementById('${surface}'),host=m.parentElement;const controls=document.createElement('div');controls.id='late-diff-controls';controls.style.height='100px';host.after(controls);host.style.height='400px';m.style.height='400px';m.scrollTop=m.scrollHeight;})()`);
+        await new Promise(r=>setTimeout(r,100));
+        const grownComposerRailBounds = await evaluate(`(()=>{const r=document.querySelector('.ov-prompt-rail').getBoundingClientRect();return {top:r.top,height:r.height}})()`);
+        assert.deepEqual(grownComposerRailBounds,railBounds,'composer growth must not resize or move the rail');
+        await evaluate(`(()=>{const m=document.getElementById('${surface}');document.getElementById('late-diff-controls').remove();m.parentElement.style.height='500px';m.style.height='500px';m.scrollTop=m.scrollHeight;})()`);
+        await new Promise(r=>setTimeout(r,100));
         // A late viewport resize must not hide the latest accented ticks.
         await evaluate(`(()=>{const m=document.getElementById('${surface}');m.style.height='400px';m.scrollTop=m.scrollHeight;})()`);
         await new Promise(r=>setTimeout(r,100));
