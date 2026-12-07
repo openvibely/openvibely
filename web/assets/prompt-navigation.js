@@ -39,7 +39,7 @@
         nav.append(rail, preview);
         host.append(nav);
         let entries = [], hover = null, timer = null, dismissTimer = null, frame = null, waveFrame = null, waveTime = 0, drag = null, suppressClick = false;
-        let alignRail = true, railHeight = 0;
+        let alignRail = true, railHeight = 0, wasAtLatest = false;
         let disposed = false, current = null, highlighted = null, widthTarget = null, pointerY = null, pointerInRail = false;
         const history = window.createPromptHistory?.(messages, () => refresh());
         const identities = new WeakMap();
@@ -360,10 +360,14 @@
             const active = visible[0] || (entries.includes(current) ? current : null);
             if (active !== current) alignRail = true;
             current = active;
+            // Composer growth and transcript bottom restoration can happen in
+            // separate frames while the same prompt remains visible.
+            const atLatest = !messages.hasAttribute('data-prompt-history') &&
+                messages.scrollHeight - messages.scrollTop - messages.clientHeight <= 2;
+            if (atLatest !== wasAtLatest) alignRail = true;
+            wasAtLatest = atLatest;
             if (alignRail && nav.dataset.rail === 'true' && !drag && !hover && current) {
                 alignRail = false;
-                const atLatest = !messages.hasAttribute('data-prompt-history') &&
-                    messages.scrollHeight - messages.scrollTop - messages.clientHeight <= 2;
                 if (atLatest) rail.scrollTop = rail.scrollHeight;
                 else {
                     const marker = current.marker;
