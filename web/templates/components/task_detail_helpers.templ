@@ -1146,7 +1146,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							queuedRow.setAttribute('data-input-mode', 'queued');						queuedRow.setAttribute('data-tooltip-disabled', '');
 						var preview = document.createElement('div');
 						preview.className = 'min-w-0 flex-1 truncate';
-						preview.textContent = data.message || '';
+						window.setPendingInputPreview(preview, data.message);
 						preview.setAttribute('data-pending-input-content', '');
 						var actionWrap = document.createElement('div');
 						actionWrap.className = 'ml-auto flex shrink-0 items-center gap-2';
@@ -1197,7 +1197,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							content.innerHTML = '<div class="text-xs font-semibold opacity-70">Steering pending</div>';
 							var preview = document.createElement('div');
 							preview.className = 'truncate';
-							preview.textContent = data.message || '';
+							window.setPendingInputPreview(preview, data.message);
 						preview.setAttribute('data-pending-input-content', '');
 							content.appendChild(preview);
 							var actionWrap = document.createElement('div');

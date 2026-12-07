@@ -1308,6 +1308,12 @@ templ ChatStreamingResumeInitScript() {
 	</script>
 }
 
+// WebKit preserves Unicode line/paragraph separators even with white-space: nowrap.
+// Normalize only the preview; the original is retained for composer history.
+func pendingInputPreview(message string) string {
+	return strings.NewReplacer("\u2028", " ", "\u2029", " ").Replace(message)
+}
+
 templ ChatQueuedInputRow(inputID, message, steerEndpoint string, hasAttachments bool, author ...string) {
 	@ChatQueuedInputRowForTask(inputID, message, steerEndpoint, hasAttachments, "", author...)
 }
@@ -1326,7 +1332,7 @@ templ ChatQueuedInputRowForTask(inputID, message, steerEndpoint string, hasAttac
 		if templateui.MessageAuthorsEnabled(ctx) {
  <span class="text-xs font-semibold">{ chatAuthorLabel(ctx, "User", author) }</span>
  }
-		<div class="min-w-0 flex-1 truncate" data-pending-input-content>{ message }</div>
+		<div class="min-w-0 flex-1 truncate" data-pending-input-content data-pending-input-original={ message }>{ pendingInputPreview(message) }</div>
 		if hasAttachments {
 			@pendingAttachmentBadge("Attachments queued", "Attachments queued with this follow-up")
 		}
@@ -1366,7 +1372,7 @@ templ ChatSteeringInputRowForTask(inputID, message string, hasAttachments bool, 
  { chatAuthorLabel(ctx, "User", author) } ·
  }
  Steering pending</div>
-			<div class="truncate" data-pending-input-content>{ message }</div>
+			<div class="truncate" data-pending-input-content data-pending-input-original={ message }>{ pendingInputPreview(message) }</div>
 		</div>
 		if hasAttachments {
 			@pendingAttachmentBadge("Attachments included", "Attachments included with this steering instruction")
@@ -2767,7 +2773,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					if (window.materializeVirtualChatRows) window.materializeVirtualChatRows(root, {renderLazy:false});
 					var entries = [];
 					root.querySelectorAll('.chat-bubble-user-msg .chat-bubble-inner > div:first-child, #pending-thread-inputs [data-pending-input-content]').forEach(function(node) {
-						var message = node.textContent || '';
+						var message = node.hasAttribute('data-pending-input-original') ? node.getAttribute('data-pending-input-original') : (node.textContent || '');
 						if (message.trim() && entries[entries.length - 1] !== message) entries.push(message);
 					});
 					return entries.slice(-messageHistoryLimit);
@@ -8127,7 +8133,7 @@ templ ChatAmbiguousSteeringInputRowForTask(inputID, message string, taskID strin
 	<div id={ "thread-input-" + inputID } class="steering-input-row flex min-h-8 items-center gap-3 rounded-lg bg-warning/10 px-3 py-1.5 text-sm text-base-content/80" data-thread-input-id={ inputID } data-task-id={ taskID } data-input-mode="steering" data-tooltip-disabled>
 		<div class="min-w-0 flex-1">
 			<div class="text-xs font-semibold text-warning">Steering delivery uncertain</div>
-			<div class="truncate">{ message }</div>
+			<div class="truncate">{ pendingInputPreview(message) }</div>
 			<div class="text-xs opacity-60">The provider may or may not have received it. Discard it here, or resend it if needed.</div>
 		</div>
 		<div class="ml-auto flex shrink-0 items-center gap-2">
