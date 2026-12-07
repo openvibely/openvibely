@@ -69,7 +69,7 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 		if r.URL.Query().Get("model_options") != "" {
 			if refreshed.Load() && len(availableModels) > 0 {
 				availableModels = append([]models.LLMConfig(nil), availableModels...)
-				availableModels[0].Name = "Local model refreshed"
+				availableModels[0].Model = "gpt-5.6-terra"
 			}
 			if err := components.ComposerModelOptions(availableModels, "").Render(r.Context(), w); err != nil {
 				t.Error(err)
@@ -133,7 +133,7 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 		b.waitFor("model menu closed during refresh", `String(document.getElementById('conversation-model-picker').hidden)`, "true")
 		b.evaluate(`window.releaseModelRefresh();'released'`)
 		checkPicker("after retry", "false")
-		b.waitFor("updated model label", `document.querySelector('#task-thread-form-agent-select .chat-custom-select-label').textContent`, "Local model refreshed")
+		b.waitFor("updated model label", `document.querySelector('#task-thread-form-agent-select .chat-custom-select-label').textContent`, "gpt-5.6-terra")
 		b.click("#task-thread-form-agent-select")
 		b.typeText("Local")
 		b.waitFor("search has scrollable results", `String(document.querySelector('#conversation-model-picker .ov-mp-list').scrollHeight>document.querySelector('#conversation-model-picker .ov-mp-list').clientHeight)`, "true")

@@ -8283,7 +8283,7 @@ func TestHandler_GetTaskThread_ServerRendersSelectedComposerModelLabel(t *testin
 
 	assert.Contains(t, body, `id="task-thread-form-agent-select"`)
 	assert.Contains(t, body, `data-current-value="`+agent.ID+`"`)
-	assert.Contains(t, body, `>Opus Worker (claude-opus-4-1)</span>`)
+	assert.Regexp(t, `<span class="chat-custom-select-label [^"]*">claude-opus-4-1</span>`, body)
 }
 
 func TestHandler_GetTaskThread_ServerRendersSwarmChildProjectDefaultModelLabel(t *testing.T) {
@@ -8326,7 +8326,7 @@ func TestHandler_GetTaskThread_ServerRendersSwarmChildProjectDefaultModelLabel(t
 	assert.Contains(t, body, `id="task-thread-form-agent-select"`)
 	assert.Contains(t, body, `data-current-value="`+projectAgent.ID+`"`)
 	assert.Contains(t, body, `value="`+projectAgent.ID+`"`)
-	assert.Contains(t, body, `>Project Swarm Worker (claude-project-swarm)</span>`)
+	assert.Regexp(t, `<span class="chat-custom-select-label [^"]*">claude-project-swarm</span>`, body)
 	assert.NotContains(t, body, `data-current-value="`+globalAgent.ID+`"`)
 	assert.NotContains(t, body, `data-current-value="auto"`)
 }

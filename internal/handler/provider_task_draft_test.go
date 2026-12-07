@@ -210,7 +210,7 @@ func TestTaskDraftRestoredDuringFailedModelRefreshInChrome(t *testing.T) {
   await wait(()=>!picker.disabled);
   assert(input.value===model && picker.dataset.currentValue===model && details.dataset.value===model,'failed refresh replaced the restored model');
   const option=Array.from(picker.parentElement.querySelectorAll('li[data-value]')).find(item=>item.dataset.value===model);
-  const label=available ? option.dataset.pickerName : 'Saved model unavailable — choose a model';
+  const label=available ? option.dataset.pickerDisplayName : 'Saved model unavailable — choose a model';
   assert(picker.querySelector('.chat-custom-select-label').textContent===label && details.querySelector('[data-property-label]').textContent===label,'incorrect restored model label');
   assert(send.disabled===!available && form.dataset.destinationModelsPending===String(!available),'incorrect Send state after restoring the draft');
  }
