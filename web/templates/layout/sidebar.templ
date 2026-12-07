@@ -418,8 +418,12 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             }
                         }
                     }
-					function syncProjectSelectorFromURL() {
-						var url = new URL(window.location.href);
+					function syncProjectSelectorFromURL(cachedPreview) {
+                        // A cached page mounts before HTMX commits its URL. Keep
+                        // selection on that destination so pressing an inactive
+                        // tab does not look like a rejected switch to its drag handler.
+                        // History events and failure rollback still use the committed URL.
+						var url = new URL(cachedPreview === true && window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : window.location.href);
 						var projectID = url.searchParams.get('project_id');
 						if (!projectID && sel.value) {
 							projectID = sel.value;
@@ -486,7 +490,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     if (!restoreDesktopLocation) rememberProjectLocation();
 					document.addEventListener('htmx:afterSwap', function(event) {
 						var target = event.detail && event.detail.target;
-						if (target && target.id === 'main-content') syncProjectSelectorFromURL();
+						if (target && target.id === 'main-content') syncProjectSelectorFromURL(event.detail._ovCachedPreview === true);
 					});
 					document.addEventListener('htmx:historyRestore', function() {
                         syncProjectSelectorFromURL();
