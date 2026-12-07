@@ -60,8 +60,8 @@ func TestBuiltinOpenVibelyReusesConnection(t *testing.T) {
 	require.NoError(t, repo.Create(ctx, cfg))
 	p, err := repo.AttachProviderConnection(ctx, cfg.ID, "Personal")
 	require.NoError(t, err)
-	require.NoError(t, repo.BootstrapManagedGuest(ctx))
-	require.NoError(t, repo.BootstrapManagedGuest(ctx))
+	require.NoError(t, repo.BootstrapManagedProvider(ctx, false))
+	require.NoError(t, repo.BootstrapManagedProvider(ctx, false))
 	saved, err := repo.GetProviderConnection(ctx, p.ID)
 	require.NoError(t, err)
 	require.True(t, saved.Builtin)
@@ -98,4 +98,47 @@ func TestBuiltinOpenVibelyCreatesGuestAfterPreviousRemoval(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, cfg.OAuthAccessToken)
 	require.False(t, cfg.DiscoveryVisible)
+}
+
+func TestBuiltinOpenVibelyWithoutGuestAccess(t *testing.T) {
+	for _, workspace := range []bool{false, true} {
+		t.Run(map[bool]string{false: "oauth", true: "workspace"}[workspace], func(t *testing.T) {
+			t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+			if workspace {
+				t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "true")
+				t.Setenv("OPENVIBELY_HOSTED_CONTROL_URL", "https://openvibely.ai")
+				t.Setenv("OPENVIBELY_HOSTED_AGENT_TOKEN", "test-workspace-secret")
+			}
+			ctx := t.Context()
+			db := testutil.NewTestDB(t)
+			repo := NewLLMConfigRepo(db)
+			require.NoError(t, repo.BootstrapManagedProvider(ctx, false))
+			providers, err := repo.ListProviderConnections(ctx)
+			require.NoError(t, err)
+			require.Len(t, providers, 1)
+			p := providers[0]
+			require.True(t, p.Builtin)
+			require.False(t, p.Guest)
+			cfg, err := repo.GetByID(ctx, p.ConfigID)
+			require.NoError(t, err)
+			require.False(t, cfg.IsManagedGuest())
+			require.Empty(t, cfg.APIKey)
+			require.Empty(t, cfg.OAuthAccessToken)
+			if workspace {
+				require.Equal(t, models.AuthMethodAPIKey, cfg.AuthMethod)
+				require.Equal(t, "https://openvibely.ai/inference/v1", cfg.BaseURL)
+			} else {
+				require.Equal(t, models.AuthMethodOAuth, cfg.AuthMethod)
+				require.NotEmpty(t, cfg.OAuthAuthorizeURL)
+				require.NotEmpty(t, cfg.OAuthTokenURL)
+				require.NotEmpty(t, cfg.OAuthClientID)
+				require.NotEmpty(t, cfg.CustomAuthConfigJSON)
+			}
+			require.NoError(t, repo.BootstrapManagedProvider(ctx, false))
+			saved, err := repo.GetProviderConnection(ctx, p.ID)
+			require.NoError(t, err)
+			require.Equal(t, p.ConfigID, saved.ConfigID)
+			require.ErrorContains(t, repo.DeleteProviderConnection(ctx, p.ID), "cannot be removed")
+		})
+	}
 }
