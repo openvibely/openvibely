@@ -127,4 +127,35 @@ assert.equal(evicted.ready,false,'late index response cannot resurrect an evicte
 evicted.destroy();
 assert.equal(window.openVibelyThreadCache.prompts.size,0);
 assert.equal(watches.size,0,'eviction releases event subscriptions');
+// Deletion during initial loading cancels the snapshot even before its IDs are known.
+const pendingIndexes=[];
+window.openVibelyLive.promptNavigation=(scope,mode,anchor,signal)=>{
+    assert.equal(mode,'index');
+    return new Promise(resolve=>pendingIndexes.push({resolve,signal}));
+};
+const firstLoad=create('delete-project'); await settle();
+assert.equal(pendingIndexes.length,1);
+emit('sse-task-event',{type:'task_deleted',project_id:'delete-project',task_id:'deleted-chat'});
+assert.equal(pendingIndexes[0].signal.aborted,true);
+assert.equal(pendingIndexes.length,2,'cancelled snapshot is replaced immediately');
+const survivors=[{id:'kept',task_id:'kept-chat'}];
+pendingIndexes[1].resolve({items:survivors,has_earlier:false}); await settle();
+pendingIndexes[0].resolve({items:[{id:'gone',task_id:'deleted-chat'}],has_earlier:false}); await settle();
+assert.equal(firstLoad.items[0].id,'kept','late response cannot restore a deleted tick');
+firstLoad.destroy();
+const returnAfterDelete=create('delete-project'); await settle();
+assert.equal(pendingIndexes.length,2,'return uses the clean replacement snapshot');
+// During refresh, retain surviving ticks and ignore the old response even if it arrives first.
+watches.get('delete-project').onopen(); await settle();
+emit('sse-task-event',{type:'task_deleted',project_id:'delete-project',task_id:'other-chat'});
+assert.equal(pendingIndexes[2].signal.aborted,true);
+assert.equal(returnAfterDelete.items[0].id,'kept');
+pendingIndexes[2].resolve({items:[{id:'stale',task_id:'other-chat'}],has_earlier:false}); await settle();
+assert.equal(returnAfterDelete.items[0].id,'kept');
+pendingIndexes[3].resolve({items:survivors,has_earlier:false}); await settle();
+assert.equal(returnAfterDelete.items[0].id,'kept');
+emit('sse-task-event',{type:'task_deleted',project_id:'delete-project',task_id:'kept-chat'});
+assert.equal(returnAfterDelete.items.length,0);
+assert.equal(pendingIndexes.length,4,'deleting from a settled cache does not refetch');
+returnAfterDelete.destroy();window.openVibelyThreadCache.clear();
 console.log('Prompt history cache and live-event checks passed');
