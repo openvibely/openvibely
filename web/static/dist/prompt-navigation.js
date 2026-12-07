@@ -44,7 +44,9 @@
         const history = window.createPromptHistory?.(messages, () => refresh());
         const identities = new WeakMap();
         const visibleTargets = new Set(), observedTargets = new Set();
+        let intersectionReady = false;
         const intersection = new IntersectionObserver(records => {
+            intersectionReady = true;
             records.forEach(record => {
                 if (record.isIntersecting) visibleTargets.add(record.target);
                 else visibleTargets.delete(record.target);
@@ -324,7 +326,11 @@
             const bounds = messages.getBoundingClientRect();
             const available = messages.getClientRects().length && bounds.width && bounds.height &&
                 !messages.closest('[data-workspace-hidden="true"]') && !messages.hasAttribute('data-transcript-hydrating');
-            nav.hidden = !available || !entries.length;
+            const visible = entries.filter(entry => visibleTargets.has(entry.region));
+            // Set before revealing: the layout reads below would otherwise animate markers from idle.
+            entries.forEach(entry => entry.marker.setAttribute('aria-current', String(visible.includes(entry))));
+            // Wait for the first visibility report so the current marker never fades in after reveal.
+            nav.hidden = !available || !entries.length || (!intersectionReady && entries.some(entry => entry.region));
             if (nav.hidden) { hidePreview(); return; }
             // Show markers only when the transcript has room for a gutter.
             const first = entries.find(entry => entry.region)?.region.getBoundingClientRect();
@@ -341,9 +347,7 @@
             const extend = paneBottom - hostBounds.bottom;
             nav.style.bottom = -extend + 'px';
             rail.style.maxHeight = Math.min(bounds.height * .7, 640) + 'px';
-            const visible = entries.filter(entry => visibleTargets.has(entry.region));
             const active = visible[0] || (entries.includes(current) ? current : null);
-            entries.forEach(entry => entry.marker.setAttribute('aria-current', String(visible.includes(entry))));
             if (active !== current) alignRail = true;
             current = active;
             if (alignRail && nav.dataset.rail === 'true' && !drag && !hover && current) {

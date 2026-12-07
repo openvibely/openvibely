@@ -293,6 +293,13 @@
             runKeys: sources.filter(source => source.liveKey).map(source => source.liveKey) });
         forgetExpired();
     }
+    // The earlier-messages loader records its idle/busy state on the live node.
+    function withoutRuntimeState(node) {
+        if (!node.matches('[data-earlier-loader]') || !node.hasAttribute('data-loading')) return node.outerHTML;
+        const clone = node.cloneNode(true);
+        clone.removeAttribute('data-loading');
+        return clone.outerHTML;
+    }
     function releaseHistorySnapshot() {
         if (historySnapshot) historySnapshot.remove();
         historySnapshot = null;
@@ -470,7 +477,7 @@
                 if (child.matches('[data-execution-pair]')) {
                     return child.id === old.id && child.getAttribute('hx-preserve') === 'true';
                 }
-                return child.outerHTML === old.outerHTML;
+                return child.outerHTML === withoutRuntimeState(old);
             });
             if (unchanged) {
                 preservedScrolls.set(detail.xhr, {messages: currentMessages, top: currentMessages.scrollTop});
