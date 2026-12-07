@@ -211,6 +211,9 @@
       return byName || a.id.localeCompare(b.id);
     });
   }
+  function compareModelDisplayNames(a, b) {
+    return compareModelNames(a.displayName, b.displayName, a.id, b.id);
+  }
   function state(btn) {
     return btn._ovModelState;
   }
@@ -756,7 +759,10 @@
           .toLowerCase()
           .includes(q),
       );
-      matches.sort((a, b) => Number(!a.provider) - Number(!b.provider));
+      matches.sort((a, b) => {
+        if (a.provider && b.provider) return compareModelDisplayNames(a, b);
+        return Number(!a.provider) - Number(!b.provider);
+      });
       matches.forEach((m) => row(m, list));
       if (!matches.length)
         list.append(el("div", "ov-mp-empty", "No matching models"));
@@ -778,7 +784,7 @@
     } else {
       const group = all
         .filter((m) => m.connection === activeTab)
-        .sort((a, b) => compareModelNames(a.displayName, b.displayName, a.id, b.id));
+        .sort(compareModelDisplayNames);
       group.forEach((m) => row(m, list));
       if (!group.length)
         list.append(el("div", "ov-mp-empty", "No models for this provider"));
