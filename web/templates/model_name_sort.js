@@ -1,6 +1,6 @@
 function modelNameParts(label) {
   return label.toLowerCase()
-    .replace(/[０-９]/g, digit => digit.normalize('NFKC'))
+    .replace(/[０-９．]/g, character => character.normalize('NFKC'))
     .match(/\d+(?:\.\d+)*|\D+/g) || [];
 }
 

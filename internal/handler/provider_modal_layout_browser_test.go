@@ -58,6 +58,7 @@ func TestProviderModalBrowserLayout(t *testing.T) {
  ['Claude Fable 5.2','Claude Fable 5.1','Claude Fable 5','Claude Opus 5.5','Claude Opus 5'],
  ['Qwen 3.5','Qwen 3','Qwen 2.5'],
  ['Local 1.10.2','Local 1.10.1','Local 1.2','Local 1'],
+ ['Local ６．１０','Local 6.2'],
  ['6 Local','５ Local','4 Local'],
  ['6 Local','4 Local','⑤ Local']
  ]) {
