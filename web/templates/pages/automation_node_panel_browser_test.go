@@ -214,7 +214,8 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));'closed'`)
 		b.waitFor("Escape restores graph focus", `String(document.getElementById('automation-node-panel').hidden && !document.querySelector('[data-automation-graph-panel]').inert && document.activeElement.dataset.nodeKey==='second')`, "true")
 		b.call("Page.navigate", map[string]any{"url": server.URL + "/preview?project_id=" + project.ID}, nil)
-		b.waitFor("preview ready", `String(!!document.querySelector('[data-automation-live-node]'))`, "true")
+		// Node markup arrives before the script that installs its keyboard handler.
+		b.waitFor("preview ready", `String(document.readyState==='complete' && !!document.querySelector('[data-automation-live-node]'))`, "true")
 		b.evaluate(`document.querySelector('[data-automation-live-node]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
 		b.waitFor("preview is read-only", `String(!document.getElementById('automation-node-panel').hidden && !document.getElementById('automation-node-panel').querySelector('input,textarea,select') && document.getElementById('automation-node-panel').textContent.includes('Review the code'))`, "true")
 		b.click("#automation-inspector-tab-schedule")
