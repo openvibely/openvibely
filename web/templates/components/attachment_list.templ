@@ -53,6 +53,18 @@ templ AttachmentList(attachments []models.Attachment, projectID string, taskID s
  </div>
 }
 
+// VideoAttachmentThumbnail reserves its size before metadata arrives. Seeking a
+// small distance into the clip makes WebKit decode a frame without autoplay.
+// The play icon remains usable when the browser cannot decode the video.
+templ VideoAttachmentThumbnail(downloadURL string) {
+ <span class="attachment-video-thumbnail" aria-hidden="true">
+  <video muted playsinline preload="metadata" src={ templ.SafeURL(FileURLMode(downloadURL, "raw") + "#t=0.1") }
+   onloadedmetadata="if(Number.isFinite(this.duration) && this.duration > 0) this.currentTime = Math.min(0.1, this.duration / 2)"
+   onloadeddata="this.style.opacity='1'" onerror="this.style.opacity='0'"></video>
+  <span class="attachment-video-play">▶</span>
+ </span>
+}
+
 templ ImageAttachmentRow(fileName string, fileSize int64, mediaType, downloadURL, deleteURL, target string) {
  <div class="attachment-gallery-row">
   <a href={ templ.SafeURL(downloadURL) } class="attachment-gallery-open" target="_blank" rel="noopener" data-image-name={ fileName }
@@ -65,6 +77,8 @@ templ ImageAttachmentRow(fileName string, fileSize int64, mediaType, downloadURL
   >
    if IsImageMediaType(mediaType) {
     <img src={ templ.SafeURL(FileURLMode(downloadURL,"thumbnail")) } alt={ fileName } loading="lazy"/>
+   } else if FilePreviewKind(fileName)=="video" {
+    @VideoAttachmentThumbnail(downloadURL)
    } else { @AttachmentFileIcon(fileName, mediaType) }
    <span class="min-w-0"><span class="block text-sm break-all">{ fileName }</span><span class="block text-xs opacity-60">{ FormatFileSize(fileSize) }</span></span>
   </a>
@@ -92,6 +106,8 @@ templ AttachmentGridTile(fileName string, fileSize int64, mediaType, downloadURL
   >
    if IsImageMediaType(mediaType) {
     <img src={ templ.SafeURL(FileURLMode(downloadURL,"thumbnail")) } alt={ fileName } loading="lazy"/>
+   } else if FilePreviewKind(fileName)=="video" {
+    @VideoAttachmentThumbnail(downloadURL)
    } else {
     <span class="attachment-grid-name">{ fileName }</span>
     <span class="attachment-grid-extension">{ attachmentExtension(fileName) }</span>
@@ -135,7 +151,8 @@ templ TaskFilesList(attachments []models.Attachment, projectID string, messageGr
  .attachment-grid > p { grid-column:1 / -1; }
  .attachment-grid-tile { position:relative; min-width:0; aspect-ratio:1; border:1px solid color-mix(in srgb,currentColor 15%,transparent); border-radius:8px; overflow:hidden; background:color-mix(in srgb,currentColor 3%,transparent); }
  .attachment-grid .attachment-grid-open { cursor:pointer; display:flex; flex-direction:column; justify-content:space-between; gap:8px; width:100%; height:100%; padding:10px; min-width:0; text-align:left; }
- #attachment-list a.attachment-grid-open[data-image-gallery-item]:has(> img) { position:absolute; inset:0; width:100%; padding:0; }
+ #attachment-list a.attachment-grid-open[data-image-gallery-item]:is(:has(> img), :has(> .attachment-video-thumbnail)) { position:absolute; inset:0; width:100%; padding:0; }
+ .attachment-grid-open > .attachment-video-thumbnail { width:100%; height:100%; border-radius:0; }
  .attachment-grid-open img { position:absolute; inset:0; display:block; width:100%; height:100%; object-fit:cover; }
  .attachment-grid-name { font-size:12px; line-height:1.35; overflow:hidden; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; }
  .attachment-grid-extension { align-self:flex-start; max-width:100%; overflow:hidden; text-overflow:ellipsis; font-size:10px; line-height:1.5; border-radius:4px; padding:1px 5px; background:color-mix(in srgb,currentColor 9%,transparent); }
