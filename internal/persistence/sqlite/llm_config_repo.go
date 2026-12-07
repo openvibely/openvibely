@@ -840,6 +840,14 @@ func (r *LLMConfigRepo) ensureDefaultModelTx(ctx context.Context, tx sqlExecutor
 }
 
 func (r *LLMConfigRepo) deleteWithTx(ctx context.Context, tx sqlExecutor, id string) error {
+	var builtin bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM provider_connections p JOIN app_settings s ON s.value=p.id AND s.key='builtin_openvibely_provider' WHERE p.config_id=?)`, id).Scan(&builtin); err != nil {
+		return err
+	}
+	if builtin {
+		return fmt.Errorf("the built-in OpenVibely provider cannot be removed")
+	}
+
 	// Nullify FK references in tasks and executions before deleting. Agent model
 	// overrides are legacy string references, so reset them in the same transaction
 	// rather than leaving a protected or reusable Agent pointed at a deleted config.

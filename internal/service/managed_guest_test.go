@@ -149,11 +149,11 @@ func TestManagedGuestBootstrapLifecycle(t *testing.T) {
 	_, err = managedinference.EnsureGuest(ctx, repo, *selected, client)
 	require.ErrorContains(t, err, "revoked")
 	require.EqualValues(t, 2, issued.Load())
-	require.NoError(t, repo.DeleteProviderConnection(ctx, providers[0].ID))
+	require.ErrorContains(t, repo.DeleteProviderConnection(ctx, providers[0].ID), "cannot be removed")
 	require.NoError(t, repo.BootstrapManagedGuest(ctx))
 	providers, err = repo.ListProviderConnections(ctx)
 	require.NoError(t, err)
-	require.Empty(t, providers)
+	require.Len(t, providers, 1)
 }
 
 func TestManagedGuestPreservesExistingConfiguration(t *testing.T) {
@@ -165,9 +165,15 @@ func TestManagedGuestPreservesExistingConfiguration(t *testing.T) {
 	require.NoError(t, repo.BootstrapManagedGuest(ctx))
 	all, err := repo.List(ctx)
 	require.NoError(t, err)
-	require.Len(t, all, 1)
-	require.Equal(t, cfg.ID, all[0].ID)
-	require.True(t, all[0].IsDefault)
+	require.Len(t, all, 2)
+	selected, err := repo.GetDefault(ctx)
+	require.NoError(t, err)
+	require.Equal(t, cfg.ID, selected.ID)
+	providers, err := repo.ListProviderConnections(ctx)
+	require.NoError(t, err)
+	require.Len(t, providers, 1)
+	require.True(t, providers[0].Builtin)
+	require.False(t, providers[0].Guest)
 }
 
 func TestManagedGuestReadyOnFirstAttempt(t *testing.T) {

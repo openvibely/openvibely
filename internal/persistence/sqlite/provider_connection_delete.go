@@ -17,6 +17,13 @@ func (r *LLMConfigRepo) DeleteProviderConnection(ctx context.Context, id string)
 	if err = requireCredentialActor(ctx, tx); err != nil {
 		return err
 	}
+	var builtin bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM app_settings WHERE key='builtin_openvibely_provider' AND value=?)`, id).Scan(&builtin); err != nil {
+		return err
+	}
+	if builtin {
+		return fmt.Errorf("the built-in OpenVibely provider cannot be removed")
+	}
 	var oauth sql.NullString
 	if err = tx.QueryRowContext(ctx, `SELECT a.oauth_connection_id FROM provider_connections p JOIN agent_configs a ON a.id=p.config_id WHERE p.id=?`, id).Scan(&oauth); err != nil {
 		return err

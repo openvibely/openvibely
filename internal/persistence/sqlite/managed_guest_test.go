@@ -51,3 +51,51 @@ func TestManagedGuestUpgradeDefault(t *testing.T) {
 		})
 	}
 }
+
+func TestBuiltinOpenVibelyReusesConnection(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewTestDB(t)
+	repo := NewLLMConfigRepo(db)
+	cfg := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodAPIKey, APIKey: "test", Model: "existing"}
+	require.NoError(t, repo.Create(ctx, cfg))
+	p, err := repo.AttachProviderConnection(ctx, cfg.ID, "Personal")
+	require.NoError(t, err)
+	require.NoError(t, repo.BootstrapManagedGuest(ctx))
+	require.NoError(t, repo.BootstrapManagedGuest(ctx))
+	saved, err := repo.GetProviderConnection(ctx, p.ID)
+	require.NoError(t, err)
+	require.True(t, saved.Builtin)
+	require.Equal(t, "Personal", saved.Name)
+	require.ErrorContains(t, repo.DeleteProviderConnection(ctx, p.ID), "cannot be removed")
+	require.ErrorContains(t, repo.Delete(ctx, cfg.ID), "cannot be removed")
+	unchanged, err := repo.GetByID(ctx, cfg.ID)
+	require.NoError(t, err)
+	require.Equal(t, "test", unchanged.APIKey)
+	require.Equal(t, "existing", unchanged.Model)
+	other := &models.LLMConfig{Name: "Backup", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodAPIKey, Model: "other"}
+	require.NoError(t, repo.Create(ctx, other))
+	extra, err := repo.AttachProviderConnection(ctx, other.ID, "Backup")
+	require.NoError(t, err)
+	require.NoError(t, repo.DeleteProviderConnection(ctx, extra.ID))
+}
+
+func TestBuiltinOpenVibelyDoesNotRestoreGuest(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewTestDB(t)
+	_, err := db.Exec(`DELETE FROM agent_configs`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO app_settings(key,value) VALUES('managed_guest_initialized','true')`)
+	require.NoError(t, err)
+	repo := NewLLMConfigRepo(db)
+	require.NoError(t, repo.BootstrapManagedGuest(ctx))
+	require.NoError(t, repo.BootstrapManagedGuest(ctx))
+	providers, err := repo.ListProviderConnections(ctx)
+	require.NoError(t, err)
+	require.Len(t, providers, 1)
+	require.True(t, providers[0].Builtin)
+	require.False(t, providers[0].Guest)
+	cfg, err := repo.GetByID(ctx, providers[0].ConfigID)
+	require.NoError(t, err)
+	require.Empty(t, cfg.OAuthAccessToken)
+	require.False(t, cfg.DiscoveryVisible)
+}
