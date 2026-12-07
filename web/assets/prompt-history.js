@@ -17,11 +17,16 @@
     async function loadIndex(record) {
         if (record.loading || record.controller.signal.aborted) return record.loading;
         const revision = record.revision;
+        const controller = new AbortController();
+        record.indexController = controller;
+        const abort = () => controller.abort();
+        record.controller.signal.addEventListener('abort', abort, {once: true});
         record.loading = (async () => {
             let anchor = '', items = [];
             try {
                 do {
-                    const page = await request(record.scope, 'index', anchor, record.controller.signal);
+                    const page = await request(record.scope, 'index', anchor, controller.signal);
+                    if (controller.signal.aborted) return;
                     items = [...page.items, ...items];
                     const next = page.items[0]?.id;
                     if (page.has_earlier && (!next || next === anchor)) throw Error('Prompt index stopped advancing');
@@ -33,10 +38,15 @@
                 record.items = items.map(item => Object.assign(old.get(item.id) || {}, item));
                 record.ready = true;
                 record.dirty = record.revision !== revision;
-            } catch { record.dirty = true; }
+            } catch { if (!controller.signal.aborted) record.dirty = true; }
             finally {
-                record.loading = null; notify(record);
-                if (record.revision !== revision && record.listeners.size && !record.controller.signal.aborted) loadIndex(record);
+                record.controller.signal.removeEventListener('abort', abort);
+                // A cancelled request may finish after its replacement has started.
+                if (record.indexController === controller) {
+                    record.indexController = null;
+                    record.loading = null; notify(record);
+                    if (record.revision !== revision && record.listeners.size && !record.controller.signal.aborted) loadIndex(record);
+                }
             }
         })();
         return record.loading;
@@ -342,14 +352,20 @@
             const matches = record.taskID !== null
                 ? data.task_id === record.taskID
                 : data.project_id === record.projectID && !data.is_task_followup && (data.type.startsWith('chat_') ||
-                    (data.type === 'task_deleted' && (record.items.some(item => item.task_id === data.task_id) ||
+                    (data.type === 'task_deleted' && (record.loading || record.items.some(item => item.task_id === data.task_id) ||
                         [...(record.updates?.values() || [])].some(update => update.taskID === data.task_id))));
             if (!matches) return;
             if (data.type === 'task_deleted' && record.taskID === null) {
                 record.items = record.items.filter(item => item.task_id !== data.task_id);
                 record.updates?.forEach(update => { if (update.taskID === data.task_id) update.cancelled = true; });
                 record.revision++;
-                if (record.loading) record.dirty = true;
+                if (record.loading) {
+                    record.dirty = true;
+                    record.indexController?.abort();
+                    record.indexController = null;
+                    record.loading = null;
+                    loadIndex(record);
+                }
                 notify(record); return;
             }
             if (data.type === 'task_deleted') {
