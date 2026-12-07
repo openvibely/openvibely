@@ -201,6 +201,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       var picker = root.querySelector('#task-thread-form-agent-select');
       var input = root.querySelector('#task-thread-form-agent-id');
       if (!picker || !input) return;
+      window.ovModelPicker?.trace('catalog-start', picker, {request: token, requestedProject: project, previousModel: previousModel, preserve: preserve});
       // An enabled picker already has a usable catalog for this server. A
       // background refresh must not discard it or block submission on failure.
       // After a server switch the disabled picker cannot supply that fallback.
@@ -237,15 +238,21 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       var refreshed = false;
       try {
        var response = await fetch('/tasks/new?model_options=1&project_id=' + encodeURIComponent(project) + '&current_id=' + encodeURIComponent(desiredModel));
+       window.ovModelPicker?.trace('catalog-response', picker, {request: token, requestedProject: project, status: response.status});
        if (!response.ok) throw new Error('Could not load models');
        var html = await response.text();
-       if (token !== modelRequest || !root.isConnected) return;
+       if (token !== modelRequest || !root.isConnected) {
+        window.ovModelPicker?.trace('catalog-discarded', picker, {request: token, latestRequest: modelRequest, requestedProject: project});
+        return;
+       }
        // A restored draft may need a different identity included in the response.
        var latestDesired = root._pendingDraftModel ?? (keepModels ? input.value : desiredModel);
        if (latestDesired !== desiredModel) { delete root._modelRefreshProject; refreshDestinationModels(requireFresh); return; }
        options.innerHTML = html;
+       window.ovModelPicker?.trace('catalog-applied', picker, {request: token, requestedProject: project});
        refreshed = true;
-      } catch (_) {
+      } catch (error) {
+       window.ovModelPicker?.trace('catalog-error', picker, {request: token, requestedProject: project, message: String(error?.message || error).slice(0, 1000), stale: token !== modelRequest});
        if (token !== modelRequest || !root.isConnected) return;
        if (!keepModels || requireFresh) {
         picker.querySelector('.chat-custom-select-label').textContent = 'Models unavailable';
@@ -281,6 +288,9 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       if (send) send.disabled = form.dataset.modelCatalogPending === 'true' || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true';
      }
      if (serverPicker) {
+      serverPicker.addEventListener('chat-select-change', function(event) {
+       window.ovModelPicker?.trace('server-selected', root.querySelector('#task-thread-form-agent-select'), {server: event.detail.value});
+      });
       var serverObserver = new MutationObserver(function() {
        if (!root.isConnected) { serverObserver.disconnect(); return; }
        if (!destination.value && modelDestination() !== root.querySelector('#task-thread-form').dataset.modelProject) refreshDestinationModels();

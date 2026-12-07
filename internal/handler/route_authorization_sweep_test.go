@@ -19,7 +19,7 @@ import (
 var viewerReadRoutes = map[string]bool{}
 
 // Per-user preferences and project-creation helpers are not project mutations.
-var orgLevelRoutes = map[string]bool{"/ui/preferences": true, "/ui/model-favorites": true, "/projects/pick-folder": true}
+var orgLevelRoutes = map[string]bool{"/ui/preferences": true, "/ui/model-favorites": true, "/ui/model-picker-trace": true, "/projects/pick-folder": true}
 
 // Every registered route is driven by an authenticated non-member against a
 // private project's resources, so newly added routes are covered automatically.

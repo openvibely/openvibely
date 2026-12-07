@@ -62,7 +62,7 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id="+models.AllProjectsID, "all-project-destinations", func(b *composerFocusCDP) {
 		b.waitFor("ready", `document.readyState`, "complete")
 		b.waitFor("default Local enables models without selecting a project", `String(!document.getElementById('task-thread-form-agent-select').disabled && !!document.querySelector('#task-thread-form-agent-select + ul li[data-value="local-model"]') && document.getElementById('new-task-project').value==='')`, "true")
-		b.evaluate(`window.modelFavoriteURLs=[];const modelFetch=window.fetch;window.fetch=function(url,options){if(String(url).startsWith('/ui/model-favorites'))window.modelFavoriteURLs.push(String(url));return modelFetch.apply(this,arguments)}; 'tracking'`)
+		b.evaluate(`window.modelFavoriteURLs=[];window.modelPickerTraces=[];const modelFetch=window.fetch;window.fetch=function(url,options){if(url==='/ui/model-picker-trace')window.modelPickerTraces.push(JSON.parse(options.body));if(String(url).startsWith('/ui/model-favorites'))window.modelFavoriteURLs.push(String(url));return modelFetch.apply(this,arguments)}; 'tracking'`)
 		b.waitFor("destination arrows match model spacing", `String((()=>{const model=document.querySelector('.chat-model-select');const gap=el=>el.querySelector('svg').getBoundingClientRect().left-el.querySelector('.chat-custom-select-label').getBoundingClientRect().right;return [...document.querySelectorAll('[data-composer-server],.chat-project-select')].every(el=>Math.abs(gap(el)-gap(model))<1)})())`, "true")
 		b.click("#task-thread-form-agent-select")
 		b.typeText("Server model")
@@ -110,6 +110,14 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape", "code": "Escape"}, nil)
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": "Escape", "code": "Escape"}, nil)
 		b.waitFor("remote model menu closes with Escape", `String(document.getElementById('conversation-model-picker').hidden)`, "true")
+		b.waitFor("trace identifies remote catalog", `String(window.modelPickerTraces.some(t=>t.event==='catalog-applied' && t.data.requestedProject==='r-0123456789abcdef-one' && t.data.modelOwners['0123456789abcdef']===1 && !t.data.modelOwners.local))`, "true")
+		b.waitFor("trace confirms remote rendering", `String(window.modelPickerTraces.some(t=>t.event==='menu-rendered' && t.data.project==='r-0123456789abcdef-one'))`, "true")
+		// Inject a rendering failure to ensure the native diagnostic captures its
+		// stack and server context even when opening never finishes.
+		b.evaluate(`window.traceRail=document.querySelector('.ov-mp-rail-tabs');window.originalRailReplace=traceRail.replaceChildren;traceRail.firstElementChild.remove();traceRail.replaceChildren=function(){throw new Error('injected picker render failure')};'armed'`)
+		b.click("#task-thread-form-agent-select")
+		b.waitFor("opening exception traced", `String(window.modelPickerTraces.some(t=>t.event==='menu-render-error' && t.data.message==='injected picker render failure' && t.data.stack.includes('renderRail') && t.data.selectedServer==='0123456789abcdef'))`, "true")
+		b.evaluate(`traceRail.replaceChildren=window.originalRailReplace;window.ovModelPicker.close(false);'restored'`)
 		b.waitFor("server change leaves project menu closed", `document.getElementById('task-thread-form-project-select').getAttribute('aria-expanded')`, "false")
 		b.click("#task-thread-form-project-select")
 		b.waitFor("remote projects only", `Array.from(document.querySelectorAll('[data-composer-destination-picker] button[data-value]')).map(el=>el.dataset.value).join('|')`, projects[1].ID)
