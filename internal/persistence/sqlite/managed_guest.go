@@ -9,7 +9,7 @@ import (
 )
 
 // BootstrapManagedGuest reserves one permanent OpenVibely connection atomically.
-// Only an empty first setup receives guest access; existing accounts are reused.
+// Missing connections receive guest access; existing accounts are reused unchanged.
 func (r *LLMConfigRepo) BootstrapManagedGuest(ctx context.Context) error {
 	tx, cleanup, err := beginImmediateTx(ctx, r.db)
 	if err != nil {
@@ -32,17 +32,7 @@ func (r *LLMConfigRepo) BootstrapManagedGuest(ctx context.Context) error {
 		}
 		return tx.Commit()
 	}
-	var count, initialized int
-	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_configs`).Scan(&count); err != nil {
-		return err
-	}
-	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM app_settings WHERE key='managed_guest_initialized'`).Scan(&initialized); err != nil {
-		return err
-	}
-	scopes, name, status := "", "OpenVibely", "Sign in to connect"
-	if count == 0 && initialized == 0 {
-		scopes, name, status = "openvibely:guest", "OpenVibely · Free guest", "Connecting to free models…"
-	}
+	scopes, name, status := "openvibely:guest", "OpenVibely · Free guest", "Connecting to free models…"
 	id, providerID := persistence.NewID(), persistence.NewID()
 	_, err = tx.ExecContext(ctx, `INSERT INTO agent_configs(id,name,provider,model,auth_method,oauth_scopes,base_url,models_url,transport,preset_slug,max_tokens,provider_connection_id,discovery_visible) VALUES(?, ?, ?, 'pending-discovery', ?, ?, 'https://openvibely.ai/inference/v1','https://openvibely.ai/inference/v1/models','chat_completions','openvibely',0,?,0)`, id, name, models.ProviderOpenAICompatible, models.AuthMethodOAuth, scopes, providerID)
 	if err != nil {
