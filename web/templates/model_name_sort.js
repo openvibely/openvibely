@@ -1,7 +1,14 @@
 function modelNameParts(label) {
-  return label.toLowerCase()
-    .replace(/[０-９．]/g, character => character.normalize('NFKC'))
-    .match(/\d+(?:\.\d+)*|\D+/g) || [];
+  const normalized = label.toLowerCase()
+    .replace(/[０-９．]/g, character => character.normalize('NFKC'));
+  // Claude display names put the family before the version. Compare a
+  // version-first key so newer releases precede older ones across families.
+  // Also accept model IDs, without treating their date suffix as a version.
+  const claude = normalized.replace(
+    /^claude[ -]+([a-z]+)[ -]+(\d+(?:\.\d+)*(?:-\d{1,2}(?!\d))?)(.*)$/,
+    (_, family, version, suffix) => `claude ${version.replace('-', '.')} ${family}${suffix}`,
+  );
+  return claude.match(/\d+(?:\.\d+)*|\D+/g) || [];
 }
 
 // Sort text alphabetically and numeric portions in descending version order.
