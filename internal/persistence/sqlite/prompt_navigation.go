@@ -107,7 +107,7 @@ func (r *ExecutionRepo) ReadPromptNavigation(ctx context.Context, projectID, tas
 			return page, err
 		}
 		if len(page.Items) > 0 && page.Items[0].ID != anchorID {
-			page.Items = nil
+			page.Items = []models.PromptReference{}
 		}
 	} else if mode == "index" {
 		page.Items, err = query("DESC", false, 101, true)

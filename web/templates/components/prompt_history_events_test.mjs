@@ -6,13 +6,13 @@ const window = new EventTarget(), document = new EventTarget();
 document.getElementById = () => null;
 const calls = [];
 const watches = new Map();
-let release, delay = false, fail = false;
+let release, delay = false, fail = false, emptyReference = false;
 window.openVibelyLive = {promptNavigation: async (scope, mode, anchor, signal) => {
     calls.push({...scope, mode, anchor});
     if (delay) await new Promise(resolve => { release = resolve; });
     if (fail) throw Error('unavailable');
     if (mode === 'preview') return {prompt:'A prompt', response:'An answer'};
-    if (mode === 'reference') return {items:[{id:anchor, order:'2', started_at:'2026'}]};
+    if (mode === 'reference') return {items:emptyReference ? null : [{id:anchor, task_id:scope.task_id || 'new-chat-task', order:'2', started_at:'2026'}]};
     return {items: [{id: 'one', task_id:scope.task_id || 'chat-task', order:'1', started_at:'2026'}], has_earlier: false};
 }, live(project, task, handlers) {
     assert.equal(task,'');
@@ -71,11 +71,33 @@ await settle();
 assert.equal(calls.length,0);
 await task.preview('one');
 assert.equal(calls.length,1);
-// Deleting a chat turn removes its ticks without fetching the rest again.
-calls.length=0;
+// An empty rerun reference must not dirty the cache or refetch on return.
+emptyReference=true; calls.length=0;
+emit('sse-task-event',{type:'task_thread_execution_started',task_id:'local',exec_id:'rerun'});
+await settle(); emptyReference=false;
+task.destroy(); task=create('p','local'); await settle();
+assert.equal(calls.length,1,'rerun needs only its reference lookup');
+assert.equal(task.items.length,1);
+// Deleting another chat must not discard an in-flight new prompt.
+calls.length=0; delay=true;
+emit('sse-chat-live-event',{type:'chat_new_message',project_id:'p',task_id:'new-chat-task',exec_id:'new-chat'});
+await settle();
 emit('sse-task-event',{type:'task_deleted',project_id:'p',task_id:'chat-task'});
 assert.equal(chat.items.length,0);
-assert.equal(calls.length,0);
+delay=false; release(); await settle();
+assert.equal(chat.items[0].id,'new-chat');
+const returnedChat=create('p'); await settle();
+assert.equal(returnedChat.items[0].id,'new-chat');
+assert.equal(calls.length,1,'return reuses the updated index');
+returnedChat.destroy();
+// Deleting the chat whose reference is pending must not resurrect its tick.
+calls.length=0; delay=true;
+emit('sse-chat-live-event',{type:'chat_new_message',project_id:'p',task_id:'new-chat-task',exec_id:'deleted-chat'});
+await settle();
+emit('sse-task-event',{type:'task_deleted',project_id:'p',task_id:'new-chat-task'});
+delay=false; release(); await settle();
+assert.equal(chat.items.length,0);
+assert.equal(calls.length,1);
 // Initial loads stay hidden and events arriving during them are merged afterward.
 delay=true;
 const slow=create('p','slow');

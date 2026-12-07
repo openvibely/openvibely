@@ -87,6 +87,7 @@ func TestPromptNavigationIndexAndDistantWindow(t *testing.T) {
 				ref, err := repo.ReadPromptNavigation(ctx, project, taskID, rerun.ID, "reference")
 				require.NoError(t, err)
 				require.Empty(t, ref.Items)
+				require.NotNil(t, ref.Items, "empty references serialize as an array")
 				rerunWindow, err := repo.ReadPromptNavigation(ctx, project, taskID, rerun.ID, "window")
 				require.NoError(t, err)
 				require.False(t, rerunWindow.Items[len(rerunWindow.Items)-1].ShowPrompt)

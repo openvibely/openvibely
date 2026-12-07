@@ -43,6 +43,7 @@
     }
     function reconcile(record) {
         record.dirty = true; record.revision++;
+        record.updateRevision = (record.updateRevision || 0) + 1;
         record.items.forEach(item => { delete item.preview; item.revision = (item.revision || 0) + 1; });
         if (!record.listeners.size || record.timer) return;
         record.timer = setTimeout(() => { record.timer = null; loadIndex(record); }, 0);
@@ -341,10 +342,12 @@
             const matches = record.taskID !== null
                 ? data.task_id === record.taskID
                 : data.project_id === record.projectID && !data.is_task_followup && (data.type.startsWith('chat_') ||
-                    (data.type === 'task_deleted' && record.items.some(item => item.task_id === data.task_id)));
+                    (data.type === 'task_deleted' && (record.items.some(item => item.task_id === data.task_id) ||
+                        [...(record.updates?.values() || [])].some(update => update.taskID === data.task_id))));
             if (!matches) return;
             if (data.type === 'task_deleted' && record.taskID === null) {
                 record.items = record.items.filter(item => item.task_id !== data.task_id);
+                record.updates?.forEach(update => { if (update.taskID === data.task_id) update.cancelled = true; });
                 record.revision++;
                 if (record.loading) record.dirty = true;
                 notify(record); return;
@@ -372,14 +375,16 @@
             if (existing) { notify(record); return; }
             record.updates ||= new Map();
             if (record.updates.has(data.exec_id)) return;
-            const update = (async () => {
+            const update = {taskID: data.task_id, cancelled: false};
+            record.updates.set(data.exec_id, update);
+            (async () => {
                 // Finish an initial snapshot before merging later events.
                 if (record.loading) await record.loading;
                 try {
-                    const revision = record.revision;
+                    const revision = record.updateRevision || 0;
                     const page = await request(record.scope, 'reference', data.exec_id, record.controller.signal);
-                    if (record.controller.signal.aborted || record.revision !== revision) return;
-                    page.items.forEach(item => {
+                    if (record.controller.signal.aborted || update.cancelled || (record.updateRevision || 0) !== revision) return;
+                    (page.items || []).forEach(item => {
                         if (!record.items.some(old => old.id === item.id)) record.items.push(item);
                     });
                     sortItems(record.items);
@@ -387,7 +392,6 @@
                 } catch { record.dirty = true; }
                 finally { record.updates.delete(data.exec_id); }
             })();
-            record.updates.set(data.exec_id, update);
         });
     }
     window.addEventListener('sse-task-event', event => { if (!window.openVibelyLive.live) refreshFromEvent(event); });
