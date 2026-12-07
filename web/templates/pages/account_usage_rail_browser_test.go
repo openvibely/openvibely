@@ -130,7 +130,8 @@ func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
 		b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `Object.defineProperty(AbortSignal, "timeout", { value: undefined, configurable: true })`}, nil)
 		b.reload()
 		b.waitFor("OpenAI meter on startup without AbortSignal.timeout", `String(typeof AbortSignal.timeout==='undefined' && !!document.querySelector('#rail-accounts .rail-account[data-key="personal"] svg'))`, "true")
-		b.waitFor("sorted account rings", `JSON.stringify([...document.querySelectorAll('.rail-account')].map(b=>[b.dataset.key,b.querySelectorAll('circle').length]))`, `[["personal",1],["work",2],["anthropic",2]]`)
+		b.evaluate(`openVibelyDisplay.set('meters','logos'); 'ring style'`)
+		b.waitFor("sorted account rings", `JSON.stringify([...document.querySelectorAll('.rail-account')].map(b=>[b.dataset.key,b.querySelectorAll('circle').length]))`, `[["anthropic",2],["personal",1],["work",2]]`)
 		b.waitFor("weekly ring shows 15 percent remaining", `(()=>{const svg=document.querySelector('[data-key="personal"] svg');return String(Math.round(100*svg.querySelector('path[stroke]').getTotalLength()/svg.querySelector('circle').getTotalLength()))})()`, "15")
 		b.waitFor("standard footer spacing", `String(Math.round(document.querySelector('#sidebar [data-settings-entry]').getBoundingClientRect().top-document.querySelector('.rail-account:last-child').getBoundingClientRect().bottom))`, "2")
 		b.click(`[data-key="personal"]`)
@@ -260,7 +261,7 @@ func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
 			b.waitFor("reconnect logo only "+style, `(()=>{const b=document.querySelector('[data-key="personal"]'),s=b.querySelector('svg');return String(b.dataset.needsReauth==='true' && s.children.length===1 && s.firstChild.tagName==='g' && s.firstChild.getAttribute('transform')===window.beforeReconnectTransform && getComputedStyle(b.querySelector('.rail-account-reauth-dot')).width==='7px' && b.getAttribute('aria-label').includes('Reconnect required'))})()`, "true")
 			b.evaluate(`document.querySelector('[data-key="personal"]').click(); 'reconnect popup'`)
 			b.waitFor("keyboard reconnect action "+style, `String(document.activeElement.dataset.action==='reconnect')`, "true")
-			b.waitFor("reconnect details "+style, `String(document.querySelector('#rail-account-popup a[href="/models"]')!==null && document.querySelectorAll('#rail-account-popup [role="meter"]').length===0 && document.querySelector('#rail-account-popup').textContent.includes('Last known usage'))`, "true")
+			b.waitFor("reconnect details "+style, `String(document.querySelector('#rail-account-popup a[href="/providers?project_id=project"]')!==null && document.querySelectorAll('#rail-account-popup [role="meter"]').length===0 && document.querySelector('#rail-account-popup').textContent.includes('Last known usage'))`, "true")
 			b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); 'close'`)
 			mu.Lock()
 			needsReauth = false

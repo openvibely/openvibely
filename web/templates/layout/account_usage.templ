@@ -238,7 +238,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
   const provider = (a) => ({openai:"OpenAI", anthropic:"Anthropic", gemini:"Gemini", openvibely:"OpenVibely"}[a.provider] || a.provider);
   const identity = (a) => a.identity || provider(a) + " account";
   const compare = (a, b) =>
-    (a.provider === "openai" ? 0 : 1) - (b.provider === "openai" ? 0 : 1) ||
+    provider(a).localeCompare(provider(b), "en", { sensitivity: "base" }) ||
     identity(a).localeCompare(identity(b), "en", {
       sensitivity: "base",
       numeric: true,
