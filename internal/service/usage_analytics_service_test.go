@@ -485,6 +485,44 @@ func TestRecordUsageFromResult_PersistsOpenAICompatibleUsageAndAggregates(t *tes
 	}
 }
 
+func TestRecordUsageFromResult_PersistsOAuthUsageAcrossProviders(t *testing.T) {
+	env := teststores.New(t)
+	ctx := context.Background()
+	configs := []models.LLMConfig{
+		{Name: "OpenAI OAuth", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, Model: "gpt-oauth", OAuthAccessToken: "openai-token"},
+		{Name: "Anthropic OAuth", Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodOAuth, Model: "claude-oauth", OAuthAccessToken: "anthropic-token"},
+		{Name: "Gemini OAuth", Provider: models.ProviderGemini, AuthMethod: models.AuthMethodOAuth, Model: "gemini-oauth", OAuthAccessToken: "gemini-token"},
+		{Name: "Custom OAuth", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, Model: "custom-oauth-model", BaseURL: "https://provider.example/v1", OAuthAccessToken: "custom-token"},
+		{Name: "OpenVibely OAuth", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, PresetSlug: "openvibely", Model: "gpt-6.2-sol", BaseURL: "https://openvibely.ai/inference/v1", OAuthAccessToken: "openvibely-token", OAuthAccountID: "account-1"},
+	}
+	for i := range configs {
+		if err := env.LLMConfigs.Create(ctx, &configs[i]); err != nil {
+			t.Fatalf("create %s config: %v", configs[i].Name, err)
+		}
+		RecordUsageFromResult(ctx, env.Usage, UsageCapture{
+			Operation: "chat", Status: "completed", OccurredAt: time.Now().UTC(),
+		}, configs[i], llmcontracts.AgentResult{Usage: llmusage.FromOpenAI(100, 25, 10, 5)})
+	}
+
+	view, err := NewUsageAnalyticsService(env.Usage, env.LLMConfigs).BuildUsagePage(ctx, persistence.UsageFilter{})
+	if err != nil {
+		t.Fatalf("build usage analytics page: %v", err)
+	}
+	if view.Totals.TotalTokens != 625 || view.Totals.CallCount != len(configs) || len(view.ModelBreakdown) != len(configs) {
+		t.Fatalf("OAuth provider usage missing from Analytics: totals=%+v breakdown=%+v", view.Totals, view.ModelBreakdown)
+	}
+	byModel := make(map[string]models.ModelUsagePoint, len(view.ModelBreakdown))
+	for _, point := range view.ModelBreakdown {
+		byModel[point.Model] = point
+	}
+	for _, config := range configs {
+		point, ok := byModel[config.Model]
+		if !ok || point.Provider != string(config.Provider) || point.TotalTokens != 125 {
+			t.Errorf("OAuth model %q missing from Analytics breakdown: %+v", config.Model, point)
+		}
+	}
+}
+
 func TestRecordUsageFromResult_PersistsAnthropicAndOpenAIDetails(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.Usage
