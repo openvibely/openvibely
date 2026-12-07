@@ -61,6 +61,7 @@
         const resize = new ResizeObserver(() => schedule());
         resize.observe(messages);
         resize.observe(host);
+        if (host.parentElement) resize.observe(host.parentElement);
         resize.observe(rail);
         function label(bubble) {
             return (bubble.querySelector('.chat-bubble-inner .whitespace-pre-wrap')?.textContent ||
@@ -331,7 +332,15 @@
             const gutter = first ? first.left - hostBounds.left : 0;
             nav.dataset.rail = String(entries.length >= 4 && gutter >= 48 && bounds.width >= 480);
             nav.style.left = Math.max(4, bounds.left - hostBounds.left + 8) + 'px';
-            rail.style.maxHeight = Math.min(bounds.height * .7, 640) + 'px';
+            // Center on the transcript plus the composer below it, not just the transcript.
+            let paneBottom = hostBounds.bottom;
+            for (let node = host.nextElementSibling; node; node = node.nextElementSibling) {
+                const box = node.getBoundingClientRect();
+                if (box.height) paneBottom = Math.max(paneBottom, box.bottom);
+            }
+            const extend = paneBottom - hostBounds.bottom;
+            nav.style.bottom = -extend + 'px';
+            rail.style.maxHeight = Math.min((hostBounds.height + extend) * .7, 640) + 'px';
             const visible = entries.filter(entry => visibleTargets.has(entry.region));
             const active = visible[0] || (entries.includes(current) ? current : null);
             entries.forEach(entry => entry.marker.setAttribute('aria-current', String(visible.includes(entry))));
