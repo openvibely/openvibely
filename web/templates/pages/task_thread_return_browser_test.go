@@ -120,6 +120,7 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
 		entry = "/chat?project_id=one"
 	}
 	runComposerFocusCDP(t, chrome, server.URL+entry, "thread-return", func(b *composerFocusCDP) {
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1600, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("display preferences", `String(document.readyState==='complete' && !!window.openVibelyDisplay)`, "true")
 		b.evaluate(`window.openVibelyDisplay.set('output', '` + mode + `'); 'ok'`)
 		marker := ".stream-tool"
@@ -139,6 +140,10 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
  const paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
  const messages=()=>document.querySelector('#task-thread-messages, #chat-messages');
  const trace=[];
+ // Supply a complete retained index while exercising the real page replacement.
+ window.createPromptHistory=messages=>({ready:true,items:Array.from({length:80},(_,i)=>({label:'Prompt',id:i===79?'exec-'+(messages.closest('#task-thread-view')?.dataset.taskId||messages.closest('#chat-page-root')?.dataset.projectId):'older-'+i})),destroy(){}});
+ let railSeen=false,railBlink=false;
+
  // Exercise asynchronous hydration while the server refresh is on screen.
  const renderVisible=window.renderVisibleChatRows;
  window.renderVisibleChatRows=async function(...args){
@@ -153,6 +158,9 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
   if(recording&&m&&m.clientHeight&&(document.getElementById('task-thread-view')?.dataset.taskId||document.getElementById('chat-page-root')?.dataset.projectId)==='one'){
    const preview=document.querySelector('[data-thread-refresh-preview]');
    if(preview && (preview.querySelector('[id], [data-exec-id], [data-raw-content], script, iframe') || !preview.inert))unsafePreview=true;
+   const liveRail=m.parentElement.querySelector('[data-prompt-navigation]');
+   const railVisible=!!document.querySelector('[data-thread-rail-preview]')||!!(liveRail?.checkVisibility({visibilityProperty:true})&&liveRail.dataset.rail==='true');
+   if(railVisible)railSeen=true;else if(railSeen)railBlink=true;
    const visible=m.checkVisibility({visibilityProperty:true})||!!preview;
    if(visible&&!preview)transcripts.add(m);
    if(visible)seenVisible=true;else if(seenVisible)blink=true;
@@ -177,22 +185,24 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
  try {
   for(let i=0;i<3;i++){
    await switchTo('two');
-   seenVisible=false;recording=true;transcripts.clear();
+   seenVisible=false;railSeen=false;recording=true;transcripts.clear();
    await switchTo('one');recording=false;
    if(!messages().textContent.includes('Final answer'))throw Error('Lost preserved output');
-   if(`+earlierJS+` && !messages().querySelector('[data-earlier-loader]'))throw Error('Missing earlier-messages loader');
-   if(!`+runningJS+` && transcripts.size>1)throw Error('Unchanged server refresh replaced the visible transcript');
+   if(` + earlierJS + ` && !messages().querySelector('[data-earlier-loader]'))throw Error('Missing earlier-messages loader');
+   if(!` + runningJS + ` && transcripts.size>1)throw Error('Unchanged server refresh replaced the visible transcript');
   }
   if(blink)throw Error('Visible cached transcript was hidden again during server refresh');
   const bad=trace.filter(x=>x.visible&&Math.abs(x.distance)>3);
   if(bad.length)throw Error('Visible return frames away from bottom: '+JSON.stringify(bad));
   if(!trace.some(x=>x.visible))throw Error('No visible return frames');
   // A changed server transcript must still replace the cached snapshot.
-  await switchTo('two');await fetch('/advance');seenVisible=false;recording=true;await switchTo('one');recording=false;
+  await switchTo('two');await fetch('/advance');seenVisible=false;railSeen=false;recording=true;await switchTo('one');recording=false;
   if(blink)throw Error('Changed refresh flickered');
+  if(railBlink)throw Error('Cached rail disappeared during authoritative refresh');
+  if(!` + earlierJS + `&&!railSeen)throw Error('Rail never appeared');
   if(unsafePreview)throw Error('Preview retained active transcript identity');
   if(trace.some(x=>x.visible&&Math.abs(x.distance)>3))throw Error('Refresh moved the visible transcript');
-  if(document.querySelector('[data-thread-refresh-preview]'))throw Error('Refresh preview was not released');
+  if(document.querySelector('[data-thread-refresh-preview], [data-thread-rail-preview], [data-thread-rail-handoff]'))throw Error('Refresh preview was not released');
   if(!messages().textContent.includes('Updated server answer'))throw Error('Kept stale transcript');
   // Leave while a replacement is still rendering: no static preview or
   // renderer waiter may survive the next project navigation.
@@ -211,12 +221,14 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
     await paint();
    }
    const departingPreview=document.querySelector('[data-thread-refresh-preview]');
+   const departingRail=document.querySelector('[data-thread-rail-preview]');
+   if(!` + earlierJS + `&&!departingRail)throw Error('Missing rail during blocked hydration');
    document.querySelector('[data-project-tab="two"]').click();
    while(new URLSearchParams(location.search).get('project_id')!=='two'||window.openVibelyProtectedProjectID){
     if(performance.now()>deadline)throw Error('Could not leave hydrating thread');
     await paint();
    }
-   if(departingPreview.isConnected)throw Error('Navigation retained stale preview');
+   if(departingPreview.isConnected||departingRail?.isConnected)throw Error('Navigation retained stale preview');
   } finally {release();}
   while(document.querySelector('[data-thread-refresh-preview]')){
    if(performance.now()>deadline)throw Error('Destination preview did not finish');
