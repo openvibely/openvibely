@@ -20,7 +20,6 @@ type RemoteProject struct {
 
 // RemoteServer is a connected server shown in combined navigation.
 type RemoteServer struct {
- Offline bool
 	ID       string
 	Name     string
 	Projects []RemoteProject

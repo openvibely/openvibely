@@ -113,7 +113,7 @@ func TestLocalUIPagesDoNotWaitForUnresponsiveRemote(t *testing.T) {
 			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 			if strings.HasPrefix(endpoint, "/alerts/unread-count") {
 				require.Contains(t, rec.Body.String(), ">1</span>")
-				require.Contains(t, rec.Body.String(), `data-remote-stale="true"`)
+				require.NotContains(t, rec.Body.String(), "Remote alert counts may be out of date")
 			}
 		})
 	}
@@ -122,12 +122,10 @@ func TestLocalUIPagesDoNotWaitForUnresponsiveRemote(t *testing.T) {
 	// remains usable while the read backs off independently.
 	require.Eventually(t, func() bool { return projectionChanges.Load() > 0 }, 3*time.Second, 10*time.Millisecond)
 	require.False(t, te.h.remoteDown(te.ctx, sid))
-	// Actual connection loss still shows cached project names as offline.
+	// Disconnected remotes are excluded from project navigation.
 	te.h.remoteHub().Close(models.BootstrapUserID, sid)
 
 	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
-	groups := te.h.navigationServers(ctx, te.h.remoteServerGroups(ctx))
-	require.Len(t, groups, 1)
-	require.True(t, groups[0].Offline)
-	require.NotEmpty(t, groups[0].Projects)
+	groups := te.h.remoteServerGroups(ctx)
+	require.Empty(t, groups)
 }

@@ -233,7 +233,7 @@ func (h *Handler) ProjectCatalog(c echo.Context) error {
 	}
 	servers := h.remoteServerGroups(ctx)
 	ctx = layout.WithDesktopMode(ctx, h.desktopMode)
-	ctx = layout.WithRemoteServers(ctx, h.navigationServers(ctx, servers))
+	ctx = layout.WithRemoteServers(ctx, servers)
 	ctx = layout.WithSharedProjects(ctx, h.repoGroups(ctx, servers))
 	c.Response().Header().Set("Content-Type", "text/html; charset=utf-8")
 	c.Response().Header().Set("Cache-Control", "no-store")

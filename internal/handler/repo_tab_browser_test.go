@@ -137,9 +137,8 @@ func TestOpenPageFollowsRemoteServerInChrome(t *testing.T) {
  document.getElementById('project-selector-dialog').showModal();
  await step('offline');
  await wait(()=>project()==='` + local.ID + `');
- await wait(()=>JSON.stringify(tabs())===JSON.stringify(['` + tab + `','` + bar + `']) && plus('` + bar + `')===1);
- assert(document.querySelector('[data-searchable-selector-id="` + bar + `"]').disabled,'offline project should stay visible but unavailable');
- assert(document.querySelector('[data-remote-server-group]').textContent.includes('offline'),'offline label missing');
+ await wait(()=>JSON.stringify(tabs())===JSON.stringify(['` + tab + `']) && plus('` + bar + `')===0);
+ assert(!document.querySelector('[data-remote-server-group]'),'offline server remains in picker');
  assert(document.getElementById('project-selector-dialog').open,'picker closed during refresh');
  assert(window.openVibelySharedProjects['` + tab + `'].length===1,'shared map not replaced');
  await step('online');

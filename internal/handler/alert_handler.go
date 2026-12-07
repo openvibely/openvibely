@@ -352,7 +352,7 @@ func (h *Handler) GetUnreadAlertCount(c echo.Context) error {
 		return err
 	}
 
-	return render(c, http.StatusOK, pages.AlertBadgeStatus(count, status.Stale()))
+	return render(c, http.StatusOK, pages.AlertBadge(count))
 }
 
 func (h *Handler) DeleteAlertsBulk(c echo.Context) error {
