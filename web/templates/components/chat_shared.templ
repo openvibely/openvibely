@@ -182,7 +182,7 @@ func selectedAgentLabel(agentID string, agents []models.LLMConfig) string {
 	}
 	for _, agent := range agents {
 		if agent.ID == value {
-			if agent.ProviderConnectionID != "" { return agent.ModelDisplayName() }; return fmt.Sprintf("%s (%s)", agent.Name, agent.Model)
+			return pickerModelLabel(agent)
 		}
 	}
 	return "Auto"
@@ -2161,7 +2161,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				if (li.dataset.value === currentValue) matchingLi = li;
 			});
 			var firstLi = optList.querySelector('li[data-value]');
-			var label = matchingLi ? (matchingLi.dataset.pickerName || matchingLi.textContent.trim()) : (btn.dataset.placeholder || (firstLi ? firstLi.textContent.trim() : ''));
+			var label = matchingLi ? (matchingLi.dataset.pickerDisplayName || matchingLi.dataset.pickerName || matchingLi.textContent.trim()) : (btn.dataset.placeholder || (firstLi ? firstLi.textContent.trim() : ''));
 			var labelEl = btn.querySelector('.chat-custom-select-label');
 			if (labelEl) labelEl.textContent = label;
 			if (!btn._chatCustomSelectBound) {
@@ -2186,7 +2186,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				if (li.dataset.value === value) matchingLi = li;
 			});
 			if (!matchingLi) return;
-			var label = (matchingLi.dataset.pickerName || matchingLi.textContent.trim());
+			var label = (matchingLi.dataset.pickerDisplayName || matchingLi.dataset.pickerName || matchingLi.textContent.trim());
 			var labelEl = btn.querySelector('.chat-custom-select-label');
 			if (labelEl) labelEl.textContent = label;
 			btn.dataset.currentValue = value;
@@ -8178,7 +8178,7 @@ templ ComposerModelOptions(agents []models.LLMConfig, defaultAgentID string) {
 								<li data-value="auto">Auto</li>
 								<li data-value="default" data-picker-effective-id={ pickerDefaultAgent(agents, defaultAgentID).ID } data-picker-detail={ pickerDefaultDetail(agents, defaultAgentID) }>Default</li>
 								for _, agent := range agents {
-									<li data-value={ agent.ID } data-picker-name={ pickerModelName(agent) } data-picker-display-name={ pickerModelLabel(agent) } data-picker-connection={ agent.ProviderConnectionID } data-picker-account={ agent.ProviderConnectionName } data-picker-hidden={ fmt.Sprint(agent.ProviderConnectionID != "" && !agent.DiscoveryVisible) } data-picker-model={ agent.Model } data-picker-provider={ pickerProvider(agent) } data-picker-efforts={ pickerEfforts(agent) } data-picker-default={ pickerDefaultEffort(agent) } data-picker-fast={ fmt.Sprint(agent.SupportsFastMode()) } data-picker-tier={ agent.EffectiveServiceTier() }>{ agent.ModelDisplayName() }</li>
+									<li data-value={ agent.ID } data-picker-name={ pickerModelName(agent) } data-picker-display-name={ pickerModelLabel(agent) } data-picker-connection={ agent.ProviderConnectionID } data-picker-account={ agent.ProviderConnectionName } data-picker-hidden={ fmt.Sprint(agent.ProviderConnectionID != "" && !agent.DiscoveryVisible) } data-picker-model={ agent.Model } data-picker-provider={ pickerProvider(agent) } data-picker-efforts={ pickerEfforts(agent) } data-picker-default={ pickerDefaultEffort(agent) } data-picker-fast={ fmt.Sprint(agent.SupportsFastMode()) } data-picker-tier={ agent.EffectiveServiceTier() }>{ pickerModelLabel(agent) }</li>
 								}
 }
 
