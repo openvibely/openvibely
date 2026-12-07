@@ -126,7 +126,14 @@ try {
         // Late composer controls consume transcript space without changing the
         // full pane. The rail's outer geometry must remain unchanged.
         const railBounds = await evaluate(`(()=>{const r=document.querySelector('.ov-prompt-rail').getBoundingClientRect();return {top:r.top,height:r.height}})()`);
-        await evaluate(`(()=>{const m=document.getElementById('${surface}'),host=m.parentElement;const controls=document.createElement('div');controls.id='late-diff-controls';controls.style.height='100px';host.after(controls);host.style.height='400px';m.style.height='400px';m.scrollTop=m.scrollHeight;})()`);
+        const firstResizeFrame = await evaluate(`new Promise(resolve=>requestAnimationFrame(()=>{
+            const m=document.getElementById('${surface}'),host=m.parentElement;
+            const controls=document.createElement('div');controls.id='late-diff-controls';controls.style.height='100px';host.after(controls);
+            host.style.height='400px';m.style.height='400px';
+            // Sample before the resize observer's deferred positioning callback.
+            requestAnimationFrame(()=>{const r=document.querySelector('.ov-prompt-rail').getBoundingClientRect();resolve({top:r.top,height:r.height});m.scrollTop=m.scrollHeight;});
+        }))`);
+        assert.deepEqual(firstResizeFrame,railBounds,'composer growth must not move the rail for even one frame');
         await new Promise(r=>setTimeout(r,100));
         const grownComposerRailBounds = await evaluate(`(()=>{const r=document.querySelector('.ov-prompt-rail').getBoundingClientRect();return {top:r.top,height:r.height}})()`);
         assert.deepEqual(grownComposerRailBounds,railBounds,'composer growth must not resize or move the rail');

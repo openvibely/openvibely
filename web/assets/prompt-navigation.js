@@ -349,8 +349,11 @@
                 const box = node.getBoundingClientRect();
                 if (box.height) paneBottom = Math.max(paneBottom, box.bottom);
             }
-            const extend = paneBottom - hostBounds.bottom;
-            nav.style.bottom = -extend + 'px';
+            // Keep the measured full-pane height independent of the host's
+            // height. A bottom offset shrinks with the host immediately, before
+            // the resize observer can update it, causing a one-frame jump.
+            nav.style.bottom = 'auto';
+            nav.style.height = (paneBottom - hostBounds.top) + 'px';
             // Composer controls can load later and shrink the transcript. Size
             // the rail from the same full pane used for its center so it stays put.
             rail.style.maxHeight = Math.min((paneBottom - hostBounds.top) * .7, 640) + 'px';
