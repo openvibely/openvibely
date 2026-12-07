@@ -2391,7 +2391,7 @@ func shouldPersistUsageForProvider(agent models.LLMConfig) bool {
 	case models.ProviderAnthropic, models.ProviderOpenAI:
 		return agent.AuthMethod == models.AuthMethodOAuth || agent.AuthMethod == models.AuthMethodAPIKey || agent.APIKey != ""
 	case models.ProviderOpenAICompatible:
-		return agent.AuthMethod == models.AuthMethodAPIKey || agent.APIKey != ""
+		return agent.AuthMethod == models.AuthMethodOAuth || agent.AuthMethod == models.AuthMethodAPIKey || agent.APIKey != ""
 	case models.ProviderGemini:
 		return agent.AuthMethod == models.AuthMethodOAuth || agent.AuthMethod == models.AuthMethodAPIKey || agent.APIKey != ""
 	default:
