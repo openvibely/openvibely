@@ -15,29 +15,38 @@ import (
 )
 
 func TestBrowserFunctional_TaskThreadReturnPaintsAtBottom(t *testing.T) {
-	testThreadReturn(t, false, false)
+	testThreadReturn(t, false, false, false)
 }
 
 func TestBrowserFunctional_ChatReturnPaintsAtBottom(t *testing.T) {
-	testThreadReturn(t, true, false)
+	testThreadReturn(t, true, false, false)
 }
 
 func TestBrowserFunctional_RunningTaskReturnPaintsAtBottom(t *testing.T) {
-	testThreadReturn(t, false, true)
+	testThreadReturn(t, false, true, false)
 }
 
 func TestBrowserFunctional_RunningChatReturnPaintsAtBottom(t *testing.T) {
-	testThreadReturn(t, true, true)
+	testThreadReturn(t, true, true, false)
 }
 
-func testThreadReturn(t *testing.T, chat, running bool) {
+// The earlier-messages loader carries runtime state that must not defeat transcript preservation.
+func TestBrowserFunctional_TaskThreadWithEarlierReturnPaintsAtBottom(t *testing.T) {
+	testThreadReturn(t, false, false, true)
+}
+
+func TestBrowserFunctional_ChatWithEarlierReturnPaintsAtBottom(t *testing.T) {
+	testThreadReturn(t, true, false, true)
+}
+
+func testThreadReturn(t *testing.T, chat, running, earlier bool) {
 	t.Helper()
 	for _, mode := range []string{"full", "compact"} {
-		t.Run(mode, func(t *testing.T) { testThreadReturnMode(t, chat, running, mode) })
+		t.Run(mode, func(t *testing.T) { testThreadReturnMode(t, chat, running, earlier, mode) })
 	}
 }
 
-func testThreadReturnMode(t *testing.T, chat, running bool, mode string) {
+func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string) {
 	t.Helper()
 	chrome := chatNavigationChromePath(t)
 	projects := []models.Project{{ID: "one", Name: "One"}, {ID: "two", Name: "Two"}}
@@ -75,13 +84,13 @@ func testThreadReturnMode(t *testing.T, chat, running bool, mode string) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			if r.Header.Get("HX-Request") == "true" {
 				time.Sleep(200 * time.Millisecond)
-				_ = ChatContent(nil, executions, id, nil, nil, nil, false, false, 30).Render(ctx, w)
+				_ = ChatContent(nil, executions, id, nil, nil, nil, false, earlier, 30).Render(ctx, w)
 			} else {
-				_ = Chat(projects, id, nil, executions, nil, nil, nil, false, false, 30).Render(ctx, w)
+				_ = Chat(projects, id, nil, executions, nil, nil, nil, false, earlier, 30).Render(ctx, w)
 			}
 			return
 		}
-		thread := components.TaskThreadView(task, executions, nil, nil, nil, nil, false, 30)
+		thread := components.TaskThreadView(task, executions, nil, nil, nil, nil, earlier, 30)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if strings.HasSuffix(r.URL.Path, "/thread") {
 			_ = thread.Render(r.Context(), w)
@@ -111,6 +120,14 @@ func testThreadReturnMode(t *testing.T, chat, running bool, mode string) {
 			marker = ".stream-activity-summary"
 		}
 		b.waitFor("rendered transcript", `String(!!document.querySelector('#task-thread-messages `+marker+`, #chat-messages `+marker+`') && !document.querySelector('#task-thread-messages, #chat-messages').hasAttribute('data-transcript-hydrating'))`, "true")
+		runningJS := "false"
+		if running {
+			runningJS = "true"
+		}
+		earlierJS := "false"
+		if earlier {
+			earlierJS = "true"
+		}
 		result := b.evaluateAwait(`(async()=>{
  const paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
  const messages=()=>document.querySelector('#task-thread-messages, #chat-messages');
@@ -122,6 +139,7 @@ func testThreadReturnMode(t *testing.T, chat, running bool, mode string) {
   return renderVisible.apply(this,args);
  };
  let recording=false,seenVisible=false,blink=false,stopped=false,unsafePreview=false;
+ const transcripts=new Set();
  function frame(){
   if(stopped)return;
   const m=messages();
@@ -129,6 +147,7 @@ func testThreadReturnMode(t *testing.T, chat, running bool, mode string) {
    const preview=document.querySelector('[data-thread-refresh-preview]');
    if(preview && (preview.querySelector('[id], [data-exec-id], [data-raw-content], script, iframe') || !preview.inert))unsafePreview=true;
    const visible=m.checkVisibility({visibilityProperty:true})||!!preview;
+   if(visible&&!preview)transcripts.add(m);
    if(visible)seenVisible=true;else if(seenVisible)blink=true;
    trace.push({visible,distance:preview ? preview.scrollHeight-preview.clientHeight-preview.scrollTop : m.scrollHeight-m.clientHeight-m.scrollTop});
   }
@@ -151,9 +170,11 @@ func testThreadReturnMode(t *testing.T, chat, running bool, mode string) {
  try {
   for(let i=0;i<3;i++){
    await switchTo('two');
-   seenVisible=false;recording=true;
+   seenVisible=false;recording=true;transcripts.clear();
    await switchTo('one');recording=false;
    if(!messages().textContent.includes('Final answer'))throw Error('Lost preserved output');
+   if(`+earlierJS+` && !messages().querySelector('[data-earlier-loader]'))throw Error('Missing earlier-messages loader');
+   if(!`+runningJS+` && transcripts.size>1)throw Error('Unchanged server refresh replaced the visible transcript');
   }
   if(blink)throw Error('Visible cached transcript was hidden again during server refresh');
   const bad=trace.filter(x=>x.visible&&Math.abs(x.distance)>3);

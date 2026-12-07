@@ -51,9 +51,16 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
         const messages=document.createElement('div');messages.className='messages';messages.id=id;messages.dataset.chatTranscript='';
         for(let i=0;i<50;i++)messages.append(pair(i));host.append(messages);document.body.append(host);
         const tracker=window.resolveScrollTracker('scrollTracker_'+id,messages);
+        // The first revealed frame must already mark the visible prompt current.
+        let revealedCurrent=null;
+        const reveal=new MutationObserver(()=>{const n=host.querySelector('[data-prompt-navigation]');
+          if(revealedCurrent===null&&n&&!n.hidden)revealedCurrent=!!n.querySelector('.ov-prompt-marker[aria-current="true"]')});
+        reveal.observe(host,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden']});
         window.refreshVirtualChatRows(messages);window.initPromptNavigation(messages);
         const nav=host.querySelector('[data-prompt-navigation]'), rail=nav.querySelector('.ov-prompt-rail');
         await until(()=>nav.dataset.rail==='true',id+' rail not shown');
+        reveal.disconnect();
+        assert(revealedCurrent===true,id+' rail revealed before current marker was known');
         await until(()=>messages.querySelector('[data-virtual-chat-row]'),id+' virtualizer did not detach rows');
         assert(rail.children.length===50,id+' offscreen prompts lost');
         const rows=window.getChatPromptRows(messages);
