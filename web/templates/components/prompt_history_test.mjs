@@ -129,6 +129,15 @@ try {
         assert.ok(await evaluate(`(()=>{const r=document.querySelector('.ov-prompt-rail');return r.scrollHeight-r.clientHeight-r.scrollTop<=1})()`),'resized rail keeps newest ticks visible');
         await evaluate(`(()=>{const m=document.getElementById('${surface}');m.style.height='500px';m.scrollTop=m.scrollHeight;})()`);
         await new Promise(r=>setTimeout(r,100));
+        // Composer controls load after the rail; transcript bottom restoration
+        // happens separately, after the viewport has already become smaller.
+        await evaluate(`document.getElementById('${surface}').style.height='400px'`);
+        await new Promise(r=>setTimeout(r,100));
+        await evaluate(`(()=>{const m=document.getElementById('${surface}');m.scrollTop=m.scrollHeight;})()`);
+        await new Promise(r=>setTimeout(r,100));
+        assert.ok(await evaluate(`(()=>{const r=document.querySelector('.ov-prompt-rail');return r.scrollHeight-r.clientHeight-r.scrollTop<=1})()`),'rail follows delayed bottom restoration after composer growth');
+        await evaluate(`(()=>{const m=document.getElementById('${surface}');m.style.height='500px';m.scrollTop=m.scrollHeight;})()`);
+        await new Promise(r=>setTimeout(r,100));
         // Rebuild the mounted view as same-project sidebar navigation does.
         // Cached metadata must be available on the first paint without a fetch.
         await evaluate(`window.savedThread=document.querySelector('#${surface}').outerHTML`);
