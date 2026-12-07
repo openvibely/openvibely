@@ -57,7 +57,9 @@ func TestProviderModalBrowserLayout(t *testing.T) {
  ['GPT-6.10-Astra','GPT-6.2-Astra','GPT-6.2-Sol','GPT-6.1-Sol','GPT-6-Astra','GPT-5.6-Luna'],
  ['Claude Fable 5.2','Claude Fable 5.1','Claude Fable 5','Claude Opus 5.5','Claude Opus 5'],
  ['Qwen 3.5','Qwen 3','Qwen 2.5'],
- ['Local 1.10.2','Local 1.10.1','Local 1.2','Local 1']
+ ['Local 1.10.2','Local 1.10.1','Local 1.2','Local 1'],
+ ['6 Local','５ Local','4 Local'],
+ ['6 Local','4 Local','⑤ Local']
  ]) {
  const models=[...expected].reverse().map((label,i)=>({id:'sort-'+i,label,is_default:i===0,efforts:[],effective:{},defaults:{}}));
  window.fetch=async()=>({ok:true,json:async()=>({name:'Sorting',api_key:'fixture-key',models})});
