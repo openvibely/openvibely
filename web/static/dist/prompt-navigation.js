@@ -39,7 +39,7 @@
         nav.append(rail, preview);
         host.append(nav);
         let entries = [], hover = null, timer = null, dismissTimer = null, frame = null, waveFrame = null, waveTime = 0, drag = null, suppressClick = false;
-        let alignRail = true;
+        let alignRail = true, railHeight = 0, wasAtLatest = false;
         let disposed = false, current = null, highlighted = null, widthTarget = null, pointerY = null, pointerInRail = false;
         const history = window.createPromptHistory?.(messages, () => refresh());
         const identities = new WeakMap();
@@ -153,18 +153,17 @@
             else delete nav.dataset.previewGlide;
             if (!entry.target?.isConnected && history && entry.execID) {
                 title.textContent = entry.label;
-                excerpt.textContent = entry.preview ?? 'Loading preview…';
-                excerpt.hidden = entry.preview === '';
-                if (!entry.previewPending && entry.preview === undefined) {
-                    entry.previewPending = true;
-                    history.preview(entry.execID).then(data => {
-                        entry.preview = data.response || ''; entry.previewPending = false;
-                        if (hover === entry) showPreview(entry, nav.dataset.previewGlide === 'true');
-                    }).catch(error => {
-                        entry.previewPending = false;
-                        if (hover === entry) excerpt.textContent = 'Preview unavailable. Hover again to retry.';
-                    });
-                }
+                excerpt.textContent = 'Loading preview…';
+                excerpt.hidden = false;
+                history.preview(entry.execID).then(data => {
+                    if (disposed || hover !== entry) return;
+                    title.textContent = data.prompt || entry.label;
+                    excerpt.textContent = data.response || '';
+                    excerpt.hidden = !excerpt.textContent;
+                    positionPreview(entry);
+                }).catch(() => {
+                    if (!disposed && hover === entry) excerpt.textContent = 'Preview unavailable. Hover again to retry.';
+                });
                 preview.hidden = false;
                 entry.marker.setAttribute('aria-describedby', preview.id);
                 positionPreview(entry);
@@ -174,7 +173,8 @@
             const pair = entry.target?.closest('[data-execution-pair]');
             const response = pair?.querySelector('.chat-bubble-assistant-msg .chat-bubble-inner');
             excerpt.textContent = (response ? (window.getChatPromptPreview?.(response) || response.querySelector('.chat-markdown')?.innerText ||
-                (response.querySelector('.chat-stream-content') ? '' : response.innerText)) : '').trim().slice(0, 500);
+                (response.querySelector('.chat-stream-content') ? '' : response.innerText)) : '').trim().slice(0, 240);
+            history?.remember?.(entry.execID, entry.label, excerpt.textContent);
             excerpt.hidden = !excerpt.textContent;
             preview.hidden = false;
             entry.marker.setAttribute('aria-describedby', preview.id);
@@ -282,11 +282,12 @@
                     if (mounted) { live.delete(item.id); return mounted; }
                     const id = item.id + ':0';
                     const entry = previous.get(id) || {id, marker: button('ov-prompt-marker')};
-                    Object.assign(entry, {execID: item.id, label: item.label, target: null, region: null, bubble: null, reveal: null});
+                    Object.assign(entry, {execID: item.id, label: item.preview?.prompt || item.label || 'Prompt', target: null, region: null, bubble: null, reveal: null});
                     return entry;
                 });
                 next.splice(0, next.length, ...indexed, ...next.filter(entry => !entry.execID || live.has(entry.execID)));
             }
+            if (history && history.ready === false) next.length = 0;
             const changed = next.length !== entries.length || next.some((entry, i) => entry !== entries[i]);
             entries = next;
             const firstRegion = entries.find(entry => entry.region)?.region;
@@ -326,11 +327,15 @@
             const bounds = messages.getBoundingClientRect();
             const available = messages.getClientRects().length && bounds.width && bounds.height &&
                 !messages.closest('[data-workspace-hidden="true"]') && !messages.hasAttribute('data-transcript-hydrating');
-            const visible = entries.filter(entry => visibleTargets.has(entry.region));
+            const visible = entries.filter(entry => {
+                if (intersectionReady) return visibleTargets.has(entry.region);
+                const rect = entry.region?.getBoundingClientRect();
+                return rect && rect.bottom > bounds.top + 16 && rect.top < bounds.bottom && rect.height > 0;
+            });
             // Set before revealing: the layout reads below would otherwise animate markers from idle.
             entries.forEach(entry => entry.marker.setAttribute('aria-current', String(visible.includes(entry))));
-            // Wait for the first visibility report so the current marker never fades in after reveal.
-            nav.hidden = !available || !entries.length || (!intersectionReady && entries.some(entry => entry.region));
+            // Initial geometry supplies the current tick before the observer reports.
+            nav.hidden = !available || !entries.length;
             if (nav.hidden) { hidePreview(); return; }
             // Show markers only when the transcript has room for a gutter.
             const first = entries.find(entry => entry.region)?.region.getBoundingClientRect();
@@ -346,14 +351,25 @@
             }
             const extend = paneBottom - hostBounds.bottom;
             nav.style.bottom = -extend + 'px';
-            rail.style.maxHeight = Math.min(bounds.height * .7, 640) + 'px';
+            // Composer controls can load later and shrink the transcript. Size
+            // the rail from the same full pane used for its center so it stays put.
+            rail.style.maxHeight = Math.min((paneBottom - hostBounds.top) * .7, 640) + 'px';
+            // A smaller viewport can hide the current ticks without changing
+            // which prompt is active. Recheck alignment after layout changes.
+            const nextRailHeight = rail.clientHeight;
+            if (nextRailHeight !== railHeight) alignRail = true;
+            railHeight = nextRailHeight;
             const active = visible[0] || (entries.includes(current) ? current : null);
             if (active !== current) alignRail = true;
             current = active;
+            // Composer growth and transcript bottom restoration can happen in
+            // separate frames while the same prompt remains visible.
+            const atLatest = !messages.hasAttribute('data-prompt-history') &&
+                messages.scrollHeight - messages.scrollTop - messages.clientHeight <= 2;
+            if (atLatest !== wasAtLatest) alignRail = true;
+            wasAtLatest = atLatest;
             if (alignRail && nav.dataset.rail === 'true' && !drag && !hover && current) {
                 alignRail = false;
-                const atLatest = !messages.hasAttribute('data-prompt-history') &&
-                    messages.scrollHeight - messages.scrollTop - messages.clientHeight <= 2;
                 if (atLatest) rail.scrollTop = rail.scrollHeight;
                 else {
                     const marker = current.marker;
@@ -505,6 +521,8 @@
         listen(messages, 'scroll', schedule, {passive: true});
         listen(window, 'resize', schedule, {passive: true});
         refresh();
+        // A restored rail must be fully positioned before its first paint.
+        if (history?.ready) position();
         return {
             refresh,
             isMounted: () => nav.isConnected && messages.parentElement === host,
