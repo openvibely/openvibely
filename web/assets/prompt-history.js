@@ -8,7 +8,7 @@
         url.searchParams.set('mode', mode);
         if (anchor) url.searchParams.set('anchor', anchor);
         const response = await fetch(url, {signal, headers: {Accept: 'application/json'}});
-        if (!response.ok) throw Object.assign(Error('Could not load prompts. Try again.'), {silent: response.status === 404});
+        if (!response.ok) throw Error('Prompt request failed: ' + response.status);
         return response.json();
     }
     window.createPromptHistory = function (messages, changed) {
@@ -34,7 +34,7 @@
                     anchor = page.has_earlier ? next : '';
                 } while (anchor);
                 state.items = items;
-            } catch (error) { if (error.name !== 'AbortError' && !error.silent) window.showToast?.(error.message, 'error'); }
+            } catch { /* Retain the current index; failed requests are logged by the server. */ }
             finally { state.loading = false; notify(); }
         }
         function cancelLatest() {
@@ -121,7 +121,7 @@
                 failedScrollTop = null;
                 if (!state.window || state.resuming) return;
                 if (!state.window.newer && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1) {
-                    resumeLatest().catch(error => window.showToast?.('Could not load latest messages. Try again.', 'error'));
+                    resumeLatest().catch(() => { /* Keep the current transcript on failure. */ });
                     return;
                 }
                 const range = state.window;
@@ -157,9 +157,8 @@
                     }
                     trimWindow(viewport, range, direction);
                     viewport.dataset.promptWindow = JSON.stringify(range);
-                } catch (error) {
+                } catch {
                     failedScrollTop = viewport.scrollTop;
-                    if (error.name !== 'AbortError' && !error.silent) window.showToast?.(error.message, 'error');
                 } finally {
                     if (state.paging === paging) {
                         window.finishChatEarlierRequest?.(viewport);
@@ -249,7 +248,7 @@
     window.resumePromptHistoryLatest = function (messages) {
         const state = [...active].find(state => state.messages === messages && state.window);
         if (!state) return false;
-        state.resumeLatest().catch(() => window.showToast?.('Could not load latest messages. Try again.', 'error'));
+        state.resumeLatest().catch(() => { /* Keep the current transcript and unsent input on failure. */ });
         return true;
     };
     document.addEventListener('htmx:beforeSwap', event => {
@@ -272,7 +271,7 @@
             pendingForms.add(form);
             state.resumeLatest().then(() => {
                 if (!state.messages.isConnected && form.isConnected) event.detail.issueRequest(true);
-            }).catch(() => window.showToast?.('Could not load latest messages. Try again.', 'error'))
+            }).catch(() => { /* Keep the current transcript and unsent input on failure. */ })
                 .finally(() => pendingForms.delete(form));
         });
     });

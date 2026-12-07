@@ -230,9 +230,7 @@
             if (!entry.target?.isConnected || !messages.contains(entry.target)) {
                 if (!scrub && history && entry.execID) {
                     park();
-                    history.open(entry.execID).catch(error => {
-                        if (error.name !== 'AbortError' && !error.silent) window.showToast?.(error.message, 'error');
-                    });
+                    history.open(entry.execID).catch(() => { /* Keep the current transcript; the server logs failed requests. */ });
                 }
                 return;
             }

@@ -20,6 +20,7 @@ const surfaceRequests = new Map();
 let requests = [];
 let previewFailure = true, windowFailure = true, pagingFailure = true, releasePage = null;
 let holdReplacement = false, releaseReplacement = null, releaseOldPage = null;
+let indexFailure = 0;
 let holdLatest = false, releaseLatest = null, latestAborted = false;
 const item = i => ({id:String(i), label:'Prompt '+i, show_prompt:true});
 const pair = i => `<div id="chat-execution-${i}" class="pair" data-execution-pair="true" data-exec-id="${i}"><div class="chat-bubble-user-msg"><div class="chat-bubble-inner"><div class="whitespace-pre-wrap">Prompt ${i}</div></div></div></div>`;
@@ -39,6 +40,7 @@ const server = createServer((req, res) => {
         const mode = url.searchParams.get('mode'), anchor = Number(url.searchParams.get('anchor') || 125);
         surfaceRequests.get(url.searchParams.get('surface')).push({mode,anchor});
         res.setHeader('Content-Type','application/json');
+        if (mode === 'index' && indexFailure) {res.statusCode=indexFailure;res.end('{}');return;}
         if ((mode === 'preview' && anchor === 19 && previewFailure) || (mode === 'window' && anchor === 40 && windowFailure)) {
             if (mode === 'preview') previewFailure=false; else windowFailure=false;
             res.statusCode=503;res.end('{}');return;
@@ -62,7 +64,8 @@ const server = createServer((req, res) => {
     }
     res.setHeader('Content-Type', 'text/html');
     const id=url.searchParams.get('surface') || 'chat-messages';
-    res.end(`<style>${css}[data-transcript-hydrating="true"]{visibility:hidden}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="task-thread-view" data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-api="/api?surface=${id}" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div></div><button data-chat-latest-message data-messages-id="${id}" data-tracker-key="scrollTracker_${id}">Latest message</button><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${htmx}</script><script>${navigation}</script><script>window.showToast=message=>window.lastToast=message;</script><script>${renderer}</script><script>${virtual}</script>${scrollHelpers}<script>${history}</script><script>${source}</script><script>document.getElementById("${id}").scrollTop=100000;</script>`);
+    res.end(`<style>${css}[data-transcript-hydrating="true"]{visibility:hidden}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="task-thread-view" data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-api="/api?surface=${id}" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div></div><button data-chat-latest-message data-messages-id="${id}" data-tracker-key="scrollTracker_${id}">Latest message</button><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${htmx}</script><script>${navigation}</script><script>window.lastToast='';window.showToast=message=>window.lastToast=message;
+window.failedPromptRequests=[];const originalFetch=window.fetch;window.fetch=async(...args)=>{const response=await originalFetch(...args);if(!response.ok)window.failedPromptRequests.push(String(args[0]));return response;};</script><script>${renderer}</script><script>${virtual}</script>${scrollHelpers}<script>${history}</script><script>${source}</script><script>document.getElementById("${id}").scrollTop=100000;</script>`);
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const profile = await mkdtemp(join(tmpdir(), 'prompt-pointer-'));
@@ -98,6 +101,14 @@ try {
     };
     for (const surface of ['chat-messages','task-thread-messages']) {
         requests=[];surfaceRequests.set(surface,requests);previewFailure=true;windowFailure=true;pagingFailure=true;
+        for (const status of [500, 501, 503]) {
+            indexFailure=status;
+            await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/tasks/example?surface=${surface}`},sessionId);
+            await waitFor(`window.failedPromptRequests?.some(url=>url.includes('mode=index'))`);
+            assert.equal(await evaluate(`window.lastToast`),'','failed index stays silent: '+status);
+            assert.equal(await evaluate(`document.querySelectorAll('[data-execution-pair]').length`),5,'failed index preserves conversation');
+        }
+        indexFailure=0;requests.length=0;
         await send('Page.navigate',{url:`http://127.0.0.1:${server.address().port}/tasks/example?surface=${surface}`},sessionId);
         await waitFor(`document.querySelectorAll('.ov-prompt-marker').length===125`);
         await waitFor(`(()=>{const r=document.querySelector('.ov-prompt-rail');return r.scrollHeight>r.clientHeight && r.scrollHeight-r.clientHeight-r.scrollTop<=1})()`);
@@ -145,7 +156,8 @@ try {
         assert.equal(await evaluate(`document.getElementById('${surface}').firstElementChild.dataset.execId`),'120','Latest fetches newest messages directly');
         assert.ok(await evaluate(`window.chatAutoScroll.isNearBottom(document.getElementById('${surface}'))`),'Latest reaches bottom');
         await evaluate(`document.querySelectorAll('.ov-prompt-marker')[40].click()`);
-        await waitFor(`window.lastToast?.includes('Could not load')`);
+        await waitFor(`window.failedPromptRequests.some(url=>url.includes('mode=window')&&url.includes('anchor=40'))`);
+        assert.equal(await evaluate(`window.lastToast`),'','failed jump stays silent');
         assert.equal(await evaluate(`document.getElementById('${surface}').style.display`),'','failed jump preserves live view');
         await evaluate(`window.closedStreams=0;openVibelyThreadCache.execution=()=>({close(){window.closedStreams++}});openVibelyThreadController.attach('124','project','',document.querySelector('[data-exec-id="124"]'),0);document.querySelectorAll('.ov-prompt-marker')[20].click()`);
         await waitFor(`document.querySelector('[data-prompt-history]')?.querySelectorAll('[data-execution-pair]').length===9`);
@@ -170,7 +182,8 @@ try {
         assert.equal(requests.filter(x=>x.mode==='newer'&&x.anchor===24).length,1);
         // A failed page keeps the current rows and can retry on the next scroll.
         await evaluate(`window.lastToast='';(()=>{const v=document.querySelector('[data-prompt-history]');v.scrollTop=v.scrollHeight-v.clientHeight;v.dispatchEvent(new Event('scroll'))})()`);
-        await waitFor(`window.lastToast?.includes('Could not load')`);
+        await waitFor(`window.failedPromptRequests.some(url=>url.includes('mode=newer')&&url.includes('anchor=29'))`);
+        assert.equal(await evaluate(`window.lastToast`),'','failed page stays silent');
         await new Promise(r=>setTimeout(r,250));
         assert.equal(requests.filter(x=>x.mode==='newer'&&x.anchor===29).length,1,'failed pages do not automatically retry');
         assert.equal(await evaluate(`document.querySelector('[data-prompt-history]').lastElementChild.dataset.execId`),'29');
