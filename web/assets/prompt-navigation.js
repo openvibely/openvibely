@@ -351,7 +351,9 @@
             }
             const extend = paneBottom - hostBounds.bottom;
             nav.style.bottom = -extend + 'px';
-            rail.style.maxHeight = Math.min(bounds.height * .7, 640) + 'px';
+            // Composer controls can load later and shrink the transcript. Size
+            // the rail from the same full pane used for its center so it stays put.
+            rail.style.maxHeight = Math.min((paneBottom - hostBounds.top) * .7, 640) + 'px';
             // A smaller viewport can hide the current ticks without changing
             // which prompt is active. Recheck alignment after layout changes.
             const nextRailHeight = rail.clientHeight;
