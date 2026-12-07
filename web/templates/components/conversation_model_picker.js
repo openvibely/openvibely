@@ -776,9 +776,9 @@
       if (!list.children.length)
         list.append(el("div", "ov-mp-empty", "No pinned models yet"));
     } else {
-      const group = sortModelsByName(
-        all.filter((m) => m.connection === activeTab),
-      );
+      const group = all
+        .filter((m) => m.connection === activeTab)
+        .sort((a, b) => compareModelNames(a.displayName, b.displayName, a.id, b.id));
       group.forEach((m) => row(m, list));
       if (!group.length)
         list.append(el("div", "ov-mp-empty", "No models for this provider"));
