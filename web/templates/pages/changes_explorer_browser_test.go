@@ -329,6 +329,16 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.evaluate(`document.querySelector('[data-explorer-path="extra349.txt"]').click();'open distant file'`)
 		b.waitFor("distant file loads", `String(!!document.querySelector('#diff-file-351 .diff-line-content, #diff-file-split-351 .diff-line-content'))`, "true")
 		b.waitFor("navigation leaves intervening files unloaded", `String(document.querySelectorAll('#diff-viewer .diff-file-card').length<40 && document.querySelectorAll('#diff-viewer .diff-file-slot').length>300)`, "true")
+		for _, mode := range []string{"split", "inline"} {
+			b.evaluate(fmt.Sprintf(`switchDiffView(%q,false);document.querySelector('[data-explorer-path="extra349.txt"]').click();'navigate short final file'`, mode))
+			b.waitFor(mode+" final file loaded", `String(!!document.querySelector('#diff-content-`+mode+` [id$="-351"] .diff-line-content'))`, "true")
+			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('scroll tracking settled'))))`)
+			b.waitFor(mode+" bottom-limited navigation keeps highlight", `String((()=>{var row=document.querySelector('[data-explorer-path="extra349.txt"]'),scroller=document.getElementById('tab-changes'),card=document.querySelector('#diff-content-`+mode+` [id$="-351"]');return row.getAttribute('aria-current')==='page' && scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<=1 && card.getBoundingClientRect().top>scroller.getBoundingClientRect().top+parseFloat(document.getElementById('diff-viewer').style.getPropertyValue('--diff-toolbar-height'))})())`, "true")
+			b.evaluate(`window.setChangesExplorerSearch('');'clear search at bottom'`)
+			b.waitFor(mode+" bottom selection survives tree rebuild", `String(document.querySelector('[data-explorer-path="extra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
+			b.evaluate(`document.getElementById('tab-changes').scrollTop-=200;'scroll away from final file'`)
+			b.waitFor(mode+" scrolling away resumes tracking", `String(!!document.querySelector('[data-explorer-path][aria-current="page"]') && document.querySelector('[data-explorer-path][aria-current="page"]').dataset.explorerPath!=='extra349.txt')`, "true")
+		}
 		b.evaluate(`toggleAllDiffFiles(false);switchDiffView('inline',false);'collapse across layouts'`)
 		b.waitFor("unvisited files remain collapsed", `String(document.getElementById('diff-file-200').hasAttribute('data-collapsed') && !document.querySelector('#diff-file-200 .diff-line-content'))`, "true")
 
