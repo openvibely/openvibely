@@ -3,9 +3,7 @@ package openaiclient
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,11 +30,10 @@ import (
 
 // CompletionsOptions configures a /v1/chat/completions call with tool use.
 type CompletionsOptions struct {
-	ManagedInference  bool
-	managedRequestKey string
-	preparedMessages  *requestjson.Field
-	preparedTools     *requestjson.Field
-	responseText      *strings.Builder
+	ManagedInference bool
+	preparedMessages *requestjson.Field
+	preparedTools    *requestjson.Field
+	responseText     *strings.Builder
 	// OnReplay durably saves each assistant response before executing its tools.
 	OnReplay func(context.Context, []CompletionsHistoryMessage) error
 	// OnReplayChanged synchronously saves a read-only snapshot and its changed suffix.
@@ -354,18 +351,8 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 		var partialText strings.Builder
 		streamOpts := preparedOpts
 		streamOpts.responseText = &partialText
-		var canRetry func(error) bool
-		if opts.ManagedInference {
-			canRetry = canRetryManagedInferenceTurn
-			var key [24]byte
-			if _, err := rand.Read(key[:]); err != nil {
-				return nil, err
-			}
-			streamOpts.managedRequestKey = hex.EncodeToString(key[:])
-		}
 
 		turnResult, err := httpretry.DoStreamTurn(ctx, httpretry.StreamTurnPolicy{
-			CanRetry: canRetry,
 			OnRetry: func(event httpretry.RetryEvent) {
 				if httpretry.IsConnectionSetupFailure(event.Err) {
 					applog.Infof("[openai-completions] reconnecting turn %d after connection error in %v: %v", turn+1, event.Delay, event.Err)
@@ -792,9 +779,6 @@ func (c *Client) sendCompletionsTurnOnce(ctx context.Context, messages []complet
 			return nil, err
 		}
 		c.applyAuthHeaders(httpReq, false)
-		if opts.ManagedInference {
-			httpReq.Header.Set("Idempotency-Key", opts.managedRequestKey)
-		}
 		for k, v := range opts.ExtraHeaders {
 			k = strings.TrimSpace(k)
 			if k == "" {

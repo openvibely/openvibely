@@ -87,9 +87,7 @@ type StreamTurnPolicy struct {
 	After          func(time.Duration) <-chan time.Time
 	OnRetry        func(RetryEvent)
 	RetryableError func(error) bool
-	// CanRetry lets a provider veto retries when it knows the request was accepted.
-	CanRetry func(error) bool
-	Recover  func(error) (bool, error)
+	Recover        func(error) (bool, error)
 }
 
 // StreamError marks a failure that happened while consuming a successful HTTP
@@ -318,7 +316,7 @@ func DoStreamTurn[T any](ctx context.Context, policy StreamTurnPolicy, fn func(c
 				continue
 			}
 		}
-		if !retryable(err) || (policy.CanRetry != nil && !policy.CanRetry(err)) {
+		if !retryable(err) {
 			return result, err
 		}
 
