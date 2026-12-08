@@ -283,6 +283,13 @@ func testRailReconnectProviderCards(t *testing.T, outcome string) {
 				b.evaluate(`document.querySelector('[data-key="openai"]').click();document.querySelector('#rail-account-popup [data-action="reconnect"]').click();'start'`)
 			}
 			b.waitFor("callback row", `String(!!document.querySelector('[data-reconnect-callback]'))`, "true")
+			if outcome == "manual-rail" {
+				b.evaluate(`window.callbackInput=document.querySelector('[data-reconnect-callback] input');window.callbackInput.value='http://localhost/callback?code=typing&state=state';window.callbackInput.focus();window.callbackInput.setSelectionRange(7,16);window.callbackBlurred=false;window.callbackInput.addEventListener('blur',()=>window.callbackBlurred=true);document.dispatchEvent(new CustomEvent('openvibely:reconnect-progress'));'redraw while typing'`)
+				b.waitFor("callback focus survives redraw", `String(document.activeElement===window.callbackInput && !window.callbackBlurred && window.callbackInput.selectionStart===7 && window.callbackInput.selectionEnd===16 && window.callbackInput.value==='http://localhost/callback?code=typing&state=state')`, "true")
+				b.evaluate(`window.usageRequests=0;const originalFetch=window.fetch;window.fetch=(...args)=>{if(String(args[0]).includes('/api/analytics/usage'))window.usageRequests++;return originalFetch(...args)};document.body.dispatchEvent(new CustomEvent('accountUsageUpdated'));'refresh usage'`)
+				b.waitFor("usage refreshed", `String(window.usageRequests>=2)`, "true")
+				b.waitFor("usage update preserves callback focus", `String(document.activeElement===window.callbackInput && !window.callbackBlurred && window.callbackInput.selectionStart===7 && window.callbackInput.selectionEnd===16)`, "true")
+			}
 			if strings.HasPrefix(outcome, "manual-join-") {
 				b.evaluate(`document.querySelector('[data-key="openai"]').click();window.cardReconnect=document.querySelector('[data-provider-card="openai"] button[onclick*="ovProviderReconnect"]');window.cardReconnect.click();'join existing sign-in'`)
 				b.waitFor("joined card disabled", `String(window.cardReconnect.disabled)`, "true")
