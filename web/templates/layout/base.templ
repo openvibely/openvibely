@@ -4671,6 +4671,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 
                     // One owner for full-page fragment navigation, including sidebar links.
                     let currentPageRequest = null;
+                    let pageNavigationGeneration = 0;
+                    window.openVibelyNavigationGeneration = function() { return pageNavigationGeneration; };
                     let pendingSelectionURL = null;
                     window.openVibelyNavigationSelectionURL = function() { return pendingSelectionURL; };
                     function syncNavigationSelection(url) {
@@ -4685,6 +4687,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                     if (window.addEventListener) window.addEventListener('popstate', function() {
                         const previous = currentPageRequest;
                         currentPageRequest = null;
+                        pageNavigationGeneration++;
                         syncNavigationSelection(null);
                         if (previous && previous.readyState !== 4) previous.abort();
                     }, true);
@@ -4693,6 +4696,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                         if (event.defaultPrevented || !detail.target || detail.target.id !== 'main-content') return;
                         const previous = currentPageRequest;
                         currentPageRequest = detail.xhr;
+                        pageNavigationGeneration++;
                         // Set intent before aborting the previous request or mounting a
                         // cached view. Only this request may subsequently settle it.
                         if (detail.requestConfig?.verb === 'get') {

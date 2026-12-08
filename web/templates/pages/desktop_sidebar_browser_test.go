@@ -333,5 +333,17 @@ func TestBrowserFunctional_TaskSelectionDuringNavigation(t *testing.T) {
 		slow <- struct{}{}
 		b.waitFor("latest keyboard destination commits", `String(selectedTask() === 'slow' && location.pathname === '/tasks/slow')`, "true")
 
+		b.evaluate(`window.navigationToasts=[]; window.showToast=(...args)=>navigationToasts.push(args); nextTaskKey(); 'ok'`)
+		b.waitFor("keyboard failure destination selected", `selectedTask()`, "broken")
+		broken <- struct{}{}
+		b.waitFor("current keyboard failure shows an error", `JSON.stringify(navigationToasts)`, `[["Could not open task","error"]]`)
+		b.click(`[data-task-list-row="previous"]`)
+		b.waitFor("previous ready for mixed navigation", `String(location.pathname === '/tasks/previous' && openVibelyNavigationSelectionURL() === null)`, "true")
+		b.evaluate(`navigationToasts=[]; nextTaskKey(); 'ok'`)
+		b.waitFor("keyboard navigation pending before click", `selectedTask()`, "next")
+		b.click(`[data-task-list-row="previous"]`)
+		b.waitFor("mouse navigation supersedes keyboard", `String(location.pathname === '/tasks/previous' && selectedTask() === 'previous' && openVibelyNavigationSelectionURL() === null)`, "true")
+		b.waitFor("superseded keyboard request does not show an error", `JSON.stringify(navigationToasts)`, `[]`)
+
 	})
 }
