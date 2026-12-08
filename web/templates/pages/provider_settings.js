@@ -340,13 +340,18 @@
         if (form.elements.oauth_setup_session) form.elements.oauth_setup_session.value = '';
       }
       if (root.hasAttribute('data-provider-modal-host') || dialog._providerStayOnPage) {
+        const cards = document.querySelector('#main-content #providers-container');
+        const refreshURL = cards && actionURL('/providers');
+        form._providerSaved = false;
+        dialog.close();
         document.body.dispatchEvent(new CustomEvent('accountUsageChanged'));
         document.dispatchEvent(new CustomEvent('openvibely:provider-models-updated'));
-        // A rail reconnect can reuse the editor on the Providers page itself.
-        // Refresh its cards too, without navigating away from other pages.
-        if (document.querySelector('#main-content #providers-container')) {
-          await window.htmx.ajax('GET', actionURL('/providers'), {target:'#main-content', swap:'innerHTML'});
-        }
+        // Saving is complete. A failed card refresh can wait for a page reload.
+        // Target the original cards so a late response cannot replace another page.
+        if (cards) Promise.resolve().then(() => window.htmx.ajax('GET', refreshURL, {
+          source:cards, target:cards, select:'#providers-container', swap:'outerHTML', push:'false',
+        })).catch(() => {});
+        return;
       } else if (window.htmx && document.getElementById('main-content')) await window.htmx.ajax('GET', actionURL('/providers'), {target:'#main-content', swap:'innerHTML'});
       else window.location.assign(actionURL('/providers'));
       form._providerSaved = false;
