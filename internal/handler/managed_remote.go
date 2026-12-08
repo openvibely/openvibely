@@ -141,10 +141,8 @@ func (h *Handler) syncManagedRemotes(ctx context.Context) error {
 		if s.AuthType != accountRemoteAuth || !s.Enabled {
 			continue
 		}
-		if s.WorkspaceStatus != "ready" {
-			h.remoteSessions.dropServer(s.ID)
-			continue
-		}
+		// Token-response metadata can lag workspace startup. Let the hub's
+		// existing retry loop discover availability instead of gating on it.
 		h.remoteSessions.Lock()
 		current := h.remoteSessions.entries[remoteSessionKey{s.AccountUserID, s.ID}]
 		active := current != nil && !current.expired

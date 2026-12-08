@@ -9,6 +9,8 @@ import (
 
 const (
 	ServerStatusConnected = "connected"
+ ServerStatusStarting = "starting"
+ ServerStatusConnecting = "connecting"
 	ServerStatusOffline   = "offline"
 	ServerStatusSignedOut = "signed_out"
 	ServerStatusExpired   = "expired"
@@ -49,7 +51,11 @@ type ServersPageData struct {
 func serverStatusLabel(s SavedServer) string {
  if s.AuthType == "ov_account" && !s.Enabled { return "Disconnected" }
 	switch s.Status {
-	case ServerStatusConnected:
+	case ServerStatusStarting:
+ return "Starting"
+ case ServerStatusConnecting:
+ return "Connecting"
+ case ServerStatusConnected:
 		return "Connected"
 	case ServerStatusOffline:
 		return "Offline"

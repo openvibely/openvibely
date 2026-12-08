@@ -631,6 +631,21 @@ func (h *Handler) serverViews(ctx context.Context) ([]pages.SavedServer, error) 
 		switch {
 		case !servers[i].Enabled:
 			servers[i].Status = pages.ServerStatusDisabled
+		case servers[i].AuthType == accountRemoteAuth && (s == nil || !s.expired):
+			servers[i].Status = pages.ServerStatusConnecting
+			if servers[i].WorkspaceStatus != "ready" {
+				servers[i].Status = pages.ServerStatusStarting
+			}
+			if conn := h.remoteHub().Get(userID, servers[i].ID); conn != nil {
+				if conn.Connected() {
+					servers[i].Status = pages.ServerStatusConnected
+					if s != nil {
+						servers[i].SignedInAs = s.user
+					}
+				}
+				servers[i].Version = conn.Version()
+				servers[i].MachineType = conn.MachineType()
+			}
 		case s == nil:
 			servers[i].Status = pages.ServerStatusSignedOut
 		case s.expired:
