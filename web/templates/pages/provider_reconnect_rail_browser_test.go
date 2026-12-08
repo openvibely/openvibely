@@ -179,6 +179,12 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 }
 
 func TestBrowserFunctional_RailReconnectRefreshesProviderCards(t *testing.T) {
+	for _, outcome := range []string{"success", "network-failure", "navigation"} {
+		t.Run(outcome, func(t *testing.T) { testRailReconnectProviderCards(t, outcome) })
+	}
+}
+
+func testRailReconnectProviderCards(t *testing.T, outcome string) {
 	chrome := chatNavigationChromePath(t)
 	var mu sync.Mutex
 	saved := false
@@ -235,7 +241,22 @@ func TestBrowserFunctional_RailReconnectRefreshesProviderCards(t *testing.T) {
 		b.waitFor("old error visible", `String(document.querySelector('[data-provider-card="openai"]').textContent.includes('Sign-in expired'))`, "true")
 		b.evaluate(`window.beforeURL=location.href;window.beforeMain=document.getElementById('main-content');window.open=()=>({opener:null,location:{href:''},close(){}});document.querySelector('[data-key="openai"]').click();document.querySelector('#rail-account-popup [data-action="reconnect"]').click();'reconnect'`)
 		b.waitFor("connected", `document.querySelector('#provider-edit-openai [data-provider-status]').textContent`, "Connected. Save to apply.")
+		b.evaluate(`window.originalAjax=window.htmx.ajax;window.htmx.ajax=(...args)=>new Promise((resolve,reject)=>{window.finishCardRefresh=()=>resolve(window.originalAjax(...args));window.failCardRefresh=reject});window.unhandledRefreshError=false;window.addEventListener('unhandledrejection',()=>window.unhandledRefreshError=true);'hold card refresh'`)
 		b.click(`#provider-edit-openai [data-provider-save]`)
+		b.waitFor("refresh started", `typeof window.finishCardRefresh`, "function")
+		b.waitFor("modal closes before cards finish", `String(!document.querySelector('dialog[open]'))`, "true")
+		if outcome == "network-failure" {
+			b.evaluate(`window.failCardRefresh(new Error('Network disconnected'));'fail refresh'`)
+			b.waitFor("failed refresh leaves modal closed", `String(!document.querySelector('dialog[open]') && !window.unhandledRefreshError)`, "true")
+			b.waitFor("old cards retained", `document.querySelector('[data-provider-card="openai"]').dataset.providerName`, "OpenAI")
+			return
+		}
+		if outcome == "navigation" {
+			b.evaluate(`document.getElementById('main-content').innerHTML='<p id="next-page">Another page</p>';window.finishCardRefresh();'navigate'`)
+			b.waitFor("late refresh preserves new page", `document.getElementById('main-content').textContent`, "Another page")
+			return
+		}
+		b.evaluate(`window.finishCardRefresh();'finish refresh'`)
 		b.waitFor("updated card", `document.querySelector('[data-provider-card="openai"]').dataset.providerName`, "Reconnected account")
 		b.waitFor("old error cleared", `String(!document.querySelector('[data-provider-card="openai"]').textContent.includes('Sign-in expired') && document.querySelector('[data-provider-card="openai"]').textContent.includes('Connected'))`, "true")
 		b.waitFor("same page", `String(location.href===window.beforeURL && document.getElementById('main-content')===window.beforeMain)`, "true")
