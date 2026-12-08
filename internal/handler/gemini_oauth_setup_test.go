@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -168,4 +169,58 @@ func TestGeminiModelSetupMergesSameGoogleUser(t *testing.T) {
 	connections, err := repo.ListOAuthConnections(context.Background(), models.ProviderGemini)
 	require.NoError(t, err)
 	require.Len(t, connections, 1, "same Google user must share one saved account")
+}
+
+func TestGeminiProviderReconnectPreservesAccountType(t *testing.T) {
+	t.Setenv("OAUTH_REDIRECT_MODE", "localhost_manual")
+	for _, tc := range []struct{ name, saved, requested, want string }{
+		{"personal", "personal", "", "personal"},
+		{"business", "business", "", "business"},
+		{"explicit personal", "business", "personal", "personal"},
+		{"explicit business", "personal", "business", "business"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, e, repo := setupTestHandler(t)
+			credential, err := json.Marshal(map[string]string{"client_id": "saved-client", "token": "refresh", "account_type": tc.saved})
+			require.NoError(t, err)
+			cfg := &models.LLMConfig{Name: "Google account", Provider: models.ProviderGemini, Model: "gemini-test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access", OAuthRefreshToken: "ov-gemini-v1:" + base64.RawURLEncoding.EncodeToString(credential)}
+			require.NoError(t, repo.Create(t.Context(), cfg))
+			provider, err := repo.AttachProviderConnection(t.Context(), cfg.ID, "Google account")
+			require.NoError(t, err)
+			providerID := provider.ID
+			form := url.Values{"provider_connection_id": {providerID}}
+			if tc.requested != "" {
+				form.Set("gemini_account_type", tc.requested)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/models/oauth/setup", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var flow struct {
+				Session string `json:"session_id"`
+				URL     string `json:"authorization_url"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &flow))
+			t.Cleanup(func() { removeModelOAuthSetup(flow.Session) })
+			authURL, err := url.Parse(flow.URL)
+			require.NoError(t, err)
+			client := geminiclient.BuiltInOAuthClient()
+			if tc.want == "business" {
+				client = geminiclient.BusinessOAuthClient()
+			}
+			require.Equal(t, client.ID, authURL.Query().Get("client_id"))
+			oauthFlowsMu.Lock()
+			pending := oauthFlows[authURL.Query().Get("state")]
+			var accountType string
+			if pending != nil {
+				accountType = pending.GeminiAccountType
+			}
+			oauthFlowsMu.Unlock()
+			require.Equal(t, tc.want, accountType)
+			unchanged, err := repo.GetByID(t.Context(), cfg.ID)
+			require.NoError(t, err)
+			require.Equal(t, cfg.OAuthRefreshToken, unchanged.OAuthRefreshToken)
+		})
+	}
 }
