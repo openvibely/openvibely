@@ -672,7 +672,9 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       position(popup, host.querySelector('[data-key="' + CSS.escape(a.key) + '"]'));
       if (focus) {
         const target = popup.querySelector('[data-action="' + CSS.escape(focus) + '"]');
-        (target && !target.disabled ? target : popup.querySelector('[data-action]'))?.focus();
+        // Returning from recovery must not focus a consumable usage reset.
+        const fallback = popup.querySelector('[data-action="refresh"]') || popup.querySelector('[data-action]');
+        (target && !target.disabled ? target : fallback)?.focus();
       }
     };
     popup.append(
