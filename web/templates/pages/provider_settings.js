@@ -29,9 +29,13 @@
   function accountsChanged() {
     document.body.dispatchEvent(new CustomEvent('accountUsageChanged'));
     document.dispatchEvent(new CustomEvent('openvibely:provider-models-updated'));
-    if (root.isConnected && root.id === 'providers-container') {
-      Promise.resolve().then(() => window.htmx.ajax('GET', actionURL('/providers'), {
-        source:root, target:root, select:'#providers-container', swap:'outerHTML', push:'false',
+    // A pending sign-in can outlive a card refresh. Refresh the currently mounted
+    // cards on completion, not the disconnected root that started the sign-in.
+    const cards = root.id === 'providers-container' && document.getElementById('providers-container');
+    if (cards) {
+      const refreshURL = window.cardCollectionActionURL ? window.cardCollectionActionURL(cards, '/providers') : '/providers';
+      Promise.resolve().then(() => window.htmx.ajax('GET', refreshURL, {
+        source:cards, target:cards, select:'#providers-container', swap:'outerHTML', push:'false',
       })).catch(() => {});
     }
   }
@@ -62,6 +66,19 @@
       saved: accountsChanged,
     });
   };
+  // Restore pending sign-in controls after HTMX replaces the provider cards.
+  // Keep a callback already displayed in the rail there; only adopt detached rows.
+  // HTMX executes replacement scripts before detaching the old cards.
+  queueMicrotask(() => {
+    if (!root.isConnected) return;
+    root.querySelectorAll('[data-provider-card] button[onclick*="ovProviderReconnect"]').forEach(button => {
+      window.ovDirectReconnect?.observe(button.dataset.providerId, entry => {
+        if (!button.isConnected) return;
+        button.disabled = !!entry;
+        if (entry?.row && !entry.row.isConnected && !entry.cancelled) button.closest('.card-body')?.append(entry.row);
+      });
+    });
+  });
   const status = (form, message) => {
     const connected = message === 'Connected' || message === 'Connected. Save to apply.' || (form._existingConnection && form._connected);
     const identity = form.querySelector('[data-provider-account]');

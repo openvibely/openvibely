@@ -3,6 +3,12 @@
   const active = new Map();
   window.ovDirectReconnect = {
     get: id => active.get(id),
+    observe(id, changed) {
+      const entry = active.get(id);
+      if (!entry) return;
+      entry.listeners.add(changed);
+      changed(entry);
+    },
     async start(options) {
       const {id, url, desktop, changed, saved} = options;
       if (active.has(id)) {
