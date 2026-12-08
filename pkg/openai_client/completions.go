@@ -811,7 +811,12 @@ func (c *Client) sendCompletionsTurnOnce(ctx context.Context, messages []complet
 		if trimmed == "" {
 			return nil, httpretry.NewResponseError(resp, fmt.Errorf("POST %q: %d %s", endpoint, resp.StatusCode, http.StatusText(resp.StatusCode)))
 		}
-		return nil, httpretry.NewResponseError(resp, fmt.Errorf("POST %q: %d %s %s", endpoint, resp.StatusCode, http.StatusText(resp.StatusCode), trimmed))
+		return nil, &httpretry.ResponseError{
+			StatusCode:   resp.StatusCode,
+			Header:       resp.Header.Clone(),
+			Err:          fmt.Errorf("POST %q: %d %s %s", endpoint, resp.StatusCode, http.StatusText(resp.StatusCode), trimmed),
+			NonRetryable: opts.ManagedInference && managedInferenceRetryRefused(errBody),
+		}
 	}
 
 	result, err := c.parseCompletionsStreamWithMode(resp.Body, opts.OnText, opts.responseText, !opts.FirstPartyOpenAI)
