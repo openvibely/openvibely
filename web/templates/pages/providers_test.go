@@ -88,3 +88,34 @@ func TestProviderCardReauthenticationOverridesCachedCatalog(t *testing.T) {
 		require.NotContains(t, out.String(), `class="badge badge-success badge-sm">Connected</span>`)
 	}
 }
+
+func TestProviderCardSignOutMenuStates(t *testing.T) {
+	for _, provider := range []models.LLMProvider{models.ProviderOpenAI, models.ProviderAnthropic, models.ProviderGemini, models.ProviderOpenAICompatible} {
+		t.Run(string(provider), func(t *testing.T) {
+			p := models.ProviderConnection{ID: "account", ConfigID: "model", Provider: provider, AuthMethod: models.AuthMethodOAuth}
+			if provider == models.ProviderOpenAICompatible {
+				p.PresetSlug = "openvibely"
+			}
+			for _, state := range []struct {
+				name          string
+				reauth, guest bool
+				auth          models.AuthMethod
+				signout       bool
+			}{
+				{"connected", false, false, models.AuthMethodOAuth, true},
+				{"signed out", true, false, models.AuthMethodOAuth, false},
+				{"reconnected", false, false, models.AuthMethodOAuth, true},
+				{"guest", false, true, models.AuthMethodOAuth, false},
+				{"api key", false, false, models.AuthMethodAPIKey, false},
+			} {
+				t.Run(state.name, func(t *testing.T) {
+					p.NeedsReauth, p.Guest, p.AuthMethod = state.reauth, state.guest, state.auth
+					var out bytes.Buffer
+					require.NoError(t, ProvidersContent([]models.ProviderConnection{p}).Render(t.Context(), &out))
+					require.Equal(t, state.signout, strings.Contains(out.String(), `action="/models/model/oauth/disconnect"`))
+					require.Equal(t, state.auth == models.AuthMethodOAuth, strings.Contains(out.String(), `onclick="window.ovProviderReconnect(this)">Reconnect</button>`))
+				})
+			}
+		})
+	}
+}

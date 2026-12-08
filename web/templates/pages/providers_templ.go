@@ -297,7 +297,7 @@ func ProvidersContent(connections []models.ProviderConnection, options ...bool) 
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				if p.PresetSlug == "openvibely" && p.AuthMethod == models.AuthMethodOAuth && !p.Guest {
+				if p.AuthMethod == models.AuthMethodOAuth && !p.Guest && !p.NeedsReauth && (p.Provider == models.ProviderOpenAI || p.Provider == models.ProviderAnthropic || p.Provider == models.ProviderGemini || (p.Provider == models.ProviderOpenAICompatible && p.PresetSlug == "openvibely")) {
 					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "<li><form method=\"post\" action=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
@@ -311,7 +311,7 @@ func ProvidersContent(connections []models.ProviderConnection, options ...bool) 
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "\" onsubmit=\"window.ovProviderAction(event)\"><button type=\"submit\" class=\"ov-menu-option w-full\">Sign out of OV</button></form></li>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "\" onsubmit=\"window.ovProviderAction(event)\"><button type=\"submit\" class=\"ov-menu-option w-full\">Sign out</button></form></li>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}

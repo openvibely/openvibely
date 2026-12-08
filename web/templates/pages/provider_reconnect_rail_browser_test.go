@@ -348,6 +348,7 @@ func testRailReconnectProviderCards(t *testing.T, outcome string) {
 			b.waitFor("updated card", `document.querySelector('[data-provider-card="openai"]').dataset.providerName`, "Reconnected account")
 			if outcome == "menu-signout" {
 				b.waitFor("signed-out card", `String(document.querySelector('[data-provider-card="openai"]').textContent.includes('Reconnect required') && !document.querySelector('[data-provider-card="openai"] .badge-success'))`, "true")
+				b.waitFor("signout removed reconnect retained", `String(!document.querySelector('form[action="/models/model/oauth/disconnect"]') && !!document.querySelector('[data-provider-card="openai"] button[onclick*="ovProviderReconnect"]'))`, "true")
 			}
 			b.waitFor("page preserved", `String(location.href===window.beforeURL && document.getElementById('main-content')===window.beforeMain)`, "true")
 			b.waitFor("no editor opened", `String(!window.editorOpened && !document.querySelector('.provider-settings-modal[open]'))`, "true")
