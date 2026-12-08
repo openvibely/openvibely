@@ -156,14 +156,14 @@ func TestConversationPicker_DefaultShowsResolvedModelAndAcceptsTaskEffort(t *tes
 		t.Run(tc.path, func(t *testing.T) {
 			response := htmxGet(e, tc.path)
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-			require.Contains(t, response.Body.String(), `data-picker-detail="OpenAI · gpt-5.5">Default</li>`)
+			require.Contains(t, response.Body.String(), `data-picker-detail="gpt-5.5 · OpenAI">Default</li>`)
 			require.Contains(t, response.Body.String(), `data-picker-effective-id="`+tc.id+`"`)
 		})
 	}
 	fallbackProject := createProject(t, h, "Picker global fallback")
 	fallbackPage := htmxGet(e, "/chat?project_id="+fallbackProject.ID)
 	require.Equal(t, http.StatusOK, fallbackPage.Code, fallbackPage.Body.String())
-	require.Contains(t, fallbackPage.Body.String(), `data-picker-detail="OpenAI · gpt-5.5">Default</li>`)
+	require.Contains(t, fallbackPage.Body.String(), `data-picker-detail="gpt-5.5 · OpenAI">Default</li>`)
 	require.Contains(t, fallbackPage.Body.String(), `data-picker-effective-id="`+global.ID+`"`)
 	for _, tc := range []struct {
 		projectID, modelID string

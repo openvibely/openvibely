@@ -9,6 +9,8 @@ import (
 
 const (
 	ServerStatusConnected = "connected"
+ ServerStatusStarting = "starting"
+ ServerStatusConnecting = "connecting"
 	ServerStatusOffline   = "offline"
 	ServerStatusSignedOut = "signed_out"
 	ServerStatusExpired   = "expired"
@@ -17,6 +19,12 @@ const (
 
 // SavedServer is a remote OpenVibely server. Passwords are excluded from API serialization.
 type SavedServer struct {
+ AuthType string `json:"auth_type,omitempty"`
+ AccountConnectionID string `json:"account_connection_id,omitempty"`
+ AccountConfigID string `json:"account_config_id,omitempty"`
+ AccountUserID string `json:"account_user_id,omitempty"`
+ WorkspaceID string `json:"workspace_id,omitempty"`
+ WorkspaceStatus string `json:"workspace_status,omitempty"`
 	ID         string `json:"id"`
  Icon string `json:"icon,omitempty"`
  MachineType string `json:"-"`
@@ -41,8 +49,13 @@ type ServersPageData struct {
 }
 
 func serverStatusLabel(s SavedServer) string {
+ if s.AuthType == "ov_account" && !s.Enabled { return "Disconnected" }
 	switch s.Status {
-	case ServerStatusConnected:
+	case ServerStatusStarting:
+ return "Starting"
+ case ServerStatusConnecting:
+ return "Connecting"
+ case ServerStatusConnected:
 		return "Connected"
 	case ServerStatusOffline:
 		return "Offline"
@@ -162,6 +175,7 @@ templ ServersContent(data ServersPageData) {
 				}
 				window.openServerModal = function(card) {
 					var d = card ? card.dataset : {};
+ if (d.serverAuthType === 'ov_account') return;
 					var id = d.serverId || '';
 					field('server_modal_title').textContent = id ? (d.serverStatus === 'connected' ? 'Edit Server' : 'Reconnect ' + d.serverName) : 'Add Server';
 					field('server_name').value = d.serverName || '';
@@ -178,7 +192,11 @@ templ ServersContent(data ServersPageData) {
 					server_modal.showModal();
 					(id ? field('server_password') : field('server_url')).focus();
 				};
-				window.disconnectServer = function(button) {
+				window.reconnectHostedServer = function(button) {
+                    var card = button.closest('[data-server-id]');
+                    htmx.ajax('POST', '/servers/' + card.dataset.serverId + '/connect', { target: '#servers-card-list', swap: 'outerHTML' });
+                };
+                window.disconnectServer = function(button) {
 					var card = button.closest('[data-server-id]');
 					htmx.ajax('POST', '/servers/' + card.dataset.serverId + '/disconnect', { target: '#servers-card-list', swap: 'outerHTML' });
 				};
@@ -249,6 +267,7 @@ templ ServersCardList(data ServersPageData) {
 					<div
 						class="card bg-base-100 shadow-sm border border-base-300 cursor-pointer hover:border-primary/40 hover:shadow-md transition-all"
 						data-server-id={ server.ID }
+ data-server-auth-type={ server.AuthType }
 						data-server-name={ server.Name }
  data-server-icon={ server.Icon }
  data-server-machine={ server.MachineType }
@@ -264,11 +283,20 @@ templ ServersCardList(data ServersPageData) {
 						<div class="card-body relative">
 							<div class="absolute top-4 right-4" onclick="event.stopPropagation()">
 								@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for " + server.Name}) {
+                                    if server.AuthType == "ov_account" {
+                                        if server.Enabled {
+                                            <li><button onclick="event.stopPropagation(); disconnectServer(this)">Disconnect</button></li>
+                                        }
+                                        if !server.Enabled || server.Status != ServerStatusConnected {
+                                            <li><button onclick="event.stopPropagation(); reconnectHostedServer(this)">Reconnect</button></li>
+                                        }
+                                    } else {
 									<li><button onclick="event.stopPropagation(); openServerModal(this.closest('[data-server-id]'))">Edit</button></li>
 									if server.Status == ServerStatusConnected || server.Status == ServerStatusOffline || server.Status == ServerStatusExpired {
 										<li><button onclick="event.stopPropagation(); disconnectServer(this)">Disconnect</button></li>
 									}
 									<li><button class="text-error" onclick="event.stopPropagation(); deleteServer(this)">Delete</button></li>
+                                    }
 								}
 							</div>
 							<div class="pr-12">

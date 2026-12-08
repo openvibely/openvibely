@@ -77,7 +77,9 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     <button type="button" data-value="default" class="ov-menu-option w-full">Default</button>
     <button type="button" data-value="" class="ov-menu-option w-full">Auto</button>
     for _, model := range agents {
-     <button type="button" data-value={ model.ID } class="ov-menu-option w-full">{ model.ModelDisplayName() }</button>
+     if model.ProviderConnectionID == "" || model.DiscoveryVisible {
+      <button type="button" data-value={ model.ID } class="ov-menu-option w-full">{ model.ModelDisplayName() }</button>
+     }
     }
    </div>
    <div data-options="agent_definition_id">
@@ -179,6 +181,20 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
   root.addEventListener('htmx:beforeRequest', function(event) { if (event.detail.elt.id === 'task-detail-metrics') event.detail.xhr.detailRevision = revision; });
   var taskID = root.dataset.taskId, projectID = root.dataset.projectId;
   var destination = root.querySelector('#new-task-project');
+  root.addEventListener('composer-model-options-updated', function(event) {
+   if (!taskID || event.target.id !== 'task-thread-form-agent-select') return;
+   var menu = picker.querySelector('[data-options="agent_id"]');
+   menu.replaceChildren(...event.detail.map(function(model) {
+    var option = document.createElement('button');
+    option.type = 'button';
+    option.className = 'ov-menu-option w-full';
+    option.dataset.value = model.id === 'auto' ? '' : model.id;
+    option.textContent = model.name;
+    if (field === 'agent_id' && pickerOpen()) option.setAttribute('aria-pressed', String(option.dataset.value === current.dataset.value));
+    return option;
+   }));
+   if (field === 'agent_id' && pickerOpen()) search.dispatchEvent(new Event('input'));
+  });
   function available(option) {
    if (option === createTag) {
     var query = search.value.trim();
@@ -203,7 +219,12 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
   function composerModel(value, label) {
    var input = root.querySelector('#task-thread-form-agent-id'), button = root.querySelector('#task-thread-form-agent-select');
    if (input) input.value = value || 'auto';
-   if (button) { button.dataset.currentValue = value || 'auto'; var text = button.querySelector('.chat-custom-select-label'); if (text) text.textContent = label; }
+   if (button) {
+    button.dataset.currentValue = value || 'auto';
+    var text = button.querySelector('.chat-custom-select-label');
+    if (text) text.textContent = label;
+    button.dispatchEvent(new CustomEvent('chat-select-change', {bubbles:true, detail:{value:button.dataset.currentValue}}));
+   }
   }
   async function save(name, value, action) {
    revision++;

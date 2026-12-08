@@ -141,6 +141,8 @@ type Handler struct {
 	desktopInvitationBaseURL   string
 	desktopMode                bool
 	remoteSessions             remoteSessions
+	savedServersMu             sync.Mutex
+	managedAccountClient       *http.Client
 	remoteExecutor             *remote.Executor
 	localBackend               LocalBackendController
 	localServicesAllowed       func() bool
@@ -647,6 +649,7 @@ func (h *Handler) SetRemote(hub *remote.Hub, executor *remote.Executor) {
 	if hub != nil {
 		hub.Client = h.remoteSessions.httpClient()
 		hub.OnChange = h.remoteSessions.serverChanged
+		hub.OnProjectionChange = h.remoteSessions.serverChanged
 		hub.OnProjects = h.remoteSessions.projectsChanged
 		hub.OnProjectChanges = h.remoteSessions.projectDelta
 	}
@@ -949,7 +952,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/tasks/:taskId/changes/file", h.GetTaskChangesFile)
 	e.POST("/tasks/:taskId/changes/live", h.GetTaskChangesLive)
 	e.GET("/tasks/:taskId/thread", h.GetTaskThread)
-	e.GET("/tasks/:taskId/thread/prompts", h.PromptNavigation)
 	e.GET("/tasks/:taskId/thread/composer-action", h.TaskThreadComposerAction)
 	e.GET("/tasks/:taskId/thread/executions/:execId/fragment", h.GetTaskThreadExecutionFragment)
 	e.POST("/tasks/:taskId/thread", h.TaskThreadSend)
@@ -1223,7 +1225,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 
 	// Chat
 	e.GET("/chat", h.Chat)
-	e.GET("/chat/prompts", h.PromptNavigation)
 	e.GET("/chat/output/:id", h.ChatOutputBefore)
 	e.POST("/chat/send", h.ChatSend)
 	e.POST("/chat/stop", h.ChatStop)

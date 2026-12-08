@@ -51,9 +51,16 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
         const messages=document.createElement('div');messages.className='messages';messages.id=id;messages.dataset.chatTranscript='';
         for(let i=0;i<50;i++)messages.append(pair(i));host.append(messages);document.body.append(host);
         const tracker=window.resolveScrollTracker('scrollTracker_'+id,messages);
+        // The first revealed frame must already mark the visible prompt current.
+        let revealedCurrent=null;
+        const reveal=new MutationObserver(()=>{const n=host.querySelector('[data-prompt-navigation]');
+          if(revealedCurrent===null&&n&&!n.hidden)revealedCurrent=!!n.querySelector('.ov-prompt-marker[aria-current="true"]')});
+        reveal.observe(host,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden']});
         window.refreshVirtualChatRows(messages);window.initPromptNavigation(messages);
         const nav=host.querySelector('[data-prompt-navigation]'), rail=nav.querySelector('.ov-prompt-rail');
         await until(()=>nav.dataset.rail==='true',id+' rail not shown');
+        reveal.disconnect();
+        assert(revealedCurrent===true,id+' rail revealed before current marker was known');
         await until(()=>messages.querySelector('[data-virtual-chat-row]'),id+' virtualizer did not detach rows');
         assert(rail.children.length===50,id+' offscreen prompts lost');
         const rows=window.getChatPromptRows(messages);
@@ -144,6 +151,10 @@ func TestBrowserFunctional_PromptNavigation(t *testing.T) {
         await until(()=>rail.children.length===50,id+' focused marker not removed');
         assert(document.activeElement===rail,id+' removed marker lost fallback focus');
         assert(!nav.querySelector('input') && nav.querySelectorAll('button').length===50,id+' unexpected navigation controls');
+        const composer=document.createElement('div');composer.style.height='150px';host.after(composer);
+        await until(()=>{const r=rail.getBoundingClientRect(),h=host.getBoundingClientRect();return Math.abs((r.top+r.bottom)/2-(h.top+composer.getBoundingClientRect().bottom)/2)<2},id+' rail not centered over transcript and composer');
+        composer.remove();
+        await until(()=>{const r=rail.getBoundingClientRect(),h=host.getBoundingClientRect();return Math.abs((r.top+r.bottom)/2-(h.top+h.bottom)/2)<2},id+' rail not recentered after composer removed');
         rail.children[12].click();
         await until(()=>Math.abs(messages.scrollTop-12*292)<5,id+' marker jump');
         host.style.width='380px';
@@ -253,5 +264,17 @@ func TestBrowserFunctional_PromptHistory(t *testing.T) {
 	cmd := exec.CommandContext(ctx, node, "prompt_history_test.mjs", chrome, scrollPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("prompt history: %v\n%s", err, output)
+	}
+}
+
+func TestPromptHistoryLiveEvents(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node unavailable")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if output, err := exec.CommandContext(ctx, node, "prompt_history_events_test.mjs").CombinedOutput(); err != nil {
+		t.Fatalf("prompt history events: %v\n%s", err, output)
 	}
 }

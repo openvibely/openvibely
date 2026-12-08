@@ -136,7 +136,7 @@ func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testin
 		b.waitFor("cached Project A title restored", `(function(){var root=document.getElementById('task-detail-content'),input=root&&root.querySelector('input[name="title"]');return location.pathname+':'+(root&&root.dataset.projectId)+':'+(input&&input.value)+':'+sessionStorage.getItem('openvibely.new-task-title.title-project-a')})()`, "/tasks/new:title-project-a:Project A draft:Project A draft")
 
 		b.waitFor("cached Project A message and model restored", `document.getElementById('task-message-input').value+':'+document.getElementById('task-thread-form-agent-id').value+':'+document.getElementById('task-thread-form-agent-select').dataset.currentValue`, "Project A message:draft-model:draft-model")
-		b.waitFor("model label restored", `String(document.querySelector('#task-thread-form-agent-select .chat-custom-select-label').textContent.includes('Draft model'))`, "true")
+		b.waitFor("model label restored", `document.querySelector('#task-thread-form-agent-select .chat-custom-select-label').textContent`, "test-model")
 
 		// Cached fragments do not retain their original DOM listeners. A title edit
 		// after restore must update storage so another history visit cannot revert it.

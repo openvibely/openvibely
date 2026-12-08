@@ -252,15 +252,15 @@ func TestDesktopStartupServesDocumentWithoutRedirect(t *testing.T) {
 			t.Errorf("startup document missing %s", marker)
 		}
 	}
-	// Unrelated desktop startup must leave the provider list empty.
+	// Startup reserves the built-in provider independently of guest access.
 	store := teststores.OpenBackend(t, filepath.Join(root, "test.db"), nil)
 	defer store.Close()
 	providers, err := store.Stores().LLMConfigs.ListProviderConnections(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(providers) != 0 {
-		t.Fatalf("desktop test startup created %d providers", len(providers))
+	if len(providers) != 1 || !providers[0].Builtin || providers[0].Guest || providers[0].PresetSlug != "openvibely" {
+		t.Fatalf("expected one built-in OpenVibely provider with guest access disabled: %+v", providers)
 	}
 
 }

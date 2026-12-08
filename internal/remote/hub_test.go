@@ -20,6 +20,7 @@ func TestSilentRemoteIsMarkedDown(t *testing.T) {
 	silenceTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { silenceTimeout = old })
 
+	var dials atomic.Int32
 	hold := make(chan struct{})
 	t.Cleanup(func() { close(hold) })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -29,8 +30,16 @@ func TestSilentRemoteIsMarkedDown(t *testing.T) {
 		}
 		defer ws.CloseNow()
 		_ = wsjson.Write(r.Context(), ws, Frame{Event: "ready"})
-		// Stay connected but send nothing, like a host that lost power.
-		<-hold
+		// The first socket goes silent; its replacement answers heartbeats.
+		if dials.Add(1) == 1 {
+			<-hold
+		} else {
+			for {
+				if _, _, err := ws.Read(r.Context()); err != nil {
+					return
+				}
+			}
+		}
 	}))
 	t.Cleanup(srv.Close)
 
@@ -39,7 +48,7 @@ func TestSilentRemoteIsMarkedDown(t *testing.T) {
 	base, _ := url.Parse(srv.URL)
 	jar, _ := cookiejar.New(nil)
 	hub.Connect("u", "box", base, jar, nil)
-	t.Cleanup(func() { hub.Close("u", "box") })
+	t.Cleanup(hub.Shutdown)
 
 	deadline := time.Now().Add(5 * time.Second)
 	for !hub.Get("u", "box").Down() {
@@ -54,6 +63,14 @@ func TestSilentRemoteIsMarkedDown(t *testing.T) {
 	if changes.Load() < 2 {
 		t.Fatalf("pages were not told: %d changes", changes.Load())
 	}
+	deadline = time.Now().Add(5 * time.Second)
+	for dials.Load() < 2 || !hub.Get("u", "box").Connected() {
+		if time.Now().After(deadline) {
+			t.Fatal("silent socket was not reconnected")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
 }
 
 func TestPingingRemoteStaysConnected(t *testing.T) {
@@ -104,7 +121,7 @@ func TestPingingRemoteStaysConnected(t *testing.T) {
 	base, _ := url.Parse(srv.URL)
 	jar, _ := cookiejar.New(nil)
 	hub.Connect("u", "remote1", base, jar, nil)
-	t.Cleanup(func() { hub.Close("u", "remote1") })
+	t.Cleanup(hub.Shutdown)
 
 	deadline := time.Now().Add(5 * time.Second)
 	for dials.Load() == 0 || hub.Get("u", "remote1").Down() {
@@ -143,7 +160,7 @@ func TestOnlySignInRedirectsExpireTheSession(t *testing.T) {
 			base, _ := url.Parse(srv.URL)
 			jar, _ := cookiejar.New(nil)
 			hub.Connect("u", "box", base, jar, func() { expired <- struct{}{} })
-			t.Cleanup(func() { hub.Close("u", "box") })
+			t.Cleanup(hub.Shutdown)
 			select {
 			case <-expired:
 				if !tc.expired {
@@ -245,5 +262,80 @@ func TestMachineMetadataFromReady(t *testing.T) {
 				t.Fatalf("got %s want %s", conn.MachineType(), want)
 			}
 		})
+	}
+}
+
+func TestDesktopHeartbeatKeepsIdleRemoteConnected(t *testing.T) {
+	testHeartbeatTraffic(t, true)
+}
+
+func TestIncomingTrafficKeepsRemoteConnectedWithoutPong(t *testing.T) {
+	testHeartbeatTraffic(t, false)
+}
+
+func testHeartbeatTraffic(t *testing.T, answerPings bool) {
+	t.Helper()
+	old := silenceTimeout
+	silenceTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { silenceTimeout = old })
+	var pings, dials atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+			InsecureSkipVerify: true, Subprotocols: []string{"openvibely-live"},
+			OnPingReceived: func(context.Context, []byte) bool { pings.Add(1); return answerPings },
+		})
+		if err != nil {
+			return
+		}
+		dials.Add(1)
+		defer ws.CloseNow()
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		if err := wsjson.Write(ctx, ws, Frame{Event: "ready"}); err != nil {
+			return
+		}
+		if !answerPings {
+			go func() {
+				tick := time.NewTicker(50 * time.Millisecond)
+				defer tick.Stop()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-tick.C:
+						if wsjson.Write(ctx, ws, Frame{Event: "update"}) != nil {
+							return
+						}
+					}
+				}
+			}()
+		}
+		for {
+			if _, _, err := ws.Read(ctx); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	hub := &Hub{}
+	t.Cleanup(hub.Shutdown)
+	base, _ := url.Parse(srv.URL)
+	jar, _ := cookiejar.New(nil)
+	hub.Connect("u", "box", base, jar, nil)
+	conn := hub.Get("u", "box")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := conn.waitReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(4 * silenceTimeout)
+	if !conn.Connected() || dials.Load() != 1 {
+		t.Fatal("healthy socket was replaced")
+	}
+	if pings.Load() == 0 {
+		t.Fatal("desktop never sent a heartbeat")
+	}
+	if answerPings && pings.Load() < 3 {
+		t.Fatal("desktop did not keep sending heartbeats")
 	}
 }

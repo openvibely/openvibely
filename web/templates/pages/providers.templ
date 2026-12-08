@@ -82,7 +82,12 @@ templ ProvidersContent(connections []models.ProviderConnection, options ...bool)
 								if p.AuthMethod==models.AuthMethodOAuth {
 									<li><button type="button" data-provider-id={ p.ID } onclick="window.ovProviderEdit(this.dataset.providerId, true)">Reconnect</button></li>
 								}
+if p.PresetSlug=="openvibely" && p.AuthMethod==models.AuthMethodOAuth && !p.Guest {
+ <li><form method="post" action={ templ.SafeURL("/models/" + p.ConfigID + "/oauth/disconnect") }><button type="submit" class="ov-menu-option w-full">Sign out of OV</button></form></li>
+}
+if !p.Builtin {
 								<li><button type="button" class="text-error" data-provider-id={ p.ID } onclick="document.getElementById('provider-remove-'+this.dataset.providerId).showModal()">Remove</button></li>
+}
 							}
 						</div>
 						<div class="pr-12 min-w-0 max-w-full">

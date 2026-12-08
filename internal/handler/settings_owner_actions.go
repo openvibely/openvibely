@@ -83,10 +83,10 @@ var actModelAccount = defineAction("model.account", func(h *Handler, ctx context
 	case "status":
 		return cfg.HasValidOAuthToken(), nil
 	case "disconnect":
-		if cfg.OAuthConnectionID == "" || cfg.AuthMethod != models.AuthMethodOAuth || (cfg.Provider != models.ProviderOpenAI && cfg.Provider != models.ProviderAnthropic) {
+		if cfg.OAuthConnectionID == "" || cfg.AuthMethod != models.AuthMethodOAuth || !cfg.SupportsSharedOAuth() {
 			return false, statusErr(http.StatusBadRequest, "model does not use a shared OAuth account")
 		}
-		ok, err := h.llmConfigRepo.DisconnectLinkedOAuthConnection(ctx, cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, cfg.Provider)
+		ok, err := h.disconnectAccount(ctx, cfg)
 		if err != nil {
 			return false, err
 		}

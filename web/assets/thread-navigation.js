@@ -44,23 +44,88 @@
         Object.assign(preview.style, {position: 'fixed', top: bounds.top + 'px', left: bounds.left + 'px',
             width: bounds.width + 'px', height: bounds.height + 'px', boxSizing: 'border-box',
             margin: '0', zIndex: '10', pointerEvents: 'none', visibility: 'visible',
-            overflowY: 'hidden', scrollbarGutter: 'auto', paddingLeft: style.paddingLeft,
+            overflowY: 'hidden', scrollbarGutter: 'auto', paddingTop: style.paddingTop,
+            paddingBottom: style.paddingBottom, paddingLeft: style.paddingLeft,
             paddingRight: (parseFloat(style.paddingRight) + scrollbar) + 'px'});
         document.body.appendChild(preview);
+        // The header fade belongs to the live transcript's parent, not its
+        // children. Carry its painted geometry into the detached preview.
+        const fadeStyle = getComputedStyle(messages.parentElement, '::after');
+        let fadePreview = null;
+        if (fadeStyle.content !== 'none' && fadeStyle.content !== 'normal') {
+            const hostBounds = messages.parentElement.getBoundingClientRect();
+            fadePreview = document.createElement('div');
+            fadePreview.setAttribute('data-thread-refresh-fade', 'true');
+            fadePreview.setAttribute('aria-hidden', 'true');
+            Object.assign(fadePreview.style, {position: 'fixed', pointerEvents: 'none', zIndex: '11',
+                top: (hostBounds.top + (parseFloat(fadeStyle.top) || 0)) + 'px',
+                left: (hostBounds.left + (parseFloat(fadeStyle.left) || 0)) + 'px',
+                width: fadeStyle.width, height: fadeStyle.height, background: fadeStyle.background});
+            document.body.appendChild(fadePreview);
+        }
         preview.scrollTop = messages.scrollTop;
-        let observer = null, timer = null;
+        // The rail is outside the transcript. Hold its painted state too, so
+        // the same-thread replacement does not expose its hydration gap.
+        const nav = messages.parentElement.querySelector(':scope > [data-prompt-navigation]');
+        const rail = nav?.querySelector('.ov-prompt-rail');
+        let railPreview = null;
+        if (nav?.checkVisibility({visibilityProperty: true}) && nav.dataset.rail === 'true' && rail) {
+            const rect = rail.getBoundingClientRect();
+            railPreview = nav.cloneNode(true);
+            railPreview.setAttribute('data-thread-rail-preview', 'true');
+            railPreview.removeAttribute('data-prompt-navigation');
+            railPreview.setAttribute('aria-hidden', 'true');
+            railPreview.inert = true;
+            railPreview.querySelector('.ov-prompt-preview')?.remove();
+            railPreview.querySelectorAll('[id], [aria-describedby]').forEach(node => {
+                node.removeAttribute('id'); node.removeAttribute('aria-describedby');
+            });
+            Object.assign(railPreview.style, {position: 'fixed', top: rect.top + 'px', left: rect.left + 'px',
+                bottom: 'auto', right: 'auto', width: rect.width + 'px', height: rect.height + 'px', zIndex: '25'});
+            const frozenRail = railPreview.querySelector('.ov-prompt-rail');
+            Object.assign(frozenRail.style, {top: '0', transform: 'none', pointerEvents: 'none'});
+            document.body.appendChild(railPreview);
+            frozenRail.scrollTop = rail.scrollTop;
+        }
+        let observer = null, timer = null, handoffFrame = null, replacementHost = null;
+        let replacementTranscript = null;
+        const handoffStyle = document.createElement('style');
+        // Opacity keeps the live transcript measurable (including rail visibility
+        // calculations) while ensuring only one copy of the text is painted.
+        handoffStyle.textContent = '[data-thread-transcript-handoff] { opacity: 0 !important; } [data-thread-rail-handoff] > [data-prompt-navigation] { visibility: hidden; }';
+        preview.appendChild(handoffStyle);
+        messages.setAttribute('data-thread-transcript-handoff', '');
         const cleanup = () => {
             observer?.disconnect();
             clearTimeout(timer);
             preview.remove();
+            fadePreview?.remove();
+            messages.removeAttribute('data-thread-transcript-handoff');
+            replacementTranscript?.removeAttribute('data-thread-transcript-handoff');
+            railPreview?.remove();
+            replacementHost?.removeAttribute('data-thread-rail-handoff');
+            cancelAnimationFrame(handoffFrame);
             document.removeEventListener('htmx:afterSwap', swapped, true);
             if (clearRefreshPreview === cleanup) clearRefreshPreview = null;
         };
         const swapped = event => {
             if (event.detail.xhr !== xhr || event.detail.target?.id !== 'main-content') return;
             const next = event.detail.target.querySelector('[data-chat-transcript]');
+            replacementTranscript = next;
+            next?.setAttribute('data-thread-transcript-handoff', '');
+            if (railPreview && next) {
+                replacementHost = next.parentElement;
+                replacementHost.setAttribute('data-thread-rail-handoff', '');
+            }
             const ready = () => {
-                if (!next?.isConnected || !next.hasAttribute('data-transcript-hydrating')) cleanup();
+                if (!next?.isConnected) { cleanup(); return; }
+                if (!next.hasAttribute('data-transcript-hydrating') && handoffFrame === null) {
+                    // The rail schedules positioning after the hydration mutation.
+                    // Let that frame finish before removing the visual handoff.
+                    handoffFrame = requestAnimationFrame(() => {
+                        handoffFrame = requestAnimationFrame(cleanup);
+                    });
+                }
             };
             if (next) {
                 observer = new MutationObserver(ready);
@@ -293,6 +358,13 @@
             runKeys: sources.filter(source => source.liveKey).map(source => source.liveKey) });
         forgetExpired();
     }
+    // The earlier-messages loader records its idle/busy state on the live node.
+    function withoutRuntimeState(node) {
+        if (!node.matches('[data-earlier-loader]') || !node.hasAttribute('data-loading')) return node.outerHTML;
+        const clone = node.cloneNode(true);
+        clone.removeAttribute('data-loading');
+        return clone.outerHTML;
+    }
     function releaseHistorySnapshot() {
         if (historySnapshot) historySnapshot.remove();
         historySnapshot = null;
@@ -470,7 +542,7 @@
                 if (child.matches('[data-execution-pair]')) {
                     return child.id === old.id && child.getAttribute('hx-preserve') === 'true';
                 }
-                return child.outerHTML === old.outerHTML;
+                return child.outerHTML === withoutRuntimeState(old);
             });
             if (unchanged) {
                 preservedScrolls.set(detail.xhr, {messages: currentMessages, top: currentMessages.scrollTop});

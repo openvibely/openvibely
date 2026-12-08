@@ -505,10 +505,17 @@ window.addEventListener('load',async()=>{
   await wait(()=>view()?.dataset.taskId===%q&&source()?.views.size===0);
   assert(source().live,'navigation released running data');
   if(%t){
-   source().time=Date.now()-31*60*1000;
-   openVibelyThreadCache.pages.forEach(page=>page.time=Date.now()-31*60*1000);
-   openVibelyThreadCache.sweep();assert(!source(),'expired background task was not evicted');
-   await openVibelyThreadCache.discover();assert(!source(),'discovery reloaded evicted task');
+   const cache=openVibelyThreadCache;
+   const {project,task}=source();
+   const key=cache.threadKey(project,task);
+   const expiredAt=Date.now()-31*60*1000;
+   // A thread expires based on its newest retained run, page, or prompt index.
+   cache.runs.forEach(run=>{if(run.project===project&&run.task===task)run.time=expiredAt;});
+   for(const records of [cache.pages,cache.prompts]){
+    records.forEach(record=>{if(record.threadKey===key)record.time=expiredAt;});
+   }
+   cache.sweep();assert(!source(),'expired background task was not evicted');
+   await cache.discover();assert(!source(),'discovery reloaded evicted task');
    await fetch('/test/complete',{method:'POST'});
    await openVibelyNavigate(%q);
    await wait(()=>view()?.dataset.taskId===%q&&Array.from(view().querySelectorAll('[data-raw-content]')).some(n=>n.dataset.rawContent==='initial final'));

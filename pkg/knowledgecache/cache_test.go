@@ -50,13 +50,21 @@ func TestImmediateInvalidationAndAbsentRoot(t *testing.T) {
 	get := func() any { return c.Get("project", []string{root}, func() any { builds++; return builds }) }
 	require.Equal(t, 1, get())
 	require.Equal(t, 1, get())
+	// Check explicit invalidation while the filesystem is stable. Creating the
+	// directory can deliver both CREATE and CHMOD, including during a rebuild.
+	c.Invalidate(root)
+	require.Equal(t, 2, get())
+	require.Equal(t, 2, get())
 	require.NoError(t, os.MkdirAll(root, 0700))
 	require.Eventually(t, func() bool {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		return c.pending[root]
 	}, 3*time.Second, time.Millisecond)
-	c.Invalidate(root)
-	require.Equal(t, 2, get())
-	require.Equal(t, 2, get())
+	// The parent watch must discover the previously absent root and watch it.
+	require.Eventually(t, func() bool {
+		c.watchMu.Lock()
+		defer c.watchMu.Unlock()
+		return c.watched[root]
+	}, 3*time.Second, time.Millisecond)
 }

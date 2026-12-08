@@ -113,7 +113,10 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      var modelServer = initialModelProject.startsWith('r-') ? initialModelProject.slice(0, 19) : 'local';
      // Startup/reconnect can restore models without changing the destination.
      // Keep the current selection while replacing that destination's catalog.
-     root.querySelector('#task-thread-form').addEventListener('composer-destination-catalog-updated', refreshDestinationModels);
+     root.querySelector('#task-thread-form').addEventListener('composer-destination-catalog-updated', function(event) {
+      event.preventDefault();
+      refreshDestinationModels(event.detail?.requireFresh);
+     });
      function syncDetailModels(options, loading, preserve) {
       root.querySelector('#task-chain-panel')?.dispatchEvent(new CustomEvent('draft-destination-models', {detail: {
        loading: loading,
@@ -126,7 +129,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       var row = root.querySelector('[data-detail-property="agent_id"]');
       if (!menu || !row) return;
       menu.replaceChildren();
-      options.querySelectorAll('li[data-value]').forEach(function(option) {
+      options.querySelectorAll('li[data-value]:not([data-picker-hidden="true"])').forEach(function(option) {
        var button = document.createElement('button');
        button.type = 'button';
        button.disabled = loading;
@@ -135,8 +138,10 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        button.textContent = option.dataset.pickerName || option.textContent;
        menu.appendChild(button);
       });
-      row.dataset.value = 'default';
-      row.querySelector('[data-property-label]').textContent = 'Default';
+      if (!preserve) {
+       row.dataset.value = 'default';
+       row.querySelector('[data-property-label]').textContent = 'Default';
+      }
       row.disabled = loading;
      }
      var agentRequest = 0;
@@ -181,9 +186,9 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        row.title = 'Select the project again to retry loading its agents.';
       }
      }
-     async function refreshDestinationModels() {
+     async function refreshDestinationModels(requireFresh = false) {
       var project = modelDestination();
-      if (root._modelRefreshProject === project) return;
+      if (!requireFresh && root._modelRefreshProject === project) return;
       root._modelRefreshProject = project;
       var token = ++modelRequest;
       var server = project.startsWith('r-') ? project.slice(0, 19) : (project ? 'local' : '');
@@ -202,7 +207,6 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       var options = picker.parentElement.querySelector('.chat-custom-select-options');
       var keepModels = preserve && !root._pendingDraftModel && !picker.disabled && !!options.querySelector('li[data-value]:not([data-value="default"]):not([data-value="auto"])');
       // Keep cached options for recovery, but do not allow choices during reload.
-      var previousLabel = picker.querySelector('.chat-custom-select-label').textContent;
       form.dataset.destinationModelsPending = 'true';
       if (send) send.disabled = true;
       window.ovModelPicker?.close();
@@ -229,70 +233,52 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        if (send) send.disabled = form.dataset.modelCatalogPending === 'true' || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true';
        return;
       }
+      var desiredModel = root._pendingDraftModel ?? (preserve ? previousModel : input.value);
+      var refreshed = false;
       try {
-       var desiredModel = root._pendingDraftModel ?? (preserve ? previousModel : input.value);
        var response = await fetch('/tasks/new?model_options=1&project_id=' + encodeURIComponent(project) + '&current_id=' + encodeURIComponent(desiredModel));
        if (!response.ok) throw new Error('Could not load models');
        var html = await response.text();
        if (token !== modelRequest || !root.isConnected) return;
-       // Hydration or an explicit selection can finish while the request is in flight.
-       // Fetch that exact identity before replacing this server's catalog.
+       // A restored draft may need a different identity included in the response.
        var latestDesired = root._pendingDraftModel ?? (keepModels ? input.value : desiredModel);
-       if (latestDesired !== desiredModel) { delete root._modelRefreshProject; refreshDestinationModels(); return; }
-       var incoming = document.createElement('div');
-       incoming.innerHTML = html;
-       var found = Array.from(incoming.querySelectorAll('li[data-value]')).some(function(option) { return option.dataset.value === desiredModel; });
-       if (!found) {
-        // A deleted identity needs an explicit choice, never another account's default.
-        options.innerHTML = html;
-        syncDetailModels(options, false, preserve);
-        input.value = desiredModel;
-        picker.disabled = false;
-        form.dataset.destinationModelChoiceRequired = 'true';
-        form.dataset.destinationModelsPending = 'true';
-        if (send) send.disabled = true;
-        picker.querySelector('.chat-custom-select-label').textContent = 'Saved model unavailable — choose a model';
-        return;
-       }
+       if (latestDesired !== desiredModel) { delete root._modelRefreshProject; refreshDestinationModels(requireFresh); return; }
        options.innerHTML = html;
-       syncDetailModels(options, false, preserve);
-       picker.disabled = false;
-       picker.title = '';
-       delete root._pendingDraftModel;
-       delete form.dataset.destinationModelChoiceRequired;
-       var selection = desiredModel;
-       input.value = selection;
-       window._setChatCustomSelectValue?.(picker, selection);
-       var modelRow = root.querySelector('[data-detail-property="agent_id"]');
-       if (modelRow) {
-        modelRow.dataset.value = selection;
-        modelRow.querySelector('[data-property-label]').textContent = picker.querySelector('.chat-custom-select-label').textContent;
-       }
-       window.ovModelPicker?.changed(picker);
-       form.dataset.destinationModelsPending = 'false';
-       if (send) send.disabled = form.dataset.modelCatalogPending === 'true' || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true';
+       refreshed = true;
       } catch (_) {
        if (token !== modelRequest || !root.isConnected) return;
-       if (keepModels) {
-        syncDetailModels(options, false, true);
-        input.value = previousModel;
-        window._setChatCustomSelectValue?.(picker, previousModel);
-        picker.querySelector('.chat-custom-select-label').textContent = previousLabel;
-        var modelRow = root.querySelector('[data-detail-property="agent_id"]');
-        if (modelRow) {
-         modelRow.dataset.value = previousModel;
-         modelRow.querySelector('[data-property-label]').textContent = previousLabel;
-        }
-        picker.disabled = false;
-        form.dataset.destinationModelsPending = 'false';
-        if (send) send.disabled = form.dataset.modelCatalogPending === 'true' || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true';
+       if (!keepModels || requireFresh) {
+        picker.querySelector('.chat-custom-select-label').textContent = 'Models unavailable';
+        picker.title = 'Select the project again to retry loading its models.';
         return;
        }
-       picker.querySelector('.chat-custom-select-label').textContent = 'Models unavailable';
-       picker.title = 'Select the project again to retry loading its models.';
+       // Apply the current draft selection to the last successful catalog.
+       desiredModel = root._pendingDraftModel ?? input.value;
       } finally {
        if (token === modelRequest) delete root._modelRefreshProject;
       }
+      syncDetailModels(options, false, preserve);
+      input.value = desiredModel;
+      picker.disabled = false;
+      var found = Array.from(options.querySelectorAll('li[data-value]')).some(function(option) { return option.dataset.value === desiredModel; });
+      if (!found) {
+       picker.dataset.currentValue = desiredModel;
+       form.dataset.destinationModelChoiceRequired = 'true';
+       form.dataset.destinationModelsPending = 'true';
+       if (send) send.disabled = true;
+       var unavailableLabel = 'Saved model unavailable — choose a model';
+       picker.querySelector('.chat-custom-select-label').textContent = unavailableLabel;
+       setDetailsModel(root, desiredModel, unavailableLabel);
+       return;
+      }
+      delete root._pendingDraftModel;
+      delete form.dataset.destinationModelChoiceRequired;
+      picker.title = '';
+      window._setChatCustomSelectValue?.(picker, desiredModel);
+      setDetailsModel(root, desiredModel, picker.querySelector('.chat-custom-select-label').textContent);
+      if (refreshed || desiredModel !== previousModel) window.ovModelPicker?.changed(picker);
+      form.dataset.destinationModelsPending = 'false';
+      if (send) send.disabled = form.dataset.modelCatalogPending === 'true' || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true';
      }
      if (serverPicker) {
       var serverObserver = new MutationObserver(function() {
@@ -340,6 +326,13 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      if (!message || !model) return;
      try { sessionStorage.setItem(composerDraftKey(pageRoot), JSON.stringify({message: message.value, model: model.value})); } catch (_) {}
     }
+    function setDetailsModel(pageRoot, value, label) {
+     var row = pageRoot.querySelector('[data-detail-property="agent_id"]');
+     if (row) {
+      row.dataset.value = value === 'auto' ? '' : value;
+      row.querySelector('[data-property-label]').textContent = label;
+     }
+    }
     function hydrateComposerDraft(pageRoot) {
      if (!pageRoot) return;
      var saved;
@@ -358,13 +351,13 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      if (model && picker && typeof saved.model === 'string') {
       // Preserve the saved identity even if navigation interrupts its lookup.
       model.value = saved.model;
+      var option = Array.from(picker.parentElement.querySelectorAll('li[data-value]')).find(function(item) { return item.dataset.value === saved.model; });
+      if (option) setDetailsModel(pageRoot, saved.model, option.dataset.pickerDisplayName || option.dataset.pickerName || option.textContent.trim());
       if (picker.closest('form').dataset.destinationModelsPending === 'true') {
        pageRoot._pendingDraftModel = saved.model;
        return;
       }
-      var exists = Array.from(picker.parentElement.querySelectorAll('li[data-value]')).some(function(option) { return option.dataset.value === saved.model; });
-      if (exists) {
-       model.value = saved.model;
+      if (option) {
        if (window._setChatCustomSelectValue) window._setChatCustomSelectValue(picker, saved.model);
        if (window.ovModelPicker) window.ovModelPicker.changed(picker);
       } else {
@@ -481,7 +474,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      });
     }
     root.addEventListener('chat-select-change', function(event) {
-     // Explicit choices supersede a saved choice waiting for its catalog.
+     // Clear the saved choice before the server picker's handler starts a new lookup.
      if (event.target.matches('[data-composer-server], .chat-model-select')) delete root._pendingDraftModel;
      var form = root.querySelector('#task-thread-form');
      if (event.target.matches('.chat-model-select') && form.dataset.destinationModelChoiceRequired === 'true') {
@@ -490,7 +483,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       var send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
       if (send) send.disabled = form.dataset.modelCatalogPending === 'true' || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationOffline === 'true';
      }
-    });
+    }, true);
     bindTaskCreationAfterRequest(titleDraftRoot(root));
     hydrateTitleDraft(titleDraftRoot(root));
     hydrateComposerDraft(titleDraftRoot(root));

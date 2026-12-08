@@ -2,41 +2,117 @@
 (function () {
     'use strict';
     const active = new Set();
+    const watches = new Map();
     const pendingForms = new WeakSet();
-    async function request(api, mode, anchor, signal) {
-        const url = new URL(api, location.origin);
-        url.searchParams.set('mode', mode);
-        if (anchor) url.searchParams.set('anchor', anchor);
-        const response = await fetch(url, {signal, headers: {Accept: 'application/json'}});
-        if (!response.ok) throw Object.assign(Error('Could not load prompts. Try again.'), {silent: response.status === 404});
-        return response.json();
+    function request(scope, mode, anchor, signal) {
+        return window.openVibelyLive.promptNavigation(scope, mode, anchor, signal);
+    }
+    // Records belong to the shared thread budget, not to a mounted rail.
+    function records() { return window.openVibelyThreadCache?.prompts; }
+    function notify(record) { record.listeners.forEach(fn => fn()); }
+    function sortItems(items) {
+        return items.sort((a, b) => String(a.started_at || '').localeCompare(String(b.started_at || '')) ||
+            String(a.order || '').padStart(20, '0').localeCompare(String(b.order || '').padStart(20, '0')));
+    }
+    async function loadIndex(record) {
+        if (record.loading || record.controller.signal.aborted) return record.loading;
+        const revision = record.revision;
+        const controller = new AbortController();
+        record.indexController = controller;
+        const abort = () => controller.abort();
+        record.controller.signal.addEventListener('abort', abort, {once: true});
+        record.loading = (async () => {
+            let anchor = '', items = [];
+            try {
+                do {
+                    const page = await request(record.scope, 'index', anchor, controller.signal);
+                    if (controller.signal.aborted) return;
+                    items = [...page.items, ...items];
+                    const next = page.items[0]?.id;
+                    if (page.has_earlier && (!next || next === anchor)) throw Error('Prompt index stopped advancing');
+                    anchor = page.has_earlier ? next : '';
+                } while (anchor);
+                if (record.controller.signal.aborted) return;
+                if (record.revision !== revision) { record.dirty = true; return; }
+                const old = new Map(record.items.map(item => [item.id, item]));
+                record.items = items.map(item => Object.assign(old.get(item.id) || {}, item));
+                record.ready = true;
+                record.dirty = record.revision !== revision;
+            } catch { if (!controller.signal.aborted) record.dirty = true; }
+            finally {
+                record.controller.signal.removeEventListener('abort', abort);
+                // A cancelled request may finish after its replacement has started.
+                if (record.indexController === controller) {
+                    record.indexController = null;
+                    record.loading = null; notify(record);
+                    if (record.revision !== revision && record.listeners.size && !record.controller.signal.aborted) loadIndex(record);
+                }
+            }
+        })();
+        return record.loading;
+    }
+    function reconcile(record) {
+        record.dirty = true; record.revision++;
+        record.updateRevision = (record.updateRevision || 0) + 1;
+        record.items.forEach(item => { delete item.preview; item.revision = (item.revision || 0) + 1; });
+        if (!record.listeners.size || record.timer) return;
+        record.timer = setTimeout(() => { record.timer = null; loadIndex(record); }, 0);
+    }
+    function watch(record) {
+        if (!window.openVibelyLive.live) return;
+        const project = record.projectID;
+        let watcher = watches.get(project);
+        if (!watcher) {
+            watcher = {records: new Set(), opened: false};
+            watches.set(project, watcher);
+            const listeners = Object.fromEntries([...promptEvents].map(type => [type, event => {
+                try { refreshFromEvent({detail: JSON.parse(event.data)}); } catch { /* Invalid frames are ignored. */ }
+            }]));
+            watcher.stream = window.openVibelyLive.live(project, '', {
+                listeners,
+                onopen() {
+                    // On first admission, fetch only after subscription is ready.
+                    // Subsequent opens imply a gap in the event stream.
+                    watcher.records.forEach(record => {
+                        if (watcher.opened) reconcile(record);
+                        else if (!record.ready) loadIndex(record);
+                    });
+                    watcher.opened = true;
+                }
+            });
+        }
+        watcher.records.add(record);
+        record.controller.signal.addEventListener('abort', () => {
+            watcher.records.delete(record);
+            if (!watcher.records.size) { watcher.stream.close(); watches.delete(project); }
+        }, {once:true});
+        record.watcher = watcher;
+    }
+    function recordFor(scope, taskID) {
+        const key = JSON.stringify(scope);
+        let record = records()?.get(key);
+        if (!record) {
+            record = {scope, taskID, projectID: scope.project_id, items: [], ready: false, dirty: true,
+                revision: 0, listeners: new Set(), controller: new AbortController(), time: Date.now(),
+                threadKey: window.openVibelyThreadCache?.threadKey(scope.project_id, taskID || 'chat') || key};
+            records()?.set(key, record);
+            watch(record);
+        }
+        record.time = Date.now();
+        return record;
     }
     window.createPromptHistory = function (messages, changed) {
-        const api = messages.dataset.promptApi;
-        if (!api) return null;
+        const projectID = messages.dataset.promptProjectId;
+        if (!projectID) return null;
+        const taskID = messages.closest('#task-thread-view')?.dataset.taskId || null;
+        const scope = {project_id: projectID, task_id: taskID || '', instance_id: messages.dataset.promptInstanceId || ''};
+        const record = recordFor(scope, taskID);
         const state = {
-            api, items: [], listeners: new Set([changed]), previews: new Map(), controller: new AbortController(), loading: false,
+            taskID, projectID, record, controller: new AbortController(),
             messages, navigation: null, window: null, resuming: false
         };
         active.add(state);
-        const notify = () => state.listeners.forEach(fn => fn());
-        async function index() {
-            if (state.loading || state.controller.signal.aborted) return;
-            state.loading = true;
-            let anchor = '', items = [];
-            try {
-                // No silent marker cap: exhaust metadata pages, not output pages.
-                do {
-                    const page = await request(api, 'index', anchor, state.controller.signal);
-                    items = [...page.items, ...items];
-                    const next = page.items[0]?.id;
-                    if (page.has_earlier && (!next || next === anchor)) throw Error('Prompt index stopped advancing. Try again.');
-                    anchor = page.has_earlier ? next : '';
-                } while (anchor);
-                state.items = items;
-            } catch (error) { if (error.name !== 'AbortError' && !error.silent) window.showToast?.(error.message, 'error'); }
-            finally { state.loading = false; notify(); }
-        }
+        record.listeners.add(changed);
         function cancelLatest() {
             if (!state.resuming) return;
             state.resuming.cancelled = true;
@@ -52,7 +128,7 @@
             window.finishChatEarlierRequest?.(messages);
             resuming.promise = (async () => {
                 try {
-                    const url = new URL(messages.dataset.earlierUrlBase || api.replace(/\/prompts(?=\?|$)/, ''), location.origin);
+                    const url = new URL(messages.dataset.earlierUrlBase, location.origin);
                     url.searchParams.delete('before'); url.searchParams.delete('poll');
                     await window.htmx.ajax('GET', url.pathname + url.search, {
                         source: messages, target: messages, select: '#' + messages.id, swap: 'outerHTML'
@@ -120,8 +196,8 @@
                 if (failedScrollTop === viewport.scrollTop) return;
                 failedScrollTop = null;
                 if (!state.window || state.resuming) return;
-                if (!state.window.newer && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1) {
-                    resumeLatest().catch(error => window.showToast?.('Could not load latest messages. Try again.', 'error'));
+                if (!state.opening && !state.window.newer && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1) {
+                    resumeLatest().catch(() => { /* Keep the current transcript on failure. */ });
                     return;
                 }
                 const range = state.window;
@@ -131,7 +207,7 @@
                 const paging = new AbortController(); state.paging = paging;
                 let applied = false;
                 try {
-                    const next = await request(api, direction, direction === 'older' ? range.first : range.last, paging.signal);
+                    const next = await request(scope, direction, direction === 'older' ? range.first : range.last, paging.signal);
                     if (paging.signal.aborted || !viewport.isConnected || range !== state.window) return;
                     const content = fragment(next.html);
                     const ids = new Set(Array.from(viewport.querySelectorAll('[data-execution-pair]'), row => row.dataset.execId));
@@ -157,9 +233,8 @@
                     }
                     trimWindow(viewport, range, direction);
                     viewport.dataset.promptWindow = JSON.stringify(range);
-                } catch (error) {
+                } catch {
                     failedScrollTop = viewport.scrollTop;
-                    if (error.name !== 'AbortError' && !error.silent) window.showToast?.(error.message, 'error');
                 } finally {
                     if (state.paging === paging) {
                         window.finishChatEarlierRequest?.(viewport);
@@ -186,11 +261,11 @@
             cancelLatest();
             state.navigation?.abort(); state.paging?.abort(); state.paging = null;
             window.finishChatEarlierRequest?.(messages);
-            const navigation = new AbortController(); state.navigation = navigation;
+            const navigation = new AbortController(); state.navigation = navigation; state.opening = navigation;
             const abort = () => navigation.abort();
             state.controller.signal.addEventListener('abort', abort, {once: true});
             try {
-                const page = await request(api, 'window', anchor, navigation.signal);
+                const page = await request(scope, 'window', anchor, navigation.signal);
                 if (navigation.signal.aborted || !messages.isConnected) return;
                 if (!page.items.length) return;
                 const viewport = messages;
@@ -218,38 +293,135 @@
                 const marker = Array.from(messages.parentElement.querySelectorAll(':scope > [data-prompt-navigation] .ov-prompt-marker')).find(node => node.dataset.promptId === targetID + ':0');
                 marker?.focus({preventScroll: true});
                 if (marker) marker.parentElement.scrollTop = Math.max(0, marker.offsetTop - marker.parentElement.clientHeight / 2);
-            } finally { state.controller.signal.removeEventListener('abort', abort); }
+            } finally {
+                state.controller.signal.removeEventListener('abort', abort);
+                if (state.opening === navigation) state.opening = null;
+            }
         }
         if (messages.hasAttribute('data-prompt-history') && messages.dataset.promptWindow) {
             const range = JSON.parse(messages.dataset.promptWindow);
             bindPaging(messages, {items: [{id: range.first}, {id: range.last}], has_earlier: range.older, has_newer: range.newer});
         }
-        index();
-        state.interval = setInterval(index, 30000);
+        if ((!record.watcher || record.watcher.opened) && (!record.ready || record.dirty)) loadIndex(record);
         state.resumeLatest = resumeLatest;
         return {
-            get items() { return state.items; },
+            get items() { return record.items; },
+            get ready() { return record.ready; },
             open, cancel: () => { cancelLatest(); state.navigation?.abort(); state.paging?.abort(); },
             async preview(id) {
-                let promise = state.previews.get(id);
-                if (!promise) {
-                    promise = request(api, 'preview', id, state.controller.signal);
-                    state.previews.set(id, promise);
-                    promise.catch(() => state.previews.delete(id));
+                const item = record.items.find(item => item.id === id);
+                if (!item) return request(scope, 'preview', id, state.controller.signal);
+                if (item.preview) return item.preview;
+                if (!item.pending) {
+                    const revision = item.revision || 0;
+                    item.pending = request(scope, 'preview', id, record.controller.signal).then(data => {
+                        if ((item.revision || 0) === revision && !record.controller.signal.aborted) item.preview = data;
+                        return data;
+                    }).finally(() => { item.pending = null; });
                 }
-                return promise;
+                return item.pending;
+            },
+            remember(id, prompt, response) {
+                const item = record.items.find(item => item.id === id);
+                if (item) item.preview = {prompt: Array.from(prompt).slice(0, 240).join(''), response: Array.from(response).slice(0, 240).join('')};
             },
             destroy() {
-                state.controller.abort(); state.navigation?.abort(); state.paging?.abort(); clearInterval(state.interval);
+                state.controller.abort(); state.navigation?.abort(); state.paging?.abort(); record.listeners.delete(changed);
+                record.time = Date.now();
                 active.delete(state);
+                if (!records()) record.controller.abort();
                 messages.onscroll = messages.onwheel = messages.ontouchmove = null;
             }
         };
     };
+    // The shared live connection already forwards local and remote conversation events.
+    const promptEvents = new Set([
+        'task_thread_execution_started', 'task_thread_input_applied', 'task_thread_input_steered',
+        'chat_new_message', 'chat_thread_input_applied', 'chat_turn_steered', 'chat_response_done',
+        'task_status_changed', 'task_deleted'
+    ]);
+    function eachRecord(fn) {
+        const all = new Set(records()?.values() || []);
+        active.forEach(state => all.add(state.record));
+        all.forEach(fn);
+    }
+    function refreshFromEvent(event) {
+        const data = event.detail || {};
+        if (!promptEvents.has(data.type)) return;
+        eachRecord(record => {
+            const matches = record.taskID !== null
+                ? data.task_id === record.taskID
+                : data.project_id === record.projectID && !data.is_task_followup && (data.type.startsWith('chat_') ||
+                    (data.type === 'task_deleted' && (record.loading || record.items.some(item => item.task_id === data.task_id) ||
+                        [...(record.updates?.values() || [])].some(update => update.taskID === data.task_id))));
+            if (!matches) return;
+            if (data.type === 'task_deleted' && record.taskID === null) {
+                record.items = record.items.filter(item => item.task_id !== data.task_id);
+                record.updates?.forEach(update => { if (update.taskID === data.task_id) update.cancelled = true; });
+                record.revision++;
+                if (record.loading) {
+                    record.dirty = true;
+                    record.indexController?.abort();
+                    record.indexController = null;
+                    record.loading = null;
+                    loadIndex(record);
+                }
+                notify(record); return;
+            }
+            if (data.type === 'task_deleted') {
+                record.controller.abort();
+                records()?.delete(JSON.stringify(record.scope));
+                record.items = []; notify(record); return;
+            }
+            if (data.type === 'task_status_changed') {
+                record.items.forEach(item => { delete item.preview; item.revision = (item.revision || 0) + 1; });
+                return;
+            }
+            const existing = record.items.find(item => item.id === data.exec_id);
+            if (existing) {
+                delete existing.preview;
+                existing.revision = (existing.revision || 0) + 1;
+            }
+            // A missing ID means this peer cannot describe the change. Recover
+            // once, on demand, rather than guessing which tick changed.
+            if (!data.exec_id) {
+                reconcile(record);
+                return;
+            }
+            if (existing) { notify(record); return; }
+            record.updates ||= new Map();
+            if (record.updates.has(data.exec_id)) return;
+            const update = {taskID: data.task_id, cancelled: false};
+            record.updates.set(data.exec_id, update);
+            (async () => {
+                // Finish an initial snapshot before merging later events.
+                if (record.loading) await record.loading;
+                try {
+                    const revision = record.updateRevision || 0;
+                    const page = await request(record.scope, 'reference', data.exec_id, record.controller.signal);
+                    if (record.controller.signal.aborted || update.cancelled || (record.updateRevision || 0) !== revision) return;
+                    (page.items || []).forEach(item => {
+                        if (!record.items.some(old => old.id === item.id)) record.items.push(item);
+                    });
+                    sortItems(record.items);
+                    notify(record);
+                } catch { record.dirty = true; }
+                finally { record.updates.delete(data.exec_id); }
+            })();
+        });
+    }
+    window.addEventListener('sse-task-event', event => { if (!window.openVibelyLive.live) refreshFromEvent(event); });
+    window.addEventListener('sse-chat-live-event', event => { if (!window.openVibelyLive.live) refreshFromEvent(event); });
+    window.addEventListener('sse-live-connected', event => {
+        if (window.openVibelyLive.live && !event.detail?.reconciliation) return;
+        eachRecord(record => {
+            reconcile(record);
+        });
+    });
     window.resumePromptHistoryLatest = function (messages) {
         const state = [...active].find(state => state.messages === messages && state.window);
         if (!state) return false;
-        state.resumeLatest().catch(() => window.showToast?.('Could not load latest messages. Try again.', 'error'));
+        state.resumeLatest().catch(() => { /* Keep the current transcript and unsent input on failure. */ });
         return true;
     };
     document.addEventListener('htmx:beforeSwap', event => {
@@ -272,7 +444,7 @@
             pendingForms.add(form);
             state.resumeLatest().then(() => {
                 if (!state.messages.isConnected && form.isConnected) event.detail.issueRequest(true);
-            }).catch(() => window.showToast?.('Could not load latest messages. Try again.', 'error'))
+            }).catch(() => { /* Keep the current transcript and unsent input on failure. */ })
                 .finally(() => pendingForms.delete(form));
         });
     });

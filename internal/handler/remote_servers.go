@@ -37,14 +37,15 @@ var (
 // in remoteSessionsSettingKey so a restart reconnects without the password,
 // which is never stored.
 type remoteSession struct {
-	jar      *remoteJar
-	base     *url.URL
-	username string
-	user     string
-	at       time.Time
-	expired  bool
-	key      remoteSessionKey
-	stop     context.CancelFunc
+	authorize func(context.Context, http.Header) error
+	jar       *remoteJar
+	base      *url.URL
+	username  string
+	user      string
+	at        time.Time
+	expired   bool
+	key       remoteSessionKey
+	stop      context.CancelFunc
 }
 
 // remoteJar records the remote's cookie lifetime and reports every cookie
@@ -273,7 +274,7 @@ func (r *remoteSessions) putLocked(userID, serverID string, s *remoteSession) {
 		r.hub.Close(userID, serverID)
 		return
 	}
-	r.hub.Connect(userID, serverID, s.base, s.jar, func() { r.markExpired(userID, serverID, s) })
+	r.hub.Connect(userID, serverID, s.base, s.jar, func() { r.markExpired(userID, serverID, s) }, s.authorize)
 }
 
 func (r *remoteSessions) cookiesChanged(s *remoteSession) {
@@ -320,7 +321,7 @@ func (r *remoteSessions) store(key remoteSessionKey) {
 	settings := r.settings
 	s := r.entries[key]
 	var record *storedRemoteSession
-	if s != nil && !s.expired && s.jar != nil {
+	if s != nil && !s.expired && s.jar != nil && s.authorize == nil {
 		record = &storedRemoteSession{URL: s.base.String(), Username: s.username, User: s.user, Lifetime: time.Duration(s.jar.lifetime.Load())}
 		record.Cookies = s.jar.storedCookies()
 	}
@@ -441,7 +442,7 @@ func (h *Handler) restoreRemoteSession(ctx context.Context, userID, serverID str
 	if err != nil {
 		return
 	}
-	if server == nil || !server.Enabled || server.URL != record.URL || server.Username != record.Username {
+	if server == nil || server.AuthType == "ov_account" || !server.Enabled || server.URL != record.URL || server.Username != record.Username {
 		r.store(key)
 		return
 	}
@@ -630,6 +631,21 @@ func (h *Handler) serverViews(ctx context.Context) ([]pages.SavedServer, error) 
 		switch {
 		case !servers[i].Enabled:
 			servers[i].Status = pages.ServerStatusDisabled
+		case servers[i].AuthType == accountRemoteAuth && (s == nil || !s.expired):
+			servers[i].Status = pages.ServerStatusConnecting
+			if servers[i].WorkspaceStatus != "ready" {
+				servers[i].Status = pages.ServerStatusStarting
+			}
+			if conn := h.remoteHub().Get(userID, servers[i].ID); conn != nil {
+				if conn.Connected() {
+					servers[i].Status = pages.ServerStatusConnected
+					if s != nil {
+						servers[i].SignedInAs = s.user
+					}
+				}
+				servers[i].Version = conn.Version()
+				servers[i].MachineType = conn.MachineType()
+			}
 		case s == nil:
 			servers[i].Status = pages.ServerStatusSignedOut
 		case s.expired:
@@ -746,6 +762,11 @@ func (r *remoteSessions) do(ctx context.Context, s *remoteSession, path string) 
 	for _, c := range s.jar.Cookies(s.base) {
 		req.AddCookie(c)
 	}
+	if s.authorize != nil {
+		if err := s.authorize(ctx, req.Header); err != nil {
+			return nil, err
+		}
+	}
 	resp, err := r.httpClient().Do(req)
 	if err == nil && resp.StatusCode == http.StatusOK {
 		s.jar.SetCookies(s.base, resp.Cookies())
@@ -780,7 +801,8 @@ func (r *remoteSessions) verify(ctx context.Context, s *remoteSession) (string, 
 	return "", nil
 }
 
-// remoteProjects returns the connected server's projects for combined navigation.
+// remoteProjects returns the last authorized project snapshot immediately and
+// schedules an expired snapshot for refresh without waiting for the network.
 func (h *Handler) remoteProjects(ctx context.Context, userID string, server pages.SavedServer) []pages.RemoteProject {
 	r := &h.remoteSessions
 	key := remoteSessionKey{userID, server.ID}
@@ -794,27 +816,17 @@ func (h *Handler) remoteProjects(ctx context.Context, userID string, server page
 	if ok && time.Since(cached.at) < 30*time.Second {
 		return remoteProjectNames(cached.projects, server.Name)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
+	ctx, _ = remote.WithCachedProjections(ctx)
 	var items []models.ProjectAPIItem
 	if err := h.remoteHub().Read(ctx, server.ID, "Projects", "ListAPIProjects", nil, &items, new(error)); err != nil {
 		return remoteProjectNames(cached.projects, server.Name)
 	}
-	projects := make([]pages.RemoteProject, 0, len(items))
-	for _, p := range items {
-		projects = append(projects, pages.RemoteProject{ServerID: server.ID, ServerName: server.Name, ID: p.ID, Name: p.Name, RepoKey: p.RepoKey, RepoPending: p.RepoPending})
-	}
+	// Successful refreshes arrive through the same authorized project snapshot
+	// callback as live updates. Never overwrite a newer push with a cached read.
 	r.Lock()
-	if r.projects == nil {
-		r.projects = map[remoteSessionKey]remoteProjectsCache{}
-	}
-	if r.entries[key] == s && r.projects[key].at == cached.at {
-		r.projects[key] = remoteProjectsCache{at: time.Now(), projects: projects}
-	} else if latest, ok := r.projects[key]; ok {
-		projects = remoteProjectNames(latest.projects, server.Name)
-	}
+	latest := r.projects[key]
 	r.Unlock()
-	return projects
+	return remoteProjectNames(latest.projects, server.Name)
 }
 
 // remoteServerGroups loads projects from every connected server concurrently.
@@ -838,7 +850,8 @@ func (h *Handler) remoteServerGroups(ctx context.Context) []layout.RemoteServer 
 			go func(i int, server pages.SavedServer) {
 				defer wg.Done()
 				projects := h.remoteProjects(ctx, userID, server)
-				if s := h.remoteSessions.get(userID, server.ID); s != nil && !s.expired {
+				conn := h.remoteHub().Get(userID, server.ID)
+				if s := h.remoteSessions.get(userID, server.ID); s != nil && !s.expired && conn != nil && conn.Connected() {
 					groups[i] = &layout.RemoteServer{ID: server.ID, Name: server.Name, Projects: projects}
 				}
 			}(i, server)
@@ -855,6 +868,9 @@ func (h *Handler) remoteServerGroups(ctx context.Context) []layout.RemoteServer 
 }
 
 func (r *remoteSessions) logout(s *remoteSession) {
+	if s.authorize != nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	req, err := r.newRequest(ctx, http.MethodPost, s.base, "/logout", nil)
@@ -877,22 +893,18 @@ func (h *Handler) remoteHub() *remote.Hub {
 
 // remoteLiveExecutions lists running executions on every connected server.
 func (h *Handler) remoteLiveExecutions(ctx context.Context) []models.LiveExecution {
-	servers := h.remoteHub().Servers(principalUserID(ctx))
-	parts := make([][]models.LiveExecution, len(servers))
-	var wg sync.WaitGroup
-	for i, server := range servers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			callCtx, cancel := context.WithTimeout(remote.WithServer(ctx, server), 3*time.Second)
-			defer cancel()
-			parts[i], _ = h.execRepo.ListLiveExecutions(callCtx)
-		}()
-	}
-	wg.Wait()
 	var out []models.LiveExecution
-	for _, p := range parts {
-		out = append(out, p...)
+	for _, server := range h.remoteHub().AllServers(principalUserID(ctx)) {
+		session := h.remoteSessions.get(principalUserID(ctx), server)
+		if session == nil || session.expired {
+			continue
+		}
+		callCtx, status := remote.WithCachedProjections(remote.WithServer(ctx, server))
+		items, _ := h.execRepo.ListLiveExecutions(callCtx)
+		for i := range items {
+			items[i].Stale = status.Stale()
+		}
+		out = append(out, items...)
 	}
 	return out
 }
@@ -907,7 +919,7 @@ func (r *remoteSessions) projectsChanged(userID, serverID string, items []models
 	}
 	projects := make([]pages.RemoteProject, 0, len(items))
 	for _, p := range items {
-		projects = append(projects, pages.RemoteProject{ServerID: serverID, ID: p.ID, Name: p.Name, RepoKey: p.RepoKey, RepoPending: p.RepoPending})
+		projects = append(projects, pages.RemoteProject{ServerID: serverID, ID: p.ID, Name: p.Name, RepoKey: p.RepoKey, RepoPending: p.RepoPending, RepoPath: p.RepoPath})
 	}
 	if r.projects == nil {
 		r.projects = map[remoteSessionKey]remoteProjectsCache{}

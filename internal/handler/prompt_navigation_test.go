@@ -1,23 +1,26 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"html"
+	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/service/authz"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/stretchr/testify/require"
 )
 
-func TestPromptNavigationEndpoints(t *testing.T) {
-	h, e, _ := setupTestHandler(t)
+func TestPromptNavigationReader(t *testing.T) {
+	h, _, _ := setupTestHandler(t)
 	ctx := t.Context()
 	project := createProject(t, h, "Prompt history")
 	for _, category := range []models.TaskCategory{models.CategoryChat, models.CategoryCompleted} {
@@ -31,14 +34,14 @@ func TestPromptNavigationEndpoints(t *testing.T) {
 				ids = append(ids, ex.ID)
 			}
 			require.NoError(t, h.execRepo.Complete(ctx, ids[4], models.ExecCompleted, "[Thinking]private[/Thinking]\n[Tool shell done]\nsecret\n[/Tool]\nPublic response", "", 0, 0))
-			endpoint := "/tasks/" + task.ID + "/thread/prompts?"
-			if category == models.CategoryChat {
-				endpoint = "/chat/prompts?project_id=" + project.ID + "&"
-			}
 			get := func(query string) *httptest.ResponseRecorder {
-				r := httptest.NewRecorder()
-				e.ServeHTTP(r, httptest.NewRequest(http.MethodGet, endpoint+query, nil))
-				return r
+				values, err := url.ParseQuery(query)
+				require.NoError(t, err)
+				cmd := liveCommand{ProjectID: project.ID, Mode: values.Get("mode"), Anchor: values.Get("anchor")}
+				if category != models.CategoryChat {
+					cmd.TaskID = task.ID
+				}
+				return promptNavigationResponse(t, h, ctx, cmd)
 			}
 			index := get("mode=index")
 			require.Equal(t, 200, index.Code, index.Body.String())
@@ -47,9 +50,15 @@ func TestPromptNavigationEndpoints(t *testing.T) {
 			require.Len(t, page.Items, 12)
 			require.Empty(t, page.Executions)
 			require.NotContains(t, index.Body.String(), "Public response")
+			require.NotContains(t, index.Body.String(), "Prompt 4")
+			require.NotContains(t, index.Body.String(), `"label"`)
+			reference := get("mode=reference&anchor=" + ids[4])
+			require.Equal(t, 200, reference.Code)
+			require.NotContains(t, reference.Body.String(), "Prompt 4")
 			preview := get("mode=preview&anchor=" + ids[4])
 			require.Equal(t, 200, preview.Code, preview.Body.String())
 			require.Contains(t, preview.Body.String(), "Public response")
+			require.Contains(t, preview.Body.String(), `"prompt":"Prompt 4"`)
 			require.NotContains(t, preview.Body.String(), "private")
 			require.NotContains(t, preview.Body.String(), "secret")
 			window := get("mode=window&anchor=" + ids[4])
@@ -91,6 +100,9 @@ func TestRemotePromptNavigation(t *testing.T) {
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	serverID := savedServerID(t, h)
 	caller := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	localServer := httptest.NewServer(e)
+	defer localServer.Close()
+	client := dialLive(t, localServer.URL)
 	store := h.execRepo.(promptNavigationStore)
 	for _, category := range []models.TaskCategory{models.CategoryChat, models.CategoryCompleted} {
 		task := &models.Task{ProjectID: project.ID, Title: "Prompts " + string(category), Category: category, Status: models.StatusCompleted, Prompt: "Remote prompt"}
@@ -109,6 +121,14 @@ func TestRemotePromptNavigation(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, page.Executions, 1)
 		require.Equal(t, remoteid.ID(serverID, ex.ID), page.Executions[0].ID)
+		for _, mode := range []string{"index", "reference", "preview", "window"} {
+			cmd := liveCommand{Op: "prompt_navigation", ID: string(category) + mode, ProjectID: remoteid.ID(serverID, project.ID), TaskID: taskID, Mode: mode}
+			if mode != "index" {
+				cmd.Anchor = remoteid.ID(serverID, ex.ID)
+			}
+			client.send(t, cmd)
+			client.next(t, cmd.ID, "done")
+		}
 	}
 }
 
@@ -126,39 +146,118 @@ func TestPromptNavigationKeepsThreadProjectScope(t *testing.T) {
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/tasks/"+task.ID+"/thread?project_id="+url.QueryEscape(project.ID), nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	marker := `data-prompt-api="`
-	_, rest, found := strings.Cut(rec.Body.String(), marker)
-	require.True(t, found)
-	endpoint, _, _ := strings.Cut(rest, `"`)
-	endpoint = html.UnescapeString(endpoint)
-	apiURL, err := url.Parse(endpoint)
-	require.NoError(t, err)
-	require.Equal(t, project.ID, apiURL.Query().Get("project_id"))
+	require.Contains(t, rec.Body.String(), `data-prompt-project-id="`+project.ID+`"`)
 	get := func(mode, anchor string) *httptest.ResponseRecorder {
-		requestURL := *apiURL
-		query := requestURL.Query()
-		query.Set("mode", mode)
-		query.Set("anchor", anchor)
-		requestURL.RawQuery = query.Encode()
-		response := httptest.NewRecorder()
-		e.ServeHTTP(response, httptest.NewRequest(http.MethodGet, requestURL.String(), nil))
+		response := promptNavigationResponse(t, h, ctx, liveCommand{ProjectID: project.ID, TaskID: task.ID, Mode: mode, Anchor: anchor})
 		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 		return response
 	}
 	var page models.PromptNavigationPage
 	require.NoError(t, json.Unmarshal(get("index", "").Body.Bytes(), &page))
 	require.Len(t, page.Items, 12)
-	anchor := page.Items[5].ID
 	for _, mode := range []string{"preview", "window", "older", "newer"} {
-		t.Run(mode, func(t *testing.T) {
-			get(mode, anchor)
-		})
+		get(mode, page.Items[5].ID)
 	}
-	// Explicit foreign project scopes must still be rejected.
-	query := apiURL.Query()
-	query.Set("project_id", "default")
-	apiURL.RawQuery = query.Encode()
-	response := httptest.NewRecorder()
-	e.ServeHTTP(response, httptest.NewRequest(http.MethodGet, apiURL.String(), nil))
+	response := promptNavigationResponse(t, h, ctx, liveCommand{ProjectID: "default", TaskID: task.ID, Mode: "index"})
 	require.Equal(t, http.StatusNotFound, response.Code)
+}
+
+// Exercise the shared authorized reader directly; socket framing is covered below.
+func promptNavigationResponse(t *testing.T, h *Handler, ctx context.Context, cmd liveCommand) *httptest.ResponseRecorder {
+	t.Helper()
+	response := httptest.NewRecorder()
+	value, err := h.readPromptNavigation(ctx, cmd)
+	if err != nil {
+		code := http.StatusInternalServerError
+		var httpError *echo.HTTPError
+		if errors.As(err, &httpError) {
+			code = httpError.Code
+		}
+		if errors.Is(err, authz.ErrDenied) {
+			code = http.StatusNotFound
+		}
+		response.WriteHeader(code)
+		response.WriteString(err.Error())
+	} else {
+		response.WriteHeader(http.StatusOK)
+		require.NoError(t, json.NewEncoder(response).Encode(value))
+	}
+	return response
+}
+
+func TestPromptNavigationWebSocket(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	project := createProject(t, h, "Socket prompts")
+	task := &models.Task{ProjectID: project.ID, Title: "Socket", Prompt: "First", Category: models.CategoryCompleted, Status: models.StatusCompleted}
+	require.NoError(t, h.taskRepo.Create(t.Context(), task))
+	execution := &models.Execution{TaskID: task.ID, PromptSent: "First", Status: models.ExecCompleted}
+	require.NoError(t, h.execRepo.Create(t.Context(), execution))
+	server := httptest.NewServer(e)
+	defer server.Close()
+	client := dialLive(t, server.URL)
+	for _, mode := range []string{"index", "preview", "window", "older", "newer"} {
+		cmd := liveCommand{Op: "prompt_navigation", ID: mode, ProjectID: project.ID, TaskID: task.ID, Mode: mode}
+		if mode != "index" {
+			cmd.Anchor = execution.ID
+		}
+		client.send(t, cmd)
+		result := client.next(t, mode, "done")
+		require.NotNil(t, result.Data)
+	}
+	client.send(t, liveCommand{Op: "prompt_navigation", ID: "foreign", ProjectID: "default", TaskID: task.ID})
+	client.next(t, "foreign", "error")
+	client.send(t, liveCommand{Op: "prompt_navigation", ID: "missing", ProjectID: project.ID, TaskID: task.ID, Mode: "window", Anchor: "missing"})
+	client.next(t, "missing", "error")
+	// A failed prompt request does not close the shared connection.
+	client.send(t, liveCommand{Op: "prompt_navigation", ID: "again", ProjectID: project.ID, TaskID: task.ID})
+	client.next(t, "again", "done")
+	for _, path := range []string{"/tasks/" + task.ID + "/thread/prompts", "/chat/prompts?project_id=" + project.ID} {
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		require.NotEqual(t, http.StatusOK, rec.Code, "removed HTTP reader: %s", path)
+	}
+}
+
+type cancellablePromptStore struct {
+	persistence.ExecutionStore
+	reader    promptNavigationStore
+	started   chan struct{}
+	cancelled chan struct{}
+}
+
+func (s *cancellablePromptStore) ReadPromptNavigation(ctx context.Context, project, task, anchor, mode string) (models.PromptNavigationPage, error) {
+	if mode == "index" {
+		close(s.started)
+		<-ctx.Done()
+		close(s.cancelled)
+		return models.PromptNavigationPage{}, ctx.Err()
+	}
+	return s.reader.ReadPromptNavigation(ctx, project, task, anchor, mode)
+}
+func TestPromptNavigationWebSocketCancellation(t *testing.T) {
+	h, e, _ := setupTestHandler(t)
+	project := createProject(t, h, "Cancelled prompts")
+	task := &models.Task{ProjectID: project.ID, Title: "Cancel", Category: models.CategoryCompleted, Status: models.StatusCompleted}
+	require.NoError(t, h.taskRepo.Create(t.Context(), task))
+	execution := &models.Execution{TaskID: task.ID, PromptSent: "Prompt", Status: models.ExecCompleted}
+	require.NoError(t, h.execRepo.Create(t.Context(), execution))
+	store := &cancellablePromptStore{ExecutionStore: h.execRepo, reader: h.execRepo.(promptNavigationStore), started: make(chan struct{}), cancelled: make(chan struct{})}
+	h.execRepo = store
+	server := httptest.NewServer(e)
+	defer server.Close()
+	client := dialLive(t, server.URL)
+	client.send(t, liveCommand{Op: "prompt_navigation", ID: "old", ProjectID: project.ID, TaskID: task.ID, Mode: "index"})
+	select {
+	case <-store.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("read did not start")
+	}
+	client.send(t, liveCommand{Op: "unsubscribe", ID: "old"})
+	select {
+	case <-store.cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("read not cancelled")
+	}
+	client.send(t, liveCommand{Op: "prompt_navigation", ID: "new", ProjectID: project.ID, TaskID: task.ID, Mode: "preview", Anchor: execution.ID})
+	client.next(t, "new", "done")
 }

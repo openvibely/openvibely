@@ -182,7 +182,7 @@ func selectedAgentLabel(agentID string, agents []models.LLMConfig) string {
 	}
 	for _, agent := range agents {
 		if agent.ID == value {
-			if agent.ProviderConnectionID != "" { return agent.ModelDisplayName() }; return fmt.Sprintf("%s (%s)", agent.Name, agent.Model)
+			return pickerModelLabel(agent)
 		}
 	}
 	return "Auto"
@@ -373,7 +373,10 @@ templ ChatBubbleWithAttachments(role, content string, attachments []models.ChatA
 								</div>
 							</div>
 						} else if FilePreviewKind(att.FileName)=="video" {
-							<a href={ templ.SafeURL(MessageAttachmentDownloadURL(att, projectID)) } data-image-gallery-item="" data-media-kind="video" data-image-name={ att.FileName }><video muted preload="metadata" src={ templ.SafeURL(MessageAttachmentDownloadURL(att, projectID)) } style="max-height:240px;max-width:100%"></video><span>{ att.FileName }</span></a>
+							<a href={ templ.SafeURL(MessageAttachmentDownloadURL(att, projectID)) } class="thread-video-attachment" data-image-gallery-item="" data-media-kind="video" data-image-name={ att.FileName }>
+                                @VideoAttachmentThumbnail(MessageAttachmentDownloadURL(att, projectID))
+                                <span class="min-w-0"><span class="block text-sm break-all">{ att.FileName }</span><span class="block text-xs opacity-60">{ FormatFileSize(att.FileSize) }</span></span>
+                            </a>
 						} else {
 							<div class="flex items-center gap-2 text-xs opacity-90 mb-1.5">
 								@AttachmentFileIcon(att.FileName, att.MediaType)
@@ -1308,6 +1311,12 @@ templ ChatStreamingResumeInitScript() {
 	</script>
 }
 
+// WebKit preserves Unicode line/paragraph separators even with white-space: nowrap.
+// Normalize only the preview; the original is retained for composer history.
+func pendingInputPreview(message string) string {
+	return strings.NewReplacer("\u2028", " ", "\u2029", " ").Replace(message)
+}
+
 templ ChatQueuedInputRow(inputID, message, steerEndpoint string, hasAttachments bool, author ...string) {
 	@ChatQueuedInputRowForTask(inputID, message, steerEndpoint, hasAttachments, "", author...)
 }
@@ -1326,7 +1335,7 @@ templ ChatQueuedInputRowForTask(inputID, message, steerEndpoint string, hasAttac
 		if templateui.MessageAuthorsEnabled(ctx) {
  <span class="text-xs font-semibold">{ chatAuthorLabel(ctx, "User", author) }</span>
  }
-		<div class="min-w-0 flex-1 truncate" data-pending-input-content>{ message }</div>
+		<div class="min-w-0 flex-1 truncate" data-pending-input-content data-pending-input-original={ message }>{ pendingInputPreview(message) }</div>
 		if hasAttachments {
 			@pendingAttachmentBadge("Attachments queued", "Attachments queued with this follow-up")
 		}
@@ -1366,7 +1375,7 @@ templ ChatSteeringInputRowForTask(inputID, message string, hasAttachments bool, 
  { chatAuthorLabel(ctx, "User", author) } ·
  }
  Steering pending</div>
-			<div class="truncate" data-pending-input-content>{ message }</div>
+			<div class="truncate" data-pending-input-content data-pending-input-original={ message }>{ pendingInputPreview(message) }</div>
 		</div>
 		if hasAttachments {
 			@pendingAttachmentBadge("Attachments included", "Attachments included with this steering instruction")
@@ -2161,7 +2170,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				if (li.dataset.value === currentValue) matchingLi = li;
 			});
 			var firstLi = optList.querySelector('li[data-value]');
-			var label = matchingLi ? (matchingLi.dataset.pickerName || matchingLi.textContent.trim()) : (btn.dataset.placeholder || (firstLi ? firstLi.textContent.trim() : ''));
+			var label = matchingLi ? (matchingLi.dataset.pickerDisplayName || matchingLi.dataset.pickerName || matchingLi.textContent.trim()) : (btn.dataset.placeholder || (firstLi ? firstLi.textContent.trim() : ''));
 			var labelEl = btn.querySelector('.chat-custom-select-label');
 			if (labelEl) labelEl.textContent = label;
 			if (!btn._chatCustomSelectBound) {
@@ -2186,7 +2195,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				if (li.dataset.value === value) matchingLi = li;
 			});
 			if (!matchingLi) return;
-			var label = (matchingLi.dataset.pickerName || matchingLi.textContent.trim());
+			var label = (matchingLi.dataset.pickerDisplayName || matchingLi.dataset.pickerName || matchingLi.textContent.trim());
 			var labelEl = btn.querySelector('.chat-custom-select-label');
 			if (labelEl) labelEl.textContent = label;
 			btn.dataset.currentValue = value;
@@ -2767,7 +2776,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					if (window.materializeVirtualChatRows) window.materializeVirtualChatRows(root, {renderLazy:false});
 					var entries = [];
 					root.querySelectorAll('.chat-bubble-user-msg .chat-bubble-inner > div:first-child, #pending-thread-inputs [data-pending-input-content]').forEach(function(node) {
-						var message = node.textContent || '';
+						var message = node.hasAttribute('data-pending-input-original') ? node.getAttribute('data-pending-input-original') : (node.textContent || '');
 						if (message.trim() && entries[entries.length - 1] !== message) entries.push(message);
 					});
 					return entries.slice(-messageHistoryLimit);
@@ -4960,6 +4969,8 @@ templ ChatAutoScrollScript() {
 
 			container.addEventListener('scroll', function() {
 				if (container.dataset.earlierAnchorRestoring === 'true') return;
+				// Hydration scrolls the hidden transcript; that is not a request for older messages.
+				if (container.hasAttribute('data-transcript-hydrating')) return;
 				if (container.scrollTop > 12) {
 					resetGestureForNewUserIntent();
 					return;
@@ -8125,7 +8136,7 @@ templ ChatAmbiguousSteeringInputRowForTask(inputID, message string, taskID strin
 	<div id={ "thread-input-" + inputID } class="steering-input-row flex min-h-8 items-center gap-3 rounded-lg bg-warning/10 px-3 py-1.5 text-sm text-base-content/80" data-thread-input-id={ inputID } data-task-id={ taskID } data-input-mode="steering" data-tooltip-disabled>
 		<div class="min-w-0 flex-1">
 			<div class="text-xs font-semibold text-warning">Steering delivery uncertain</div>
-			<div class="truncate">{ message }</div>
+			<div class="truncate">{ pendingInputPreview(message) }</div>
 			<div class="text-xs opacity-60">The provider may or may not have received it. Discard it here, or resend it if needed.</div>
 		</div>
 		<div class="ml-auto flex shrink-0 items-center gap-2">
@@ -8178,7 +8189,7 @@ templ ComposerModelOptions(agents []models.LLMConfig, defaultAgentID string) {
 								<li data-value="auto">Auto</li>
 								<li data-value="default" data-picker-effective-id={ pickerDefaultAgent(agents, defaultAgentID).ID } data-picker-detail={ pickerDefaultDetail(agents, defaultAgentID) }>Default</li>
 								for _, agent := range agents {
-									<li data-value={ agent.ID } data-picker-name={ pickerModelName(agent) } data-picker-display-name={ pickerModelLabel(agent) } data-picker-connection={ agent.ProviderConnectionID } data-picker-account={ agent.ProviderConnectionName } data-picker-hidden={ fmt.Sprint(agent.ProviderConnectionID != "" && !agent.DiscoveryVisible) } data-picker-model={ agent.Model } data-picker-provider={ pickerProvider(agent) } data-picker-efforts={ pickerEfforts(agent) } data-picker-default={ pickerDefaultEffort(agent) } data-picker-fast={ fmt.Sprint(agent.SupportsFastMode()) } data-picker-tier={ agent.EffectiveServiceTier() }>{ agent.ModelDisplayName() }</li>
+									<li data-value={ agent.ID } data-picker-name={ pickerModelName(agent) } data-picker-display-name={ pickerModelLabel(agent) } data-picker-connection={ agent.ProviderConnectionID } data-picker-account={ agent.ProviderConnectionName } data-picker-hidden={ fmt.Sprint(agent.ProviderConnectionID != "" && !agent.DiscoveryVisible) } data-picker-model={ agent.Model } data-picker-provider={ pickerProvider(agent) } data-picker-efforts={ pickerEfforts(agent) } data-picker-default={ pickerDefaultEffort(agent) } data-picker-fast={ fmt.Sprint(agent.SupportsFastMode()) } data-picker-tier={ agent.EffectiveServiceTier() }>{ pickerModelLabel(agent) }</li>
 								}
 }
 

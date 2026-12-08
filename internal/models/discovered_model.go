@@ -1,6 +1,9 @@
 package models
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // DiscoveryMetadata is only populated by authenticated, persisted discovery.
 // Check the ID so changing a model cannot accidentally reuse its capabilities.
@@ -110,13 +113,18 @@ func (c LLMConfig) ModelSpec() (ModelSpec, bool) {
 	return spec, true
 }
 func (c LLMConfig) SupportsFastMode() bool { spec, _ := c.ModelSpec(); return spec.SupportsFastMode }
+
+// ModelLabel returns the provider's model name or the model ID when the name is blank.
+func (c LLMConfig) ModelLabel() string {
+	if m := c.DiscoveryMetadata(); m != nil && strings.TrimSpace(m.Name) != "" {
+		return m.Name
+	}
+	return c.Model
+}
+
 func (c LLMConfig) ModelDisplayName() string {
 	if c.ProviderConnectionName == "" {
 		return c.Name
 	}
-	label := c.Model
-	if m := c.DiscoveryMetadata(); m != nil && m.Name != "" {
-		label = m.Name
-	}
-	return label + " · " + c.ProviderConnectionName
+	return c.ModelLabel() + " · " + c.ProviderConnectionName
 }

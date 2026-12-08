@@ -238,6 +238,12 @@ definitions:
         type: number
       extra_usage_used_usd:
         type: number
+      guest:
+        type: boolean
+      guest_provider_id:
+        type: string
+      guest_status:
+        type: string
       limits:
         items:
           $ref: '#/definitions/models.AccountLimitView'
@@ -2819,51 +2825,6 @@ paths:
           schema:
             $ref: '#/definitions/handler.ErrorResponse'
       summary: PluginChatThreadPending
-      tags:
-      - plugin-pages
-  /api/plugin-pages/{instanceId}/chat/thread/prompts:
-    get:
-      parameters:
-      - description: Page instance ID
-        in: path
-        name: instanceId
-        required: true
-        type: string
-      - description: Project ID
-        in: query
-        name: project_id
-        type: string
-      - description: Navigation mode
-        enum:
-        - index
-        - window
-        - preview
-        - older
-        - newer
-        in: query
-        name: mode
-        type: string
-      - description: Prompt execution ID
-        in: query
-        name: anchor
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            additionalProperties: true
-            type: object
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/handler.ErrorResponse'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/handler.ErrorResponse'
-      summary: Get page conversation prompt navigation
       tags:
       - plugin-pages
   /api/plugin-pages/{instanceId}/chat/thread/queued/{inputId}/steer:

@@ -1466,72 +1466,6 @@
                 }
             }
         },
-        "/api/plugin-pages/{instanceId}/chat/thread/prompts": {
-            "get": {
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "plugin-pages"
-                ],
-                "summary": "Get page conversation prompt navigation",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Page instance ID",
-                        "name": "instanceId",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "Project ID",
-                        "name": "project_id",
-                        "in": "query"
-                    },
-                    {
-                        "enum": [
-                            "index",
-                            "window",
-                            "preview",
-                            "older",
-                            "newer"
-                        ],
-                        "type": "string",
-                        "description": "Navigation mode",
-                        "name": "mode",
-                        "in": "query"
-                    },
-                    {
-                        "type": "string",
-                        "description": "Prompt execution ID",
-                        "name": "anchor",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "object",
-                            "additionalProperties": true
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/handler.ErrorResponse"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/handler.ErrorResponse"
-                        }
-                    }
-                }
-            }
-        },
         "/api/plugin-pages/{instanceId}/chat/thread/queued/{inputId}/steer": {
             "post": {
                 "tags": [
@@ -2673,6 +2607,15 @@
                 },
                 "extra_usage_used_usd": {
                     "type": "number"
+                },
+                "guest": {
+                    "type": "boolean"
+                },
+                "guest_provider_id": {
+                    "type": "string"
+                },
+                "guest_status": {
+                    "type": "string"
                 },
                 "limits": {
                     "type": "array",

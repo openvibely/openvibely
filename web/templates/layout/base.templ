@@ -145,7 +145,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						root.setAttribute('data-surface-style', prefs.surfaces === 'layered' ? 'layered' : 'default');
 						root.setAttribute('data-layout', prefs.layout === 'unified' ? 'unified' : 'floating');
 						root.setAttribute('data-surface-step', prefs.step === 'on' ? 'on' : 'off');
-						root.setAttribute('data-usage-meter-style', ['logos', 'circle-dots', 'circle-dots-number', 'fill', 'bars'].includes(prefs.meters) ? prefs.meters : 'logos');
+						root.setAttribute('data-usage-meter-style', ['logos', 'circle-dots', 'circle-dots-number', 'fill', 'bars'].includes(prefs.meters) ? prefs.meters : 'circle-dots');
 						root.setAttribute('data-tab-style', prefs.tabs === 'attached' ? 'attached' : 'detached');
 						root.setAttribute('data-thread-width', prefs.thread === 'full' ? 'full' : 'focused');
 						root.setAttribute('data-assistant-bubbles', prefs.bubbles === 'on' ? 'on' : 'off');
@@ -162,7 +162,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						layout: { key: 'openvibely.layout', attr: 'data-layout', values: ['floating', 'unified'] },
 						thread: { key: 'openvibely.threadWidth', attr: 'data-thread-width', values: ['focused', 'full'] },
 						step: { key: 'openvibely.surfaceStep', attr: 'data-surface-step', values: ['off', 'on'] },
-						meters: { key: 'openvibely.usageMeterStyle', attr: 'data-usage-meter-style', values: ['logos', 'circle-dots', 'circle-dots-number', 'fill', 'bars'] },
+						meters: { key: 'openvibely.usageMeterStyle', attr: 'data-usage-meter-style', values: ['circle-dots', 'logos', 'circle-dots-number', 'fill', 'bars'] },
 						tabs: { key: 'openvibely.tabStyle', attr: 'data-tab-style', values: ['detached', 'attached'] },
 						bubbles: { key: 'openvibely.assistantBubbles', attr: 'data-assistant-bubbles', values: ['off', 'on'] },
 						columns: { key: 'openvibely.boardColumns', attr: 'data-board-columns', values: ['tint', 'filled', 'inset', 'tintstrip'] }
@@ -307,6 +307,11 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 				button.onclick = function() { window.editPendingThreadInput(button); };
 				actions.appendChild(button);
 			};
+			window.setPendingInputPreview = function(preview, message) {
+                message = message || '';
+                preview.setAttribute('data-pending-input-original', message);
+                preview.textContent = message.replace(/[\u2028\u2029]/g, ' ');
+            };
 			window.editPendingThreadInput = async function(button) {
 				if (document.getElementById('pending-input-editor') || window._pendingInputEditorOpening) return;
 				var row = button.closest('[data-thread-input-id]');
@@ -515,7 +520,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						if (!response.ok) throw new Error(result.message || 'Failed to edit message');
 						var currentRow = document.getElementById('thread-input-' + inputID);
 						var currentPreview = currentRow && currentRow.querySelector('[data-pending-input-content]');
-						if (currentPreview) currentPreview.textContent = result.content;
+						if (currentPreview) window.setPendingInputPreview(currentPreview, result.content);
                         released = true;
 						dialog.close();
 					} catch (err) {
@@ -4666,11 +4671,24 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 
                     // One owner for full-page fragment navigation, including sidebar links.
                     let currentPageRequest = null;
+                    let pageNavigationGeneration = 0;
+                    window.openVibelyNavigationGeneration = function() { return pageNavigationGeneration; };
+                    let pendingSelectionURL = null;
+                    window.openVibelyNavigationSelectionURL = function() { return pendingSelectionURL; };
+                    function syncNavigationSelection(url) {
+                        pendingSelectionURL = url;
+                        document.dispatchEvent(new CustomEvent('openvibely-navigation-selection'));
+                    }
+                    ['htmx:pushedIntoHistory', 'htmx:replacedInHistory', 'htmx:historyRestore'].forEach(function(name) {
+                        document.addEventListener(name, function() { syncNavigationSelection(null); });
+                    });
                     // Capture runs before HTMX restores cached history or starts a
                     // cache-miss request. A late response must not replace history.
                     if (window.addEventListener) window.addEventListener('popstate', function() {
                         const previous = currentPageRequest;
                         currentPageRequest = null;
+                        pageNavigationGeneration++;
+                        syncNavigationSelection(null);
                         if (previous && previous.readyState !== 4) previous.abort();
                     }, true);
                     document.addEventListener('htmx:beforeRequest', function(event) {
@@ -4678,6 +4696,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                         if (event.defaultPrevented || !detail.target || detail.target.id !== 'main-content') return;
                         const previous = currentPageRequest;
                         currentPageRequest = detail.xhr;
+                        pageNavigationGeneration++;
+                        // Set intent before aborting the previous request or mounting a
+                        // cached view. Only this request may subsequently settle it.
+                        if (detail.requestConfig?.verb === 'get') {
+                            syncNavigationSelection(new URL(detail.pathInfo?.finalRequestPath || detail.requestConfig.path, location.href).href);
+                        }
                         if (previous && previous !== detail.xhr && previous.readyState !== 4) previous.abort();
                         const cached = window.showCachedThreadNavigation && window.showCachedThreadNavigation(detail);
                         const path = new URL(detail.pathInfo?.finalRequestPath || detail.requestConfig?.path || '', location.href).pathname;
@@ -4696,8 +4720,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                         }
                     });
                     document.addEventListener('htmx:afterRequest', function(event) {
-                        if (event.detail.xhr === currentPageRequest && !event.detail.successful) {
-                            // Failed navigation leaves the existing page active.
+                        if (event.detail.xhr !== currentPageRequest) return;
+                        // The request no longer owns selection. Follow the displayed page
+                        // again, including later workspace/history changes. An aborted
+                        // older request must not clear a newer request's selection.
+                        syncNavigationSelection(null);
+                        if (!event.detail.successful) {
                             clearPageLoading();
                         }
                     });

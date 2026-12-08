@@ -331,6 +331,9 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 			if !updated {
 				return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth configuration changed during token refresh")
 			}
+			if err := llmcustomauth.PersistWorkspace(ctx, a.configRepo, agent, refreshed); err != nil {
+				return llmcustomauth.TokenSet{}, err
+			}
 			return refreshed, nil
 		},
 	)

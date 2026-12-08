@@ -114,10 +114,11 @@ func (s *UsageAnalyticsService) SetOAuthRefreshers(anthropicRefresh, openAIRefre
 }
 
 type UsageAccountDescriptor struct {
-	Key       string `json:"key"`
-	StableKey string `json:"stable_key"`
-	Provider  string `json:"provider"`
-	Identity  string `json:"identity,omitempty"`
+	ProviderConnectionID string `json:"provider_connection_id,omitempty"`
+	Key                  string `json:"key"`
+	StableKey            string `json:"stable_key"`
+	Provider             string `json:"provider"`
+	Identity             string `json:"identity,omitempty"`
 }
 
 func accountUsageProviderFallbackIdentity(provider models.LLMProvider) string {
@@ -243,11 +244,19 @@ func (s *UsageAnalyticsService) ListUsageAccounts(ctx context.Context) ([]UsageA
 	}
 	for _, provider := range accountUsageProviders {
 		for _, group := range accountUsageGroups(configs, provider) {
+			connectionID := ""
+			for _, cfg := range group {
+				if cfg.ProviderConnectionID != "" {
+					connectionID = cfg.ProviderConnectionID
+					break
+				}
+			}
 			result = append(result, UsageAccountDescriptor{
-				Key:       usageAccountGroupKey(group),
-				StableKey: usageAccountStableKey(group),
-				Provider:  provider,
-				Identity:  accountUsageGroupDisplayIdentity(group, labelsByConnectionID),
+				ProviderConnectionID: connectionID,
+				Key:                  usageAccountGroupKey(group),
+				StableKey:            usageAccountStableKey(group),
+				Provider:             provider,
+				Identity:             accountUsageGroupDisplayIdentity(group, labelsByConnectionID),
 			})
 		}
 	}
@@ -2382,7 +2391,7 @@ func shouldPersistUsageForProvider(agent models.LLMConfig) bool {
 	case models.ProviderAnthropic, models.ProviderOpenAI:
 		return agent.AuthMethod == models.AuthMethodOAuth || agent.AuthMethod == models.AuthMethodAPIKey || agent.APIKey != ""
 	case models.ProviderOpenAICompatible:
-		return agent.AuthMethod == models.AuthMethodAPIKey || agent.APIKey != ""
+		return agent.AuthMethod == models.AuthMethodOAuth || agent.AuthMethod == models.AuthMethodAPIKey || agent.APIKey != ""
 	case models.ProviderGemini:
 		return agent.AuthMethod == models.AuthMethodOAuth || agent.AuthMethod == models.AuthMethodAPIKey || agent.APIKey != ""
 	default:

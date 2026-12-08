@@ -134,13 +134,17 @@ func TestOpenPageFollowsRemoteServerInChrome(t *testing.T) {
  await wait(()=>document.readyState==='complete' && window.openVibelyNavigate && tabs().length===2);
  assert(project()==='` + tab + `','combined page expected');
  assert(plus('` + bar + `')===1,'+ lists Box Bar');
+ document.getElementById('project-selector-dialog').showModal();
  await step('offline');
  await wait(()=>project()==='` + local.ID + `');
  await wait(()=>JSON.stringify(tabs())===JSON.stringify(['` + tab + `']) && plus('` + bar + `')===0);
+ assert(!document.querySelector('[data-remote-server-group]'),'offline server remains in picker');
+ assert(document.getElementById('project-selector-dialog').open,'picker closed during refresh');
  assert(window.openVibelySharedProjects['` + tab + `'].length===1,'shared map not replaced');
  await step('online');
  await wait(()=>project()==='` + tab + `');
  await wait(()=>JSON.stringify(tabs())===JSON.stringify(['` + tab + `','` + bar + `']) && plus('` + bar + `')===1);
+ assert(!document.querySelector('[data-searchable-selector-id="` + bar + `"]').disabled,'reconnected project still disabled');
  await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
  })();</script>`

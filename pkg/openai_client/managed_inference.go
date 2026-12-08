@@ -11,8 +11,19 @@ import (
 	"github.com/openvibely/openvibely/internal/httpretry"
 )
 
-// Retry temporary concurrency refusals with the same key. Credit failures return
-// immediately through the normal HTTP error path.
+// Only an explicit false overrides the shared HTTP retry policy. Missing, null,
+// or malformed fields must not turn a temporary gateway failure into a refusal.
+func managedInferenceRetryRefused(body []byte) bool {
+	var failure struct {
+		Error struct {
+			Retryable *bool `json:"retryable"`
+		} `json:"error"`
+	}
+	return json.Unmarshal(body, &failure) == nil && failure.Error.Retryable != nil && !*failure.Error.Retryable
+}
+
+// Retry temporary concurrency refusals after the provider-directed delay.
+// Credit failures return immediately through the normal HTTP error path.
 func (c *Client) doCompletionsRequest(ctx context.Context, endpoint string, build func() (*http.Request, error), opts *CompletionsOptions) (*http.Response, error) {
 	for {
 		resp, err := c.doWithOAuthRecovery(ctx, endpoint, c.oauthUnauthorizedHandler != nil, build)
@@ -38,12 +49,8 @@ func (c *Client) doCompletionsRequest(ctx context.Context, endpoint string, buil
 		}
 		delay := httpretry.Backoff(0, resp, time.Second)
 		resp.Body.Close()
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, ctx.Err()
-		case <-timer.C:
+		if err := httpretry.Wait(ctx, delay); err != nil {
+			return nil, err
 		}
 	}
 }

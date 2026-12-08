@@ -465,13 +465,15 @@ type Options struct {
 // listening for OS signals and calling it from a signal handler.
 func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instance, error) {
 	guestSetupDisabled := strings.EqualFold(strings.TrimSpace(os.Getenv("OPENVIBELY_DISABLE_GUEST_SETUP")), "true")
+	_, workspaceCredential := managedinference.WorkspaceCredential()
+	allowGuest := !guestSetupDisabled && cfg.AuthMode != auth.AuthModeHostedSSO && workspaceCredential == ""
 	var guestClient *http.Client
 	for _, option := range options {
 		if option.GuestHTTPClient != nil {
 			guestClient = option.GuestHTTPClient
 		}
 	}
-	if !guestSetupDisabled && guestClient == nil {
+	if allowGuest && guestClient == nil {
 		var err error
 		guestClient, err = defaultGuestHTTPClient()
 		if err != nil {
@@ -1177,16 +1179,16 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	// Start background services
 	srvCtx, srvCancel := context.WithCancel(ctx)
 	guestBootstrap := false
-	_, workspaceCredential := managedinference.WorkspaceCredential()
-	if !guestSetupDisabled && cfg.AuthMode != auth.AuthModeHostedSSO && workspaceCredential == "" {
-		if bootstrap, ok := localStores.LLMConfigs.(interface{ BootstrapManagedGuest(context.Context) error }); ok {
-			if err := bootstrap.BootstrapManagedGuest(srvCtx); err != nil {
-				applog.Infof("guest setup: %v", err)
-			} else {
-				guestBootstrap = true
-			}
+	if bootstrap, ok := localStores.LLMConfigs.(interface {
+		BootstrapManagedProvider(context.Context, bool) error
+	}); ok {
+		if err := bootstrap.BootstrapManagedProvider(srvCtx, allowGuest); err != nil {
+			applog.Infof("OpenVibely provider setup: %v", err)
+		} else {
+			guestBootstrap = allowGuest
 		}
 	}
+
 	sharedAccountUsage := usageAnalyticsSvc.EnableSharedAccountUsage(srvCtx, func() {
 		// Global invalidation only; snapshots remain behind the admin-only API.
 		broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated})
@@ -1372,6 +1374,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	h.SetProjectAccessService(projectAccessSvc)
 	h.SetRemote(remoteHub, remoteExecutor)
 	h.StartRemoteRestore(srvCtx)
+	h.StartManagedRemotes(srvCtx)
 	h.SetRunIdentityStore(stores.RunIdentities)
 	e.Use(h.AuthMiddleware())
 	llmSvc.SetAgentRepo(agentRepo)
