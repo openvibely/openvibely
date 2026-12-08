@@ -36,6 +36,20 @@ func (h *Handler) ListProviders(c echo.Context) error {
 		})
 }
 
+// ProviderReconnectModal returns an editor fragment for the account rail.
+func (h *Handler) ProviderReconnectModal(c echo.Context) error {
+	c.Response().Header().Set("Cache-Control", "no-store")
+	p, err := h.llmConfigRepo.GetProviderConnection(c.Request().Context(), c.Param("id"))
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		return echo.NewHTTPError(http.StatusNotFound)
+	}
+	projectID, _ := h.getCurrentProjectID(c)
+	return render(c, http.StatusOK, pages.ProviderReconnectContent(*p, projectID, h.desktopMode))
+}
+
 // Discovery never blocks a picker and retries at most once per five minutes.
 // Each Handler owns its work, so independent stores cannot share credentials.
 func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderConnection, force bool) <-chan struct{} {

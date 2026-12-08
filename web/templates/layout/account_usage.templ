@@ -656,6 +656,50 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
     if (minutes > 0 || !parts.length) parts.push(minutes + (minutes === 1 ? " minute" : " minutes"));
     return "Resets in " + parts.join(", ");
   }
+  async function openProviderSignIn(a, connectionID) {
+    if (state.openingProvider) return;
+    if (!connectionID || !window.htmx) {
+      window.showToast?.("Could not open sign-in for this account. Try again in Providers.", "error");
+      return;
+    }
+    state.openingProvider = true;
+    const desktop = document.documentElement.getAttribute("data-openvibely-runtime") === "desktop";
+    // Reserve the browser during the click, before fetching the editor.
+    const browser = desktop ? null : window.open("about:blank", "_blank");
+    if (browser) browser.opener = null;
+    usageMenu.close();
+    let mount;
+    try {
+      let dialog = document.getElementById("provider-edit-" + connectionID);
+      if (!dialog) {
+        mount = el("div");
+        mount.setAttribute("hx-push-url", "false");
+        mount.setAttribute("hx-history", "false");
+        document.body.append(mount);
+        const destination = new URL("/providers/" + encodeURIComponent(connectionID) + "/reconnect", window.location.origin);
+        const project = document.getElementById("project-selector")?.value;
+        if (project) destination.searchParams.set("project_id", project);
+        await window.htmx.ajax("GET", destination.pathname + destination.search, {target:mount, swap:"innerHTML"});
+        dialog = mount.querySelector("dialog.provider-settings-modal");
+        if (!dialog || !window.ovProviderEdit) throw new Error("Provider editor unavailable");
+      }
+      if (dialog.open) { if (browser) browser.close(); return; }
+      dialog._providerStayOnPage = true;
+      dialog.addEventListener("close", () => {
+        delete dialog._providerStayOnPage;
+        mount?.remove();
+        host.querySelector('[data-key="' + CSS.escape(a.key) + '"]')?.focus();
+      }, {once:true});
+      await window.ovProviderEdit(connectionID, true, browser);
+    } catch (_) {
+      if (browser) browser.close();
+      mount?.remove();
+      window.showToast?.("Could not open sign-in. Try again.", "error");
+      host.querySelector('[data-key="' + CSS.escape(a.key) + '"]')?.focus();
+    } finally {
+      state.openingProvider = false;
+    }
+  }
   function drawPopup() {
     const a = state.accounts.find((a) => a.key === state.selected);
     if (!a) {
@@ -694,20 +738,9 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       const signin = el("a", "btn btn-ghost btn-sm", "Sign in");
       signin.href = "/providers?guest_sign_in=" + encodeURIComponent(a.data.guest_provider_id);
       signin.dataset.action = "sign-in";
-      signin.onclick = async event => {
-        if (!window.htmx || !document.getElementById("main-content")) return;
+      signin.onclick = event => {
         event.preventDefault();
-        const desktop = document.documentElement.getAttribute("data-openvibely-runtime") === "desktop";
-        const browser = desktop ? null : window.open("about:blank", "_blank");
-        if (browser) browser.opener = null;
-        usageMenu.close();
-        try {
-          await window.htmx.ajax("GET", "/providers", {target:"#main-content", swap:"innerHTML"});
-          await window.ovProviderEdit(a.data.guest_provider_id, true, browser);
-        } catch (_) {
-          if (browser) browser.close();
-          if (window.showToast) window.showToast("Could not open sign-in. Try again in Providers.", "error");
-        }
+        openProviderSignIn(a, a.data.guest_provider_id);
       };
       popup.append(signin);
       position(popup, host.querySelector('[data-key="' + CSS.escape(a.key) + '"]'));
@@ -723,21 +756,9 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       const connectionID = a.provider_connection_id;
       if (connectionID) destination.searchParams.set("guest_sign_in", connectionID);
       reconnect.href = destination.pathname + destination.search;
-      reconnect.onclick = async event => {
-        if (!window.htmx || !document.getElementById("main-content")) return;
+      reconnect.onclick = event => {
         event.preventDefault();
-        const desktop = document.documentElement.getAttribute("data-openvibely-runtime") === "desktop";
-        const browser = connectionID && !desktop ? window.open("about:blank", "_blank") : null;
-        if (browser) browser.opener = null;
-        usageMenu.close();
-        try {
-          destination.searchParams.delete("guest_sign_in");
-          await window.htmx.ajax("GET", destination.pathname + destination.search, {target:"#main-content", swap:"innerHTML"});
-          if (connectionID) await window.ovProviderEdit(connectionID, true, browser);
-        } catch (_) {
-          if (browser) browser.close();
-          window.showToast?.("Could not open reconnect. Try again in Providers.", "error");
-        }
+        openProviderSignIn(a, connectionID);
       };
       reconnect.dataset.action = "reconnect";
       popup.append(reconnect);

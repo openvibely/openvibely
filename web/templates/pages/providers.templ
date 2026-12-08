@@ -61,7 +61,7 @@ templ ProvidersPage(projects []models.Project, currentProjectID string, connecti
 }
 
 templ ProvidersContent(connections []models.ProviderConnection, options ...bool) {
-	<div id="providers-container" data-hosted={ fmt.Sprint(len(options) > 0 && options[0]) } data-desktop={ fmt.Sprint(len(options) > 1 && options[1]) } hx-history="false">
+	<div id="providers-container" data-provider-settings-root data-hosted={ fmt.Sprint(len(options) > 0 && options[0]) } data-desktop={ fmt.Sprint(len(options) > 1 && options[1]) } hx-history="false">
 		@layout.PageTitle("Providers")
 		<div data-page-header class="flex items-center justify-between mb-6">
 			<h2 class="text-2xl font-bold">Providers</h2>
@@ -155,11 +155,7 @@ if !p.Builtin {
 			</div>
 			<form method="dialog" class="modal-backdrop"><button>Close</button></form>
 		</dialog>
-		<template id="provider-select-template">
- <div data-searchable-selector data-searchable-selector-local data-searchable-selector-match-width data-searchable-selector-left-anchor data-searchable-selector-kind="option">
- <button type="button" class="select select-bordered w-full text-left" data-searchable-selector-trigger aria-haspopup="dialog" aria-expanded="false"><span data-searchable-selector-current-label></span></button>
- @templates.SearchableSelector(templates.SearchableSelectorConfig{ID:"provider-option", Kind:"option", Local:true}) {}
- </div></template>
+		@ProviderSelectTemplate()
  @components.SecretInputVisibilityScript()
 		@ProviderModalStyle()
 		<script src={ static.URL("model-provider-icons.js") }></script>
@@ -264,4 +260,23 @@ templ ProviderModalStyle() {
  .provider-settings-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;align-items:start;}
  @media(max-width:640px){.provider-settings-grid{grid-template-columns:1fr;}}
  </style>
+}
+
+// ProviderReconnectContent mounts only the editor, without replacing the current page.
+templ ProviderReconnectContent(p models.ProviderConnection, projectID string, desktop bool) {
+ <div data-provider-settings-root data-provider-modal-host data-project-id={ projectID } data-desktop={ fmt.Sprint(desktop) }>
+  @ProviderEditModal(p)
+  @ProviderSelectTemplate()
+  @components.SecretInputVisibilityScript()
+  @ProviderModalStyle()
+  @templ.Raw("<script>" + providerSettingsJS + "</script>")
+ </div>
+}
+
+templ ProviderSelectTemplate() {
+		<template id="provider-select-template">
+ <div data-searchable-selector data-searchable-selector-local data-searchable-selector-match-width data-searchable-selector-left-anchor data-searchable-selector-kind="option">
+ <button type="button" class="select select-bordered w-full text-left" data-searchable-selector-trigger aria-haspopup="dialog" aria-expanded="false"><span data-searchable-selector-current-label></span></button>
+ @templates.SearchableSelector(templates.SearchableSelectorConfig{ID:"provider-option", Kind:"option", Local:true}) {}
+ </div></template>
 }

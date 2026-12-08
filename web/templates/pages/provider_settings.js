@@ -1,6 +1,16 @@
 (() => {
-  const root = document.getElementById('providers-container');
-  if (!root) return;
+  const root = document.currentScript?.closest('[data-provider-settings-root]') || document.querySelector('[data-provider-modal-host]:not([data-provider-initialized])') || document.getElementById('providers-container');
+  if (!root || root._providerUI) return;
+  root.dataset.providerInitialized = 'true';
+  const api = root._providerUI = {};
+  // Inline modal handlers dispatch to their own root, including editors mounted
+  // over Chat/task pages while a Providers page editor may also exist.
+  for (const name of ['Cancel', 'Form', 'Connect', 'Callback', 'Tab', 'EditAuth', 'Thinking', 'Default', 'SelectModel', 'Edit', 'Save']) {
+    window['ovProvider' + name] = (...args) => {
+      const element = name === 'Edit' ? document.getElementById('provider-edit-' + args[0]) : (args[0]?.target || args[0]);
+      return element?.closest?.('[data-provider-settings-root]')?._providerUI?.[name](...args);
+    };
+  }
   root.querySelectorAll('[data-provider-icon]').forEach(icon => {
     const svg = window._ovModelProviderIcons?.[icon.dataset.providerIcon];
     if (svg) {
@@ -8,7 +18,14 @@
       icon.querySelector('svg')?.setAttribute('class', 'h-5 w-5');
     }
   });
-  const actionURL = path => window.cardCollectionActionURL ? window.cardCollectionActionURL(root, path) : path;
+  const actionURL = path => {
+    if (root.hasAttribute('data-provider-modal-host')) {
+      const url = new URL(path, window.location.origin);
+      if (root.dataset.projectId) url.searchParams.set('project_id', root.dataset.projectId);
+      return url.pathname + url.search;
+    }
+    return window.cardCollectionActionURL ? window.cardCollectionActionURL(root, path) : path;
+  };
   const status = (form, message) => {
     const connected = message === 'Connected' || message === 'Connected. Save to apply.' || (form._existingConnection && form._connected);
     const identity = form.querySelector('[data-provider-account]');
@@ -27,7 +44,7 @@
     form._oauthLocked = null;
     form.querySelector('[data-provider-cancel]')?.classList.add('hidden');
   }
-  window.ovProviderCancel = function(form) {
+  api.Cancel = function(form) {
     form._oauthGeneration = (form._oauthGeneration || 0) + 1;
     const key = form.elements.oauth_setup_session?.value;
     if (key) fetch(actionURL('/models/oauth/setup'), {method:'DELETE', headers:{'X-Model-OAuth-Setup':key}}).catch(() => {});
@@ -40,7 +57,7 @@
     if (form.querySelector('[data-provider-status]')) status(form, form._existingConnection ? 'Using saved connection.' : 'Connect your account before saving.');
     if (form.querySelector('[data-provider-save]')) form.querySelector('[data-provider-save]').disabled = !form._existingConnection;
   };
-  window.ovProviderForm = function(form) {
+  api.Form = function(form) {
     const kind = form.elements.provider.value;
     const local = ['ollama','lmstudio','vllm','sglang','litellm','local'].includes(kind);
     const compatible = ['openvibely','lmstudio','vllm','sglang','litellm','local'].includes(kind);
@@ -58,7 +75,7 @@
     if (local) auth.value = 'api_key';
     if (managed) auth.value = 'oauth';
     const signature = kind + ':' + auth.value;
-    if (form._oauthSignature && form._oauthSignature !== signature) window.ovProviderCancel(form);
+    if (form._oauthSignature && form._oauthSignature !== signature) api.Cancel(form);
     form._oauthSignature = signature;
     const needsOAuth = auth.value === 'oauth' && !(managed && root.dataset.hosted === 'true');
     form.querySelector('[data-provider-auth]').classList.toggle('hidden', local || managed);
@@ -70,8 +87,8 @@
     form.querySelector('[data-provider-save]').disabled = needsOAuth && !form.elements.oauth_setup_session.value;
     syncFormSelects(form);
   };
-  window.ovProviderConnect = async function(form, reservedPopup) {
-    window.ovProviderCancel(form);
+  api.Connect = async function(form, reservedPopup) {
+    api.Cancel(form);
     const generation = form._oauthGeneration;
     const dialog = form.closest('dialog');
     const popup = root.dataset.desktop === 'true' ? null : (reservedPopup || window.open('about:blank', '_blank'));
@@ -119,27 +136,27 @@
       }
     } catch (error) {
       if (popup) popup.close();
-      if (current()) { window.ovProviderCancel(form); status(form, error.message); }
+      if (current()) { api.Cancel(form); status(form, error.message); }
     }
   };
-  window.ovProviderCallback = async function(form) {
+  api.Callback = async function(form) {
     try {
       await request('/models/oauth/manual-complete', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({callback_url:form.querySelector('[data-provider-callback-url]').value})});
       status(form, 'Sign-in completed. Checking connection…');
     } catch (error) { status(form, error.message); }
   };
-  window.ovProviderTab = function(button, name) {
+  api.Tab = function(button, name) {
     const form = button.closest('form');
     form.querySelectorAll('[data-provider-section]').forEach(section => { section.hidden = section.dataset.providerSection !== name; });
     button.parentElement.querySelectorAll('button').forEach(tab => { tab.classList.toggle('tab-active', tab === button); tab.setAttribute('aria-selected', String(tab === button)); tab.tabIndex = tab === button ? 0 : -1; });
   };
-  let selectorID = 0;
+
   function syncSelect(select) {
     if (!select) return;
     let wrapper = select.closest('[data-searchable-selector]');
     if (!wrapper) {
-      wrapper = document.getElementById('provider-select-template').content.firstElementChild.cloneNode(true);
-      const id = 'provider-field-' + (++selectorID);
+      wrapper = root.querySelector('#provider-select-template').content.firstElementChild.cloneNode(true);
+      const id = 'provider-field-' + (window._ovProviderSelectorID = (window._ovProviderSelectorID || 0) + 1);
       select.before(wrapper); wrapper.prepend(select);
       select.hidden = true; select.setAttribute('data-searchable-selector-value','');
       const dialog = wrapper.querySelector('dialog'), search = wrapper.querySelector('[data-searchable-selector-search]'), results = wrapper.querySelector('[data-searchable-selector-results]');
@@ -163,9 +180,9 @@
     window.openVibelySearchableSelector?.sync(wrapper,select.value);
   }
   function syncFormSelects(form) { form.querySelectorAll('select').forEach(syncSelect); }
-  window.ovProviderEditAuth = function(form) {
+  api.EditAuth = function(form) {
     const auth = form.elements.auth_method?.value || form._initialAuth;
-    if (form._editAuth && form._editAuth !== auth) window.ovProviderCancel(form);
+    if (form._editAuth && form._editAuth !== auth) api.Cancel(form);
     form._editAuth = auth;
     form._existingConnection = auth === form._initialAuth;
     const oauth = form.querySelector('[data-provider-oauth]'), key = form.querySelector('[data-provider-key]');
@@ -189,7 +206,7 @@
       if (String(value) !== input.dataset.displayValue) { model[input.dataset.setting] = value; model.dirty = true; input.dataset.displayValue = String(value); }
     });
   }
-  window.ovProviderThinking = function(form) {
+  api.Thinking = function(form) {
     const model = form._models?.find(m => m.id === form._selectedModel);
     if (!model) return;
     const mode = form.querySelector('[data-setting="thinking"]').value;
@@ -197,12 +214,12 @@
     const temp = form.querySelector('[data-setting="temperature"]');
     temp.disabled = !model.supports_temperature || (model.temperature_needs_thinking_off && thinking);
   };
-  window.ovProviderDefault = function(form) {
+  api.Default = function(form) {
     form.elements.default_id.value = form.querySelector('[data-model-default]').checked ? form._selectedModel : '';
     const picker = form.querySelector('[data-provider-model]');
     [...picker.options].forEach(option => { option.dataset.default = String(option.value === (form.elements.default_id.value || form._originalDefault)); }); syncSelect(picker);
   };
-  window.ovProviderSelectModel = function(form) {
+  api.SelectModel = function(form) {
     captureModel(form);
     form._selectedModel = form.querySelector('[data-provider-model]').value;
     const model = form._models?.find(m => m.id === form._selectedModel);
@@ -226,13 +243,13 @@
       input.dataset.displayValue = String(input.type === 'checkbox' ? input.checked : input.type === 'number' ? Number(input.value) : input.value);
       if (input.tagName === 'SELECT') [...input.options].forEach(option => { option.dataset.default = String(option.value === model.defaults?.[input.dataset.setting]); });
     });
-    window.ovProviderThinking(form);
+    api.Thinking(form);
     syncFormSelects(form);
     const selectedDefault = form.elements.default_id.value || form._originalDefault;
     form.querySelector('[data-model-default]').checked = model.id === selectedDefault;
     form.querySelector('[data-model-default]').disabled = model.id === form._originalDefault && !form.elements.default_id.value;
   };
-  window.ovProviderEdit = async function(id, reconnect, signInWindow) {
+  api.Edit = async function(id, reconnect, signInWindow) {
     const dialog = document.getElementById('provider-edit-' + id);
     if (!dialog || dialog.open) { if (signInWindow) signInWindow.close(); return; }
     const form = dialog.querySelector('[data-provider-edit]');
@@ -241,7 +258,7 @@
     delete form._providerSaved; delete form._providerSaveControls; delete form._providerSaveLabel;
     form.querySelector('[data-provider-error]').textContent = '';
     form.querySelector('[data-provider-save]').textContent = 'Save';
-    window.ovProviderTab(form.querySelector('[role="tab"]'), 'connection');
+    api.Tab(form.querySelector('[role="tab"]'), 'connection');
     const generation = (form._loadGeneration || 0) + 1;
     form._loadGeneration = generation;
     dialog.showModal();
@@ -273,15 +290,15 @@
       form._originalDefault = details.models.find(m => m.is_default)?.id || '';
       const picker = form.querySelector('[data-provider-model]');
       picker.replaceChildren(...details.models.map(m => { const option = new Option(m.label, m.id); option.dataset.default = String(m.is_default); return option; }));
-      window.ovProviderSelectModel(form);
-      window.ovProviderEditAuth(form);
-      if (reconnect && form.elements.oauth_setup_session) window.ovProviderConnect(form, signInWindow);
+      api.SelectModel(form);
+      api.EditAuth(form);
+      if (reconnect && form.elements.oauth_setup_session) api.Connect(form, signInWindow);
     } catch (error) {
       if (signInWindow) signInWindow.close();
       if (dialog.open && form._loadGeneration === generation) form.querySelector('[data-provider-error]').textContent = error.message;
     }
   };
-  window.ovProviderSave = async function(event) {
+  api.Save = async function(event) {
     event.preventDefault();
     const form = event.target;
     const dialog = form.closest('dialog');
@@ -322,7 +339,9 @@
         form._providerSaved = true;
         if (form.elements.oauth_setup_session) form.elements.oauth_setup_session.value = '';
       }
-      if (window.htmx && document.getElementById('main-content')) await window.htmx.ajax('GET', actionURL('/providers'), {target:'#main-content', swap:'innerHTML'});
+      if (root.hasAttribute('data-provider-modal-host') || dialog._providerStayOnPage) {
+        document.body.dispatchEvent(new CustomEvent('accountUsageChanged'));
+      } else if (window.htmx && document.getElementById('main-content')) await window.htmx.ajax('GET', actionURL('/providers'), {target:'#main-content', swap:'innerHTML'});
       else window.location.assign(actionURL('/providers'));
       form._providerSaved = false;
       dialog.close();
@@ -338,7 +357,7 @@
         delete form._providerSaveControls;
         delete form._providerSaveLabel;
         if (submit) submit.textContent = label;
-        if (form.matches('[data-provider-edit]')) window.ovProviderSelectModel(form);
+        if (form.matches('[data-provider-edit]')) api.SelectModel(form);
       }
     }
   };
@@ -373,27 +392,28 @@
       if (edit) edit._loadGeneration = (edit._loadGeneration || 0) + 1;
       dialog.querySelectorAll('form').forEach(form => {
         if (form._providerSaved) return;
-        if (form.elements.oauth_setup_session) window.ovProviderCancel(form);
+        if (form.elements.oauth_setup_session) api.Cancel(form);
         if (form.matches('[data-provider-create], [data-provider-edit]')) {
           form.reset();
           if (form.elements.api_key) { form.elements.api_key.value = ''; window.resetSecretInputVisibility?.(form.elements.api_key.id); }
           form._models = null; form._selectedModel = null;
           const tab = form.querySelector('[role="tab"]');
-          if (tab) window.ovProviderTab(tab, 'connection');
+          if (tab) api.Tab(tab, 'connection');
         }
         if (form.matches('[data-provider-create]')) {
           form.elements.provider.dispatchEvent(new Event('change', {bubbles:true}));
-          window.ovProviderForm(form);
+          api.Form(form);
         }
       });
     });
   });
-  root.querySelectorAll('[name="gemini_account_type"]').forEach(select => select.addEventListener('change', () => { window.ovProviderCancel(select.form); if (select.form.matches('[data-provider-create]')) window.ovProviderForm(select.form); }));
+  root.querySelectorAll('[name="gemini_account_type"]').forEach(select => select.addEventListener('change', () => { api.Cancel(select.form); if (select.form.matches('[data-provider-create]')) api.Form(select.form); }));
   const guestSignIn = new URLSearchParams(window.location.search).get('guest_sign_in');
-  if (guestSignIn && document.getElementById('provider-edit-' + guestSignIn)) window.ovProviderEdit(guestSignIn);
+  if (!root.hasAttribute('data-provider-modal-host') && guestSignIn && document.getElementById('provider-edit-' + guestSignIn)) api.Edit(guestSignIn);
   root.querySelectorAll('[data-provider-edit]').forEach(form => {
     form.querySelector('[data-provider-google]')?.classList.toggle('hidden', form.dataset.providerKind !== 'gemini');
   });
   root.querySelectorAll('form[data-provider-create],form[data-provider-edit]').forEach(syncFormSelects);
-  window.ovProviderForm(root.querySelector('[data-provider-create]'));
+  const createForm = root.querySelector('[data-provider-create]');
+  if (createForm) api.Form(createForm);
 })();
