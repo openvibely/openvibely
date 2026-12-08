@@ -5,10 +5,17 @@
     get: id => active.get(id),
     async start(options) {
       const {id, url, desktop, changed, saved} = options;
-      if (active.has(id)) { changed?.(active.get(id)); return; }
+      if (active.has(id)) {
+        const entry = active.get(id);
+        if (changed) entry.listeners.add(changed);
+        changed?.(entry);
+        return;
+      }
       const browser = desktop ? null : window.open('about:blank', '_blank');
       if (browser) browser.opener = null;
-      const entry = {row:null, manual:false, cancelled:false};
+      // All surfaces joining this attempt must release their busy controls.
+      // Saving and refreshing remain owned by the original caller, once per attempt.
+      const entry = {row:null, manual:false, cancelled:false, listeners:new Set(changed ? [changed] : [])};
       active.set(id, entry);
       let session;
       const request = async (path, init) => {
@@ -17,9 +24,12 @@
         if (!response.ok) throw Error(data.message || data.error || 'Could not connect account.');
         return data;
       };
-      const notify = () => { changed?.(entry); document.dispatchEvent(new CustomEvent('openvibely:reconnect-progress')); };
+      const notify = value => {
+        entry.listeners.forEach(listener => listener(value));
+        document.dispatchEvent(new CustomEvent('openvibely:reconnect-progress'));
+      };
       try {
-        notify();
+        notify(entry);
         const flow = await request('/models/oauth/setup', {method:'POST', body:new URLSearchParams({provider_connection_id:id})});
         session = flow.session_id;
         entry.manual = flow.manual_callback === true;
@@ -51,7 +61,7 @@
           entry.row = row;
         }
         entry.ready = true;
-        notify();
+        notify(entry);
         const deadline = Date.now() + 10 * 60 * 1000;
         while (!entry.cancelled) {
           const result = await request('/models/oauth/setup/status', {headers:{'X-Model-OAuth-Setup':session}});
@@ -75,8 +85,8 @@
         if (session) fetch(url('/models/oauth/setup'), {method:'DELETE', headers:{'X-Model-OAuth-Setup':session}}).catch(() => {});
         entry.row?.remove();
         active.delete(id);
-        changed?.(null);
-        document.dispatchEvent(new CustomEvent('openvibely:reconnect-progress'));
+        notify(null);
+        entry.listeners.clear();
       }
     }
   };

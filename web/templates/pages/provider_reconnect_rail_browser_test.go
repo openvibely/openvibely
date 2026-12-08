@@ -185,7 +185,7 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 }
 
 func TestBrowserFunctional_RailReconnectRefreshesProviderCards(t *testing.T) {
-	for _, outcome := range []string{"success", "network-failure", "navigation", "menu-refresh", "menu-reconnect", "menu-signout", "manual-rail", "manual-card"} {
+	for _, outcome := range []string{"success", "network-failure", "navigation", "menu-refresh", "menu-reconnect", "menu-signout", "manual-rail", "manual-card", "manual-join-cancel", "manual-join-success"} {
 		t.Run(outcome, func(t *testing.T) { testRailReconnectProviderCards(t, outcome) })
 	}
 }
@@ -283,10 +283,26 @@ func testRailReconnectProviderCards(t *testing.T, outcome string) {
 				b.evaluate(`document.querySelector('[data-key="openai"]').click();document.querySelector('#rail-account-popup [data-action="reconnect"]').click();'start'`)
 			}
 			b.waitFor("callback row", `String(!!document.querySelector('[data-reconnect-callback]'))`, "true")
+			if strings.HasPrefix(outcome, "manual-join-") {
+				b.evaluate(`document.querySelector('[data-key="openai"]').click();window.cardReconnect=document.querySelector('[data-provider-card="openai"] button[onclick*="ovProviderReconnect"]');window.cardReconnect.click();'join existing sign-in'`)
+				b.waitFor("joined card disabled", `String(window.cardReconnect.disabled)`, "true")
+				if outcome == "manual-join-cancel" {
+					b.evaluate(`document.querySelector('[data-reconnect-callback] [aria-label="Cancel sign-in"]').click();'cancel'`)
+					b.waitFor("shared attempt cleared", `String(!window.ovDirectReconnect.get('openai'))`, "true")
+					b.waitFor("joined card enabled again", `String(!window.cardReconnect.disabled)`, "true")
+					b.evaluate(`window.cardReconnect.click();'reconnect again'`)
+					b.waitFor("fresh attempt started", `String(!!window.ovDirectReconnect.get('openai')?.row)`, "true")
+					b.evaluate(`document.querySelector('[data-reconnect-callback] [aria-label="Cancel sign-in"]').click();'cleanup'`)
+					return
+				}
+			}
 			b.evaluate(`window.callbackRow=document.querySelector('[data-reconnect-callback]');window.callbackRow.querySelector('input').value='http://localhost/callback?code=bad';window.callbackRow.requestSubmit();'invalid'`)
 			b.waitFor("callback error", `window.callbackRow.querySelector('p').textContent`, "Invalid callback URL")
 			b.waitFor("retry enabled", `String(!window.callbackRow.querySelector('[type=submit]').disabled)`, "true")
 			b.evaluate(`window.callbackRow.querySelector('input').value='http://localhost/callback?code=valid&state=state';window.callbackRow.requestSubmit();'finish'`)
+			if outcome == "manual-join-success" {
+				b.waitFor("joined control released after save", `String(!window.cardReconnect.disabled)`, "true")
+			}
 			b.waitFor("updated card", `document.querySelector('[data-provider-card="openai"]').dataset.providerName`, "Reconnected account")
 			b.waitFor("callback removed", `String(!document.querySelector('[data-reconnect-callback]'))`, "true")
 			b.waitFor("no navigation or modal", `String(location.href===window.beforeURL && !document.querySelector('dialog[open]'))`, "true")
