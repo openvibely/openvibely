@@ -177,3 +177,68 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 		}
 	})
 }
+
+func TestBrowserFunctional_RailReconnectRefreshesProviderCards(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var mu sync.Mutex
+	saved := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/providers":
+			w.Header().Set("Content-Type", "text/html")
+			p := models.ProviderConnection{ID: "openai", Name: "OpenAI", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, LastError: "Sign-in expired"}
+			if saved {
+				p.LastError = ""
+				p.CatalogSource = "live"
+				p.Name = "Reconnected account"
+			}
+			if r.Header.Get("HX-Request") == "true" {
+				if r.URL.Query().Get("project_id") != "project" {
+					t.Error("card refresh lost project scope")
+				}
+				if err := ProvidersContent([]models.ProviderConnection{p}).Render(r.Context(), w); err != nil {
+					t.Error(err)
+				}
+			} else if err := ProvidersPage([]models.Project{{ID: "project", Name: "Project"}}, "project", []models.ProviderConnection{p}).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+		case "/api/analytics/usage":
+			if r.URL.Query().Get("projection") == "accounts" {
+				json.NewEncoder(w).Encode(map[string]any{"accounts": []any{map[string]string{"key": "openai", "provider": "openai", "identity": "OpenAI", "provider_connection_id": "openai"}}})
+			} else {
+				json.NewEncoder(w).Encode(map[string]any{"snapshots": map[string]any{"openai": map[string]any{"needs_reauth": !saved, "updated_at": "2026-12-08T10:00:00Z", "account_limits": []any{map[string]any{"plan_type": "Test plan"}}}}})
+			}
+		case "/providers/openai/settings":
+			if r.Method == http.MethodPost {
+				saved = true
+				json.NewEncoder(w).Encode(map[string]any{"saved": true})
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"name": "OpenAI", "auth_method": "oauth", "oauth_connection_id": "existing", "connected": false, "models": []any{}})
+		case "/models/oauth/setup":
+			json.NewEncoder(w).Encode(map[string]any{"session_id": "setup", "connection_id": "account", "authorization_url": "https://example.test/sign-in"})
+		case "/models/oauth/setup/status":
+			json.NewEncoder(w).Encode(map[string]any{"connected": true})
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/providers?project_id=project", "rail-provider-cards", func(b *composerFocusCDP) {
+		b.waitFor("account ready", `String(!!document.querySelector('.rail-account'))`, "true")
+		b.waitFor("old error visible", `String(document.querySelector('[data-provider-card="openai"]').textContent.includes('Sign-in expired'))`, "true")
+		b.evaluate(`window.beforeURL=location.href;window.beforeMain=document.getElementById('main-content');window.open=()=>({opener:null,location:{href:''},close(){}});document.querySelector('[data-key="openai"]').click();document.querySelector('#rail-account-popup [data-action="reconnect"]').click();'reconnect'`)
+		b.waitFor("connected", `document.querySelector('#provider-edit-openai [data-provider-status]').textContent`, "Connected. Save to apply.")
+		b.click(`#provider-edit-openai [data-provider-save]`)
+		b.waitFor("updated card", `document.querySelector('[data-provider-card="openai"]').dataset.providerName`, "Reconnected account")
+		b.waitFor("old error cleared", `String(!document.querySelector('[data-provider-card="openai"]').textContent.includes('Sign-in expired') && document.querySelector('[data-provider-card="openai"]').textContent.includes('Connected'))`, "true")
+		b.waitFor("same page", `String(location.href===window.beforeURL && document.getElementById('main-content')===window.beforeMain)`, "true")
+		b.waitFor("dialog closed", `String(!document.querySelector('dialog[open]'))`, "true")
+	})
+}
