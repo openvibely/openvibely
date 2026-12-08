@@ -397,7 +397,7 @@ func ProvidersContent(connections []models.ProviderConnection, options ...bool) 
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "</p><div class=\"flex flex-wrap gap-2 mt-2\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "</p><div class=\"flex flex-wrap gap-2 mt-2\" data-provider-badges>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

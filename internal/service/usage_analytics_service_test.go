@@ -62,6 +62,12 @@ func TestUsageAccountInventoryShowsProviderIdentityAndSafeFallback(t *testing.T)
 		t.Fatal(err)
 	}
 
+	// Provider cards must not borrow identity from another sign-in in a shared group.
+	for _, cfg := range []*models.LLMConfig{openAI, openAIEmail, anthropic} {
+		if _, err := env.LLMConfigs.AttachProviderConnection(ctx, cfg.ID, cfg.Name); err != nil {
+			t.Fatal(err)
+		}
+	}
 	svc := NewUsageAnalyticsService(env.Usage, env.LLMConfigs)
 	accounts, err := svc.ListUsageAccounts(ctx)
 	if err != nil {
@@ -73,6 +79,12 @@ func TestUsageAccountInventoryShowsProviderIdentityAndSafeFallback(t *testing.T)
 	identities := map[string]string{}
 	for _, account := range accounts {
 		identities[account.Provider] = account.Identity
+		if account.Provider == "openai" && account.IdentityProviderConnectionID != "" {
+			t.Fatal("ambiguous group attributed to a provider card")
+		}
+		if account.Provider == "anthropic" && account.IdentityProviderConnectionID == "" {
+			t.Fatal("single connection has no identity card mapping")
+		}
 	}
 	if identities["openai"] != "OpenAI account" {
 		t.Fatalf("ambiguous OpenAI organization identity = %q, want generic label instead of a sibling connection's email", identities["openai"])
