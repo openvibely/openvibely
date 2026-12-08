@@ -6,6 +6,7 @@ package themes
 // and frame. Upstream accents, syntax, and semantic colors remain untouched.
 // See docs/theme-surfaces.md for palette sources and adaptation rules.
 var surfacePalettes = map[string][3]string{
+	"onyx":                               {"#070708", "#131317", "#15151A"},
 	"openvibely-light":                   {"#FFFFFF", "#FAFAFA", "#F0F0F0"},
 	"openvibely-graphite":                {"#111111", "#1D1D1D", "#2B2B2B"},
 	"openvibely-layered":                 {"#15191E", "#191E24", "#1D232A"},
