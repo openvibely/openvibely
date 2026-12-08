@@ -50,7 +50,24 @@ func (h *Handler) syncManagedRemotes(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	desired := map[string]pages.SavedServer{}
+	// Preferences are personal. Reconcile each local user's list separately,
+	// including users whose provider was removed since the previous pass.
+	actors := map[string]bool{models.BootstrapUserID: true}
+	if h.organizationSvc != nil {
+		members, err := h.organizationSvc.Store.Members(ctx)
+		if err != nil {
+			return err
+		}
+		for _, member := range members {
+			actors[member.UserID] = true
+		}
+	}
+	h.remoteSessions.Lock()
+	for key := range h.remoteSessions.entries {
+		actors[key.userID] = true
+	}
+	h.remoteSessions.Unlock()
+	desired := map[string]map[string]pages.SavedServer{}
 	for _, provider := range providers {
 		if provider.PresetSlug != "openvibely" {
 			continue
@@ -59,7 +76,7 @@ func (h *Handler) syncManagedRemotes(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if !managedAccountConfig(cfg) || cfg.OAuthAccessToken == "" || cfg.OAuthNeedsReauth {
+		if !managedAccountConfig(cfg) {
 			continue
 		}
 		state, err := customauth.ParseState(cfg.CustomAuthStateJSON)
@@ -69,6 +86,10 @@ func (h *Handler) syncManagedRemotes(ctx context.Context) error {
 		actor := state.WorkspaceActor
 		if actor == "" {
 			actor = models.BootstrapUserID
+		}
+		actors[actor] = true
+		if cfg.OAuthAccessToken == "" || cfg.OAuthNeedsReauth {
+			continue
 		}
 		actorCtx := oauthActorContext(ctx, actor)
 		if err := h.requireOAuthActor(actorCtx, actor); err != nil {
@@ -97,8 +118,20 @@ func (h *Handler) syncManagedRemotes(ctx context.Context) error {
 			continue
 		}
 		w := state.Workspace
-		desired[actor+":"+w.ID] = pages.SavedServer{Name: "Hosted", URL: strings.TrimRight(w.URL, "/"), Enabled: true, AuthType: accountRemoteAuth, AccountConnectionID: cfg.OAuthConnectionID, AccountConfigID: cfg.ID, AccountUserID: actor, WorkspaceID: w.ID, WorkspaceStatus: w.Status}
+		if desired[actor] == nil {
+			desired[actor] = map[string]pages.SavedServer{}
+		}
+		desired[actor][actor+":"+w.ID] = pages.SavedServer{Name: "Hosted", URL: strings.TrimRight(w.URL, "/"), Enabled: true, AuthType: accountRemoteAuth, AccountConnectionID: cfg.OAuthConnectionID, AccountConfigID: cfg.ID, AccountUserID: actor, WorkspaceID: w.ID, WorkspaceStatus: w.Status}
 	}
+	for actor := range actors {
+		if err := h.syncManagedRemotesForUser(oauthActorContext(ctx, actor), desired[actor]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (h *Handler) syncManagedRemotesForUser(ctx context.Context, desired map[string]pages.SavedServer) error {
 	h.savedServersMu.Lock()
 	servers, err := h.loadSavedServers(ctx)
 	if err != nil {

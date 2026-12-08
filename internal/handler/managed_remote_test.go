@@ -21,6 +21,7 @@ import (
 	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remote"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/web/templates/pages"
 	"github.com/stretchr/testify/require"
 )
@@ -379,4 +380,63 @@ func TestManagedRemoteRetriesStartingWorkspaceWithoutMetadataRefresh(t *testing.
 	require.NoError(t, err)
 	require.Equal(t, "provisioning", state.Workspace.Status, "connection must not depend on refreshed metadata")
 	require.Equal(t, "ovi_access", current.OAuthAccessToken)
+}
+
+func TestManagedRemoteUsesSigningInLocalUser(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+	h, _, repo, stores := setupTestHandlerWithStores(t)
+	org := service.NewOrganizationService(stores.Stores.Organizations, "secret")
+	h.SetOrganizationService(org)
+	h.SetProjectAccessService(service.NewProjectAccessService(stores.Stores.ProjectAccess))
+	invite, err := org.Invite(t.Context(), models.BootstrapUserID, "admin")
+	require.NoError(t, err)
+	user, err := org.Accept(t.Context(), invite, "hosted-admin", "long-password-value", "")
+	require.NoError(t, err)
+	actorCtx := oauthActorContext(t.Context(), user.UserID)
+	manual := pages.SavedServer{ID: newServerID(), Name: "Manual", URL: "https://manual.example", Enabled: false}
+	require.NoError(t, h.storeSavedServers(actorCtx, []pages.SavedServer{manual}))
+	cfg := &models.LLMConfig{Name: "OV account", Provider: models.ProviderOpenAICompatible, Model: "test"}
+	managedinference.Configure(cfg)
+	cfg.OAuthAccessToken = "ovi_access"
+	cfg.OAuthRefreshToken = "refresh"
+	cfg.OAuthExpiresAt = time.Now().Add(time.Hour).UnixMilli()
+	cfg.CustomAuthStateJSON = customauth.MarshalState(customauth.State{WorkspaceActor: user.UserID, Workspace: &customauth.Workspace{ID: "workspace-other", URL: "https://other.openvibely.ai", Status: "ready"}})
+	require.NoError(t, repo.Create(actorCtx, cfg))
+	_, err = repo.AttachProviderConnection(actorCtx, cfg.ID, "OV account")
+	require.NoError(t, err)
+	require.NoError(t, h.syncManagedRemotes(t.Context()))
+	servers, err := h.loadSavedServers(actorCtx)
+	require.NoError(t, err)
+	require.Len(t, servers, 2)
+	require.Equal(t, manual, servers[0])
+	hosted := servers[1]
+	t.Cleanup(func() { h.remoteSessions.dropServer(hosted.ID) })
+	require.Equal(t, user.UserID, hosted.AccountUserID)
+	require.NotNil(t, h.remoteSessions.get(user.UserID, hosted.ID))
+	require.Nil(t, h.remoteSessions.get(models.BootstrapUserID, hosted.ID))
+	ownerServers, err := h.loadSavedServers(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, ownerServers)
+	// Repeated background passes keep the identity and connection stable.
+	require.NoError(t, h.syncManagedRemotes(t.Context()))
+	saved, err := h.findSavedServer(actorCtx, hosted.ID)
+	require.NoError(t, err)
+	require.NotNil(t, saved)
+	// A user-disabled entry must stay disabled in that user's preferences.
+	servers[1].Enabled = false
+	require.NoError(t, h.storeSavedServers(actorCtx, servers))
+	h.remoteSessions.dropServer(hosted.ID)
+	require.NoError(t, h.syncManagedRemotes(t.Context()))
+	saved, err = h.findSavedServer(actorCtx, hosted.ID)
+	require.NoError(t, err)
+	require.False(t, saved.Enabled)
+	require.Nil(t, h.remoteSessions.get(user.UserID, hosted.ID))
+	// Removing the provider must clean up even a disconnected user's entry.
+	cfg, err = repo.GetByID(actorCtx, cfg.ID)
+	require.NoError(t, err)
+	require.NoError(t, repo.DeleteProviderConnection(actorCtx, cfg.ProviderConnectionID))
+	require.NoError(t, h.syncManagedRemotes(t.Context()))
+	servers, err = h.loadSavedServers(actorCtx)
+	require.NoError(t, err)
+	require.Equal(t, []pages.SavedServer{manual}, servers)
 }
