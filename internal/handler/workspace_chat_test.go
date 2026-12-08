@@ -2,7 +2,9 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 	"time"
@@ -60,11 +62,21 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 
 	index := promptNavigationResponse(t, h, aliceCtx, liveCommand{ProjectID: models.AllProjectsID, Mode: "index"})
 	require.Equal(t, http.StatusOK, index.Code, index.Body.String())
-	require.Contains(t, index.Body.String(), alice.PromptSent)
+	var page models.PromptNavigationPage
+	require.NoError(t, json.Unmarshal(index.Body.Bytes(), &page))
+	require.Len(t, page.Items, 1)
+	require.Equal(t, alice.ID, page.Items[0].ID)
+
+	windowFor := func(ex *models.Execution) *httptest.ResponseRecorder {
+		return promptNavigationResponse(t, h, aliceCtx, liveCommand{ProjectID: models.AllProjectsID, Mode: "window", Anchor: ex.ID})
+	}
+	window := windowFor(alice)
+	require.Equal(t, http.StatusOK, window.Code, window.Body.String())
+	require.Contains(t, window.Body.String(), alice.PromptSent)
 	for _, ex := range []*models.Execution{legacy, admin, bob} {
-		require.NotContains(t, index.Body.String(), ex.PromptSent)
-		window := promptNavigationResponse(t, h, aliceCtx, liveCommand{ProjectID: models.AllProjectsID, Mode: "window", Anchor: ex.ID})
-		require.Equal(t, http.StatusNotFound, window.Code, window.Body.String())
+		require.NotContains(t, window.Body.String(), ex.PromptSent)
+		foreignWindow := windowFor(ex)
+		require.Equal(t, http.StatusNotFound, foreignWindow.Code, foreignWindow.Body.String())
 	}
 
 	// Provider history and active-turn detection are isolated too.
