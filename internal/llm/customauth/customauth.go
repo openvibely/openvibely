@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/httpclient"
 	"github.com/openvibely/openvibely/internal/httpretry"
 	"golang.org/x/sync/singleflight"
@@ -713,6 +714,7 @@ func Refresh(ctx context.Context, client *http.Client, cfg Config, refreshToken 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		applog.Infof("[provider-oauth] refresh HTTP rejection status=%d", resp.StatusCode)
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		var failure struct {
 			Error string `json:"error"`

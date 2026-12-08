@@ -302,6 +302,7 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 				return customTokenSet(agent), nil
 			}
 			if agent.OAuthRefreshToken == "" {
+				applog.Infof("[provider-oauth] refresh unavailable config=%s connection=%s revision=%d reason=missing_refresh_token", agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision)
 				if agent.OAuthAccessToken == "" {
 					return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth model %q is not connected", agent.Name)
 				}
@@ -312,9 +313,7 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 				return llmcustomauth.TokenSet{}, parseErr
 			}
 			refreshClient := llmcustomauth.NewHTTPClient(httpclient.OAuthTimeout, cfg.AllowPrivateEndpoints)
-			refreshed, refreshErr := llmcustomauth.Refresh(ctx, refreshClient, cfg, agent.OAuthRefreshToken, llmcustomauth.RefreshOptions{
-				ClientID: agent.OAuthClientID, ClientSecret: agent.OAuthClientSecret,
-			})
+			refreshed, refreshErr := llmcustomauth.RefreshForConfig(ctx, refreshClient, cfg, agent, "inference")
 			if refreshErr != nil {
 				return llmcustomauth.TokenSet{}, llmcustomauth.PersistRefreshFailure(ctx, a.configRepo, agent, refreshErr)
 			}
@@ -325,6 +324,7 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 			} else {
 				updated, persistErr = a.configRepo.UpdateCustomOAuthTokensIfRevision(ctx, agent.ID, agent.OAuthConfigRevision, refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAt)
 			}
+			applog.Infof("[provider-oauth] persist refresh source=inference config=%s connection=%s revision=%d applied=%t persistence_failed=%t", agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision, updated, persistErr != nil)
 			if persistErr != nil {
 				return llmcustomauth.TokenSet{}, persistErr
 			}
