@@ -121,7 +121,7 @@ func (h *Handler) syncManagedRemotes(ctx context.Context) error {
 		if desired[actor] == nil {
 			desired[actor] = map[string]pages.SavedServer{}
 		}
-		desired[actor][actor+":"+w.ID] = pages.SavedServer{Name: "Hosted", URL: strings.TrimRight(w.URL, "/"), Enabled: true, AuthType: accountRemoteAuth, AccountConnectionID: cfg.OAuthConnectionID, AccountConfigID: cfg.ID, AccountUserID: actor, WorkspaceID: w.ID, WorkspaceStatus: w.Status}
+		desired[actor][actor+":"+w.ID] = pages.SavedServer{Name: "Cloud", URL: strings.TrimRight(w.URL, "/"), Enabled: true, AuthType: accountRemoteAuth, AccountConnectionID: cfg.OAuthConnectionID, AccountConfigID: cfg.ID, AccountUserID: actor, WorkspaceID: w.ID, WorkspaceStatus: w.Status}
 	}
 	for actor := range actors {
 		if err := h.syncManagedRemotesForUser(oauthActorContext(ctx, actor), desired[actor]); err != nil {
