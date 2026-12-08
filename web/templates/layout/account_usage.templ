@@ -696,7 +696,13 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       return;
     }
     const focus = document.activeElement?.dataset.action;
-    popup.replaceChildren();
+    const reconnecting = window.ovDirectReconnect.get(a.provider_connection_id || a.data?.guest_provider_id);
+    const retainedRow = reconnecting?.row?.parentNode === popup ? reconnecting.row : null;
+    // Keep the live callback input attached: removing it blurs it and interrupts typing.
+    if (retainedRow) {
+      [...popup.childNodes].forEach(node => { if (node !== retainedRow) node.remove(); });
+    } else popup.replaceChildren();
+    const appendHeader = (...nodes) => nodes.forEach(node => popup.insertBefore(node, retainedRow));
     popup.setAttribute(
       "aria-label",
       provider(a) + " " + identity(a) + " usage",
@@ -710,7 +716,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
         (target && !target.disabled ? target : fallback)?.focus();
       }
     };
-    popup.append(
+    appendHeader(
       el(
         "div",
         "rail-usage-heading",
@@ -718,12 +724,11 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       ),
     );
     if (a.data?.guest || (a.identity && a.identity !== provider(a))) {
-      popup.append(el("div", "rail-usage-meta", a.data?.guest ? "Free guest" : a.identity));
+      appendHeader(el("div", "rail-usage-meta", a.data?.guest ? "Free guest" : a.identity));
     }
-    const reconnecting = window.ovDirectReconnect.get(a.provider_connection_id || a.data?.guest_provider_id);
     if (reconnecting) {
-      popup.append(el("p", "rail-usage-meta mt-3", "Sign-in in progress"));
-      if (reconnecting.row) popup.append(reconnecting.row);
+      appendHeader(el("p", "rail-usage-meta mt-3", "Sign-in in progress"));
+      if (reconnecting.row && !retainedRow) popup.append(reconnecting.row);
       finish();
       return;
     }
