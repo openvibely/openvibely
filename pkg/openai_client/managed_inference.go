@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"time"
@@ -12,20 +11,8 @@ import (
 	"github.com/openvibely/openvibely/internal/httpretry"
 )
 
-func canRetryManagedInferenceTurn(err error) bool {
-	// Hosted reserves the idempotency key before forwarding upstream and issues
-	// a request ID at that point. A replay of an accepted turn returns 409 and
-	// hides the original failure. Every successful HTTP stream was also accepted.
-	var streamErr *httpretry.StreamError
-	if errors.As(err, &streamErr) {
-		return false
-	}
-	var responseErr *httpretry.ResponseError
-	return !errors.As(err, &responseErr) || responseErr.Header.Get("X-OV-Request-ID") == ""
-}
-
-// Retry temporary concurrency refusals with the same key. Credit failures return
-// immediately through the normal HTTP error path.
+// Retry temporary concurrency refusals after the provider-directed delay.
+// Credit failures return immediately through the normal HTTP error path.
 func (c *Client) doCompletionsRequest(ctx context.Context, endpoint string, build func() (*http.Request, error), opts *CompletionsOptions) (*http.Response, error) {
 	for {
 		resp, err := c.doWithOAuthRecovery(ctx, endpoint, c.oauthUnauthorizedHandler != nil, build)
@@ -51,12 +38,8 @@ func (c *Client) doCompletionsRequest(ctx context.Context, endpoint string, buil
 		}
 		delay := httpretry.Backoff(0, resp, time.Second)
 		resp.Body.Close()
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, ctx.Err()
-		case <-timer.C:
+		if err := httpretry.Wait(ctx, delay); err != nil {
+			return nil, err
 		}
 	}
 }
