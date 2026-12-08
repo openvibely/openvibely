@@ -1014,7 +1014,7 @@
       // A task draft refreshes both pickers using its saved model and destination.
       const refresh = new CustomEvent("composer-destination-catalog-updated", {
         cancelable: true,
-        detail: { requireFresh: event.type === "openvibely:workspace-restored" },
+        detail: { requireFresh: event.type === "openvibely:workspace-restored" || event.type === "openvibely:provider-models-updated" },
       });
       if (!btn.closest("form").dispatchEvent(refresh)) return;
       btn._ovModelsStale = true;
@@ -1023,6 +1023,7 @@
   }
   document.addEventListener("openvibely:workspace-restored", refreshComposerModels);
   document.addEventListener("openvibely:guest-ready", refreshComposerModels);
+  document.addEventListener("openvibely:provider-models-updated", refreshComposerModels);
   function updateCatalogSendLock(btn, locked) {
     const form = btn.closest("form");
     const s = state(btn);

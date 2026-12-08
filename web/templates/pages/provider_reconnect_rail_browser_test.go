@@ -10,6 +10,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
+	"github.com/openvibely/openvibely/web/templates/components"
 )
 
 func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
@@ -17,6 +18,8 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 	var mu sync.Mutex
 	saved := map[string]bool{}
 	var cancelled int
+	failSave := true
+	baseModels := []models.LLMConfig{{ID: "base", Name: "Original model", Provider: models.ProviderOpenAI, Model: "gpt-5.5", DiscoveryVisible: true}}
 	providers := []models.ProviderConnection{
 		{ID: "openai", Name: "OpenAI", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth},
 		{ID: "anthropic", Name: "Anthropic", Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodOAuth},
@@ -32,10 +35,25 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 		case "/":
 			w.Header().Set("Content-Type", "text/html")
 			var page bytes.Buffer
-			if err := Chat([]models.Project{{ID: "project", Name: "Project"}}, "project", nil, nil, nil, nil, nil, false, false, 50).Render(r.Context(), &page); err != nil {
+			if err := Chat([]models.Project{{ID: "project", Name: "Project"}}, "project", baseModels, nil, nil, nil, nil, false, false, 50, "base").Render(r.Context(), &page); err != nil {
 				t.Error(err)
 			}
 			w.Write(page.Bytes())
+		case "/conversation/model-options":
+			w.Header().Set("Content-Type", "text/html")
+			mu.Lock()
+			available := append([]models.LLMConfig(nil), baseModels...)
+			for _, p := range providers {
+				if saved[p.ID] {
+					available = append(available, models.LLMConfig{ID: "new-" + p.ID, Name: p.Name + " model", Provider: p.Provider, Model: "new-model", DiscoveryVisible: true})
+				}
+			}
+			mu.Unlock()
+			if err := components.ComposerModelOptions(available, "base").Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+		case "/conversation/model-settings":
+			json.NewEncoder(w).Encode(map[string]any{"agent_id": "base", "reasoning_effort": "medium", "service_tier": ""})
 		case "/api/analytics/usage":
 			mu.Lock()
 			defer mu.Unlock()
@@ -93,6 +111,13 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 							t.Error("save lost staged OAuth session")
 						}
 						mu.Lock()
+						if failSave {
+							failSave = false
+							mu.Unlock()
+							w.WriteHeader(http.StatusServiceUnavailable)
+							json.NewEncoder(w).Encode(map[string]any{"error": "Temporary save failure"})
+							return
+						}
 						saved[p.ID] = true
 						mu.Unlock()
 						json.NewEncoder(w).Encode(map[string]any{"saved": true})
@@ -111,7 +136,7 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL, "rail-inline-reconnect", func(b *composerFocusCDP) {
 		b.waitFor("accounts ready", `String(document.querySelectorAll('.rail-account').length===4)`, "true")
-		b.evaluate(`window.beforePage=document.getElementById('main-content');window.beforeURL=location.href;window.draft=document.querySelector('#chat-form textarea');window.draft.value='Keep this draft';window.openCount=0;window.open=()=>{window.openCount++;return {opener:null,location:{href:''},close(){}}};'setup'`)
+		b.evaluate(`window.modelUpdates=0;document.addEventListener('openvibely:provider-models-updated',()=>window.modelUpdates++);window.beforePage=document.getElementById('main-content');window.beforeURL=location.href;window.draft=document.querySelector('#chat-form textarea');window.draft.value='Keep this draft';window.openCount=0;window.open=()=>{window.openCount++;return {opener:null,location:{href:''},close(){}}};'setup'`)
 		for _, p := range providers {
 			if p.ID == "gemini" {
 				b.evaluate(`document.documentElement.dataset.openvibelyRuntime='desktop';window.opensBefore=window.openCount;'desktop'`)
@@ -124,6 +149,7 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 			if p.ID == "openai" {
 				b.evaluate(`document.getElementById('provider-edit-openai').close();'cancel'`)
 				b.waitFor("cancel removes mounted editor", `String(!document.querySelector('[data-provider-modal-host]'))`, "true")
+				b.waitFor("cancel does not refresh models", `String(window.modelUpdates)`, "0")
 				b.evaluate(`document.querySelector('[data-key="openai"]').click();document.querySelector('#rail-account-popup [data-action="reconnect"]').click();'reopen'`)
 				b.waitFor("reopened editor connected", `String(document.querySelector('#provider-edit-openai [data-provider-status]')?.textContent==='Connected. Save to apply.')`, "true")
 			}
@@ -131,6 +157,13 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 				b.waitFor("desktop uses server browser opener", `String(window.openCount===window.opensBefore)`, "true")
 			}
 			b.click(`#provider-edit-` + p.ID + ` [data-provider-save]`)
+			if p.ID == "openai" {
+				b.waitFor("save failure displayed", `document.querySelector('#provider-edit-openai [data-provider-error]').textContent`, "Temporary save failure")
+				b.waitFor("failed save does not refresh models", `String(window.modelUpdates)`, "0")
+				b.click(`#provider-edit-openai [data-provider-save]`)
+			}
+			b.waitFor("new provider models available "+p.ID, `String(!!document.querySelector('#chat-form li[data-value="new-`+p.ID+`"]'))`, "true")
+			b.waitFor("selection preserved "+p.ID, `document.querySelector('#chat-form .chat-model-select').dataset.currentValue`, "base")
 			b.waitFor("save closes editor "+p.ID, `String(!document.querySelector('[data-provider-modal-host]') && document.querySelector('[data-key="`+p.ID+`"]').dataset.needsReauth==='false')`, "true")
 			b.waitFor("page preserved after save "+p.ID, `String(document.getElementById('main-content')===window.beforePage && location.href===window.beforeURL && window.draft.isConnected && window.draft.value==='Keep this draft')`, "true")
 		}
