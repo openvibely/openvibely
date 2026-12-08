@@ -275,3 +275,46 @@ func TestConcurrentProviderCreationRejectsDuplicateNames(t *testing.T) {
 		}
 	}
 }
+
+func TestProviderAccountIdentityProjection(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewLLMConfigRepo(db)
+	ctx := t.Context()
+	identities := map[string]string{}
+	for _, tc := range []struct {
+		name, identity string
+		provider       models.LLMProvider
+		auth           models.AuthMethod
+	}{
+		{"Personal", "personal@example.com", models.ProviderOpenAI, models.AuthMethodOAuth},
+		{"Work", "work@example.com", models.ProviderOpenAI, models.AuthMethodOAuth},
+		{"Claude", "Claude user", models.ProviderAnthropic, models.AuthMethodOAuth},
+		{"Google", "google@example.com", models.ProviderGemini, models.AuthMethodOAuth},
+		{"OV", "ov@example.com", models.ProviderOpenAICompatible, models.AuthMethodOAuth},
+		{"API", "", models.ProviderOpenAI, models.AuthMethodAPIKey},
+		{"Unknown", "", models.ProviderAnthropic, models.AuthMethodOAuth},
+	} {
+		cfg := &models.LLMConfig{Name: tc.name, Provider: tc.provider, AuthMethod: tc.auth, Model: "test", OAuthAccessToken: "access-" + tc.name, OAuthRefreshToken: "refresh-" + tc.name}
+		if tc.provider == models.ProviderOpenAICompatible {
+			cfg.PresetSlug = "openvibely"
+			cfg.BaseURL = "https://openvibely.ai/inference/v1"
+		}
+		require.NoError(t, repo.Create(ctx, cfg))
+		if cfg.OAuthConnectionID != "" {
+			_, err := db.ExecContext(ctx, `UPDATE oauth_connections SET oauth_provider_display_name=? WHERE id=?`, tc.identity, cfg.OAuthConnectionID)
+			require.NoError(t, err)
+		}
+		p, err := repo.AttachProviderConnection(ctx, cfg.ID, tc.name)
+		require.NoError(t, err)
+		identities[p.ID] = tc.identity
+		loaded, err := repo.GetProviderConnection(ctx, p.ID)
+		require.NoError(t, err)
+		require.Equal(t, tc.identity, loaded.AccountIdentity)
+	}
+	providers, err := repo.ListProviderConnections(ctx)
+	require.NoError(t, err)
+	require.Len(t, providers, len(identities))
+	for _, p := range providers {
+		require.Equal(t, identities[p.ID], p.AccountIdentity, p.Name)
+	}
+}

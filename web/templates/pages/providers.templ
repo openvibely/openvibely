@@ -101,6 +101,9 @@ if !p.Builtin {
 							</h3>
 							<p class="text-sm opacity-60 mt-1">{ providerConnectionLabel(p) }</p>
 							<div class="flex flex-wrap gap-2 mt-2">
+                                if !p.Guest && p.AccountIdentity != "" {
+                                    <span class="badge badge-outline badge-sm max-w-full" title={ p.AccountIdentity } data-provider-account-identity><span class="truncate">{ p.AccountIdentity }</span></span>
+                                }
 								if p.Guest {
  <span class="badge badge-outline badge-sm">Free guest</span>
  } else {

@@ -11,19 +11,20 @@ import (
 // its credential-bearing configuration; model configurations remain stable so
 // existing task, conversation and favorite references survive migration.
 type ProviderConnection struct {
-	Builtin       bool              `json:"builtin,omitempty"`
-	Guest         bool              `json:"guest,omitempty"`
-	ID            string            `json:"id"`
-	Name          string            `json:"name"`
-	ConfigID      string            `json:"config_id"`
-	Provider      LLMProvider       `json:"provider"`
-	AuthMethod    AuthMethod        `json:"auth_method"`
-	PresetSlug    string            `json:"preset_slug,omitempty"`
-	Catalog       []DiscoveredModel `json:"catalog" remote:"raw"`
-	CatalogSource string            `json:"catalog_source"`
-	FetchedAt     *time.Time        `json:"fetched_at,omitempty"`
-	LastError     string            `json:"last_error,omitempty"`
-	CreatedAt     time.Time         `json:"created_at"`
+	Builtin         bool              `json:"builtin,omitempty"`
+	Guest           bool              `json:"guest,omitempty"`
+	ID              string            `json:"id"`
+	Name            string            `json:"name"`
+	AccountIdentity string            `json:"account_identity,omitempty"`
+	ConfigID        string            `json:"config_id"`
+	Provider        LLMProvider       `json:"provider"`
+	AuthMethod      AuthMethod        `json:"auth_method"`
+	PresetSlug      string            `json:"preset_slug,omitempty"`
+	Catalog         []DiscoveredModel `json:"catalog" remote:"raw"`
+	CatalogSource   string            `json:"catalog_source"`
+	FetchedAt       *time.Time        `json:"fetched_at,omitempty"`
+	LastError       string            `json:"last_error,omitempty"`
+	CreatedAt       time.Time         `json:"created_at"`
 }
 
 // DiscoveredModel contains provider facts, not credentials or provider prompts.

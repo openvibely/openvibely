@@ -44,3 +44,20 @@ func TestProviderCardHeadingsShowDistinctAccountNames(t *testing.T) {
 	require.Contains(t, headings, connections[0].Name)
 	require.Contains(t, headings, connections[1].Name)
 }
+
+func TestProviderAccountIdentityBadges(t *testing.T) {
+	connections := []models.ProviderConnection{
+		{ID: "personal", Name: "OpenAI", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, AccountIdentity: "personal@example.com"},
+		{ID: "work", Name: "OpenAI", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, AccountIdentity: "Work <account> & team"},
+		{ID: "guest", Name: "Guest", Guest: true, AccountIdentity: "should-not-appear@example.com"},
+		{ID: "unknown", Name: "Unknown"},
+	}
+	var out bytes.Buffer
+	require.NoError(t, ProvidersContent(connections).Render(t.Context(), &out))
+	rendered := out.String()
+	require.Equal(t, 2, strings.Count(rendered, "data-provider-account-identity"))
+	require.Contains(t, rendered, "personal@example.com")
+	require.Contains(t, rendered, "Work &lt;account&gt; &amp; team")
+	require.NotContains(t, rendered, "should-not-appear@example.com")
+	require.NotContains(t, rendered, "Work <account> & team")
+}
