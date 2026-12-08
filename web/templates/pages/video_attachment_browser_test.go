@@ -65,7 +65,17 @@ func TestBrowserFunctional_VideoAttachmentPreviewStableLayout(t *testing.T) {
 	}))
 	defer func() { release(); server.Close() }()
 	runComposerFocusCDP(t, chrome, server.URL, "video-attachment", func(b *composerFocusCDP) {
-		b.waitFor("thumbnail reserved before metadata", `String(!!document.querySelector('.attachment-video-thumbnail'))`, "true")
+		// The gallery styles follow the attachment markup. Element existence
+		// alone can capture an unstyled baseline while the page is still parsing.
+		// Do not wait for load: the held video response can delay that event.
+		b.waitFor("page parsed", `String(document.readyState!=='loading')`, "true")
+		b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('settled'))))`)
+		b.waitFor("thumbnail reserved before metadata", `String((()=>{const video=document.querySelector('.attachment-video-thumbnail video');return !!video && video.readyState===0 && video.getBoundingClientRect().width===48 && video.getBoundingClientRect().height===48})())`, "true")
+		defer func() {
+			if t.Failed() {
+				t.Logf("video layout: %s", b.evaluate(`JSON.stringify({before:window.before,card:window.card&&card.getBoundingClientRect().toJSON(),thumbnail:window.thumb&&thumb.getBoundingClientRect().toJSON(),paused:window.thumb&&thumb.paused,readyState:window.thumb&&thumb.readyState})`))
+			}
+		}()
 		b.evaluate(`window.card=document.querySelector('.thread-video-attachment');window.thumb=card.querySelector('video');window.before=card.getBoundingClientRect().toJSON();fetch('/release');'released'`)
 		b.waitFor("decoded preview frame", `String(thumb.readyState>=2 && thumb.style.opacity==='1' && thumb.currentTime>0)`, "true")
 		b.waitFor("metadata does not resize card", `String(Math.abs(card.getBoundingClientRect().height-before.height)<1 && Math.abs(card.getBoundingClientRect().width-before.width)<1 && thumb.getBoundingClientRect().height===48 && thumb.paused)`, "true")
