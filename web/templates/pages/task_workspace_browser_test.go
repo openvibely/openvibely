@@ -654,6 +654,10 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		switch r.URL.Path {
+		case "/chat/input-requests":
+			// Completed executions have no pending question cards.
+		case "/tasks/workspace-task/detail-status":
+			fmt.Fprint(w, render(TaskDetailMetrics(task, models.TaskExecutionMetrics{}, nil, "")))
 		case "/ui/preferences":
 			w.WriteHeader(http.StatusNoContent)
 		case "/events/ws":

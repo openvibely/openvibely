@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -41,12 +44,12 @@ func serveBrowserLiveFixtureWithComputer(w http.ResponseWriter, r *http.Request,
 	if wsjson.Write(ctx, conn, map[string]any{"event": "ready"}) != nil {
 		return
 	}
-	id := ""
+	liveIDs := make(map[string]bool)
 	for {
 		// Scripted events stay queued until the page subscribes; otherwise an
 		// event emitted before the subscribe handshake is silently lost.
 		pending := events
-		if id == "" {
+		if len(liveIDs) == 0 {
 			pending = nil
 		}
 		select {
@@ -68,13 +71,15 @@ func serveBrowserLiveFixtureWithComputer(w http.ResponseWriter, r *http.Request,
 				}
 			}
 			if cmd["op"] == "live" {
-				id, _ = cmd["id"].(string)
+				id, _ := cmd["id"].(string)
+				liveIDs[id] = true
 				if wsjson.Write(ctx, conn, map[string]any{"id": id, "event": "subscribed"}) != nil {
 					return
 				}
 			}
-			if cmd["op"] == "unsubscribe" && cmd["id"] == id {
-				id = ""
+			if cmd["op"] == "unsubscribe" {
+				id, _ := cmd["id"].(string)
+				delete(liveIDs, id)
 			}
 		case text := <-pending:
 			if len(intercept) > 0 && intercept[0](text) {
@@ -98,9 +103,78 @@ func serveBrowserLiveFixtureWithComputer(w http.ResponseWriter, r *http.Request,
 					data = strings.TrimPrefix(line, "data: ")
 				}
 			}
-			if wsjson.Write(ctx, conn, map[string]any{"id": id, "event": name, "data": json.RawMessage(data)}) != nil {
-				return
+			// The sidebar and prompt history can both subscribe on one socket.
+			// Deliver to every live subscriber, not just the most recent one.
+			for id := range liveIDs {
+				if wsjson.Write(ctx, conn, map[string]any{"id": id, "event": name, "data": json.RawMessage(data)}) != nil {
+					return
+				}
 			}
 		}
+	}
+}
+
+// Prompt history adds a second live subscription after the sidebar mounts.
+// Neither subscribing nor unsubscribing it may steal the sidebar's events.
+func TestBrowserLiveFixtureMultipleSubscribers(t *testing.T) {
+	events := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveBrowserLiveFixture(w, r, events)
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	read := func() map[string]any {
+		t.Helper()
+		var frame map[string]any
+		if err := wsjson.Read(ctx, conn, &frame); err != nil {
+			t.Fatal(err)
+		}
+		return frame
+	}
+	send := func(op, id string) {
+		t.Helper()
+		if err := wsjson.Write(ctx, conn, map[string]any{"op": op, "id": id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if frame := read(); frame["event"] != "ready" {
+		t.Fatalf("ready: %v", frame)
+	}
+	for _, id := range []string{"sidebar", "history"} {
+		send("live", id)
+		if frame := read(); frame["event"] != "subscribed" || frame["id"] != id {
+			t.Fatalf("subscribe %s: %v", id, frame)
+		}
+	}
+	event := `{"type":"file_modified","task_id":"task","project_id":"project"}`
+	events <- event
+	seen := make(map[string]bool)
+	for range 2 {
+		frame := read()
+		id, _ := frame["id"].(string)
+		if frame["event"] != "file_modified" || (id != "sidebar" && id != "history") || seen[id] {
+			t.Fatalf("fanout: %v", frame)
+		}
+		seen[id] = true
+	}
+	send("unsubscribe", "history")
+	// The response is a barrier proving unsubscribe was processed before publishing.
+	send("prompt_navigation", "barrier")
+	if frame := read(); frame["event"] != "done" || frame["id"] != "barrier" {
+		t.Fatalf("barrier: %v", frame)
+	}
+	events <- event
+	if frame := read(); frame["event"] != "file_modified" || frame["id"] != "sidebar" {
+		t.Fatalf("remaining subscriber: %v", frame)
+	}
+	send("prompt_navigation", "after")
+	if frame := read(); frame["event"] != "done" || frame["id"] != "after" {
+		t.Fatalf("unsubscribed listener received event: %v", frame)
 	}
 }
