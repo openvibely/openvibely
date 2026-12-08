@@ -20,6 +20,8 @@ import (
 	customauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remote"
+	"github.com/openvibely/openvibely/web/templates/pages"
 	"github.com/stretchr/testify/require"
 )
 
@@ -293,4 +295,88 @@ func TestHostedAccountSocketRenewalPreservesIdentityAndExpiry(t *testing.T) {
 	require.Equal(t, "Bearer ovi_old", r.Header.Get("Authorization"), "handshake request must remain immutable")
 	revoked = true
 	require.False(t, a.valid(), "revocation must still terminate authorization")
+}
+
+func TestManagedRemoteRetriesStartingWorkspaceWithoutMetadataRefresh(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+	h, _, repo := setupTestHandler(t)
+	var ready atomic.Bool
+	attempted := make(chan struct{}, 1)
+	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer ovi_access" {
+			w.WriteHeader(401)
+			return
+		}
+		if !ready.Load() {
+			select {
+			case attempted <- struct{}{}:
+			default:
+			}
+			w.WriteHeader(503)
+			return
+		}
+		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true, Subprotocols: []string{"openvibely-live"}})
+		if err != nil {
+			return
+		}
+		defer ws.CloseNow()
+		_ = wsjson.Write(r.Context(), ws, map[string]any{"event": "ready", "data": map[string]string{"version": "test"}})
+		for {
+			if _, _, err := ws.Read(r.Context()); err != nil {
+				return
+			}
+		}
+	}))
+	defer backend.Close()
+	target, _ := url.Parse(backend.URL)
+	transport := backend.Client().Transport
+	hub := &remote.Hub{Client: &http.Client{Transport: managedAccountTransport(func(r *http.Request) (*http.Response, error) {
+		forwarded := r.Clone(r.Context())
+		forwarded.URL.Scheme, forwarded.URL.Host = target.Scheme, target.Host
+		forwarded.Host = target.Host
+		return transport.RoundTrip(forwarded)
+	})}}
+	h.remoteSessions.client = hub.Client
+	h.SetRemote(hub, nil)
+	defer hub.Shutdown()
+	cfg := &models.LLMConfig{Name: "OV account", Provider: models.ProviderOpenAICompatible, Model: "test"}
+	managedinference.Configure(cfg)
+	cfg.OAuthAccessToken = "ovi_access"
+	cfg.OAuthRefreshToken = "refresh"
+	cfg.OAuthExpiresAt = time.Now().Add(time.Hour).UnixMilli()
+	cfg.CustomAuthStateJSON = customauth.MarshalState(customauth.State{WorkspaceActor: models.BootstrapUserID, Workspace: &customauth.Workspace{ID: "starting-workspace", URL: "https://alice.openvibely.ai", Status: "provisioning"}})
+	require.NoError(t, repo.Create(t.Context(), cfg))
+	_, err := repo.AttachProviderConnection(t.Context(), cfg.ID, "OV account")
+	require.NoError(t, err)
+	require.NoError(t, h.syncManagedRemotes(t.Context()))
+	servers, err := h.loadSavedServers(t.Context())
+	require.NoError(t, err)
+	require.Len(t, servers, 1)
+	id := servers[0].ID
+	defer h.remoteSessions.dropServer(id)
+	conn := hub.Get(models.BootstrapUserID, id)
+	require.NotNil(t, conn, "startup metadata must not prevent starting the hub")
+	select {
+	case <-attempted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("connection was never attempted")
+	}
+	views, err := h.serverViews(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, pages.ServerStatusStarting, views[0].Status)
+	require.NoError(t, h.syncManagedRemotes(t.Context()))
+	require.Same(t, conn, hub.Get(models.BootstrapUserID, id), "reconciliation must preserve the retry loop")
+	ready.Store(true)
+	require.Eventually(t, conn.Connected, 8*time.Second, 20*time.Millisecond, "existing hub retry should connect")
+	require.NoError(t, h.syncManagedRemotes(t.Context()))
+	require.Same(t, conn, hub.Get(models.BootstrapUserID, id))
+	views, err = h.serverViews(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, pages.ServerStatusConnected, views[0].Status)
+	current, err := repo.GetByID(t.Context(), cfg.ID)
+	require.NoError(t, err)
+	state, err := customauth.ParseState(current.CustomAuthStateJSON)
+	require.NoError(t, err)
+	require.Equal(t, "provisioning", state.Workspace.Status, "connection must not depend on refreshed metadata")
+	require.Equal(t, "ovi_access", current.OAuthAccessToken)
 }
