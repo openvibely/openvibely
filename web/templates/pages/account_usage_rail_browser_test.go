@@ -300,6 +300,7 @@ func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
 				mu.Unlock()
 				b.evaluate(`document.querySelector('#rail-account-popup [data-action="retry"]').click(); 'retry usage'`)
 				b.waitFor("retry restores usage "+style+projection, `String(!!document.querySelector('#rail-account-popup [role="meter"]') && !document.querySelector('#rail-account-popup .loading-spinner'))`, "true")
+				b.waitFor("recovery focuses refresh instead of reset "+style+projection, `String(!!document.querySelector('#rail-account-popup [data-action="reset-grant"]') && document.activeElement.dataset.action==='refresh')`, "true")
 				// Restore recovery state for the next failure scenario.
 				mu.Lock()
 				needsReauth = true
