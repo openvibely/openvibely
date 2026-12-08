@@ -150,18 +150,24 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
   if(document.querySelector('[data-thread-refresh-preview]'))await new Promise(resolve=>setTimeout(resolve,60));
   return renderVisible.apply(this,args);
  };
- let recording=false,seenVisible=false,blink=false,stopped=false,unsafePreview=false;
+ let recording=false,seenVisible=false,blink=false,stopped=false,unsafePreview=false,overlap=false,missingFade=false;
  const transcripts=new Set();
  function frame(){
   if(stopped)return;
   const m=messages();
   if(recording&&m&&m.clientHeight&&(document.getElementById('task-thread-view')?.dataset.taskId||document.getElementById('chat-page-root')?.dataset.projectId)==='one'){
    const preview=document.querySelector('[data-thread-refresh-preview]');
+   if(preview && getComputedStyle(m).opacity !== '0' && m.checkVisibility({visibilityProperty:true}))overlap=true;
+   if(preview){
+    const fade=document.querySelector('[data-thread-refresh-fade]');
+    const expected=getComputedStyle(m.parentElement,'::after');
+    if(!fade || getComputedStyle(fade).backgroundImage!==expected.backgroundImage || getComputedStyle(fade).height!==expected.height)missingFade=true;
+   }
    if(preview && (preview.querySelector('[id], [data-exec-id], [data-raw-content], script, iframe') || !preview.inert))unsafePreview=true;
    const liveRail=m.parentElement.querySelector('[data-prompt-navigation]');
    const railVisible=!!document.querySelector('[data-thread-rail-preview]')||!!(liveRail?.checkVisibility({visibilityProperty:true})&&liveRail.dataset.rail==='true');
    if(railVisible)railSeen=true;else if(railSeen)railBlink=true;
-   const visible=m.checkVisibility({visibilityProperty:true})||!!preview;
+   const visible=(m.checkVisibility({visibilityProperty:true})&&getComputedStyle(m).opacity!=='0')||!!preview;
    if(visible&&!preview)transcripts.add(m);
    if(visible)seenVisible=true;else if(seenVisible)blink=true;
    trace.push({visible,distance:preview ? preview.scrollHeight-preview.clientHeight-preview.scrollTop : m.scrollHeight-m.clientHeight-m.scrollTop});
@@ -198,11 +204,13 @@ func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string
   // A changed server transcript must still replace the cached snapshot.
   await switchTo('two');await fetch('/advance');seenVisible=false;railSeen=false;recording=true;await switchTo('one');recording=false;
   if(blink)throw Error('Changed refresh flickered');
+  if(overlap)throw Error('Live transcript overlapped refresh preview');
+  if(missingFade)throw Error('Refresh preview lost header fade');
   if(railBlink)throw Error('Cached rail disappeared during authoritative refresh');
   if(!` + earlierJS + `&&!railSeen)throw Error('Rail never appeared');
   if(unsafePreview)throw Error('Preview retained active transcript identity');
   if(trace.some(x=>x.visible&&Math.abs(x.distance)>3))throw Error('Refresh moved the visible transcript');
-  if(document.querySelector('[data-thread-refresh-preview], [data-thread-rail-preview], [data-thread-rail-handoff]'))throw Error('Refresh preview was not released');
+  if(document.querySelector('[data-thread-refresh-preview], [data-thread-rail-preview], [data-thread-rail-handoff], [data-thread-transcript-handoff], [data-thread-refresh-fade]'))throw Error('Refresh preview was not released');
   if(!messages().textContent.includes('Updated server answer'))throw Error('Kept stale transcript');
   // Leave while a replacement is still rendering: no static preview or
   // renderer waiter may survive the next project navigation.
