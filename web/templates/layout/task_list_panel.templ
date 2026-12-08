@@ -699,7 +699,6 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				e.preventDefault();
 				setCollapsed(!root.classList.contains('task-list-collapsed'));
 			});
-            var taskListNavigationGeneration = 0;
             var taskListApple = /Mac|iPhone|iPad/.test(navigator.platform);
             groups.setAttribute('aria-keyshortcuts', taskListApple ? 'Meta+Shift+ArrowUp Meta+Shift+ArrowDown' : 'Control+Shift+ArrowUp Control+Shift+ArrowDown');
             document.addEventListener('keydown', async function(event) {
@@ -723,15 +722,19 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 var builder = document.querySelector('[data-automation-yaml-builder]');
                 if (builder && builder.hasUnsavedAutomationChanges && builder.hasUnsavedAutomationChanges() &&
                     !window.confirm('Discard unsaved automation changes and leave this page?')) return;
-                var generation = ++taskListNavigationGeneration;
+                var generation = window.openVibelyNavigationGeneration();
                 try {
-                    await window.openVibelyNavigate(rows[next].href);
-                    if (generation !== taskListNavigationGeneration) return;
+                    var navigation = window.openVibelyNavigate(rows[next].href);
+                    // The shared owner includes clicks and history navigation, so
+                    // their cancellations cannot report a stale keyboard error.
+                    generation = window.openVibelyNavigationGeneration();
+                    await navigation;
+                    if (generation !== window.openVibelyNavigationGeneration()) return;
                     syncActiveRow();
                     var selected = groups.querySelector('[aria-current="page"]');
                     if (selected) window.openVibelyScrollIntoPanel(selected);
                 } catch (_) {
-                    if (generation === taskListNavigationGeneration && window.showToast) window.showToast('Could not open task', 'error');
+                    if (generation === window.openVibelyNavigationGeneration() && window.showToast) window.showToast('Could not open task', 'error');
                 }
             });
 			searchInput.addEventListener('input', applySidebarSearch);
