@@ -78,12 +78,12 @@ templ ProvidersContent(connections []models.ProviderConnection, options ...bool)
 						<div class="absolute top-4 right-4" onclick="event.stopPropagation()">
 							@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for " + p.Name}) {
 								<li><button type="button" data-provider-id={ p.ID } onclick="window.ovProviderEdit(this.dataset.providerId)">Edit</button></li>
-								<li><form method="post" action={ templ.SafeURL("/providers/" + p.ID + "/refresh") }><button type="submit" class="ov-menu-option w-full">Refresh models</button></form></li>
+								<li><form method="post" action={ templ.SafeURL("/providers/" + p.ID + "/refresh") } onsubmit="window.ovProviderAction(event)"><button type="submit" class="ov-menu-option w-full">Refresh models</button></form></li>
 								if p.AuthMethod==models.AuthMethodOAuth {
-									<li><button type="button" data-provider-id={ p.ID } onclick="window.ovProviderEdit(this.dataset.providerId, true)">Reconnect</button></li>
+									<li><button type="button" data-provider-id={ p.ID } onclick="window.ovProviderReconnect(this)">Reconnect</button></li>
 								}
 if p.PresetSlug=="openvibely" && p.AuthMethod==models.AuthMethodOAuth && !p.Guest {
- <li><form method="post" action={ templ.SafeURL("/models/" + p.ConfigID + "/oauth/disconnect") }><button type="submit" class="ov-menu-option w-full">Sign out of OV</button></form></li>
+ <li><form method="post" action={ templ.SafeURL("/models/" + p.ConfigID + "/oauth/disconnect") } onsubmit="window.ovProviderAction(event)"><button type="submit" class="ov-menu-option w-full">Sign out of OV</button></form></li>
 }
 if !p.Builtin {
 								<li><button type="button" class="text-error" data-provider-id={ p.ID } onclick="document.getElementById('provider-remove-'+this.dataset.providerId).showModal()">Remove</button></li>

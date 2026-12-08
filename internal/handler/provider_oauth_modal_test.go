@@ -94,6 +94,22 @@ func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
 			require.Equal(t, saved.ID, savedAfter.ID)
 			require.Equal(t, saved.OAuthConnectionID, savedAfter.OAuthConnectionID)
 			require.Equal(t, "reconnected-token", savedAfter.OAuthAccessToken)
+			// The card menu applies a completed reconnect directly, without opening settings.
+			direct := url.Values{"provider_connection_id": {p.ID}}
+			directSession, directConnection := start(direct)
+			direct.Set("oauth_setup_session", directSession)
+			direct.Set("oauth_connection_id", directConnection)
+			req := httptest.NewRequest(http.MethodPost, "/providers/"+p.ID+"/oauth", strings.NewReader(direct.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("Accept", "application/json")
+			directResult := httptest.NewRecorder()
+			e.ServeHTTP(directResult, req)
+			require.Equal(t, http.StatusOK, directResult.Code, directResult.Body.String())
+			require.JSONEq(t, `{"saved":true}`, directResult.Body.String())
+			directSaved, err := repo.GetByID(t.Context(), p.ConfigID)
+			require.NoError(t, err)
+			require.Equal(t, savedAfter.Name, directSaved.Name)
+			require.Equal(t, savedAfter.OAuthConnectionID, directSaved.OAuthConnectionID)
 			// Authentication switches keep every model ID but change the shared auth route.
 			all, err := repo.List(t.Context())
 			require.NoError(t, err)

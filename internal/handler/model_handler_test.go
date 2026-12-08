@@ -4622,3 +4622,21 @@ func TestUpdateModelStep5RequestBodyPersistence(t *testing.T) {
 		})
 	}
 }
+
+func TestDisconnectModelOAuthConnectionJSON(t *testing.T) {
+	_, e, repo := setupTestHandler(t)
+	cfg := &models.LLMConfig{Name: "Account", Provider: models.ProviderOpenAI, Model: "gpt-one", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access", OAuthRefreshToken: "refresh"}
+	require.NoError(t, repo.Create(t.Context(), cfg))
+	req := httptest.NewRequest(http.MethodPost, "/models/"+cfg.ID+"/oauth/disconnect", nil)
+	req.Header.Set("Accept", "application/json")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.JSONEq(t, `{"saved":true}`, rec.Body.String())
+	require.Empty(t, rec.Header().Get("Location"))
+	loaded, err := repo.GetByID(t.Context(), cfg.ID)
+	require.NoError(t, err)
+	require.True(t, loaded.OAuthNeedsReauth)
+	require.Equal(t, cfg.OAuthConnectionID, loaded.OAuthConnectionID)
+	require.Empty(t, loaded.OAuthAccessToken)
+}
