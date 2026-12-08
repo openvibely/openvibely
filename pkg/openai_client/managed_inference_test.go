@@ -125,3 +125,56 @@ func TestManagedInferenceCreditFailureStopsAfterCompletedTool(t *testing.T) {
 	require.Equal(t, 1, tools)
 	require.Equal(t, 2, calls)
 }
+
+func TestCompletionsHostedRetryRefusal(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		managed   bool
+		status    int
+		body      string
+		wantRetry bool
+	}{
+		{"managed explicit false", true, 502, `{"error":{"code":"upstream_rejected","message":"temporarily unavailable","retryable":false}}`, false},
+		{"managed unavailable false", true, 503, `{"error":{"retryable":false}}`, false},
+		{"managed explicit true", true, 502, `{"error":{"retryable":true}}`, true},
+		{"managed missing", true, 502, `{"error":{"message":"bad gateway"}}`, true},
+		{"managed null", true, 502, `{"error":{"retryable":null}}`, true},
+		{"managed invalid type", true, 502, `{"error":{"retryable":"false"}}`, true},
+		{"managed non JSON", true, 502, `bad gateway`, true},
+		{"other provider unchanged", false, 502, `{"error":{"retryable":false}}`, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			delays := 0
+			ctx := httpretry.WithRetryTimer(t.Context(), func(time.Duration) <-chan time.Time {
+				delays++
+				return time.After(0)
+			})
+			client := NewWithCompatibleAPIKey("token", "https://example.com/v1", "Authorization", "Bearer ")
+			calls := 0
+			client.SetHTTPClient(&http.Client{Transport: managedTestTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				require.Empty(t, r.Header.Get("Idempotency-Key"))
+				if calls == 1 {
+					return &http.Response{StatusCode: tt.status, Header: http.Header{"X-Ov-Request-Id": {"accepted"}}, Body: io.NopCloser(strings.NewReader(tt.body))}, nil
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"))}, nil
+			})})
+			result, err := client.SendCompletions(ctx, "hello", &CompletionsOptions{Model: "test", ManagedInference: tt.managed, SkipDefaultTools: true, MaxTurns: 1})
+			if tt.wantRetry {
+				require.NoError(t, err)
+				require.Equal(t, "done", result.Text)
+				require.Equal(t, 2, calls)
+				require.Equal(t, 1, delays)
+			} else {
+				require.ErrorContains(t, err, tt.body)
+				var responseErr *httpretry.ResponseError
+				require.ErrorAs(t, err, &responseErr)
+				require.Equal(t, tt.status, responseErr.StatusCode)
+				require.Equal(t, "accepted", responseErr.Header.Get("X-OV-Request-ID"))
+				require.False(t, httpretry.IsRetryableError(err))
+				require.Equal(t, 1, calls)
+				require.Zero(t, delays)
+			}
+		})
+	}
+}

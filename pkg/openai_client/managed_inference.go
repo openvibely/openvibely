@@ -11,6 +11,17 @@ import (
 	"github.com/openvibely/openvibely/internal/httpretry"
 )
 
+// Only an explicit false overrides the shared HTTP retry policy. Missing, null,
+// or malformed fields must not turn a temporary gateway failure into a refusal.
+func managedInferenceRetryRefused(body []byte) bool {
+	var failure struct {
+		Error struct {
+			Retryable *bool `json:"retryable"`
+		} `json:"error"`
+	}
+	return json.Unmarshal(body, &failure) == nil && failure.Error.Retryable != nil && !*failure.Error.Retryable
+}
+
 // Retry temporary concurrency refusals after the provider-directed delay.
 // Credit failures return immediately through the normal HTTP error path.
 func (c *Client) doCompletionsRequest(ctx context.Context, endpoint string, build func() (*http.Request, error), opts *CompletionsOptions) (*http.Response, error) {
