@@ -306,6 +306,7 @@ func TestBrowserFunctional_TaskSelectionDuringNavigation(t *testing.T) {
 		b.waitFor("uncached selection precedes response", `String(selectedTask() === 'next' && location.pathname === '/tasks/previous' && document.getElementById('main-content').hasAttribute('data-page-loading'))`, "true")
 		next <- struct{}{}
 		b.waitFor("next committed", `location.pathname`, "/tasks/next")
+		b.waitFor("completed request releases temporary selection", `String(openVibelyNavigationSelectionURL() === null)`, "true")
 		b.evaluate(`openVibelyNavigate(document.querySelector('[data-task-list-row="previous"]').href).catch(()=>{}); 'ok'`)
 		b.waitFor("previous committed", `location.pathname`, "/tasks/previous")
 		b.evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown', {bubbles:true, cancelable:true, key:'ArrowDown', code:'ArrowDown', shiftKey:true, metaKey:/Mac|iPhone|iPad/.test(navigator.platform), ctrlKey:!/Mac|iPhone|iPad/.test(navigator.platform)})); 'ok'`)
@@ -316,6 +317,7 @@ func TestBrowserFunctional_TaskSelectionDuringNavigation(t *testing.T) {
 		b.waitFor("failed destination initially selected", `selectedTask()`, "broken")
 		broken <- struct{}{}
 		b.waitFor("failure restores selection and page", `String(selectedTask() === 'next' && location.pathname === '/tasks/next' && document.querySelector('#task-thread-view').dataset.taskId === 'next' && !document.getElementById('main-content').hasAttribute('data-page-loading'))`, "true")
+		b.waitFor("failed request releases temporary selection", `String(openVibelyNavigationSelectionURL() === null)`, "true")
 		b.click(`[data-task-list-row="slow"]`)
 		b.waitFor("slow destination selected", `selectedTask()`, "slow")
 		b.click(`[data-task-list-row="previous"]`)
