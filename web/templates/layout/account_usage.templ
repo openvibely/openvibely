@@ -1058,7 +1058,10 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
         usageMenu.close();
         drawRail();
       } else {
-        state.accounts.forEach((a) => (a.error = e.message));
+        state.accounts.forEach((a) => {
+          a.error = e.message;
+          a.refreshing = false;
+        });
         drawRail();
         if (shown()) drawPopup();
       }

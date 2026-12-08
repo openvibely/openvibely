@@ -20,6 +20,7 @@ func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
 	var mu sync.Mutex
 	var requests []string
 	var failed, denied, renamed, needsReauth, noData bool
+	var failedProjection string
 	stamp := "2026-11-16T10:00:00Z"
 	initialLoading := true
 	resetGate := make(chan struct{})
@@ -33,11 +34,16 @@ func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
 		case "/api/analytics/usage":
 			mu.Lock()
 			fail, deny := failed, denied
+			projectionFailure := failedProjection
 			personalKey := "personal"
 			if renamed {
 				personalKey = "personal-renamed"
 			}
 			mu.Unlock()
+			if projectionFailure != "" && r.URL.Query().Get("projection") == projectionFailure {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
 			if deny {
 				w.WriteHeader(http.StatusForbidden)
 				return
@@ -276,6 +282,34 @@ func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
 			mu.Unlock()
 			b.evaluate(`document.body.dispatchEvent(new CustomEvent('accountUsageUpdated')); 'waiting on fresh result'`)
 			b.waitFor("compact loading state "+style, `String(document.querySelector('#rail-account-popup [role="status"]')?.textContent==='Updating usage…' && !!document.querySelector('#rail-account-popup .loading-spinner') && !document.querySelector('#rail-account-popup .rail-usage-limit, #rail-account-popup .rail-usage-footer, #rail-account-popup [data-action="reconnect"]'))`, "true")
+			for _, projection := range []string{"accounts", "snapshots"} {
+				mu.Lock()
+				initialLoading = true
+				mu.Unlock()
+				b.evaluate(`document.body.dispatchEvent(new CustomEvent('accountUsageUpdated')); 'usage refresh in progress'`)
+				b.waitFor("refreshing snapshot "+style+projection, `String(!openVibelyAccountRail.loading && openVibelyAccountRail.accounts.every(a=>a.refreshing))`, "true")
+				mu.Lock()
+				failedProjection = projection
+				mu.Unlock()
+				b.evaluate(`document.body.dispatchEvent(new CustomEvent('accountUsageUpdated')); 'network failure'`)
+				b.waitFor("network failure exposes retry "+style+projection, `String(!openVibelyAccountRail.loading && !!document.querySelector('#rail-account-popup [data-action="retry"]') && !document.querySelector('#rail-account-popup .loading-spinner') && !!document.querySelector('[data-key="personal"]') && !document.querySelector('#rail-account-popup .rail-usage-limit'))`, "true")
+				mu.Lock()
+				failedProjection = ""
+				initialLoading = false
+				stamp = time.Now().UTC().Format(time.RFC3339Nano)
+				mu.Unlock()
+				b.evaluate(`document.querySelector('#rail-account-popup [data-action="retry"]').click(); 'retry usage'`)
+				b.waitFor("retry restores usage "+style+projection, `String(!!document.querySelector('#rail-account-popup [role="meter"]') && !document.querySelector('#rail-account-popup .loading-spinner'))`, "true")
+				// Restore recovery state for the next failure scenario.
+				mu.Lock()
+				needsReauth = true
+				mu.Unlock()
+				b.evaluate(`document.body.dispatchEvent(new CustomEvent('accountUsageUpdated')); 'reauth again'`)
+				b.waitFor("reconnect restored "+style+projection, `String(!openVibelyAccountRail.loading && !!document.querySelector('#rail-account-popup [data-action="reconnect"]'))`, "true")
+				mu.Lock()
+				needsReauth = false
+				mu.Unlock()
+			}
 			b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); 'close loading'`)
 			mu.Lock()
 			stamp = time.Now().UTC().Format(time.RFC3339Nano)
