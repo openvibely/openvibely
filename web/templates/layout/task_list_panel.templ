@@ -101,6 +101,7 @@ templ TaskListPanelContentWithProjects(projectID string, groups []TaskListGroup,
 					data-task-list-age={ taskListAge(task.UpdatedAt) }
 					href={ templ.SafeURL(taskListRowURL(projectID, task)) }
 					hx-get={ taskListRowURL(projectID, task) }
+                    hx-sync="this:replace"
 					hx-target="#main-content"
 					hx-swap="innerHTML"
 					hx-push-url="true"
@@ -678,8 +679,9 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 layoutTaskPreviews();
 			}
 			function syncActiveRow() {
-				// Cached threads mount before the server response commits browser history.
-                var displayedURL = new URL(window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href);
+				// Selection follows navigation intent even while uncached content loads.
+                var selectionURL = window.openVibelyNavigationSelectionURL?.();
+                var displayedURL = new URL(selectionURL || (window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href));
 				var m = displayedURL.pathname.match(/^\/tasks\/([^/]+)$/);
 				var id = m ? m[1] : '';
 				groups.querySelectorAll('[data-task-list-row]').forEach(function(row) {
@@ -697,7 +699,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				e.preventDefault();
 				setCollapsed(!root.classList.contains('task-list-collapsed'));
 			});
-            var taskListNavigating = false;
+            var taskListNavigationGeneration = 0;
             var taskListApple = /Mac|iPhone|iPad/.test(navigator.platform);
             groups.setAttribute('aria-keyshortcuts', taskListApple ? 'Meta+Shift+ArrowUp Meta+Shift+ArrowDown' : 'Control+Shift+ArrowUp Control+Shift+ArrowDown');
             document.addEventListener('keydown', async function(event) {
@@ -713,23 +715,24 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 });
                 if (!rows.length) return;
                 event.preventDefault();
-                if (taskListNavigating) return;
-                var displayedURL = new URL(window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href, location.href);
+                var selectionURL = window.openVibelyNavigationSelectionURL?.();
+                var displayedURL = new URL(selectionURL || (window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href), location.href);
                 var index = rows.findIndex(function(row) { return new URL(row.href).pathname === displayedURL.pathname; });
                 var next = index < 0 ? (event.code === 'ArrowDown' ? 0 : rows.length - 1) : index + (event.code === 'ArrowDown' ? 1 : -1);
                 if (next < 0 || next >= rows.length) return;
                 var builder = document.querySelector('[data-automation-yaml-builder]');
                 if (builder && builder.hasUnsavedAutomationChanges && builder.hasUnsavedAutomationChanges() &&
                     !window.confirm('Discard unsaved automation changes and leave this page?')) return;
-                taskListNavigating = true;
+                var generation = ++taskListNavigationGeneration;
                 try {
                     await window.openVibelyNavigate(rows[next].href);
+                    if (generation !== taskListNavigationGeneration) return;
                     syncActiveRow();
                     var selected = groups.querySelector('[aria-current="page"]');
                     if (selected) window.openVibelyScrollIntoPanel(selected);
                 } catch (_) {
-                    if (window.showToast) window.showToast('Could not open task', 'error');
-                } finally { taskListNavigating = false; }
+                    if (generation === taskListNavigationGeneration && window.showToast) window.showToast('Could not open task', 'error');
+                }
             });
 			searchInput.addEventListener('input', applySidebarSearch);
 			searchInput.addEventListener('keydown', function(e) { if (e.key === 'Escape') { e.preventDefault(); openSearch(false, true); document.getElementById('task-list-search-toggle').focus(); } });
@@ -1327,7 +1330,8 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
             ['htmx:afterSwap', 'htmx:pushedIntoHistory', 'htmx:replacedInHistory', 'htmx:historyRestore', 'htmx:afterSettle'].forEach(function(eventName) {
                 document.body.addEventListener(eventName, syncActiveRow);
             });
-			window.addEventListener('popstate', syncActiveRow);
+			document.addEventListener('openvibely-navigation-selection', syncActiveRow);
+            window.addEventListener('popstate', syncActiveRow);
 			window.addEventListener('resize', function() { setWidth(currentWidth(), false); });
 			function activeProjectID() {
 				var sel = document.getElementById('project-selector');
