@@ -55,7 +55,25 @@ func TestProviderAccountIdentityBadges(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, ProvidersContent(connections).Render(t.Context(), &out))
 	rendered := out.String()
-	require.Equal(t, 2, strings.Count(rendered, "data-provider-account-identity"))
+	root, err := html.Parse(strings.NewReader(rendered))
+	require.NoError(t, err)
+	var badgeCount int
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			for _, attr := range n.Attr {
+				if attr.Key == "data-provider-account-identity" {
+					badgeCount++
+					break
+				}
+			}
+		}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	walk(root)
+	require.Equal(t, 2, badgeCount)
 	require.Contains(t, rendered, "personal@example.com")
 	require.Contains(t, rendered, "Work &lt;account&gt; &amp; team")
 	require.NotContains(t, rendered, "should-not-appear@example.com")
