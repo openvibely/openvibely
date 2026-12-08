@@ -29,7 +29,7 @@ func (f managedAccountTransport) RoundTrip(r *http.Request) (*http.Response, err
 
 func TestManagedRemoteDiscoveryUsesAccountReferenceAndDisconnects(t *testing.T) {
 	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
-	h, _, repo := setupTestHandler(t)
+	h, e, repo := setupTestHandler(t)
 	cfg := &models.LLMConfig{Name: "OV account", Provider: models.ProviderOpenAICompatible, Model: "test"}
 	managedinference.Configure(cfg)
 	cfg.OAuthAccessToken = "ovi_access"
@@ -62,6 +62,47 @@ func TestManagedRemoteDiscoveryUsesAccountReferenceAndDisconnects(t *testing.T) 
 	require.NoError(t, err)
 	require.Len(t, again, 1)
 	require.Equal(t, server.ID, again[0].ID)
+	// Managed entries cannot be customized/deleted, but can be paused and
+	// reconnected without changing their identity or dropping account tokens.
+	request := func(method, path, actor string, form url.Values) *httptest.ResponseRecorder {
+		req := serversRequest(method, path, form)
+		req = req.WithContext(models.WithPrincipal(req.Context(), models.Principal{UserID: actor}))
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+	edit := request(http.MethodPost, "/servers/"+server.ID, models.BootstrapUserID, url.Values{"name": {"Renamed"}, "url": {server.URL}, "enabled": {"true"}})
+	require.Equal(t, http.StatusForbidden, edit.Code, edit.Body.String())
+	deleted := request(http.MethodDelete, "/servers/"+server.ID, models.BootstrapUserID, nil)
+	require.Equal(t, http.StatusForbidden, deleted.Code, deleted.Body.String())
+	disconnected := request(http.MethodPost, "/servers/"+server.ID+"/disconnect", models.BootstrapUserID, nil)
+	require.Equal(t, http.StatusOK, disconnected.Code, disconnected.Body.String())
+	require.Contains(t, disconnected.Body.String(), ">Reconnect</button>")
+	require.NotContains(t, disconnected.Body.String(), ">Edit</button>")
+	require.NotContains(t, disconnected.Body.String(), ">Delete</button>")
+	require.NoError(t, h.syncManagedRemotes(t.Context()))
+	paused, err := h.findSavedServer(t.Context(), server.ID)
+	require.NoError(t, err)
+	require.False(t, paused.Enabled)
+	require.Equal(t, "Hosted", paused.Name)
+	require.Nil(t, h.remoteSessions.get(models.BootstrapUserID, server.ID))
+	forbidden := request(http.MethodPost, "/servers/"+server.ID+"/connect", "another-user", nil)
+	require.Contains(t, []int{http.StatusForbidden, http.StatusNotFound}, forbidden.Code)
+	paused, err = h.findSavedServer(t.Context(), server.ID)
+	require.NoError(t, err)
+	require.False(t, paused.Enabled)
+	connected := request(http.MethodPost, "/servers/"+server.ID+"/connect", models.BootstrapUserID, nil)
+	require.Equal(t, http.StatusOK, connected.Code, connected.Body.String())
+	require.Contains(t, connected.Body.String(), ">Disconnect</button>")
+	require.NotContains(t, connected.Body.String(), ">Edit</button>")
+	require.NotContains(t, connected.Body.String(), ">Delete</button>")
+	require.NoError(t, h.syncManagedRemotes(t.Context()))
+	servers, err = h.loadSavedServers(t.Context())
+	require.NoError(t, err)
+	require.Len(t, servers, 1)
+	require.Equal(t, server.ID, servers[0].ID)
+	require.True(t, servers[0].Enabled)
+	require.NotNil(t, h.remoteSessions.get(models.BootstrapUserID, server.ID))
 	// Ordinary token rotation must be observed by the next request, without copying credentials.
 	ok, err := repo.UpdateLinkedOAuthConnectionTokensIfRevision(t.Context(), cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, cfg.Provider, "ovi_rotated", "refresh-rotated", cfg.OAuthExpiresAt)
 	require.NoError(t, err)
