@@ -1374,6 +1374,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	h.SetProjectAccessService(projectAccessSvc)
 	h.SetRemote(remoteHub, remoteExecutor)
 	h.StartRemoteRestore(srvCtx)
+	h.StartManagedRemotes(srvCtx)
 	h.SetRunIdentityStore(stores.RunIdentities)
 	e.Use(h.AuthMiddleware())
 	llmSvc.SetAgentRepo(agentRepo)

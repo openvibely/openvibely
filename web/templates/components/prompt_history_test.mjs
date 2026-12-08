@@ -167,6 +167,26 @@ try {
             assert.equal(requests.filter(x=>x.mode==='index').length,2,'return uses the complete cached index');
             assert.equal(await evaluate('window.cachedRailVisible'),true,'cached rail is visible before the first paint');
         }
+        const accentFrames = await evaluate(`new Promise(async resolve=>{
+            const m=document.getElementById('${surface}');
+            const expected=()=>Array.from(m.querySelectorAll('[data-execution-pair]')).filter(node=>{
+                const r=node.getBoundingClientRect(),b=m.getBoundingClientRect();
+                return r.bottom>b.top+16&&r.top<b.bottom&&r.height>0;
+            }).map(node=>node.dataset.execId+':0');
+            const frames=[];
+            // Reopen a cached pane after its observer has reported it hidden.
+            m.parentElement.style.display="none";
+            await new Promise(r=>setTimeout(r,60));
+            m.parentElement.style.display="";
+            let remaining=8;
+            function sample(){
+                frames.push({expected:expected(),actual:Array.from(document.querySelectorAll('.ov-prompt-marker[aria-current="true"]')).map(n=>n.dataset.promptId)});
+                if(--remaining)requestAnimationFrame(sample);else resolve(frames);
+            }
+            requestAnimationFrame(sample);
+        })`);
+        assert.ok(accentFrames.every(f=>JSON.stringify(f.actual)===JSON.stringify(f.expected)),
+            'reopened transcript must keep its visible accents: '+JSON.stringify(accentFrames));
         for (const missing of [18,17]) {
             await evaluate(`window.lastToast='';document.querySelectorAll('.ov-prompt-marker')[${missing}].click()`);
             await new Promise(r=>setTimeout(r,200));

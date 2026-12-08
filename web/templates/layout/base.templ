@@ -4671,11 +4671,24 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 
                     // One owner for full-page fragment navigation, including sidebar links.
                     let currentPageRequest = null;
+                    let pageNavigationGeneration = 0;
+                    window.openVibelyNavigationGeneration = function() { return pageNavigationGeneration; };
+                    let pendingSelectionURL = null;
+                    window.openVibelyNavigationSelectionURL = function() { return pendingSelectionURL; };
+                    function syncNavigationSelection(url) {
+                        pendingSelectionURL = url;
+                        document.dispatchEvent(new CustomEvent('openvibely-navigation-selection'));
+                    }
+                    ['htmx:pushedIntoHistory', 'htmx:replacedInHistory', 'htmx:historyRestore'].forEach(function(name) {
+                        document.addEventListener(name, function() { syncNavigationSelection(null); });
+                    });
                     // Capture runs before HTMX restores cached history or starts a
                     // cache-miss request. A late response must not replace history.
                     if (window.addEventListener) window.addEventListener('popstate', function() {
                         const previous = currentPageRequest;
                         currentPageRequest = null;
+                        pageNavigationGeneration++;
+                        syncNavigationSelection(null);
                         if (previous && previous.readyState !== 4) previous.abort();
                     }, true);
                     document.addEventListener('htmx:beforeRequest', function(event) {
@@ -4683,6 +4696,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                         if (event.defaultPrevented || !detail.target || detail.target.id !== 'main-content') return;
                         const previous = currentPageRequest;
                         currentPageRequest = detail.xhr;
+                        pageNavigationGeneration++;
+                        // Set intent before aborting the previous request or mounting a
+                        // cached view. Only this request may subsequently settle it.
+                        if (detail.requestConfig?.verb === 'get') {
+                            syncNavigationSelection(new URL(detail.pathInfo?.finalRequestPath || detail.requestConfig.path, location.href).href);
+                        }
                         if (previous && previous !== detail.xhr && previous.readyState !== 4) previous.abort();
                         const cached = window.showCachedThreadNavigation && window.showCachedThreadNavigation(detail);
                         const path = new URL(detail.pathInfo?.finalRequestPath || detail.requestConfig?.path || '', location.href).pathname;
@@ -4701,8 +4720,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                         }
                     });
                     document.addEventListener('htmx:afterRequest', function(event) {
-                        if (event.detail.xhr === currentPageRequest && !event.detail.successful) {
-                            // Failed navigation leaves the existing page active.
+                        if (event.detail.xhr !== currentPageRequest) return;
+                        // The request no longer owns selection. Follow the displayed page
+                        // again, including later workspace/history changes. An aborted
+                        // older request must not clear a newer request's selection.
+                        syncNavigationSelection(null);
+                        if (!event.detail.successful) {
                             clearPageLoading();
                         }
                     });

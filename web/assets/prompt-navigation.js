@@ -43,16 +43,11 @@
         let disposed = false, current = null, highlighted = null, widthTarget = null, pointerY = null, pointerInRail = false;
         const history = window.createPromptHistory?.(messages, () => refresh());
         const identities = new WeakMap();
-        const visibleTargets = new Set(), observedTargets = new Set();
-        let intersectionReady = false;
-        const intersection = new IntersectionObserver(records => {
-            intersectionReady = true;
-            records.forEach(record => {
-                if (record.isIntersecting) visibleTargets.add(record.target);
-                else visibleTargets.delete(record.target);
-            });
-            schedule();
-        }, {root: messages, rootMargin: '-16px 0px 0px 0px'});
+        const observedTargets = new Set();
+        // Observer notifications wake the rail when content moves, but their
+        // geometry can predate scroll restoration or a cached pane reopening.
+        const intersection = new IntersectionObserver(() => schedule(),
+            {root: messages, rootMargin: '-16px 0px 0px 0px'});
         const observer = new MutationObserver(records => {
             // Output tokens and virtual assistant rows do not change the index.
             if (records.some(record => record.type === 'attributes' || record.target.parentElement?.closest(userSelector) || record.target.closest?.(userSelector) ||
@@ -298,7 +293,7 @@
             }
             const targets = new Set(entries.map(entry => entry.region).filter(Boolean));
             observedTargets.forEach(target => {
-                if (!targets.has(target)) { intersection.unobserve(target); observedTargets.delete(target); visibleTargets.delete(target); }
+                if (!targets.has(target)) { intersection.unobserve(target); observedTargets.delete(target); }
             });
             targets.forEach(target => {
                 if (!observedTargets.has(target)) { observedTargets.add(target); intersection.observe(target); }
@@ -327,16 +322,14 @@
             const bounds = messages.getBoundingClientRect();
             const available = messages.getClientRects().length && bounds.width && bounds.height &&
                 !messages.closest('[data-workspace-hidden="true"]') && !messages.hasAttribute('data-transcript-hydrating');
+            if (!available || !entries.length) { nav.hidden = true; hidePreview(); return; }
             const visible = entries.filter(entry => {
-                if (intersectionReady) return visibleTargets.has(entry.region);
                 const rect = entry.region?.getBoundingClientRect();
                 return rect && rect.bottom > bounds.top + 16 && rect.top < bounds.bottom && rect.height > 0;
             });
             // Set before revealing: the layout reads below would otherwise animate markers from idle.
             entries.forEach(entry => entry.marker.setAttribute('aria-current', String(visible.includes(entry))));
-            // Initial geometry supplies the current tick before the observer reports.
-            nav.hidden = !available || !entries.length;
-            if (nav.hidden) { hidePreview(); return; }
+            nav.hidden = false;
             // Show markers only when the transcript has room for a gutter.
             const first = entries.find(entry => entry.region)?.region.getBoundingClientRect();
             const hostBounds = host.getBoundingClientRect();

@@ -22,7 +22,9 @@ func TestBrowserFunctional_VideoAttachmentPreviewStableLayout(t *testing.T) {
 	var once sync.Once
 	release := func() { once.Do(func() { close(ready) }) }
 	defer release()
-	fixture, err := filepath.Abs("../../../internal/service/testdata/computer-media/h264-aac.mp4")
+	// Use a codec supported by both Chrome and Chromium; this exercises layout,
+	// not the optional H.264/AAC support covered by the computer image tests.
+	fixture, err := filepath.Abs("testdata/video-preview.webm")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,12 +33,15 @@ func TestBrowserFunctional_VideoAttachmentPreviewStableLayout(t *testing.T) {
 			return
 		}
 		switch r.URL.Path {
+		case "/events/ws":
+			serveBrowserLiveFixture(w, r, nil)
+			return
 		case "/release":
 			release()
 			return
 		case "/chat/attachments/clip/download":
 			if r.URL.Query().Has("view") {
-				_ = components.FilePreview("recording.mov", "video", "", r.URL.Path).Render(r.Context(), w)
+				_ = components.FilePreview("recording.webm", "video", "", r.URL.Path).Render(r.Context(), w)
 				return
 			}
 			select {
@@ -51,7 +56,7 @@ func TestBrowserFunctional_VideoAttachmentPreviewStableLayout(t *testing.T) {
 			return
 		case "/":
 			child := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
-				return components.ChatBubbleWithAttachments("User", "Attached video", []models.ChatAttachment{{ID: "clip", FileName: "Screen Recording with a long filename.mov", MediaType: "video/quicktime", FileSize: 4096}}, "project").Render(ctx, w)
+				return components.ChatBubbleWithAttachments("User", "Attached video", []models.ChatAttachment{{ID: "clip", FileName: "Screen Recording with a long filename.webm", MediaType: "video/webm", FileSize: 4096}}, "project").Render(ctx, w)
 			})
 			_ = layout.Base("Video", nil, "project").Render(templ.WithChildren(r.Context(), child), w)
 		default:
