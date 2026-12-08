@@ -678,7 +678,9 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 layoutTaskPreviews();
 			}
 			function syncActiveRow() {
-				var m = window.location.pathname.match(/^\/tasks\/([^/]+)$/);
+				// Cached threads mount before the server response commits browser history.
+                var displayedURL = new URL(window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href);
+				var m = displayedURL.pathname.match(/^\/tasks\/([^/]+)$/);
 				var id = m ? m[1] : '';
 				groups.querySelectorAll('[data-task-list-row]').forEach(function(row) {
 					if (row.getAttribute('data-task-list-row') === id) row.setAttribute('aria-current', 'page');
@@ -1320,7 +1322,11 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				focusedTaskRow = null;
 				if (row && (document.activeElement === document.body || !document.activeElement)) row.focus({preventScroll: true});
 			});
-			document.body.addEventListener('htmx:afterSettle', syncActiveRow);
+			// Match the displayed content before the next paint, including cached
+            // previews and history restores, without waiting for network or settling.
+            ['htmx:afterSwap', 'htmx:pushedIntoHistory', 'htmx:replacedInHistory', 'htmx:historyRestore', 'htmx:afterSettle'].forEach(function(eventName) {
+                document.body.addEventListener(eventName, syncActiveRow);
+            });
 			window.addEventListener('popstate', syncActiveRow);
 			window.addEventListener('resize', function() { setWidth(currentWidth(), false); });
 			function activeProjectID() {

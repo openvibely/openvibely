@@ -106,6 +106,9 @@ func (s sessionRecognition) verificationError() error {
 
 func (h *Handler) recognizeSession(request *http.Request, now time.Time) sessionRecognition {
 	if h.authMode == auth.AuthModeHostedSSO {
+		if request.Header.Get("Authorization") != "" {
+			return h.recognizeHostedAccount(request, now)
+		}
 		cookie, err := request.Cookie(auth.DefaultCookieName)
 		if err != nil {
 			if errors.Is(err, http.ErrNoCookie) {
@@ -192,6 +195,9 @@ func (h *Handler) AuthMiddleware() echo.MiddlewareFunc {
 				return next(c)
 			}
 
+			if c.Request().Header.Get("Authorization") != "" {
+				return echo.NewHTTPError(http.StatusUnauthorized, "Account authorization required")
+			}
 			nextURL := authNextURL(c.Request())
 			loginURL := auth.RedirectURL(nextURL)
 			if h.authMode == auth.AuthModeHostedSSO {
