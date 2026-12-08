@@ -185,7 +185,7 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 }
 
 func TestBrowserFunctional_RailReconnectRefreshesProviderCards(t *testing.T) {
-	for _, outcome := range []string{"success", "network-failure", "navigation", "menu-refresh", "menu-reconnect", "menu-signout", "manual-rail", "manual-card", "manual-join-cancel", "manual-join-success"} {
+	for _, outcome := range []string{"success", "network-failure", "navigation", "menu-refresh", "menu-reconnect", "menu-signout", "manual-rail", "manual-card", "manual-join-cancel", "manual-join-success", "manual-card-refresh", "manual-card-refresh-cancel"} {
 		t.Run(outcome, func(t *testing.T) { testRailReconnectProviderCards(t, outcome) })
 	}
 }
@@ -277,12 +277,24 @@ func testRailReconnectProviderCards(t *testing.T, outcome string) {
 		b.waitFor("old error visible", `String(document.querySelector('[data-provider-card="openai"]').textContent.includes('Sign-in expired'))`, "true")
 		if manual {
 			b.evaluate(`window.beforeURL=location.href;window.open=()=>({opener:null,location:{href:''},closed:false,close(){this.closed=true}});'setup'`)
-			if outcome == "manual-card" {
+			if strings.HasPrefix(outcome, "manual-card") {
 				b.evaluate(`document.querySelector('[data-provider-card="openai"] button[onclick*="ovProviderReconnect"]').click();'start'`)
 			} else {
 				b.evaluate(`document.querySelector('[data-key="openai"]').click();document.querySelector('#rail-account-popup [data-action="reconnect"]').click();'start'`)
 			}
 			b.waitFor("callback row", `String(!!document.querySelector('[data-reconnect-callback]'))`, "true")
+			if strings.HasPrefix(outcome, "manual-card-refresh") {
+				b.evaluate(`window.pendingCallback=document.querySelector('[data-reconnect-callback]');window.pendingCallback.querySelector('input').value='http://localhost/callback?code=unfinished';window.originalCards=document.getElementById('providers-container');document.querySelector('form[action="/providers/openai/refresh"]').requestSubmit();'refresh cards'`)
+				b.waitFor("cards replaced", `String(document.getElementById('providers-container')!==window.originalCards)`, "true")
+				b.waitFor("callback restored", `String(document.querySelector('[data-provider-card="openai"] [data-reconnect-callback]')===window.pendingCallback && window.pendingCallback.isConnected && window.pendingCallback.querySelector('input').value==='http://localhost/callback?code=unfinished')`, "true")
+				b.waitFor("replacement reconnect busy", `String(document.querySelector('[data-provider-card="openai"] button[onclick*="ovProviderReconnect"]').disabled)`, "true")
+				if outcome == "manual-card-refresh-cancel" {
+					b.evaluate(`window.pendingCallback.querySelector('[aria-label="Cancel sign-in"]').click();'cancel restored sign-in'`)
+					b.waitFor("restored sign-in cancelled", `String(!window.ovDirectReconnect.get('openai') && !document.querySelector('[data-reconnect-callback]') && !document.querySelector('[data-provider-card="openai"] button[onclick*="ovProviderReconnect"]').disabled)`, "true")
+					return
+				}
+				b.evaluate(`window.cardsBeforeSave=document.getElementById('providers-container');'track save refresh'`)
+			}
 			if outcome == "manual-rail" {
 				b.evaluate(`window.callbackInput=document.querySelector('[data-reconnect-callback] input');window.callbackInput.value='http://localhost/callback?code=typing&state=state';window.callbackInput.focus();window.callbackInput.setSelectionRange(7,16);window.callbackBlurred=false;window.callbackInput.addEventListener('blur',()=>window.callbackBlurred=true);document.dispatchEvent(new CustomEvent('openvibely:reconnect-progress'));'redraw while typing'`)
 				b.waitFor("callback focus survives redraw", `String(document.activeElement===window.callbackInput && !window.callbackBlurred && window.callbackInput.selectionStart===7 && window.callbackInput.selectionEnd===16 && window.callbackInput.value==='http://localhost/callback?code=typing&state=state')`, "true")
@@ -311,6 +323,9 @@ func testRailReconnectProviderCards(t *testing.T, outcome string) {
 				b.waitFor("joined control released after save", `String(!window.cardReconnect.disabled)`, "true")
 			}
 			b.waitFor("updated card", `document.querySelector('[data-provider-card="openai"]').dataset.providerName`, "Reconnected account")
+			if outcome == "manual-card-refresh" {
+				b.waitFor("save refreshes replacement cards", `String(document.getElementById('providers-container')!==window.cardsBeforeSave)`, "true")
+			}
 			b.waitFor("callback removed", `String(!document.querySelector('[data-reconnect-callback]'))`, "true")
 			b.waitFor("no navigation or modal", `String(location.href===window.beforeURL && !document.querySelector('dialog[open]'))`, "true")
 			if outcome == "manual-rail" {
