@@ -6,7 +6,6 @@ import (
 	"github.com/openvibely/openvibely/internal/llm/contextlimits"
 	llmcustomauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	"github.com/openvibely/openvibely/internal/models"
-	geminiclient "github.com/openvibely/openvibely/pkg/gemini_client"
 	"net/http"
 	"strings"
 )
@@ -136,8 +135,11 @@ func (h *Handler) GetProviderSettings(c echo.Context) error {
 		}
 	}
 	accountType := "personal"
-	if cfgType := geminiclient.OAuthAuthMethod(anchor.OAuthRefreshToken); anchor.Provider == models.ProviderGemini && cfgType == "gcp" {
-		accountType = "business"
+	if anchor.Provider == models.ProviderGemini {
+		accountType, err = h.savedGeminiAccountType(ctx, anchor)
+		if err != nil {
+			return err
+		}
 	}
 	return c.JSON(200, map[string]any{"guest": anchor.IsManagedGuest(), "account_label": accountLabel, "auth_method": anchor.AuthMethod, "gemini_account_type": accountType, "name": p.Name, "api_key": key, "base_url": endpoint, "oauth_connection_id": anchor.OAuthConnectionID, "connected": anchor.HasValidOAuthToken(), "models": items})
 }

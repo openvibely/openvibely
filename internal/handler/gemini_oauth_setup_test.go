@@ -173,11 +173,17 @@ func TestGeminiModelSetupMergesSameGoogleUser(t *testing.T) {
 
 func TestGeminiProviderReconnectPreservesAccountType(t *testing.T) {
 	t.Setenv("OAUTH_REDIRECT_MODE", "localhost_manual")
-	for _, tc := range []struct{ name, saved, requested, want string }{
-		{"personal", "personal", "", "personal"},
-		{"business", "business", "", "business"},
-		{"explicit personal", "business", "personal", "personal"},
-		{"explicit business", "personal", "business", "business"},
+	for _, tc := range []struct {
+		name, saved, requested, want string
+		signout                      bool
+	}{
+		{"personal", "personal", "", "personal", false},
+		{"business", "business", "", "business", false},
+		{"explicit personal", "business", "personal", "personal", false},
+		{"explicit business", "personal", "business", "business", false},
+		{"signed out personal", "personal", "", "personal", true},
+		{"signed out business", "business", "", "business", true},
+		{"signed out explicit personal", "business", "personal", "personal", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, e, repo := setupTestHandler(t)
@@ -188,6 +194,20 @@ func TestGeminiProviderReconnectPreservesAccountType(t *testing.T) {
 			provider, err := repo.AttachProviderConnection(t.Context(), cfg.ID, "Google account")
 			require.NoError(t, err)
 			providerID := provider.ID
+			if tc.signout {
+				req := httptest.NewRequest(http.MethodPost, "/models/"+cfg.ID+"/oauth/disconnect", nil)
+				req.Header.Set("Accept", "application/json")
+				rec := httptest.NewRecorder()
+				e.ServeHTTP(rec, req)
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				cfg.OAuthRefreshToken = ""
+				details := httptest.NewRecorder()
+				e.ServeHTTP(details, httptest.NewRequest(http.MethodGet, "/providers/"+providerID+"/settings", nil))
+				require.Equal(t, http.StatusOK, details.Code, details.Body.String())
+				var settings map[string]any
+				require.NoError(t, json.Unmarshal(details.Body.Bytes(), &settings))
+				require.Equal(t, tc.saved, settings["gemini_account_type"])
+			}
 			form := url.Values{"provider_connection_id": {providerID}}
 			if tc.requested != "" {
 				form.Set("gemini_account_type", tc.requested)
