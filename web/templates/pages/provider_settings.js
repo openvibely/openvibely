@@ -51,41 +51,16 @@
     catch (error) { window.showToast?.(error.message, 'error'); }
     finally { form._providerBusy = false; button.disabled = false; }
   };
-  api.Reconnect = async function(button) {
-    if (button.disabled) return;
-    button.disabled = true;
-    const popup = root.dataset.desktop === 'true' ? null : window.open('about:blank', '_blank');
-    if (popup) popup.opener = null;
-    let session;
-    try {
-      const flow = await request('/models/oauth/setup', {method:'POST', body:new URLSearchParams({provider_connection_id:button.dataset.providerId})});
-      session = flow.session_id;
-      if (flow.opened) popup?.close();
-      else {
-        if (!popup) throw Error('Allow pop-ups, then reconnect again.');
-        popup.location.href = flow.authorization_url;
-      }
-      const deadline = Date.now() + 10 * 60 * 1000;
-      while (button.isConnected) {
-        const result = await request('/models/oauth/setup/status', {headers:{'X-Model-OAuth-Setup':session}});
-        if (!button.isConnected) break;
-        if (result.connected) {
-          await saveAction('/providers/' + encodeURIComponent(button.dataset.providerId) + '/oauth', new URLSearchParams({oauth_setup_session:session, oauth_connection_id:flow.connection_id || ''}));
-          session = null;
-          return;
-        }
-        if (popup?.closed) break;
-        if (Date.now() >= deadline) throw Error('Sign-in timed out. Reconnect to try again.');
-        await new Promise(resolve => setTimeout(resolve, 1000));
-      }
-    } catch (error) { popup?.close(); window.showToast?.(error.message, 'error'); }
-    finally {
-      if (session) {
-        popup?.close();
-        fetch(actionURL('/models/oauth/setup'), {method:'DELETE', headers:{'X-Model-OAuth-Setup':session}}).catch(() => {});
-      }
-      button.disabled = false;
-    }
+  api.AccountsChanged = accountsChanged;
+  api.Reconnect = function(button) {
+    return window.ovDirectReconnect.start({
+      id: button.dataset.providerId, url: actionURL, desktop: root.dataset.desktop === 'true',
+      changed: entry => {
+        button.disabled = !!entry;
+        if (entry?.row && button.isConnected) button.closest('.card-body')?.append(entry.row);
+      },
+      saved: accountsChanged,
+    });
   };
   const status = (form, message) => {
     const connected = message === 'Connected' || message === 'Connected. Save to apply.' || (form._existingConnection && form._connected);

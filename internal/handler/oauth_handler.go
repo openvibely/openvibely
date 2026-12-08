@@ -485,7 +485,7 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 			}
 		}
 		c.Response().Header().Set("Cache-Control", "no-store")
-		return c.JSON(http.StatusOK, map[string]any{"session_id": setupID, "authorization_url": authURLFull, "opened": h.desktopMode, "connection_id": agent.OAuthConnectionID, "revision": fmt.Sprint(agent.OAuthConfigRevision)})
+		return c.JSON(http.StatusOK, map[string]any{"session_id": setupID, "authorization_url": authURLFull, "opened": h.desktopMode, "manual_callback": useLocalManualMode, "connection_id": agent.OAuthConnectionID, "revision": fmt.Sprint(agent.OAuthConfigRevision)})
 	}
 
 	applog.Infof("[handler] OAuthInitiate redirecting to OAuth for config=%s provider=%s callback=%s port=%d public_callback=%t", id, agent.Provider, redirectURI, portForLog, usePublicCallback)

@@ -87,7 +87,7 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 				return
 			}
 			r.ParseForm()
-			json.NewEncoder(w).Encode(map[string]any{"session_id": "setup", "connection_id": "oauth-account", "authorization_url": "https://example.test/sign-in", "opened": r.FormValue("provider_connection_id") == "gemini"})
+			json.NewEncoder(w).Encode(map[string]any{"session_id": "setup", "connection_id": "oauth-account", "authorization_url": "https://example.test/sign-in", "opened": r.FormValue("provider_connection_id") == "gemini", "manual_callback": r.FormValue("provider_connection_id") == "openai"})
 		case "/models/oauth/setup/status":
 			json.NewEncoder(w).Encode(map[string]any{"connected": true})
 		default:
@@ -102,7 +102,7 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 					}
 					return
 				}
-				if r.URL.Path == "/providers/"+p.ID+"/settings" {
+				if r.URL.Path == "/providers/"+p.ID+"/oauth" {
 					if r.URL.Query().Get("project_id") != "project" {
 						t.Error("settings request lost project scope")
 					}
@@ -138,35 +138,40 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 	runComposerFocusCDP(t, chrome, server.URL, "rail-inline-reconnect", func(b *composerFocusCDP) {
 		b.waitFor("accounts ready", `String(document.querySelectorAll('.rail-account').length===4)`, "true")
 		b.evaluate(`window.modelUpdates=0;document.addEventListener('openvibely:provider-models-updated',()=>window.modelUpdates++);window.beforePage=document.getElementById('main-content');window.beforeURL=location.href;window.draft=document.querySelector('#chat-form textarea');window.draft.value='Keep this draft';window.openCount=0;window.open=()=>{window.openCount++;return {opener:null,location:{href:''},close(){}}};'setup'`)
+		b.evaluate(`window.realFetch=window.fetch;window.allowConnect=false;window.fetch=(path,options)=>String(path).includes('/models/oauth/setup/status')&&!window.allowConnect?Promise.resolve({ok:true,json:async()=>({connected:false})}):window.realFetch(path,options);window.showToast=(message)=>window.lastError=message;'hold completion'`)
 		for _, p := range providers {
+			b.evaluate(`window.allowConnect=false;'hold sign-in'`)
 			if p.ID == "gemini" {
 				b.evaluate(`document.documentElement.dataset.openvibelyRuntime='desktop';window.opensBefore=window.openCount;'desktop'`)
 			} else {
 				b.evaluate(`document.documentElement.removeAttribute('data-openvibely-runtime');'browser'`)
 			}
 			b.evaluate(`document.querySelector('[data-key="` + p.ID + `"]').click();document.querySelector('#rail-account-popup [data-action="reconnect"]').click();'reconnect'`)
-			b.waitFor("inline editor "+p.ID, `String(!!document.querySelector('#provider-edit-`+p.ID+`[open]') && document.querySelector('#provider-edit-`+p.ID+` [data-provider-status]')?.textContent==='Connected. Save to apply.')`, "true")
-			b.waitFor("page preserved during sign in "+p.ID, `String(document.getElementById('main-content')===window.beforePage && location.href===window.beforeURL && window.draft.isConnected && window.draft.value==='Keep this draft')`, "true")
 			if p.ID == "openai" {
-				b.evaluate(`document.getElementById('provider-edit-openai').close();'cancel'`)
-				b.waitFor("cancel removes mounted editor", `String(!document.querySelector('[data-provider-modal-host]'))`, "true")
-				b.waitFor("cancel does not refresh models", `String(window.modelUpdates)`, "0")
-				b.evaluate(`document.querySelector('[data-key="openai"]').click();document.querySelector('#rail-account-popup [data-action="reconnect"]').click();'reopen'`)
-				b.waitFor("reopened editor connected", `String(document.querySelector('#provider-edit-openai [data-provider-status]')?.textContent==='Connected. Save to apply.')`, "true")
+				b.waitFor("manual row", `String(!!document.querySelector('#rail-account-popup [data-reconnect-callback]'))`, "true")
+				b.evaluate(`document.querySelector('#rail-account-popup input').value='http://localhost/callback?code=keep&state=keep';document.querySelector('[data-key="openai"]').click();document.querySelector('[data-key="openai"]').click();'reopen'`)
+				b.waitFor("callback preserved", `document.querySelector('#rail-account-popup input').value`, "http://localhost/callback?code=keep&state=keep")
+				b.evaluate(`document.querySelector('#rail-account-popup [aria-label="Cancel sign-in"]').click();'cancel'`)
+				b.waitFor("cancel clears session", `String(!window.ovDirectReconnect.get('openai'))`, "true")
+				b.waitFor("cancel no model update", `String(window.modelUpdates)`, "0")
+				b.evaluate(`window.allowConnect=true;document.querySelector('#rail-account-popup [data-action="reconnect"]').click();'retry'`)
+				b.waitFor("save error", `String(window.lastError || "")`, "Temporary save failure")
+				b.waitFor("failure clears session", `String(!window.ovDirectReconnect.get('openai'))`, "true")
+				b.waitFor("failure no model update", `String(window.modelUpdates)`, "0")
+				b.evaluate(`document.querySelector('#rail-account-popup [data-action="reconnect"]').click();'retry save'`)
 			}
+			if p.ID != "openai" {
+				b.waitFor("automatic sign-in closes popover before completion", `String(document.getElementById('rail-account-popup').hidden && !!window.ovDirectReconnect.get('`+p.ID+`'))`, "true")
+				b.evaluate(`window.allowConnect=true;'finish browser sign-in'`)
+			}
+			b.waitFor("new provider models "+p.ID, `String(!!document.querySelector('#chat-form li[data-value="new-`+p.ID+`"]'))`, "true")
+			b.waitFor("popover closes on completion", `String(document.getElementById('rail-account-popup').hidden)`, "true")
+			b.waitFor("no editor", `String(!document.querySelector('dialog[open]'))`, "true")
+			b.waitFor("selection preserved", `document.querySelector('#chat-form .chat-model-select').dataset.currentValue`, "base")
+			b.waitFor("page preserved", `String(document.getElementById('main-content')===window.beforePage && location.href===window.beforeURL && window.draft.isConnected && window.draft.value==='Keep this draft')`, "true")
 			if p.ID == "gemini" {
-				b.waitFor("desktop uses server browser opener", `String(window.openCount===window.opensBefore)`, "true")
+				b.waitFor("desktop opener", `String(window.openCount===window.opensBefore)`, "true")
 			}
-			b.click(`#provider-edit-` + p.ID + ` [data-provider-save]`)
-			if p.ID == "openai" {
-				b.waitFor("save failure displayed", `document.querySelector('#provider-edit-openai [data-provider-error]').textContent`, "Temporary save failure")
-				b.waitFor("failed save does not refresh models", `String(window.modelUpdates)`, "0")
-				b.click(`#provider-edit-openai [data-provider-save]`)
-			}
-			b.waitFor("new provider models available "+p.ID, `String(!!document.querySelector('#chat-form li[data-value="new-`+p.ID+`"]'))`, "true")
-			b.waitFor("selection preserved "+p.ID, `document.querySelector('#chat-form .chat-model-select').dataset.currentValue`, "base")
-			b.waitFor("save closes editor "+p.ID, `String(!document.querySelector('[data-provider-modal-host]') && document.querySelector('[data-key="`+p.ID+`"]').dataset.needsReauth==='false')`, "true")
-			b.waitFor("page preserved after save "+p.ID, `String(document.getElementById('main-content')===window.beforePage && location.href===window.beforeURL && window.draft.isConnected && window.draft.value==='Keep this draft')`, "true")
 		}
 		mu.Lock()
 		defer mu.Unlock()
@@ -174,13 +179,13 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 			t.Errorf("saved %d providers, want 4", len(saved))
 		}
 		if cancelled == 0 {
-			t.Error("closing editor did not cancel staged sign-in")
+			t.Error("cancel did not clean up staged sign-in")
 		}
 	})
 }
 
 func TestBrowserFunctional_RailReconnectRefreshesProviderCards(t *testing.T) {
-	for _, outcome := range []string{"success", "network-failure", "navigation", "menu-refresh", "menu-reconnect", "menu-signout"} {
+	for _, outcome := range []string{"success", "network-failure", "navigation", "menu-refresh", "menu-reconnect", "menu-signout", "manual-rail", "manual-card"} {
 		t.Run(outcome, func(t *testing.T) { testRailReconnectProviderCards(t, outcome) })
 	}
 }
@@ -189,6 +194,8 @@ func testRailReconnectProviderCards(t *testing.T, outcome string) {
 	chrome := chatNavigationChromePath(t)
 	var mu sync.Mutex
 	saved := false
+	manual := strings.HasPrefix(outcome, "manual-")
+	completed := !manual
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -245,9 +252,21 @@ func testRailReconnectProviderCards(t *testing.T, outcome string) {
 			}
 			json.NewEncoder(w).Encode(map[string]any{"name": "OpenAI", "auth_method": "oauth", "oauth_connection_id": "existing", "connected": false, "models": []any{}})
 		case "/models/oauth/setup":
-			json.NewEncoder(w).Encode(map[string]any{"session_id": "setup", "connection_id": "account", "authorization_url": "https://example.test/sign-in"})
+			json.NewEncoder(w).Encode(map[string]any{"session_id": "setup", "connection_id": "account", "authorization_url": "https://example.test/sign-in", "manual_callback": manual})
+		case "/models/oauth/manual-complete":
+			var body struct {
+				URL string `json:"callback_url"`
+			}
+			json.NewDecoder(r.Body).Decode(&body)
+			if !strings.Contains(body.URL, "code=valid") {
+				w.WriteHeader(400)
+				json.NewEncoder(w).Encode(map[string]string{"error": "Invalid callback URL"})
+				return
+			}
+			completed = true
+			json.NewEncoder(w).Encode(map[string]bool{"connected": true})
 		case "/models/oauth/setup/status":
-			json.NewEncoder(w).Encode(map[string]any{"connected": true})
+			json.NewEncoder(w).Encode(map[string]any{"connected": completed})
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
@@ -256,6 +275,26 @@ func testRailReconnectProviderCards(t *testing.T, outcome string) {
 	runComposerFocusCDP(t, chrome, server.URL+"/providers?project_id=project", "rail-provider-cards", func(b *composerFocusCDP) {
 		b.waitFor("account ready", `String(!!document.querySelector('.rail-account'))`, "true")
 		b.waitFor("old error visible", `String(document.querySelector('[data-provider-card="openai"]').textContent.includes('Sign-in expired'))`, "true")
+		if manual {
+			b.evaluate(`window.beforeURL=location.href;window.open=()=>({opener:null,location:{href:''},closed:false,close(){this.closed=true}});'setup'`)
+			if outcome == "manual-card" {
+				b.evaluate(`document.querySelector('[data-provider-card="openai"] button[onclick*="ovProviderReconnect"]').click();'start'`)
+			} else {
+				b.evaluate(`document.querySelector('[data-key="openai"]').click();document.querySelector('#rail-account-popup [data-action="reconnect"]').click();'start'`)
+			}
+			b.waitFor("callback row", `String(!!document.querySelector('[data-reconnect-callback]'))`, "true")
+			b.evaluate(`window.callbackRow=document.querySelector('[data-reconnect-callback]');window.callbackRow.querySelector('input').value='http://localhost/callback?code=bad';window.callbackRow.requestSubmit();'invalid'`)
+			b.waitFor("callback error", `window.callbackRow.querySelector('p').textContent`, "Invalid callback URL")
+			b.waitFor("retry enabled", `String(!window.callbackRow.querySelector('[type=submit]').disabled)`, "true")
+			b.evaluate(`window.callbackRow.querySelector('input').value='http://localhost/callback?code=valid&state=state';window.callbackRow.requestSubmit();'finish'`)
+			b.waitFor("updated card", `document.querySelector('[data-provider-card="openai"]').dataset.providerName`, "Reconnected account")
+			b.waitFor("callback removed", `String(!document.querySelector('[data-reconnect-callback]'))`, "true")
+			b.waitFor("no navigation or modal", `String(location.href===window.beforeURL && !document.querySelector('dialog[open]'))`, "true")
+			if outcome == "manual-rail" {
+				b.waitFor("popover closed", `String(document.getElementById('rail-account-popup').hidden)`, "true")
+			}
+			return
+		}
 		if strings.HasPrefix(outcome, "menu-") {
 			b.evaluate(`window.beforeURL=location.href;window.beforeMain=document.getElementById('main-content');window.open=()=>({opener:null,location:{href:''},close(){}});window.editorOpened=false;document.addEventListener('focusin',()=>{if(document.querySelector('.provider-settings-modal[open]'))window.editorOpened=true});'setup'`)
 			if outcome == "menu-reconnect" {
@@ -273,10 +312,7 @@ func testRailReconnectProviderCards(t *testing.T, outcome string) {
 			return
 		}
 
-		b.evaluate(`window.beforeURL=location.href;window.beforeMain=document.getElementById('main-content');window.open=()=>({opener:null,location:{href:''},close(){}});document.querySelector('[data-key="openai"]').click();document.querySelector('#rail-account-popup [data-action="reconnect"]').click();'reconnect'`)
-		b.waitFor("connected", `document.querySelector('#provider-edit-openai [data-provider-status]').textContent`, "Connected. Save to apply.")
-		b.evaluate(`window.originalAjax=window.htmx.ajax;window.htmx.ajax=(...args)=>new Promise((resolve,reject)=>{window.finishCardRefresh=()=>resolve(window.originalAjax(...args));window.failCardRefresh=reject});window.unhandledRefreshError=false;window.addEventListener('unhandledrejection',()=>window.unhandledRefreshError=true);'hold card refresh'`)
-		b.click(`#provider-edit-openai [data-provider-save]`)
+		b.evaluate(`window.beforeURL=location.href;window.beforeMain=document.getElementById('main-content');window.open=()=>({opener:null,location:{href:''},close(){}});window.originalAjax=window.htmx.ajax;window.htmx.ajax=(...args)=>new Promise((resolve,reject)=>{window.finishCardRefresh=()=>resolve(window.originalAjax(...args));window.failCardRefresh=reject});window.unhandledRefreshError=false;window.addEventListener('unhandledrejection',()=>window.unhandledRefreshError=true);document.querySelector('[data-key="openai"]').click();document.querySelector('#rail-account-popup [data-action="reconnect"]').click();'reconnect'`)
 		b.waitFor("refresh started", `typeof window.finishCardRefresh`, "function")
 		b.waitFor("modal closes before cards finish", `String(!document.querySelector('dialog[open]'))`, "true")
 		if outcome == "network-failure" {
