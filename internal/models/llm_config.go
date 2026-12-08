@@ -33,6 +33,7 @@ type OAuthConnection struct {
 	RefreshToken        string      `json:"-" remote:"-"`
 	ExpiresAt           int64       `json:"oauth_expires_at,omitempty"`
 	AccountID           string      `json:"-"`
+	AccountType         string      `json:"account_type,omitempty"`
 	ProviderDisplayName string      `json:"-"`
 	PrincipalHash       string      `json:"-"`
 	PrincipalVerified   bool        `json:"-"`

@@ -11,6 +11,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	geminiclient "github.com/openvibely/openvibely/pkg/gemini_client"
 )
 
 func scanOAuthConnection(row interface{ Scan(...any) error }, connection *models.OAuthConnection) error {
@@ -20,7 +21,7 @@ func scanOAuthConnection(row interface{ Scan(...any) error }, connection *models
 		&connection.AccountID, &connection.ProviderDisplayName, &connection.PrincipalHash,
 		&connection.PrincipalVerified,
 		&connection.NeedsReauth, &connection.Revision,
-		&connection.CreatedAt, &connection.UpdatedAt, &connection.LinkedModels,
+		&connection.CreatedAt, &connection.UpdatedAt, &connection.LinkedModels, &connection.AccountType,
 	)
 }
 
@@ -29,7 +30,7 @@ const oauthConnectionColumns = `c.id, c.provider, c.name,
 			c.oauth_account_id, c.oauth_provider_display_name, c.oauth_principal_hash, c.oauth_principal_verified,
 		c.oauth_needs_reauth, c.oauth_revision,
 	c.created_at, c.updated_at,
-	(SELECT COUNT(*) FROM agent_configs linked WHERE linked.oauth_connection_id = c.id)`
+	(SELECT COUNT(*) FROM agent_configs linked WHERE linked.oauth_connection_id = c.id), c.oauth_account_type`
 
 // oauthConnectionAccountLabelSQL resolves the user-facing account identity.
 // The stored connection name may be the model name for connections migrated
@@ -49,7 +50,7 @@ const oauthConnectionSummaryColumns = `c.id, c.provider, ` + oauthConnectionAcco
 			CASE WHEN c.oauth_access_token != '' THEN 'present' ELSE '' END, '', c.oauth_expires_at,
 				'', '', '', 0, c.oauth_needs_reauth, 0,
 		c.created_at, c.updated_at,
-		(SELECT COUNT(*) FROM agent_configs linked WHERE linked.oauth_connection_id = c.id)`
+		(SELECT COUNT(*) FROM agent_configs linked WHERE linked.oauth_connection_id = c.id), c.oauth_account_type`
 
 func (r *LLMConfigRepo) GetOAuthConnectionByID(ctx context.Context, id string) (*models.OAuthConnection, error) {
 	var connection models.OAuthConnection
@@ -145,10 +146,10 @@ func createPrivateOAuthConnectionTx(ctx context.Context, tx sqlExecutor, cfg *mo
 	return tx.QueryRowContext(ctx, `
 		INSERT INTO oauth_connections (
 			provider, name, oauth_access_token, oauth_refresh_token, oauth_expires_at,
-			oauth_account_id, oauth_needs_reauth, oauth_revision
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			oauth_account_id, oauth_needs_reauth, oauth_revision, oauth_account_type
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		RETURNING id`, cfg.Provider, cfg.Name, cfg.OAuthAccessToken, cfg.OAuthRefreshToken,
-		cfg.OAuthExpiresAt, cfg.OAuthAccountID, cfg.OAuthNeedsReauth, cfg.OAuthConfigRevision,
+		cfg.OAuthExpiresAt, cfg.OAuthAccountID, cfg.OAuthNeedsReauth, cfg.OAuthConfigRevision, oauthAccountType(cfg.Provider, cfg.OAuthRefreshToken),
 	).Scan(&cfg.OAuthConnectionID)
 }
 
@@ -210,14 +211,14 @@ func replaceLinkedOAuthConnectionTx(ctx context.Context, tx *manualTx, modelID, 
 	principalHash = strings.TrimSpace(principalHash)
 	result, err := tx.ExecContext(ctx, `
 		UPDATE oauth_connections
-			SET oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_account_id = ?,
+			SET oauth_account_type = ?, oauth_access_token = ?, oauth_refresh_token = ?, oauth_expires_at = ?, oauth_account_id = ?,
 				oauth_provider_display_name = ?, oauth_principal_hash = ?, oauth_principal_verified = CASE WHEN ? != '' THEN 1 ELSE 0 END,
 			oauth_needs_reauth = 0, oauth_revision = oauth_revision + 1, updated_at = datetime('now')
 		WHERE id = ? AND provider = ? AND oauth_revision = ?
 		  AND EXISTS (
 			SELECT 1 FROM agent_configs
 			WHERE id = ? AND provider = ? AND auth_method = ? AND oauth_connection_id = oauth_connections.id
-		  )`, accessToken, refreshToken, expiresAt, accountID, displayName, principalHash,
+		  )`, oauthAccountType(provider, refreshToken), accessToken, refreshToken, expiresAt, accountID, displayName, principalHash,
 		principalHash, connectionID, provider, expectedRevision, modelID, provider, models.AuthMethodOAuth)
 	if err != nil {
 		return false, fmt.Errorf("conditionally replacing linked OAuth connection: %w", err)
@@ -461,9 +462,22 @@ func (r *LLMConfigRepo) MarkLinkedOAuthConnectionNeedsReauthIfRevision(ctx conte
 }
 
 func (r *LLMConfigRepo) DisconnectLinkedOAuthConnection(ctx context.Context, modelID, connectionID string, expectedRevision int64, provider models.LLMProvider) (bool, error) {
+	// Read the type before clearing credentials, including connections predating
+	// the account-type column. The update's revision guard protects this snapshot.
+	connection, err := r.GetOAuthConnectionByID(ctx, connectionID)
+	if err != nil {
+		return false, err
+	}
+	if connection == nil || connection.Revision != expectedRevision || connection.Provider != provider {
+		return false, nil
+	}
+	accountType := oauthAccountType(provider, connection.RefreshToken)
+	if accountType == "" {
+		accountType = connection.AccountType
+	}
 	result, err := execBoundSQLite(ctx, r.db, `
 		UPDATE oauth_connections
-			SET oauth_access_token = '', oauth_refresh_token = '', oauth_expires_at = 0,
+			SET oauth_account_type = ?, oauth_access_token = '', oauth_refresh_token = '', oauth_expires_at = 0,
 				oauth_account_id = '', oauth_provider_display_name = '', oauth_principal_hash = '', oauth_principal_verified = 0,
 			oauth_needs_reauth = 1,
 			oauth_revision = oauth_revision + 1, updated_at = datetime('now')
@@ -471,7 +485,7 @@ func (r *LLMConfigRepo) DisconnectLinkedOAuthConnection(ctx context.Context, mod
 		  AND EXISTS (
 			SELECT 1 FROM agent_configs
 			WHERE id = ? AND provider = ? AND auth_method = ? AND oauth_connection_id = oauth_connections.id
-		  )`, connectionID, provider, expectedRevision, modelID, provider, models.AuthMethodOAuth)
+		  )`, accountType, connectionID, provider, expectedRevision, modelID, provider, models.AuthMethodOAuth)
 	if err != nil {
 		return false, fmt.Errorf("disconnecting linked OAuth connection: %w", err)
 	}
@@ -647,4 +661,18 @@ func applyPendingModelOAuthTx(ctx context.Context, tx *manualTx, cfg *models.LLM
 	}
 	cfg.OAuthConfigRevision = revision + 1
 	return nil
+}
+
+func oauthAccountType(provider models.LLMProvider, token string) string {
+	if provider != models.ProviderGemini {
+		return ""
+	}
+	switch geminiclient.OAuthAuthMethod(token) {
+	case "gcp":
+		return "business"
+	case "consumer":
+		return "personal"
+	default:
+		return ""
+	}
 }

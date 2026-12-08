@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"encoding/base64"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -350,5 +351,45 @@ func TestProviderCardReflectsOAuthSignout(t *testing.T) {
 		for _, card := range all {
 			require.True(t, card.NeedsReauth)
 		}
+	}
+}
+
+func TestGeminiAccountTypeSurvivesLegacySignout(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewLLMConfigRepo(db)
+	ctx := t.Context()
+	credential := func(kind string) string {
+		return "ov-gemini-v1:" + base64.RawURLEncoding.EncodeToString([]byte(`{"account_type":"`+kind+`","token":"refresh"}`))
+	}
+	for _, kind := range []string{"personal", "business"} {
+		t.Run(kind, func(t *testing.T) {
+			cfg := &models.LLMConfig{Name: kind, Provider: models.ProviderGemini, Model: "test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access", OAuthRefreshToken: credential(kind)}
+			require.NoError(t, repo.Create(ctx, cfg))
+			connection, err := repo.GetOAuthConnectionByID(ctx, cfg.OAuthConnectionID)
+			require.NoError(t, err)
+			require.Equal(t, kind, connection.AccountType)
+			// Existing installations begin with an empty account-type column.
+			_, err = db.ExecContext(ctx, `UPDATE oauth_connections SET oauth_account_type='' WHERE id=?`, cfg.OAuthConnectionID)
+			require.NoError(t, err)
+			changed, err := repo.DisconnectLinkedOAuthConnection(ctx, cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, models.ProviderGemini)
+			require.NoError(t, err)
+			require.True(t, changed)
+			connection, err = repo.GetOAuthConnectionByID(ctx, cfg.OAuthConnectionID)
+			require.NoError(t, err)
+			require.Equal(t, kind, connection.AccountType)
+			require.Empty(t, connection.AccessToken)
+			require.Empty(t, connection.RefreshToken)
+			// An explicit account-type change replaces the saved preference.
+			other := "business"
+			if kind == "business" {
+				other = "personal"
+			}
+			changed, err = repo.ReplaceLinkedOAuthConnectionWithProfileIfRevision(ctx, cfg.ID, cfg.OAuthConnectionID, connection.Revision, models.ProviderGemini, "new-access", credential(other), 0, "", "", "")
+			require.NoError(t, err)
+			require.True(t, changed)
+			connection, err = repo.GetOAuthConnectionByID(ctx, cfg.OAuthConnectionID)
+			require.NoError(t, err)
+			require.Equal(t, other, connection.AccountType)
+		})
 	}
 }
