@@ -1,5 +1,6 @@
 // Native pointer regression: keep browser pointer capture enabled.
 import {spawn} from 'node:child_process';
+import {once} from 'node:events';
 import {createServer} from 'node:http';
 import {readFile, mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -107,8 +108,17 @@ try {
     assert.deepEqual(await fades(), [false,false], 'resizing to fit removes fades');
     console.log('Native pointer, preview dismissal and directional edge fades passed');
 } finally {
-    chrome.kill('SIGKILL');
-    await new Promise(resolve => chrome.once('exit', resolve));
+    if (chrome.exitCode === null && chrome.signalCode === null) {
+        const stopped = once(chrome, 'close');
+        chrome.kill('SIGTERM');
+        const timer = setTimeout(() => chrome.kill('SIGKILL'), 5000);
+        try {
+            await stopped;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
     server.close();
-    await rm(profile, {recursive:true, force:true});
+    // Chrome subprocesses can finish profile writes after the main process exits.
+    await rm(profile, {recursive:true, force:true, maxRetries:5, retryDelay:100});
 }
