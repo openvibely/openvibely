@@ -341,6 +341,7 @@
       }
       if (root.hasAttribute('data-provider-modal-host') || dialog._providerStayOnPage) {
         document.body.dispatchEvent(new CustomEvent('accountUsageChanged'));
+        document.dispatchEvent(new CustomEvent('openvibely:provider-models-updated'));
       } else if (window.htmx && document.getElementById('main-content')) await window.htmx.ajax('GET', actionURL('/providers'), {target:'#main-content', swap:'innerHTML'});
       else window.location.assign(actionURL('/providers'));
       form._providerSaved = false;

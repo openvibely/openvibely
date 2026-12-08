@@ -15,7 +15,7 @@ import (
 
 func TestBrowserFunctional_ModelRefreshLoadsEffectivePreferences(t *testing.T) {
 	chrome := testChromePath(t)
-	for _, scope := range []string{"chat", "task", "page-side-chat", "chat-fallback", "task-fallback", "chat-pending-fallback", "task-pending-fallback", "chat-late-pending-fallback", "task-late-pending-fallback"} {
+	for _, scope := range []string{"chat-provider-update", "task-provider-update", "chat", "task", "page-side-chat", "chat-fallback", "task-fallback", "chat-pending-fallback", "task-pending-fallback", "chat-late-pending-fallback", "task-late-pending-fallback"} {
 		t.Run(scope, func(t *testing.T) {
 			agents := []models.LLMConfig{
 				{ID: "a", Name: "Personal", ProviderConnectionID: "personal", ProviderConnectionName: "Personal", DiscoveryVisible: true, Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol", ReasoningEffort: "medium"},
@@ -79,7 +79,7 @@ window.fetch=async(url,opts)=>{
  const form=document.querySelector('form.chat-input-container'),picker=form.querySelector('.chat-model-select'),message=form.querySelector('[name=message]');
  const effort=form.querySelector('[name=reasoning_effort]'),tier=form.querySelector('[name=service_tier]');
  const select=async(value)=>{window._setChatCustomSelectValue(picker,value);picker.dispatchEvent(new CustomEvent('chat-select-change',{detail:{value},bubbles:true}));await picker._ovModelState.ready;};
- const refresh=()=>document.dispatchEvent(new CustomEvent('openvibely:workspace-restored'));
+ const refresh=()=>document.dispatchEvent(new CustomEvent(`+fmt.Sprintf("%q", modelRefreshEvent(scope))+`));
  await picker._ovModelState.ready;
  // Settings can return before an earlier catalog request delivers its answer.
  await select('a');
@@ -267,4 +267,11 @@ window.fetch=async(url,opts)=>{
 			runHeadlessChromeCDPFixture(t, chrome, server.URL, "refreshed model preferences", 1000, 800, 20*time.Second)
 		})
 	}
+}
+
+func modelRefreshEvent(scope string) string {
+	if strings.Contains(scope, "provider-update") {
+		return "openvibely:provider-models-updated"
+	}
+	return "openvibely:workspace-restored"
 }
