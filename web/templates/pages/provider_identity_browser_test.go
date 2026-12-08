@@ -16,6 +16,8 @@ func TestBrowserFunctional_ProviderIdentityBadges(t *testing.T) {
 	var mu sync.Mutex
 	identity := ""
 	failed := false
+	stableKey := "account-a"
+	savedIdentity := ""
 	providers := []models.ProviderConnection{
 		{ID: "ov", Name: "OV", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodOAuth},
 		{ID: "work", Name: "Work", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodOAuth, AccountIdentity: "work@example.com"},
@@ -26,6 +28,9 @@ func TestBrowserFunctional_ProviderIdentityBadges(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/providers":
+			mu.Lock()
+			defer mu.Unlock()
+			providers[0].AccountIdentity = savedIdentity
 			w.Header().Set("Content-Type", "text/html")
 			if r.Header.Get("HX-Request") == "true" {
 				ProvidersContent(providers).Render(r.Context(), w)
@@ -37,7 +42,7 @@ func TestBrowserFunctional_ProviderIdentityBadges(t *testing.T) {
 			defer mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			if r.URL.Query().Get("projection") == "accounts" {
-				json.NewEncoder(w).Encode(map[string]any{"accounts": []any{map[string]string{"key": "ov", "provider": "openvibely", "provider_connection_id": "ov", "identity_provider_connection_id": "ov"}, map[string]string{"key": "work", "provider": "openvibely", "provider_connection_id": "work", "identity_provider_connection_id": "work"}}})
+				json.NewEncoder(w).Encode(map[string]any{"accounts": []any{map[string]string{"key": "ov", "stable_key": stableKey, "account_identity": savedIdentity, "provider": "openvibely", "provider_connection_id": "ov", "identity_provider_connection_id": "ov"}, map[string]string{"key": "work", "provider": "openvibely", "provider_connection_id": "work", "identity_provider_connection_id": "work"}}})
 			} else {
 				if failed {
 					w.WriteHeader(503)
@@ -77,5 +82,34 @@ func TestBrowserFunctional_ProviderIdentityBadges(t *testing.T) {
 		b.evaluate(`htmx.ajax('GET','/providers',{target:'#providers-container',select:'#providers-container',swap:'outerHTML'});'replace'`)
 		b.waitFor("replacement cards", `String(!window.originalCard.isConnected)`, "true")
 		b.waitFor("cached identity restored", badge, "changed@example.com")
+		mu.Lock()
+		stableKey = "account-b"
+		savedIdentity = "bob@example.com"
+		failed = true
+		mu.Unlock()
+		refresh()
+		b.waitFor("new account fallback", badge, "bob@example.com")
+		b.waitFor("new account fetch failed", `String(!window.openVibelyAccountRail.loading && !!window.openVibelyAccountRail.accounts[0].error)`, "true")
+		b.evaluate(`window.previousCards=document.getElementById('providers-container');htmx.ajax('GET','/providers',{target:'#providers-container',select:'#providers-container',swap:'outerHTML'});'replace'`)
+		b.waitFor("new cards", `String(!window.previousCards.isConnected)`, "true")
+		b.waitFor("saved identity not overwritten", badge, "bob@example.com")
+		// Two people can share an organization/account key.
+		mu.Lock()
+		savedIdentity = "teammate@example.com"
+		mu.Unlock()
+		refresh()
+		b.waitFor("same organization different person", badge, "teammate@example.com")
+		mu.Lock()
+		stableKey = "account-c"
+		savedIdentity = ""
+		mu.Unlock()
+		refresh()
+		b.waitFor("unknown replacement hides old badge", badge, "")
+		mu.Lock()
+		failed = false
+		identity = "carol@example.com"
+		mu.Unlock()
+		refresh()
+		b.waitFor("replacement usage identity", badge, "carol@example.com")
 	})
 }

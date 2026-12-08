@@ -116,6 +116,7 @@ func (s *UsageAnalyticsService) SetOAuthRefreshers(anthropicRefresh, openAIRefre
 type UsageAccountDescriptor struct {
 	ProviderConnectionID         string `json:"provider_connection_id,omitempty"`
 	IdentityProviderConnectionID string `json:"identity_provider_connection_id,omitempty"`
+	AccountIdentity              string `json:"account_identity,omitempty"`
 	Key                          string `json:"key"`
 	StableKey                    string `json:"stable_key"`
 	Provider                     string `json:"provider"`
@@ -261,7 +262,12 @@ func (s *UsageAnalyticsService) ListUsageAccounts(ctx context.Context) ([]UsageA
 					break
 				}
 			}
+			accountIdentity := ""
+			if identityConnectionID != "" && !group[0].IsManagedGuest() {
+				accountIdentity = strings.TrimSpace(group[0].OAuthProviderDisplayName)
+			}
 			result = append(result, UsageAccountDescriptor{
+				AccountIdentity:              accountIdentity,
 				IdentityProviderConnectionID: identityConnectionID,
 				ProviderConnectionID:         connectionID,
 				Key:                          usageAccountGroupKey(group),

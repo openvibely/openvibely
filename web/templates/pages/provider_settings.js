@@ -25,8 +25,9 @@
     document.querySelectorAll('[data-provider-card]').forEach(card => {
       const identity = identities.get(card.dataset.providerCard);
       const badges = card.querySelector('[data-provider-badges]');
-      if (!identity || !badges) return;
+      if (!identities.has(card.dataset.providerCard) || !badges) return;
       let badge = badges.querySelector('[data-provider-account-identity]');
+      if (!identity) { badge?.remove(); return; }
       if (!badge) {
         badge = document.createElement('span');
         badge.className = 'badge badge-outline badge-sm max-w-full';

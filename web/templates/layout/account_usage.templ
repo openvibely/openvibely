@@ -599,7 +599,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
     if (event.detail?.name === "meters") drawRail();
   });
   function drawRail() {
-    state.providerIdentities = new Map(state.accounts.filter(a => a.identity_provider_connection_id && a.badgeIdentity && !a.data?.guest).map(a => [a.identity_provider_connection_id, a.badgeIdentity]));
+    state.providerIdentities = new Map(state.accounts.filter(a => a.identity_provider_connection_id && typeof a.badgeIdentity === "string" && !a.data?.guest).map(a => [a.identity_provider_connection_id, a.badgeIdentity]));
     document.dispatchEvent(new CustomEvent("openvibely:account-identities-updated"));
     const focused = document.activeElement?.dataset.key;
     const nodes = state.accounts.filter((a) => a.data?.guest || a.needsReauth || a.awaitingFreshUsage || limits(a).some((l) => percent(l) !== null)).map((a) => {
@@ -1069,9 +1069,18 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       const inventory = await read(url("accounts"));
       ensureUsageSubscription();
       const old = new Map(state.accounts.map((a) => [a.key, a]));
+      const oldByConnection = new Map(state.accounts.filter(a => a.identity_provider_connection_id).map(a => [a.identity_provider_connection_id, a]));
       state.accounts = (inventory.accounts || [])
         .filter((a) => ["openai", "anthropic", "gemini", "openvibely"].includes(a.provider))
-        .map((a) => Object.assign(old.get(a.key) || {}, a))
+        .map((a) => {
+          const previous = old.get(a.key) || oldByConnection.get(a.identity_provider_connection_id);
+          // Group keys identify model configurations, not the signed-in account.
+          // Never carry one account's badge into a different account on that card.
+          if (previous && (previous.stable_key !== a.stable_key || (previous.account_identity || "") !== (a.account_identity || ""))) {
+            return {...a, badgeIdentity: a.account_identity || ""};
+          }
+          return Object.assign(previous || {}, a);
+        })
         .sort(compare);
       state.denied = false;
       drawRail();

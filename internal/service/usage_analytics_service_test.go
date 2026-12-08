@@ -62,6 +62,10 @@ func TestUsageAccountInventoryShowsProviderIdentityAndSafeFallback(t *testing.T)
 		t.Fatal(err)
 	}
 
+	updated, err = env.LLMConfigs.UpdateLinkedOAuthConnectionProfileIfRevision(ctx, anthropic.ID, anthropic.OAuthConnectionID, anthropic.OAuthConfigRevision, anthropic.Provider, anthropic.OAuthAccountID, "claude@example.com", "claude-principal")
+	if err != nil || !updated {
+		t.Fatalf("store Claude identity: %v %v", updated, err)
+	}
 	// Provider cards must not borrow identity from another sign-in in a shared group.
 	for _, cfg := range []*models.LLMConfig{openAI, openAIEmail, anthropic} {
 		if _, err := env.LLMConfigs.AttachProviderConnection(ctx, cfg.ID, cfg.Name); err != nil {
@@ -79,10 +83,10 @@ func TestUsageAccountInventoryShowsProviderIdentityAndSafeFallback(t *testing.T)
 	identities := map[string]string{}
 	for _, account := range accounts {
 		identities[account.Provider] = account.Identity
-		if account.Provider == "openai" && account.IdentityProviderConnectionID != "" {
+		if account.Provider == "openai" && (account.IdentityProviderConnectionID != "" || account.AccountIdentity != "") {
 			t.Fatal("ambiguous group attributed to a provider card")
 		}
-		if account.Provider == "anthropic" && account.IdentityProviderConnectionID == "" {
+		if account.Provider == "anthropic" && (account.IdentityProviderConnectionID == "" || account.AccountIdentity != "claude@example.com") {
 			t.Fatal("single connection has no identity card mapping")
 		}
 	}
