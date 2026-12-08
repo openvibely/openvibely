@@ -342,6 +342,11 @@
       if (root.hasAttribute('data-provider-modal-host') || dialog._providerStayOnPage) {
         document.body.dispatchEvent(new CustomEvent('accountUsageChanged'));
         document.dispatchEvent(new CustomEvent('openvibely:provider-models-updated'));
+        // A rail reconnect can reuse the editor on the Providers page itself.
+        // Refresh its cards too, without navigating away from other pages.
+        if (document.querySelector('#main-content #providers-container')) {
+          await window.htmx.ajax('GET', actionURL('/providers'), {target:'#main-content', swap:'innerHTML'});
+        }
       } else if (window.htmx && document.getElementById('main-content')) await window.htmx.ajax('GET', actionURL('/providers'), {target:'#main-content', swap:'innerHTML'});
       else window.location.assign(actionURL('/providers'));
       form._providerSaved = false;
