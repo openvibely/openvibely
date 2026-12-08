@@ -185,3 +185,11 @@ func (s *ExecutionStore) ReadPromptNavigation(ctx context.Context, projectID, ta
 		ReadPromptNavigation(context.Context, string, string, string, string) (models.PromptNavigationPage, error)
 	}).ReadPromptNavigation(ctx, projectID, taskID, anchorID, mode)
 }
+
+// Managed workspace metadata belongs to the local account connection. Never
+// forward its credential-conditional write to a selected remote server.
+func (s *LLMConfigStore) SaveManagedWorkspace(ctx context.Context, configID, connectionID, token, state string) error {
+	return s.local.(interface {
+		SaveManagedWorkspace(context.Context, string, string, string, string) error
+	}).SaveManagedWorkspace(ctx, configID, connectionID, token, state)
+}

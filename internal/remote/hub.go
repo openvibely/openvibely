@@ -64,7 +64,7 @@ type Hub struct {
 
 // Connect replaces any socket for the user and server. onExpired runs when the
 // remote rejects the session.
-func (h *Hub) Connect(userID, serverID string, base *url.URL, jar http.CookieJar, onExpired func()) {
+func (h *Hub) Connect(userID, serverID string, base *url.URL, jar http.CookieJar, onExpired func(), authorize ...func(context.Context, http.Header) error) {
 	ws := *base
 	if ws.Scheme == "https" {
 		ws.Scheme = "wss"
@@ -77,6 +77,9 @@ func (h *Hub) Connect(userID, serverID string, base *url.URL, jar http.CookieJar
 		hub: h, userID: userID, serverID: serverID, wsURL: ws.String(), base: base, jar: jar,
 		ctx: ctx, cancel: cancel, onExpired: onExpired,
 		ready: make(chan struct{}), pending: map[string]chan Frame{}, subs: map[string]*subscription{},
+	}
+	if len(authorize) > 0 {
+		c.authorize = authorize[0]
 	}
 	h.mu.Lock()
 	if h.closed {
@@ -181,6 +184,7 @@ type subscription struct {
 
 // Conn is one live socket to a remote server. It reconnects until closed.
 type Conn struct {
+	authorize func(context.Context, http.Header) error
 	hub       *Hub
 	userID    string
 	serverID  string
@@ -276,7 +280,7 @@ func (c *Conn) run() {
 	}
 }
 
-func (c *Conn) header() http.Header {
+func (c *Conn) header(ctx context.Context) (http.Header, error) {
 	header := http.Header{}
 	header.Set("Origin", c.base.Scheme+"://"+c.base.Host)
 	header.Set("User-Agent", "OpenVibely-Hub")
@@ -287,7 +291,12 @@ func (c *Conn) header() http.Header {
 	if len(cookies) > 0 {
 		header.Set("Cookie", strings.Join(cookies, "; "))
 	}
-	return header
+	if c.authorize != nil {
+		if err := c.authorize(ctx, header); err != nil {
+			return nil, err
+		}
+	}
+	return header, nil
 }
 
 func (c *Conn) httpClient() *http.Client {
@@ -303,8 +312,12 @@ func (c *Conn) session() (expired bool, err error) {
 	defer stop()
 	var lastHeard atomic.Int64
 	heard := func() { lastHeard.Store(time.Now().UnixNano()) }
+	header, err := c.header(dialCtx)
+	if err != nil {
+		return false, err
+	}
 	ws, resp, err := websocket.Dial(dialCtx, c.wsURL, &websocket.DialOptions{
-		HTTPHeader:     c.header(),
+		HTTPHeader:     header,
 		OnPingReceived: func(context.Context, []byte) bool { heard(); return true },
 		OnPongReceived: func(context.Context, []byte) { heard() },
 		HTTPClient:     c.httpClient(),
@@ -346,6 +359,9 @@ func (c *Conn) session() (expired bool, err error) {
 	watchCtx, stopWatch := context.WithCancel(c.ctx)
 	defer stopWatch()
 	go monitorSocket(watchCtx, ws, &lastHeard, silenceTimeout)
+	if c.authorize != nil {
+		go c.renewSocketAuth(watchCtx, ws, header.Get("Authorization"))
+	}
 	if err := wsjson.Write(c.ctx, ws, map[string]any{"op": "live", "id": liveSubscriptionID, "project_id": models.AllProjectsID, "local_only": true}); err != nil {
 		return false, err
 	}
@@ -672,13 +688,31 @@ func (c *Conn) Dial(ctx context.Context, path string, query url.Values, subproto
 	u.RawQuery = query.Encode()
 	dialCtx, stop := context.WithTimeout(ctx, 15*time.Second)
 	defer stop()
-	ws, resp, err := websocket.Dial(dialCtx, u.String(), &websocket.DialOptions{HTTPHeader: c.header(), HTTPClient: c.httpClient(), Subprotocols: subprotocols})
+	header, err := c.header(dialCtx)
+	if err != nil {
+		return nil, err
+	}
+	ws, resp, err := websocket.Dial(dialCtx, u.String(), &websocket.DialOptions{HTTPHeader: header, HTTPClient: c.httpClient(), Subprotocols: subprotocols})
 	if err != nil && resp != nil && (resp.StatusCode == http.StatusUnauthorized || c.signInRedirect(resp)) {
 		if c.onExpired != nil {
 			c.onExpired()
 		}
 		c.cancel()
 		return nil, ErrSessionExpired
+	}
+	if err == nil {
+		lifetime, stop := context.WithCancel(ctx)
+		go func() {
+			defer stop()
+			select {
+			case <-ctx.Done():
+			case <-c.ctx.Done():
+			}
+			_ = ws.CloseNow()
+		}()
+		if c.authorize != nil {
+			go c.renewSocketAuth(lifetime, ws, header.Get("Authorization"))
+		}
 	}
 	return ws, err
 }
@@ -705,4 +739,37 @@ func (c *Conn) MachineType() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return machinetype.Normalize(c.machineType)
+}
+
+// Renewal is a control message on the existing socket, including binary computer
+// streams. The receiving workspace consumes it rather than forwarding it to RFB.
+func (c *Conn) renewSocketAuth(ctx context.Context, ws *websocket.Conn, previous string) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			callCtx, stop := context.WithTimeout(ctx, 15*time.Second)
+			header, err := c.header(callCtx)
+			if err == nil && header.Get("Authorization") != previous {
+				current := header.Get("Authorization")
+				token, ok := strings.CutPrefix(current, "Bearer ")
+				if !ok {
+					stop()
+					_ = ws.CloseNow()
+					return
+				}
+				err = wsjson.Write(callCtx, ws, map[string]string{"op": "reauth", "access_token": token})
+				if err != nil {
+					stop()
+					_ = ws.CloseNow()
+					return
+				}
+				previous = current
+			}
+			stop()
+		}
+	}
 }

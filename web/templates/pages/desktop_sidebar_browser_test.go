@@ -218,3 +218,28 @@ func TestBrowserFunctional_CustomPageOverflowSelection(t *testing.T) {
 		b.waitFor("history restores overflow selection", `String(location.pathname === '/p/page-7' && document.querySelector('[data-plugin-nav-overflow] button').hasAttribute('data-active-page'))`, "true")
 	})
 }
+
+func TestBrowserFunctional_TaskSelectionFollowsDisplayedThread(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path != "/tasks/previous" {
+			w.WriteHeader(204)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		if err := layout.Base("Tasks", nil, "default").Render(context.Background(), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/previous", "task-selection", func(b *composerFocusCDP) {
+		b.waitFor("shell ready", `String(document.readyState === 'complete' && !!document.getElementById('task-list-groups'))`, "true")
+		b.evaluate(`document.getElementById('task-list-groups').innerHTML = '<a data-task-list-row="previous" aria-current="page">Previous</a><a data-task-list-row="next">Next</a>'; window.openVibelyDisplayedURL = () => location.origin + '/tasks/next'; document.body.dispatchEvent(new CustomEvent('htmx:afterSwap', {bubbles:true, detail:{target:document.getElementById('main-content')}})); 'ok'`)
+		b.waitFor("cached content selects next task before history commits", `String(location.pathname === '/tasks/previous' && document.querySelector('[data-task-list-row="next"]').getAttribute('aria-current') === 'page' && !document.querySelector('[data-task-list-row="previous"]').hasAttribute('aria-current'))`, "true")
+		b.evaluate(`window.openVibelyDisplayedURL = () => location.href; document.body.dispatchEvent(new CustomEvent('htmx:historyRestore', {bubbles:true})); 'ok'`)
+		b.waitFor("history restores previous selection", `String(document.querySelector('[data-task-list-row="previous"]').getAttribute('aria-current') === 'page' && !document.querySelector('[data-task-list-row="next"]').hasAttribute('aria-current'))`, "true")
+	})
+}

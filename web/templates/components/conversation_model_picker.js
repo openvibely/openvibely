@@ -540,9 +540,23 @@
     row.setAttribute("data-picker-active", "");
   }
   function providers(all) {
-    return [
-      ...new Set(all.filter((m) => m.provider && !m.hidden).map((m) => m.connection)),
-    ].sort();
+    const accounts = new Map();
+    all.filter((m) => m.provider && !m.hidden).forEach((m) => {
+      if (!accounts.has(m.connection)) accounts.set(m.connection, m);
+    });
+    return [...accounts.keys()].sort((a, b) => {
+      const left = accounts.get(a);
+      const right = accounts.get(b);
+      return (
+        left.provider.localeCompare(right.provider, "en", { sensitivity: "base" }) ||
+        (left.account || left.provider + " account").localeCompare(
+          right.account || right.provider + " account",
+          "en",
+          { sensitivity: "base", numeric: true },
+        ) ||
+        a.localeCompare(b, "en")
+      );
+    });
   }
   function initialTabForCurrentModel() {
     if (!active) return "pins";
