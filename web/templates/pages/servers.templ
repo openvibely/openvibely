@@ -17,6 +17,12 @@ const (
 
 // SavedServer is a remote OpenVibely server. Passwords are excluded from API serialization.
 type SavedServer struct {
+ AuthType string `json:"auth_type,omitempty"`
+ AccountConnectionID string `json:"account_connection_id,omitempty"`
+ AccountConfigID string `json:"account_config_id,omitempty"`
+ AccountUserID string `json:"account_user_id,omitempty"`
+ WorkspaceID string `json:"workspace_id,omitempty"`
+ WorkspaceStatus string `json:"workspace_status,omitempty"`
 	ID         string `json:"id"`
  Icon string `json:"icon,omitempty"`
  MachineType string `json:"-"`

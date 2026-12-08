@@ -141,6 +141,8 @@ type Handler struct {
 	desktopInvitationBaseURL   string
 	desktopMode                bool
 	remoteSessions             remoteSessions
+	savedServersMu             sync.Mutex
+	managedAccountClient       *http.Client
 	remoteExecutor             *remote.Executor
 	localBackend               LocalBackendController
 	localServicesAllowed       func() bool

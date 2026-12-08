@@ -64,7 +64,7 @@ type Hub struct {
 
 // Connect replaces any socket for the user and server. onExpired runs when the
 // remote rejects the session.
-func (h *Hub) Connect(userID, serverID string, base *url.URL, jar http.CookieJar, onExpired func()) {
+func (h *Hub) Connect(userID, serverID string, base *url.URL, jar http.CookieJar, onExpired func(), authorize ...func(context.Context, http.Header) error) {
 	ws := *base
 	if ws.Scheme == "https" {
 		ws.Scheme = "wss"
@@ -77,6 +77,9 @@ func (h *Hub) Connect(userID, serverID string, base *url.URL, jar http.CookieJar
 		hub: h, userID: userID, serverID: serverID, wsURL: ws.String(), base: base, jar: jar,
 		ctx: ctx, cancel: cancel, onExpired: onExpired,
 		ready: make(chan struct{}), pending: map[string]chan Frame{}, subs: map[string]*subscription{},
+	}
+	if len(authorize) > 0 {
+		c.authorize = authorize[0]
 	}
 	h.mu.Lock()
 	if h.closed {
@@ -181,6 +184,7 @@ type subscription struct {
 
 // Conn is one live socket to a remote server. It reconnects until closed.
 type Conn struct {
+	authorize func(context.Context, http.Header) error
 	hub       *Hub
 	userID    string
 	serverID  string
@@ -276,7 +280,7 @@ func (c *Conn) run() {
 	}
 }
 
-func (c *Conn) header() http.Header {
+func (c *Conn) header(ctx context.Context) (http.Header, error) {
 	header := http.Header{}
 	header.Set("Origin", c.base.Scheme+"://"+c.base.Host)
 	header.Set("User-Agent", "OpenVibely-Hub")
@@ -287,7 +291,12 @@ func (c *Conn) header() http.Header {
 	if len(cookies) > 0 {
 		header.Set("Cookie", strings.Join(cookies, "; "))
 	}
-	return header
+	if c.authorize != nil {
+		if err := c.authorize(ctx, header); err != nil {
+			return nil, err
+		}
+	}
+	return header, nil
 }
 
 func (c *Conn) httpClient() *http.Client {
@@ -303,8 +312,12 @@ func (c *Conn) session() (expired bool, err error) {
 	defer stop()
 	var lastHeard atomic.Int64
 	heard := func() { lastHeard.Store(time.Now().UnixNano()) }
+	header, err := c.header(dialCtx)
+	if err != nil {
+		return false, err
+	}
 	ws, resp, err := websocket.Dial(dialCtx, c.wsURL, &websocket.DialOptions{
-		HTTPHeader:     c.header(),
+		HTTPHeader:     header,
 		OnPingReceived: func(context.Context, []byte) bool { heard(); return true },
 		OnPongReceived: func(context.Context, []byte) { heard() },
 		HTTPClient:     c.httpClient(),
@@ -672,13 +685,26 @@ func (c *Conn) Dial(ctx context.Context, path string, query url.Values, subproto
 	u.RawQuery = query.Encode()
 	dialCtx, stop := context.WithTimeout(ctx, 15*time.Second)
 	defer stop()
-	ws, resp, err := websocket.Dial(dialCtx, u.String(), &websocket.DialOptions{HTTPHeader: c.header(), HTTPClient: c.httpClient(), Subprotocols: subprotocols})
+	header, err := c.header(dialCtx)
+	if err != nil {
+		return nil, err
+	}
+	ws, resp, err := websocket.Dial(dialCtx, u.String(), &websocket.DialOptions{HTTPHeader: header, HTTPClient: c.httpClient(), Subprotocols: subprotocols})
 	if err != nil && resp != nil && (resp.StatusCode == http.StatusUnauthorized || c.signInRedirect(resp)) {
 		if c.onExpired != nil {
 			c.onExpired()
 		}
 		c.cancel()
 		return nil, ErrSessionExpired
+	}
+	if err == nil {
+		go func() {
+			select {
+			case <-ctx.Done():
+			case <-c.ctx.Done():
+			}
+			_ = ws.CloseNow()
+		}()
 	}
 	return ws, err
 }

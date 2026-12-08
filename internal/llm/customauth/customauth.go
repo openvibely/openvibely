@@ -61,16 +61,26 @@ type Config struct {
 	RefreshIncludeClient    bool              `json:"refresh_include_client"`
 }
 
+type Workspace struct {
+	ID     string `json:"id"`
+	URL    string `json:"url"`
+	Status string `json:"status"`
+}
+
 type State struct {
-	InstanceID string `json:"instance_id,omitempty"`
-	TeamID     string `json:"team_id,omitempty"`
+	Workspace      *Workspace `json:"workspace,omitempty"`
+	WorkspaceActor string     `json:"workspace_actor,omitempty"`
+	InstanceID     string     `json:"instance_id,omitempty"`
+	TeamID         string     `json:"team_id,omitempty"`
 }
 
 type TokenSet struct {
-	AccountID    string
-	AccessToken  string
-	RefreshToken string
-	ExpiresAt    int64
+	Workspace        *Workspace
+	WorkspacePresent bool
+	AccountID        string
+	AccessToken      string
+	RefreshToken     string
+	ExpiresAt        int64
 }
 
 type RefreshOptions struct {
@@ -404,7 +414,19 @@ func DecodeTokenResponse(body io.Reader, cfg Config, previousRefreshToken string
 	} else if exp := jwtExpiryMillis(accessToken); exp > 0 {
 		expiresAt = exp
 	}
-	return TokenSet{AccountID: stringValueAt(payload, "account_id"), AccessToken: accessToken, RefreshToken: refreshToken, ExpiresAt: expiresAt}, nil
+	tokens := TokenSet{AccountID: stringValueAt(payload, "account_id"), AccessToken: accessToken, RefreshToken: refreshToken, ExpiresAt: expiresAt}
+	if fields, ok := payload.(map[string]any); ok && cfg.RefreshURL == "https://openvibely.ai/oauth/token" {
+		if workspace, present := fields["workspace"]; present {
+			tokens.WorkspacePresent = true
+			if workspace != nil {
+				raw, _ := json.Marshal(workspace)
+				if err := json.Unmarshal(raw, &tokens.Workspace); err != nil {
+					return TokenSet{}, fmt.Errorf("invalid workspace metadata")
+				}
+			}
+		}
+	}
+	return tokens, nil
 }
 
 func DecodeMetadataJSON(body io.Reader, target any, label string) error {

@@ -1276,7 +1276,7 @@ func (h *Handler) DisconnectModelOAuthConnection(c echo.Context) error {
 	if cfg.OAuthConnectionID == "" || cfg.AuthMethod != models.AuthMethodOAuth || !cfg.SupportsSharedOAuth() {
 		return echo.NewHTTPError(http.StatusBadRequest, "model does not use a shared OAuth account")
 	}
-	disconnected, err := h.llmConfigRepo.DisconnectLinkedOAuthConnection(c.Request().Context(), cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, cfg.Provider)
+	disconnected, err := h.disconnectAccount(c.Request().Context(), cfg)
 	if err != nil {
 		return err
 	}
@@ -1798,6 +1798,9 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 			}
 			if !updated {
 				return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth configuration changed during token refresh")
+			}
+			if err := llmcustomauth.PersistWorkspace(ctx, h.llmConfigRepo, *current, refreshed); err != nil {
+				return llmcustomauth.TokenSet{}, err
 			}
 			return refreshed, nil
 		},

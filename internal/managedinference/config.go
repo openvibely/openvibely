@@ -37,7 +37,7 @@ func Configure(agent *models.LLMConfig) {
 	agent.OAuthTokenURL = "https://openvibely.ai/oauth/token"
 	agent.OAuthClientID = "openvibely"
 	agent.OAuthClientSecret = ""
-	agent.OAuthScopes = "inference"
+	agent.OAuthScopes = "inference workspaces:connect"
 	agent.APIKey = ""
 	agent.AuthHeaderName = ""
 	agent.AuthHeaderValuePrefix = ""
