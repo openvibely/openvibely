@@ -159,6 +159,7 @@ if !p.Builtin {
  @components.SecretInputVisibilityScript()
 		@ProviderModalStyle()
 		<script src={ static.URL("model-provider-icons.js") }></script>
+		@layout.ProviderReconnectScript()
 		@templ.Raw("<script>" + providerSettingsJS + "</script>")
 	</div>
 }
@@ -269,7 +270,8 @@ templ ProviderReconnectContent(p models.ProviderConnection, projectID string, de
   @ProviderSelectTemplate()
   @components.SecretInputVisibilityScript()
   @ProviderModalStyle()
-  @templ.Raw("<script>" + providerSettingsJS + "</script>")
+  @layout.ProviderReconnectScript()
+		@templ.Raw("<script>" + providerSettingsJS + "</script>")
  </div>
 }
 

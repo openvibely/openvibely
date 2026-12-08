@@ -2,7 +2,12 @@ package layout
 
 // AccountUsageRail lives outside the scrolling navigation so account controls stay
 // next to Settings. Provider permissions remain enforced by the Analytics API.
+templ ProviderReconnectScript() {
+ @templ.Raw("<script>" + providerReconnectJS + "</script>")
+}
+
 templ AccountUsageRail() {
+ @ProviderReconnectScript()
  <div id="rail-accounts" aria-label="Subscription accounts"></div>
  <div id="rail-account-popup" class="ov-menu" popover="manual" role="dialog" aria-label="Subscription usage" hidden></div>
  <div id="rail-overflow" class="ov-menu ov-menu-actions" popover="manual" role="menu" aria-label="More navigation" hidden></div>
@@ -656,50 +661,34 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
     if (minutes > 0 || !parts.length) parts.push(minutes + (minutes === 1 ? " minute" : " minutes"));
     return "Resets in " + parts.join(", ");
   }
-  async function openProviderSignIn(a, connectionID) {
-    if (state.openingProvider) return;
-    if (!connectionID || !window.htmx) {
-      window.showToast?.("Could not open sign-in for this account. Try again in Providers.", "error");
-      return;
-    }
-    state.openingProvider = true;
-    const desktop = document.documentElement.getAttribute("data-openvibely-runtime") === "desktop";
-    // Reserve the browser during the click, before fetching the editor.
-    const browser = desktop ? null : window.open("about:blank", "_blank");
-    if (browser) browser.opener = null;
-    usageMenu.close();
-    let mount;
-    try {
-      let dialog = document.getElementById("provider-edit-" + connectionID);
-      if (!dialog) {
-        mount = el("div");
-        mount.setAttribute("hx-push-url", "false");
-        mount.setAttribute("hx-history", "false");
-        document.body.append(mount);
-        const destination = new URL("/providers/" + encodeURIComponent(connectionID) + "/reconnect", window.location.origin);
-        const project = document.getElementById("project-selector")?.value;
-        if (project) destination.searchParams.set("project_id", project);
-        await window.htmx.ajax("GET", destination.pathname + destination.search, {target:mount, swap:"innerHTML"});
-        dialog = mount.querySelector("dialog.provider-settings-modal");
-        if (!dialog || !window.ovProviderEdit) throw new Error("Provider editor unavailable");
-      }
-      if (dialog.open) { if (browser) browser.close(); return; }
-      dialog._providerStayOnPage = true;
-      dialog.addEventListener("close", () => {
-        delete dialog._providerStayOnPage;
-        mount?.remove();
-        host.querySelector('[data-key="' + CSS.escape(a.key) + '"]')?.focus();
-      }, {once:true});
-      await window.ovProviderEdit(connectionID, true, browser);
-    } catch (_) {
-      if (browser) browser.close();
-      mount?.remove();
-      window.showToast?.("Could not open sign-in. Try again.", "error");
-      host.querySelector('[data-key="' + CSS.escape(a.key) + '"]')?.focus();
-    } finally {
-      state.openingProvider = false;
-    }
+  function openProviderSignIn(a, connectionID) {
+    if (!connectionID) return;
+    const project = document.getElementById("project-selector")?.value;
+    window.ovDirectReconnect.start({
+      id: connectionID,
+      desktop: document.documentElement.getAttribute("data-openvibely-runtime") === "desktop",
+      url: path => {
+        const url = new URL(path, window.location.origin);
+        if (project) url.searchParams.set("project_id", project);
+        return url.pathname + url.search;
+      },
+      changed: entry => {
+        if (entry?.ready && !entry.manual && state.selected === a.key) usageMenu.close();
+      },
+      saved: () => {
+        if (state.selected === a.key) usageMenu.close();
+        const providers = document.getElementById("providers-container")?._providerUI;
+        if (providers?.AccountsChanged) providers.AccountsChanged();
+        else {
+          document.body.dispatchEvent(new CustomEvent("accountUsageChanged"));
+          document.dispatchEvent(new CustomEvent("openvibely:provider-models-updated"));
+        }
+      },
+    });
   }
+  document.addEventListener("openvibely:reconnect-progress", () => {
+    if (!popup.hidden) drawPopup();
+  });
   function drawPopup() {
     const a = state.accounts.find((a) => a.key === state.selected);
     if (!a) {
@@ -730,6 +719,13 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
     );
     if (a.data?.guest || (a.identity && a.identity !== provider(a))) {
       popup.append(el("div", "rail-usage-meta", a.data?.guest ? "Free guest" : a.identity));
+    }
+    const reconnecting = window.ovDirectReconnect.get(a.provider_connection_id || a.data?.guest_provider_id);
+    if (reconnecting) {
+      popup.append(el("p", "rail-usage-meta mt-3", "Sign-in in progress"));
+      if (reconnecting.row) popup.append(reconnecting.row);
+      finish();
+      return;
     }
     if (a.data?.guest) {
       if (a.data.guest_status && a.data.guest_status !== "Free guest access") {
