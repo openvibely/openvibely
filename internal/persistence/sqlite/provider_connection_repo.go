@@ -12,13 +12,13 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
-const providerConnectionColumns = `p.id,p.name,p.config_id,a.provider,a.auth_method,a.preset_slug,(a.oauth_scopes='openvibely:guest'),p.catalog_json,p.catalog_source,p.fetched_at,p.last_error,p.created_at,(p.id=COALESCE((SELECT value FROM app_settings WHERE key='builtin_openvibely_provider'),'')),CASE WHEN a.auth_method='oauth' AND a.oauth_scopes!='openvibely:guest' THEN COALESCE((SELECT TRIM(c.oauth_provider_display_name) FROM oauth_connections c WHERE c.id=a.oauth_connection_id),'') ELSE '' END`
+const providerConnectionColumns = `p.id,p.name,p.config_id,a.provider,a.auth_method,a.preset_slug,(a.oauth_scopes='openvibely:guest'),p.catalog_json,p.catalog_source,p.fetched_at,p.last_error,p.created_at,(p.id=COALESCE((SELECT value FROM app_settings WHERE key='builtin_openvibely_provider'),'')),CASE WHEN a.auth_method='oauth' AND a.oauth_scopes!='openvibely:guest' THEN COALESCE((SELECT TRIM(c.oauth_provider_display_name) FROM oauth_connections c WHERE c.id=a.oauth_connection_id),'') ELSE '' END,(a.auth_method='oauth' AND CASE WHEN COALESCE(a.oauth_connection_id,'')!='' THEN COALESCE((SELECT c.oauth_needs_reauth FROM oauth_connections c WHERE c.id=a.oauth_connection_id),1) ELSE a.oauth_needs_reauth END)`
 
 func scanProviderConnection(row interface{ Scan(...any) error }) (*models.ProviderConnection, error) {
 	var p models.ProviderConnection
 	var raw string
 	var fetched sql.NullTime
-	if err := row.Scan(&p.ID, &p.Name, &p.ConfigID, &p.Provider, &p.AuthMethod, &p.PresetSlug, &p.Guest, &raw, &p.CatalogSource, &fetched, &p.LastError, &p.CreatedAt, &p.Builtin, &p.AccountIdentity); err != nil {
+	if err := row.Scan(&p.ID, &p.Name, &p.ConfigID, &p.Provider, &p.AuthMethod, &p.PresetSlug, &p.Guest, &raw, &p.CatalogSource, &fetched, &p.LastError, &p.CreatedAt, &p.Builtin, &p.AccountIdentity, &p.NeedsReauth); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(raw), &p.Catalog); err != nil {

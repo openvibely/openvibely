@@ -215,6 +215,7 @@ func testRailReconnectProviderCards(t *testing.T, outcome string) {
 				p.LastError = ""
 				p.CatalogSource = "live"
 				p.Name = "Reconnected account"
+				p.NeedsReauth = outcome == "menu-signout"
 			}
 			if r.Header.Get("HX-Request") == "true" {
 				if r.URL.Query().Get("project_id") != "project" {
@@ -345,6 +346,9 @@ func testRailReconnectProviderCards(t *testing.T, outcome string) {
 				b.evaluate(`document.querySelector('form[action="` + action + `"]').requestSubmit();'action'`)
 			}
 			b.waitFor("updated card", `document.querySelector('[data-provider-card="openai"]').dataset.providerName`, "Reconnected account")
+			if outcome == "menu-signout" {
+				b.waitFor("signed-out card", `String(document.querySelector('[data-provider-card="openai"]').textContent.includes('Reconnect required') && !document.querySelector('[data-provider-card="openai"] .badge-success'))`, "true")
+			}
 			b.waitFor("page preserved", `String(location.href===window.beforeURL && document.getElementById('main-content')===window.beforeMain)`, "true")
 			b.waitFor("no editor opened", `String(!window.editorOpened && !document.querySelector('.provider-settings-modal[open]'))`, "true")
 			return

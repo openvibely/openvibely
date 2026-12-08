@@ -318,3 +318,37 @@ func TestProviderAccountIdentityProjection(t *testing.T) {
 		require.Equal(t, identities[p.ID], p.AccountIdentity, p.Name)
 	}
 }
+
+func TestProviderCardReflectsOAuthSignout(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewLLMConfigRepo(db)
+	ctx := t.Context()
+	for _, provider := range []models.LLMProvider{models.ProviderOpenAI, models.ProviderAnthropic, models.ProviderGemini, models.ProviderOpenAICompatible} {
+		cfg := &models.LLMConfig{Name: string(provider), Provider: provider, AuthMethod: models.AuthMethodOAuth, Model: "one", OAuthAccessToken: "access", OAuthRefreshToken: "refresh"}
+		if provider == models.ProviderOpenAICompatible {
+			cfg.PresetSlug = "openvibely"
+			cfg.BaseURL = "https://openvibely.ai/inference/v1"
+		}
+		require.NoError(t, repo.Create(ctx, cfg))
+		p, err := repo.AttachProviderConnection(ctx, cfg.ID, cfg.Name)
+		require.NoError(t, err)
+		require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "one", Visible: true}}, "live"))
+		p, err = repo.GetProviderConnection(ctx, p.ID)
+		require.NoError(t, err)
+		require.False(t, p.NeedsReauth)
+		current, err := repo.GetByID(ctx, cfg.ID)
+		require.NoError(t, err)
+		changed, err := repo.DisconnectLinkedOAuthConnection(ctx, cfg.ID, current.OAuthConnectionID, current.OAuthConfigRevision, provider)
+		require.NoError(t, err)
+		require.True(t, changed)
+		p, err = repo.GetProviderConnection(ctx, p.ID)
+		require.NoError(t, err)
+		require.True(t, p.NeedsReauth)
+		require.Equal(t, "live", p.CatalogSource)
+		all, err := repo.ListProviderConnections(ctx)
+		require.NoError(t, err)
+		for _, card := range all {
+			require.True(t, card.NeedsReauth)
+		}
+	}
+}

@@ -15,6 +15,7 @@ type ProviderConnection struct {
 	Guest           bool              `json:"guest,omitempty"`
 	ID              string            `json:"id"`
 	Name            string            `json:"name"`
+	NeedsReauth     bool              `json:"needs_reauth,omitempty"`
 	AccountIdentity string            `json:"account_identity,omitempty"`
 	ConfigID        string            `json:"config_id"`
 	Provider        LLMProvider       `json:"provider"`
