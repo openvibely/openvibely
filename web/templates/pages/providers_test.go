@@ -79,3 +79,12 @@ func TestProviderAccountIdentityBadges(t *testing.T) {
 	require.NotContains(t, rendered, "should-not-appear@example.com")
 	require.NotContains(t, rendered, "Work <account> & team")
 }
+
+func TestProviderCardReauthenticationOverridesCachedCatalog(t *testing.T) {
+	for _, lastError := range []string{"", "Previous discovery failure"} {
+		var out bytes.Buffer
+		require.NoError(t, ProvidersContent([]models.ProviderConnection{{ID: "ov", Name: "OV", AuthMethod: models.AuthMethodOAuth, NeedsReauth: true, CatalogSource: "live", LastError: lastError}}).Render(t.Context(), &out))
+		require.Contains(t, out.String(), ">Reconnect required</span>")
+		require.NotContains(t, out.String(), `class="badge badge-success badge-sm">Connected</span>`)
+	}
+}

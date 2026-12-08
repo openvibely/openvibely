@@ -109,7 +109,9 @@ if !p.Builtin {
  } else {
  <span class="badge badge-outline badge-sm">{ string(p.AuthMethod) }</span>
  }<span class="badge badge-outline badge-sm">{ fmt.Sprintf("%d available models",visibleProviderModels(p)) }</span>
-								if p.LastError!="" {
+								if p.NeedsReauth {
+                                    <span class="badge badge-warning badge-sm">Reconnect required</span>
+                                } else if p.LastError!="" {
 									<span class="text-sm opacity-70" role="status">{ p.LastError }</span>
 								} else if p.CatalogSource=="live" {
 									<span class="badge badge-success badge-sm">Connected</span>
