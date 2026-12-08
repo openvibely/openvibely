@@ -13,6 +13,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	geminiclient "github.com/openvibely/openvibely/pkg/gemini_client"
 )
 
 // Setup sessions hold credentials in memory until the user creates a complete
@@ -93,6 +94,15 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 		}
 		if providerConfig == nil {
 			return echo.NewHTTPError(http.StatusNotFound, "Provider not found")
+		}
+		// Direct reconnect has no account-type selector. Recover the saved type
+		// before the temporary setup clears credentials; explicit choices win.
+		if providerConfig.Provider == models.ProviderGemini && c.FormValue("gemini_account_type") == "" {
+			accountType := "personal"
+			if geminiclient.OAuthAuthMethod(providerConfig.OAuthRefreshToken) == "gcp" {
+				accountType = "business"
+			}
+			c.Request().Form.Set("gemini_account_type", accountType)
 		}
 	}
 	provider, auth := resolveFormProviderAndAuth(c)
