@@ -4678,14 +4678,14 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                         document.dispatchEvent(new CustomEvent('openvibely-navigation-selection'));
                     }
                     ['htmx:pushedIntoHistory', 'htmx:replacedInHistory', 'htmx:historyRestore'].forEach(function(name) {
-                        document.addEventListener(name, function() { syncNavigationSelection(location.href); });
+                        document.addEventListener(name, function() { syncNavigationSelection(null); });
                     });
                     // Capture runs before HTMX restores cached history or starts a
                     // cache-miss request. A late response must not replace history.
                     if (window.addEventListener) window.addEventListener('popstate', function() {
                         const previous = currentPageRequest;
                         currentPageRequest = null;
-                        syncNavigationSelection(location.href);
+                        syncNavigationSelection(null);
                         if (previous && previous.readyState !== 4) previous.abort();
                     }, true);
                     document.addEventListener('htmx:beforeRequest', function(event) {
@@ -4717,9 +4717,10 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                     });
                     document.addEventListener('htmx:afterRequest', function(event) {
                         if (event.detail.xhr !== currentPageRequest) return;
-                        // History has committed on success; failures keep the original
-                        // URL. Do not let an aborted older request undo newer intent.
-                        syncNavigationSelection(location.href);
+                        // The request no longer owns selection. Follow the displayed page
+                        // again, including later workspace/history changes. An aborted
+                        // older request must not clear a newer request's selection.
+                        syncNavigationSelection(null);
                         if (!event.detail.successful) {
                             clearPageLoading();
                         }
