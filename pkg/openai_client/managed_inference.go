@@ -4,12 +4,25 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/httpretry"
 )
+
+func canRetryManagedInferenceTurn(err error) bool {
+	// Hosted reserves the idempotency key before forwarding upstream and issues
+	// a request ID at that point. A replay of an accepted turn returns 409 and
+	// hides the original failure. Every successful HTTP stream was also accepted.
+	var streamErr *httpretry.StreamError
+	if errors.As(err, &streamErr) {
+		return false
+	}
+	var responseErr *httpretry.ResponseError
+	return !errors.As(err, &responseErr) || responseErr.Header.Get("X-OV-Request-ID") == ""
+}
 
 // Retry temporary concurrency refusals with the same key. Credit failures return
 // immediately through the normal HTTP error path.

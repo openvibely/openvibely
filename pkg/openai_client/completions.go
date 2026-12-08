@@ -354,7 +354,9 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 		var partialText strings.Builder
 		streamOpts := preparedOpts
 		streamOpts.responseText = &partialText
+		var canRetry func(error) bool
 		if opts.ManagedInference {
+			canRetry = canRetryManagedInferenceTurn
 			var key [24]byte
 			if _, err := rand.Read(key[:]); err != nil {
 				return nil, err
@@ -363,6 +365,7 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 		}
 
 		turnResult, err := httpretry.DoStreamTurn(ctx, httpretry.StreamTurnPolicy{
+			CanRetry: canRetry,
 			OnRetry: func(event httpretry.RetryEvent) {
 				if httpretry.IsConnectionSetupFailure(event.Err) {
 					applog.Infof("[openai-completions] reconnecting turn %d after connection error in %v: %v", turn+1, event.Delay, event.Err)

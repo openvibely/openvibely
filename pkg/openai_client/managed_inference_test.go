@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/openvibely/openvibely/internal/httpretry"
+	"github.com/stretchr/testify/require"
 )
 
 type managedTestTransport func(*http.Request) (*http.Response, error)
@@ -42,6 +45,67 @@ func TestManagedInferenceRetryKeepsRequestKey(t *testing.T) {
 		t.Fatalf("status %d calls %d", resp.StatusCode, calls)
 	}
 }
+func TestManagedInferenceDoesNotReplayAcceptedTurn(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		status int
+		body   string
+		err    string
+	}{
+		{"upstream rejection", http.StatusBadGateway, `{"error":{"code":"upstream_rejected","message":"Model provider rejected the request.","retryable":false}}`, "upstream_rejected"},
+		{"interrupted stream", http.StatusOK, "data: {\"choices\":[{\"delta\":{\"content\":\"partial answer\"}}]}\n\n", "unexpected EOF"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := httpretry.WithRetryTimer(t.Context(), func(time.Duration) <-chan time.Time {
+				return time.After(0)
+			})
+			client := NewWithCompatibleAPIKey("token", "https://openvibely.ai/inference/v1", "Authorization", "Bearer ")
+			calls := 0
+			client.SetHTTPClient(&http.Client{Transport: managedTestTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				require.NotEmpty(t, r.Header.Get("Idempotency-Key"))
+				if calls > 1 {
+					return &http.Response{StatusCode: http.StatusConflict, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"duplicate_request","retryable":false}}`))}, nil
+				}
+				header := make(http.Header)
+				if tt.status != http.StatusOK {
+					header.Set("X-OV-Request-ID", "accepted-request")
+				}
+				return &http.Response{StatusCode: tt.status, Header: header, Body: io.NopCloser(strings.NewReader(tt.body))}, nil
+			})})
+			_, err := client.SendCompletions(ctx, "hello", &CompletionsOptions{
+				Model: "beam-contributor", ManagedInference: true, SkipDefaultTools: true, MaxTurns: 1,
+			})
+			require.ErrorContains(t, err, tt.err)
+			require.Equal(t, 1, calls)
+		})
+	}
+}
+
+func TestManagedInferenceRetriesBeforeAcceptance(t *testing.T) {
+	ctx := httpretry.WithRetryTimer(t.Context(), func(time.Duration) <-chan time.Time {
+		return time.After(0)
+	})
+	client := NewWithCompatibleAPIKey("token", "https://openvibely.ai/inference/v1", "Authorization", "Bearer ")
+	var keys []string
+	client.SetHTTPClient(&http.Client{Transport: managedTestTransport(func(r *http.Request) (*http.Response, error) {
+		keys = append(keys, r.Header.Get("Idempotency-Key"))
+		if len(keys) == 1 {
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(`{"error":{"code":"pricing_unavailable","retryable":true}}`))}, nil
+		}
+		body := "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})})
+	result, err := client.SendCompletions(ctx, "hello", &CompletionsOptions{
+		Model: "beam-contributor", ManagedInference: true, SkipDefaultTools: true, MaxTurns: 1,
+	})
+	require.NoError(t, err)
+	require.Equal(t, "hello", result.Text)
+	require.Len(t, keys, 2)
+	require.NotEmpty(t, keys[0])
+	require.Equal(t, keys[0], keys[1])
+}
+
 func TestManagedInferenceNoCreditReturnsError(t *testing.T) {
 	client := NewWithCompatibleAPIKey("token", "https://openvibely.ai/inference/v1", "Authorization", "Bearer ")
 	calls := 0
