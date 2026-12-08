@@ -1388,7 +1388,7 @@ func TestLightTheme_UsesLightModernTokens(t *testing.T) {
 		"[data-theme=\"light\"] [class~=\"hover:border-primary\"]:hover {",
 		"border-color: #3f4981 !important;",
 		"[data-theme=\"light\"] .hover\\:border-primary\\/40:hover,",
-		"[data-theme=\"light\"] [class~=\"hover:border-primary/40\"]:hover {",
+		`[data-theme="light"] [class~="hover:border-primary/40"]:is(:hover, :has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"]))) {`,
 		"border-color: rgba(63, 73, 129, 0.4) !important;",
 		"[data-theme=\"light\"] .chat-input-container {",
 		"background-color: #FFFFFF;",
