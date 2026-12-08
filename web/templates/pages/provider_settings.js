@@ -18,6 +18,33 @@
       icon.querySelector('svg')?.setAttribute('class', 'h-5 w-5');
     }
   });
+  // One document listener follows the current cards across HTMX replacements.
+  window.ovUpdateProviderIdentityBadges ||= function() {
+    const identities = window.openVibelyAccountRail?.providerIdentities;
+    if (!identities) return;
+    document.querySelectorAll('[data-provider-card]').forEach(card => {
+      const identity = identities.get(card.dataset.providerCard);
+      const badges = card.querySelector('[data-provider-badges]');
+      if (!identity || !badges) return;
+      let badge = badges.querySelector('[data-provider-account-identity]');
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'badge badge-outline badge-sm max-w-full';
+        badge.setAttribute('data-provider-account-identity', '');
+        const text = document.createElement('span');
+        text.className = 'truncate';
+        badge.append(text);
+        badges.prepend(badge);
+      }
+      badge.title = identity;
+      badge.firstElementChild.textContent = identity;
+    });
+  };
+  if (!window.ovProviderIdentityListener) {
+    window.ovProviderIdentityListener = true;
+    document.addEventListener('openvibely:account-identities-updated', window.ovUpdateProviderIdentityBadges);
+  }
+  queueMicrotask(window.ovUpdateProviderIdentityBadges);
   const actionURL = path => {
     if (root.hasAttribute('data-provider-modal-host')) {
       const url = new URL(path, window.location.origin);

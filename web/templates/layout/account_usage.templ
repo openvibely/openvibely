@@ -223,6 +223,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
   if (!host || !popup || !overflow) return;
   const state = {
     accounts: [],
+    providerIdentities: new Map(),
     selected: null,
     loading: false,
     denied: false,
@@ -598,6 +599,8 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
     if (event.detail?.name === "meters") drawRail();
   });
   function drawRail() {
+    state.providerIdentities = new Map(state.accounts.filter(a => a.identity_provider_connection_id && a.badgeIdentity && !a.data?.guest).map(a => [a.identity_provider_connection_id, a.badgeIdentity]));
+    document.dispatchEvent(new CustomEvent("openvibely:account-identities-updated"));
     const focused = document.activeElement?.dataset.key;
     const nodes = state.accounts.filter((a) => a.data?.guest || a.needsReauth || a.awaitingFreshUsage || limits(a).some((l) => percent(l) !== null)).map((a) => {
       const button = el("button", "rail-account");
@@ -968,6 +971,10 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       document.dispatchEvent(new CustomEvent("openvibely:guest-ready"));
     }
     a.error = snapshot.error || a.data?.error || "";
+    if (!a.error && !needsReauth && !snapshot.refreshing && !a.data?.guest) {
+      const value = a.data?.account_identity?.trim();
+      if (value && !["Connected account", "OpenAI account", "Anthropic account", "Google account", "OpenVibely account", "Free guest"].includes(value)) a.badgeIdentity = value;
+    }
     a.resets = snapshot.resets || null;
     a.resetError = !!snapshot.reset_error;
     a.refreshing = !!snapshot.refreshing;

@@ -114,11 +114,12 @@ func (s *UsageAnalyticsService) SetOAuthRefreshers(anthropicRefresh, openAIRefre
 }
 
 type UsageAccountDescriptor struct {
-	ProviderConnectionID string `json:"provider_connection_id,omitempty"`
-	Key                  string `json:"key"`
-	StableKey            string `json:"stable_key"`
-	Provider             string `json:"provider"`
-	Identity             string `json:"identity,omitempty"`
+	ProviderConnectionID         string `json:"provider_connection_id,omitempty"`
+	IdentityProviderConnectionID string `json:"identity_provider_connection_id,omitempty"`
+	Key                          string `json:"key"`
+	StableKey                    string `json:"stable_key"`
+	Provider                     string `json:"provider"`
+	Identity                     string `json:"identity,omitempty"`
 }
 
 func accountUsageProviderFallbackIdentity(provider models.LLMProvider) string {
@@ -251,12 +252,22 @@ func (s *UsageAnalyticsService) ListUsageAccounts(ctx context.Context) ([]UsageA
 					break
 				}
 			}
+			// Usage groups can contain several sign-ins. Only attribute an identity
+			// to a card when the entire group belongs to that connection.
+			identityConnectionID := connectionID
+			for _, cfg := range group {
+				if cfg.ProviderConnectionID != connectionID {
+					identityConnectionID = ""
+					break
+				}
+			}
 			result = append(result, UsageAccountDescriptor{
-				ProviderConnectionID: connectionID,
-				Key:                  usageAccountGroupKey(group),
-				StableKey:            usageAccountStableKey(group),
-				Provider:             provider,
-				Identity:             accountUsageGroupDisplayIdentity(group, labelsByConnectionID),
+				IdentityProviderConnectionID: identityConnectionID,
+				ProviderConnectionID:         connectionID,
+				Key:                          usageAccountGroupKey(group),
+				StableKey:                    usageAccountStableKey(group),
+				Provider:                     provider,
+				Identity:                     accountUsageGroupDisplayIdentity(group, labelsByConnectionID),
 			})
 		}
 	}
