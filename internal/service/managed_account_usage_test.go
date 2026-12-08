@@ -77,7 +77,9 @@ func TestManagedAccountUsageLiveAndGrouping(t *testing.T) {
 			calls := 0
 			svc.SetManagedAccountUsageFetcher(func(context.Context, models.LLMConfig) (*models.AccountUsageResult, error) {
 				calls++
-				return ParseManagedAccountUsage(managedUsageFixture(t, true))
+				raw := managedUsageFixture(t, true)
+				raw["account_email"] = "owner@example.com"
+				return ParseManagedAccountUsage(raw)
 			})
 			accounts, err := svc.ListUsageAccounts(ctx)
 			if err != nil || len(accounts) != 1 || accounts[0].Provider != "openvibely" {
@@ -86,6 +88,9 @@ func TestManagedAccountUsageLiveAndGrouping(t *testing.T) {
 			view, err := svc.BuildLiveAnalyticsAccountLimits(ctx, persistence.UsageFilter{AccountGroupKey: accounts[0].Key})
 			if err != nil || len(view.AccountLimits) != 1 || view.AccountLimits[0].Error != "" || view.AccountLimits[0].ManagedCredit == nil || calls != 1 {
 				t.Fatalf("live: %+v calls=%d err=%v", view, calls, err)
+			}
+			if view.AccountLimits[0].AccountIdentity != "owner@example.com" {
+				t.Fatalf("live identity = %q", view.AccountLimits[0].AccountIdentity)
 			}
 			resets, err := svc.usageResetRequest(ctx, accounts[0].Key, "", "")
 			if err != nil || resets["available_count"] != 0 {
@@ -116,5 +121,27 @@ func TestSignedOutAccountsRemainInUsageInventory(t *testing.T) {
 				t.Fatal("unconfigured account should not appear as connected")
 			}
 		})
+	}
+}
+
+// account_email is supplied by the authenticated /inference/v1/balance endpoint.
+// Legacy responses without it must not expose the internal account ID as a label.
+func TestManagedAccountUsageIdentity(t *testing.T) {
+	for _, email := range []string{"owner@example.com", ""} {
+		raw := managedUsageFixture(t, false)
+		if email != "" {
+			raw["account_email"] = "  " + email + "  "
+		}
+		result, err := ParseManagedAccountUsage(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.AccountDisplayName != email {
+			t.Fatalf("display identity = %q, want %q", result.AccountDisplayName, email)
+		}
+		view := accountViewFromResult(*result)
+		if view.AccountIdentity != email {
+			t.Fatalf("badge identity = %q, want %q", view.AccountIdentity, email)
+		}
 	}
 }
