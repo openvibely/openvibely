@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
@@ -241,5 +243,107 @@ func TestBrowserFunctional_TaskSelectionFollowsDisplayedThread(t *testing.T) {
 		b.waitFor("cached content selects next task before history commits", `String(location.pathname === '/tasks/previous' && document.querySelector('[data-task-list-row="next"]').getAttribute('aria-current') === 'page' && !document.querySelector('[data-task-list-row="previous"]').hasAttribute('aria-current'))`, "true")
 		b.evaluate(`window.openVibelyDisplayedURL = () => location.href; document.body.dispatchEvent(new CustomEvent('htmx:historyRestore', {bubbles:true})); 'ok'`)
 		b.waitFor("history restores previous selection", `String(document.querySelector('[data-task-list-row="previous"]').getAttribute('aria-current') === 'page' && !document.querySelector('[data-task-list-row="next"]').hasAttribute('aria-current'))`, "true")
+	})
+}
+
+func TestBrowserFunctional_TaskSelectionDuringNavigation(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	next := make(chan struct{}, 4)
+	broken := make(chan struct{}, 1)
+	slow := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/tasks/sidebar" {
+			var tasks []models.Task
+			for _, id := range []string{"previous", "next", "slow", "broken"} {
+				tasks = append(tasks, models.Task{ID: id, Title: id, ProjectID: "default", Category: models.CategoryCompleted, Status: models.StatusCompleted})
+			}
+			if err := layout.TaskListPanelContent(models.AllProjectsID, layout.TaskListGroups(tasks)).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		if r.Header.Get("HX-Request") == "true" && strings.HasPrefix(r.URL.Path, "/tasks/") && r.URL.Path != "/tasks/sidebar" {
+			var gate chan struct{}
+			switch r.URL.Path {
+			case "/tasks/next":
+				gate = next
+			case "/tasks/broken":
+				gate = broken
+			case "/tasks/slow":
+				gate = slow
+			}
+			if gate != nil {
+				select {
+				case <-gate:
+				case <-r.Context().Done():
+					return
+				}
+			}
+			if r.URL.Path == "/tasks/broken" {
+				w.WriteHeader(500)
+				return
+			}
+			fmt.Fprintf(w, `<div id="task-thread-view" data-task-id="%s">%s</div>`, strings.TrimPrefix(r.URL.Path, "/tasks/"), r.URL.Path)
+			return
+		}
+		if r.URL.Path != "/tasks/previous" {
+			w.WriteHeader(204)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		if err := layout.Base("Tasks", nil, "default").Render(context.Background(), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/previous?from=tasks&project_id=__all_projects__", "task-selection-loading", func(b *composerFocusCDP) {
+		b.waitFor("navigation ready", `String(document.readyState === 'complete' && typeof window.openVibelyNavigate === 'function' && !!document.querySelector('[data-task-list-row="next"]'))`, "true")
+		b.evaluate(`document.getElementById('main-content').innerHTML = '<div id="task-thread-view" data-task-id="previous">Previous</div>'; window.selectedTask = () => document.querySelector('[data-task-list-row][aria-current="page"]')?.dataset.taskListRow; 'ok'`)
+		b.click(`[data-task-list-row="next"]`)
+		b.waitFor("uncached selection precedes response", `String(selectedTask() === 'next' && location.pathname === '/tasks/previous' && document.getElementById('main-content').hasAttribute('data-page-loading'))`, "true")
+		next <- struct{}{}
+		b.waitFor("next committed", `location.pathname`, "/tasks/next")
+		b.waitFor("completed request releases temporary selection", `String(openVibelyNavigationSelectionURL() === null)`, "true")
+		b.evaluate(`openVibelyNavigate(document.querySelector('[data-task-list-row="previous"]').href).catch(()=>{}); 'ok'`)
+		b.waitFor("previous committed", `location.pathname`, "/tasks/previous")
+		b.evaluate(`document.body.dispatchEvent(new KeyboardEvent('keydown', {bubbles:true, cancelable:true, key:'ArrowDown', code:'ArrowDown', shiftKey:true, metaKey:/Mac|iPhone|iPad/.test(navigator.platform), ctrlKey:!/Mac|iPhone|iPad/.test(navigator.platform)})); 'ok'`)
+		b.waitFor("cached selection precedes refresh", `String(selectedTask() === 'next' && location.pathname === '/tasks/previous' && document.querySelector('#task-thread-view').dataset.taskId === 'next' && !document.getElementById('main-content').hasAttribute('data-page-loading'))`, "true")
+		next <- struct{}{}
+		b.waitFor("cached refresh committed", `location.pathname`, "/tasks/next")
+		b.click(`[data-task-list-row="broken"]`)
+		b.waitFor("failed destination initially selected", `selectedTask()`, "broken")
+		broken <- struct{}{}
+		b.waitFor("failure restores selection and page", `String(selectedTask() === 'next' && location.pathname === '/tasks/next' && document.querySelector('#task-thread-view').dataset.taskId === 'next' && !document.getElementById('main-content').hasAttribute('data-page-loading'))`, "true")
+		b.waitFor("failed request releases temporary selection", `String(openVibelyNavigationSelectionURL() === null)`, "true")
+		b.click(`[data-task-list-row="slow"]`)
+		b.waitFor("slow destination selected", `selectedTask()`, "slow")
+		b.click(`[data-task-list-row="previous"]`)
+		b.waitFor("superseding navigation owns selection", `String(selectedTask() === 'previous' && location.pathname === '/tasks/previous')`, "true")
+		b.evaluate(`history.back(); 'ok'`)
+		b.waitFor("back restores selection", `String(location.pathname === '/tasks/next' && selectedTask() === 'next')`, "true")
+		b.evaluate(`history.forward(); 'ok'`)
+		b.waitFor("forward restores selection", `String(location.pathname === '/tasks/previous' && selectedTask() === 'previous')`, "true")
+		b.evaluate(`window.nextTaskKey = () => document.body.dispatchEvent(new KeyboardEvent('keydown', {bubbles:true, cancelable:true, key:'ArrowDown', code:'ArrowDown', shiftKey:true, metaKey:/Mac|iPhone|iPad/.test(navigator.platform), ctrlKey:!/Mac|iPhone|iPad/.test(navigator.platform)})); nextTaskKey(); 'ok'`)
+		b.waitFor("keyboard next selected while loading", `selectedTask()`, "next")
+		b.evaluate(`nextTaskKey(); 'ok'`)
+		b.waitFor("second keyboard navigation supersedes pending first", `String(selectedTask() === 'slow' && location.pathname === '/tasks/previous')`, "true")
+		slow <- struct{}{}
+		b.waitFor("latest keyboard destination commits", `String(selectedTask() === 'slow' && location.pathname === '/tasks/slow')`, "true")
+
+		b.evaluate(`window.navigationToasts=[]; window.showToast=(...args)=>navigationToasts.push(args); nextTaskKey(); 'ok'`)
+		b.waitFor("keyboard failure destination selected", `selectedTask()`, "broken")
+		broken <- struct{}{}
+		b.waitFor("current keyboard failure shows an error", `JSON.stringify(navigationToasts)`, `[["Could not open task","error"]]`)
+		b.click(`[data-task-list-row="previous"]`)
+		b.waitFor("previous ready for mixed navigation", `String(location.pathname === '/tasks/previous' && openVibelyNavigationSelectionURL() === null)`, "true")
+		b.evaluate(`navigationToasts=[]; nextTaskKey(); 'ok'`)
+		b.waitFor("keyboard navigation pending before click", `selectedTask()`, "next")
+		b.click(`[data-task-list-row="previous"]`)
+		b.waitFor("mouse navigation supersedes keyboard", `String(location.pathname === '/tasks/previous' && selectedTask() === 'previous' && openVibelyNavigationSelectionURL() === null)`, "true")
+		b.waitFor("superseded keyboard request does not show an error", `JSON.stringify(navigationToasts)`, `[]`)
+
 	})
 }
