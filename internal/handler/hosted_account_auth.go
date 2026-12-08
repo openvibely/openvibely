@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/auth"
@@ -73,25 +74,61 @@ func (h *Handler) recognizeHostedAccount(r *http.Request, now time.Time) session
 	return session
 }
 
-func (h *Handler) hostedAccountStreamContext(r *http.Request) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithCancel(r.Context())
-	if h.authMode != auth.AuthModeHostedSSO {
-		return ctx, cancel
+// Each socket owns an immutable request snapshot. Renewal never changes the
+// principal established at the handshake and is serialized with validity checks.
+type hostedSocketAuth struct {
+	mu      sync.Mutex
+	h       *Handler
+	request *http.Request
+	subject string
+}
+
+func (h *Handler) newHostedSocketAuth(r *http.Request) *hostedSocketAuth {
+	if h.authMode != auth.AuthModeHostedSSO || r.Header.Get("Authorization") == "" {
+		return nil
 	}
-	go func() {
-		ticker := time.NewTicker(15 * time.Second)
-		defer ticker.Stop()
-		defer cancel()
-		for {
-			select {
-			case <-ctx.Done():
+	a := &hostedSocketAuth{h: h, request: r.Clone(r.Context())}
+	if claims := h.recognizeSession(r, time.Now()).hostedClaims; claims != nil {
+		a.subject = claims.Subject
+	}
+	return a
+}
+
+func (a *hostedSocketAuth) valid() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	claims := a.h.recognizeSession(a.request, time.Now()).hostedClaims
+	return claims != nil && a.subject != "" && claims.Subject == a.subject
+}
+
+func (a *hostedSocketAuth) renew(token string) bool {
+	if a == nil || len(token) > 512 || !strings.HasPrefix(token, "ovi_") {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	r := a.request.Clone(a.request.Context())
+	r.Header.Set("Authorization", "Bearer "+token)
+	claims := a.h.recognizeSession(r, time.Now()).hostedClaims
+	if claims == nil || a.subject == "" || claims.Subject != a.subject {
+		return false
+	}
+	a.request = r
+	return true
+}
+
+func (a *hostedSocketAuth) watch(ctx context.Context, cancel context.CancelFunc) {
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if !a.valid() {
+				cancel()
 				return
-			case <-ticker.C:
-				if h.recognizeSession(r.WithContext(ctx), time.Now()).hostedClaims == nil {
-					return
-				}
 			}
 		}
-	}()
-	return ctx, cancel
+	}
 }

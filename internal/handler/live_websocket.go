@@ -26,8 +26,9 @@ import (
 // A subscription ID belongs to one view generation, not to an execution. Late
 // frames from an unsubscribed view can therefore never modify its replacement.
 type liveCommand struct {
-	Mode   string `json:"mode,omitempty"`
-	Anchor string `json:"anchor,omitempty"`
+	AccessToken string `json:"access_token,omitempty"`
+	Mode        string `json:"mode,omitempty"`
+	Anchor      string `json:"anchor,omitempty"`
 	// LocalOnly keeps server-to-server subscriptions from exporting imported events.
 	LocalOnly  bool   `json:"local_only,omitempty"`
 	InstanceID string `json:"instance_id,omitempty"`
@@ -172,7 +173,11 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 	conn.SetReadLimit(8 << 20)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	socketAuth := h.newHostedSocketAuth(r)
 	authorized := func() bool {
+		if socketAuth != nil {
+			return socketAuth.valid()
+		}
 		if !h.authEnabled() {
 			return true
 		}
@@ -222,6 +227,12 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			var cmd liveCommand
 			if wsjson.Read(ctx, conn, &cmd) != nil {
 				return
+			}
+			if cmd.Op == "reauth" {
+				if !socketAuth.renew(cmd.AccessToken) {
+					return
+				}
+				continue
 			}
 			if cmd.Op == "read" || cmd.Op == "action" {
 				// Reads answer on the shared queue; the slot limit pushes back on the

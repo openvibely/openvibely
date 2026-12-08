@@ -139,10 +139,18 @@ func TestHostedAccountLiveSocketStopsAfterRevocation(t *testing.T) {
 	h.authMode = auth.AuthModeHostedSSO
 	h.hostedSSOInstanceID = "workspace-one"
 	var revoked atomic.Bool
+	var originalExpired atomic.Bool
+	renewed := make(chan struct{}, 1)
 	h.managedAccountClient = &http.Client{Transport: managedAccountTransport(func(r *http.Request) (*http.Response, error) {
 		status := 200
-		if revoked.Load() {
+		if revoked.Load() || (originalExpired.Load() && r.Header.Get("Authorization") != "Bearer ovi_refreshed") {
 			status = 401
+		}
+		if r.Header.Get("Authorization") == "Bearer ovi_refreshed" {
+			select {
+			case renewed <- struct{}{}:
+			default:
+			}
 		}
 		body, _ := json.Marshal(map[string]any{"subject": "alice", "email": "alice@example.com", "instance_id": "workspace-one", "expires_at": time.Now().Add(time.Hour).Unix()})
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(string(body))), Header: http.Header{}}, nil
@@ -160,6 +168,20 @@ func TestHostedAccountLiveSocketStopsAfterRevocation(t *testing.T) {
 	var frame liveFrame
 	require.NoError(t, wsjson.Read(ctx, conn, &frame))
 	require.Equal(t, "ready", frame.Event)
+	require.NoError(t, wsjson.Write(ctx, conn, map[string]string{"op": "reauth", "access_token": "ovi_refreshed"}))
+	select {
+	case <-renewed:
+	case <-ctx.Done():
+		t.Fatal("renewal was not validated")
+	}
+	originalExpired.Store(true)
+	require.NoError(t, wsjson.Write(ctx, conn, map[string]string{"op": "read", "id": "after-renewal"}))
+	for {
+		require.NoError(t, wsjson.Read(ctx, conn, &frame), "renewal must preserve the same socket")
+		if frame.ID == "after-renewal" {
+			break
+		}
+	}
 	revoked.Store(true)
 	for wsjson.Read(ctx, conn, &frame) == nil {
 		require.Equal(t, "system_update", frame.Event)
@@ -193,4 +215,41 @@ func TestManagedRemoteHTTPSUsesCurrentBearer(t *testing.T) {
 		require.Equal(t, "Bearer "+current, headers.Get("Authorization"))
 		require.Empty(t, headers.Get("Cookie"))
 	}
+}
+
+func TestHostedAccountSocketRenewalPreservesIdentityAndExpiry(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "true")
+	t.Setenv("OPENVIBELY_HOSTED_CONTROL_URL", "https://openvibely.ai")
+	t.Setenv("OPENVIBELY_HOSTED_AGENT_TOKEN", "workspace-agent")
+	h, _, _ := setupTestHandler(t)
+	h.authMode = auth.AuthModeHostedSSO
+	h.hostedSSOInstanceID = "workspace-one"
+	oldExpired, revoked := false, false
+	h.managedAccountClient = &http.Client{Transport: managedAccountTransport(func(r *http.Request) (*http.Response, error) {
+		status, subject, expiry := 200, "alice", time.Now().Add(time.Hour).Unix()
+		token := r.Header.Get("Authorization")
+		if revoked || (oldExpired && token == "Bearer ovi_old") {
+			status = 401
+		}
+		if token == "Bearer ovi_other" {
+			subject = "bob"
+		}
+		if token == "Bearer ovi_expired" {
+			expiry = time.Now().Add(-time.Second).Unix()
+		}
+		body, _ := json.Marshal(map[string]any{"subject": subject, "email": "alice@example.com", "instance_id": "workspace-one", "expires_at": expiry})
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(string(body))), Header: http.Header{}}, nil
+	})}
+	r := httptest.NewRequest("GET", "/events/ws", nil)
+	r.Header.Set("Authorization", "Bearer ovi_old")
+	a := h.newHostedSocketAuth(r)
+	require.True(t, a.valid())
+	require.False(t, a.renew("ovi_other"))
+	require.False(t, a.renew("ovi_expired"))
+	require.True(t, a.renew("ovi_new"))
+	oldExpired = true
+	require.True(t, a.valid(), "replacement must survive original token expiry")
+	require.Equal(t, "Bearer ovi_old", r.Header.Get("Authorization"), "handshake request must remain immutable")
+	revoked = true
+	require.False(t, a.valid(), "revocation must still terminate authorization")
 }
