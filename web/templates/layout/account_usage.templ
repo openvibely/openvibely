@@ -668,14 +668,23 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       "aria-label",
       provider(a) + " " + identity(a) + " usage",
     );
+    const finish = () => {
+      position(popup, host.querySelector('[data-key="' + CSS.escape(a.key) + '"]'));
+      if (focus) {
+        const target = popup.querySelector('[data-action="' + CSS.escape(focus) + '"]');
+        (target && !target.disabled ? target : popup.querySelector('[data-action]'))?.focus();
+      }
+    };
     popup.append(
       el(
         "div",
         "rail-usage-heading",
         provider(a) + (!a.data?.guest && a.data?.plan_type ? " · " + a.data.plan_type : ""),
       ),
-      el("div", "rail-usage-meta", a.data?.guest ? "Free guest" : identity(a)),
     );
+    if (a.data?.guest || (a.identity && a.identity !== provider(a))) {
+      popup.append(el("div", "rail-usage-meta", a.data?.guest ? "Free guest" : a.identity));
+    }
     if (a.data?.guest) {
       if (a.data.guest_status && a.data.guest_status !== "Free guest access") {
         popup.append(el("p", "rail-usage-meta", a.data.guest_status));
@@ -704,9 +713,8 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       return;
     }
     if (a.needsReauth) {
-      popup.append(el("div", "rail-usage-heading text-warning", "Reconnect required"));
-      popup.append(el("p", "rail-usage-meta", "Reconnect this account in Providers to resume requests and usage updates."));
-      const reconnect = el("a", "btn btn-ghost btn-sm", "Reconnect in Providers");
+      popup.append(el("p", "mt-3", "Sign in again to continue."));
+      const reconnect = el("a", "btn btn-primary btn-sm mt-4 w-full", "Reconnect");
       const destination = new URL("/providers", window.location.origin);
       const project = document.getElementById("project-selector")?.value;
       if (project) destination.searchParams.set("project_id", project);
@@ -731,10 +739,36 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       };
       reconnect.dataset.action = "reconnect";
       popup.append(reconnect);
+      finish();
+      return;
     }
-    if (a.needsReauth || a.awaitingFreshUsage) {
-      if (a.data) popup.append(el("p", "rail-usage-meta", "Last known usage — not a current reading."));
-    } else if (a.error)
+    if (a.awaitingFreshUsage) {
+      const status = el("div", "flex items-center gap-2 mt-4");
+      status.setAttribute("role", "status");
+      status.tabIndex = -1;
+      status.dataset.action = "usage-status";
+      if (a.error && !a.refreshing) {
+        status.append(el("span", "", "Could not update usage. Try again."));
+        const retry = el("button", "btn btn-primary btn-sm mt-4 w-full", "Retry");
+        retry.type = "button";
+        retry.dataset.action = "retry";
+        retry.onclick = () => {
+          a.error = "";
+          a.refreshing = true;
+          drawPopup();
+          loadAccount(a, true);
+        };
+        popup.append(status, retry);
+      } else {
+        const spinner = el("span", "loading loading-spinner loading-xs");
+        spinner.setAttribute("aria-hidden", "true");
+        status.append(spinner, el("span", "", "Updating usage…"));
+        popup.append(status);
+      }
+      finish();
+      return;
+    }
+    if (a.error)
       popup.append(
         el("p", "rail-usage-meta", "Usage is stale. Refresh failed; showing the last known allowance."),
       );
@@ -890,14 +924,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
     refresh.onclick = () => loadAccount(a, true);
     footer.append(refresh);
     popup.append(footer);
-    position(
-      popup,
-      host.querySelector('[data-key="' + CSS.escape(a.key) + '"]'),
-    );
-    if (focus) {
-      const target = popup.querySelector('[data-action="' + CSS.escape(focus) + '"]');
-      (target && !target.disabled ? target : popup.querySelector(a.data?.guest ? '[data-action="sign-in"]' : a.needsReauth ? '[data-action="reconnect"]' : '[data-action="refresh"]'))?.focus();
-    }
+    finish();
   }
   function applySnapshot(a, snapshot) {
     if (!snapshot) return;
@@ -906,7 +933,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
     if (needsReauth) {
       a.reauthUsageStamp = snapshot.updated_at;
       a.awaitingFreshUsage = true;
-    } else if (a.awaitingFreshUsage && !snapshot.error && !snapshot.refreshing &&
+    } else if (a.awaitingFreshUsage && !snapshot.error && !snapshot.account_limits?.[0]?.error && !snapshot.refreshing &&
                snapshot.account_limits?.length && snapshot.updated_at !== a.reauthUsageStamp) {
       a.awaitingFreshUsage = false;
     }
@@ -931,7 +958,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
       applySnapshot(a, data.snapshots?.[a.key]);
     } catch (e) {
       if (e.denied) { state.accounts = []; usageMenu.close(); }
-      else a.error = e.message;
+      else { a.error = e.message; a.refreshing = false; }
     }
     drawRail();
     if (shown() && state.selected === a.key) drawPopup();
@@ -946,7 +973,7 @@ html[data-shell-frame] #sidebar .sidebar-footer-menu {
     usageMenu.open();
     drawRail();
     drawPopup();
-    if (event.detail === 0) popup.querySelector(a.data?.guest ? '[data-action="sign-in"]' : a.needsReauth ? '[data-action="reconnect"]' : '[data-action="refresh"]')?.focus();
+    if (event.detail === 0) popup.querySelector(a.data?.guest ? '[data-action="sign-in"]' : a.needsReauth ? '[data-action="reconnect"]' : a.awaitingFreshUsage ? '[data-action="usage-status"]' : '[data-action="refresh"]')?.focus();
     await loadResets(a);
   }
   async function redeem(a, c) {
