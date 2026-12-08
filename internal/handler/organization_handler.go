@@ -77,6 +77,9 @@ func (h *Handler) organizationAuth(c echo.Context, next echo.HandlerFunc) error 
 	if h.isAuthPublicPath(c.Request().URL.Path) {
 		return next(c)
 	}
+	if c.Request().Header.Get("Authorization") != "" {
+		return echo.NewHTTPError(http.StatusUnauthorized, "Account authorization required")
+	}
 	loginURL := auth.RedirectURL(authNextURL(c.Request()))
 	if h.authMode == auth.AuthModeHostedSSO {
 		loginURL = auth.HostedSSOStartURL(authNextURL(c.Request()))

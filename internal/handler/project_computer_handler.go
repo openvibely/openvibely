@@ -238,6 +238,12 @@ func (h *Handler) ProjectComputerLifecycle(c echo.Context) error {
 	return c.JSON(200, map[string]bool{"ok": true})
 }
 func (h *Handler) ProjectComputerStream(c echo.Context) error {
+	if c.Request().Header.Get("Authorization") != "" {
+		ctx, stop := h.hostedAccountStreamContext(c.Request())
+		defer stop()
+		c.SetRequest(c.Request().WithContext(ctx))
+	}
+
 	ctx, cancel, err := h.computerStreamAccess(c.Request().Context(), c.Param("id"))
 	if err != nil {
 		return err

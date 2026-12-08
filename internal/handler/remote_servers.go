@@ -37,14 +37,15 @@ var (
 // in remoteSessionsSettingKey so a restart reconnects without the password,
 // which is never stored.
 type remoteSession struct {
-	jar      *remoteJar
-	base     *url.URL
-	username string
-	user     string
-	at       time.Time
-	expired  bool
-	key      remoteSessionKey
-	stop     context.CancelFunc
+	authorize func(context.Context, http.Header) error
+	jar       *remoteJar
+	base      *url.URL
+	username  string
+	user      string
+	at        time.Time
+	expired   bool
+	key       remoteSessionKey
+	stop      context.CancelFunc
 }
 
 // remoteJar records the remote's cookie lifetime and reports every cookie
@@ -273,7 +274,7 @@ func (r *remoteSessions) putLocked(userID, serverID string, s *remoteSession) {
 		r.hub.Close(userID, serverID)
 		return
 	}
-	r.hub.Connect(userID, serverID, s.base, s.jar, func() { r.markExpired(userID, serverID, s) })
+	r.hub.Connect(userID, serverID, s.base, s.jar, func() { r.markExpired(userID, serverID, s) }, s.authorize)
 }
 
 func (r *remoteSessions) cookiesChanged(s *remoteSession) {
@@ -320,7 +321,7 @@ func (r *remoteSessions) store(key remoteSessionKey) {
 	settings := r.settings
 	s := r.entries[key]
 	var record *storedRemoteSession
-	if s != nil && !s.expired && s.jar != nil {
+	if s != nil && !s.expired && s.jar != nil && s.authorize == nil {
 		record = &storedRemoteSession{URL: s.base.String(), Username: s.username, User: s.user, Lifetime: time.Duration(s.jar.lifetime.Load())}
 		record.Cookies = s.jar.storedCookies()
 	}
@@ -441,7 +442,7 @@ func (h *Handler) restoreRemoteSession(ctx context.Context, userID, serverID str
 	if err != nil {
 		return
 	}
-	if server == nil || !server.Enabled || server.URL != record.URL || server.Username != record.Username {
+	if server == nil || server.AuthType == "ov_account" || !server.Enabled || server.URL != record.URL || server.Username != record.Username {
 		r.store(key)
 		return
 	}
@@ -746,6 +747,11 @@ func (r *remoteSessions) do(ctx context.Context, s *remoteSession, path string) 
 	for _, c := range s.jar.Cookies(s.base) {
 		req.AddCookie(c)
 	}
+	if s.authorize != nil {
+		if err := s.authorize(ctx, req.Header); err != nil {
+			return nil, err
+		}
+	}
 	resp, err := r.httpClient().Do(req)
 	if err == nil && resp.StatusCode == http.StatusOK {
 		s.jar.SetCookies(s.base, resp.Cookies())
@@ -847,6 +853,9 @@ func (h *Handler) remoteServerGroups(ctx context.Context) []layout.RemoteServer 
 }
 
 func (r *remoteSessions) logout(s *remoteSession) {
+	if s.authorize != nil {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	req, err := r.newRequest(ctx, http.MethodPost, s.base, "/logout", nil)

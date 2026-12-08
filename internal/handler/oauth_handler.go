@@ -1005,6 +1005,13 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 	if err := h.requireOAuthActor(context.Background(), flow.ActorUserID); err != nil {
 		return 0, err
 	}
+	if flow.TokenURL == "https://openvibely.ai/oauth/token" && tokens.WorkspacePresent {
+		if !llmcustomauth.ValidWorkspace(tokens.Workspace) {
+			return 0, fmt.Errorf("invalid hosted workspace destination")
+		}
+		customState.Workspace = tokens.Workspace
+		customState.WorkspaceActor = flow.ActorUserID
+	}
 	if flow.SetupID != "" {
 		return tokens.ExpiresAt, h.finishModelOAuthSetup(flow.SetupID, tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt, llmcustomauth.MarshalState(customState), managedOAuthAccountID(flow.TokenURL, tokens.AccountID))
 	}
@@ -1018,6 +1025,19 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 		}
 		if !updated {
 			return 0, fmt.Errorf("OpenVibely connection changed while authorization was in progress; reconnect")
+		}
+		if tokens.WorkspacePresent && flow.TokenURL == "https://openvibely.ai/oauth/token" {
+			ctx := oauthActorContext(context.Background(), flow.ActorUserID)
+			current, err := h.llmConfigRepo.GetByID(ctx, flow.ConfigID)
+			if err != nil {
+				return 0, err
+			}
+			if current != nil {
+				current.CustomAuthStateJSON = llmcustomauth.MarshalState(customState)
+				if err := llmcustomauth.PersistWorkspace(ctx, h.llmConfigRepo, *current, tokens); err != nil {
+					return 0, err
+				}
+			}
 		}
 		h.syncAccountUsage()
 		return tokens.ExpiresAt, nil
