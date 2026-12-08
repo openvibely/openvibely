@@ -44,9 +44,25 @@
         Object.assign(preview.style, {position: 'fixed', top: bounds.top + 'px', left: bounds.left + 'px',
             width: bounds.width + 'px', height: bounds.height + 'px', boxSizing: 'border-box',
             margin: '0', zIndex: '10', pointerEvents: 'none', visibility: 'visible',
-            overflowY: 'hidden', scrollbarGutter: 'auto', paddingLeft: style.paddingLeft,
+            overflowY: 'hidden', scrollbarGutter: 'auto', paddingTop: style.paddingTop,
+            paddingBottom: style.paddingBottom, paddingLeft: style.paddingLeft,
             paddingRight: (parseFloat(style.paddingRight) + scrollbar) + 'px'});
         document.body.appendChild(preview);
+        // The header fade belongs to the live transcript's parent, not its
+        // children. Carry its painted geometry into the detached preview.
+        const fadeStyle = getComputedStyle(messages.parentElement, '::after');
+        let fadePreview = null;
+        if (fadeStyle.content !== 'none' && fadeStyle.content !== 'normal') {
+            const hostBounds = messages.parentElement.getBoundingClientRect();
+            fadePreview = document.createElement('div');
+            fadePreview.setAttribute('data-thread-refresh-fade', 'true');
+            fadePreview.setAttribute('aria-hidden', 'true');
+            Object.assign(fadePreview.style, {position: 'fixed', pointerEvents: 'none', zIndex: '11',
+                top: (hostBounds.top + (parseFloat(fadeStyle.top) || 0)) + 'px',
+                left: (hostBounds.left + (parseFloat(fadeStyle.left) || 0)) + 'px',
+                width: fadeStyle.width, height: fadeStyle.height, background: fadeStyle.background});
+            document.body.appendChild(fadePreview);
+        }
         preview.scrollTop = messages.scrollTop;
         // The rail is outside the transcript. Hold its painted state too, so
         // the same-thread replacement does not expose its hydration gap.
@@ -72,13 +88,20 @@
             frozenRail.scrollTop = rail.scrollTop;
         }
         let observer = null, timer = null, handoffFrame = null, replacementHost = null;
+        let replacementTranscript = null;
         const handoffStyle = document.createElement('style');
-        handoffStyle.textContent = '[data-thread-rail-handoff] > [data-prompt-navigation] { visibility: hidden; }';
-        if (railPreview) railPreview.appendChild(handoffStyle);
+        // Opacity keeps the live transcript measurable (including rail visibility
+        // calculations) while ensuring only one copy of the text is painted.
+        handoffStyle.textContent = '[data-thread-transcript-handoff] { opacity: 0 !important; } [data-thread-rail-handoff] > [data-prompt-navigation] { visibility: hidden; }';
+        preview.appendChild(handoffStyle);
+        messages.setAttribute('data-thread-transcript-handoff', '');
         const cleanup = () => {
             observer?.disconnect();
             clearTimeout(timer);
             preview.remove();
+            fadePreview?.remove();
+            messages.removeAttribute('data-thread-transcript-handoff');
+            replacementTranscript?.removeAttribute('data-thread-transcript-handoff');
             railPreview?.remove();
             replacementHost?.removeAttribute('data-thread-rail-handoff');
             cancelAnimationFrame(handoffFrame);
@@ -88,6 +111,8 @@
         const swapped = event => {
             if (event.detail.xhr !== xhr || event.detail.target?.id !== 'main-content') return;
             const next = event.detail.target.querySelector('[data-chat-transcript]');
+            replacementTranscript = next;
+            next?.setAttribute('data-thread-transcript-handoff', '');
             if (railPreview && next) {
                 replacementHost = next.parentElement;
                 replacementHost.setAttribute('data-thread-rail-handoff', '');
