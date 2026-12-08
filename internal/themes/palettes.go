@@ -33,6 +33,13 @@ func PaletteThemes() []Theme {
 func paletteSpecs() []paletteSpec {
 	return []paletteSpec{
 		{
+			id: "onyx", name: "OpenVibely Onyx", source: "Onyx desktop palette adapted for OpenVibely", upstream: "Onyx", mode: "dark",
+			canvas: "#070708", column: "#131317", surface: "#131317", raised: "#15151A", text: "#FFFFFF", muted: "#87888F", accent: "#2F71E3", link: "#6A9FCB", codeBg: "#111114",
+			info: "#6A9FCB", success: "#7AAE66", warning: "#E8975F", error: "#DE5555",
+			// Use OV's existing dark syntax palette; no complete Onyx syntax palette was recovered.
+			syntax: map[string]string{"keyword": "#C792EA", "string": "#A5D6A7", "number": "#F78C6C", "function": "#82AAFF", "type": "#FFCB6B", "variable": "#C8CED8", "comment": "#6B7480", "title": "#82AAFF"},
+		},
+		{
 			id: "openvibely-graphite", name: "OpenVibely Graphite", source: "OpenVibely palette", upstream: "OpenVibely", mode: "dark",
 			canvas: "#111111", column: "#1D1D1D", surface: "#2B2B2B", raised: "#2B2B2B", text: "#E6E6E6", muted: "#9A9A9A", accent: "#7C83F7", codeBg: "#222222",
 			shellRail: "#151515", shellRowSelected: "#262626",
