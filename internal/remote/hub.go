@@ -359,6 +359,9 @@ func (c *Conn) session() (expired bool, err error) {
 	watchCtx, stopWatch := context.WithCancel(c.ctx)
 	defer stopWatch()
 	go monitorSocket(watchCtx, ws, &lastHeard, silenceTimeout)
+	if c.authorize != nil {
+		go c.renewSocketAuth(watchCtx, ws, header.Get("Authorization"))
+	}
 	if err := wsjson.Write(c.ctx, ws, map[string]any{"op": "live", "id": liveSubscriptionID, "project_id": models.AllProjectsID, "local_only": true}); err != nil {
 		return false, err
 	}
@@ -698,13 +701,18 @@ func (c *Conn) Dial(ctx context.Context, path string, query url.Values, subproto
 		return nil, ErrSessionExpired
 	}
 	if err == nil {
+		lifetime, stop := context.WithCancel(ctx)
 		go func() {
+			defer stop()
 			select {
 			case <-ctx.Done():
 			case <-c.ctx.Done():
 			}
 			_ = ws.CloseNow()
 		}()
+		if c.authorize != nil {
+			go c.renewSocketAuth(lifetime, ws, header.Get("Authorization"))
+		}
 	}
 	return ws, err
 }
@@ -731,4 +739,37 @@ func (c *Conn) MachineType() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return machinetype.Normalize(c.machineType)
+}
+
+// Renewal is a control message on the existing socket, including binary computer
+// streams. The receiving workspace consumes it rather than forwarding it to RFB.
+func (c *Conn) renewSocketAuth(ctx context.Context, ws *websocket.Conn, previous string) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			callCtx, stop := context.WithTimeout(ctx, 15*time.Second)
+			header, err := c.header(callCtx)
+			if err == nil && header.Get("Authorization") != previous {
+				current := header.Get("Authorization")
+				token, ok := strings.CutPrefix(current, "Bearer ")
+				if !ok {
+					stop()
+					_ = ws.CloseNow()
+					return
+				}
+				err = wsjson.Write(callCtx, ws, map[string]string{"op": "reauth", "access_token": token})
+				if err != nil {
+					stop()
+					_ = ws.CloseNow()
+					return
+				}
+				previous = current
+			}
+			stop()
+		}
+	}
 }
