@@ -1286,6 +1286,9 @@ func (h *Handler) DisconnectModelOAuthConnection(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusConflict, "OAuth account changed; reload and try again")
 	}
 	h.syncAccountUsage()
+	if strings.Contains(c.Request().Header.Get("Accept"), "application/json") {
+		return c.JSON(http.StatusOK, map[string]bool{"saved": true})
+	}
 	if isHTMX(c) {
 		return h.renderRefreshedModels(c)
 	}

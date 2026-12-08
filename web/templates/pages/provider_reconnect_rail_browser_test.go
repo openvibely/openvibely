@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -179,7 +180,7 @@ func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
 }
 
 func TestBrowserFunctional_RailReconnectRefreshesProviderCards(t *testing.T) {
-	for _, outcome := range []string{"success", "network-failure", "navigation"} {
+	for _, outcome := range []string{"success", "network-failure", "navigation", "menu-refresh", "menu-reconnect", "menu-signout"} {
 		t.Run(outcome, func(t *testing.T) { testRailReconnectProviderCards(t, outcome) })
 	}
 }
@@ -199,6 +200,10 @@ func testRailReconnectProviderCards(t *testing.T, outcome string) {
 		case "/providers":
 			w.Header().Set("Content-Type", "text/html")
 			p := models.ProviderConnection{ID: "openai", Name: "OpenAI", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, LastError: "Sign-in expired"}
+			if outcome == "menu-signout" {
+				p.PresetSlug = "openvibely"
+				p.ConfigID = "model"
+			}
 			if saved {
 				p.LastError = ""
 				p.CatalogSource = "live"
@@ -220,6 +225,18 @@ func testRailReconnectProviderCards(t *testing.T, outcome string) {
 			} else {
 				json.NewEncoder(w).Encode(map[string]any{"snapshots": map[string]any{"openai": map[string]any{"needs_reauth": !saved, "updated_at": "2026-12-08T10:00:00Z", "account_limits": []any{map[string]any{"plan_type": "Test plan"}}}}})
 			}
+		case "/providers/openai/refresh", "/providers/openai/oauth", "/models/model/oauth/disconnect":
+			if r.Method != http.MethodPost || r.Header.Get("Accept") != "application/json" {
+				t.Error("card action must use JSON POST")
+			}
+			if r.URL.Path == "/providers/openai/oauth" {
+				r.ParseForm()
+				if r.FormValue("oauth_setup_session") != "setup" || r.FormValue("oauth_connection_id") != "account" {
+					t.Error("reconnect lost staged account")
+				}
+			}
+			saved = true
+			json.NewEncoder(w).Encode(map[string]any{"saved": true})
 		case "/providers/openai/settings":
 			if r.Method == http.MethodPost {
 				saved = true
@@ -239,6 +256,23 @@ func testRailReconnectProviderCards(t *testing.T, outcome string) {
 	runComposerFocusCDP(t, chrome, server.URL+"/providers?project_id=project", "rail-provider-cards", func(b *composerFocusCDP) {
 		b.waitFor("account ready", `String(!!document.querySelector('.rail-account'))`, "true")
 		b.waitFor("old error visible", `String(document.querySelector('[data-provider-card="openai"]').textContent.includes('Sign-in expired'))`, "true")
+		if strings.HasPrefix(outcome, "menu-") {
+			b.evaluate(`window.beforeURL=location.href;window.beforeMain=document.getElementById('main-content');window.open=()=>({opener:null,location:{href:''},close(){}});window.editorOpened=false;document.addEventListener('focusin',()=>{if(document.querySelector('.provider-settings-modal[open]'))window.editorOpened=true});'setup'`)
+			if outcome == "menu-reconnect" {
+				b.evaluate(`document.querySelector('[data-provider-card="openai"] button[onclick*="ovProviderReconnect"]').click();'reconnect'`)
+			} else {
+				action := "/providers/openai/refresh"
+				if outcome == "menu-signout" {
+					action = "/models/model/oauth/disconnect"
+				}
+				b.evaluate(`document.querySelector('form[action="` + action + `"]').requestSubmit();'action'`)
+			}
+			b.waitFor("updated card", `document.querySelector('[data-provider-card="openai"]').dataset.providerName`, "Reconnected account")
+			b.waitFor("page preserved", `String(location.href===window.beforeURL && document.getElementById('main-content')===window.beforeMain)`, "true")
+			b.waitFor("no editor opened", `String(!window.editorOpened && !document.querySelector('.provider-settings-modal[open]'))`, "true")
+			return
+		}
+
 		b.evaluate(`window.beforeURL=location.href;window.beforeMain=document.getElementById('main-content');window.open=()=>({opener:null,location:{href:''},close(){}});document.querySelector('[data-key="openai"]').click();document.querySelector('#rail-account-popup [data-action="reconnect"]').click();'reconnect'`)
 		b.waitFor("connected", `document.querySelector('#provider-edit-openai [data-provider-status]').textContent`, "Connected. Save to apply.")
 		b.evaluate(`window.originalAjax=window.htmx.ajax;window.htmx.ajax=(...args)=>new Promise((resolve,reject)=>{window.finishCardRefresh=()=>resolve(window.originalAjax(...args));window.failCardRefresh=reject});window.unhandledRefreshError=false;window.addEventListener('unhandledrejection',()=>window.unhandledRefreshError=true);'hold card refresh'`)

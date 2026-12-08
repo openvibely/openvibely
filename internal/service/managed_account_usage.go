@@ -30,9 +30,9 @@ func accountUsageEligible(c models.LLMConfig) bool {
 		if token != "" {
 			return c.AuthMethod == models.AuthMethodAPIKey && c.BaseURL == origin+"/inference/v1"
 		}
-		return c.AuthMethod == models.AuthMethodOAuth && c.BaseURL == managedinference.Origin+"/inference/v1" && strings.TrimSpace(c.OAuthAccessToken) != ""
+		return c.AuthMethod == models.AuthMethodOAuth && c.BaseURL == managedinference.Origin+"/inference/v1" && (strings.TrimSpace(c.OAuthAccessToken) != "" || (c.OAuthNeedsReauth && c.OAuthConnectionID != ""))
 	}
-	return (c.Provider == models.ProviderOpenAI || c.Provider == models.ProviderAnthropic || c.Provider == models.ProviderGemini) && c.AuthMethod == models.AuthMethodOAuth && strings.TrimSpace(c.OAuthAccessToken) != ""
+	return (c.Provider == models.ProviderOpenAI || c.Provider == models.ProviderAnthropic || c.Provider == models.ProviderGemini) && c.AuthMethod == models.AuthMethodOAuth && (strings.TrimSpace(c.OAuthAccessToken) != "" || (c.OAuthNeedsReauth && c.OAuthConnectionID != ""))
 }
 func (s *UsageAnalyticsService) SetManagedAccountUsageFetcher(f func(context.Context, models.LLMConfig) (*models.AccountUsageResult, error)) {
 	s.managedAccountFetcher = f

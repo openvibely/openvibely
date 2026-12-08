@@ -5,7 +5,7 @@
   const api = root._providerUI = {};
   // Inline modal handlers dispatch to their own root, including editors mounted
   // over Chat/task pages while a Providers page editor may also exist.
-  for (const name of ['Cancel', 'Form', 'Connect', 'Callback', 'Tab', 'EditAuth', 'Thinking', 'Default', 'SelectModel', 'Edit', 'Save']) {
+  for (const name of ['Action', 'Reconnect', 'Cancel', 'Form', 'Connect', 'Callback', 'Tab', 'EditAuth', 'Thinking', 'Default', 'SelectModel', 'Edit', 'Save']) {
     window['ovProvider' + name] = (...args) => {
       const element = name === 'Edit' ? document.getElementById('provider-edit-' + args[0]) : (args[0]?.target || args[0]);
       return element?.closest?.('[data-provider-settings-root]')?._providerUI?.[name](...args);
@@ -25,6 +25,67 @@
       return url.pathname + url.search;
     }
     return window.cardCollectionActionURL ? window.cardCollectionActionURL(root, path) : path;
+  };
+  function accountsChanged() {
+    document.body.dispatchEvent(new CustomEvent('accountUsageChanged'));
+    document.dispatchEvent(new CustomEvent('openvibely:provider-models-updated'));
+    if (root.isConnected && root.id === 'providers-container') {
+      Promise.resolve().then(() => window.htmx.ajax('GET', actionURL('/providers'), {
+        source:root, target:root, select:'#providers-container', swap:'outerHTML', push:'false',
+      })).catch(() => {});
+    }
+  }
+  async function saveAction(path, body) {
+    const result = await request(path, {method:'POST', body, headers:{'Accept':'application/json'}});
+    if (result.saved !== true) throw Error('Could not complete the action. Try again.');
+    accountsChanged();
+  }
+  api.Action = async function(event) {
+    event.preventDefault();
+    const form = event.target;
+    if (form._providerBusy) return;
+    form._providerBusy = true;
+    const button = form.querySelector('button');
+    button.disabled = true;
+    try { await saveAction(new URL(form.action).pathname, new URLSearchParams(new FormData(form))); }
+    catch (error) { window.showToast?.(error.message, 'error'); }
+    finally { form._providerBusy = false; button.disabled = false; }
+  };
+  api.Reconnect = async function(button) {
+    if (button.disabled) return;
+    button.disabled = true;
+    const popup = root.dataset.desktop === 'true' ? null : window.open('about:blank', '_blank');
+    if (popup) popup.opener = null;
+    let session;
+    try {
+      const flow = await request('/models/oauth/setup', {method:'POST', body:new URLSearchParams({provider_connection_id:button.dataset.providerId})});
+      session = flow.session_id;
+      if (flow.opened) popup?.close();
+      else {
+        if (!popup) throw Error('Allow pop-ups, then reconnect again.');
+        popup.location.href = flow.authorization_url;
+      }
+      const deadline = Date.now() + 10 * 60 * 1000;
+      while (button.isConnected) {
+        const result = await request('/models/oauth/setup/status', {headers:{'X-Model-OAuth-Setup':session}});
+        if (!button.isConnected) break;
+        if (result.connected) {
+          await saveAction('/providers/' + encodeURIComponent(button.dataset.providerId) + '/oauth', new URLSearchParams({oauth_setup_session:session, oauth_connection_id:flow.connection_id || ''}));
+          session = null;
+          return;
+        }
+        if (popup?.closed) break;
+        if (Date.now() >= deadline) throw Error('Sign-in timed out. Reconnect to try again.');
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+    } catch (error) { popup?.close(); window.showToast?.(error.message, 'error'); }
+    finally {
+      if (session) {
+        popup?.close();
+        fetch(actionURL('/models/oauth/setup'), {method:'DELETE', headers:{'X-Model-OAuth-Setup':session}}).catch(() => {});
+      }
+      button.disabled = false;
+    }
   };
   const status = (form, message) => {
     const connected = message === 'Connected' || message === 'Connected. Save to apply.' || (form._existingConnection && form._connected);

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
@@ -89,6 +90,30 @@ func TestManagedAccountUsageLiveAndGrouping(t *testing.T) {
 			resets, err := svc.usageResetRequest(ctx, accounts[0].Key, "", "")
 			if err != nil || resets["available_count"] != 0 {
 				t.Fatalf("resets: %v %v", resets, err)
+			}
+		})
+	}
+}
+
+func TestSignedOutAccountsRemainInUsageInventory(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+	for _, provider := range []models.LLMProvider{models.ProviderOpenAI, models.ProviderAnthropic, models.ProviderGemini, models.ProviderOpenAICompatible} {
+		t.Run(string(provider), func(t *testing.T) {
+			cfg := models.LLMConfig{ID: "model", Provider: provider, AuthMethod: models.AuthMethodOAuth, OAuthConnectionID: "account", OAuthNeedsReauth: true}
+			if provider == models.ProviderOpenAICompatible {
+				cfg.PresetSlug = "openvibely"
+				cfg.BaseURL = managedinference.Origin + "/inference/v1"
+			}
+			if !accountUsageEligible(cfg) {
+				t.Fatal("signed-out account disappeared from usage inventory")
+			}
+			groups := accountUsageGroups([]models.LLMConfig{cfg}, accountUsageProvider(cfg))
+			if len(groups) != 1 || !accountUsageReauthStates([]models.LLMConfig{cfg})[usageAccountGroupKey(groups[0])] {
+				t.Fatal("signed-out account must require reconnect")
+			}
+			cfg.OAuthNeedsReauth = false
+			if accountUsageEligible(cfg) {
+				t.Fatal("unconfigured account should not appear as connected")
 			}
 		})
 	}
