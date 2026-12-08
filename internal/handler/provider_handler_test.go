@@ -307,6 +307,14 @@ func TestProviderUnifiedSettingsSave(t *testing.T) {
 	require.Equal(t, 200, details.Code)
 	require.Equal(t, "no-store", details.Header().Get("Cache-Control"))
 	require.Contains(t, details.Body.String(), "saved-key")
+	modal := htmxGet(e, "/providers/"+ps[0].ID+"/reconnect")
+	require.Equal(t, http.StatusOK, modal.Code)
+	require.Equal(t, "no-store", modal.Header().Get("Cache-Control"))
+	require.Contains(t, modal.Body.String(), "data-provider-modal-host")
+	require.Contains(t, modal.Body.String(), "provider-edit-"+ps[0].ID)
+	require.NotContains(t, modal.Body.String(), "saved-key")
+	require.NotContains(t, modal.Body.String(), `id="main-content"`)
+	require.Equal(t, http.StatusNotFound, htmxGet(e, "/providers/missing/reconnect").Code)
 	require.Contains(t, details.Body.String(), `"supports_temperature":true`)
 	var payload struct {
 		Models []providerSettingsModel `json:"models"`

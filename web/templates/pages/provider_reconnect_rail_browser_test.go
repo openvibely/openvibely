@@ -1,0 +1,146 @@
+package pages
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/web/static"
+)
+
+func TestBrowserFunctional_RailReconnectPreservesPage(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	var mu sync.Mutex
+	saved := map[string]bool{}
+	var cancelled int
+	providers := []models.ProviderConnection{
+		{ID: "openai", Name: "OpenAI", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth},
+		{ID: "anthropic", Name: "Anthropic", Provider: models.ProviderAnthropic, AuthMethod: models.AuthMethodOAuth},
+		{ID: "gemini", Name: "Gemini", Provider: models.ProviderGemini, AuthMethod: models.AuthMethodOAuth},
+		{ID: "openvibely", Name: "OpenVibely", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodOAuth},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/":
+			w.Header().Set("Content-Type", "text/html")
+			var page bytes.Buffer
+			if err := Chat([]models.Project{{ID: "project", Name: "Project"}}, "project", nil, nil, nil, nil, nil, false, false, 50).Render(r.Context(), &page); err != nil {
+				t.Error(err)
+			}
+			w.Write(page.Bytes())
+		case "/api/analytics/usage":
+			mu.Lock()
+			defer mu.Unlock()
+			if r.URL.Query().Get("projection") == "accounts" {
+				accounts := []map[string]string{}
+				for _, p := range providers {
+					accounts = append(accounts, map[string]string{"key": p.ID, "provider": p.ID, "identity": p.Name, "provider_connection_id": p.ID})
+				}
+				json.NewEncoder(w).Encode(map[string]any{"accounts": accounts})
+				return
+			}
+			snapshots := map[string]any{}
+			for _, p := range providers {
+				stamp := "2026-12-08T10:00:00Z"
+				if saved[p.ID] {
+					stamp = "2026-12-08T11:00:00Z"
+				}
+				snapshots[p.ID] = map[string]any{"needs_reauth": !saved[p.ID], "updated_at": stamp, "account_limits": []any{map[string]any{"limits": []any{map[string]any{"label": "Weekly limit", "used_percent": 20, "window_minutes": 10080}}, "plan_type": "Test plan"}}}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"snapshots": snapshots})
+		case "/models/oauth/setup":
+			if r.URL.Query().Get("project_id") != "project" {
+				t.Error("OAuth request lost project scope")
+			}
+			if r.Method == "DELETE" {
+				mu.Lock()
+				cancelled++
+				mu.Unlock()
+				json.NewEncoder(w).Encode(map[string]any{})
+				return
+			}
+			r.ParseForm()
+			json.NewEncoder(w).Encode(map[string]any{"session_id": "setup", "connection_id": "oauth-account", "authorization_url": "https://example.test/sign-in", "opened": r.FormValue("provider_connection_id") == "gemini"})
+		case "/models/oauth/setup/status":
+			json.NewEncoder(w).Encode(map[string]any{"connected": true})
+		default:
+			for _, p := range providers {
+				if r.URL.Path == "/providers/"+p.ID+"/reconnect" {
+					if r.URL.Query().Get("project_id") != "project" {
+						t.Error("modal request lost project scope")
+					}
+					w.Header().Set("Content-Type", "text/html")
+					if err := ProviderReconnectContent(p, "project", p.ID == "gemini").Render(r.Context(), w); err != nil {
+						t.Error(err)
+					}
+					return
+				}
+				if r.URL.Path == "/providers/"+p.ID+"/settings" {
+					if r.URL.Query().Get("project_id") != "project" {
+						t.Error("settings request lost project scope")
+					}
+					if r.Method == "POST" {
+						r.ParseForm()
+						if r.FormValue("oauth_setup_session") != "setup" {
+							t.Error("save lost staged OAuth session")
+						}
+						mu.Lock()
+						saved[p.ID] = true
+						mu.Unlock()
+						json.NewEncoder(w).Encode(map[string]any{"saved": true})
+						return
+					}
+					json.NewEncoder(w).Encode(map[string]any{"name": p.Name, "auth_method": "oauth", "oauth_connection_id": "existing", "connected": false, "models": []any{}})
+					return
+				}
+			}
+			if r.URL.Path == "/providers" {
+				t.Error("reconnect navigated to Providers")
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL, "rail-inline-reconnect", func(b *composerFocusCDP) {
+		b.waitFor("accounts ready", `String(document.querySelectorAll('.rail-account').length===4)`, "true")
+		b.evaluate(`window.beforePage=document.getElementById('main-content');window.beforeURL=location.href;window.draft=document.querySelector('#chat-form textarea');window.draft.value='Keep this draft';window.openCount=0;window.open=()=>{window.openCount++;return {opener:null,location:{href:''},close(){}}};'setup'`)
+		for _, p := range providers {
+			if p.ID == "gemini" {
+				b.evaluate(`document.documentElement.dataset.openvibelyRuntime='desktop';window.opensBefore=window.openCount;'desktop'`)
+			} else {
+				b.evaluate(`document.documentElement.removeAttribute('data-openvibely-runtime');'browser'`)
+			}
+			b.evaluate(`document.querySelector('[data-key="` + p.ID + `"]').click();document.querySelector('#rail-account-popup [data-action="reconnect"]').click();'reconnect'`)
+			b.waitFor("inline editor "+p.ID, `String(!!document.querySelector('#provider-edit-`+p.ID+`[open]') && document.querySelector('#provider-edit-`+p.ID+` [data-provider-status]')?.textContent==='Connected. Save to apply.')`, "true")
+			b.waitFor("page preserved during sign in "+p.ID, `String(document.getElementById('main-content')===window.beforePage && location.href===window.beforeURL && window.draft.isConnected && window.draft.value==='Keep this draft')`, "true")
+			if p.ID == "openai" {
+				b.evaluate(`document.getElementById('provider-edit-openai').close();'cancel'`)
+				b.waitFor("cancel removes mounted editor", `String(!document.querySelector('[data-provider-modal-host]'))`, "true")
+				b.evaluate(`document.querySelector('[data-key="openai"]').click();document.querySelector('#rail-account-popup [data-action="reconnect"]').click();'reopen'`)
+				b.waitFor("reopened editor connected", `String(document.querySelector('#provider-edit-openai [data-provider-status]')?.textContent==='Connected. Save to apply.')`, "true")
+			}
+			if p.ID == "gemini" {
+				b.waitFor("desktop uses server browser opener", `String(window.openCount===window.opensBefore)`, "true")
+			}
+			b.click(`#provider-edit-` + p.ID + ` [data-provider-save]`)
+			b.waitFor("save closes editor "+p.ID, `String(!document.querySelector('[data-provider-modal-host]') && document.querySelector('[data-key="`+p.ID+`"]').dataset.needsReauth==='false')`, "true")
+			b.waitFor("page preserved after save "+p.ID, `String(document.getElementById('main-content')===window.beforePage && location.href===window.beforeURL && window.draft.isConnected && window.draft.value==='Keep this draft')`, "true")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(saved) != 4 {
+			t.Errorf("saved %d providers, want 4", len(saved))
+		}
+		if cancelled == 0 {
+			t.Error("closing editor did not cancel staged sign-in")
+		}
+	})
+}
