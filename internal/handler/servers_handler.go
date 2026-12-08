@@ -159,8 +159,8 @@ func (h *Handler) SaveServer(c echo.Context) error {
 		index = len(servers) - 1
 	}
 	previous := servers[index]
-	if previous.AuthType == accountRemoteAuth && (form.url != previous.URL || form.username != "" || form.password != "") {
-		return serverFormError(c, "Hosted connection credentials are managed by your OV account.")
+	if previous.AuthType == accountRemoteAuth {
+		return echo.NewHTTPError(http.StatusForbidden, "Hosted servers cannot be edited; use Disconnect or Reconnect.")
 	}
 	servers[index].Password = form.password
 	if _, provided := c.Request().PostForm["icon"]; provided {
@@ -225,9 +225,49 @@ func (h *Handler) ConnectServer(c echo.Context) error {
 	if server == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "server not found")
 	}
-	if !server.Enabled {
+	if server.AuthType == accountRemoteAuth {
+		// Serialize only the saved-state update. Network authentication must
+		// remain interruptible by a concurrent disconnect or server change.
+		err := func() error {
+			h.savedServersMu.Lock()
+			defer h.savedServersMu.Unlock()
+			ctx := c.Request().Context()
+			var err error
+			server, err = h.findSavedServer(ctx, c.Param("id"))
+			if err != nil {
+				return err
+			}
+			if server == nil {
+				return echo.NewHTTPError(http.StatusNotFound)
+			}
+			if server.AuthType != accountRemoteAuth || principalUserID(ctx) != server.AccountUserID {
+				return echo.NewHTTPError(http.StatusForbidden)
+			}
+			if server.Enabled {
+				return nil
+			}
+			servers, err := h.loadSavedServers(ctx)
+			if err != nil {
+				return err
+			}
+			for i := range servers {
+				if servers[i].ID == server.ID {
+					servers[i].Enabled = true
+				}
+			}
+			if err := h.storeSavedServers(ctx, servers); err != nil {
+				return err
+			}
+			server.Enabled = true
+			return nil
+		}()
+		if err != nil {
+			return err
+		}
+	} else if !server.Enabled {
 		return serverFormError(c, "This server is disabled.")
 	}
+
 	if server.Username != "" && c.FormValue("password") == "" {
 		return serverFormError(c, "Enter the password to sign in.")
 	}
@@ -294,6 +334,9 @@ func (h *Handler) DeleteServer(c echo.Context) error {
 	found := false
 	for _, s := range servers {
 		if s.ID == id {
+			if s.AuthType == accountRemoteAuth {
+				return echo.NewHTTPError(http.StatusForbidden, "Hosted servers cannot be deleted; use Disconnect.")
+			}
 			found = true
 			continue
 		}
