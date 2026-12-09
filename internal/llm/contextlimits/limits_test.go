@@ -178,6 +178,37 @@ func TestQwen4MaxLimits(t *testing.T) {
 	}
 }
 
+func TestManagedQwen4MaxUsesReportedLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		input, output int
+	}{
+		{"above native limits", 1500000, 300000},
+		{"current hosted limits", 1000000, 8192},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := models.LLMConfig{
+				Provider:                models.ProviderOpenAICompatible,
+				PresetSlug:              "openvibely",
+				Model:                   "qwen4-max",
+				ProviderContextWindow:   tc.input,
+				ProviderMaxOutputTokens: tc.output,
+				DefaultMaxTokens:        tc.output,
+			}
+			got := Resolve(agent)
+			if got.ProviderInputWindow != tc.input || got.EffectiveInputWindow != tc.input || got.ProviderOutputWindow != tc.output || got.EffectiveOutputCap != tc.output {
+				t.Fatalf("reported limits overridden: %+v", got)
+			}
+			agent.ContextWindow = 64000
+			agent.DefaultMaxTokens = 4096
+			got = Resolve(agent)
+			if got.EffectiveInputWindow != 64000 || got.EffectiveOutputCap != 4096 {
+				t.Fatalf("manual lower limits ignored: %+v", got)
+			}
+		})
+	}
+}
+
 func TestGigaChat4ContextLimits(t *testing.T) {
 	for _, model := range []string{"ai-sage/GigaChat4-37B-A4B", "ai-sage/GigaChat4-708B-A41B"} {
 		for _, cap := range []int{0, 65536, 2097152} {

@@ -32,6 +32,8 @@ func (m *CompletionsHistoryMessage) UnmarshalJSON(data []byte) error {
 			return json.Unmarshal(raw, &next.Role)
 		case "content":
 			content = raw
+		case "reasoning_details":
+			return json.Unmarshal(raw, &next.ReasoningDetails)
 		case "reasoning_content":
 			return json.Unmarshal(raw, &next.ReasoningContent)
 		case "tool_calls":
@@ -74,4 +76,16 @@ func (m CompletionsHistoryMessage) contentText() string {
 		return text
 	}
 	return m.Content
+}
+
+// Reasoning blocks are opaque provider replay data, not display text.
+func cloneReasoningDetails(details []json.RawMessage) []json.RawMessage {
+	if details == nil {
+		return nil
+	}
+	out := make([]json.RawMessage, len(details))
+	for i, raw := range details {
+		out[i] = append(json.RawMessage(nil), raw...)
+	}
+	return out
 }

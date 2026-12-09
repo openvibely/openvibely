@@ -1011,3 +1011,24 @@ func TestCompatibleReasoningAliasesStaySeparate(t *testing.T) {
 		}
 	}
 }
+
+func TestCompletionsUsageOnlyChunks(t *testing.T) {
+	for _, choices := range []string{`"choices":[],`, ``, `"choices":[{"delta":null}],`} {
+		for _, compatible := range []bool{false, true} {
+			stream := "data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1}}\n\n" +
+				`data: {` + choices + `"usage":{"prompt_tokens":194,"completion_tokens":2,"total_tokens":196,"prompt_tokens_details":{"cached_tokens":100},"completion_tokens_details":{"reasoning_tokens":1}}}` + "\n\n" +
+				"data: {\"choices\":[],\"usage\":{}}\n\ndata: [DONE]\n\n"
+			var visible strings.Builder
+			result, err := (&Client{}).parseCompletionsStreamWithMode(strings.NewReader(stream), func(s string) { visible.WriteString(s) }, nil, compatible)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.inputTokens != 194 || result.outputTokens != 2 || result.totalTokens != 196 || result.cachedInputTokens != 100 || result.reasoningTokens != 1 {
+				t.Fatalf("choices=%q compatible=%v: incorrect usage: %+v", choices, compatible, result)
+			}
+			if result.text != "Hello" || visible.String() != "Hello" || result.stopReason != "stop" {
+				t.Fatalf("usage chunk changed answer or stop reason: %+v, visible=%q", result, visible.String())
+			}
+		}
+	}
+}
