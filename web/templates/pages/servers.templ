@@ -99,7 +99,7 @@ templ Servers(projects []models.Project, currentProjectID string, data ServersPa
 }
 
 templ ServersContent(data ServersPageData) {
-	<div id="servers-container" data-search-container hx-history="false" data-servers-reconnect={ data.Reconnect } hx-get="/servers" hx-trigger="openvibely-servers-changed from:window queue:last" hx-select="#servers-card-list" hx-target="#servers-card-list" hx-swap="outerHTML" hx-sync="#servers-container:queue last">
+	<div id="servers-container" data-search-container hx-history="false" data-servers-reconnect={ data.Reconnect }>
 		@layout.PageTitle("Servers")
 		<div data-page-header class="flex items-center justify-between mb-6">
 			<h2 class="text-2xl font-bold">Servers</h2>
@@ -192,13 +192,58 @@ templ ServersContent(data ServersPageData) {
 					server_modal.showModal();
 					(id ? field('server_password') : field('server_url')).focus();
 				};
+                var page = field('servers-container');
+                var statusRequest = 0;
+                async function refreshConnectionStatus() {
+                    if (!page.isConnected || field('servers-container') !== page) return;
+                    var request = ++statusRequest;
+                    try {
+                        var response = await fetch('/servers?connection-status=1', {cache: 'no-store', headers: {'Accept': 'application/json'}});
+                        if (!response.ok) return;
+                        var statuses = await response.json();
+                        if (request !== statusRequest || !page.isConnected || field('servers-container') !== page) return;
+                        statuses.forEach(function(state) {
+                            var card = page.querySelector('[data-server-id="' + CSS.escape(state.id) + '"]');
+                            if (!card) return;
+                            card.dataset.serverStatus = state.status;
+                            card.dataset.serverEnabled = String(state.enabled);
+                            var badge = card.querySelector('[data-server-status-badge]');
+                            badge.textContent = state.label;
+                            badge.className = 'badge badge-sm ' + state.badge_class;
+                            card.dataset.searchText = [card.dataset.serverName, card.dataset.serverUrl, card.dataset.serverUsername, state.label].join(' ');
+                            var hosted = card.dataset.serverAuthType === 'ov_account';
+                            card.querySelector('[data-server-disconnect]').hidden = !(hosted ? state.enabled : ['connected','offline','expired'].includes(state.status));
+                            var reconnect = card.querySelector('[data-server-reconnect]');
+                            reconnect.hidden = !(hosted ? !state.enabled || state.status !== 'connected' : state.status === 'offline');
+                            reconnect.querySelector('button').textContent = hosted && !state.enabled ? 'Reconnect' : 'Reconnect now';
+                        });
+                    } catch (_) { /* Keep the last known status until the next live update. */ }
+                }
+                async function changeConnection(card, action) {
+                    if (card.dataset.connectionBusy) return;
+                    card.dataset.connectionBusy = 'true';
+                    try {
+                        await htmx.ajax('POST', '/servers/' + encodeURIComponent(card.dataset.serverId) + '/' + action, {source: card, swap: 'none'});
+                    } catch (_) { /* HTMX reports request failures through the shared error handler. */
+                    } finally {
+                        delete card.dataset.connectionBusy;
+                        refreshConnectionStatus();
+                    }
+                }
+                if (window.__ovServerStatusCleanup) window.__ovServerStatusCleanup();
+                window.addEventListener('openvibely-servers-changed', refreshConnectionStatus);
+                window.addEventListener('live-transport-connected', refreshConnectionStatus);
+                window.__ovServerStatusCleanup = function() {
+                    window.removeEventListener('openvibely-servers-changed', refreshConnectionStatus);
+                    window.removeEventListener('live-transport-connected', refreshConnectionStatus);
+                };
 				window.reconnectHostedServer = function(button) {
                     var card = button.closest('[data-server-id]');
-                    htmx.ajax('POST', '/servers/' + card.dataset.serverId + '/connect', { source: '#servers-container', target: '#servers-card-list', swap: 'outerHTML' });
+                    changeConnection(card, 'connect');
                 };
                 window.disconnectServer = function(button) {
 					var card = button.closest('[data-server-id]');
-					htmx.ajax('POST', '/servers/' + card.dataset.serverId + '/disconnect', { source: '#servers-container', target: '#servers-card-list', swap: 'outerHTML' });
+					changeConnection(card, 'disconnect');
 				};
 				window.deleteServer = async function(button) {
 					var card = button.closest('[data-server-id]');
@@ -217,7 +262,8 @@ templ ServersContent(data ServersPageData) {
 					});
 				}
 				var root = field('servers-container');
-				var reconnect = root && root.dataset.serversReconnect;
+				refreshConnectionStatus();
+                var reconnect = root && root.dataset.serversReconnect;
 				if (reconnect) {
 					var card = root.querySelector('[data-server-id="' + CSS.escape(reconnect) + '"]');
 					if (card) setTimeout(function() { openServerModal(card); }, 0);
@@ -283,28 +329,19 @@ templ ServersCardList(data ServersPageData) {
 						<div class="card-body relative">
 							<div class="absolute top-4 right-4" onclick="event.stopPropagation()">
 								@components.CardActionDropdown(components.CardActionDropdownConfig{Label: "More actions for " + server.Name}) {
-                                    if server.AuthType == "ov_account" {
-                                        if server.Enabled {
-                                            <li><button onclick="event.stopPropagation(); disconnectServer(this)">Disconnect</button></li>
-                                        }
-                                        if !server.Enabled || server.Status != ServerStatusConnected {
-                                            <li><button onclick="event.stopPropagation(); reconnectHostedServer(this)">
-                                                if server.Enabled {
-                                                    Reconnect now
-                                                } else {
-                                                    Reconnect
-                                                }
-                                            </button></li>
-                                        }
-                                    } else {
-									<li><button onclick="event.stopPropagation(); openServerModal(this.closest('[data-server-id]'))">Edit</button></li>
-                                    if server.Status == ServerStatusOffline {
-                                        <li><button onclick="event.stopPropagation(); reconnectHostedServer(this)">Reconnect now</button></li>
+                                    if server.AuthType != "ov_account" {
+                                        <li><button onclick="event.stopPropagation(); openServerModal(this.closest('[data-server-id]'))">Edit</button></li>
                                     }
-									if server.Status == ServerStatusConnected || server.Status == ServerStatusOffline || server.Status == ServerStatusExpired {
-										<li><button onclick="event.stopPropagation(); disconnectServer(this)">Disconnect</button></li>
-									}
-									<li><button class="text-error" onclick="event.stopPropagation(); deleteServer(this)">Delete</button></li>
+                                    <li data-server-disconnect hidden?={ !serverCanDisconnect(server) }><button onclick="event.stopPropagation(); disconnectServer(this)">Disconnect</button></li>
+                                    <li data-server-reconnect hidden?={ !serverCanReconnect(server) }><button onclick="event.stopPropagation(); reconnectHostedServer(this)">
+                                        if server.AuthType == "ov_account" && !server.Enabled {
+                                            Reconnect
+                                        } else {
+                                            Reconnect now
+                                        }
+                                    </button></li>
+                                    if server.AuthType != "ov_account" {
+                                        <li><button class="text-error" onclick="event.stopPropagation(); deleteServer(this)">Delete</button></li>
                                     }
 								}
 							</div>
@@ -323,7 +360,7 @@ templ ServersCardList(data ServersPageData) {
 									<p class="text-sm opacity-60">Version { server.Version }</p>
 								}
 								<div class="mt-2 flex items-center gap-2">
-									<span class={ "badge badge-sm", serverStatusClass(server) }>{ serverStatusLabel(server) }</span>
+									<span data-server-status-badge class={ "badge badge-sm", serverStatusClass(server) }>{ serverStatusLabel(server) }</span>
 								</div>
 							</div>
 						</div>
