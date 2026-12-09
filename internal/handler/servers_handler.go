@@ -274,7 +274,11 @@ func (h *Handler) ConnectServer(c echo.Context) error {
 	if err := h.connectServer(c, *server, c.FormValue("password")); err != nil {
 		return serverFormError(c, "Sign-in failed: "+err.Error())
 	}
-	setHTMXToast(c, "Connected to "+server.Name, "completed")
+	message := "Connected to " + server.Name
+	if server.AuthType == accountRemoteAuth {
+		message = "Connecting to " + server.Name
+	}
+	setHTMXToast(c, message, "completed")
 	c.Response().Header().Set("HX-Trigger-After-Settle", `{"servers-saved":true}`)
 	return h.renderServersList(c, http.StatusOK)
 }
