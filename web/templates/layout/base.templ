@@ -2819,6 +2819,8 @@ html[data-ov-theme-layer="custom"] .diff-file-header[data-stuck="1"]:hover { bac
 [data-ov-theme-layer="custom"] body,
 [data-ov-theme-layer="custom"] .drawer-content,
 [data-ov-theme-layer="custom"] #main-content { background-color: var(--ov-content-bg) !important; color: var(--ov-text); }
+/* Soften Onyx assistant prose without fading tool controls or syntax colors. */
+html[data-color-theme="onyx"] .chat-stream-content { color: color-mix(in srgb, var(--ov-text) 90%, transparent); }
 [data-ov-theme-layer="custom"] [data-search-empty-state] { color: var(--ov-text); }
 [data-ov-theme-layer="custom"] [data-search-empty-state][class~="bg-base-200/60"] { background-color: var(--ov-surface); }
 [data-ov-theme-layer="custom"] [data-search-empty-state] p,
