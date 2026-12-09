@@ -268,6 +268,12 @@ func (h *Handler) ConnectServer(c echo.Context) error {
 		return serverFormError(c, "This server is disabled.")
 	}
 
+	if server.Enabled {
+		if conn := h.remoteHub().Get(principalUserID(c.Request().Context()), server.ID); conn != nil && conn.Down() && conn.ReconnectNow() {
+			return h.renderServersList(c, http.StatusOK)
+		}
+	}
+
 	if server.Username != "" && c.FormValue("password") == "" {
 		return serverFormError(c, "Enter the password to sign in.")
 	}

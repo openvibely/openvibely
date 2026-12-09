@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -76,7 +77,7 @@ func (h *Hub) Connect(userID, serverID string, base *url.URL, jar http.CookieJar
 	c := &Conn{
 		hub: h, userID: userID, serverID: serverID, wsURL: ws.String(), base: base, jar: jar,
 		ctx: ctx, cancel: cancel, onExpired: onExpired,
-		ready: make(chan struct{}), pending: map[string]chan Frame{}, subs: map[string]*subscription{},
+		retryNow: make(chan struct{}, 1), ready: make(chan struct{}), pending: map[string]chan Frame{}, subs: map[string]*subscription{},
 	}
 	if len(authorize) > 0 {
 		c.authorize = authorize[0]
@@ -184,17 +185,19 @@ type subscription struct {
 
 // Conn is one live socket to a remote server. It reconnects until closed.
 type Conn struct {
-	authorize func(context.Context, http.Header) error
-	hub       *Hub
-	userID    string
-	serverID  string
-	wsURL     string
-	base      *url.URL
-	jar       http.CookieJar
-	ctx       context.Context
-	cancel    context.CancelFunc
-	onExpired func()
-	seq       atomic.Uint64
+	authorize   func(context.Context, http.Header) error
+	hub         *Hub
+	userID      string
+	serverID    string
+	wsURL       string
+	base        *url.URL
+	jar         http.CookieJar
+	ctx         context.Context
+	cancel      context.CancelFunc
+	onExpired   func()
+	seq         atomic.Uint64
+	retryNow    chan struct{}
+	connectedAt time.Time
 
 	mu              sync.Mutex
 	ws              *websocket.Conn
@@ -250,9 +253,38 @@ func (c *Conn) Version() string {
 	return c.version
 }
 
+// ReconnectNow skips the backoff wait without interrupting an active socket.
+func (c *Conn) ReconnectNow() bool {
+	if c.ctx.Err() != nil {
+		return false
+	}
+	select {
+	case c.retryNow <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+func reconnectDelay(ceiling time.Duration) time.Duration {
+	return ceiling/2 + time.Duration(rand.Int64N(int64(ceiling/2)))
+}
+
+func nextReconnectBackoff(ceiling time.Duration, stable bool) time.Duration {
+	if stable {
+		return 2 * time.Second
+	}
+	return min(ceiling*2, 5*time.Minute)
+}
+
 func (c *Conn) run() {
-	backoff := time.Second
+	backoff := 2 * time.Second
 	for c.ctx.Err() == nil {
+		// Consume requests made before this attempt so they cannot skip a later wait.
+		select {
+		case <-c.retryNow:
+		default:
+		}
+		c.connectedAt = time.Time{}
 		expired, err := c.session()
 		if expired {
 			if c.onExpired != nil {
@@ -266,17 +298,27 @@ func (c *Conn) run() {
 			if c.ctx.Err() == nil {
 				c.markDown()
 			}
-		} else {
-			backoff = time.Second
 		}
-		select {
-		case <-c.ctx.Done():
+		if !c.connectedAt.IsZero() && time.Since(c.connectedAt) >= time.Minute {
+			backoff = nextReconnectBackoff(backoff, true)
+		}
+		if !c.waitReconnect(reconnectDelay(backoff)) {
 			return
-		case <-time.After(backoff):
 		}
-		if backoff < 30*time.Second {
-			backoff *= 2
-		}
+		backoff = nextReconnectBackoff(backoff, false)
+	}
+}
+
+func (c *Conn) waitReconnect(delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-c.ctx.Done():
+		return false
+	case <-c.retryNow:
+		return c.ctx.Err() == nil
+	case <-timer.C:
+		return c.ctx.Err() == nil
 	}
 }
 
@@ -345,6 +387,7 @@ func (c *Conn) session() (expired bool, err error) {
 	_ = json.Unmarshal(first.Data, &hello)
 	c.mu.Lock()
 	c.ws = ws
+	c.connectedAt = time.Now()
 	c.version = hello.Version
 	c.machineType = machinetype.Normalize(hello.MachineType)
 	c.down = false
