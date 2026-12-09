@@ -27,8 +27,8 @@ func TestTaskChangeActivity_PreservesComposerHeightCSS(t *testing.T) {
 	for _, fragment := range []string{
 		`class="flex min-h-8 items-center gap-3 rounded-lg px-3 py-1 text-sm text-base-content/80"`,
 		`#task-change-activity { min-width:0; max-width:100%; margin-bottom:0.375rem; }`,
-		`.chat-input-container:has(#task-change-activity) > div > textarea[name="message"] { height:4.265625rem; }`,
-		`.chat-input-container:has(#task-change-activity:not([hidden])) > div > textarea[name="message"] { height:1.890625rem; }`,
+		`.chat-input-container:has(#task-change-activity) > div > textarea[name="message"] { min-height:4.265625rem; height:4.265625rem; }`,
+		`.chat-input-container:has(#task-change-activity:not([hidden])) > div > textarea[name="message"] { min-height:1.890625rem; height:1.890625rem; }`,
 	} {
 		if !strings.Contains(markup, fragment) {
 			t.Fatalf("expected TaskChangeActivity markup to contain %q", fragment)
@@ -95,7 +95,9 @@ func TestBrowserTaskChangeActivity_DoesNotExpandComposerHeight(t *testing.T) {
 	html := `<!DOCTYPE html><html lang="en" data-theme="dark"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">` +
 		`<link rel="stylesheet" href="/static/app.css">` + styles +
 		`<link rel="stylesheet" href="/static/app-utilities.css"></head><body>` +
-		`<main id="fixture-root" style="width:760px;padding:16px;">` + composerHTML.String() + `</main>` +
+		`<main id="fixture-root" style="width:760px;height:600px;padding:16px;display:flex;flex-direction:column;">` +
+		`<div id="task-thread-messages" style="flex:1 1 0%;min-height:0;overflow-y:auto;"><div style="height:1800px;"></div></div>` +
+		composerHTML.String() + `</main>` +
 		`<script>
 window.addEventListener('load', function() {
   var root = document.getElementById('fixture-root');
@@ -149,27 +151,68 @@ window.addEventListener('load', function() {
       return;
     }
 
-    // 4. Loaded split-action button keeps composer height unchanged.
+    // 4. Loaded split-action button keeps composer height and transcript scroll unchanged.
+    var messages = document.getElementById('task-thread-messages');
+    messages.scrollTop = messages.scrollHeight;
+    var scrollBefore = messages.scrollTop;
+    var scrollEvents = 0;
+    messages.addEventListener('scroll', function() { scrollEvents++; });
     var actionHost = document.getElementById('composer-changes-action');
     actionHost.innerHTML = '<div data-changes-split data-composer-action="true"><div class="join ov-changes-split" style="display:flex">' +
       '<button type="button" class="btn join-item btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2" data-changes-primary>Create PR</button>' +
       '<button type="button" class="btn join-item btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2" data-changes-settings-toggle aria-label="Action settings" aria-expanded="false">▾</button>' +
       '</div></div>';
+    window.syncChatComposerHeight(ta);
+    ta.value = 'single line draft';
+    window.syncChatComposerHeight(ta);
+    ta.value = '';
+    window.syncChatComposerHeight(ta);
     var hLoadedSplit = form.getBoundingClientRect().height;
     if (Math.abs(hLoadedSplit - hNoPendingHidden) > 1) {
       fail('loaded split action changed composer height: baseline=' + hNoPendingHidden + ' loaded=' + hLoadedSplit);
       return;
     }
-
-    // 5. Multiline text scrolls inside textarea without expanding composer.
-    ta.value = 'line 1\nline 2\nline 3\nline 4\nline 5';
-    var hAfterTyping = form.getBoundingClientRect().height;
-    if (ta.scrollHeight <= ta.clientHeight) {
-      fail('multiline text did not scroll inside textarea: scrollHeight=' + ta.scrollHeight + ' clientHeight=' + ta.clientHeight);
+    if (Math.abs(messages.scrollTop - scrollBefore) > 1 || scrollEvents > 0) {
+      fail('composer height sync disturbed transcript scroll: before=' + scrollBefore + ' after=' + messages.scrollTop + ' events=' + scrollEvents);
       return;
     }
-    if (Math.abs(hAfterTyping - hNoPendingVisible) > 1) {
-      fail('typing expanded composer unexpectedly: before=' + hNoPendingVisible + ' after=' + hAfterTyping);
+
+    // 5. Multiline typing expands up to 8 lines, then scrolls, and resets when cleared.
+    ta.value = 'line 1\nline 2\nline 3\nline 4';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    var taHeight4 = ta.getBoundingClientRect().height;
+    if (taHeight4 <= taHeightVisible + 40) {
+      fail('textarea did not expand for 4 lines: before=' + taHeightVisible + ' after4=' + taHeight4);
+      return;
+    }
+    if (getComputedStyle(ta).overflowY !== 'hidden') {
+      fail('expanded 4-line textarea should not scroll yet: overflowY=' + getComputedStyle(ta).overflowY);
+      return;
+    }
+
+    ta.value = Array.from({ length: 12 }, function(_, i) { return 'line ' + (i + 1); }).join('\n');
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    var taHeight12 = ta.getBoundingClientRect().height;
+    var maxExpected = parseFloat(getComputedStyle(ta).maxHeight);
+    if (Math.abs(taHeight12 - maxExpected) > 2) {
+      fail('textarea did not cap at max-height: height=' + taHeight12 + ' maxHeight=' + maxExpected);
+      return;
+    }
+    if (ta.scrollHeight <= ta.clientHeight || getComputedStyle(ta).overflowY !== 'auto') {
+      fail('capped textarea did not enable scrolling: scrollHeight=' + ta.scrollHeight + ' clientHeight=' + ta.clientHeight + ' overflowY=' + getComputedStyle(ta).overflowY);
+      return;
+    }
+    if (ta.scrollTop <= 0) {
+      fail('typing past max-height did not keep scroll at bottom: scrollTop=' + ta.scrollTop);
+      return;
+    }
+
+    ta.value = '';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    var hAfterClear = form.getBoundingClientRect().height;
+    if (Math.abs(hAfterClear - hNoPendingHidden) > 1) {
+      fail('clearing input did not reset composer height: expected=' + hNoPendingHidden + ' got=' + hAfterClear);
       return;
     }
 

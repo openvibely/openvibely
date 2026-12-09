@@ -1620,7 +1620,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 	<style>
         /* Match the composer split action's label gap and chevron right inset. */
         .chat-input-container :is(.chat-model-select, .chat-mode-select, .chat-project-select, [data-composer-server]) { column-gap:10px; padding-right:4px; }
-
+        .chat-input-container > div > textarea[name="message"] { display:block; min-height:4.265625rem; max-height:min(11.375rem, 35vh); overflow-y:hidden; }
 		.ov-paste-card { position:relative; display:flex; align-items:center; gap:10px; padding:8px 32px 8px 8px; width:260px; cursor:pointer; max-width:100%; border:1px solid oklch(var(--bc)/.14); border-radius:10px; }
 		.ov-paste-icon { display:flex; align-items:center; justify-content:center; flex-shrink:0; width:36px; height:40px; border-radius:8px; background:oklch(var(--bc)/.04); color:oklch(var(--bc)/.55); }
 		.ov-paste-copy { min-width:0; flex:1; }
@@ -2215,6 +2215,42 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			var formId = form.id;
 			var inputId = form.querySelector('textarea[name="message"]').id;
 			var messageInput = document.getElementById(inputId);
+			if (!window.syncChatComposerHeight) {
+				window.syncChatComposerHeight = function(el) {
+					if (!el || !el.isConnected) return;
+					if (!el.value) {
+						if (el.style.height) el.style.height = '';
+						if (el.style.overflowY && el.style.overflowY !== 'hidden') el.style.overflowY = 'hidden';
+						return;
+					}
+					if (el.clientWidth === 0) return;
+					var wrap = el.parentElement;
+					var prevWrapMin = wrap ? wrap.style.minHeight : '';
+					if (wrap) wrap.style.minHeight = wrap.getBoundingClientRect().height + 'px';
+					var prevScrollTop = el.scrollTop;
+					var prevMin = el.style.minHeight;
+					el.style.minHeight = '0px';
+					el.style.height = '0px';
+					var scrollH = el.scrollHeight;
+					el.style.minHeight = prevMin;
+					var style = getComputedStyle(el);
+					var minH = parseFloat(style.minHeight) || 0;
+					var maxH = parseFloat(style.maxHeight) || Infinity;
+					if (scrollH <= minH + 0.5) {
+						el.style.height = '';
+						el.style.overflowY = 'hidden';
+					} else {
+						var nextH = Math.min(scrollH, maxH);
+						el.style.height = nextH + 'px';
+						el.style.overflowY = scrollH > maxH + 1 ? 'auto' : 'hidden';
+						if (scrollH > maxH + 1) {
+							var atEnd = el.selectionStart === el.value.length && el.selectionEnd === el.value.length;
+							el.scrollTop = atEnd ? el.scrollHeight : prevScrollTop;
+						}
+					}
+					if (wrap) wrap.style.minHeight = prevWrapMin;
+				};
+			}
 			// Pasted text is draft content, kept separate from uploaded files.
 			var pasteScope = form.getAttribute('data-attachment-state-key');
 			var pasteKey = pasteScope ? pasteScope + '-pasted-text' : '';
@@ -2752,9 +2788,33 @@ templ ChatInputForm(config ChatInputFormConfig) {
 									}
 									if (typeof MutationObserver !== 'undefined') {
 										new MutationObserver(handleComposerStateMutation).observe(form, { childList: true, subtree: true });
+										var changeActivity = form.querySelector('#task-change-activity');
+										if (changeActivity) {
+											var changeActivityObserver = new MutationObserver(function() {
+												if (messageInput && (messageInput.value || messageInput.style.height) && window.syncChatComposerHeight) window.syncChatComposerHeight(messageInput);
+											});
+											changeActivityObserver.observe(changeActivity, { attributes: true, attributeFilter: ['hidden'] });
+											modifierAbort.signal.addEventListener('abort', function() { changeActivityObserver.disconnect(); }, { once: true });
+										}
 						}
+							if (typeof ResizeObserver !== 'undefined' && messageInput) {
+								var lastComposerWidth = messageInput.clientWidth;
+								var composerResizeObserver = new ResizeObserver(function() {
+									if (!messageInput.isConnected) { composerResizeObserver.disconnect(); return; }
+									var width = messageInput.clientWidth;
+									if (width === lastComposerWidth) return;
+									lastComposerWidth = width;
+									if (window.syncChatComposerHeight) window.syncChatComposerHeight(messageInput);
+								});
+								composerResizeObserver.observe(messageInput);
+								modifierAbort.signal.addEventListener('abort', function() { composerResizeObserver.disconnect(); }, { once: true });
+							}
+							window.addEventListener('resize', function() {
+								if (window.syncChatComposerHeight) window.syncChatComposerHeight(messageInput);
+							}, { signal: modifierAbort.signal });
 							clearExpectedTurnIDWhenIdle();
 							refreshPrimaryActionForInput();
+							if (window.syncChatComposerHeight) window.syncChatComposerHeight(messageInput);
 
 					var messageHistoryStorageKey = form.getAttribute('data-message-history-key') || '';
 					var messageHistoryLimit = 50;
@@ -3166,6 +3226,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							});
 								messageInput.addEventListener('input', function() {
 									refreshPrimaryActionForInput();
+									if (window.syncChatComposerHeight) window.syncChatComposerHeight(messageInput);
 									if (!suppressMessageHistoryInputReset) resetMessageHistoryNavigation();
 								});
 							}
