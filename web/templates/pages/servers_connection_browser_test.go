@@ -37,7 +37,14 @@ func TestBrowserFunctional_ServerConnectionCardLiveUpdates(t *testing.T) {
 		if phase.Load() == 2 {
 			status = ServerStatusConnecting
 		}
-		data := ServersPageData{Servers: []SavedServer{{ID: "cloud", Name: "Cloud", URL: "https://cloud.example", AuthType: "ov_account", Enabled: enabled, Status: status}}}
+		identity := ""
+		if status == ServerStatusConnected {
+			identity = "Alice"
+		}
+		if phase.Load() == 3 {
+			identity = "Bob"
+		}
+		data := ServersPageData{Servers: []SavedServer{{SignedInAs: identity, ID: "cloud", Name: "Cloud", URL: "https://cloud.example", AuthType: "ov_account", Enabled: enabled, Status: status}}}
 		if r.URL.Query().Get("connection-status") == "1" {
 			_ = json.NewEncoder(w).Encode(ServerConnectionStates(data.Servers))
 			return
@@ -54,12 +61,14 @@ func TestBrowserFunctional_ServerConnectionCardLiveUpdates(t *testing.T) {
 		badge := `document.querySelector('[data-server-id="cloud"] .badge').textContent.trim()`
 		b.evaluate(`disconnectServer(document.querySelector('[data-server-id="cloud"] button')); 'disconnect'`)
 		b.waitFor("disconnected", badge, "Disconnected")
+		b.waitFor("identity cleared", `String(document.querySelector('[data-server-identity]').hidden && document.querySelector('[data-server-identity]').textContent==='')`, "true")
 		b.evaluate(`reconnectHostedServer(document.querySelector('[data-server-id="cloud"] button')); 'reconnect'`)
 		b.waitFor("connecting", badge, "Connecting")
 		b.evaluate(`openServerModal();document.getElementById('server_password').value='keep draft';'editor'`)
 		phase.Store(3)
 		b.evaluate(`window.dispatchEvent(new Event('openvibely-servers-changed')); 'updated'`)
 		b.waitFor("connected live", badge, "Connected")
+		b.waitFor("new identity", `document.querySelector('[data-server-identity]').textContent`, "Signed in as Bob")
 		b.waitFor("editor preserved", `String(document.getElementById('server_modal').open && document.getElementById('server_password').value==='keep draft')`, "true")
 	})
 }
