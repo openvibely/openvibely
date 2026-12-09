@@ -7,12 +7,13 @@ type ServerConnectionState struct {
 	Enabled    bool   `json:"enabled"`
 	Label      string `json:"label"`
 	BadgeClass string `json:"badge_class"`
+	SignedInAs string `json:"signed_in_as"`
 }
 
 func ServerConnectionStates(servers []SavedServer) []ServerConnectionState {
 	result := make([]ServerConnectionState, 0, len(servers))
 	for _, s := range servers {
-		result = append(result, ServerConnectionState{s.ID, s.Status, s.Enabled, serverStatusLabel(s), serverStatusClass(s)})
+		result = append(result, ServerConnectionState{ID: s.ID, Status: s.Status, Enabled: s.Enabled, Label: serverStatusLabel(s), BadgeClass: serverStatusClass(s), SignedInAs: s.SignedInAs})
 	}
 	return result
 }

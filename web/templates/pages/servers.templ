@@ -210,6 +210,9 @@ templ ServersContent(data ServersPageData) {
                             var badge = card.querySelector('[data-server-status-badge]');
                             badge.textContent = state.label;
                             badge.className = 'badge badge-sm ' + state.badge_class;
+                            var identity = card.querySelector('[data-server-identity]');
+                            identity.textContent = state.signed_in_as ? 'Signed in as ' + state.signed_in_as : (card.dataset.serverUsername ? 'Username: ' + card.dataset.serverUsername : '');
+                            identity.hidden = !identity.textContent;
                             card.dataset.searchText = [card.dataset.serverName, card.dataset.serverUrl, card.dataset.serverUsername, state.label].join(' ');
                             var hosted = card.dataset.serverAuthType === 'ov_account';
                             card.querySelector('[data-server-disconnect]').hidden = !(hosted ? state.enabled : ['connected','offline','expired'].includes(state.status));
@@ -351,11 +354,13 @@ templ ServersCardList(data ServersPageData) {
 { server.Name }
 								</h3>
 								<p class="text-sm opacity-60 break-all">{ server.URL }</p>
-								if server.SignedInAs != "" {
-									<p class="text-sm opacity-60">Signed in as { server.SignedInAs }</p>
-								} else if server.Username != "" {
-									<p class="text-sm opacity-60">Username: { server.Username }</p>
-								}
+                                <p data-server-identity class="text-sm opacity-60" hidden?={ server.SignedInAs == "" && server.Username == "" }>
+                                    if server.SignedInAs != "" {
+                                        Signed in as { server.SignedInAs }
+                                    } else if server.Username != "" {
+                                        Username: { server.Username }
+                                    }
+                                </p>
 								if server.Version != "" {
 									<p class="text-sm opacity-60">Version { server.Version }</p>
 								}
