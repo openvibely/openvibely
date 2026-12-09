@@ -39,6 +39,10 @@ func (h *Handler) Servers(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	if c.QueryParam("connection-status") == "1" {
+		c.Response().Header().Set("Cache-Control", "no-store")
+		return c.JSON(http.StatusOK, pages.ServerConnectionStates(data.Servers))
+	}
 	if isHTMX(c) {
 		return render(c, http.StatusOK, pages.ServersContent(data))
 	}
