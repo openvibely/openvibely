@@ -518,7 +518,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 
 				if (Object.prototype.hasOwnProperty.call(window._taskThreadDrafts, key)) {
 					var restoreValue = window._taskThreadDrafts[key];
-					if (textarea.value !== restoreValue) textarea.value = restoreValue;
+					if (textarea.value !== restoreValue) { textarea.value = restoreValue; if (window.syncChatComposerHeight) window.syncChatComposerHeight(textarea); }
 				}
 				// DOM properties are not copied into HTMX's history cache, unlike data attributes.
 				textarea._taskDraftValue = textarea.value;

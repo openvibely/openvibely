@@ -23,8 +23,8 @@ templ TaskChangeActivity(taskID string) {
 	<style>
 		#task-change-activity { min-width:0; max-width:100%; margin-bottom:0.375rem; }
 		#task-change-activity[hidden], #task-change-activity [hidden] { display:none; }
-		.chat-input-container:has(#task-change-activity) > div > textarea[name="message"] { height:4.265625rem; }
-		.chat-input-container:has(#task-change-activity:not([hidden])) > div > textarea[name="message"] { height:1.890625rem; }
+		.chat-input-container:has(#task-change-activity) > div > textarea[name="message"] { min-height:4.265625rem; height:4.265625rem; }
+		.chat-input-container:has(#task-change-activity:not([hidden])) > div > textarea[name="message"] { min-height:1.890625rem; height:1.890625rem; }
 		.task-change-summary { cursor:pointer; border:0; background:transparent; border-radius:6px; font:inherit; color:inherit; }
 		#task-change-activity button:focus-visible { outline:1px solid oklch(var(--bc) / .5); outline-offset:-2px; }
 		.task-change-summary { display:flex; align-items:center; flex:1; gap:10px; min-width:0; padding:0; text-align:left; }

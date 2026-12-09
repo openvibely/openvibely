@@ -332,6 +332,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						if (saved.trim() !== '') {
 							input.value = saved;
 							input.defaultValue = saved;
+							if (window.syncChatComposerHeight) window.syncChatComposerHeight(input);
 						}
 						return true;
 					};
@@ -348,6 +349,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						if (input) {
 							input.value = '';
 							input.defaultValue = '';
+							if (window.syncChatComposerHeight) window.syncChatComposerHeight(input);
 						}
 						return true;
 					};
