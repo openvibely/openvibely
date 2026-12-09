@@ -34,7 +34,7 @@ func paletteSpecs() []paletteSpec {
 	return []paletteSpec{
 		{
 			id: "onyx", name: "OpenVibely Onyx", source: "Onyx desktop palette adapted for OpenVibely", upstream: "Onyx", mode: "dark",
-			canvas: "#070708", column: "#131317", surface: "#131317", raised: "#15151A", text: "#FFFFFF", muted: "#87888F", accent: "#346BF1", link: "#6A9FCB", codeBg: "#111114",
+			canvas: "#070708", column: "#131317", surface: "#131317", raised: "#15151A", text: "#FFFFFF", muted: "#87888F", accent: "#346BF1", link: "#346BF1", codeBg: "#111114",
 			info: "#6A9FCB", success: "#7AAE66", warning: "#E8975F", error: "#DE5555",
 			// Use OV's existing dark syntax palette; no complete Onyx syntax palette was recovered.
 			syntax: map[string]string{"keyword": "#C792EA", "string": "#A5D6A7", "number": "#F78C6C", "function": "#82AAFF", "type": "#FFCB6B", "variable": "#C8CED8", "comment": "#6B7480", "title": "#82AAFF"},
