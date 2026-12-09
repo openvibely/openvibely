@@ -30,7 +30,7 @@ OpenVibely is organized around a selected project. The sidebar project selector 
 
 ## Managing Large Collections
 
-Card-based lists for Alerts, Automations, Agents, Skills, Models, and Channels share the same collection controls. Use search and the filters available for that surface to narrow the current project, choose a sort order, and scroll to load additional results without replacing the page.
+Card-based lists for Alerts, Automations, Agents, Skills, and Channels share the same collection controls. Use search and the filters available for that surface to narrow the current project, choose a sort order, and scroll to load additional results without replacing the page.
 
 When selection is available, enter selection mode, choose individual cards or all loaded cards, and use the bulk delete action. The confirmation dialog states what will be removed; protected or non-manageable entries remain unavailable. Search, filters, and sort state are preserved while the collection refreshes.
 
@@ -39,7 +39,7 @@ When selection is available, enter selection mode, choose individual cards or al
 | Area | Guide |
 |---|---|
 | Projects | [Project Setup User Guide](./project-setup-user-guide.md) |
-| Models | [Models User Guide](./models-user-guide.md) |
+| Providers and models | [Models User Guide](./models-user-guide.md) |
 | Agents | [Agents User Guide](./agents-user-guide.md) |
 | Lifecycle hooks and skills | [Lifecycle Hooks and Skills User Guide](./lifecycle-skills-user-guide.md) |
 | Workers | [Workers User Guide](./workers-user-guide.md) |

@@ -136,7 +136,7 @@ Open `http://localhost:3001`.
 
 After startup:
 
-1. Add at least one model in `/models`.
+1. Connect an account in **Settings → Providers** (`/providers`) and choose a model.
 2. (Optional) Configure agents in `/agents`.
 3. Create a project (local path or GitHub URL).
 4. Create tasks in `/tasks` or orchestrate from `/chat`.
@@ -159,7 +159,7 @@ The published documentation at <a href="https://docs.openvibely.ai" target="_bla
 In-repo user guides are also available in [`docs/user-guides.md`](./docs/user-guides.md), including:
 
 - Channels: Slack, Telegram, Discord, Email, GitHub, and outbound message targets
-- Pages: Project Setup, Models, Agents, Workers, Tasks, Chat, Schedule, Automation Graphs
+- Pages: Project Setup, Providers, Agents, Workers, Tasks, Chat, Schedule, Automation Graphs
 - Orchestration: task chains, swarm tasks, and Native or GitHub autonomous SDLC loops
 
 ## API and Swagger

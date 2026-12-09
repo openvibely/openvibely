@@ -1,6 +1,6 @@
 # Models User Guide
 
-Use `/models` to configure LLM providers and defaults.
+Use **Settings → Providers** (`/providers`) to connect accounts, discover models, and configure defaults.
 
 ## What This Page Is For
 
@@ -22,17 +22,22 @@ For lower cost, use `gpt-5.6-terra`; for efficient high-volume work, use `gpt-5.
 
 **Avoid `low` effort for task execution.** `low` is fast but the model skips reasoning steps that matter for correctness. It is fine for lightweight utility tasks but not recommended as a default.
 
-## Add a Model
+## Connect A Provider
 
-1. Open `/models`.
-2. Click `+ Add Model`.
-3. Fill:
-   - `Name`
-   - `Provider` (`Anthropic`, `OpenAI`, `Ollama`, `Mixture of Models`, or an OpenAI-compatible preset such as `OpenRouter`, `Groq`, `LM Studio`, or `Custom OpenAI-Compatible`)
-   - `Authentication` / `Connection Method` (provider-dependent)
-   - `Model`
-   - Optional, model-dependent runtime settings (`Temperature` when supported, worker pool settings, etc.)
-4. Click `Create`.
+1. Open **Settings → Providers → Add provider**.
+2. Choose the provider and authentication method. Enter an API key or connect your account through OAuth; local providers use their server URL.
+3. Save the connection. Available models are discovered for that account.
+4. Open **Edit** on its provider card, choose the **Models** tab, select a model, and adjust its supported settings or mark it as the default. Save your changes.
+
+Use **Refresh models** on the provider card to reload its catalog. Give additional connections to the same provider distinct names so you can distinguish accounts in the model picker.
+
+## OpenVibely Account Access
+
+The built-in OpenVibely provider offers guest access where available. Sign in to use your OpenVibely account and its model credit. Account usage meters show the available balance; insufficient credit stops work with an error instead of repeatedly retrying it. You can also connect your own provider accounts or local inference server.
+
+## Reconnect An Account
+
+Use the provider card or account usage popup to reconnect without leaving your current project. If a localhost callback cannot open on a remote installation, paste the full callback URL into the sign-in form and choose **Complete OAuth**. Sign-out retains the account identity and usage history; reconnect the same account to resume using it.
 
 ## Supported Models
 
@@ -40,9 +45,9 @@ For lower cost, use `gpt-5.6-terra`; for efficient high-volume work, use `gpt-5.
 
 OpenVibely currently budgets Anthropic requests with a 200k context window. Claude Code's separate `[1m]` model selections are not exposed; provider support for 1M context does not enable that mode in OpenVibely.
 
-Add Model opens with Haiku 5.5 selected. Sonnet 5.5 is the direct Anthropic text fallback. If the selected model cannot process an image, OpenVibely first looks for a saved vision-capable model. If none qualifies and `ANTHROPIC_API_KEY` is set, it uses Sonnet 5.5 for the image. The Generation tab hides Temperature for Claude 4.7 and later.
+Sonnet 5.5 is the direct Anthropic text fallback. If the selected model cannot process an image, OpenVibely first looks for a saved vision-capable model. If none qualifies and `ANTHROPIC_API_KEY` is set, it uses Sonnet 5.5 for the image. The Models tab hides Temperature for Claude 4.7 and later.
 
-Anthropic retired Sonnet 4.5 on November 30, 2026. If you have a saved direct Anthropic configuration using Sonnet 4.5, open it in Models, select Sonnet 5.5, and save.
+Anthropic retired Sonnet 4.5 on November 30, 2026. If you have a saved direct Anthropic configuration using Sonnet 4.5, open its provider settings, select Sonnet 5.5, and save.
 
 | Model | Effort Options | Notes |
 |---|---|---|
@@ -86,9 +91,9 @@ The GPT-6 catalog advertises a separate 1.05M API context mode. OpenVibely does 
 
 ### Output Token Caps
 
-For OpenAI-compatible providers and Ollama, the model editor's Generation tab exposes `Max output (tokens)`. Set an output allowance that leaves room for input within the configured context window. For windows smaller than 32,768 tokens, the editor limits output to one quarter of the window.
+For OpenAI-compatible providers and Ollama, the provider editor's Models tab exposes `Max output tokens`. Set an output allowance that leaves room for input within the configured context window. For windows smaller than 32,768 tokens, the editor limits output to one quarter of the window.
 
-OpenAI and Anthropic configurations do not expose this output setting; their adapters manage the output budget. This is separate from the `Context window (tokens)` and `Compact conversation at (tokens)` controls.
+OpenAI and Anthropic configurations do not expose this output setting; their adapters manage the output budget. This is separate from the `Context window` and `Compact at tokens` controls.
 
 ## Provider-Specific Options
 
@@ -135,9 +140,9 @@ GPT-6 workflow behavior is gated to those three exact first-party model IDs:
 - Local/self-hosted presets such as `Local vLLM`, `LM Studio`, `SGLang`, `LiteLLM`, `Inferrs Local`, and `ds4 Local` allow blank API keys. `Custom OpenAI-Compatible` is manual-entry oriented; enter the base URL and exact model ID expected by your server or gateway.
 - API keys are sent in headers, not URL parameters. Local/self-hosted servers may allow the API key field to remain blank.
 - OpenAI-compatible configs call `base_url + /chat/completions` and store the exact model ID after trimming whitespace.
-- **Context and compaction** (Generation tab): discovery supplies reported limits when available. Set **Context window (tokens)** to match your server, **Max output (tokens)** to reserve output space, and **Compact conversation at (tokens)** to choose when history is compacted. The editor fills suggested positive values; verify them when the endpoint does not report its limits.
+- **Context and compaction** (Models tab): discovery supplies reported limits when available. Set **Context window** to match your server, **Max output tokens** to reserve output space, and **Compact at tokens** to choose when history is compacted. The editor fills suggested positive values; verify them when the endpoint does not report its limits.
 
-- **Mistral Large 4**: on the Mistral preset, `mistral-large-4` and `mistral-large-4-0` offer exactly `low`, `medium`, and `high` reasoning effort. New configurations default to `high`. Supported configured values are sent as `reasoning_effort`; unset or unsupported values are omitted. Reasoning consumes the output-token budget, so allow enough **Max output (tokens)** for both thinking and the final answer. Structured thinking is retained separately from the visible answer. See [Mistral reasoning documentation](https://docs.mistral.ai/inference/conversations/reasoning).
+- **Mistral Large 4**: on the Mistral preset, `mistral-large-4` and `mistral-large-4-0` offer exactly `low`, `medium`, and `high` reasoning effort. New configurations default to `high`. Supported configured values are sent as `reasoning_effort`; unset or unsupported values are omitted. Reasoning consumes the output-token budget, so allow enough **Max output tokens** for both thinking and the final answer. Structured thinking is retained separately from the visible answer. See [Mistral reasoning documentation](https://docs.mistral.ai/inference/conversations/reasoning).
 
 ### Step 5 (StepFun)
 
@@ -165,7 +170,7 @@ An active eligible GLM Coding Plan is required. Obtain a Personal Coding Plan AP
 
 Z.AI's [Coding Plan model guide](https://docs.z.ai/devpack/latest-model) explicitly enables images for `glm-5.4` on this endpoint. The [Chat Completions schema](https://docs.z.ai/api-reference/llm/chat-completion) specifies `image_url` content parts with a URL or Base64 image. OpenVibely reuses its existing Base64 image attachment path, streaming, and function-tool loop. Mocked adapter tests cover a PNG request, streamed text, and a `read_file` call with its result sent back; they do not verify live account access.
 
-The [GLM-5.4 model page](https://docs.z.ai/guides/llm/glm-5.4) now publishes a 1M context length and 128K maximum output, plus streaming and function calling. This preset adds no model-specific context/output defaults, pricing, or reasoning-effort choices. Review the Generation tab against your account's limits. The vision exception applies only to exact `glm-5.4` at the Coding Plan URL (with an optional trailing slash); GLM-5.3 and other compatible configurations retain their existing capability classification.
+The [GLM-5.4 model page](https://docs.z.ai/guides/llm/glm-5.4) now publishes a 1M context length and 128K maximum output, plus streaming and function calling. This preset adds no model-specific context/output defaults, pricing, or reasoning-effort choices. Review the Models tab against your account's limits. The vision exception applies only to exact `glm-5.4` at the Coding Plan URL (with an optional trailing slash); GLM-5.3 and other compatible configurations retain their existing capability classification.
 
 ### GigaChat 4 through vLLM or SGLang
 
@@ -217,13 +222,7 @@ Why default matters:
 
 ## OAuth Connection Status
 
-OAuth-based models show connection status on cards:
-
-- `Connected`
-- `Token Expired`
-- `Not Connected`
-
-Use `Connect with OAuth` / `Re-authorize` from the model card.
+Provider cards show the connected account and whether reconnection is required. Use **Reconnect** when authentication expires or the provider requires renewed consent.
 
 ### Hosted/VPS OAuth Setup
 
@@ -239,15 +238,15 @@ Hosted callback paths in normal hosted mode:
 
 If provider OAuth apps only accept localhost redirect URIs, use manual localhost mode on VPS:
 - Set `OAUTH_REDIRECT_MODE=localhost_manual`
-- Start OAuth from `/models`
+- Start OAuth from `/providers`
 - After provider redirects to failed localhost URL, copy that full URL
-- Paste it into the "OAuth localhost fallback" box on `/models` and click `Complete OAuth`
+- Paste it into the callback URL field on `/providers` and click `Complete OAuth`
 
 This mode keeps localhost redirect URIs provider-compatible while still completing token exchange on the VPS.
 
 ## Worker Pool Settings Per Model
 
-In the model modal:
+In the provider editor’s **Models** tab:
 
 - `Max Workers` (`0` means use the global worker pool; positive values set a per-model cap with no product-level maximum)
 - `Inactivity timeout (seconds)` (resets on model and tool activity; 0 uses the 30-minute default)
@@ -261,13 +260,13 @@ Why use model worker limits:
 
 ## Auto-Start Option
 
-`Auto-start created tasks` makes tasks created with that model move directly toward execution.
+`Start created tasks automatically` makes tasks created with that model move directly toward execution.
 
 Use this when you want “create task -> run immediately” behavior by default for that model.
 
 ## Important UX Guardrail
 
-If no models are configured, Chat and Task execution actions are blocked and show a toast linking to `/models`.
+If no models are configured, Chat and Task execution actions are blocked and show a toast linking to `/providers`.
 
 ## Fast Mode
 
