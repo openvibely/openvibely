@@ -99,7 +99,7 @@ templ Servers(projects []models.Project, currentProjectID string, data ServersPa
 }
 
 templ ServersContent(data ServersPageData) {
-	<div id="servers-container" data-search-container hx-history="false" data-servers-reconnect={ data.Reconnect }>
+	<div id="servers-container" data-search-container hx-history="false" data-servers-reconnect={ data.Reconnect } hx-get="/servers" hx-trigger="openvibely-servers-changed from:window queue:last" hx-select="#servers-card-list" hx-target="#servers-card-list" hx-swap="outerHTML" hx-sync="#servers-container:queue last">
 		@layout.PageTitle("Servers")
 		<div data-page-header class="flex items-center justify-between mb-6">
 			<h2 class="text-2xl font-bold">Servers</h2>
@@ -194,16 +194,16 @@ templ ServersContent(data ServersPageData) {
 				};
 				window.reconnectHostedServer = function(button) {
                     var card = button.closest('[data-server-id]');
-                    htmx.ajax('POST', '/servers/' + card.dataset.serverId + '/connect', { source: '#servers-card-list', target: '#servers-card-list', swap: 'outerHTML' });
+                    htmx.ajax('POST', '/servers/' + card.dataset.serverId + '/connect', { source: '#servers-container', target: '#servers-card-list', swap: 'outerHTML' });
                 };
                 window.disconnectServer = function(button) {
 					var card = button.closest('[data-server-id]');
-					htmx.ajax('POST', '/servers/' + card.dataset.serverId + '/disconnect', { source: '#servers-card-list', target: '#servers-card-list', swap: 'outerHTML' });
+					htmx.ajax('POST', '/servers/' + card.dataset.serverId + '/disconnect', { source: '#servers-container', target: '#servers-card-list', swap: 'outerHTML' });
 				};
 				window.deleteServer = async function(button) {
 					var card = button.closest('[data-server-id]');
 					if (!await window.openVibelyConfirm('Delete server "' + card.dataset.serverName + '"? Data on that server is not affected.')) return;
-					htmx.ajax('DELETE', '/servers/' + card.dataset.serverId, { source: '#servers-card-list', target: '#servers-card-list', swap: 'outerHTML' });
+					htmx.ajax('DELETE', '/servers/' + card.dataset.serverId, { source: '#servers-container', target: '#servers-card-list', swap: 'outerHTML' });
 				};
 				if (!window.__ovServersListeners) {
 					window.__ovServersListeners = true;
@@ -228,7 +228,7 @@ templ ServersContent(data ServersPageData) {
 }
 
 templ ServersCardList(data ServersPageData) {
-	<div id="servers-card-list" hx-get="/servers" hx-trigger="openvibely-servers-changed from:window queue:last" hx-select="#servers-card-list" hx-target="this" hx-swap="outerHTML" hx-sync="this:queue last">
+	<div id="servers-card-list">
  if data.LocalBackend == "stopping" {
   <p role="status" hx-get="/servers" hx-trigger="every 2s" hx-select="#servers-card-list" hx-target="#servers-card-list" hx-swap="outerHTML">Stopping Local services… Waiting for Local work and listeners to stop.</p>
  }
