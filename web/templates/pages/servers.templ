@@ -288,10 +288,19 @@ templ ServersCardList(data ServersPageData) {
                                             <li><button onclick="event.stopPropagation(); disconnectServer(this)">Disconnect</button></li>
                                         }
                                         if !server.Enabled || server.Status != ServerStatusConnected {
-                                            <li><button onclick="event.stopPropagation(); reconnectHostedServer(this)">Reconnect</button></li>
+                                            <li><button onclick="event.stopPropagation(); reconnectHostedServer(this)">
+                                                if server.Enabled {
+                                                    Reconnect now
+                                                } else {
+                                                    Reconnect
+                                                }
+                                            </button></li>
                                         }
                                     } else {
 									<li><button onclick="event.stopPropagation(); openServerModal(this.closest('[data-server-id]'))">Edit</button></li>
+                                    if server.Status == ServerStatusOffline {
+                                        <li><button onclick="event.stopPropagation(); reconnectHostedServer(this)">Reconnect now</button></li>
+                                    }
 									if server.Status == ServerStatusConnected || server.Status == ServerStatusOffline || server.Status == ServerStatusExpired {
 										<li><button onclick="event.stopPropagation(); disconnectServer(this)">Disconnect</button></li>
 									}
