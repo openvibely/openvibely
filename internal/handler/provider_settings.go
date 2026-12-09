@@ -53,7 +53,7 @@ func (h *Handler) GetProviderSettings(c echo.Context) error {
 	}
 	items := []providerSettingsModel{}
 	for _, cfg := range configs {
-		if cfg.ProviderConnectionID != p.ID || cfg.Model == "pending-discovery" {
+		if cfg.ProviderConnectionID != p.ID || cfg.Model == "pending-discovery" || !cfg.DiscoveryVisible {
 			continue
 		}
 		spec, known := cfg.ModelSpec()

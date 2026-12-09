@@ -406,3 +406,31 @@ func TestProviderOptionalFirstConnectionName(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{"Anthropic", "Work", "vLLM", "LM Studio"}, names)
 }
+
+func TestProviderSettingsExcludeRemovedModelsAfterRefresh(t *testing.T) {
+	_, e, repo := setupTestHandler(t)
+	ctx := t.Context()
+	cfg := &models.LLMConfig{Name: "OpenVibely", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodAPIKey, Model: "beam-contributor"}
+	require.NoError(t, repo.Create(ctx, cfg))
+	p, err := repo.AttachProviderConnection(ctx, cfg.ID, "OpenVibely")
+	require.NoError(t, err)
+	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "beam-contributor", Visible: true}}, "live"))
+	before := htmxGet(e, "/providers/"+p.ID+"/settings")
+	require.Equal(t, http.StatusOK, before.Code)
+	require.Contains(t, before.Body.String(), "beam-contributor")
+
+	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "muse-ember-1.1", Visible: true}, {ID: "hidden-model", Visible: false}}, "live"))
+	after := htmxGet(e, "/providers/"+p.ID+"/settings")
+	require.Equal(t, http.StatusOK, after.Code)
+	var payload struct {
+		Models []providerSettingsModel `json:"models"`
+	}
+	require.NoError(t, json.Unmarshal(after.Body.Bytes(), &payload))
+	require.Len(t, payload.Models, 1)
+	require.Equal(t, "muse-ember-1.1", payload.Models[0].Label)
+	saved, err := repo.GetByID(ctx, cfg.ID)
+	require.NoError(t, err)
+	require.NotNil(t, saved)
+	require.Equal(t, "beam-contributor", saved.Model)
+	require.False(t, saved.DiscoveryVisible)
+}

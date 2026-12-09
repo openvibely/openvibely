@@ -47,7 +47,7 @@ func openAIContextWindow(model string) int {
 }
 
 func providerInputWindow(agent models.LLMConfig) int {
-	if agent.Provider == models.ProviderOpenAICompatible && openaiclient.IsQwen4Max(agent.Model) {
+	if agent.Provider == models.ProviderOpenAICompatible && agent.PresetSlug != "openvibely" && openaiclient.IsQwen4Max(agent.Model) {
 		return minPositive(openaiclient.Qwen4MaxContextWindow, agent.ProviderContextWindow)
 	}
 	if agent.Provider == models.ProviderAnthropic && agent.DiscoveryMetadata() != nil && agent.ContextWindow <= 0 && agent.ProviderContextWindow > DefaultAnthropicContextWindow {
@@ -90,7 +90,7 @@ func providerInputWindow(agent models.LLMConfig) int {
 }
 
 func providerOutputWindow(agent models.LLMConfig) int {
-	if agent.Provider == models.ProviderOpenAICompatible && openaiclient.IsQwen4Max(agent.Model) {
+	if agent.Provider == models.ProviderOpenAICompatible && agent.PresetSlug != "openvibely" && openaiclient.IsQwen4Max(agent.Model) {
 		return minPositive(openaiclient.Qwen4MaxOutputLimit, agent.ProviderMaxOutputTokens)
 	}
 	if agent.Provider == models.ProviderOllama {
