@@ -22,7 +22,7 @@ Token failures return 401, workspace access denial returns 403, and unavailable 
 
 ## Desktop lifecycle
 
-Workspace metadata is saved with the provider configuration. A desktop-only reconciler runs at startup and every five seconds. It creates or updates a stable saved remote with `auth_type: "ov_account"`, workspace ID, local actor, and references to the existing account configuration/connection. It does not copy tokens into saved server records or session-cookie storage. Automatic Hosted entries have fixed names and icons and cannot be edited or deleted. Disconnect disables automatic reconnection; Reconnect re-enables the same saved server ID. Manual server controls are unchanged.
+Workspace metadata is saved with the provider configuration. A desktop-only reconciler runs at startup and every five seconds. It creates or updates a stable saved remote with `auth_type: "ov_account"`, workspace ID, local actor, and references to the existing account configuration/connection. It does not copy tokens into saved server records or session-cookie storage. Automatic Cloud entries have fixed names and icons and cannot be edited or deleted. Disconnect disables automatic reconnection; Reconnect re-enables the same saved server ID. Manual server controls are unchanged.
 
 The remote HTTP client and both the live and computer-stream WebSocket dialers resolve current credentials at request/handshake time. Refresh is coordinated with inference using the existing refresh lease. The reconciler refreshes near expiry even if no workspace exists yet, so workspaces provisioned after sign-in are discovered on refresh.
 
