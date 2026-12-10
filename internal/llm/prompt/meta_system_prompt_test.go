@@ -76,9 +76,6 @@ func TestCompatibleSupportedModelPrompts(t *testing.T) {
 				base = GoogleBasePrompt(tc.model, true, nil)
 			}
 			followupBase := base
-			if tc.family == "google" {
-				followupBase = GoogleBasePrompt(tc.model, false, nil)
-			}
 			for _, model := range []string{tc.model, "router/vendor/" + tc.model + ":free"} {
 				if got := BuildCompatibleAgentSystemPrompt(model, "PROJECT"); got != buildAgentSystemPrompt(base, "PROJECT") {
 					t.Fatalf("task prompt mismatch for %s", model)
@@ -91,6 +88,21 @@ func TestCompatibleSupportedModelPrompts(t *testing.T) {
 						t.Fatalf("ordinary chat changed for %s", model)
 					}
 				}
+			}
+		})
+	}
+}
+
+func TestCompatibleGeminiFollowupMatchesNativePrompt(t *testing.T) {
+	for _, model := range []string{"gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon", "gemini-4-carbon", "gemini-3.8-flash"} {
+		t.Run(model, func(t *testing.T) {
+			want := BuildGoogleChatSystemPrompt(GoogleBasePrompt(model, true, nil), true, models.ChatModeOrchestrate, "CONTEXT", false)
+			got := BuildCompatibleChatSystemPrompt(model, true, models.ChatModeOrchestrate, "CONTEXT", false)
+			if got != want {
+				t.Fatal("compatible Gemini follow-up differs from native autonomous prompt")
+			}
+			if !strings.Contains(got, "Work autonomously on the assigned task") {
+				t.Fatal("follow-up lost autonomous guidance")
 			}
 		})
 	}
