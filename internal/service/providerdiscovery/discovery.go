@@ -181,13 +181,14 @@ func (c Client) Fetch(ctx context.Context, cfg models.LLMConfig) ([]models.Disco
 			} `json:"models"`
 		}
 		windows := map[string]int{}
-		if activeErr := c.request(ctx, http.MethodGet, base+"/api/ps", headers, nil, &active); activeErr == nil {
-			for _, m := range active.Models {
-				if m.ContextLength > 0 {
-					for _, name := range []string{m.Name, m.Model} {
-						if name != "" {
-							windows[canonicalOllamaModel(name)] = m.ContextLength
-						}
+		if activeErr := c.request(ctx, http.MethodGet, base+"/api/ps", headers, nil, &active); activeErr != nil {
+			return nil, fmt.Errorf("Ollama context discovery failed: %w", activeErr)
+		}
+		for _, m := range active.Models {
+			if m.ContextLength > 0 {
+				for _, name := range []string{m.Name, m.Model} {
+					if name != "" {
+						windows[canonicalOllamaModel(name)] = m.ContextLength
 					}
 				}
 			}

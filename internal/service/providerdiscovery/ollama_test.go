@@ -31,6 +31,11 @@ func TestOllamaCatalogAllocatedWindows(t *testing.T) {
 				}
 			})}}
 			catalog, err := c.Fetch(context.Background(), models.LLMConfig{Provider: models.ProviderOllama, OllamaBaseURL: "http://local/v1/", APIKey: "key"})
+			if tc.name == "invalid" {
+				require.Error(t, err)
+				require.Nil(t, catalog)
+				return
+			}
 			require.NoError(t, err)
 			windows := map[string]int{}
 			for _, m := range catalog {
