@@ -26,6 +26,13 @@ import (
 	desktopicons "github.com/openvibely/openvibely/assets/desktop/icons"
 )
 
+// desktopAppID is the freedesktop application id shared by the Linux
+// .desktop entry (com.openvibely.desktop.desktop), its hicolor icon name
+// (com.openvibely.desktop), and the GTK application id. All three must match
+// exactly or GNOME/Ubuntu Dock cannot associate the running window with the
+// desktop entry and falls back to a generic icon.
+const desktopAppID = "com.openvibely.desktop"
+
 type desktopBackend struct {
 	BaseURL           string
 	Shutdown          func()
@@ -50,6 +57,12 @@ func main() {
 		}
 		return
 	}
+	// Best-effort: register the Linux .desktop entry and icons if they are
+	// missing or stale so the dock/taskbar can show the OpenVibely icon for
+	// the running window. Failure here is cosmetic and must never block launch.
+	if err := ensureDesktopIntegration(); err != nil {
+		applog.Infof("[desktop] Linux desktop integration unavailable: %v", err)
+	}
 	configureDesktopAppName()
 	setDesktopOAuthDefaults()
 	loadDesktopConfigFile()
@@ -66,6 +79,18 @@ func main() {
 
 	if err := runDesktop(cfg, startDesktopBackend, launchNativeWindow); err != nil {
 		log.Fatalf("[desktop] failed: %v", err)
+	}
+}
+
+// desktopLinuxOptions pins both the GTK program name (Wayland app_id source)
+// and the GtkApplication application id to desktopAppID. Setting only
+// ProgramName leaves the application id at Wails' derived
+// "org.wails.openvibely", which matches no .desktop file, so Ubuntu/GNOME
+// Dock shows a generic gear instead of the app icon when pinned.
+func desktopLinuxOptions() application.LinuxOptions {
+	return application.LinuxOptions{
+		ProgramName:   desktopAppID,
+		ApplicationID: desktopAppID,
 	}
 }
 
@@ -205,9 +230,7 @@ func launchNativeWindow(baseURL string, onShutdown func(), coordinator *update.C
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
-		Linux: application.LinuxOptions{
-			ProgramName: "com.openvibely.desktop",
-		},
+		Linux: desktopLinuxOptions(),
 	})
 	if runtime.GOOS == "darwin" {
 		menu := app.Menu.New()
