@@ -104,6 +104,67 @@ func TestInstallLinuxDesktopIntegrationRefreshesDesktopDatabaseAfterIconCacheFai
 	}
 }
 
+func TestEnsureDesktopIntegrationInstallsOnNormalLaunch(t *testing.T) {
+	root := t.TempDir()
+	dataHome := filepath.Join(root, "data")
+	binHome := filepath.Join(root, "bin")
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	t.Setenv("XDG_BIN_HOME", binHome)
+	t.Setenv("PATH", "")
+
+	if err := ensureDesktopIntegration(); err != nil {
+		t.Fatal(err)
+	}
+	desktopEntry, err := os.ReadFile(filepath.Join(dataHome, "applications", "com.openvibely.desktop.desktop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Icon=com.openvibely.desktop", "StartupWMClass=com.openvibely.desktop"} {
+		if !strings.Contains(string(desktopEntry), want) {
+			t.Fatalf("desktop entry missing %q:\n%s", want, desktopEntry)
+		}
+	}
+	destinationExecutable := filepath.Join(binHome, "openvibely-desktop")
+	installed, err := os.ReadFile(destinationExecutable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range []string{"16", "512", "1024"} {
+		icon := filepath.Join(dataHome, "icons", "hicolor", size+"x"+size, "apps", "com.openvibely.desktop.png")
+		if info, statErr := os.Stat(icon); statErr != nil || info.Size() == 0 {
+			t.Fatalf("installed %spx icon = %v, err = %v", size, info, statErr)
+		}
+	}
+
+	// A same-size installed executable counts as current: a normal launch
+	// must not re-copy the (large) binary over it.
+	mutated := make([]byte, len(installed))
+	copy(mutated, installed)
+	mutated[0] = 'x'
+	if err := os.WriteFile(destinationExecutable, mutated, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A missing icon, however, must be repaired by the next launch.
+	missingIcon := filepath.Join(dataHome, "icons", "hicolor", "512x512", "apps", "com.openvibely.desktop.png")
+	if err := os.Remove(missingIcon); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureDesktopIntegration(); err != nil {
+		t.Fatal(err)
+	}
+	if _, statErr := os.Stat(missingIcon); statErr != nil {
+		t.Fatalf("ensure did not repair missing icon: %v", statErr)
+	}
+	after, err := os.ReadFile(destinationExecutable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(mutated) {
+		t.Fatal("ensure re-copied a same-size installed executable on a normal launch")
+	}
+}
+
 func TestEscapeDesktopExec(t *testing.T) {
 	got, err := escapeDesktopExec(`/tmp/a b/\100%/"$app`)
 	if err != nil {
