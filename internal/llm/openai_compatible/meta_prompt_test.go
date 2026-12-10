@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMuseSystemPromptOnWire(t *testing.T) {
+func TestCompatibleFamilySystemPromptOnWire(t *testing.T) {
 	for _, tc := range []struct {
 		name                string
 		operation           llmcontracts.Operation
@@ -32,6 +32,10 @@ func TestMuseSystemPromptOnWire(t *testing.T) {
 		{name: "raw", operation: llmcontracts.OperationDirect, raw: true, model: "muse-ember-1.1"},
 		{name: "hook", operation: llmcontracts.OperationDirect, hook: true, model: "muse-ember-1.1"},
 		{name: "other-model", operation: llmcontracts.OperationTask, model: "deepseek-v4"},
+		{name: "gpt-task", operation: llmcontracts.OperationTask, model: "gpt-6.2-sol"},
+		{name: "claude-followup", operation: llmcontracts.OperationStreaming, followup: true, model: "claude-opus-5.5"},
+		{name: "gemini-task", operation: llmcontracts.OperationTask, model: "gemini-4-neon"},
+		{name: "gemini-followup", operation: llmcontracts.OperationStreaming, followup: true, model: "gemini-4-neon"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var system string
@@ -75,7 +79,11 @@ func TestMuseSystemPromptOnWire(t *testing.T) {
 				require.Contains(t, system, llmprompt.AgentSystemPrompt)
 				require.NotContains(t, system, llmprompt.MetaAgentSystemPrompt)
 			default:
-				require.Contains(t, system, llmprompt.MetaAgentSystemPrompt)
+				if tc.followup {
+					require.Equal(t, llmprompt.BuildCompatibleChatSystemPrompt(tc.model, true, tc.mode, "FOLLOWUP_CONTEXT", false), system)
+				} else {
+					require.Contains(t, system, llmprompt.BuildCompatibleAgentSystemPrompt(tc.model, "PROJECT_CONTEXT"))
+				}
 				if tc.followup {
 					require.Contains(t, system, "FOLLOWUP_CONTEXT")
 					require.Contains(t, system, "Task Follow-up Constraints")

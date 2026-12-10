@@ -20,7 +20,7 @@ func TestCompatibleMusePromptSelection(t *testing.T) {
 			}
 		})
 	}
-	for _, model := range []string{"", "deepseek-v4", "gpt-6-astra", "claude-sonnet-5", "amuse-model", "muse", "vendor/not-muse-ember", "muse-vendor/other-model"} {
+	for _, model := range []string{"", "deepseek-v4", "amuse-model", "muse", "vendor/not-muse-ember", "muse-vendor/other-model"} {
 		if got := BuildCompatibleAgentSystemPrompt(model, "CONTEXT"); got != BuildAgentSystemPrompt("CONTEXT") {
 			t.Errorf("non-Muse model %q changed", model)
 		}
@@ -47,5 +47,51 @@ func TestMetaPromptUsesOVRuntime(t *testing.T) {
 		if strings.Contains(MetaAgentSystemPrompt, unwanted) {
 			t.Errorf("unsupported runtime assumption %q", unwanted)
 		}
+	}
+}
+
+func TestCompatibleSupportedModelPrompts(t *testing.T) {
+	cases := []struct{ model, family string }{
+		{"beam-contributor", "generic"}, {"deepseek-v4-pro", "generic"},
+		{"deepseek-v4.1-flash-1017", "generic"}, {"minimax-m3", "generic"},
+		{"minimax-m3.1-flash", "generic"}, {"muse-spark-1.3-contributor", "muse"},
+		{"muse-wonder-1.0", "muse"}, {"qwen4-max", "generic"},
+		{"qwen3.8-flash", "generic"}, {"glm-5.3", "generic"},
+		{"glm-5.3-flash", "generic"}, {"gemini-4-neon", "google"},
+		{"kimi-k3.1-pro", "generic"}, {"ergo-1.0", "generic"},
+		{"claude-opus-5.5", "anthropic"}, {"claude-haiku-5.5", "anthropic"},
+		{"gpt-6.2-sol", "codex"}, {"gpt-6-luna", "codex"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.model, func(t *testing.T) {
+			base := AgentSystemPrompt
+			switch tc.family {
+			case "muse":
+				base = MetaAgentSystemPrompt
+			case "codex":
+				base = CodexSystemPrompt(tc.model)
+			case "anthropic":
+				base = anthropicSnapshot(tc.model)
+			case "google":
+				base = GoogleBasePrompt(tc.model, true, nil)
+			}
+			followupBase := base
+			if tc.family == "google" {
+				followupBase = GoogleBasePrompt(tc.model, false, nil)
+			}
+			for _, model := range []string{tc.model, "router/vendor/" + tc.model + ":free"} {
+				if got := BuildCompatibleAgentSystemPrompt(model, "PROJECT"); got != buildAgentSystemPrompt(base, "PROJECT") {
+					t.Fatalf("task prompt mismatch for %s", model)
+				}
+				if got := BuildCompatibleChatSystemPrompt(model, true, models.ChatModeOrchestrate, "CONTEXT", false); got != buildChatSystemPrompt(followupBase, true, models.ChatModeOrchestrate, "CONTEXT", false) {
+					t.Fatalf("follow-up mismatch for %s", model)
+				}
+				for _, mode := range []models.ChatMode{models.ChatModePlan, models.ChatModeOrchestrate} {
+					if got := BuildCompatibleChatSystemPrompt(model, false, mode, "CONTEXT", false); got != BuildChatSystemPrompt(false, mode, "CONTEXT", false) {
+						t.Fatalf("ordinary chat changed for %s", model)
+					}
+				}
+			}
+		})
 	}
 }
