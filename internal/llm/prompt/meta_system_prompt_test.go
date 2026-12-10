@@ -107,3 +107,15 @@ func TestCompatibleGeminiFollowupMatchesNativePrompt(t *testing.T) {
 		})
 	}
 }
+
+func TestCompatibleHydrogenToolGuidanceMatchesNative(t *testing.T) {
+	for _, tools := range [][]string{nil, {"shell"}, {"read_file", "shell"}, {"read_file", "code_search"}} {
+		base := GoogleBasePrompt("gemini-4-hydrogen", true, tools)
+		if got, want := BuildCompatibleAgentSystemPromptWithTools("gemini-4-hydrogen", "PROJECT", tools), BuildGoogleAgentSystemPrompt(base, "PROJECT"); got != want {
+			t.Fatalf("task differs from native prompt for tools %v", tools)
+		}
+		if got, want := BuildCompatibleChatSystemPrompt("gemini-4-hydrogen", true, models.ChatModeOrchestrate, "CONTEXT", false, tools...), BuildGoogleChatSystemPrompt(base, true, models.ChatModeOrchestrate, "CONTEXT", false); got != want {
+			t.Fatalf("follow-up differs from native prompt for tools %v", tools)
+		}
+	}
+}

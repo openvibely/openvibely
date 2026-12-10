@@ -15,7 +15,7 @@ var MetaAgentSystemPrompt string
 // compatibleBasePrompt selects by model family, not endpoint or account type.
 // Routers may prefix a model with a vendor path or append a pricing/quantization
 // suffix. Require a family prefix so unrelated names are not matched.
-func compatibleBasePrompt(model string, autonomous bool) string {
+func compatibleBasePrompt(model string, autonomous bool, tools ...string) string {
 	name := strings.ToLower(strings.TrimSpace(model))
 	if i := strings.LastIndexByte(name, '/'); i >= 0 {
 		name = name[i+1:]
@@ -30,15 +30,19 @@ func compatibleBasePrompt(model string, autonomous bool) string {
 	case strings.HasPrefix(name, "claude-"):
 		return anthropicSnapshot(name)
 	case strings.HasPrefix(name, "gemini-"):
-		return GoogleBasePrompt(name, autonomous, nil)
+		return GoogleBasePrompt(name, autonomous, tools)
 	}
 	return AgentSystemPrompt
 }
 
 func BuildCompatibleAgentSystemPrompt(model, projectInstructions string, workDir ...string) string {
-	return buildAgentSystemPrompt(compatibleBasePrompt(model, true), projectInstructions, workDir...)
+	return BuildCompatibleAgentSystemPromptWithTools(model, projectInstructions, nil, workDir...)
 }
 
-func BuildCompatibleChatSystemPrompt(model string, followup bool, mode models.ChatMode, context string, restrict bool) string {
-	return buildChatSystemPrompt(compatibleBasePrompt(model, followup), followup, mode, context, restrict)
+func BuildCompatibleAgentSystemPromptWithTools(model, projectInstructions string, tools []string, workDir ...string) string {
+	return buildAgentSystemPrompt(compatibleBasePrompt(model, true, tools...), projectInstructions, workDir...)
+}
+
+func BuildCompatibleChatSystemPrompt(model string, followup bool, mode models.ChatMode, context string, restrict bool, tools ...string) string {
+	return buildChatSystemPrompt(compatibleBasePrompt(model, followup, tools...), followup, mode, context, restrict)
 }

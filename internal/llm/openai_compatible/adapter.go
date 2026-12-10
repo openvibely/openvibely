@@ -71,6 +71,7 @@ func (a *Adapter) Call(ctx context.Context, req llmcontracts.AgentRequest, workD
 		ctx = context.WithValue(ctx, conversationRecorderKey{}, recorder)
 	}
 
+	req.Ctx = ctx
 	switch req.Operation {
 	case llmcontracts.OperationDirect:
 		output, usage, err := a.callDirect(ctx, req, workDir)
@@ -395,7 +396,7 @@ func (a *Adapter) callDirect(ctx context.Context, req llmcontracts.AgentRequest,
 		// coding-agent framing it has no use for.
 		systemPrompt = req.ProjectInstructions
 	default:
-		systemPrompt = llmprompt.BuildCompatibleAgentSystemPrompt(req.Agent.Model, req.ProjectInstructions, effectiveWorkDir(workDir))
+		systemPrompt = llmprompt.BuildCompatibleAgentSystemPromptWithTools(req.Agent.Model, req.ProjectInstructions, PromptToolNames(req), effectiveWorkDir(workDir))
 	}
 	if preserved, ok := llmcontracts.SummarySystemPromptFromContext(ctx); ok {
 		systemPrompt = preserved
@@ -470,7 +471,7 @@ func (a *Adapter) callTaskStreaming(ctx context.Context, req llmcontracts.AgentR
 		ContextWindow:            contextWindow,
 		MaxOutputTokens:          maxOutput,
 		Temperature:              compatibleTemperature(req.Agent),
-		System:                   llmprompt.BuildCompatibleAgentSystemPrompt(req.Agent.Model, req.ProjectInstructions, effectiveWorkDir(workDir)) + llmprompt.BuildTaskStatusInstructions(),
+		System:                   llmprompt.BuildCompatibleAgentSystemPromptWithTools(req.Agent.Model, req.ProjectInstructions, PromptToolNames(req), effectiveWorkDir(workDir)) + llmprompt.BuildTaskStatusInstructions(),
 		WorkDir:                  effectiveWorkDir(workDir),
 		OmitExecutionEnvironment: req.RawDirectPrompt || req.LifecycleHookCall,
 		DisableTools:             req.DisableTools,
@@ -515,7 +516,7 @@ func (a *Adapter) callChatStreaming(ctx context.Context, req llmcontracts.AgentR
 	}
 	client.SetPreparedCompletionsHistory(history[0])
 	rt := llmcontracts.RuntimeToolsFromContext(ctx)
-	systemPrompt := llmprompt.BuildCompatibleChatSystemPrompt(req.Agent.Model, req.Followup, req.ChatMode, req.ChatSystemContext, false)
+	systemPrompt := llmprompt.BuildCompatibleChatSystemPrompt(req.Agent.Model, req.Followup, req.ChatMode, req.ChatSystemContext, false, PromptToolNames(req)...)
 	if req.ChatMode == models.ChatModeOrchestrate && !req.Followup {
 		systemPrompt = llmprompt.ApplyChatActionToolMode(systemPrompt, rt.DefinitionNames())
 	}
