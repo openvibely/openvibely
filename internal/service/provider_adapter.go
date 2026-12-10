@@ -802,6 +802,8 @@ func providerSystemPrompt(req llmcontracts.AgentRequest) string {
 			return llmprompt.BuildGoogleAgentSystemPrompt(llmgemini.BaseSystemPrompt(req), req.ProjectInstructions, req.WorkDir)
 		case models.ProviderAnthropic:
 			return llmprompt.BuildAnthropicAgentSystemPrompt(req.Agent.Model, req.ProjectInstructions, req.WorkDir)
+		case models.ProviderOpenAICompatible, models.ProviderOllama:
+			return llmprompt.BuildCompatibleAgentSystemPrompt(req.Agent.Model, req.ProjectInstructions, req.WorkDir)
 		default:
 			return llmprompt.BuildAgentSystemPrompt(req.ProjectInstructions, req.WorkDir)
 		}
@@ -820,6 +822,8 @@ func providerSystemPrompt(req llmcontracts.AgentRequest) string {
 				base = llmprompt.BuildGoogleChatSystemPrompt(llmgemini.BaseSystemPrompt(req), req.Followup, req.ChatMode, req.ChatSystemContext, false)
 			case models.ProviderAnthropic:
 				base = llmprompt.BuildAnthropicChatSystemPrompt(req.Agent.Model, req.Followup, req.ChatMode, req.ChatSystemContext, false)
+			case models.ProviderOpenAICompatible, models.ProviderOllama:
+				base = llmprompt.BuildCompatibleChatSystemPrompt(req.Agent.Model, req.Followup, req.ChatMode, req.ChatSystemContext, false)
 			}
 			if req.ChatMode == models.ChatModeOrchestrate && !req.Followup {
 				rt := llmcontracts.RuntimeToolsFromContext(req.Ctx)
