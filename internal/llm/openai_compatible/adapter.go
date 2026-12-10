@@ -395,7 +395,7 @@ func (a *Adapter) callDirect(ctx context.Context, req llmcontracts.AgentRequest,
 		// coding-agent framing it has no use for.
 		systemPrompt = req.ProjectInstructions
 	default:
-		systemPrompt = llmprompt.BuildAgentSystemPrompt(req.ProjectInstructions, effectiveWorkDir(workDir))
+		systemPrompt = llmprompt.BuildCompatibleAgentSystemPrompt(req.Agent.Model, req.ProjectInstructions, effectiveWorkDir(workDir))
 	}
 	if preserved, ok := llmcontracts.SummarySystemPromptFromContext(ctx); ok {
 		systemPrompt = preserved
@@ -470,7 +470,7 @@ func (a *Adapter) callTaskStreaming(ctx context.Context, req llmcontracts.AgentR
 		ContextWindow:            contextWindow,
 		MaxOutputTokens:          maxOutput,
 		Temperature:              compatibleTemperature(req.Agent),
-		System:                   llmprompt.BuildAgentSystemPrompt(req.ProjectInstructions, effectiveWorkDir(workDir)) + llmprompt.BuildTaskStatusInstructions(),
+		System:                   llmprompt.BuildCompatibleAgentSystemPrompt(req.Agent.Model, req.ProjectInstructions, effectiveWorkDir(workDir)) + llmprompt.BuildTaskStatusInstructions(),
 		WorkDir:                  effectiveWorkDir(workDir),
 		OmitExecutionEnvironment: req.RawDirectPrompt || req.LifecycleHookCall,
 		DisableTools:             req.DisableTools,
@@ -515,7 +515,7 @@ func (a *Adapter) callChatStreaming(ctx context.Context, req llmcontracts.AgentR
 	}
 	client.SetPreparedCompletionsHistory(history[0])
 	rt := llmcontracts.RuntimeToolsFromContext(ctx)
-	systemPrompt := llmprompt.BuildChatSystemPrompt(req.Followup, req.ChatMode, req.ChatSystemContext, false)
+	systemPrompt := llmprompt.BuildCompatibleChatSystemPrompt(req.Agent.Model, req.Followup, req.ChatMode, req.ChatSystemContext, false)
 	if req.ChatMode == models.ChatModeOrchestrate && !req.Followup {
 		systemPrompt = llmprompt.ApplyChatActionToolMode(systemPrompt, rt.DefinitionNames())
 	}
