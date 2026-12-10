@@ -84,7 +84,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      ProjectDestinations: newTaskProjectDestinations(ctx, project),
      ProjectChoices: newTaskProjectChoices(ctx, project), ProjectInputID: "new-task-project",
     })
-    @NewTaskOptionsRow()
+    @NewTaskOptionsRow(layout.WorkspaceProjectID(ctx, project.ID))
    </div>
   </div>
   @TaskDetailEditors(&models.Task{ProjectID: project.ID}, agents, agentDefs)
@@ -557,7 +557,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
 }
 
 // Quick controls under the composer; they mirror the Details rows.
-templ NewTaskOptionsRow() {
+templ NewTaskOptionsRow(projectID string) {
  <div class="ov-task-options" data-new-task-options aria-label="Task options">
   <div class="ov-task-options-group">
    <button type="button" class="ov-task-option" data-picker-align="auto" data-detail-property="category" data-value="active" aria-haspopup="dialog" aria-label="Category">
@@ -574,6 +574,7 @@ templ NewTaskOptionsRow() {
    </button>
   </div>
   <div class="ov-task-options-group">
+   @RemoteProjectCopy(projectID)
    <button type="button" class="ov-task-option" data-quick-auto-merge aria-pressed="false">
     <span class="ov-task-option-dot" aria-hidden="true"></span><span>Auto-merge</span>
    </button>
