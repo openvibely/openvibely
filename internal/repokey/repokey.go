@@ -39,17 +39,25 @@ func Normalize(raw string) string {
 // For returns the key of a project: its saved repository URL, else the
 // repository's upstream remote, else its origin remote.
 func For(repoURL, repoPath string) string {
-	if key := Normalize(repoURL); key != "" {
-		return key
+	return Normalize(RemoteURL(repoURL, repoPath))
+}
+
+// RemoteURL returns the configured URL used for repository identity. It may
+// contain credentials; callers must sanitize it before exposing or forwarding it.
+func RemoteURL(repoURL, repoPath string) string {
+	if Normalize(repoURL) != "" {
+		return strings.TrimSpace(repoURL)
 	}
 	if repoPath == "" {
 		return ""
 	}
 	remotes := gitRemotes(repoPath)
-	if key := Normalize(remotes["upstream"]); key != "" {
-		return key
+	for _, name := range []string{"upstream", "origin"} {
+		if Normalize(remotes[name]) != "" {
+			return remotes[name]
+		}
 	}
-	return Normalize(remotes["origin"])
+	return ""
 }
 
 // gitRemotes uses Git to honor quoting, includes, and worktree configuration.

@@ -3698,6 +3698,19 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     }
                     finally { if (token === catalogRequest && form.isConnected) setCatalogPending(false); }
                 }
+                form.addEventListener('remote-project-added', async function(event) {
+                    explicitDestination = true;
+                    projectSendPending = false;
+                    if (event.detail.workspaceID) projectSelect.dataset.destinationScope = event.detail.workspaceID;
+                    await updateDraftDestinations();
+                    if (!form.isConnected) return;
+                    var id = event.detail.projectID;
+                    if (!usableDestination(id)) {
+                        window.showToast?.('Project added. Reopen the server picker to select it.', 'info');
+                        return;
+                    }
+                    projectSelect.dispatchEvent(new CustomEvent('chat-select-change', {detail:{value:id}}));
+                });
                 window.addEventListener('openvibely-project-catalog-updated', updateDraftDestinations);
                 var catalogObserver = new MutationObserver(function() {
                     if (form.isConnected) return;
