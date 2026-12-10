@@ -53,7 +53,7 @@ func providerInputWindow(agent models.LLMConfig) int {
 	if agent.Provider == models.ProviderAnthropic && agent.DiscoveryMetadata() != nil && agent.ContextWindow <= 0 && agent.ProviderContextWindow > DefaultAnthropicContextWindow {
 		return DefaultAnthropicContextWindow
 	}
-	if agent.Provider != models.ProviderOllama && agent.ProviderContextWindow > 0 {
+	if agent.ProviderContextWindow > 0 {
 		return agent.ProviderContextWindow
 	}
 	switch agent.Provider {
@@ -79,7 +79,8 @@ func providerInputWindow(agent models.LLMConfig) int {
 		}
 		return DefaultOpenAICompatibleContextWindow
 	case models.ProviderOllama:
-		// Active Ollama windows are transient discovery data, not saved capacity.
+		// When no allocated window has been discovered, use the saved budget
+		// or the conservative fallback; do not infer an allocation from capacity.
 		if agent.ContextWindow > 0 {
 			return agent.ContextWindow
 		}

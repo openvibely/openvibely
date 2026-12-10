@@ -157,7 +157,7 @@ func (c Client) Fetch(ctx context.Context, cfg models.LLMConfig) ([]models.Disco
 		if cfg.APIKey != "" {
 			headers.Set("Authorization", "Bearer "+cfg.APIKey)
 		}
-		base := strings.TrimRight(cfg.OllamaBaseURL, "/")
+		base := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(cfg.OllamaBaseURL), "/"), "/v1")
 		if base == "" {
 			base = "http://localhost:11434"
 		}
@@ -168,12 +168,39 @@ func (c Client) Fetch(ctx context.Context, cfg models.LLMConfig) ([]models.Disco
 			} `json:"models"`
 		}
 		err = c.request(ctx, http.MethodGet, base+"/api/tags", headers, nil, &data)
+		if err != nil {
+			break
+		}
+		// Only an allocated server window is a usable request limit. A model's
+		// theoretical capacity from /api/show need not be allocated by Ollama.
+		var active struct {
+			Models []struct {
+				Name          string `json:"name"`
+				Model         string `json:"model"`
+				ContextLength int    `json:"context_length"`
+			} `json:"models"`
+		}
+		windows := map[string]int{}
+		if activeErr := c.request(ctx, http.MethodGet, base+"/api/ps", headers, nil, &active); activeErr == nil {
+			for _, m := range active.Models {
+				if m.ContextLength > 0 {
+					for _, name := range []string{m.Name, m.Model} {
+						if name != "" {
+							windows[canonicalOllamaModel(name)] = m.ContextLength
+						}
+					}
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		for _, m := range data.Models {
 			id := m.Model
 			if id == "" {
 				id = m.Name
 			}
-			result = append(result, models.DiscoveredModel{ID: id, Name: m.Name, Visible: true})
+			result = append(result, models.DiscoveredModel{ID: id, Name: m.Name, Visible: true, ContextWindow: windows[canonicalOllamaModel(id)]})
 		}
 	case models.ProviderOpenAICompatible:
 		var extra map[string]string
@@ -258,6 +285,14 @@ func (c Client) Fetch(ctx context.Context, cfg models.LLMConfig) ([]models.Disco
 		sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	}
 	return out, nil
+}
+
+func canonicalOllamaModel(name string) string {
+	name = strings.TrimSpace(name)
+	if name != "" && !strings.Contains(name[strings.LastIndex(name, "/")+1:], ":") {
+		name += ":latest"
+	}
+	return name
 }
 
 func boolPtr(v bool) *bool { return &v }
