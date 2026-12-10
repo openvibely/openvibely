@@ -803,7 +803,7 @@ func providerSystemPrompt(req llmcontracts.AgentRequest) string {
 		case models.ProviderAnthropic:
 			return llmprompt.BuildAnthropicAgentSystemPrompt(req.Agent.Model, req.ProjectInstructions, req.WorkDir)
 		case models.ProviderOpenAICompatible, models.ProviderOllama:
-			return llmprompt.BuildCompatibleAgentSystemPrompt(req.Agent.Model, req.ProjectInstructions, req.WorkDir)
+			return llmprompt.BuildCompatibleAgentSystemPromptWithTools(req.Agent.Model, req.ProjectInstructions, llmopenai_compatible.PromptToolNames(req), req.WorkDir)
 		default:
 			return llmprompt.BuildAgentSystemPrompt(req.ProjectInstructions, req.WorkDir)
 		}
@@ -823,7 +823,7 @@ func providerSystemPrompt(req llmcontracts.AgentRequest) string {
 			case models.ProviderAnthropic:
 				base = llmprompt.BuildAnthropicChatSystemPrompt(req.Agent.Model, req.Followup, req.ChatMode, req.ChatSystemContext, false)
 			case models.ProviderOpenAICompatible, models.ProviderOllama:
-				base = llmprompt.BuildCompatibleChatSystemPrompt(req.Agent.Model, req.Followup, req.ChatMode, req.ChatSystemContext, false)
+				base = llmprompt.BuildCompatibleChatSystemPrompt(req.Agent.Model, req.Followup, req.ChatMode, req.ChatSystemContext, false, llmopenai_compatible.PromptToolNames(req)...)
 			}
 			if req.ChatMode == models.ChatModeOrchestrate && !req.Followup {
 				rt := llmcontracts.RuntimeToolsFromContext(req.Ctx)

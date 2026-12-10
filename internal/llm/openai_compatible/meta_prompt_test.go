@@ -20,6 +20,7 @@ func TestCompatibleFamilySystemPromptOnWire(t *testing.T) {
 		name                string
 		operation           llmcontracts.Operation
 		followup, raw, hook bool
+		enabled, skip       bool
 		mode                models.ChatMode
 		model               string
 	}{
@@ -36,6 +37,10 @@ func TestCompatibleFamilySystemPromptOnWire(t *testing.T) {
 		{name: "claude-followup", operation: llmcontracts.OperationStreaming, followup: true, model: "claude-opus-5.5"},
 		{name: "gemini-task", operation: llmcontracts.OperationTask, model: "gemini-4-neon"},
 		{name: "gemini-followup", operation: llmcontracts.OperationStreaming, followup: true, model: "gemini-4-neon"},
+		{name: "hydrogen-task-tools", operation: llmcontracts.OperationTask, model: "gemini-4-hydrogen", enabled: true},
+		{name: "hydrogen-followup-tools", operation: llmcontracts.OperationStreaming, followup: true, model: "gemini-4-hydrogen", enabled: true},
+		{name: "hydrogen-disabled", operation: llmcontracts.OperationTask, model: "gemini-4-hydrogen"},
+		{name: "hydrogen-skipped", operation: llmcontracts.OperationTask, model: "gemini-4-hydrogen", enabled: true, skip: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var system string
@@ -64,9 +69,15 @@ func TestCompatibleFamilySystemPromptOnWire(t *testing.T) {
 				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 			}))
 			defer srv.Close()
-			req := llmcontracts.AgentRequest{Operation: tc.operation, Followup: tc.followup, RawDirectPrompt: tc.raw, LifecycleHookCall: tc.hook, ChatMode: tc.mode, Message: "Inspect the requested file", ProjectInstructions: "PROJECT_CONTEXT", ChatSystemContext: "FOLLOWUP_CONTEXT", DisableTools: true, Agent: models.LLMConfig{Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey, APIKey: "test", PresetSlug: "vllm", BaseURL: srv.URL, Transport: "chat_completions", Model: tc.model, ContextWindow: 128000}}
+			req := llmcontracts.AgentRequest{Operation: tc.operation, Followup: tc.followup, RawDirectPrompt: tc.raw, LifecycleHookCall: tc.hook, ChatMode: tc.mode, Message: "Inspect the requested file", ProjectInstructions: "PROJECT_CONTEXT", ChatSystemContext: "FOLLOWUP_CONTEXT", DisableTools: !tc.enabled, Agent: models.LLMConfig{Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey, APIKey: "test", PresetSlug: "vllm", BaseURL: srv.URL, Transport: "chat_completions", Model: tc.model, ContextWindow: 128000}}
+			if tc.skip {
+				req.AgentDefinition = &models.Agent{ToolConfig: models.AgentToolConfig{SkipDefaultTools: true}}
+			}
 			_, err := New(nil, nil).Call(context.Background(), req, t.TempDir())
 			require.NoError(t, err)
+			if tc.model == "gemini-4-hydrogen" {
+				require.Equal(t, tc.enabled && !tc.skip, strings.Contains(system, "<efficient_code_reading>"))
+			}
 			require.Equal(t, 1, calls, "text-only completion behavior must remain unchanged")
 			switch {
 			case tc.raw:
@@ -80,9 +91,9 @@ func TestCompatibleFamilySystemPromptOnWire(t *testing.T) {
 				require.NotContains(t, system, llmprompt.MetaAgentSystemPrompt)
 			default:
 				if tc.followup {
-					require.Equal(t, llmprompt.BuildCompatibleChatSystemPrompt(tc.model, true, tc.mode, "FOLLOWUP_CONTEXT", false), system)
+					require.Equal(t, llmprompt.BuildCompatibleChatSystemPrompt(tc.model, true, tc.mode, "FOLLOWUP_CONTEXT", false, PromptToolNames(req)...), system)
 				} else {
-					require.Contains(t, system, llmprompt.BuildCompatibleAgentSystemPrompt(tc.model, "PROJECT_CONTEXT"))
+					require.Contains(t, system, llmprompt.BuildCompatibleAgentSystemPromptWithTools(tc.model, "PROJECT_CONTEXT", PromptToolNames(req)))
 				}
 				if tc.followup {
 					require.Contains(t, system, "FOLLOWUP_CONTEXT")
