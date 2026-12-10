@@ -40,5 +40,5 @@ func BuildCompatibleAgentSystemPrompt(model, projectInstructions string, workDir
 }
 
 func BuildCompatibleChatSystemPrompt(model string, followup bool, mode models.ChatMode, context string, restrict bool) string {
-	return buildChatSystemPrompt(compatibleBasePrompt(model, false), followup, mode, context, restrict)
+	return buildChatSystemPrompt(compatibleBasePrompt(model, followup), followup, mode, context, restrict)
 }
