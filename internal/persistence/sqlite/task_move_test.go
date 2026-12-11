@@ -152,3 +152,38 @@ func TestTaskMoveRetirementRequiresConfirmedTransfer(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, restored)
 }
+
+func TestTaskMovePullRequestImportIsAtomic(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	repo := NewTaskRepo(db, nil)
+	snapshot := models.TaskMoveSnapshot{
+		TransferID:  persistence.NewID(),
+		Task:        models.Task{ID: persistence.NewID(), ProjectID: "default", Title: "Transfer PR"},
+		PullRequest: &models.TaskPullRequest{TaskID: "source-task", PRNumber: 42, PRURL: "https://github.com/acme/repo/pull/42", PRState: "open"},
+		Attachments: []models.Attachment{{ExecutionID: "missing-execution"}},
+	}
+	_, err := repo.ImportTaskMove(ctx, snapshot)
+	require.ErrorContains(t, err, "Attachment message is missing")
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM task_pull_requests WHERE task_id=?`, snapshot.Task.ID).Scan(&count))
+	require.Zero(t, count)
+	task, err := repo.GetByID(ctx, snapshot.Task.ID)
+	require.NoError(t, err)
+	require.Nil(t, task)
+	snapshot.Attachments = nil
+	imported, err := repo.ImportTaskMove(ctx, snapshot)
+	require.NoError(t, err)
+	prRepo := NewTaskPullRequestRepo(db)
+	pr, err := prRepo.GetByTaskID(ctx, imported.TaskID)
+	require.NoError(t, err)
+	require.NotNil(t, pr)
+	require.Equal(t, snapshot.Task.ID, pr.TaskID)
+	// An acknowledged retry must not overwrite newer destination publication state.
+	require.NoError(t, prRepo.SetNeedsRepublish(ctx, imported.TaskID, true))
+	_, err = repo.ImportTaskMove(ctx, snapshot)
+	require.NoError(t, err)
+	pr, err = prRepo.GetByTaskID(ctx, imported.TaskID)
+	require.NoError(t, err)
+	require.True(t, pr.NeedsRepublish)
+}

@@ -168,6 +168,32 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.NoError(t, restoreTaskGit(ctx, source, filepath.Join(initialBundle, "code.bundle"), initialPath, initialBranch, initial))
 	require.NoError(t, h.taskRepo.UpdateWorktreeInfo(ctx, task.ID, initialPath, initialBranch))
 	task.WorktreePath, task.WorktreeBranch = initialPath, initialBranch
+	issueNumber := 17
+	linkedPR := &models.TaskPullRequest{TaskID: task.ID, PRNumber: 42,
+		PRURL: "https://github.com/acme/task-move/pull/42", PRState: "open",
+		HeadRepoURL: "https://github.com/acme/task-move", BaseBranch: "main",
+		PublishedHeadSHA: initial.Head, NeedsRepublish: false,
+		IssueNumber: &issueNumber, IssueURL: "https://github.com/acme/task-move/issues/17"}
+	require.NoError(t, h.taskPullRequestRepo.Upsert(ctx, linkedPR))
+	github := owner.githubSvc.(*fakeGitHubService)
+	github.resolveRepoFn = func(context.Context, string, string) (*service.GitHubRepoRef, error) {
+		repo, err := service.ParseGitHubRepoURL(linkedPR.HeadRepoURL)
+		return &repo, err
+	}
+	github.getPullRequestFn = func(_ context.Context, _ *service.GitHubRepoRef, number int) (*service.GitHubPullRequest, error) {
+		require.Equal(t, linkedPR.PRNumber, number)
+		return &service.GitHubPullRequest{Number: number, State: "open", HeadRef: initialBranch, HeadRepoFullName: "acme/task-move", HeadSHA: initial.Head}, nil
+	}
+
+	assertLinkedPR := func(handler *Handler) {
+		t.Helper()
+		actual, err := handler.taskPullRequestRepo.GetByTaskID(ctx, task.ID)
+		require.NoError(t, err)
+		require.NotNil(t, actual)
+		expected := *linkedPR
+		expected.ID = actual.ID // Database row identity is local; task identity is retained.
+		require.Equal(t, expected, *actual)
+	}
 	agent := createAgent(t, h.llmConfigRepo)
 	execution := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecCompleted, PromptSent: "Remember the design decision"}
 	require.NoError(t, h.execRepo.Create(ctx, execution))
@@ -229,6 +255,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	imported, err := owner.taskRepo.GetByID(ctx, destID)
 	require.NoError(t, err)
 	require.Equal(t, initialBranch, imported.WorktreeBranch)
+	assertLinkedPR(owner)
 	require.NotNil(t, imported)
 	require.Nil(t, imported.AgentID)
 	require.Equal(t, moveTestGit(t, source, "rev-parse", "HEAD"), moveTestGit(t, imported.WorktreePath, "rev-parse", "HEAD"))
@@ -345,6 +372,11 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	retired, err := h.taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Nil(t, retired)
+	retiredPR, err := h.taskPullRequestRepo.GetByTaskID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Nil(t, retiredPR)
+	assertLinkedPR(owner)
+
 	rec = moveRequest(t, h, ctx, result.TaskID, "local")
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	var returned taskMoveResult
@@ -356,6 +388,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.Equal(t, task.ID, back.ID)
 	require.Equal(t, filepath.Join(source, ".worktrees", "task_"+task.ID), back.WorktreePath)
 	require.Equal(t, initialBranch, back.WorktreeBranch)
+	assertLinkedPR(h)
 	require.Equal(t, project.ID, back.ProjectID)
 	require.Equal(t, moveTestGit(t, imported.WorktreePath, "status", "--porcelain"), moveTestGit(t, back.WorktreePath, "status", "--porcelain"))
 	data, err = os.ReadFile(filepath.Join(back.WorktreePath, "cloud-work.txt"))
@@ -405,6 +438,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, filepath.Join(source, ".worktrees", "task_"+task.ID), back.WorktreePath)
 	require.Equal(t, initialBranch, back.WorktreeBranch)
+	assertLinkedPR(h)
 	data, err = os.ReadFile(filepath.Join(back.WorktreePath, "cloud-work.txt"))
 	require.NoError(t, err)
 	require.Equal(t, "created remotely", string(data))
