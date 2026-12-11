@@ -816,7 +816,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 		}
 	})
 	// Resolve the virtual workspace to the item owner before enforcing project consistency.
-	e.Use(h.remoteRouting)
+	e.Use(h.taskExecutionRouting, h.remoteRouting)
 	e.Use(h.allProjectsScope)
 	e.Use(h.projectAccessBoundary, h.taskProjectBoundary, h.threadInputProjectBoundary, h.taskMoveBoundary)
 	e.GET("/files", h.ListFilesPanel)

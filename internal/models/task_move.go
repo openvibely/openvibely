@@ -1,13 +1,14 @@
 package models
 
-// TaskMove freezes the source while a task is copied to another installation.
-// IDs of the destination are opaque to the source installation.
+// TaskMove fences the inactive replica while execution ownership is handed off.
+// The task ID stays stable; the destination address is transport-specific.
 type TaskMove struct {
-	ID           string `json:"id" remote:"raw"`
-	TaskID       string `json:"task_id"`
-	Destination  string `json:"destination" remote:"raw"`
-	TargetTaskID string `json:"target_task_id" remote:"raw"`
-	State        string `json:"state"`
+	ID           string   `json:"id" remote:"raw"`
+	TaskID       string   `json:"task_id"`
+	Destination  string   `json:"destination" remote:"raw"`
+	TargetTaskID string   `json:"target_task_id" remote:"raw"`
+	State        string   `json:"state"`
+	Lineage      []string `json:"lineage,omitempty" remote:"raw"`
 }
 
 type TaskMoveExecution struct {
@@ -19,6 +20,7 @@ type TaskMoveExecution struct {
 // credentials or source-machine model IDs. Attachment paths are assigned locally.
 type TaskMoveSnapshot struct {
 	TransferID  string              `json:"transfer_id"`
+	Lineage     []string            `json:"lineage,omitempty"`
 	Task        Task                `json:"task"`
 	Executions  []TaskMoveExecution `json:"executions"`
 	Attachments []Attachment        `json:"attachments,omitempty"`

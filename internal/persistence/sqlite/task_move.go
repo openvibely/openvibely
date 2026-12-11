@@ -3,11 +3,14 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remoteid"
 )
 
 func readTaskMove(ctx context.Context, db sqlExecutor, taskID string) (*models.TaskMove, error) {
@@ -15,6 +18,14 @@ func readTaskMove(ctx context.Context, db sqlExecutor, taskID string) (*models.T
 	err := db.QueryRowContext(ctx, `SELECT id,task_id,destination,target_task_id,state FROM task_moves WHERE task_id=?`, taskID).Scan(&m.ID, &m.TaskID, &m.Destination, &m.TargetTaskID, &m.State)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
+	}
+	if err == nil {
+		var lineage string
+		if e := db.QueryRowContext(ctx, `SELECT lineage FROM task_handoff_lineage WHERE task_id=?`, taskID).Scan(&lineage); e == nil {
+			err = json.Unmarshal([]byte(lineage), &m.Lineage)
+		} else if !errors.Is(e, sql.ErrNoRows) {
+			err = e
+		}
 	}
 	return &m, err
 }
@@ -88,6 +99,14 @@ func (r *TaskRepo) BeginTaskMove(ctx context.Context, taskID, destination string
 			return err
 		}
 		result = &models.TaskMove{ID: persistence.NewID(), TaskID: taskID, Destination: destination, State: "preparing"}
+		var lineage string
+		if e := tx.QueryRowContext(ctx, `SELECT lineage FROM task_handoff_lineage WHERE task_id=?`, taskID).Scan(&lineage); e == nil {
+			if e = json.Unmarshal([]byte(lineage), &result.Lineage); e != nil {
+				return e
+			}
+		} else if !errors.Is(e, sql.ErrNoRows) {
+			return e
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO task_moves(id,task_id,destination,state) VALUES(?,?,?,'preparing')`, result.ID, taskID, destination)
 		return err
 	})
@@ -133,22 +152,67 @@ func (r *TaskRepo) ImportTaskMove(ctx context.Context, snapshot models.TaskMoveS
 			return err
 		}
 		original := snapshot.Task
-		var titleExists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE project_id=? AND title=?)`, original.ProjectID, original.Title).Scan(&titleExists); err != nil {
-			return err
+		if !remoteid.IsEntityID(original.ID) {
+			return fmt.Errorf("Invalid handoff task identity")
 		}
-		if titleExists {
-			original.Title += " (moved " + snapshot.TransferID + ")"
-		}
-		task := &models.Task{ProjectID: original.ProjectID, Title: original.Title, Prompt: original.Prompt, Tag: original.Tag, Priority: original.Priority, Category: models.CategoryBacklog, Status: models.StatusBlocked, CreatedVia: models.TaskOriginWeb, MergeTargetBranch: original.MergeTargetBranch, BaseCommitSHA: original.BaseCommitSHA, BaseBranch: original.BaseBranch}
-		if err := r.createWithExecutor(ctx, tx, task); err != nil {
-			return err
-		}
-		result.TaskID = task.ID
-		_, err = tx.ExecContext(ctx, `INSERT INTO task_move_imports(transfer_id,task_id) VALUES(?,?)`, snapshot.TransferID, task.ID)
+		existing, err := getTaskWithExecutor(ctx, tx, `SELECT `+taskSelectColumns+` FROM tasks WHERE id=?`, original.ID)
 		if err != nil {
 			return err
 		}
+		task := &models.Task{ProjectID: original.ProjectID, Title: original.Title, Prompt: original.Prompt, Tag: original.Tag, Priority: original.Priority, Category: models.CategoryBacklog, Status: models.StatusBlocked, CreatedVia: models.TaskOriginWeb, MergeTargetBranch: original.MergeTargetBranch, BaseCommitSHA: original.BaseCommitSHA, BaseBranch: original.BaseBranch}
+		if existing != nil {
+			if existing.ProjectID != original.ProjectID {
+				return persistence.ErrProjectDenied
+			}
+			departed, err := readTaskMove(ctx, tx, original.ID)
+			if err != nil {
+				return err
+			}
+			if departed == nil || !slices.Contains(snapshot.Lineage, departed.ID) {
+				return fmt.Errorf("This server already owns this task, or the handoff is stale")
+			}
+			// Release the inactive replica only inside the receiving transaction.
+			// The receiving receipt below prevents execution until checkout restore finishes.
+			if _, err = tx.ExecContext(ctx, `DELETE FROM task_moves WHERE task_id=?`, original.ID); err != nil {
+				return err
+			}
+			task.ID = original.ID
+			task.WorktreePath, task.WorktreeBranch = existing.WorktreePath, existing.WorktreeBranch
+			if _, err = tx.ExecContext(ctx, `DELETE FROM task_attachments WHERE task_id=?`, task.ID); err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, `DELETE FROM chat_attachments WHERE execution_id IN (SELECT id FROM executions WHERE task_id=?)`, task.ID); err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, `DELETE FROM executions WHERE task_id=?`, task.ID); err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE tasks SET title=?,prompt=?,tag=?,priority=?,status='blocked',category='backlog',agent_id=NULL,agent_definition_id=NULL,auto_merge=0,auto_merge_on_goal_achieved=0,merge_target_branch=?,base_branch=?,base_commit_sha=? WHERE id=?`, task.Title, task.Prompt, task.Tag, task.Priority, task.MergeTargetBranch, task.BaseBranch, task.BaseCommitSHA, task.ID); err != nil {
+				return err
+			}
+		} else if err := r.createWithID(ctx, tx, task, original.ID); err != nil {
+			return err
+		}
+		if !original.CreatedAt.IsZero() {
+			if _, err = tx.ExecContext(ctx, `UPDATE tasks SET created_at=? WHERE id=?`, original.CreatedAt, task.ID); err != nil {
+				return err
+			}
+		}
+		result.TaskID = task.ID
+		if _, err = tx.ExecContext(ctx, `INSERT INTO task_move_imports(transfer_id,task_id) VALUES(?,?)`, snapshot.TransferID, task.ID); err != nil {
+			return err
+		}
+		if !slices.Contains(snapshot.Lineage, snapshot.TransferID) {
+			snapshot.Lineage = append(snapshot.Lineage, snapshot.TransferID)
+		}
+		lineage, err := json.Marshal(snapshot.Lineage)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO task_handoff_lineage(task_id,lineage) VALUES(?,?) ON CONFLICT(task_id) DO UPDATE SET lineage=excluded.lineage`, task.ID, string(lineage)); err != nil {
+			return err
+		}
+
 		executionIDs := map[string]string{}
 		for _, turn := range snapshot.Executions {
 			source := turn.Execution

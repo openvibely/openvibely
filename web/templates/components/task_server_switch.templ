@@ -20,31 +20,63 @@ templ TaskServerSwitch(taskID, projectID string) {
     const form=root.closest('form'),button=form?.querySelector('[data-composer-server]');if(!button)return;
     const options=button.parentElement.querySelector('.chat-custom-select-options'),dialog=root.querySelector('dialog'),status=root.querySelector('[data-move-status]'),retry=root.querySelector('[data-move-submit]'),cancel=root.querySelector('[data-move-cancel]');
     const current=root.dataset.currentServer,currentName=root.dataset.currentServerName||(current==='local'?'Local':'Remote server');
-    const endpoint='/tasks/'+encodeURIComponent(root.dataset.taskId)+'/move';let busy=false,move=null,destination=current,servers=[],loadError=false,submission=null,sendFailed=false;
+    const endpoint='/tasks/'+encodeURIComponent(root.dataset.taskId)+'/move';let busy=false,move=null,destination=current,servers=[],loadError=false,submission=null,sendFailed=false,modelRequest=0,modelsReady=true,initialized=false;
+    const stableID=root.dataset.taskId.replace(/^r-[a-f0-9]{16}-/,'');
+    const pendingKey='ov.task-handoff.'+stableID;
+    try{const saved=JSON.parse(sessionStorage.getItem(pendingKey)||'null');if(saved){submission=saved.submission;sendFailed=saved.sendAttempted;}}catch(_){}
+    function remember(sendAttempted=false){try{sessionStorage.setItem(pendingKey,JSON.stringify({submission,sendAttempted}));}catch(_){}}
+    async function loadModels(){
+     const picker=form.querySelector('.chat-model-select'),field=form.querySelector('[name="agent_id"]');
+     if(!picker||!field)return;
+     const token=++modelRequest;modelsReady=false;
+     form.dataset.destinationModelsPending='true';form.dataset.handoffDestination=String(destination!==current);
+     form.dataset.modelProject=destination==='local'?'__all_projects__':'r-'+destination+'-__all_projects__';
+     window.ovModelPicker?.destinationLoading(picker);window.ovModelPicker?.close();
+     picker.disabled=true;field.value='default';picker.querySelector('.chat-custom-select-label').textContent='Loading models…';
+     form.querySelectorAll('[name="reasoning_effort"], [name="service_tier"]').forEach(input=>input.value='');
+     try{
+      const response=await fetch('/conversation/model-options?server_id='+encodeURIComponent(destination));
+      if(!response.ok)throw Error('Could not load destination models. Choose the server again to retry.');
+      const html=await response.text();if(token!==modelRequest||!root.isConnected)return;
+      picker.parentElement.querySelector('.chat-custom-select-options').innerHTML=html;
+      window._setChatCustomSelectValue?.(picker,'default');
+      window.ovModelPicker?.changed(picker);
+      if(destination===current)await window.ovModelPicker?.restore(picker);
+      modelsReady=true;form.dataset.destinationModelsPending='false';picker.disabled=false;
+     }catch(error){if(token===modelRequest){status.textContent=error.message;dialog.showModal();}}
+    }
     function resetLabel(){button.dataset.currentValue=destination;button.querySelector('.chat-custom-select-label').textContent=servers.find(server=>server.id===destination)?.name||(destination===current?currentName:'Destination server');}
     resetLabel();button.disabled=true;
     async function request(settings){const response=await fetch(endpoint,settings);const body=await response.json();if(!response.ok)throw Error(body.message||'Could not switch servers');return body;}
     function freeze(){const input=form.querySelector('textarea[name="message"]');if(input){input.readOnly=true;input.placeholder='Choose the destination in the server picker to continue';}form.dataset.taskMoving='true';}
     form.addEventListener('submit',event=>{
      if(destination===current&&!move&&!busy)return;
-     event.preventDefault();event.stopImmediatePropagation();if(busy)return;
+     event.preventDefault();event.stopImmediatePropagation();if(busy||!modelsReady)return;
      if(sendFailed){dialog.showModal();return;}
      submission=form._captureChatSubmission?form._captureChatSubmission():{message:form.querySelector('textarea[name="message"]').value};
      if(!submission.message?.trim())return;
-     dialog.showModal();transfer();
+     remember();dialog.showModal();transfer();
     },true);
     form.addEventListener('htmx:beforeRequest',event=>{if((busy||move||destination!==current)&&event.detail.elt===form){event.preventDefault();event.stopImmediatePropagation();}});
     async function refresh(){
      const data=await request();if(!root.isConnected)return;loadError=false;move=data.move;servers=data.servers;options.replaceChildren();
+     if(!initialized&&submission){const input=form.querySelector('textarea[name="message"]');if(input&&!input.value){input.value=submission.composerText??submission.message??'';input.dispatchEvent(new Event('input',{bubbles:true}));}}
+     if(!move&&!busy&&!initialized){submission=null;sendFailed=false;try{sessionStorage.removeItem(pendingKey);}catch(_){}}
+     initialized=true;
      const choices=[{id:current,name:currentName},...servers];
      if(move?.destination&&!choices.some(server=>server.id===move.destination))choices.push({id:move.destination,name:'Destination server (disconnected)'});
      for(const server of choices){const item=document.createElement('li');item.dataset.value=server.id;item.textContent=server.name;options.appendChild(item);}
      button.parentElement.hidden=!move&&!servers.length;
-     if(move){destination=move.destination||current;freeze();}resetLabel();button.disabled=busy;root.dataset.loaded='true';
+     if(move){
+      destination=move.destination||current;freeze();
+      if(!busy){status.textContent=move.state==='moved'?'The task is ready on its execution server.':move.state==='receiving'?'Finish the handoff from the server that started it.':'The handoff was interrupted. Resume it to continue.';
+       retry.textContent=move.state==='moved'&&sendFailed?'Open task':'Resume';retry.hidden=move.state==='receiving';dialog.showModal();}
+     }resetLabel();button.disabled=busy;root.dataset.loaded='true';
     }
     function navigate(id,accepted=false){
      const textarea=form.querySelector('textarea[name="message"]');window._taskThreadDrafts=window._taskThreadDrafts||{};window._taskThreadDrafts['task-thread-draft-'+id]=accepted?'':textarea?.value||'';if(accepted){if(textarea)textarea.value='';window._taskThreadDrafts['task-thread-draft-'+root.dataset.taskId]='';}
-     dialog.close();const url='/tasks/'+encodeURIComponent(id)+'?tab=chat';
+     if(accepted||!submission){try{sessionStorage.removeItem(pendingKey);}catch(_){}}
+     dialog.close();const url='/tasks/'+encodeURIComponent(id.replace(/^r-[a-f0-9]{16}-/,''))+'?tab=chat';
      if(window.openVibelyNavigate)window.openVibelyNavigate(url);else window.location.assign(url);
     }
     async function transfer(){
@@ -61,9 +93,15 @@ templ TaskServerSwitch(taskID, projectID string) {
        move={state:'moved',destination:destination,target_task_id:result.task_id};
       }
       freeze();
+      if(!submission){navigate(move.target_task_id);return;}
       status.textContent='Sending follow-up…';
       try{
-       const response=await fetch('/tasks/'+encodeURIComponent(move.target_task_id)+'/thread',{method:'POST',body:new URLSearchParams({message:submission.message})});
+       const fields=new URLSearchParams({message:submission.message});
+       if(submission.modelID!==undefined)fields.set('agent_id',submission.modelID);
+       if(submission.reasoningEffort!==undefined)fields.set('reasoning_effort',submission.reasoningEffort);
+       if(submission.serviceTier!==undefined)fields.set('service_tier',submission.serviceTier);
+       remember(true);
+       const response=await fetch('/tasks/'+encodeURIComponent(move.target_task_id)+'/thread',{method:'POST',body:fields});
        if(!response.ok)throw Error('The destination did not accept the follow-up.');
        navigate(move.target_task_id,true);
       }catch(error){
@@ -77,11 +115,11 @@ templ TaskServerSwitch(taskID, projectID string) {
     }
     button.addEventListener('chat-select-change',event=>{
      if(busy){resetLabel();return;}
-     destination=event.detail.value;resetLabel();
+     destination=event.detail.value;resetLabel();loadModels();
     });
     button.addEventListener('click',event=>{if(loadError){event.preventDefault();event.stopImmediatePropagation();dialog.showModal();retry.hidden=false;}},true);
     cancel.onclick=()=>dialog.close();dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
-    retry.onclick=async()=>{if(sendFailed){navigate(move.target_task_id);return;}retry.hidden=true;try{await refresh();if(submission)await transfer();else dialog.close();}catch(error){status.textContent=error.message;retry.hidden=false;}};
+    retry.onclick=async()=>{if(sendFailed){navigate(move.target_task_id);return;}retry.hidden=true;try{await refresh();if(submission||move)await transfer();else dialog.close();}catch(error){status.textContent=error.message;retry.hidden=false;}};
     refresh().catch(error=>{loadError=true;button.disabled=false;status.textContent=error.message;});
    })();
   </script>

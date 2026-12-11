@@ -122,7 +122,7 @@ var actFinishTaskMove = defineAction("task.move.finish", taskMoveOwner, func(h *
 	err := h.taskRepo.FinishTaskMove(ctx, a.TaskID, a.TransferID, a.TargetTaskID)
 	if err == nil {
 		if path, e := taskMovePath(a.TransferID); e == nil {
-			_ = os.RemoveAll(filepath.Dir(path))
+			_ = os.Remove(path)
 		}
 	}
 	return struct{}{}, err
@@ -149,6 +149,14 @@ func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, rep
 	}
 	defer os.RemoveAll(dir)
 	s := models.TaskMoveSnapshot{TransferID: id, Task: *task, RepoURL: repoURL}
+	move, err := h.taskRepo.GetTaskMove(ctx, task.ID)
+	if err != nil {
+		return err
+	}
+	if move != nil {
+		s.Lineage = append(s.Lineage, move.Lineage...)
+		s.Lineage = append(s.Lineage, move.ID)
+	}
 	// Remote model IDs, command-line sessions and installation identities are
 	// not portable. The destination chooses its own configured default model.
 	s.Task.AgentID = nil
@@ -303,7 +311,10 @@ func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, rep
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(path+".tmp", path)
+	if err = os.Rename(path+".tmp", path); err != nil {
+		return err
+	}
+	return saveHandoffBaseline(ctx, task.ID, task.WorktreePath, s)
 }
 
 func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (taskMoveResult, error) {
@@ -356,6 +367,9 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	if err = json.Unmarshal(metadata, &s); err != nil {
 		return result, err
 	}
+	if !remoteid.IsEntityID(s.Task.ID) {
+		return result, fmt.Errorf("Invalid task identity")
+	}
 	if s.TransferID != a.TransferID {
 		return result, fmt.Errorf("Transfer identity mismatch")
 	}
@@ -377,6 +391,21 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	for i := range s.Attachments {
 		s.Attachments[i].ID = ""
 		s.Attachments[i].FilePath = filepath.Join(destDir, fmt.Sprint(i))
+	}
+	existing, err := h.taskRepo.GetByID(ctx, s.Task.ID)
+	if err != nil {
+		return result, err
+	}
+	if existing != nil {
+		state, e := h.taskRepo.GetTaskMove(ctx, existing.ID)
+		if e != nil {
+			return result, e
+		}
+		if state != nil && state.State != "receiving" {
+			if e = verifyHandoffBaseline(ctx, existing.ID, existing.WorktreePath); e != nil {
+				return result, e
+			}
+		}
 	}
 	imported, err := h.taskRepo.ImportTaskMove(ctx, s)
 	if err != nil {
@@ -421,8 +450,14 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	}
 	worktree := filepath.Join(repoRoot, ".worktrees", "task_"+imported.TaskID)
 	branch := "task/" + imported.TaskID + "-followup-transfer"
+	if existing != nil && existing.WorktreePath != "" {
+		worktree, branch = existing.WorktreePath, existing.WorktreeBranch
+	}
 	err = service.WithRepositoryMutation(project.RepoPath, func() error { return restoreTaskGit(ctx, repoRoot, temp.Name(), worktree, branch, s) })
 	if err != nil {
+		return result, err
+	}
+	if err = saveHandoffBaseline(ctx, imported.TaskID, worktree, s); err != nil {
 		return result, err
 	}
 	return result, h.taskRepo.FinishTaskMoveImport(ctx, imported.TaskID, a.TransferID, worktree, branch)
@@ -497,8 +532,8 @@ func (h *Handler) TaskMove(c echo.Context) error {
 	// Clone before freezing the source so missing Git credentials do not leave
 	// an otherwise usable local conversation locked.
 	if input.ServerID == "local" {
-		if err = h.requireActionAdmin(ctx); err != nil {
-			return err
+		if _, _, err = remoteProjectCopyOwner(h, ctx, source); err != nil {
+			return actionHTTPError(err)
 		}
 		copied, err = h.cloneRemoteProject(ctx, source)
 	} else {
@@ -547,8 +582,14 @@ func (h *Handler) taskMoveBoundary(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		method := c.Request().Method
 		if id := c.Param("taskId"); id != "" && method != http.MethodGet && method != http.MethodHead && c.Path() != "/tasks/:taskId/move" && c.Path() != "/tasks/:taskId/changes/live" {
-			if _, _, err := editTask(h, c.Request().Context(), id); err != nil {
+			move, err := h.taskRepo.GetTaskMove(c.Request().Context(), id)
+			if err != nil {
 				return actionHTTPError(err)
+			}
+			if move != nil {
+				if _, _, err := editTask(h, c.Request().Context(), id); err != nil {
+					return actionHTTPError(err)
+				}
 			}
 		}
 		return next(c)
