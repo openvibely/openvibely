@@ -10,7 +10,7 @@ import (
 func TestGooglePromptModesAndOverrides(t *testing.T) {
 	for _, autonomous := range []bool{true, false} {
 		base := renderGoogleBasePrompt(autonomous, []string{"read_file"}, map[string]string{"guidelines": "{{if .IsAutonomous}}TASK{{else}}CHAT{{end}} guidelines"}, nil)
-		require.Contains(t, base, "OpenVibely")
+		require.True(t, strings.HasPrefix(base, "You are Antigravity, a powerful agentic AI coding assistant designed by the Google Deepmind team working on Advanced Agentic Coding."))
 		require.Contains(t, base, "Respect all approval gates")
 		if autonomous {
 			require.Contains(t, base, "TASK guidelines")
@@ -63,6 +63,7 @@ func TestBundledGoogleModelProfiles(t *testing.T) {
 		t.Run(tc.model, func(t *testing.T) {
 			for _, autonomous := range []bool{false, true} {
 				text := GoogleBasePrompt(tc.model, autonomous, []string{"read_file", "shell"})
+					require.True(t, strings.HasPrefix(text, "You are Antigravity, a powerful agentic AI assistant designed by the Google Deepmind team."))
 				require.Equal(t, tc.guidelines, strings.Contains(text, "<code_quality>"))
 				require.Equal(t, tc.background, strings.Contains(text, "command is still running in the background"))
 				require.Equal(t, tc.language, strings.Contains(text, "Do not mix languages in that update"))
