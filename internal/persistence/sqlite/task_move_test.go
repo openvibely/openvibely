@@ -1,0 +1,189 @@
+package sqlite
+
+import (
+	"context"
+	"testing"
+
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/stretchr/testify/require"
+)
+
+func TestTaskMoveAdmissionAndImportRecovery(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	repo := NewTaskRepo(db, nil)
+	task := &models.Task{ProjectID: "default", Title: "Move admission", Category: models.CategoryActive, Status: models.StatusCompleted}
+	require.NoError(t, repo.Create(ctx, task))
+	move, err := repo.BeginTaskMove(ctx, task.ID, "cloud")
+	require.NoError(t, err)
+	source, err := repo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.CategoryCompleted, source.Category)
+	_, err = db.Exec(`INSERT INTO executions(id,task_id,status) VALUES(?,?,'queued')`, persistence.NewID(), task.ID)
+	require.ErrorContains(t, err, "moving or has moved")
+	_, err = db.Exec(`UPDATE tasks SET status='running' WHERE id=?`, task.ID)
+	require.ErrorContains(t, err, "moving or has moved")
+	same, err := repo.BeginTaskMove(ctx, task.ID, "cloud")
+	require.NoError(t, err)
+	require.Equal(t, move, same)
+	_, err = repo.BeginTaskMove(ctx, task.ID, "other-cloud")
+	require.Error(t, err)
+	require.NoError(t, repo.AbortTaskMove(ctx, task.ID, move.ID))
+	frozen, err := repo.GetTaskMove(ctx, task.ID)
+	require.NoError(t, err)
+	require.Nil(t, frozen)
+
+	snapshot := models.TaskMoveSnapshot{TransferID: persistence.NewID(), Task: models.Task{ID: persistence.NewID(), ProjectID: "default", Title: "Recovered import", Prompt: "Continue with context"}, Executions: []models.TaskMoveExecution{{Execution: models.Execution{ID: "old", Status: models.ExecCompleted, PromptSent: "Original request", Output: "Original answer"}}}}
+	imported, err := repo.ImportTaskMove(ctx, snapshot)
+	require.NoError(t, err)
+	require.False(t, imported.Ready)
+	claimed, err := repo.ClaimTaskMoveFollowup(ctx, imported.TaskID, snapshot.TransferID)
+	require.NoError(t, err)
+	require.False(t, claimed)
+	frozen, err = repo.GetTaskMove(ctx, imported.TaskID)
+	require.NoError(t, err)
+	require.Equal(t, "receiving", frozen.State)
+	_, err = db.Exec(`INSERT INTO executions(id,task_id,status) VALUES(?,?,'queued')`, persistence.NewID(), imported.TaskID)
+	require.ErrorContains(t, err, "transfer is not finished")
+	retried, err := repo.ImportTaskMove(ctx, snapshot)
+	require.NoError(t, err)
+	require.Equal(t, imported, retried)
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM executions WHERE task_id=?`, imported.TaskID).Scan(&count))
+	require.Equal(t, 1, count)
+	require.NoError(t, repo.FinishTaskMoveImport(ctx, imported.TaskID, snapshot.TransferID, "/tmp/transferred", "task/transferred"))
+	claimed, err = repo.ClaimTaskMoveFollowup(ctx, imported.TaskID, snapshot.TransferID)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	// A new repository instance observes the durable receipt after reconnect.
+	claimed, err = NewTaskRepo(db, nil).ClaimTaskMoveFollowup(ctx, imported.TaskID, snapshot.TransferID)
+	require.NoError(t, err)
+	require.False(t, claimed)
+
+	frozen, err = repo.GetTaskMove(ctx, imported.TaskID)
+	require.NoError(t, err)
+	require.Nil(t, frozen)
+	retried, err = repo.ImportTaskMove(ctx, snapshot)
+	require.NoError(t, err)
+	require.True(t, retried.Ready)
+	require.Equal(t, imported.TaskID, retried.TaskID)
+	_, err = db.Exec(`INSERT INTO executions(id,task_id,status) VALUES(?,?,'queued')`, persistence.NewID(), imported.TaskID)
+	require.NoError(t, err)
+}
+
+func TestTaskMoveInvalidHistoryRollsBackImport(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewTaskRepo(db, nil)
+	snapshot := models.TaskMoveSnapshot{TransferID: persistence.NewID(), Task: models.Task{ID: persistence.NewID(), ProjectID: "default", Title: "Invalid import"}, Executions: []models.TaskMoveExecution{{Execution: models.Execution{Status: models.ExecRunning}}}}
+	_, err := repo.ImportTaskMove(context.Background(), snapshot)
+	require.ErrorContains(t, err, "active execution")
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE title='Invalid import'`).Scan(&count))
+	require.Zero(t, count)
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_move_imports`).Scan(&count))
+	require.Zero(t, count)
+}
+
+func TestTaskMoveReturnRequiresLatestLineage(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewTaskRepo(db, nil)
+	ctx := context.Background()
+	task := &models.Task{ProjectID: "default", Title: "Round trip identity", Category: models.CategoryCompleted, Status: models.StatusCompleted, WorktreePath: "/original/worktree", WorktreeBranch: "task/original"}
+	require.NoError(t, repo.Create(ctx, task))
+	snapshot := models.TaskMoveSnapshot{TransferID: persistence.NewID(), Task: *task}
+	_, err := repo.ImportTaskMove(ctx, snapshot)
+	require.ErrorContains(t, err, "already owns")
+	outgoing, err := repo.BeginTaskMove(ctx, task.ID, "remote")
+	require.NoError(t, err)
+	require.NoError(t, repo.FinishTaskMove(ctx, task.ID, outgoing.ID, task.ID))
+	_, err = repo.ImportTaskMove(ctx, snapshot)
+	require.ErrorContains(t, err, "stale")
+	snapshot.Lineage = []string{outgoing.ID}
+	imported, err := repo.ImportTaskMove(ctx, snapshot)
+	require.NoError(t, err)
+	require.Equal(t, task.ID, imported.TaskID)
+	restored, err := repo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, task.WorktreePath, restored.WorktreePath)
+	require.NoError(t, repo.FinishTaskMoveImport(ctx, task.ID, snapshot.TransferID, task.WorktreePath, task.WorktreeBranch))
+	next, err := repo.BeginTaskMove(ctx, task.ID, "remote")
+	require.NoError(t, err)
+	require.Contains(t, next.Lineage, snapshot.TransferID)
+	require.NoError(t, repo.FinishTaskMove(ctx, task.ID, next.ID, task.ID))
+	snapshot.TransferID = persistence.NewID()
+	_, err = repo.ImportTaskMove(ctx, snapshot)
+	require.ErrorContains(t, err, "stale")
+}
+
+func TestTaskMoveRetirementRequiresConfirmedTransfer(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	repo := NewTaskRepo(db, nil)
+	task := &models.Task{ProjectID: "default", Title: "Retirement", Category: models.CategoryCompleted, Status: models.StatusCompleted}
+	require.NoError(t, repo.Create(ctx, task))
+	move, err := repo.BeginTaskMove(ctx, task.ID, "cloud")
+	require.NoError(t, err)
+	require.Error(t, repo.RetireTaskMove(ctx, task.ID, move.ID))
+	_, err = db.Exec(`DELETE FROM tasks WHERE id=?`, task.ID)
+	require.ErrorContains(t, err, "transfer is not finished")
+	require.NoError(t, repo.FinishTaskMove(ctx, task.ID, move.ID, task.ID))
+	require.Error(t, repo.RetireTaskMove(ctx, task.ID, persistence.NewID()))
+	require.NoError(t, repo.RetireTaskMove(ctx, task.ID, move.ID))
+	gone, err := repo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Nil(t, gone)
+	receipt, err := repo.GetTaskMove(ctx, task.ID)
+	require.NoError(t, err)
+	require.Nil(t, receipt)
+	snapshot := models.TaskMoveSnapshot{TransferID: persistence.NewID(), Task: *task}
+	imported, err := repo.ImportTaskMove(ctx, snapshot)
+	require.NoError(t, err)
+	require.Equal(t, task.ID, imported.TaskID)
+	_, err = db.Exec(`DELETE FROM tasks WHERE id=?`, task.ID)
+	require.ErrorContains(t, err, "transfer is not finished")
+	require.NoError(t, repo.FinishTaskMoveImport(ctx, task.ID, snapshot.TransferID, "/new/worktree", "task/return"))
+	require.NoError(t, repo.AcknowledgeTaskMoveImport(ctx, task.ID, snapshot.TransferID))
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_move_imports WHERE task_id=?`, task.ID).Scan(&count))
+	require.Zero(t, count)
+	restored, err := repo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.NotNil(t, restored)
+}
+
+func TestTaskMovePullRequestImportIsAtomic(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	repo := NewTaskRepo(db, nil)
+	snapshot := models.TaskMoveSnapshot{
+		TransferID:  persistence.NewID(),
+		Task:        models.Task{ID: persistence.NewID(), ProjectID: "default", Title: "Transfer PR"},
+		PullRequest: &models.TaskPullRequest{TaskID: "source-task", PRNumber: 42, PRURL: "https://github.com/acme/repo/pull/42", PRState: "open"},
+		Attachments: []models.Attachment{{ExecutionID: "missing-execution"}},
+	}
+	_, err := repo.ImportTaskMove(ctx, snapshot)
+	require.ErrorContains(t, err, "Attachment message is missing")
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM task_pull_requests WHERE task_id=?`, snapshot.Task.ID).Scan(&count))
+	require.Zero(t, count)
+	task, err := repo.GetByID(ctx, snapshot.Task.ID)
+	require.NoError(t, err)
+	require.Nil(t, task)
+	snapshot.Attachments = nil
+	imported, err := repo.ImportTaskMove(ctx, snapshot)
+	require.NoError(t, err)
+	prRepo := NewTaskPullRequestRepo(db)
+	pr, err := prRepo.GetByTaskID(ctx, imported.TaskID)
+	require.NoError(t, err)
+	require.NotNil(t, pr)
+	require.Equal(t, snapshot.Task.ID, pr.TaskID)
+	// An acknowledged retry must not overwrite newer destination publication state.
+	require.NoError(t, prRepo.SetNeedsRepublish(ctx, imported.TaskID, true))
+	_, err = repo.ImportTaskMove(ctx, snapshot)
+	require.NoError(t, err)
+	pr, err = prRepo.GetByTaskID(ctx, imported.TaskID)
+	require.NoError(t, err)
+	require.True(t, pr.NeedsRepublish)
+}

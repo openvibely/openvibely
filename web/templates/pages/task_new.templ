@@ -81,6 +81,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      TargetID: "main-content", DiscardDraftOnLeave: true, SelectedAgentID: "default", DefaultAgentID: projectDefaultAgentID(project), Agents: agents, ShowModelSelector: true,
      ProjectServerOnly: models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, project.ID)),
      DestinationScope: layout.WorkspaceProjectID(ctx, project.ID),
+     ProjectSetupID: layout.WorkspaceProjectID(ctx, project.ID),
      ProjectDestinations: newTaskProjectDestinations(ctx, project),
      ProjectChoices: newTaskProjectChoices(ctx, project), ProjectInputID: "new-task-project",
     })
@@ -162,7 +163,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       empty.dataset.value = '';
       empty.textContent = 'No agent';
       menu.appendChild(empty);
-      if (!destination.value) return;
+      if (!destination.value || destination.value.endsWith('-__all_projects__')) { row.disabled = false; return; }
       try {
        var response = await fetch('/tasks/new?agent_options=1&project_id=' + encodeURIComponent(destination.value));
        if (!response.ok) throw new Error('Could not load agents');
@@ -197,6 +198,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       var preserve = !!server && server === modelServer;
       modelServer = server;
       form.dataset.modelProject = project;
+      form.dataset.handoffDestination = String(project.endsWith('-__all_projects__'));
       var send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
       var picker = root.querySelector('#task-thread-form-agent-select');
       var input = root.querySelector('#task-thread-form-agent-id');
@@ -236,7 +238,8 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       var desiredModel = root._pendingDraftModel ?? (preserve ? previousModel : input.value);
       var refreshed = false;
       try {
-       var response = await fetch('/tasks/new?model_options=1&project_id=' + encodeURIComponent(project) + '&current_id=' + encodeURIComponent(desiredModel));
+       var modelURL = project.endsWith('-__all_projects__') ? '/conversation/model-options?server_id=' + encodeURIComponent(project.slice(2,18)) : '/tasks/new?model_options=1&project_id=' + encodeURIComponent(project) + '&current_id=' + encodeURIComponent(desiredModel);
+       var response = await fetch(modelURL);
        if (!response.ok) throw new Error('Could not load models');
        var html = await response.text();
        if (token !== modelRequest || !root.isConnected) return;

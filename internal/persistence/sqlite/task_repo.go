@@ -62,7 +62,7 @@ const chatTaskContextQuery = `WITH RECURSIVE
 		SELECT t.id AS task_id, tree.id AS node_id, tree.parent, tree.key, tree.type, tree.value
 		FROM tasks t
 		JOIN json_tree(CASE WHEN json_valid(t.chain_config) THEN t.chain_config ELSE 'null' END) AS tree ON TRUE
-		WHERE t.project_id = ? AND t.category != 'chat' AND category != 'page_chat'
+		WHERE t.project_id = ? AND t.category != 'chat' AND t.category != 'page_chat'
 	),
 	chain_nodes(task_id, node_id) AS (
 		SELECT task_id, node_id
@@ -131,7 +131,7 @@ const chatTaskContextQuery = `WITH RECURSIVE
 		COALESCE(chain_projection.chain_config, '{}')
 	FROM tasks t
 	LEFT JOIN chain_projection ON chain_projection.task_id = t.id
-	WHERE t.project_id = ? AND t.category != 'chat' AND category != 'page_chat'
+	WHERE t.project_id = ? AND t.category != 'chat' AND t.category != 'page_chat'
 	ORDER BY t.display_order ASC, t.created_at ASC`
 
 const worktreeCleanupTaskSelectColumns = `id, project_id, status, worktree_path, worktree_branch, auto_merge_on_goal_achieved, merge_target_branch, merge_status`
@@ -880,6 +880,11 @@ func setTaskGoalWithExecutor(ctx context.Context, exec sqlExecutor, taskID, obje
 }
 
 func (r *TaskRepo) createWithExecutor(ctx context.Context, exec sqlExecutor, t *models.Task) error {
+	return r.createWithID(ctx, exec, t, "")
+}
+
+// Only a verified handoff may supply an existing task identity.
+func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models.Task, id string) error {
 	if err := prepareFirstPlannerParent(ctx, exec, *t); err != nil {
 		return err
 	}
@@ -941,9 +946,9 @@ func (r *TaskRepo) createWithExecutor(ctx context.Context, exec sqlExecutor, t *
 	}
 	err = exec.QueryRowContext(ctx,
 		`INSERT INTO tasks (id, project_id, title, category, priority, status, prompt, agent_id, agent_definition_id, tag, display_order, parent_task_id, chain_config, swarm_role, swarm_status, swarm_config, swarm_sequence, worktree_path, worktree_branch, auto_merge, auto_merge_on_goal_achieved, merge_target_branch, merge_status, base_branch, base_commit_sha, lineage_depth, created_via, telegram_chat_id)
-			 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 VALUES (COALESCE(NULLIF(?, ''), lower(hex(randomblob(16)))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 RETURNING id, created_at, updated_at, completed_at`,
-		t.ProjectID, t.Title, t.Category, t.Priority, t.Status, t.Prompt, t.AgentID, t.AgentDefinitionID, t.Tag, displayOrder, t.ParentTaskID, t.ChainConfig, t.SwarmRole, t.SwarmStatus, defaultJSON(t.SwarmConfig), t.SwarmSequence, t.WorktreePath, t.WorktreeBranch, autoMerge, autoMergeOnGoalAchieved, t.MergeTargetBranch, t.MergeStatus, t.BaseBranch, t.BaseCommitSHA, t.LineageDepth, t.CreatedVia, t.TelegramChatID).
+		id, t.ProjectID, t.Title, t.Category, t.Priority, t.Status, t.Prompt, t.AgentID, t.AgentDefinitionID, t.Tag, displayOrder, t.ParentTaskID, t.ChainConfig, t.SwarmRole, t.SwarmStatus, defaultJSON(t.SwarmConfig), t.SwarmSequence, t.WorktreePath, t.WorktreeBranch, autoMerge, autoMergeOnGoalAchieved, t.MergeTargetBranch, t.MergeStatus, t.BaseBranch, t.BaseCommitSHA, t.LineageDepth, t.CreatedVia, t.TelegramChatID).
 		Scan(&t.ID, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed: tasks.project_id, tasks.title") {
@@ -2158,7 +2163,7 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 	}
 	defer cleanup()
 
-	where := `id = ?`
+	where := `id = ? AND id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0)`
 	args := []any{id}
 	if projectID != "" || category != "" {
 		where += ` AND project_id = ? AND category = ?`
@@ -2831,7 +2836,7 @@ func (r *TaskRepo) ListByCategory(ctx context.Context, category models.TaskCateg
 // Returns the number of tasks deleted.
 func (r *TaskRepo) DeleteAllCompleted(ctx context.Context, projectID string) (int, error) {
 	result, err := execTaskDeletion(ctx, r.db,
-		`DELETE FROM tasks WHERE category = 'completed' AND project_id = ?`, projectID)
+		`DELETE FROM tasks WHERE id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0) AND category = 'completed' AND project_id = ?`, projectID)
 	if err != nil {
 		return 0, fmt.Errorf("deleting completed tasks: %w", err)
 	}
@@ -2846,7 +2851,7 @@ func (r *TaskRepo) DeleteAllCompleted(ctx context.Context, projectID string) (in
 // Returns the number of tasks deleted.
 func (r *TaskRepo) DeleteAllBacklog(ctx context.Context, projectID string) (int, error) {
 	result, err := execTaskDeletion(ctx, r.db,
-		`DELETE FROM tasks WHERE category = 'backlog' AND project_id = ?`, projectID)
+		`DELETE FROM tasks WHERE id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0) AND category = 'backlog' AND project_id = ?`, projectID)
 	if err != nil {
 		return 0, fmt.Errorf("deleting backlog tasks: %w", err)
 	}
@@ -3329,7 +3334,7 @@ func (r *TaskRepo) ClearWorktreeInfo(ctx context.Context, id string) error {
 // the columns needed by periodic cleanup decisions.
 func (r *TaskRepo) ListWithWorktrees(ctx context.Context) ([]models.Task, error) {
 	query := `SELECT ` + worktreeCleanupTaskSelectColumns + `
-		 FROM tasks WHERE worktree_path != '' AND worktree_branch != ''
+		 FROM tasks WHERE id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0) AND worktree_path != '' AND worktree_branch != ''
 		 ORDER BY created_at ASC`
 
 	rows, err := r.db.QueryContext(ctx, query)

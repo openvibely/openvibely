@@ -662,17 +662,21 @@ var paramNames = map[string]map[string][]string{
 		"Upsert":              {"pr"},
 	},
 	"Tasks": {
+		"AbortTaskMove":                                    {"taskID", "transferID"},
+		"AcknowledgeTaskMoveImport":                        {"taskID", "transferID"},
 		"ActivateAllBacklog":                               {"projectID"},
 		"ActivateAutomationChainedTask":                    {"parent", "child", "event"},
 		"ActiveMergeConflictOwner":                         {"projectID"},
 		"AdmitScheduledCalendarOccurrence":                 {"schedule", "now", "next"},
 		"ApplyModelEffort":                                 {"taskID", "agent"},
 		"ApplySwarmPlan":                                   {"commit"},
+		"BeginTaskMove":                                    {"taskID", "destination"},
 		"ClaimAutomationDispatch":                          {"dispatchID", "claimant"},
 		"ClaimQueuedAutomationDispatch":                    {"dispatchID"},
 		"ClaimReservedTaskForDispatch":                     {"id", "executionID"},
 		"ClaimTask":                                        {"id"},
 		"ClaimTaskForDispatch":                             {"id"},
+		"ClaimTaskMoveFollowup":                            {"taskID", "transferID"},
 		"ClearActiveMergeConflictOwner":                    {"taskID"},
 		"ClearWorktreeInfo":                                {"id"},
 		"CompleteExecutionSuccess":                         {"executionID", "output", "tokensUsed", "durationMs"},
@@ -695,14 +699,18 @@ var paramNames = map[string]map[string][]string{
 		"FindBlockedChildByParent":                         {"parentTaskID"},
 		"FindChainChildByParent":                           {"parentTaskID"},
 		"FindSwarmChildByRole":                             {"parentTaskID", "role"},
+		"FinishTaskMove":                                   {"taskID", "transferID", "target"},
+		"FinishTaskMoveImport":                             {"taskID", "transferID", "worktreePath", "branch"},
 		"GetByID":                                          {"id"},
 		"GetByIDForProject":                                {"projectID", "id"},
 		"GetByProjectAndTitle":                             {"projectID", "title"},
 		"GetDetailActionMetadata":                          {"id"},
 		"GetTaskForSwarmInspection":                        {"projectID", "taskID", "title"},
+		"GetTaskMove":                                      {"taskID"},
 		"GetThreadRenderMetadata":                          {"id"},
 		"HasNonTerminalDescendants":                        {"parentID"},
 		"HasPendingAutomationDispatch":                     {"taskID"},
+		"ImportTaskMove":                                   {"snapshot"},
 		"IsPageConversation":                               {"id"},
 		"ListActivePendingAdmissions":                      {},
 		"ListAutomationReusableTasks":                      {"projectID", "limit"},
@@ -739,6 +747,7 @@ var paramNames = map[string]map[string][]string{
 		"ReserveCalendarPlanner":                           {"parentID", "makePlanner"},
 		"ResetOrphanedRunning":                             {},
 		"RestoreBoardState":                                {"task"},
+		"RetireTaskMove":                                   {"taskID", "transferID"},
 		"SearchByTitle":                                    {"projectID", "titleQuery"},
 		"SetActiveMergeConflictOwner":                      {"projectID", "taskID"},
 		"SetModelEffort":                                   {"taskID", "agent", "effort"},
@@ -4901,6 +4910,20 @@ type TaskStore struct {
 
 func (s *TaskStore) Local() persistence.TaskStore { return s.local }
 
+func (s *TaskStore) AbortTaskMove(ctx context.Context, a1 string, a2 string) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "AbortTaskMove", []any{a1, a2}, func() []any { r0 = s.local.AbortTaskMove(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.AbortTaskMove(ctx, a1, a2)
+}
+
+func (s *TaskStore) AcknowledgeTaskMoveImport(ctx context.Context, a1 string, a2 string) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "AcknowledgeTaskMoveImport", []any{a1, a2}, func() []any { r0 = s.local.AcknowledgeTaskMoveImport(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.AcknowledgeTaskMoveImport(ctx, a1, a2)
+}
+
 func (s *TaskStore) ActivateAllBacklog(ctx context.Context, a1 string) (r0 int, r1 error) {
 	if s.r.Remote(ctx, "Tasks", "ActivateAllBacklog", []any{a1}, func() []any { r0, r1 = s.local.ActivateAllBacklog(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -4946,6 +4969,13 @@ func (s *TaskStore) ApplySwarmPlan(ctx context.Context, a1 persistence.SwarmPlan
 	return s.local.ApplySwarmPlan(ctx, a1)
 }
 
+func (s *TaskStore) BeginTaskMove(ctx context.Context, a1 string, a2 string) (r0 *models.TaskMove, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "BeginTaskMove", []any{a1, a2}, func() []any { r0, r1 = s.local.BeginTaskMove(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.BeginTaskMove(ctx, a1, a2)
+}
+
 func (s *TaskStore) ClaimAutomationDispatch(ctx context.Context, a1 string, a2 string) (r0 *models.Execution, r1 error) {
 	if s.r.Remote(ctx, "Tasks", "ClaimAutomationDispatch", []any{a1, a2}, func() []any { r0, r1 = s.local.ClaimAutomationDispatch(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -4979,6 +5009,13 @@ func (s *TaskStore) ClaimTaskForDispatch(ctx context.Context, a1 string) (r0 *pe
 		return
 	}
 	return s.local.ClaimTaskForDispatch(ctx, a1)
+}
+
+func (s *TaskStore) ClaimTaskMoveFollowup(ctx context.Context, a1 string, a2 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "ClaimTaskMoveFollowup", []any{a1, a2}, func() []any { r0, r1 = s.local.ClaimTaskMoveFollowup(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.ClaimTaskMoveFollowup(ctx, a1, a2)
 }
 
 func (s *TaskStore) ClearActiveMergeConflictOwner(ctx context.Context, a1 string) (r0 error) {
@@ -5143,6 +5180,20 @@ func (s *TaskStore) FindSwarmChildByRole(ctx context.Context, a1 string, a2 mode
 	return s.local.FindSwarmChildByRole(ctx, a1, a2)
 }
 
+func (s *TaskStore) FinishTaskMove(ctx context.Context, a1 string, a2 string, a3 string) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "FinishTaskMove", []any{a1, a2, a3}, func() []any { r0 = s.local.FinishTaskMove(ctx, a1, a2, a3); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.FinishTaskMove(ctx, a1, a2, a3)
+}
+
+func (s *TaskStore) FinishTaskMoveImport(ctx context.Context, a1 string, a2 string, a3 string, a4 string) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "FinishTaskMoveImport", []any{a1, a2, a3, a4}, func() []any { r0 = s.local.FinishTaskMoveImport(ctx, a1, a2, a3, a4); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.FinishTaskMoveImport(ctx, a1, a2, a3, a4)
+}
+
 func (s *TaskStore) GetByID(ctx context.Context, a1 string) (r0 *models.Task, r1 error) {
 	if s.r.Remote(ctx, "Tasks", "GetByID", []any{a1}, func() []any { r0, r1 = s.local.GetByID(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -5178,6 +5229,13 @@ func (s *TaskStore) GetTaskForSwarmInspection(ctx context.Context, a1 string, a2
 	return s.local.GetTaskForSwarmInspection(ctx, a1, a2, a3)
 }
 
+func (s *TaskStore) GetTaskMove(ctx context.Context, a1 string) (r0 *models.TaskMove, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "GetTaskMove", []any{a1}, func() []any { r0, r1 = s.local.GetTaskMove(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.GetTaskMove(ctx, a1)
+}
+
 func (s *TaskStore) GetThreadRenderMetadata(ctx context.Context, a1 string) (r0 *models.Task, r1 error) {
 	if s.r.Remote(ctx, "Tasks", "GetThreadRenderMetadata", []any{a1}, func() []any { r0, r1 = s.local.GetThreadRenderMetadata(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -5197,6 +5255,13 @@ func (s *TaskStore) HasPendingAutomationDispatch(ctx context.Context, a1 string)
 		return
 	}
 	return s.local.HasPendingAutomationDispatch(ctx, a1)
+}
+
+func (s *TaskStore) ImportTaskMove(ctx context.Context, a1 models.TaskMoveSnapshot) (r0 *models.TaskMoveImport, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "ImportTaskMove", []any{a1}, func() []any { r0, r1 = s.local.ImportTaskMove(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.ImportTaskMove(ctx, a1)
 }
 
 func (s *TaskStore) IsPageConversation(ctx context.Context, a1 string) (r0 bool, r1 error) {
@@ -5456,6 +5521,13 @@ func (s *TaskStore) RestoreBoardState(ctx context.Context, a1 models.Task) (r0 e
 		return
 	}
 	return s.local.RestoreBoardState(ctx, a1)
+}
+
+func (s *TaskStore) RetireTaskMove(ctx context.Context, a1 string, a2 string) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "RetireTaskMove", []any{a1, a2}, func() []any { r0 = s.local.RetireTaskMove(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.RetireTaskMove(ctx, a1, a2)
 }
 
 func (s *TaskStore) SearchByTitle(ctx context.Context, a1 string, a2 string) (r0 []models.Task, r1 error) {

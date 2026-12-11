@@ -102,6 +102,7 @@ var writeMethods = map[string][]string{
 		"SetNeedsRepublish", "Upsert",
 	},
 	"Tasks": {
+		"RetireTaskMove", "AcknowledgeTaskMoveImport", "ClaimTaskMoveFollowup", "BeginTaskMove", "FinishTaskMove", "AbortTaskMove", "ImportTaskMove", "FinishTaskMoveImport",
 		"ActivateAllBacklog", "ActivateAutomationChainedTask", "ActiveMergeConflictOwner",
 		"AdmitScheduledCalendarOccurrence", "ApplyModelEffort", "ApplySwarmPlan", "ClaimAutomationDispatch",
 		"ClaimQueuedAutomationDispatch", "ClaimReservedTaskForDispatch", "ClaimTask", "ClaimTaskForDispatch",

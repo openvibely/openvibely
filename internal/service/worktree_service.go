@@ -219,6 +219,66 @@ func (ws *WorktreeService) setupWorktree(ctx context.Context, task *models.Task,
 	return worktreePath, branchName, err
 }
 
+// TaskWorktreeBranch is the standard initial branch name for a task.
+func TaskWorktreeBranch(task *models.Task) string {
+	if task == nil || len(task.ID) < 8 {
+		return ""
+	}
+	slug := slugify(task.Title)
+	if slug == "" {
+		slug = task.ID[:8]
+	}
+	return fmt.Sprintf("task/%s-%s", task.ID[:8], slug)
+}
+
+func TaskWorktreePath(repoDir, taskID string) string {
+	return filepath.Join(repoDir, ".worktrees", "task_"+taskID)
+}
+
+// CreateTaskCheckout creates a task checkout at baseRef, or reuses its existing
+// branch. Callers serialize repository mutations and validate checkout ownership.
+func CreateTaskCheckout(ctx context.Context, repoDir, worktreePath, branchName, baseRef string) error {
+	// Check if branch already exists
+	checkBranch := exec.Command("git", "rev-parse", "--verify", branchName)
+	checkBranch.Dir = repoDir
+	branchExists := checkBranch.Run() == nil
+
+	if branchExists {
+		// Branch exists, create worktree pointing to it
+		cmd := exec.Command("git", "worktree", "add", worktreePath, branchName)
+		cmd.Dir = repoDir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("creating worktree for existing branch: %w: %s", err, string(out))
+		}
+	} else {
+		// Creating a new branch requires a real commit. Existing task branches and
+		// worktrees remain reusable even if their original base was renamed later.
+		verifyBase := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "--quiet", baseRef+"^{commit}")
+		verifyBase.Dir = repoDir
+		out, verifyErr := verifyBase.CombinedOutput()
+		if verifyErr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return fmt.Errorf("verifying worktree base %q: %w", baseRef, ctxErr)
+			}
+			if exitErr, ok := verifyErr.(*exec.ExitError); ok && exitErr.ExitCode() == 1 && strings.TrimSpace(string(out)) == "" {
+				return fmt.Errorf("repository has no commit for worktree base %q; create an initial local commit before running coding tasks", baseRef)
+			}
+			return fmt.Errorf("verifying worktree base %q: %w: %s", baseRef, verifyErr, strings.TrimSpace(string(out)))
+		}
+
+		// Create new branch from the resolved base ref
+		cmd := exec.Command("git", "worktree", "add", "-b", branchName, worktreePath, baseRef)
+		cmd.Dir = repoDir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("creating worktree from base %s: %w: %s", baseRef, err, string(out))
+		}
+	}
+
+	return nil
+}
+
 func (ws *WorktreeService) setupWorktreeUnlocked(ctx context.Context, task *models.Task, repoDir string, continueFromCurrentTarget bool) (worktreePath string, branchName string, err error) {
 	lock := worktreeLifecycleLock(repoDir)
 	lock.Lock()
@@ -238,17 +298,13 @@ func (ws *WorktreeService) setupWorktreeUnlocked(ctx context.Context, task *mode
 	}
 
 	// Create branch name from task
-	slug := slugify(task.Title)
-	if slug == "" {
-		slug = task.ID[:8]
-	}
-	branchName = fmt.Sprintf("task/%s-%s", task.ID[:8], slug)
+	branchName = TaskWorktreeBranch(task)
 	if continueFromCurrentTarget {
 		branchName = fmt.Sprintf("task/%s-followup-%d", task.ID[:8], time.Now().UnixNano())
 	}
 
 	// Worktree directory
-	worktreePath = filepath.Join(repoDir, ".worktrees", fmt.Sprintf("task_%s", task.ID))
+	worktreePath = TaskWorktreePath(repoDir, task.ID)
 	if continueFromCurrentTarget {
 		worktreePath = filepath.Join(repoDir, ".worktrees", fmt.Sprintf("task_%s_followup_%d", task.ID, time.Now().UnixNano()))
 	}
@@ -271,42 +327,8 @@ func (ws *WorktreeService) setupWorktreeUnlocked(ctx context.Context, task *mode
 		}
 	}
 
-	// Check if branch already exists
-	checkBranch := exec.Command("git", "rev-parse", "--verify", branchName)
-	checkBranch.Dir = repoDir
-	branchExists := checkBranch.Run() == nil
-
-	if branchExists {
-		// Branch exists, create worktree pointing to it
-		cmd := exec.Command("git", "worktree", "add", worktreePath, branchName)
-		cmd.Dir = repoDir
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return "", "", fmt.Errorf("creating worktree for existing branch: %w: %s", err, string(out))
-		}
-	} else {
-		// Creating a new branch requires a real commit. Existing task branches and
-		// worktrees remain reusable even if their original base was renamed later.
-		verifyBase := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "--quiet", baseRef+"^{commit}")
-		verifyBase.Dir = repoDir
-		out, verifyErr := verifyBase.CombinedOutput()
-		if verifyErr != nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return "", "", fmt.Errorf("verifying worktree base %q: %w", baseRef, ctxErr)
-			}
-			if exitErr, ok := verifyErr.(*exec.ExitError); ok && exitErr.ExitCode() == 1 && strings.TrimSpace(string(out)) == "" {
-				return "", "", fmt.Errorf("repository has no commit for worktree base %q; create an initial local commit before running coding tasks", baseRef)
-			}
-			return "", "", fmt.Errorf("verifying worktree base %q: %w: %s", baseRef, verifyErr, strings.TrimSpace(string(out)))
-		}
-
-		// Create new branch from the resolved base ref
-		cmd := exec.Command("git", "worktree", "add", "-b", branchName, worktreePath, baseRef)
-		cmd.Dir = repoDir
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return "", "", fmt.Errorf("creating worktree from base %s: %w: %s", baseRef, err, string(out))
-		}
+	if err := CreateTaskCheckout(ctx, repoDir, worktreePath, branchName, baseRef); err != nil {
+		return "", "", err
 	}
 
 	applog.Infof("[worktree] created worktree at %s on branch %s (base: %s) for task %s (lineage_depth=%d)", worktreePath, branchName, baseRef, task.ID, task.LineageDepth)

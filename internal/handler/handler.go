@@ -141,6 +141,8 @@ type Handler struct {
 	desktopInvitationBaseURL   string
 	desktopMode                bool
 	remoteSessions             remoteSessions
+	remoteProjectCopyMu        sync.Mutex
+	taskMoveMu                 sync.Mutex
 	savedServersMu             sync.Mutex
 	managedAccountClient       *http.Client
 	remoteExecutor             *remote.Executor
@@ -815,8 +817,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	})
 	// Resolve the virtual workspace to the item owner before enforcing project consistency.
 	e.Use(h.remoteRouting)
-	e.Use(h.allProjectsScope)
-	e.Use(h.projectAccessBoundary, h.taskProjectBoundary, h.threadInputProjectBoundary)
+	e.Use(h.prepareNewTaskDestination, h.allProjectsScope)
+	e.Use(h.projectAccessBoundary, h.taskProjectBoundary, h.threadInputProjectBoundary, h.taskMoveBoundary)
 	e.GET("/files", h.ListFilesPanel)
 	e.GET("/files/:id", h.GeneratedFileContent)
 	e.POST("/files/:id", h.saveDesktopFile(h.GeneratedFileContent))
