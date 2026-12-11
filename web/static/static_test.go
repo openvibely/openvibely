@@ -1,6 +1,9 @@
 package static
 
 import (
+	"bytes"
+	"compress/gzip"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -69,6 +72,103 @@ func TestHandlerServesAssetsWithTypesAndCaching(t *testing.T) {
 		if rec.Code == http.StatusOK {
 			t.Errorf("%s: served %d bytes, want an error", bad, rec.Body.Len())
 		}
+	}
+}
+
+func TestHandlerGzipsForClientsThatAcceptIt(t *testing.T) {
+	u := URL("app.css")
+	req := httptest.NewRequest(http.MethodGet, u, nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if ce := rec.Header().Get("Content-Encoding"); ce != "gzip" {
+		t.Fatalf("Content-Encoding %q, want gzip", ce)
+	}
+	if vary := rec.Header().Get("Vary"); !strings.Contains(vary, "Accept-Encoding") {
+		t.Errorf("Vary %q, want Accept-Encoding", vary)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/css") {
+		t.Errorf("Content-Type %q, want text/css", ct)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := embedded.ReadFile("dist/app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("decoded body differs from dist/app.css (%d vs %d bytes)", len(got), len(want))
+	}
+
+	// Clients that do not accept gzip still get the identity representation.
+	rec = httptest.NewRecorder()
+	Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, u, nil))
+	if ce := rec.Header().Get("Content-Encoding"); ce != "" {
+		t.Errorf("identity request got Content-Encoding %q", ce)
+	}
+	if !bytes.Equal(rec.Body.Bytes(), want) {
+		t.Errorf("identity body differs from dist/app.css")
+	}
+}
+
+func TestHandlerGzipNegotiationEdgeCases(t *testing.T) {
+	u := URL("app.css")
+	serve := func(method string, headers map[string]string, target string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, nil)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		Handler().ServeHTTP(rec, req)
+		return rec
+	}
+
+	// q=0 refuses gzip, so the identity representation is sent.
+	rec := serve(http.MethodGet, map[string]string{"Accept-Encoding": "gzip;q=0, identity"}, u)
+	if ce := rec.Header().Get("Content-Encoding"); ce != "" {
+		t.Errorf("q=0 gzip got Content-Encoding %q, want identity", ce)
+	}
+
+	// HEAD gets the gzip headers with no body.
+	rec = serve(http.MethodHead, map[string]string{"Accept-Encoding": "gzip"}, u)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Errorf("HEAD: status %d, Content-Encoding %q", rec.Code, rec.Header().Get("Content-Encoding"))
+	}
+	if rec.Body.Len() != 0 {
+		t.Errorf("HEAD wrote %d body bytes", rec.Body.Len())
+	}
+	if cl := rec.Header().Get("Content-Length"); cl == "" || cl == "0" {
+		t.Errorf("HEAD Content-Length %q, want the gzip length", cl)
+	}
+
+	// Identity responses still carry Vary so caches key on Accept-Encoding.
+	rec = serve(http.MethodGet, nil, u)
+	if vary := rec.Header().Get("Vary"); !strings.Contains(vary, "Accept-Encoding") {
+		t.Errorf("identity Vary %q, want Accept-Encoding", vary)
+	}
+
+	// Binary assets are never compressed.
+	rec = serve(http.MethodGet, map[string]string{"Accept-Encoding": "gzip"}, URL("ov-avatar.png"))
+	if ce := rec.Header().Get("Content-Encoding"); ce != "" {
+		t.Errorf("png got Content-Encoding %q, want none", ce)
+	}
+
+	// Range requests are left to http.FileServer and stay uncompressed.
+	rec = serve(http.MethodGet, map[string]string{"Accept-Encoding": "gzip", "Range": "bytes=0-9"}, u)
+	if rec.Code != http.StatusPartialContent {
+		t.Errorf("Range: status %d, want 206", rec.Code)
+	}
+	if ce := rec.Header().Get("Content-Encoding"); ce != "" {
+		t.Errorf("Range got Content-Encoding %q, want none", ce)
 	}
 }
 
