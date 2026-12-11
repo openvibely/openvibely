@@ -8,6 +8,12 @@ import (
 
 var ErrProviderNameConflict = errors.New("Choose a distinct connection name")
 
+type ProviderAccountConflict struct{ CardName string }
+
+func (e *ProviderAccountConflict) Error() string {
+	return "This account is already connected as " + e.CardName + "."
+}
+
 var ErrProviderDiscoveryStale = errors.New("provider changed during discovery")
 
 // ProviderConnectionStore owns catalog snapshots and stable model identities.
@@ -17,6 +23,7 @@ type ProviderConnectionStore interface {
 	DeleteProviderConnection(context.Context, string) error
 	ListProviderConnections(context.Context) ([]models.ProviderConnection, error)
 	GetProviderConnection(context.Context, string) (*models.ProviderConnection, error)
+	CreateProviderConnection(context.Context, *models.LLMConfig, string) (*models.ProviderConnection, error)
 	AttachProviderConnection(context.Context, string, string) (*models.ProviderConnection, error)
 	SaveProviderCatalog(context.Context, string, []models.DiscoveredModel, string) error
 	SaveProviderCatalogIfCurrent(context.Context, string, []models.DiscoveredModel, string, string) error

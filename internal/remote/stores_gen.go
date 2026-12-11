@@ -482,6 +482,7 @@ var paramNames = map[string]map[string][]string{
 		"AdvanceCustomOAuthRevision":                           {"id"},
 		"AttachProviderConnection":                             {"configID", "name"},
 		"Create":                                               {"a"},
+		"CreateProviderConnection":                             {"cfg", "name"},
 		"Delete":                                               {"id"},
 		"DeleteBulk":                                           {"ids"},
 		"DeleteOAuthConnection":                                {"connectionID"},
@@ -3708,6 +3709,13 @@ func (s *LLMConfigStore) Create(ctx context.Context, a1 *models.LLMConfig) (r0 e
 		return
 	}
 	return s.local.Create(ctx, a1)
+}
+
+func (s *LLMConfigStore) CreateProviderConnection(ctx context.Context, a1 *models.LLMConfig, a2 string) (r0 *models.ProviderConnection, r1 error) {
+	if s.r.Remote(ctx, "LLMConfigs", "CreateProviderConnection", []any{a1, a2}, func() []any { r0, r1 = s.local.CreateProviderConnection(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.CreateProviderConnection(ctx, a1, a2)
 }
 
 func (s *LLMConfigStore) Delete(ctx context.Context, a1 string) (r0 error) {

@@ -52,10 +52,11 @@ func (r *LLMConfigRepo) GetProviderConnection(ctx context.Context, id string) (*
 	}
 	return p, err
 }
-func (r *LLMConfigRepo) AttachProviderConnection(ctx context.Context, configID, name string) (*models.ProviderConnection, error) {
-	name = strings.TrimSpace(name)
-	if name == "" || len(name) > 160 {
-		return nil, fmt.Errorf("provider name must contain 1–160 characters")
+
+// CreateProviderConnection saves the credential owner and its card under one writer lock.
+func (r *LLMConfigRepo) CreateProviderConnection(ctx context.Context, cfg *models.LLMConfig, name string) (*models.ProviderConnection, error) {
+	if err := validateLLMConfigModel(cfg); err != nil {
+		return nil, err
 	}
 	tx, cleanup, err := beginImmediateTx(ctx, r.db)
 	if err != nil {
@@ -65,42 +66,95 @@ func (r *LLMConfigRepo) AttachProviderConnection(ctx context.Context, configID, 
 	if err := requireCredentialActor(ctx, tx); err != nil {
 		return nil, err
 	}
+	if err := checkProviderAccountTx(ctx, tx, cfg, ""); err != nil {
+		return nil, err
+	}
+	if err := r.createConfigTx(ctx, tx, cfg); err != nil {
+		return nil, err
+	}
+	p, err := attachProviderConnectionTx(ctx, tx, cfg.ID, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func checkProviderAccountTx(ctx context.Context, tx *manualTx, cfg *models.LLMConfig, cardID string) error {
+	draft := cfg.PendingOAuthConnection
+	if draft == nil || (draft.ID == "" && draft.PrincipalHash == "") {
+		return nil
+	}
+	var name string
+	err := tx.QueryRowContext(ctx, `SELECT p.name FROM provider_connections p
+		JOIN agent_configs a ON a.id=p.config_id
+		JOIN oauth_connections c ON c.id=a.oauth_connection_id
+		WHERE p.id!=? AND a.provider=? AND a.preset_slug=? AND a.auth_method='oauth' AND a.oauth_scopes!='openvibely:guest'
+		AND (c.id=? OR (c.oauth_principal_verified=1 AND c.oauth_principal_hash!='' AND c.oauth_principal_hash=?)) LIMIT 1`, cardID, cfg.Provider, cfg.PresetSlug, draft.ID, draft.PrincipalHash).Scan(&name)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return &persistence.ProviderAccountConflict{CardName: name}
+}
+
+func (r *LLMConfigRepo) AttachProviderConnection(ctx context.Context, configID, name string) (*models.ProviderConnection, error) {
+	tx, cleanup, err := beginImmediateTx(ctx, r.db)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	if err := requireCredentialActor(ctx, tx); err != nil {
+		return nil, err
+	}
+	p, err := attachProviderConnectionTx(ctx, tx, configID, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func attachProviderConnectionTx(ctx context.Context, tx *manualTx, configID, name string) (*models.ProviderConnection, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 160 {
+		return nil, fmt.Errorf("provider name must contain 1–160 characters")
+	}
 	var existing, oauth string
-	if err = tx.QueryRowContext(ctx, `SELECT provider_connection_id,COALESCE(oauth_connection_id,'') FROM agent_configs WHERE id=?`, configID).Scan(&existing, &oauth); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT provider_connection_id,COALESCE(oauth_connection_id,'') FROM agent_configs WHERE id=?`, configID).Scan(&existing, &oauth); err != nil {
 		return nil, err
 	}
 	if existing == "" && oauth != "" {
-		err = tx.QueryRowContext(ctx, `SELECT provider_connection_id FROM agent_configs WHERE oauth_connection_id=? AND provider_connection_id!='' LIMIT 1`, oauth).Scan(&existing)
+		err := tx.QueryRowContext(ctx, `SELECT provider_connection_id FROM agent_configs WHERE oauth_connection_id=? AND provider_connection_id!='' LIMIT 1`, oauth).Scan(&existing)
 		if err != nil && err != sql.ErrNoRows {
 			return nil, err
 		}
 	}
 	if existing == "" {
 		existing = persistence.NewID()
-		if _, err = tx.ExecContext(ctx, `INSERT INTO provider_connections(id,name,config_id) VALUES(?,?,?)`, existing, name, configID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO provider_connections(id,name,config_id) VALUES(?,?,?)`, existing, name, configID); err != nil {
 			return nil, err
 		}
 		// Validate under the same write lock as insertion; conflicts roll back the new row.
-		if err = validateProviderRename(ctx, tx, existing, name); err != nil {
+		if err := validateProviderRename(ctx, tx, existing, name); err != nil {
 			return nil, err
 		}
 		if oauth != "" {
-			if _, err = tx.ExecContext(ctx, `UPDATE oauth_connections SET name=? WHERE id=?`, name, oauth); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE oauth_connections SET name=? WHERE id=?`, name, oauth); err != nil {
 				return nil, err
 			}
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE agent_configs SET provider_connection_id=?, is_default=CASE WHEN model='pending-discovery' THEN 0 ELSE is_default END, discovery_visible=CASE WHEN model='pending-discovery' THEN 0 ELSE discovery_visible END WHERE id=?`, existing, configID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE agent_configs SET provider_connection_id=?, is_default=CASE WHEN model='pending-discovery' THEN 0 ELSE is_default END, discovery_visible=CASE WHEN model='pending-discovery' THEN 0 ELSE discovery_visible END WHERE id=?`, existing, configID); err != nil {
 		return nil, err
 	}
-	p, err := scanProviderConnection(tx.QueryRowContext(ctx, `SELECT `+providerConnectionColumns+` FROM provider_connections p JOIN agent_configs a ON a.id=p.config_id WHERE p.id=?`, existing))
-	if err != nil {
-		return nil, err
-	}
-	if err = tx.Commit(); err != nil {
-		return nil, err
-	}
-	return p, nil
+	return scanProviderConnection(tx.QueryRowContext(ctx, `SELECT `+providerConnectionColumns+` FROM provider_connections p JOIN agent_configs a ON a.id=p.config_id WHERE p.id=?`, existing))
 }
 func (r *LLMConfigRepo) SetProviderDiscoveryError(ctx context.Context, id, message string) error {
 	// Caller supplies a bounded, credential-free diagnostic, never an HTTP body.
