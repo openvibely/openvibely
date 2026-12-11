@@ -279,6 +279,18 @@ func TestProviderRejectsSecondCardForSameAccount(t *testing.T) {
 			reconnect.Set("name", "Personal")
 			rec = postForm(e, "/providers/"+personal+"/settings", reconnect)
 			require.Equal(t, 303, rec.Code, rec.Body.String())
+
+			work, err := repo.GetProviderConnection(t.Context(), cardID("Work"))
+			require.NoError(t, err)
+			cfg, err := repo.GetByID(t.Context(), work.ConfigID)
+			require.NoError(t, err)
+			changed, err := repo.MarkLinkedOAuthConnectionNeedsReauthIfRevision(t.Context(), cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, cfg.Provider)
+			require.NoError(t, err)
+			require.True(t, changed)
+			account = "account-a"
+			rec = add("Work again")
+			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), "Work is signed out. Reconnect Work to use this account.")
 		})
 	}
 }

@@ -87,19 +87,19 @@ func checkProviderAccountTx(ctx context.Context, tx *manualTx, cfg *models.LLMCo
 	if draft == nil || (draft.ID == "" && draft.PrincipalHash == "") {
 		return nil
 	}
-	var name string
-	err := tx.QueryRowContext(ctx, `SELECT p.name FROM provider_connections p
+	var conflict persistence.ProviderAccountConflict
+	err := tx.QueryRowContext(ctx, `SELECT p.name, c.oauth_needs_reauth FROM provider_connections p
 		JOIN agent_configs a ON a.id=p.config_id
 		JOIN oauth_connections c ON c.id=a.oauth_connection_id
 		WHERE p.id!=? AND a.provider=? AND a.preset_slug=? AND a.auth_method='oauth' AND a.oauth_scopes!='openvibely:guest'
-		AND (c.id=? OR (c.oauth_principal_verified=1 AND c.oauth_principal_hash!='' AND c.oauth_principal_hash=?)) LIMIT 1`, cardID, cfg.Provider, cfg.PresetSlug, draft.ID, draft.PrincipalHash).Scan(&name)
+		AND (c.id=? OR (c.oauth_principal_verified=1 AND c.oauth_principal_hash!='' AND c.oauth_principal_hash=?)) LIMIT 1`, cardID, cfg.Provider, cfg.PresetSlug, draft.ID, draft.PrincipalHash).Scan(&conflict.CardName, &conflict.NeedsReauth)
 	if err == sql.ErrNoRows {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	return &persistence.ProviderAccountConflict{CardName: name}
+	return &conflict
 }
 
 func (r *LLMConfigRepo) AttachProviderConnection(ctx context.Context, configID, name string) (*models.ProviderConnection, error) {
