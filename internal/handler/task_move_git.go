@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/openvibely/openvibely/internal/models"
-	"github.com/openvibely/openvibely/internal/repokey"
 	"github.com/openvibely/openvibely/internal/service"
 )
 
@@ -29,7 +28,7 @@ func moveGit(ctx context.Context, dir string, env []string, args ...string) (str
 
 // snapshotTaskGit uses a private index and temporary ref. The user's HEAD,
 // index, worktree and branch are never changed, even when export fails.
-func snapshotTaskGit(ctx context.Context, dir, temp string, s *models.TaskMoveSnapshot) error {
+func snapshotTaskGit(ctx context.Context, dir, temp string, s *models.TaskMoveSnapshot, destinationCommits ...string) error {
 	if unresolved, err := moveGit(ctx, dir, nil, "ls-files", "-u"); err != nil {
 		return err
 	} else if unresolved != "" {
@@ -130,35 +129,36 @@ func snapshotTaskGit(ctx context.Context, dir, temp string, s *models.TaskMoveSn
 		return err
 	}
 	defer moveGit(context.WithoutCancel(ctx), dir, nil, "update-ref", "-d", ref)
-	// The published base comes from the destination clone; only local history
-	// and the two snapshots need to cross the connection.
 	args := []string{"bundle", "create", filepath.Join(temp, "code.bundle"), ref}
-	remoteName, remoteErr := taskMoveRemote(ctx, dir, s.RepoURL)
 	bases := []string{}
-	if remoteErr == nil && remoteName != "" {
-		// Every ref under this matching remote represents published history.
-		// This also works when its symbolic HEAD has never been configured.
-		refs, refErr := moveGit(ctx, dir, nil, "for-each-ref", "--format=%(objectname)", "refs/remotes/"+remoteName+"/")
-		if refErr != nil {
-			return refErr
+	seen := map[string]bool{}
+	candidates := []string{}
+	if len(destinationCommits) > 4096 {
+		return fmt.Errorf("Too many destination transfer commits")
+	}
+	for _, sha := range destinationCommits {
+		if validMoveCommit(sha) && !seen[sha] {
+			seen[sha] = true
+			candidates = append(candidates, sha)
 		}
-		seen := map[string]bool{}
-		for _, sha := range strings.Fields(refs) {
-			base, baseErr := moveGit(ctx, dir, nil, "merge-base", "HEAD", sha)
-			if baseErr == nil && !seen[base] {
-				seen[base] = true
-				bases = append(bases, base)
-				args = append(args, "^"+base)
+	}
+	if len(candidates) > 0 {
+		cmd := exec.CommandContext(ctx, "git", "cat-file", "--batch-check=%(objectname) %(objecttype)")
+		cmd.Dir = dir
+		cmd.Stdin = strings.NewReader(strings.Join(candidates, "\n") + "\n")
+		out, err := cmd.Output()
+		if err != nil {
+			return fmt.Errorf("Checking destination transfer commits: %w", err)
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 2 && fields[1] == "commit" && seen[fields[0]] {
+				bases = append(bases, fields[0])
+				args = append(args, "^"+fields[0])
 			}
 		}
-		if len(bases) == 0 {
-			return fmt.Errorf("Cannot find shared published history for matching Git remote %q; fetch that remote before switching servers", remoteName)
-		}
 	}
-	if remoteErr != nil {
-		return remoteErr
-	}
-	log.Printf("[task-handoff] stage=bundle-create task=%s transfer=%s head=%s remote=%s excluded_bases=%v full_history=%t", s.Task.ID, s.TransferID, s.Head, remoteName, bases, len(bases) == 0)
+	log.Printf("[task-handoff] stage=bundle-create task=%s transfer=%s head=%s destination_bases=%v full_history=%t", s.Task.ID, s.TransferID, s.Head, bases, len(bases) == 0)
 	if _, err = moveGit(ctx, dir, nil, args...); err != nil {
 		return err
 	}
@@ -185,20 +185,7 @@ func restoreTaskGit(ctx context.Context, repo, bundle, path, branch string, s mo
 		}
 	}
 	if _, err := moveGit(ctx, repo, nil, "bundle", "verify", bundle); err != nil {
-		// Existing checkouts may predate the source's published base.
-		remoteName, remoteErr := taskMoveRemote(ctx, repo, s.RepoURL)
-		if remoteErr != nil {
-			return remoteErr
-		}
-		if remoteName == "" {
-			return fmt.Errorf("Cannot fetch missing transfer commits: no Git remote matches the project repository")
-		}
-		if _, fetchErr := moveGit(ctx, repo, nil, "fetch", remoteName); fetchErr != nil {
-			return fmt.Errorf("Fetching destination repository: %w", fetchErr)
-		}
-		if _, verifyErr := moveGit(ctx, repo, nil, "bundle", "verify", bundle); verifyErr != nil {
-			return verifyErr
-		}
+		return err
 	}
 	if _, err := moveGit(ctx, repo, nil, "fetch", "--no-tags", bundle, "refs/openvibely/transfers/"+s.TransferID); err != nil {
 		return err
@@ -302,24 +289,23 @@ func findTaskMoveCheckout(ctx context.Context, repo, taskID, branch string) (str
 	return "", nil
 }
 
-// taskMoveRemote matches repository identity rather than assuming a remote name.
-func taskMoveRemote(ctx context.Context, dir, repoURL string) (string, error) {
-	key := repokey.Normalize(repoURL)
-	if strings.TrimSpace(repoURL) == "" {
-		return "", nil
+func validMoveCommit(sha string) bool {
+	if len(sha) != 40 && len(sha) != 64 {
+		return false
 	}
-	remotes, err := moveGit(ctx, dir, nil, "remote")
+	for _, c := range sha {
+		if !strings.ContainsRune("0123456789abcdef", c) {
+			return false
+		}
+	}
+	return true
+}
+
+// Report only commits actually stored here, never inferred remote availability.
+func taskMoveKnownCommits(ctx context.Context, repo string) ([]string, error) {
+	out, err := moveGit(ctx, repo, nil, "rev-list", "--all", "--max-count=4096")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	for _, name := range strings.Fields(remotes) {
-		url, err := moveGit(ctx, dir, nil, "remote", "get-url", name)
-		if err != nil {
-			return "", err
-		}
-		if (key != "" && repokey.Normalize(url) == key) || url == repoURL {
-			return name, nil
-		}
-	}
-	return "", nil
+	return strings.Fields(out), nil
 }
