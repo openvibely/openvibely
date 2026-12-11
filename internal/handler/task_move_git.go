@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,11 +133,27 @@ func snapshotTaskGit(ctx context.Context, dir, temp string, s *models.TaskMoveSn
 	// The published base comes from the destination clone; only local history
 	// and the two snapshots need to cross the connection.
 	args := []string{"bundle", "create", filepath.Join(temp, "code.bundle"), ref}
-	if origin, e := moveGit(ctx, dir, nil, "remote", "get-url", "origin"); e == nil && repokey.Normalize(origin) == repokey.Normalize(s.RepoURL) {
-		if base, e := moveGit(ctx, dir, nil, "merge-base", "HEAD", "refs/remotes/origin/HEAD"); e == nil {
+	excludedBase, fallback := "", ""
+	origin, originErr := moveGit(ctx, dir, nil, "remote", "get-url", "origin")
+	switch {
+	case originErr != nil:
+		fallback = "origin-unavailable"
+	case repokey.Normalize(origin) != repokey.Normalize(s.RepoURL):
+		fallback = "origin-repository-mismatch"
+	default:
+		base, baseErr := moveGit(ctx, dir, nil, "merge-base", "HEAD", "refs/remotes/origin/HEAD")
+		if baseErr != nil {
+			fallback = "published-merge-base-unavailable"
+			// This local ref lookup distinguishes a missing origin/HEAD from
+			// disconnected history without logging repository URLs or credentials.
+			originHead, headErr := moveGit(ctx, dir, nil, "rev-parse", "--verify", "refs/remotes/origin/HEAD^{commit}")
+			log.Printf("[task-handoff] stage=bundle-base task=%s transfer=%s origin_head=%s origin_head_resolved=%t error=%v", s.Task.ID, s.TransferID, originHead, headErr == nil, baseErr)
+		} else {
+			excludedBase = base
 			args = append(args, "^"+base)
 		}
 	}
+	log.Printf("[task-handoff] stage=bundle-create task=%s transfer=%s head=%s excluded_base=%s full_history=%t fallback=%s", s.Task.ID, s.TransferID, s.Head, excludedBase, excludedBase == "", fallback)
 	if _, err = moveGit(ctx, dir, nil, args...); err != nil {
 		return err
 	}
@@ -144,6 +161,7 @@ func snapshotTaskGit(ctx context.Context, dir, temp string, s *models.TaskMoveSn
 	if err != nil {
 		return err
 	}
+	log.Printf("[task-handoff] stage=bundle-size task=%s transfer=%s bytes=%d limit_bytes=%d exceeds_limit=%t", s.Task.ID, s.TransferID, info.Size(), taskMoveLimit, info.Size() > taskMoveLimit)
 	if info.Size() > taskMoveLimit {
 		return fmt.Errorf("Task code exceeds the 100 MB transfer limit; push large commits before switching servers")
 	}

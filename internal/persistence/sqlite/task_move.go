@@ -116,7 +116,7 @@ func (r *TaskRepo) FinishTaskMove(ctx context.Context, taskID, transferID, targe
 	if target == "" {
 		return fmt.Errorf("Destination task is missing")
 	}
-	result, err := r.db.ExecContext(ctx, `UPDATE task_moves SET state='moved',target_task_id=? WHERE task_id=? AND id=? AND (target_task_id='' OR target_task_id=?)`, target, taskID, transferID, target)
+	result, err := execBoundSQLite(ctx, r.db, `UPDATE task_moves SET state='moved',target_task_id=? WHERE task_id=? AND id=? AND (target_task_id='' OR target_task_id=?)`, target, taskID, transferID, target)
 	if err != nil {
 		return err
 	}
@@ -127,7 +127,7 @@ func (r *TaskRepo) FinishTaskMove(ctx context.Context, taskID, transferID, targe
 	return err
 }
 func (r *TaskRepo) AbortTaskMove(ctx context.Context, taskID, transferID string) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM task_moves WHERE task_id=? AND id=? AND state='preparing' AND target_task_id=''`, taskID, transferID)
+	_, err := execBoundSQLite(ctx, r.db, `DELETE FROM task_moves WHERE task_id=? AND id=? AND state='preparing' AND target_task_id=''`, taskID, transferID)
 	return err
 }
 
@@ -290,7 +290,7 @@ func (r *TaskRepo) FinishTaskMoveImport(ctx context.Context, taskID, transferID,
 
 // ClaimTaskMoveFollowup consumes the initial follow-up once, including after a lost reply.
 func (r *TaskRepo) ClaimTaskMoveFollowup(ctx context.Context, taskID, transferID string) (bool, error) {
-	result, err := r.db.ExecContext(ctx, `UPDATE task_move_imports SET followup_started=1 WHERE task_id=? AND transfer_id=? AND ready=1 AND followup_started=0`, taskID, transferID)
+	result, err := execBoundSQLite(ctx, r.db, `UPDATE task_move_imports SET followup_started=1 WHERE task_id=? AND transfer_id=? AND ready=1 AND followup_started=0`, taskID, transferID)
 	if err != nil {
 		return false, err
 	}
@@ -320,6 +320,6 @@ func (r *TaskRepo) RetireTaskMove(ctx context.Context, taskID, transferID string
 // AcknowledgeTaskMoveImport discards the retry receipt once the source confirms
 // that it has relinquished the task. The active task itself remains untouched.
 func (r *TaskRepo) AcknowledgeTaskMoveImport(ctx context.Context, taskID, transferID string) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM task_move_imports WHERE task_id=? AND transfer_id=? AND ready=1`, taskID, transferID)
+	_, err := execBoundSQLite(ctx, r.db, `DELETE FROM task_move_imports WHERE task_id=? AND transfer_id=? AND ready=1`, taskID, transferID)
 	return err
 }
