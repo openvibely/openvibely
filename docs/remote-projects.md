@@ -16,6 +16,6 @@ The move carries the conversation, saved attachments, unpushed commits, staged c
 
 Move an idle standalone task after its current execution has finished or stopped. Tasks with chaining, child tasks, schedules, or uncleared goals must have those resolved first. Swarms and tasks owned by automations or external channels cannot move yet. Send or remove draft attachments and pasted text cards before switching.
 
-Transfers are limited to 25 MB of conversation, attachments, and bundled Git data. Push large commits first to reduce the bundle. Git conflicts and ongoing Git operations must be resolved; submodules and Git LFS are not supported yet. Ignored files, including ignored environment files, stay on the source machine. Both servers must run a version that supports task transfers.
+Transfers are limited to 100 MB of conversation, attachments, and bundled Git data. Push large commits first to reduce the bundle. Git conflicts and ongoing Git operations must be resolved; submodules and Git LFS are not supported yet. Ignored files, including ignored environment files, stay on the source machine. Both servers must run a version that supports task transfers.
 
 If the move succeeds but the follow-up response is lost, the destination task opens so you can check whether it started. The draft is preserved and the message is not automatically resent.

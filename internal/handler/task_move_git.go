@@ -14,7 +14,7 @@ import (
 	"github.com/openvibely/openvibely/internal/repokey"
 )
 
-const taskMoveLimit = 25 << 20
+const taskMoveLimit = 100 << 20
 
 func moveGit(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
@@ -153,7 +153,7 @@ func snapshotTaskGitWithBundle(ctx context.Context, dir, temp string, s *models.
 		return err
 	}
 	if info.Size() > taskMoveLimit {
-		return fmt.Errorf("Task code exceeds the 25 MB transfer limit; push large commits before switching servers")
+		return fmt.Errorf("Task code exceeds the 100 MB transfer limit; push large commits before switching servers")
 	}
 	return nil
 }
