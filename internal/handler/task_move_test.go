@@ -352,7 +352,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.Equal(t, "true", rec.Header().Get("X-Task-Handoff-Accepted"))
 	require.Equal(t, "/tasks/"+result.TaskID+"?tab=chat", rec.Header().Get("X-Task-Handoff-URL"))
 	retry := httptest.NewRecorder()
-	assertHandoffEvent(t, localEvents, events.TaskDeleted, task.ID)
+	assertHandoffEvent(t, localEvents, events.TaskBoardUpdated, task.ID)
 	e.ServeHTTP(retry, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Continue on the cloud"}, "server_id": {sid}}))
 	require.Equal(t, http.StatusNotFound, retry.Code, retry.Body.String())
 	require.Empty(t, retry.Header().Get("X-Task-Handoff-Accepted"))
@@ -683,6 +683,9 @@ func assertHandoffEvent(t *testing.T, sub events.Subscriber, kind events.TaskEve
 	for {
 		select {
 		case event := <-sub:
+			if event.TaskID == taskID {
+				require.NotEqual(t, events.TaskDeleted, event.Type, "handoff must not close the open conversation")
+			}
 			if event.Type == kind && event.TaskID == taskID {
 				require.NotEmpty(t, event.ProjectID)
 				return
