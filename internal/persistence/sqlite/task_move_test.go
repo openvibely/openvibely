@@ -2,10 +2,12 @@ package sqlite
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/persistence/sqlite/database"
 	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -186,4 +188,56 @@ func TestTaskMovePullRequestImportIsAtomic(t *testing.T) {
 	pr, err = prRepo.GetByTaskID(ctx, imported.TaskID)
 	require.NoError(t, err)
 	require.True(t, pr.NeedsRepublish)
+}
+
+// Production repositories read through a query-only pool. Handoff writes must
+// use the registered writer, not the repository's reader connection directly.
+func TestTaskMoveDedicatedWriter(t *testing.T) {
+	connections, err := database.NewReadWrite(filepath.Join(t.TempDir(), "handoff.db"))
+	require.NoError(t, err)
+	defer connections.Close()
+	unregister := RegisterDedicatedWriter(connections.Reader, connections.Writer)
+	defer unregister()
+	ctx := context.Background()
+	var queryOnly int
+	require.NoError(t, connections.Reader.QueryRowContext(ctx, "PRAGMA query_only").Scan(&queryOnly))
+	require.Equal(t, 1, queryOnly)
+	_, err = connections.Writer.ExecContext(ctx, "INSERT INTO projects(id,name) VALUES('handoff-project','Handoff project')")
+	require.NoError(t, err)
+	repo := NewTaskRepo(connections.Reader, nil)
+	task := &models.Task{ProjectID: "handoff-project", Title: "Outgoing", Category: models.CategoryCompleted, Status: models.StatusCompleted}
+	require.NoError(t, repo.Create(ctx, task))
+	move, err := repo.BeginTaskMove(ctx, task.ID, "cloud")
+	require.NoError(t, err)
+	require.NoError(t, repo.AbortTaskMove(ctx, task.ID, move.ID))
+	move, err = repo.BeginTaskMove(ctx, task.ID, "cloud")
+	require.NoError(t, err)
+	target := "r-713d761760b93621-" + task.ID
+	require.NoError(t, repo.FinishTaskMove(ctx, task.ID, move.ID, target))
+	require.NoError(t, repo.FinishTaskMove(ctx, task.ID, move.ID, target))
+	finished, err := repo.GetTaskMove(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, "moved", finished.State)
+	require.Equal(t, target, finished.TargetTaskID)
+	require.NoError(t, repo.RetireTaskMove(ctx, task.ID, move.ID))
+	source, err := repo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Nil(t, source)
+	snapshot := models.TaskMoveSnapshot{TransferID: persistence.NewID(), Task: models.Task{ID: task.ID, ProjectID: "handoff-project", Title: "Incoming"}}
+	imported, err := repo.ImportTaskMove(ctx, snapshot)
+	require.NoError(t, err)
+	claimed, err := repo.ClaimTaskMoveFollowup(ctx, imported.TaskID, snapshot.TransferID)
+	require.NoError(t, err)
+	require.False(t, claimed)
+	require.NoError(t, repo.FinishTaskMoveImport(ctx, imported.TaskID, snapshot.TransferID, "/task/worktree", "task/branch"))
+	claimed, err = repo.ClaimTaskMoveFollowup(ctx, imported.TaskID, snapshot.TransferID)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	claimed, err = repo.ClaimTaskMoveFollowup(ctx, imported.TaskID, snapshot.TransferID)
+	require.NoError(t, err)
+	require.False(t, claimed, "retry must not admit another prompt")
+	require.NoError(t, repo.AcknowledgeTaskMoveImport(ctx, imported.TaskID, snapshot.TransferID))
+	var receipts int
+	require.NoError(t, connections.Reader.QueryRowContext(ctx, "SELECT COUNT(*) FROM task_move_imports WHERE transfer_id=?", snapshot.TransferID).Scan(&receipts))
+	require.Zero(t, receipts)
 }
