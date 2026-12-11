@@ -148,3 +148,100 @@ func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderRejectsSecondCardForSameAccount(t *testing.T) {
+	for _, provider := range []string{"openai", "anthropic"} {
+		t.Run(provider, func(t *testing.T) {
+			t.Setenv("OAUTH_REDIRECT_MODE", "hosted")
+			t.Setenv("APP_BASE_URL", "https://app.example.com")
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				json.NewEncoder(w).Encode(map[string]any{"access_token": "token", "refresh_token": "refresh", "expires_in": 3600})
+			}))
+			defer upstream.Close()
+			t.Setenv(strings.ToUpper(provider)+"_OAUTH_TOKEN_URL", upstream.URL)
+			h, e, repo := setupTestHandler(t)
+			h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) {
+				return []models.DiscoveredModel{{ID: "model-one", Visible: true}}, nil
+			}
+			account := "account-a"
+			h.openAIIdentityResolver = func(context.Context, string) (service.OpenAIOAuthIdentity, error) {
+				return service.OpenAIOAuthIdentity{AccountID: account, DisplayName: account, PrincipalHash: "principal-" + account}, nil
+			}
+			h.oauthIdentityResolver = func(context.Context, string) (service.AnthropicOAuthIdentity, error) {
+				return service.AnthropicOAuthIdentity{AccountID: account, DisplayName: account, PrincipalHash: "principal-" + account}, nil
+			}
+			signIn := func(values url.Values) url.Values {
+				t.Helper()
+				rec := postForm(e, "/models/oauth/setup", values)
+				require.Equal(t, 200, rec.Code, rec.Body.String())
+				var flow struct {
+					Session    string `json:"session_id"`
+					URL        string `json:"authorization_url"`
+					Connection string `json:"connection_id"`
+				}
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &flow))
+				t.Cleanup(func() { removeModelOAuthSetup(flow.Session) })
+				u, err := url.Parse(flow.URL)
+				require.NoError(t, err)
+				result := h.completeOAuthFlow(u.Query().Get("state"), "code")
+				require.Equal(t, oauthCompletionSucceeded, result.Outcome, result.Err)
+				out := url.Values{}
+				for k, v := range values {
+					out[k] = v
+				}
+				out.Set("oauth_setup_session", flow.Session)
+				out.Set("oauth_connection_id", flow.Connection)
+				return out
+			}
+			add := func(name string) *httptest.ResponseRecorder {
+				return postForm(e, "/providers", signIn(url.Values{"name": {name}, "provider": {provider}, "auth_method": {"oauth"}, provider + "_auth_type": {"oauth"}, "oauth_connection_id": {"new"}}))
+			}
+			cardID := func(name string) string {
+				cards, err := repo.ListProviderConnections(t.Context())
+				require.NoError(t, err)
+				for _, card := range cards {
+					if card.Name == name {
+						return card.ID
+					}
+				}
+				return ""
+			}
+
+			rec := add("Work")
+			require.Equal(t, 303, rec.Code, rec.Body.String())
+			before, err := repo.ListProviderConnections(t.Context())
+			require.NoError(t, err)
+
+			rec = add("Work again")
+			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), "This account is already connected as Work.")
+			after, err := repo.ListProviderConnections(t.Context())
+			require.NoError(t, err)
+			require.Len(t, after, len(before))
+
+			account = "account-b"
+			rec = add("Personal")
+			require.Equal(t, 303, rec.Code, rec.Body.String())
+			personal := cardID("Personal")
+			require.NotEmpty(t, personal)
+
+			account = "account-a"
+			reconnect := signIn(url.Values{"provider_connection_id": {personal}})
+			reconnect.Set("name", "Personal")
+			rec = postForm(e, "/providers/"+personal+"/settings", reconnect)
+			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), "This account is already connected as Work.")
+
+			direct := signIn(url.Values{"provider_connection_id": {personal}})
+			rec = postForm(e, "/providers/"+personal+"/oauth", direct)
+			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), "This account is already connected as Work.")
+
+			account = "account-b"
+			reconnect = signIn(url.Values{"provider_connection_id": {personal}})
+			reconnect.Set("name", "Personal")
+			rec = postForm(e, "/providers/"+personal+"/settings", reconnect)
+			require.Equal(t, 303, rec.Code, rec.Body.String())
+		})
+	}
+}

@@ -299,6 +299,9 @@ func (h *Handler) CreateProvider(c echo.Context) error {
 		if setupKey == "" {
 			return echo.NewHTTPError(http.StatusBadRequest, "Connect your account before saving.")
 		}
+		if err := h.rejectConnectedProviderAccount(c.Request().Context(), cfg, ""); err != nil {
+			return err
+		}
 	}
 	// The connection name is independent of the internal, globally unique row name.
 	cfg.Name = fmt.Sprintf("%s · %d", name, time.Now().UnixNano())
@@ -354,6 +357,9 @@ func (h *Handler) SaveProviderOAuth(c echo.Context) error {
 	if key == "" {
 		return echo.NewHTTPError(http.StatusBadRequest, "Complete sign-in before saving")
 	}
+	if err := h.rejectConnectedProviderAccount(c.Request().Context(), cfg, p.ID); err != nil {
+		return err
+	}
 	if err = h.llmConfigRepo.SaveProviderSettings(c.Request().Context(), p.ID, p.Name, cfg, nil, "", fingerprint); err != nil {
 		return err
 	}
@@ -361,6 +367,42 @@ func (h *Handler) SaveProviderOAuth(c echo.Context) error {
 	h.refreshProviderForAction(c.Request().Context(), *p)
 	h.syncAccountUsage()
 	return providerActionSaved(c)
+}
+
+// Each signed-in account gets one provider card; its sign-in is already shared.
+func (h *Handler) rejectConnectedProviderAccount(ctx context.Context, cfg *models.LLMConfig, providerID string) error {
+	draft := cfg.PendingOAuthConnection
+	if draft == nil || (draft.ID == "" && strings.TrimSpace(draft.PrincipalHash) == "") {
+		return nil
+	}
+	cards, err := h.llmConfigRepo.ListProviderConnections(ctx)
+	if err != nil {
+		return err
+	}
+	for _, card := range cards {
+		if card.ID == providerID || card.Guest || card.Provider != cfg.Provider || card.AuthMethod != models.AuthMethodOAuth || card.PresetSlug != cfg.PresetSlug {
+			continue
+		}
+		other, err := h.llmConfigRepo.GetByID(ctx, card.ConfigID)
+		if err != nil {
+			return err
+		}
+		if other == nil || other.OAuthConnectionID == "" {
+			continue
+		}
+		same := other.OAuthConnectionID == draft.ID
+		if !same && draft.PrincipalHash != "" {
+			connection, err := h.llmConfigRepo.GetOAuthConnectionByID(ctx, other.OAuthConnectionID)
+			if err != nil {
+				return err
+			}
+			same = connection != nil && connection.PrincipalVerified && connection.PrincipalHash == draft.PrincipalHash
+		}
+		if same {
+			return echo.NewHTTPError(http.StatusConflict, fmt.Sprintf("This account is already connected as %s.", card.Name))
+		}
+	}
+	return nil
 }
 
 func (h *Handler) DeleteProvider(c echo.Context) error {
