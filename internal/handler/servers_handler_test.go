@@ -62,7 +62,7 @@ func fakeRemoteOV(t *testing.T, password string) (*httptest.Server, *atomic.Bool
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		e.ServeHTTP(w, r.WithContext(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID})))
+		e.ServeHTTP(w, r.WithContext(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})))
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)

@@ -661,8 +661,11 @@ func render(c echo.Context, status int, component templ.Component) error {
 
 		var servers []layout.RemoteServer
 		workspace := layout.WorkspaceProjectID(ctx, c.QueryParam("project_id"))
-		if !isHTMX(c) || models.IsAggregateProject(workspace) {
+		if !isHTMX(c) || models.IsAggregateProject(workspace) || c.Path() == "/tasks/new" {
 			servers = h.remoteServerGroups(ctx)
+		}
+		if c.Path() == "/tasks/new" {
+			ctx = layout.WithRemoteServers(ctx, servers)
 		}
 		if workspace == models.AllProjectsID {
 			projects, err := h.projectSvc.ListSelectorOptions(ctx)

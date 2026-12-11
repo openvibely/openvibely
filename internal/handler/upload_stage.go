@@ -126,11 +126,15 @@ var actStageUpload = defineAction("upload.stage", func(h *Handler, ctx context.C
 	}
 	return editProject(h, ctx, a.ProjectID)
 }, func(h *Handler, ctx context.Context, a stageUploadArgs) (struct{}, error) {
+	return stageUploadChunk(a, filecontent.UploadLimit(a.Name))
+})
+
+func stageUploadChunk(a stageUploadArgs, limit int64) (struct{}, error) {
 	path, err := stagedUploadPath(a.key(), a.Token, a.Name)
 	if err != nil {
 		return struct{}{}, err
 	}
-	if a.Offset+int64(len(a.Data)) > filecontent.UploadLimit(a.Name) {
+	if a.Offset < 0 || a.Offset > limit || int64(len(a.Data)) > limit-a.Offset {
 		return struct{}{}, statusErr(http.StatusRequestEntityTooLarge, "request body too large")
 	}
 	if a.Offset == 0 {
@@ -157,7 +161,7 @@ var actStageUpload = defineAction("upload.stage", func(h *Handler, ctx context.C
 	}
 	_, err = f.Write(a.Data)
 	return struct{}{}, err
-})
+}
 
 // stageUploads sends files bound for a remote task (or, before one exists, a
 // remote project) to its server in chunks. Local files are returned as is.

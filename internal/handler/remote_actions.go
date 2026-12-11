@@ -190,7 +190,15 @@ func viewTask(h *Handler, ctx context.Context, taskID string) (string, authz.Per
 }
 
 func editTask(h *Handler, ctx context.Context, taskID string) (string, authz.Permission, error) {
-	return h.taskActionOwner(ctx, taskID, authz.Edit)
+	project, permission, err := h.taskActionOwner(ctx, taskID, authz.Edit)
+	if err != nil {
+		return project, permission, err
+	}
+	move, err := h.taskRepo.GetTaskMove(ctx, taskID)
+	if err == nil && move != nil {
+		err = statusErr(http.StatusConflict, "This task is moving or has moved. Use the server switch to continue at its destination.")
+	}
+	return project, permission, err
 }
 
 // editProject authorizes an action on a project the caller named; the project

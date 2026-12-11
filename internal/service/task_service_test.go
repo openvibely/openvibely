@@ -4414,3 +4414,50 @@ func TestTaskService_RunTask_StoppingRejectionKeepsGoalPaused(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.TaskGoalStatusActive, goal.Status)
 }
+
+func TestTaskServiceBulkDeleteSkipsHandoff(t *testing.T) {
+	env := teststores.New(t)
+	ctx := context.Background()
+	task := &models.Task{ProjectID: "default", Title: "In-flight handoff", Category: models.CategoryCompleted, Status: models.StatusCompleted}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	_, err := env.Tasks.BeginTaskMove(ctx, task.ID, "cloud")
+	require.NoError(t, err)
+	ordinary := &models.Task{ProjectID: "default", Title: "Ordinary completed task", Category: models.CategoryCompleted, Status: models.StatusCompleted}
+	require.NoError(t, env.Tasks.Create(ctx, ordinary))
+	svc := NewTaskService(env.Tasks, env.Attachments, newTestWorkerService(t))
+	count, err := svc.DeleteAllCompleted(ctx, "default")
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+	kept, err := env.Tasks.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.NotNil(t, kept)
+}
+
+func TestTaskHandoffOrdinaryCleanupAfterRetirement(t *testing.T) {
+	env := teststores.New(t)
+	ctx := context.Background()
+	repo := createTestGitRepo(t)
+	project := &models.Project{Name: "handoff cleanup", RepoPath: repo}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	task := &models.Task{ProjectID: project.ID, Title: "Moved task", Category: models.CategoryCompleted, Status: models.StatusCompleted, WorktreeBranch: "task/cleanup-handoff"}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	task.WorktreePath = filepath.Join(repo, ".worktrees", "task_"+task.ID)
+	runGitTest(t, repo, "worktree", "add", "-b", task.WorktreeBranch, task.WorktreePath, "HEAD")
+	require.NoError(t, env.Tasks.Update(ctx, task))
+	move, err := env.Tasks.BeginTaskMove(ctx, task.ID, "cloud")
+	require.NoError(t, err)
+	ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
+	require.NoError(t, ws.CleanupMergedWorktrees(ctx))
+	_, err = os.Stat(task.WorktreePath)
+	require.NoError(t, err)
+	require.NoError(t, env.Tasks.FinishTaskMove(ctx, task.ID, move.ID, task.ID))
+	count, err := ws.CleanupOrphanedWorktrees(ctx)
+	require.NoError(t, err)
+	require.Zero(t, count)
+	require.NoError(t, env.Tasks.RetireTaskMove(ctx, task.ID, move.ID))
+	count, err = ws.CleanupOrphanedWorktrees(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+	_, err = os.Stat(task.WorktreePath)
+	require.True(t, os.IsNotExist(err))
+}

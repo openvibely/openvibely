@@ -1,0 +1,696 @@
+package handler
+
+import (
+	"archive/zip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remote"
+	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/repokey"
+	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/service/authz"
+)
+
+// Transfer archives have a separate limit from ordinary attachments.
+var actStageTaskMove = defineAction("task.move.stage", func(h *Handler, ctx context.Context, a stageUploadArgs) (string, authz.Permission, error) {
+	return editProject(h, ctx, a.ProjectID)
+}, func(h *Handler, ctx context.Context, a stageUploadArgs) (struct{}, error) {
+	if a.TaskID != "" || a.Name != "move.zip" {
+		return struct{}{}, statusErr(http.StatusBadRequest, "invalid task transfer upload")
+	}
+	return stageUploadChunk(a, taskMoveLimit)
+})
+
+type taskMoveArgs struct {
+	TaskID       string
+	Destination  string `remote:"raw"`
+	TransferID   string `remote:"raw"`
+	TargetTaskID string `remote:"raw"`
+	Offset       int64
+}
+type taskMoveExport struct {
+	Move   *models.TaskMove
+	Source remoteProjectSource
+	Size   int64
+}
+type taskMoveImportArgs struct {
+	ProjectID  string
+	Token      string
+	TransferID string `remote:"raw"`
+}
+type taskMoveResult struct {
+	TaskID     string `json:"task_id"`
+	TransferID string `json:"transfer_id" remote:"raw"`
+}
+
+func taskMoveOwner(h *Handler, ctx context.Context, a taskMoveArgs) (string, authz.Permission, error) {
+	return h.taskActionOwner(ctx, a.TaskID, authz.Edit)
+}
+func taskMovePath(id string) (string, error) {
+	if !isValidPendingAttachmentSessionID(id) {
+		return "", fmt.Errorf("Invalid transfer ID")
+	}
+	return filepath.Join(uploadsDir, "task-moves", id, "move.zip"), nil
+}
+
+var actPrepareTaskMove = defineAction("task.move.prepare", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (taskMoveExport, error) {
+	h.taskMoveMu.Lock()
+	defer h.taskMoveMu.Unlock()
+	var result taskMoveExport
+	task, err := h.taskRepo.GetByID(ctx, a.TaskID)
+	if err != nil {
+		return result, err
+	}
+	result.Source, err = actRemoteProjectSource(h, ctx, task.ProjectID)
+	if err != nil {
+		return result, err
+	}
+	result.Move, err = h.taskRepo.BeginTaskMove(ctx, a.TaskID, a.Destination)
+	if err != nil {
+		return result, statusErr(http.StatusConflict, err.Error())
+	}
+	if result.Move.State == "moved" {
+		return result, nil
+	}
+	path, err := taskMovePath(result.Move.ID)
+	if err != nil {
+		return result, err
+	}
+	if info, e := os.Stat(path); e == nil {
+		result.Size = info.Size()
+		return result, nil
+	}
+	// No target can import until an archive exists. Preparation failures can
+	// safely release the source; later failures retain it for an idempotent retry.
+	task, err = h.taskRepo.GetByID(ctx, a.TaskID)
+	if err != nil {
+		return result, err
+	}
+	if err = h.exportTaskMove(ctx, task, result.Move.ID, result.Source.RepoURL, path); err != nil {
+		_ = h.taskRepo.AbortTaskMove(context.WithoutCancel(ctx), a.TaskID, result.Move.ID)
+		return result, statusErr(http.StatusBadRequest, err.Error())
+	}
+	info, err := os.Stat(path)
+	if err == nil {
+		result.Size = info.Size()
+	}
+	return result, err
+})
+var actReadTaskMove = defineAction("task.move.read", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) ([]byte, error) {
+	move, err := h.taskRepo.GetTaskMove(ctx, a.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	if move == nil || move.ID != a.TransferID || a.Offset < 0 || a.Offset > taskMoveLimit {
+		return nil, statusErr(http.StatusBadRequest, "Invalid transfer")
+	}
+	path, err := taskMovePath(move.ID)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data := make([]byte, 256<<10)
+	n, err := f.ReadAt(data, a.Offset)
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return data[:n], err
+})
+var actFinishTaskMove = defineAction("task.move.finish", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (struct{}, error) {
+	err := h.taskRepo.FinishTaskMove(ctx, a.TaskID, a.TransferID, a.TargetTaskID)
+	if err == nil {
+		if path, e := taskMovePath(a.TransferID); e == nil {
+			_ = os.Remove(path)
+		}
+	}
+	return struct{}{}, err
+})
+
+// Final confirmation removes the source record rather than retaining a hidden
+// replica. Until then the frozen source and import receipt permit retries.
+var actRetireTaskMove = defineAction("task.move.retire", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (struct{}, error) {
+	return struct{}{}, h.taskRepo.RetireTaskMove(ctx, a.TaskID, a.TransferID)
+})
+var actAcknowledgeTaskMove = defineAction("task.move.acknowledge", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (struct{}, error) {
+	return struct{}{}, h.taskRepo.AcknowledgeTaskMoveImport(ctx, a.TaskID, a.TransferID)
+})
+
+var actImportTaskMove = defineAction("task.move.import", func(h *Handler, ctx context.Context, a taskMoveImportArgs) (string, authz.Permission, error) {
+	return editProject(h, ctx, a.ProjectID)
+}, func(h *Handler, ctx context.Context, a taskMoveImportArgs) (taskMoveResult, error) {
+	h.taskMoveMu.Lock()
+	defer h.taskMoveMu.Unlock()
+	result, err := h.importTaskMove(ctx, a)
+	if err != nil {
+		return result, statusErr(http.StatusBadRequest, err.Error())
+	}
+	return result, nil
+})
+
+func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, repoURL, path string) error {
+	if task.WorktreePath == "" {
+		return fmt.Errorf("This task has no checkout to transfer")
+	}
+	dir, err := os.MkdirTemp("", "ov-task-move-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	s := models.TaskMoveSnapshot{TransferID: id, Task: *task, RepoURL: repoURL}
+	if h.taskPullRequestRepo != nil {
+		s.PullRequest, err = h.taskPullRequestRepo.GetByTaskID(ctx, task.ID)
+		if err != nil {
+			return err
+		}
+	}
+	move, err := h.taskRepo.GetTaskMove(ctx, task.ID)
+	if err != nil {
+		return err
+	}
+	if move != nil {
+		s.Lineage = append(s.Lineage, move.Lineage...)
+		s.Lineage = append(s.Lineage, move.ID)
+	}
+	// Remote model IDs, command-line sessions and installation identities are
+	// not portable. The destination chooses its own configured default model.
+	s.Task.AgentID = nil
+	s.Task.AgentDefinitionID = nil
+	project, err := h.projectRepo.GetByID(ctx, task.ProjectID)
+	if err != nil {
+		return err
+	}
+	if project == nil {
+		return fmt.Errorf("Source project no longer exists")
+	}
+	err = service.WithRepositoryMutation(project.RepoPath, func() error { return snapshotTaskGit(ctx, task.WorktreePath, dir, &s) })
+	if err != nil {
+		return err
+	}
+
+	var historyBytes int
+	for offset := 0; ; {
+		turns, err := h.execRepo.ListByTaskChronologicalPage(ctx, task.ID, offset, 100)
+		if err != nil {
+			return err
+		}
+		if len(turns) == 0 {
+			break
+		}
+		ids := make([]string, len(turns))
+		for i := range turns {
+			ids[i] = turns[i].ID
+		}
+		replay, err := h.execRepo.ReplayMessagesByExecutionIDs(ctx, ids)
+		if err != nil {
+			return err
+		}
+		for _, turn := range turns {
+			turn.AgentConfigID = ""
+			turn.CliSessionID = ""
+			turn.DispatchID = ""
+			turn.AuthorUserID = ""
+			portable := models.TaskMoveExecution{Execution: turn, Replay: replay[turn.ID]}
+			encoded, err := json.Marshal(portable)
+			if err != nil {
+				return err
+			}
+			historyBytes += len(encoded)
+			if historyBytes > taskMoveLimit {
+				return fmt.Errorf("Task conversation exceeds the 100 MB transfer limit")
+			}
+			s.Executions = append(s.Executions, portable)
+		}
+		offset += len(turns)
+	}
+	s.Attachments, err = h.attachmentRepo.ListByTask(ctx, task.ID)
+	if err != nil {
+		return err
+	}
+	if h.chatAttachmentRepo != nil {
+		attachments, e := h.chatAttachmentRepo.ListByTask(ctx, task.ID)
+		if e != nil {
+			return e
+		}
+		for _, a := range attachments {
+			s.Attachments = append(s.Attachments, models.Attachment{ID: a.ID, TaskID: task.ID, ExecutionID: a.ExecutionID, FileName: a.FileName, FilePath: a.FilePath, FileSize: a.FileSize, MediaType: a.MediaType})
+		}
+	}
+	f, err := os.Create(filepath.Join(dir, "move.zip"))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	z := zip.NewWriter(f)
+	var total int64
+	add := func(name string, r io.Reader) error {
+		w, e := z.Create(name)
+		if e != nil {
+			return e
+		}
+		n, e := io.Copy(w, io.LimitReader(r, int64(taskMoveLimit)+1-total))
+		total += n
+		if total > taskMoveLimit {
+			return fmt.Errorf("Task transfer exceeds 100 MB; reduce large files or history before switching servers")
+		}
+		return e
+	}
+	addFile := func(name, path string) error {
+		f, e := os.Open(path)
+		if e != nil {
+			return e
+		}
+		defer f.Close()
+		info, e := f.Stat()
+		if e != nil {
+			return e
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("Cannot transfer non-regular attachment")
+		}
+		return add(name, f)
+	}
+	if err = addFile("code.bundle", filepath.Join(dir, "code.bundle")); err != nil {
+		return err
+	}
+	for i, a := range s.Attachments {
+		if err = addFile(fmt.Sprintf("attachments/%d", i), a.FilePath); err != nil {
+			return fmt.Errorf("Transfer attachment %s: %w", a.FileName, err)
+		}
+	}
+	metadata, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	if int64(len(metadata))+total > taskMoveLimit {
+		return fmt.Errorf("Task conversation exceeds the 100 MB transfer limit")
+	}
+	w, err := z.Create("metadata.json")
+	if err != nil {
+		return err
+	}
+	if _, err = w.Write(metadata); err != nil {
+		return err
+	}
+	if err = z.Close(); err != nil {
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	info, err := os.Stat(filepath.Join(dir, "move.zip"))
+	if err != nil {
+		return err
+	}
+	if info.Size() > taskMoveLimit {
+		return fmt.Errorf("Task transfer exceeds 100 MB")
+	}
+	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	// Copy to the destination filesystem, then publish atomically.
+	src, err := os.Open(filepath.Join(dir, "move.zip"))
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(path+".tmp", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(dst, src)
+	closeErr := dst.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if err = os.Rename(path+".tmp", path); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (taskMoveResult, error) {
+	var result taskMoveResult
+	if _, err := taskMovePath(a.TransferID); err != nil {
+		return result, err
+	}
+	if h.localServicesAllowed != nil && !h.localServicesAllowed() {
+		return result, statusErr(http.StatusConflict, "Local services are disabled on the destination")
+	}
+	path, err := stagedUploadPath(a.ProjectID, a.Token, "move.zip")
+	if err != nil {
+		return result, err
+	}
+	defer removeStagedUploads(a.ProjectID, []uploadFile{{Name: "move.zip", Token: a.Token}})
+	z, err := zip.OpenReader(path)
+	if err != nil {
+		return result, err
+	}
+	defer z.Close()
+	entries := map[string]*zip.File{}
+	var total uint64
+	for _, f := range z.File {
+		total += f.UncompressedSize64
+		if total > taskMoveLimit || f.UncompressedSize64 > taskMoveLimit {
+			return result, fmt.Errorf("Task transfer exceeds 100 MB")
+		}
+		if entries[f.Name] != nil {
+			return result, fmt.Errorf("Duplicate archive entry")
+		}
+		entries[f.Name] = f
+	}
+	read := func(name string) ([]byte, error) {
+		f := entries[name]
+		if f == nil {
+			return nil, fmt.Errorf("Missing transfer file %s", name)
+		}
+		r, e := f.Open()
+		if e != nil {
+			return nil, e
+		}
+		defer r.Close()
+		return io.ReadAll(io.LimitReader(r, taskMoveLimit+1))
+	}
+	metadata, err := read("metadata.json")
+	if err != nil {
+		return result, err
+	}
+	var s models.TaskMoveSnapshot
+	if err = json.Unmarshal(metadata, &s); err != nil {
+		return result, err
+	}
+	if !remoteid.IsEntityID(s.Task.ID) {
+		return result, fmt.Errorf("Invalid task identity")
+	}
+	if s.TransferID != a.TransferID {
+		return result, fmt.Errorf("Transfer identity mismatch")
+	}
+	project, err := h.projectRepo.GetByID(ctx, a.ProjectID)
+	if err != nil {
+		return result, err
+	}
+	if project == nil || project.RepoPath == "" {
+		return result, fmt.Errorf("Destination has no repository checkout")
+	}
+	if repokey.Normalize(s.RepoURL) == "" || repokey.Normalize(s.RepoURL) != repokey.For(project.RepoURL, project.RepoPath) {
+		return result, fmt.Errorf("Transfer repository does not match the destination project")
+	}
+	s.Task.ProjectID = a.ProjectID
+	destDir, err := filepath.Abs(filepath.Join(uploadsDir, "task-move-files", s.TransferID))
+	if err != nil {
+		return result, err
+	}
+	for i := range s.Attachments {
+		s.Attachments[i].ID = ""
+		s.Attachments[i].FilePath = filepath.Join(destDir, fmt.Sprint(i))
+	}
+	existing, err := h.taskRepo.GetByID(ctx, s.Task.ID)
+	if err != nil {
+		return result, err
+	}
+	repoRoot, err := filepath.Abs(project.RepoPath)
+	if err != nil {
+		return result, err
+	}
+	worktree := service.TaskWorktreePath(repoRoot, s.Task.ID)
+	branch := s.Task.WorktreeBranch
+	if branch == "" {
+		branch = service.TaskWorktreeBranch(&s.Task)
+	}
+	existingBranch := branch
+	if existing != nil && existing.WorktreePath != "" {
+		worktree = existing.WorktreePath
+	}
+	if existing != nil {
+		state, e := h.taskRepo.GetTaskMove(ctx, existing.ID)
+		if e != nil {
+			return result, e
+		}
+		if state == nil {
+			// An already completed import is an acknowledgement, not another
+			// checkout restore. It may have started work since a reply was lost.
+			imported, e := h.taskRepo.ImportTaskMove(ctx, s)
+			if e != nil {
+				return result, e
+			}
+			result.TaskID = imported.TaskID
+			return result, nil
+		}
+	}
+	// A retired task may have left its branch checked out in a follow-up
+	// directory. Locate that checkout before falling back to the initial path.
+	if found, e := findTaskMoveCheckout(ctx, repoRoot, s.Task.ID, branch); e != nil {
+		return result, e
+	} else if found != "" {
+		worktree = found
+	}
+	// Reuse only a checkout belonging to this task and repository. Its file
+	// contents are deliberately replaced by the incoming state.
+	if _, e := os.Stat(worktree); e == nil {
+		got, e := moveGit(ctx, worktree, nil, "symbolic-ref", "--short", "HEAD")
+		if e != nil {
+			return result, e
+		}
+		if existing != nil && existing.WorktreeBranch != "" {
+			if got != existing.WorktreeBranch {
+				return result, fmt.Errorf("Transfer checkout belongs to another branch")
+			}
+		} else if !strings.HasPrefix(got, "task/"+s.Task.ID[:8]+"-") {
+			return result, fmt.Errorf("Transfer checkout belongs to another task")
+		}
+		checkoutRoot, pathErr := filepath.EvalSymlinks(worktree)
+		repositoryRoot, repoErr := filepath.EvalSymlinks(repoRoot)
+		if pathErr != nil || repoErr != nil || checkoutRoot == repositoryRoot {
+			return result, fmt.Errorf("Transfer destination must be a task worktree, not the project checkout")
+		}
+		if err = verifyTaskCheckout(ctx, repoRoot, worktree); err != nil {
+			return result, err
+		}
+		existingBranch = got
+	} else if !os.IsNotExist(e) {
+		return result, e
+	}
+	imported, err := h.taskRepo.ImportTaskMove(ctx, s)
+	if err != nil {
+		return result, err
+	}
+	result.TaskID = imported.TaskID
+	if imported.Ready {
+		return result, nil
+	}
+	if err = os.MkdirAll(destDir, 0700); err != nil {
+		return result, err
+	}
+	for i := range s.Attachments {
+		data, e := read(fmt.Sprintf("attachments/%d", i))
+		if e != nil {
+			return result, e
+		}
+		if err = os.WriteFile(s.Attachments[i].FilePath, data, 0600); err != nil {
+			return result, err
+		}
+	}
+	bundle, err := read("code.bundle")
+	if err != nil {
+		return result, err
+	}
+	temp, err := os.CreateTemp("", "ov-task-bundle-")
+	if err != nil {
+		return result, err
+	}
+	defer os.Remove(temp.Name())
+	_, err = temp.Write(bundle)
+	closeErr := temp.Close()
+	if err != nil {
+		return result, err
+	}
+	if closeErr != nil {
+		return result, closeErr
+	}
+	err = service.WithRepositoryMutation(project.RepoPath, func() error { return restoreTaskGit(ctx, repoRoot, temp.Name(), worktree, branch, s, existingBranch) })
+	if err != nil {
+		return result, err
+	}
+	return result, h.taskRepo.FinishTaskMoveImport(ctx, imported.TaskID, a.TransferID, worktree, branch)
+}
+
+// moveTask hands off an idle task before its follow-up is submitted.
+func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (taskMoveResult, error) {
+	ctx = remote.WithServer(ctx, "")
+	task, err := h.taskRepo.GetByID(ctx, taskID)
+	if err != nil {
+		return taskMoveResult{}, actionHTTPError(err)
+	}
+	if task == nil {
+		return taskMoveResult{}, echo.NewHTTPError(404, "Task not found")
+	}
+	if err = h.requireActionProject(ctx, task.ProjectID, authz.Edit); err != nil {
+		return taskMoveResult{}, err
+	}
+	move, err := h.taskRepo.GetTaskMove(ctx, taskID)
+	if err != nil {
+		return taskMoveResult{}, actionHTTPError(err)
+	}
+	owner, _ := remoteid.ServerOf(taskID)
+	found := owner != "" && serverID == "local"
+	for _, server := range h.remoteServerGroups(ctx) {
+		if server.ID != owner && server.ID == serverID {
+			found = true
+		}
+	}
+	if !found {
+		return taskMoveResult{}, echo.NewHTTPError(400, "Select a connected destination server")
+	}
+	if move != nil && move.Destination != serverID {
+		return taskMoveResult{}, echo.NewHTTPError(http.StatusConflict, "Resume the current server switch before selecting another server")
+	}
+	if move != nil && move.State == "moved" {
+		return taskMoveResult{TaskID: move.TargetTaskID, TransferID: move.ID}, nil
+	}
+
+	if !models.IsTerminalStatus(task.Status) {
+		return taskMoveResult{}, echo.NewHTTPError(http.StatusConflict, "Wait for this task to finish or stop it before switching servers")
+	}
+	source, err := actRemoteProjectSource(h, ctx, task.ProjectID)
+	if err != nil {
+		return taskMoveResult{}, actionHTTPError(err)
+	}
+	var copied remoteProjectCopyResult
+	// Clone before freezing the source so missing Git credentials do not leave
+	// an otherwise usable local conversation locked.
+	if serverID == "local" {
+		if _, _, err = remoteProjectCopyOwner(h, ctx, source); err != nil {
+			return taskMoveResult{}, actionHTTPError(err)
+		}
+		copied, err = h.cloneRemoteProject(ctx, source)
+	} else {
+		err = h.remoteHub().Act(ctx, serverID, "project.clone_copy", source, &copied)
+	}
+	if err != nil {
+		return taskMoveResult{}, actionHTTPError(err)
+	}
+	exported, err := actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, Destination: serverID})
+	if err != nil {
+		return taskMoveResult{}, actionHTTPError(err)
+	}
+	if exported.Move.State == "moved" {
+		return taskMoveResult{TaskID: exported.Move.TargetTaskID, TransferID: exported.Move.ID}, nil
+	}
+	token := generateSessionID()
+	for offset := int64(0); offset < exported.Size; {
+		data, e := actReadTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, TransferID: exported.Move.ID, Offset: offset})
+		if e != nil {
+			return taskMoveResult{}, actionHTTPError(e)
+		}
+		if len(data) == 0 {
+			return taskMoveResult{}, echo.NewHTTPError(502, "Transfer interrupted; retry the server switch")
+		}
+		_, e = actStageTaskMove(h, ctx, stageUploadArgs{ProjectID: copied.ProjectID, Token: token, Name: "move.zip", Offset: offset, Data: data})
+		if e != nil {
+			return taskMoveResult{}, actionHTTPError(e)
+		}
+		offset += int64(len(data))
+	}
+	imported, err := actImportTaskMove(h, ctx, taskMoveImportArgs{ProjectID: copied.ProjectID, Token: token, TransferID: exported.Move.ID})
+	if err != nil {
+		return taskMoveResult{}, actionHTTPError(err)
+	}
+	_, err = actFinishTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, TransferID: exported.Move.ID, TargetTaskID: imported.TaskID})
+	if err != nil {
+		return taskMoveResult{}, actionHTTPError(err)
+	}
+	if serverID != "local" {
+		h.remoteSessions.serverChanged(principalUserID(ctx), serverID)
+	}
+	imported.TransferID = exported.Move.ID
+	return imported, nil
+}
+
+func (h *Handler) taskMoveBoundary(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		method := c.Request().Method
+		if id := c.Param("taskId"); id != "" && method != http.MethodGet && method != http.MethodHead && !(c.Path() == "/tasks/:taskId/thread" && c.FormValue("server_id") != "") && c.Path() != "/tasks/:taskId/changes/live" {
+			move, err := h.taskRepo.GetTaskMove(c.Request().Context(), id)
+			if err != nil {
+				return actionHTTPError(err)
+			}
+			if move != nil {
+				if _, _, err := editTask(h, c.Request().Context(), id); err != nil {
+					return actionHTTPError(err)
+				}
+			}
+		}
+		return next(c)
+	}
+}
+
+// The destination consumes the handoff's initial prompt at most once. A lost
+// response must not turn a retry of the source Send into a second execution.
+type taskMoveSendArgs struct {
+	Send       threadSendArgs
+	TransferID string `remote:"raw"`
+}
+type taskMoveSendResult struct{ Accepted bool }
+
+var actSendTaskMove = defineAction("task.move.send", func(h *Handler, ctx context.Context, a taskMoveSendArgs) (string, authz.Permission, error) {
+	return h.taskActionOwner(ctx, a.Send.TaskID, authz.Edit)
+}, func(h *Handler, ctx context.Context, a taskMoveSendArgs) (taskMoveSendResult, error) {
+	claimed, err := h.taskRepo.ClaimTaskMoveFollowup(ctx, a.Send.TaskID, a.TransferID)
+	if err != nil || !claimed {
+		return taskMoveSendResult{}, err
+	}
+	result, err := actThreadSend(h, ctx, a.Send)
+	return taskMoveSendResult{Accepted: err == nil && (result.Execution != nil || result.Queued != nil || result.Swarm)}, err
+})
+
+func (h *Handler) sendTaskOnServer(c echo.Context) error {
+	if strings.TrimSpace(c.FormValue("message")) == "" {
+		return echo.NewHTTPError(400, "Message is required")
+	}
+	if c.FormValue("attachment_session_id") != "" {
+		return echo.NewHTTPError(409, "Send or remove draft attachments before switching servers")
+	}
+	ctx := remote.WithServer(h.actionCtx(c), "")
+	moved, err := h.moveTask(ctx, c.Param("taskId"), c.FormValue("server_id"))
+	if err != nil {
+		return err
+	}
+	// Render no old-server fragments: navigation loads controls with the existing
+	// destination-qualified IDs, while the current conversation remains visible.
+	c.Response().Header().Set("HX-Reswap", "none")
+	c.Response().Header().Set("X-Task-Handoff-URL", "/tasks/"+url.PathEscape(moved.TaskID)+"?tab=chat")
+	result, err := actSendTaskMove(h, ctx, taskMoveSendArgs{Send: threadSendArgs{
+		TaskRef: TaskRef{TaskID: moved.TaskID}, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"), Effort: parseEffortForm(c),
+	}, TransferID: moved.TransferID})
+	// Import completion was confirmed before submitting the prompt. Even if
+	// prompt admission fails, the destination owns the task and the source can
+	// relinquish it. A late retry at the old address cannot execute it again.
+	if _, retireErr := actRetireTaskMove(h, ctx, taskMoveArgs{TaskID: c.Param("taskId"), TransferID: moved.TransferID}); retireErr == nil {
+		// A lost final acknowledgement leaves only a temporary import receipt,
+		// never a second task record on the source.
+		_, _ = actAcknowledgeTaskMove(h, ctx, taskMoveArgs{TaskID: moved.TaskID, TransferID: moved.TransferID})
+	}
+	if err != nil || !result.Accepted {
+		setHTMXToast(c, "The task has moved. Check its conversation before sending again; your draft is kept.", "failed")
+	} else {
+		c.Response().Header().Set("X-Task-Handoff-Accepted", "true")
+	}
+	return c.NoContent(http.StatusOK)
+}
