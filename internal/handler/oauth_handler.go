@@ -946,6 +946,9 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 		return 0, fmt.Errorf("invalid custom OAuth token URL: %w", err)
 	}
 	customHTTPClient := llmcustomauth.NewHTTPClient(httpclient.OAuthTimeout, cfg.AllowPrivateEndpoints)
+	if h.managedAccountClient != nil && flow.TokenURL == managedinference.Origin+"/oauth/token" {
+		customHTTPClient = h.managedAccountClient
+	}
 	resp, err := httpretry.DoRequest(customHTTPClient, req)
 	if err != nil {
 		return 0, err

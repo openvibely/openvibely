@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
@@ -69,6 +70,29 @@ func TestManagedAccountEmailSave(t *testing.T) {
 	saved, err = env.LLMConfigs.GetByID(ctx, cfg.ID)
 	require.NoError(t, err)
 	require.Equal(t, "a@example.com", saved.OAuthProviderDisplayName)
+}
+
+func TestManagedReconnectSavesAccountEmail(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+	h, _, repo := setupTestHandler(t)
+	ctx := context.Background()
+	cfg := &models.LLMConfig{Name: "OV account", Provider: models.ProviderOpenAICompatible, Model: "test"}
+	managedinference.Configure(cfg)
+	cfg.OAuthAccessToken = "ovi_old"
+	require.NoError(t, repo.Create(ctx, cfg))
+	require.NotEmpty(t, cfg.OAuthConnectionID)
+	h.managedAccountClient = &http.Client{Transport: managedBalanceTransport(func(r *http.Request) (*http.Response, error) {
+		require.Equal(t, "https://openvibely.ai/oauth/token", r.URL.String())
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"access_token":"ovi_new","refresh_token":"refresh","expires_in":900,"account_id":"account-a","account_email":"owner@example.com","workspace":null}`))}, nil
+	})}
+	flow := &oauthPendingFlow{ConfigID: cfg.ID, ConnectionID: cfg.OAuthConnectionID, ConfigRevision: cfg.OAuthConfigRevision, Provider: cfg.Provider, TokenURL: cfg.OAuthTokenURL, ClientID: cfg.OAuthClientID, CustomConfig: cfg.CustomAuthConfigJSON, ActorUserID: models.BootstrapUserID}
+	_, err := h.exchangeCustomOAuthCodeAndSaveTokens(flow, "code")
+	require.NoError(t, err)
+	saved, err := repo.GetByID(ctx, cfg.ID)
+	require.NoError(t, err)
+	require.Equal(t, "ovi_new", saved.OAuthAccessToken)
+	require.Equal(t, "account-a", saved.OAuthAccountID)
+	require.Equal(t, "owner@example.com", saved.OAuthProviderDisplayName)
 }
 
 type managedBalanceTransport func(*http.Request) (*http.Response, error)
