@@ -79,6 +79,7 @@ type TokenSet struct {
 	Workspace        *Workspace
 	WorkspacePresent bool
 	AccountID        string
+	AccountEmail     string
 	AccessToken      string
 	RefreshToken     string
 	ExpiresAt        int64
@@ -417,6 +418,7 @@ func DecodeTokenResponse(body io.Reader, cfg Config, previousRefreshToken string
 	}
 	tokens := TokenSet{AccountID: stringValueAt(payload, "account_id"), AccessToken: accessToken, RefreshToken: refreshToken, ExpiresAt: expiresAt}
 	if fields, ok := payload.(map[string]any); ok && cfg.RefreshURL == "https://openvibely.ai/oauth/token" {
+		tokens.AccountEmail = strings.TrimSpace(stringValueAt(payload, "account_email"))
 		if workspace, present := fields["workspace"]; present {
 			tokens.WorkspacePresent = true
 			if workspace != nil {
