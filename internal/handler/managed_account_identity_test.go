@@ -66,7 +66,7 @@ func TestManagedBalanceUsesValidTokenWithoutRefresh(t *testing.T) {
 				calls++
 				require.Equal(t, "https://openvibely.ai/inference/v1/balance", r.URL.String())
 				require.Equal(t, "Bearer valid-token", r.Header.Get("Authorization"))
-				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"account_id":"balance-account","balance":{"included_micro_usd":1234567}}`))}, nil
+				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"account_id":"balance-account","account_email":" user@example.com ","balance":{"included_micro_usd":1234567}}`))}, nil
 			})}
 			account, err := h.managedInferenceBalanceWithClient(ctx, cfg, client)
 			require.NoError(t, err)
@@ -75,6 +75,7 @@ func TestManagedBalanceUsesValidTokenWithoutRefresh(t *testing.T) {
 			saved, err := env.LLMConfigs.GetByID(ctx, cfg.ID)
 			require.NoError(t, err)
 			require.Equal(t, "balance-account", saved.OAuthAccountID)
+			require.Equal(t, "user@example.com", saved.OAuthProviderDisplayName)
 			require.Equal(t, "valid-token", saved.OAuthAccessToken)
 		})
 	}

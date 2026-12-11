@@ -207,7 +207,7 @@ func TestManagedSharedOAuthDraftSaveAndReuse(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &setup))
 	t.Cleanup(func() { removeModelOAuthSetup(setup.SessionID) })
-	require.NoError(t, h.finishModelOAuthSetup(setup.SessionID, "access", "refresh", 0, "", "ov-account"))
+	require.NoError(t, h.finishModelOAuthSetup(setup.SessionID, "access", "refresh", 0, "", "ov-account", "ov@example.com", ""))
 	form.Set("oauth_setup_session", setup.SessionID)
 	rec = post("/models", form)
 	require.Equal(t, 200, rec.Code, rec.Body.String())
@@ -217,6 +217,7 @@ func TestManagedSharedOAuthDraftSaveAndReuse(t *testing.T) {
 	first, err := repo.GetByID(t.Context(), saved["id"])
 	require.NoError(t, err)
 	require.Equal(t, "access", first.OAuthAccessToken)
+	require.Equal(t, "ov@example.com", first.OAuthProviderDisplayName)
 	form.Del("oauth_setup_session")
 	form.Set("oauth_connection_id", first.OAuthConnectionID)
 	form.Set("name", "OV two")
