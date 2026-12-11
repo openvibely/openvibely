@@ -279,3 +279,29 @@ func (r *TaskRepo) ClaimTaskMoveFollowup(ctx context.Context, taskID, transferID
 	n, err := result.RowsAffected()
 	return n == 1, err
 }
+
+// RetireTaskMove removes the source only after the destination has confirmed
+// receipt. Keep its worktree on disk; ordinary cleanup may remove it later.
+func (r *TaskRepo) RetireTaskMove(ctx context.Context, taskID, transferID string) error {
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		var project string
+		if err := tx.QueryRowContext(ctx, `SELECT t.project_id FROM tasks t JOIN task_moves m ON m.task_id=t.id WHERE t.id=? AND m.id=? AND m.state='moved'`, taskID, transferID).Scan(&project); err != nil {
+			return err
+		}
+		if err := requireProjectMutation(ctx, tx, project, false); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM task_moves WHERE task_id=? AND id=?`, taskID, transferID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE id=?`, taskID)
+		return err
+	})
+}
+
+// AcknowledgeTaskMoveImport discards the retry receipt once the source confirms
+// that it has relinquished the task. The active task itself remains untouched.
+func (r *TaskRepo) AcknowledgeTaskMoveImport(ctx context.Context, taskID, transferID string) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM task_move_imports WHERE task_id=? AND transfer_id=? AND ready=1`, taskID, transferID)
+	return err
+}

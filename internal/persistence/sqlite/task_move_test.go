@@ -116,3 +116,39 @@ func TestTaskMoveReturnRequiresLatestLineage(t *testing.T) {
 	_, err = repo.ImportTaskMove(ctx, snapshot)
 	require.ErrorContains(t, err, "stale")
 }
+
+func TestTaskMoveRetirementRequiresConfirmedTransfer(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	repo := NewTaskRepo(db, nil)
+	task := &models.Task{ProjectID: "default", Title: "Retirement", Category: models.CategoryCompleted, Status: models.StatusCompleted}
+	require.NoError(t, repo.Create(ctx, task))
+	move, err := repo.BeginTaskMove(ctx, task.ID, "cloud")
+	require.NoError(t, err)
+	require.Error(t, repo.RetireTaskMove(ctx, task.ID, move.ID))
+	_, err = db.Exec(`DELETE FROM tasks WHERE id=?`, task.ID)
+	require.ErrorContains(t, err, "transfer is not finished")
+	require.NoError(t, repo.FinishTaskMove(ctx, task.ID, move.ID, task.ID))
+	require.Error(t, repo.RetireTaskMove(ctx, task.ID, persistence.NewID()))
+	require.NoError(t, repo.RetireTaskMove(ctx, task.ID, move.ID))
+	gone, err := repo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Nil(t, gone)
+	receipt, err := repo.GetTaskMove(ctx, task.ID)
+	require.NoError(t, err)
+	require.Nil(t, receipt)
+	snapshot := models.TaskMoveSnapshot{TransferID: persistence.NewID(), Task: *task}
+	imported, err := repo.ImportTaskMove(ctx, snapshot)
+	require.NoError(t, err)
+	require.Equal(t, task.ID, imported.TaskID)
+	_, err = db.Exec(`DELETE FROM tasks WHERE id=?`, task.ID)
+	require.ErrorContains(t, err, "transfer is not finished")
+	require.NoError(t, repo.FinishTaskMoveImport(ctx, task.ID, snapshot.TransferID, "/new/worktree", "task/return"))
+	require.NoError(t, repo.AcknowledgeTaskMoveImport(ctx, task.ID, snapshot.TransferID))
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_move_imports WHERE task_id=?`, task.ID).Scan(&count))
+	require.Zero(t, count)
+	restored, err := repo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.NotNil(t, restored)
+}

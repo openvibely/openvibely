@@ -44,7 +44,15 @@ WHEN EXISTS(SELECT 1 FROM task_move_imports WHERE task_id=NEW.task_id AND ready=
 BEGIN SELECT RAISE(ABORT, 'Task transfer is not finished. Retry the server switch.'); END;
 -- +goose StatementEnd
 
+-- +goose StatementBegin
+CREATE TRIGGER task_move_no_delete BEFORE DELETE ON tasks
+WHEN EXISTS(SELECT 1 FROM task_moves WHERE task_id=OLD.id)
+ OR EXISTS(SELECT 1 FROM task_move_imports WHERE task_id=OLD.id AND ready=0)
+BEGIN SELECT RAISE(ABORT, 'Task transfer is not finished. Retry the server switch.'); END;
+-- +goose StatementEnd
+
 -- +goose Down
+DROP TRIGGER task_move_no_delete;
 DROP TRIGGER task_move_import_no_input;
 DROP TRIGGER task_move_import_no_execution;
 DROP TRIGGER task_move_no_input;

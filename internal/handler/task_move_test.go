@@ -124,8 +124,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.Nil(t, untouched)
 	failClone = false
 	// Fail after the destination has imported history, then retry the same transfer.
-	obstruction := filepath.Join(target, ".worktrees")
-	require.NoError(t, os.WriteFile(obstruction, []byte("blocked checkout directory"), 0600))
+	moveTestGit(t, target, "update-ref", "refs/heads/task", "HEAD")
 	rec = httptest.NewRecorder()
 	rec = moveRequest(t, h, ctx, task.ID, sid)
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
@@ -145,7 +144,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+remoteid.ID(sid, receiving.ID)+"/thread", url.Values{"message": {"Not ready yet"}}))
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
-	require.NoError(t, os.Remove(obstruction))
+	moveTestGit(t, target, "update-ref", "-d", "refs/heads/task")
 	var result taskMoveResult
 	for i := 0; i < 2; i++ {
 		rec = httptest.NewRecorder()
@@ -182,6 +181,24 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "attachment content", string(data))
 	require.Equal(t, turns[0].ID, attachments[0].ExecutionID)
+	// A lost import reply must acknowledge the existing import even if the
+	// destination has since changed; it must never restore the old bundle again.
+	archive := filepath.Join(t.TempDir(), "retry.zip")
+	require.NoError(t, h.exportTaskMove(ctx, task, result.TransferID, project.RepoURL, archive))
+	packageData, err := os.ReadFile(archive)
+	require.NoError(t, err)
+	token := generateSessionID()
+	_, err = actStageTaskMove(owner, ctx, stageUploadArgs{ProjectID: imported.ProjectID, Token: token, Name: "move.zip", Data: packageData})
+	require.NoError(t, err)
+	newWork := filepath.Join(imported.WorktreePath, "after-import.txt")
+	require.NoError(t, os.WriteFile(newWork, []byte("keep this work"), 0600))
+	ack, err := actImportTaskMove(owner, ctx, taskMoveImportArgs{ProjectID: imported.ProjectID, Token: token, TransferID: result.TransferID})
+	require.NoError(t, err)
+	require.Equal(t, imported.ID, ack.TaskID)
+	preservedImportWork, err := os.ReadFile(newWork)
+	require.NoError(t, err)
+	require.Equal(t, "keep this work", string(preservedImportWork))
+	require.NoError(t, os.Remove(newWork))
 	move, err := h.taskRepo.GetTaskMove(ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, "moved", move.State)
@@ -225,7 +242,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.Equal(t, "/tasks/"+result.TaskID+"?tab=chat", rec.Header().Get("X-Task-Handoff-URL"))
 	retry := httptest.NewRecorder()
 	e.ServeHTTP(retry, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Continue on the cloud"}, "server_id": {sid}}))
-	require.Equal(t, 200, retry.Code, retry.Body.String())
+	require.Equal(t, http.StatusNotFound, retry.Code, retry.Body.String())
 	require.Empty(t, retry.Header().Get("X-Task-Handoff-Accepted"))
 	require.Eventually(t, func() bool { return mock.CallCount() == 1 }, 5*time.Second, 20*time.Millisecond)
 	require.Equal(t, imported.WorktreePath, mock.LastCall().WorkDir)
@@ -257,19 +274,11 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 		t.Fatal("existing local repository should be reused")
 		return "", "", nil
 	}})
-	// Independent edits in the inactive local checkout must never be overwritten.
-	originalFile, err := os.ReadFile(filepath.Join(source, "file.txt"))
+	// The source record has been retired. Returning creates a new local
+	// checkout from the remote bundle, without depending on the old directory.
+	retired, err := h.taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(source, "file.txt"), []byte("independent local edit"), 0600))
-	rec = httptest.NewRecorder()
-	rec = moveRequest(t, h, ctx, result.TaskID, "local")
-	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	require.Contains(t, rec.Body.String(), "changed independently")
-	unchanged, err := os.ReadFile(filepath.Join(source, "file.txt"))
-	require.NoError(t, err)
-	require.Equal(t, "independent local edit", string(unchanged))
-	require.NoError(t, os.WriteFile(filepath.Join(source, "file.txt"), originalFile, 0600))
-	rec = httptest.NewRecorder()
+	require.Nil(t, retired)
 	rec = moveRequest(t, h, ctx, result.TaskID, "local")
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	var returned taskMoveResult
@@ -279,7 +288,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	back, err := h.taskRepo.GetByID(ctx, returned.TaskID)
 	require.NoError(t, err)
 	require.Equal(t, task.ID, back.ID)
-	require.Equal(t, task.WorktreePath, back.WorktreePath)
+	require.Equal(t, filepath.Join(source, ".worktrees", "task_"+task.ID), back.WorktreePath)
 	require.Equal(t, project.ID, back.ProjectID)
 	require.Equal(t, moveTestGit(t, imported.WorktreePath, "status", "--porcelain"), moveTestGit(t, back.WorktreePath, "status", "--porcelain"))
 	data, err = os.ReadFile(filepath.Join(back.WorktreePath, "cloud-work.txt"))
@@ -291,15 +300,50 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	localTasks, err = h.taskRepo.ListByProject(ctx, project.ID, "")
 	require.NoError(t, err)
 	require.Len(t, localTasks, 1)
+	_, err = actRetireTaskMove(h, ctx, taskMoveArgs{TaskID: result.TaskID, TransferID: returned.TransferID})
+	require.NoError(t, err)
+	_, err = actAcknowledgeTaskMove(h, ctx, taskMoveArgs{TaskID: returned.TaskID, TransferID: returned.TransferID})
+	require.NoError(t, err)
 	remoteTasks, err = owner.taskRepo.ListByProject(ctx, imported.ProjectID, "")
 	require.NoError(t, err)
 	require.Empty(t, remoteTasks)
-	// A further handoff keeps the same identity again.
+	// A leftover checkout is optional, but independent changes must still be
+	// protected when that directory exists without a source task record.
+	priorFile, err := os.ReadFile(filepath.Join(imported.WorktreePath, "file.txt"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(imported.WorktreePath, "file.txt"), []byte("independent edit"), 0600))
+	rec = moveRequest(t, h, ctx, task.ID, sid)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "changed independently")
+	preserved, err := os.ReadFile(filepath.Join(imported.WorktreePath, "file.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "independent edit", string(preserved))
+	require.NoError(t, os.WriteFile(filepath.Join(imported.WorktreePath, "file.txt"), priorFile, 0600))
+	// Retrying the handoff keeps the same identity again.
 	rec = httptest.NewRecorder()
 	rec = moveRequest(t, h, ctx, task.ID, sid)
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
 	require.Equal(t, task.ID, remoteid.Strip(sid, result.TaskID))
+	_, err = actRetireTaskMove(h, ctx, taskMoveArgs{TaskID: task.ID, TransferID: result.TransferID})
+	require.NoError(t, err)
+	_, err = actAcknowledgeTaskMove(h, ctx, taskMoveArgs{TaskID: result.TaskID, TransferID: result.TransferID})
+	require.NoError(t, err)
+	// Simulate removal of the abandoned local checkout. The next return must
+	// recreate it from the current remote bundle, preserving history and files.
+	moveTestGit(t, source, "worktree", "remove", "--force", back.WorktreePath)
+	rec = moveRequest(t, h, ctx, result.TaskID, "local")
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &returned))
+	back, err = h.taskRepo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(source, ".worktrees", "task_"+task.ID), back.WorktreePath)
+	data, err = os.ReadFile(filepath.Join(back.WorktreePath, "cloud-work.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "created remotely", string(data))
+	returnedHistory, err = h.execRepo.ListByTaskChronological(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, returnedHistory, 2)
 }
 
 func TestTaskMoveRejectsRunningAndReleasesFailedSnapshot(t *testing.T) {
@@ -486,7 +530,7 @@ func TestTaskMoveSingleSendFromRemoteToLocal(t *testing.T) {
 	// Retrying the old transport address never admits the prompt twice.
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"message": {"Continue locally"}, "server_id": {"local"}, "agent_id": {agent.ID}}))
-	require.Equal(t, 200, rec.Code, rec.Body.String())
+	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 	require.Empty(t, rec.Header().Get("X-Task-Handoff-Accepted"))
 	turns, err = h.execRepo.ListByTaskChronological(ctx, task.ID)
 	require.NoError(t, err)
