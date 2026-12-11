@@ -2261,7 +2261,7 @@ func TestMigrations_TaskConstraints(t *testing.T) {
 	}
 
 	// Custom tags are allowed by migration 229.
-	_, err = db.Exec(`INSERT INTO tasks (id, project_id, title, tag) VALUES ('t3', 'test-proj', 'Test 3', 'docs/security')`)
+	_, err = db.Exec(`INSERT INTO tasks (id, project_id, title, tag) VALUES ('custom-tag-task', 'test-proj', 'Test 3', 'docs/security')`)
 	if err != nil {
 		t.Fatalf("expected custom tag insert to succeed: %v", err)
 	}
