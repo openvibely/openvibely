@@ -175,10 +175,25 @@ func (h *Handler) saveManagedAccountID(ctx context.Context, agent *models.LLMCon
 
 func (h *Handler) saveManagedAccountEmail(ctx context.Context, agent *models.LLMConfig, email string) error {
 	email = strings.TrimSpace(email)
-	if agent == nil || agent.PresetSlug != "openvibely" || agent.AuthMethod != models.AuthMethodOAuth || agent.ID == "" || agent.OAuthConnectionID == "" || email == "" || email == agent.OAuthProviderDisplayName {
+	if agent == nil || agent.PresetSlug != "openvibely" || agent.AuthMethod != models.AuthMethodOAuth || agent.ID == "" || agent.OAuthConnectionID == "" {
 		return nil
 	}
-	updated, err := h.llmConfigRepo.UpdateLinkedOAuthConnectionProfileIfRevision(ctx, agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision, models.ProviderOpenAICompatible, agent.OAuthAccountID, email, "")
+	principal := managedPrincipalHash(agent.OAuthAccountID)
+	if principal == "" {
+		return nil
+	}
+	connection, err := h.llmConfigRepo.GetOAuthConnectionByID(ctx, agent.OAuthConnectionID)
+	if err != nil || connection == nil {
+		return err
+	}
+	if email == "" {
+		email = connection.ProviderDisplayName
+	}
+	if email == connection.ProviderDisplayName && connection.PrincipalHash == principal && connection.PrincipalVerified {
+		agent.OAuthProviderDisplayName = email
+		return nil
+	}
+	updated, err := h.llmConfigRepo.UpdateLinkedOAuthConnectionProfileIfRevision(ctx, agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision, models.ProviderOpenAICompatible, agent.OAuthAccountID, email, principal)
 	if err != nil {
 		return err
 	}
