@@ -20,6 +20,16 @@ import (
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
+// Transfer archives have a separate limit from ordinary attachments.
+var actStageTaskMove = defineAction("task.move.stage", func(h *Handler, ctx context.Context, a stageUploadArgs) (string, authz.Permission, error) {
+	return editProject(h, ctx, a.ProjectID)
+}, func(h *Handler, ctx context.Context, a stageUploadArgs) (struct{}, error) {
+	if a.TaskID != "" || a.Name != "move.zip" {
+		return struct{}{}, statusErr(http.StatusBadRequest, "invalid task transfer upload")
+	}
+	return stageUploadChunk(a, taskMoveLimit)
+})
+
 type taskMoveArgs struct {
 	TaskID       string
 	Destination  string `remote:"raw"`
@@ -558,7 +568,7 @@ func (h *Handler) TaskMove(c echo.Context) error {
 		if len(data) == 0 {
 			return echo.NewHTTPError(502, "Transfer interrupted; retry the server switch")
 		}
-		_, e = actStageUpload(h, ctx, stageUploadArgs{ProjectID: copied.ProjectID, Token: token, Name: "move.zip", Offset: offset, Data: data})
+		_, e = actStageTaskMove(h, ctx, stageUploadArgs{ProjectID: copied.ProjectID, Token: token, Name: "move.zip", Offset: offset, Data: data})
 		if e != nil {
 			return actionHTTPError(e)
 		}

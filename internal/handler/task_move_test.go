@@ -383,3 +383,34 @@ func TestTaskMoveStableRouteForTaskCreatedRemotely(t *testing.T) {
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.Equal(t, remoteid.ID(sid, task.ID), rec.Body.String())
 }
+
+func TestTaskMoveUploadLimit(t *testing.T) {
+	h, _ := setupHubHandler(t)
+	previousUploads := uploadsDir
+	uploadsDir = t.TempDir()
+	t.Cleanup(func() { uploadsDir = previousUploads })
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	project := createProject(t, h, "Transfer upload limit")
+	args := stageUploadArgs{ProjectID: project.ID, Token: generateSessionID(), Name: "move.zip", Data: []byte("x")}
+	_, err := actStageTaskMove(h, ctx, args)
+	require.NoError(t, err)
+	path, err := stagedUploadPath(project.ID, args.Token, args.Name)
+	require.NoError(t, err)
+	// Sparse files exercise chunk offsets at both limits without a 100 MB fixture.
+	require.NoError(t, os.Truncate(path, 25<<20))
+	args.Offset = 25 << 20
+	_, err = actStageTaskMove(h, ctx, args)
+	require.NoError(t, err, "task transfers must cross the ordinary attachment limit")
+	_, err = actStageUpload(h, ctx, args)
+	require.ErrorContains(t, err, "request body too large", "ordinary uploads retain their 25 MB limit, even for move.zip")
+	require.NoError(t, os.Truncate(path, taskMoveLimit-1))
+	args.Offset = taskMoveLimit - 1
+	_, err = actStageTaskMove(h, ctx, args)
+	require.NoError(t, err, "exactly 100 MB is allowed")
+	args.Offset = taskMoveLimit
+	_, err = actStageTaskMove(h, ctx, args)
+	require.ErrorContains(t, err, "request body too large")
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, int64(taskMoveLimit), info.Size(), "rejected chunks must not be written")
+}
