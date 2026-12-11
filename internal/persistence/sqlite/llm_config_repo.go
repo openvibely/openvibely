@@ -880,6 +880,16 @@ func (r *LLMConfigRepo) Create(ctx context.Context, a *models.LLMConfig) error {
 		return err
 	}
 
+	if err := r.createConfigTx(ctx, tx, a); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit create model config tx: %w", err)
+	}
+	return nil
+}
+
+func (r *LLMConfigRepo) createConfigTx(ctx context.Context, tx *manualTx, a *models.LLMConfig) error {
 	name, err := validateLLMConfigNameAvailableTx(ctx, tx, a.Name, "")
 	if err != nil {
 		return err
@@ -939,13 +949,7 @@ func (r *LLMConfigRepo) Create(ctx context.Context, a *models.LLMConfig) error {
 	if err := applyPendingModelOAuthTx(ctx, tx, a); err != nil {
 		return err
 	}
-	if err := r.ensureDefaultModelTx(ctx, tx); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit create model config tx: %w", err)
-	}
-	return nil
+	return r.ensureDefaultModelTx(ctx, tx)
 }
 
 // SetDefault changes only model selection, without rewriting hydrated credentials.

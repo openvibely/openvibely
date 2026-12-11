@@ -237,9 +237,6 @@ func (h *Handler) SaveProviderSettings(c echo.Context) error {
 		if err != nil {
 			return err
 		}
-		if err = h.rejectConnectedProviderAccount(ctx, cfg, p.ID); err != nil {
-			return err
-		}
 		changed = cfg
 	}
 	if cfg.AuthMethod == models.AuthMethodAPIKey && cfg.PresetSlug != "openvibely" && (switching || c.FormValue("api_key_changed") == "true") {
@@ -264,7 +261,7 @@ func (h *Handler) SaveProviderSettings(c echo.Context) error {
 		changed = cfg
 	}
 	if err = h.llmConfigRepo.SaveProviderSettings(ctx, p.ID, c.FormValue("name"), changed, edits, c.FormValue("default_id"), fingerprint); err != nil {
-		return echo.NewHTTPError(400, err.Error())
+		return providerAccountSaveError(err, http.StatusBadRequest)
 	}
 	if setupKey != "" {
 		removeModelOAuthSetup(setupKey)

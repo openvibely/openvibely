@@ -11,6 +11,45 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestConcurrentProviderCreatesForSameAccount(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewTestDB(t)
+	repo := NewLLMConfigRepo(db)
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, name := range []string{"First", "Second"} {
+		go func() {
+			cfg := &models.LLMConfig{Name: name, Model: "model", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth,
+				PendingOAuthConnection: &models.PendingModelOAuth{OAuthConnection: models.OAuthConnection{
+					Provider: models.ProviderOpenAI, PrincipalHash: "same-account", AccessToken: name,
+				}},
+			}
+			<-start
+			_, err := repo.CreateProviderConnection(ctx, cfg, name)
+			results <- err
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first != nil {
+		first, second = second, first
+	}
+	require.NoError(t, first)
+	var conflict *persistence.ProviderAccountConflict
+	require.ErrorAs(t, second, &conflict)
+	var savedName, savedToken string
+	err := db.QueryRowContext(ctx, `SELECT p.name, c.oauth_access_token FROM provider_connections p
+		JOIN agent_configs a ON a.id=p.config_id JOIN oauth_connections c ON c.id=a.oauth_connection_id
+		WHERE c.oauth_principal_hash='same-account'`).Scan(&savedName, &savedToken)
+	require.NoError(t, err)
+	require.Equal(t, savedName, conflict.CardName)
+	require.Equal(t, savedName, savedToken)
+	var configs, cards int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(DISTINCT provider_connection_id) FROM agent_configs WHERE name IN ('First','Second')`).Scan(&configs, &cards))
+	require.Equal(t, 1, configs)
+	require.Equal(t, 1, cards)
+}
+
 func TestProviderCatalogAccountIsolationAndLastGoodCache(t *testing.T) {
 	ctx := context.Background()
 	repo := NewLLMConfigRepo(testutil.NewTestDB(t))

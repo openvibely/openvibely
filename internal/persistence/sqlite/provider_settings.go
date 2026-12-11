@@ -58,6 +58,9 @@ func (r *LLMConfigRepo) SaveProviderSettings(ctx context.Context, id, name strin
 		if err = validateLLMConfigModel(anchor); err != nil {
 			return err
 		}
+		if err = checkProviderAccountTx(ctx, tx, anchor, id); err != nil {
+			return err
+		}
 		if err = r.updateConfigTx(ctx, tx, anchor); err != nil {
 			return err
 		}
