@@ -10,6 +10,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/repokey"
+	"github.com/openvibely/openvibely/internal/service"
 )
 
 const taskMoveLimit = 100 << 20
@@ -184,14 +185,7 @@ func restoreTaskGit(ctx context.Context, repo, bundle, path, branch string, s mo
 	} else if !os.IsNotExist(err) {
 		return err
 	} else {
-		args := []string{"worktree", "add", "-b", branch, path, s.Head}
-		if existing, e := moveGit(ctx, repo, nil, "rev-parse", "--verify", "refs/heads/"+branch); e == nil {
-			if existing != s.Head {
-				return fmt.Errorf("Transfer branch changed; cannot overwrite it")
-			}
-			args = []string{"worktree", "add", path, branch}
-		}
-		if _, err := moveGit(ctx, repo, nil, args...); err != nil {
+		if err := service.CreateTaskCheckout(ctx, repo, path, branch, s.Head); err != nil {
 			return err
 		}
 	}

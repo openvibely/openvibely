@@ -158,6 +158,16 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 		task.WorktreePath = source
 		task.WorktreeBranch = "main"
 	})
+	// Start in the same checkout and branch format as an ordinary local task.
+	initialPath := service.TaskWorktreePath(source, task.ID)
+	initialBranch := service.TaskWorktreeBranch(task)
+	require.NoError(t, service.CreateTaskCheckout(ctx, source, initialPath, initialBranch, "HEAD"))
+	initial := models.TaskMoveSnapshot{TransferID: generateSessionID()}
+	initialBundle := t.TempDir()
+	require.NoError(t, snapshotTaskGit(ctx, source, initialBundle, &initial))
+	require.NoError(t, restoreTaskGit(ctx, source, filepath.Join(initialBundle, "code.bundle"), initialPath, initialBranch, initial))
+	require.NoError(t, h.taskRepo.UpdateWorktreeInfo(ctx, task.ID, initialPath, initialBranch))
+	task.WorktreePath, task.WorktreeBranch = initialPath, initialBranch
 	agent := createAgent(t, h.llmConfigRepo)
 	execution := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecCompleted, PromptSent: "Remember the design decision"}
 	require.NoError(t, h.execRepo.Create(ctx, execution))
@@ -218,6 +228,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.NotEqual(t, result.TaskID, destID)
 	imported, err := owner.taskRepo.GetByID(ctx, destID)
 	require.NoError(t, err)
+	require.Equal(t, initialBranch, imported.WorktreeBranch)
 	require.NotNil(t, imported)
 	require.Nil(t, imported.AgentID)
 	require.Equal(t, moveTestGit(t, source, "rev-parse", "HEAD"), moveTestGit(t, imported.WorktreePath, "rev-parse", "HEAD"))
@@ -344,6 +355,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, task.ID, back.ID)
 	require.Equal(t, filepath.Join(source, ".worktrees", "task_"+task.ID), back.WorktreePath)
+	require.Equal(t, initialBranch, back.WorktreeBranch)
 	require.Equal(t, project.ID, back.ProjectID)
 	require.Equal(t, moveTestGit(t, imported.WorktreePath, "status", "--porcelain"), moveTestGit(t, back.WorktreePath, "status", "--porcelain"))
 	data, err = os.ReadFile(filepath.Join(back.WorktreePath, "cloud-work.txt"))
@@ -392,6 +404,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	back, err = h.taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, filepath.Join(source, ".worktrees", "task_"+task.ID), back.WorktreePath)
+	require.Equal(t, initialBranch, back.WorktreeBranch)
 	data, err = os.ReadFile(filepath.Join(back.WorktreePath, "cloud-work.txt"))
 	require.NoError(t, err)
 	require.Equal(t, "created remotely", string(data))
