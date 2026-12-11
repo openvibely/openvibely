@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/applog"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
@@ -144,7 +146,17 @@ var actFinishTaskMove = defineAction("task.move.finish", taskMoveOwner, func(h *
 // Final confirmation removes the source record rather than retaining a hidden
 // replica. Until then the frozen source and import receipt permit retries.
 var actRetireTaskMove = defineAction("task.move.retire", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (struct{}, error) {
-	return struct{}{}, h.taskRepo.RetireTaskMove(ctx, a.TaskID, a.TransferID)
+	task, err := h.taskRepo.GetByID(ctx, a.TaskID)
+	if err != nil {
+		return struct{}{}, err
+	}
+	err = h.taskRepo.RetireTaskMove(ctx, a.TaskID, a.TransferID)
+	if err == nil && task != nil && h.broadcaster != nil {
+		// A handoff removes the source row, not the conversation. TaskDeleted
+		// would close the open thread before Send navigates to its destination.
+		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: task.ID, ProjectID: task.ProjectID})
+	}
+	return struct{}{}, err
 })
 var actAcknowledgeTaskMove = defineAction("task.move.acknowledge", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (struct{}, error) {
 	return struct{}{}, h.taskRepo.AcknowledgeTaskMoveImport(ctx, a.TaskID, a.TransferID)
@@ -157,8 +169,13 @@ var actImportTaskMove = defineAction("task.move.import", func(h *Handler, ctx co
 	defer h.taskMoveMu.Unlock()
 	result, err := h.importTaskMove(ctx, a)
 	if err != nil {
+		applog.Infof("[task-handoff] stage=destination-import transfer=%s error=%v", a.TransferID, err)
 		return result, statusErr(http.StatusBadRequest, err.Error())
 	}
+	if h.broadcaster != nil {
+		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: result.TaskID, ProjectID: a.ProjectID})
+	}
+	applog.Infof("[task-handoff] stage=destination-import task=%s transfer=%s completed=true", result.TaskID, a.TransferID)
 	return result, nil
 })
 
@@ -532,7 +549,13 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 }
 
 // moveTask hands off an idle task before its follow-up is submitted.
-func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (taskMoveResult, error) {
+func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result taskMoveResult, moveErr error) {
+	stage, transferID := "validate", ""
+	defer func() {
+		if moveErr != nil {
+			applog.Infof("[task-handoff] stage=%s task=%s transfer=%s destination=%s error=%v context_error=%v", stage, taskID, transferID, serverID, moveErr, ctx.Err())
+		}
+	}()
 	ctx = remote.WithServer(ctx, "")
 	task, err := h.taskRepo.GetByID(ctx, taskID)
 	if err != nil {
@@ -572,6 +595,7 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (taskMo
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
+	stage = "destination-project"
 	var copied remoteProjectCopyResult
 	// Clone before freezing the source so missing Git credentials do not leave
 	// an otherwise usable local conversation locked.
@@ -586,6 +610,7 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (taskMo
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
+	stage = "prepare"
 	exported, err := actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, Destination: serverID})
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
@@ -593,6 +618,8 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (taskMo
 	if exported.Move.State == "moved" {
 		return taskMoveResult{TaskID: exported.Move.TargetTaskID, TransferID: exported.Move.ID}, nil
 	}
+	transferID = exported.Move.ID
+	stage = "upload"
 	token := generateSessionID()
 	for offset := int64(0); offset < exported.Size; {
 		data, e := actReadTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, TransferID: exported.Move.ID, Offset: offset})
@@ -608,14 +635,18 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (taskMo
 		}
 		offset += int64(len(data))
 	}
+	stage = "import-acknowledgement"
 	imported, err := actImportTaskMove(h, ctx, taskMoveImportArgs{ProjectID: copied.ProjectID, Token: token, TransferID: exported.Move.ID})
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
+	applog.Infof("[task-handoff] stage=import-acknowledgement task=%s transfer=%s target=%s completed=true", taskID, transferID, imported.TaskID)
+	stage = "source-finalization"
 	_, err = actFinishTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, TransferID: exported.Move.ID, TargetTaskID: imported.TaskID})
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
+	applog.Infof("[task-handoff] stage=source-finalization task=%s transfer=%s completed=true", taskID, transferID)
 	if serverID != "local" {
 		h.remoteSessions.serverChanged(principalUserID(ctx), serverID)
 	}
@@ -670,6 +701,8 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 	ctx := remote.WithServer(h.actionCtx(c), "")
 	moved, err := h.moveTask(ctx, c.Param("taskId"), c.FormValue("server_id"))
 	if err != nil {
+		c.Response().Header().Set("HX-Reswap", "none")
+		setHTMXToast(c, "Task transfer failed. Your message is kept; retry Send. "+err.Error(), "failed")
 		return err
 	}
 	// Render no old-server fragments: navigation loads controls with the existing
@@ -679,13 +712,18 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 	result, err := actSendTaskMove(h, ctx, taskMoveSendArgs{Send: threadSendArgs{
 		TaskRef: TaskRef{TaskID: moved.TaskID}, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"), Effort: parseEffortForm(c),
 	}, TransferID: moved.TransferID})
+	applog.Infof("[task-handoff] stage=followup-submission task=%s transfer=%s accepted=%t error=%v context_error=%v", moved.TaskID, moved.TransferID, result.Accepted, err, ctx.Err())
 	// Import completion was confirmed before submitting the prompt. Even if
 	// prompt admission fails, the destination owns the task and the source can
 	// relinquish it. A late retry at the old address cannot execute it again.
 	if _, retireErr := actRetireTaskMove(h, ctx, taskMoveArgs{TaskID: c.Param("taskId"), TransferID: moved.TransferID}); retireErr == nil {
 		// A lost final acknowledgement leaves only a temporary import receipt,
 		// never a second task record on the source.
-		_, _ = actAcknowledgeTaskMove(h, ctx, taskMoveArgs{TaskID: moved.TaskID, TransferID: moved.TransferID})
+		_, ackErr := actAcknowledgeTaskMove(h, ctx, taskMoveArgs{TaskID: moved.TaskID, TransferID: moved.TransferID})
+		applog.Infof("[task-handoff] stage=source-retirement task=%s transfer=%s completed=true acknowledgement_error=%v", c.Param("taskId"), moved.TransferID, ackErr)
+	} else {
+		applog.Infof("[task-handoff] stage=source-retirement task=%s transfer=%s error=%v context_error=%v", c.Param("taskId"), moved.TransferID, retireErr, ctx.Err())
+		setHTMXToast(c, "The task reached its destination, but source cleanup failed. Check the destination conversation before sending again.", "failed")
 	}
 	if err != nil || !result.Accepted {
 		setHTMXToast(c, "The task has moved. Check its conversation before sending again; your draft is kept.", "failed")
