@@ -62,13 +62,12 @@ func resolveLinuxDesktopPaths() (linuxDesktopPaths, error) {
 	return paths, nil
 }
 
-// ensureDesktopIntegration installs the .desktop entry and hicolor icons on a
-// normal launch when they are missing or stale. The Linux release artifact is
-// a bare executable in a tarball, so without this the shell has no desktop
-// entry to match the window against and the dock shows a generic gear icon.
-// A same-size installed executable is left untouched; --install-desktop
-// forces a fresh copy.
+// ensureDesktopIntegration registers missing launcher files without installing
+// or replacing an executable. Headless update tests must not touch user launchers.
 func ensureDesktopIntegration() error {
+	if os.Getenv("OPENVIBELY_UPDATE_E2E_HEADLESS_DESKTOP") == "1" {
+		return nil
+	}
 	if installed, err := linuxDesktopIntegrationInstalled(); err == nil && installed {
 		return nil
 	}
@@ -80,11 +79,6 @@ func linuxDesktopIntegrationInstalled() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if filepath.Clean(paths.sourceExecutable) != filepath.Clean(paths.destinationExecutable) {
-		if !sameLinuxDesktopFileSize(paths.sourceExecutable, paths.destinationExecutable) {
-			return false, nil
-		}
-	}
 	if info, statErr := os.Stat(paths.desktopPath); statErr != nil || info.Size() == 0 {
 		return false, nil
 	}
@@ -95,12 +89,6 @@ func linuxDesktopIntegrationInstalled() (bool, error) {
 		}
 	}
 	return true, nil
-}
-
-func sameLinuxDesktopFileSize(a, b string) bool {
-	infoA, errA := os.Stat(a)
-	infoB, errB := os.Stat(b)
-	return errA == nil && errB == nil && infoA.Size() == infoB.Size() && infoA.Size() > 0
 }
 
 func installLinuxDesktopIntegration() error {
@@ -117,7 +105,17 @@ func installLinuxDesktopIntegrationInternal(forceCopy bool) error {
 	destinationExecutable := paths.destinationExecutable
 	desktopPath := paths.desktopPath
 	iconThemePath := paths.iconThemePath
-	escapedExecutable, err := escapeDesktopExec(destinationExecutable)
+	// Prefer the installed app. A portable first launch can register its current
+	// location, but must never create a second executable behind the user's back.
+	launcherExecutable := destinationExecutable
+	if !forceCopy {
+		if _, err := os.Stat(destinationExecutable); os.IsNotExist(err) {
+			launcherExecutable = sourceExecutable
+		} else if err != nil {
+			return err
+		}
+	}
+	escapedExecutable, err := escapeDesktopExec(launcherExecutable)
 	if err != nil {
 		return fmt.Errorf("prepare application-menu entry: %w", err)
 	}
@@ -132,8 +130,7 @@ Categories=Development;Utility;
 StartupWMClass=%[2]s
 `, escapedExecutable, desktopAppID)
 
-	if filepath.Clean(sourceExecutable) != filepath.Clean(destinationExecutable) &&
-		(forceCopy || !sameLinuxDesktopFileSize(sourceExecutable, destinationExecutable)) {
+	if forceCopy && filepath.Clean(sourceExecutable) != filepath.Clean(destinationExecutable) {
 		if err := copyLinuxDesktopFile(sourceExecutable, destinationExecutable, 0o755); err != nil {
 			return fmt.Errorf("install OpenVibely executable: %w", err)
 		}
@@ -150,8 +147,14 @@ StartupWMClass=%[2]s
 		}
 	}
 
-	if err := writeLinuxDesktopFile(desktopPath, []byte(desktopEntry), 0o644); err != nil {
-		return fmt.Errorf("install application-menu entry: %w", err)
+	// Repairing an icon must not redirect an existing launcher to another copy.
+	info, statErr := os.Stat(desktopPath)
+	if forceCopy || os.IsNotExist(statErr) || (statErr == nil && info.Size() == 0) {
+		if err := writeLinuxDesktopFile(desktopPath, []byte(desktopEntry), 0o644); err != nil {
+			return fmt.Errorf("install application-menu entry: %w", err)
+		}
+	} else if statErr != nil {
+		return statErr
 	}
 
 	var iconCacheErr error

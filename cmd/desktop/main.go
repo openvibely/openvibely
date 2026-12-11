@@ -58,7 +58,7 @@ func main() {
 		return
 	}
 	// Best-effort: register the Linux .desktop entry and icons if they are
-	// missing or stale so the dock/taskbar can show the OpenVibely icon for
+	// missing so the dock/taskbar can show the OpenVibely icon for
 	// the running window. Failure here is cosmetic and must never block launch.
 	if err := ensureDesktopIntegration(); err != nil {
 		applog.Infof("[desktop] Linux desktop integration unavailable: %v", err)
