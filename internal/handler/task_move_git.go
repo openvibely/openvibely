@@ -133,27 +133,32 @@ func snapshotTaskGit(ctx context.Context, dir, temp string, s *models.TaskMoveSn
 	// The published base comes from the destination clone; only local history
 	// and the two snapshots need to cross the connection.
 	args := []string{"bundle", "create", filepath.Join(temp, "code.bundle"), ref}
-	excludedBase, fallback := "", ""
-	origin, originErr := moveGit(ctx, dir, nil, "remote", "get-url", "origin")
-	switch {
-	case originErr != nil:
-		fallback = "origin-unavailable"
-	case repokey.Normalize(origin) != repokey.Normalize(s.RepoURL):
-		fallback = "origin-repository-mismatch"
-	default:
-		base, baseErr := moveGit(ctx, dir, nil, "merge-base", "HEAD", "refs/remotes/origin/HEAD")
-		if baseErr != nil {
-			fallback = "published-merge-base-unavailable"
-			// This local ref lookup distinguishes a missing origin/HEAD from
-			// disconnected history without logging repository URLs or credentials.
-			originHead, headErr := moveGit(ctx, dir, nil, "rev-parse", "--verify", "refs/remotes/origin/HEAD^{commit}")
-			log.Printf("[task-handoff] stage=bundle-base task=%s transfer=%s origin_head=%s origin_head_resolved=%t error=%v", s.Task.ID, s.TransferID, originHead, headErr == nil, baseErr)
-		} else {
-			excludedBase = base
-			args = append(args, "^"+base)
+	remoteName, remoteErr := taskMoveRemote(ctx, dir, s.RepoURL)
+	bases := []string{}
+	if remoteErr == nil && remoteName != "" {
+		// Every ref under this matching remote represents published history.
+		// This also works when its symbolic HEAD has never been configured.
+		refs, refErr := moveGit(ctx, dir, nil, "for-each-ref", "--format=%(objectname)", "refs/remotes/"+remoteName+"/")
+		if refErr != nil {
+			return refErr
+		}
+		seen := map[string]bool{}
+		for _, sha := range strings.Fields(refs) {
+			base, baseErr := moveGit(ctx, dir, nil, "merge-base", "HEAD", sha)
+			if baseErr == nil && !seen[base] {
+				seen[base] = true
+				bases = append(bases, base)
+				args = append(args, "^"+base)
+			}
+		}
+		if len(bases) == 0 {
+			return fmt.Errorf("Cannot find shared published history for matching Git remote %q; fetch that remote before switching servers", remoteName)
 		}
 	}
-	log.Printf("[task-handoff] stage=bundle-create task=%s transfer=%s head=%s excluded_base=%s full_history=%t fallback=%s", s.Task.ID, s.TransferID, s.Head, excludedBase, excludedBase == "", fallback)
+	if remoteErr != nil {
+		return remoteErr
+	}
+	log.Printf("[task-handoff] stage=bundle-create task=%s transfer=%s head=%s remote=%s excluded_bases=%v full_history=%t", s.Task.ID, s.TransferID, s.Head, remoteName, bases, len(bases) == 0)
 	if _, err = moveGit(ctx, dir, nil, args...); err != nil {
 		return err
 	}
@@ -181,7 +186,14 @@ func restoreTaskGit(ctx context.Context, repo, bundle, path, branch string, s mo
 	}
 	if _, err := moveGit(ctx, repo, nil, "bundle", "verify", bundle); err != nil {
 		// Existing checkouts may predate the source's published base.
-		if _, fetchErr := moveGit(ctx, repo, nil, "fetch", "origin"); fetchErr != nil {
+		remoteName, remoteErr := taskMoveRemote(ctx, repo, s.RepoURL)
+		if remoteErr != nil {
+			return remoteErr
+		}
+		if remoteName == "" {
+			return fmt.Errorf("Cannot fetch missing transfer commits: no Git remote matches the project repository")
+		}
+		if _, fetchErr := moveGit(ctx, repo, nil, "fetch", remoteName); fetchErr != nil {
 			return fmt.Errorf("Fetching destination repository: %w", fetchErr)
 		}
 		if _, verifyErr := moveGit(ctx, repo, nil, "bundle", "verify", bundle); verifyErr != nil {
@@ -286,6 +298,28 @@ func findTaskMoveCheckout(ctx context.Context, repo, taskID, branch string) (str
 			return "", fmt.Errorf("Transfer branch is checked out outside this task's worktrees")
 		}
 		return worktree.Path, nil
+	}
+	return "", nil
+}
+
+// taskMoveRemote matches repository identity rather than assuming a remote name.
+func taskMoveRemote(ctx context.Context, dir, repoURL string) (string, error) {
+	key := repokey.Normalize(repoURL)
+	if strings.TrimSpace(repoURL) == "" {
+		return "", nil
+	}
+	remotes, err := moveGit(ctx, dir, nil, "remote")
+	if err != nil {
+		return "", err
+	}
+	for _, name := range strings.Fields(remotes) {
+		url, err := moveGit(ctx, dir, nil, "remote", "get-url", name)
+		if err != nil {
+			return "", err
+		}
+		if (key != "" && repokey.Normalize(url) == key) || url == repoURL {
+			return name, nil
+		}
 	}
 	return "", nil
 }
