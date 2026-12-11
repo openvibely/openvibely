@@ -23,31 +23,99 @@ func handleDesktopIntegrationCommand(args []string) (bool, error) {
 	return true, installLinuxDesktopIntegration()
 }
 
-func installLinuxDesktopIntegration() error {
+var linuxDesktopIconSizes = []string{"16", "24", "32", "48", "64", "128", "256", "512", "1024"}
+
+type linuxDesktopPaths struct {
+	dataHome              string
+	binHome               string
+	sourceExecutable      string
+	destinationExecutable string
+	desktopPath           string
+	iconThemePath         string
+}
+
+func resolveLinuxDesktopPaths() (linuxDesktopPaths, error) {
+	var paths linuxDesktopPaths
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
+		return paths, fmt.Errorf("resolve home directory: %w", err)
 	}
-	dataHome := strings.TrimSpace(os.Getenv("XDG_DATA_HOME"))
-	if dataHome == "" {
-		dataHome = filepath.Join(home, ".local", "share")
+	paths.dataHome = strings.TrimSpace(os.Getenv("XDG_DATA_HOME"))
+	if paths.dataHome == "" {
+		paths.dataHome = filepath.Join(home, ".local", "share")
 	}
-	binHome := strings.TrimSpace(os.Getenv("XDG_BIN_HOME"))
-	if binHome == "" {
-		binHome = filepath.Join(home, ".local", "bin")
+	paths.binHome = strings.TrimSpace(os.Getenv("XDG_BIN_HOME"))
+	if paths.binHome == "" {
+		paths.binHome = filepath.Join(home, ".local", "bin")
 	}
 
-	sourceExecutable, err := os.Executable()
+	paths.sourceExecutable, err = os.Executable()
 	if err != nil {
-		return fmt.Errorf("locate OpenVibely executable: %w", err)
+		return paths, fmt.Errorf("locate OpenVibely executable: %w", err)
 	}
-	if resolved, resolveErr := filepath.EvalSymlinks(sourceExecutable); resolveErr == nil {
-		sourceExecutable = resolved
+	if resolved, resolveErr := filepath.EvalSymlinks(paths.sourceExecutable); resolveErr == nil {
+		paths.sourceExecutable = resolved
 	}
-	destinationExecutable := filepath.Join(binHome, "openvibely-desktop")
-	desktopPath := filepath.Join(dataHome, "applications", "com.openvibely.desktop.desktop")
-	iconThemePath := filepath.Join(dataHome, "icons", "hicolor")
-	escapedExecutable, err := escapeDesktopExec(destinationExecutable)
+	paths.destinationExecutable = filepath.Join(paths.binHome, "openvibely-desktop")
+	paths.desktopPath = filepath.Join(paths.dataHome, "applications", desktopAppID+".desktop")
+	paths.iconThemePath = filepath.Join(paths.dataHome, "icons", "hicolor")
+	return paths, nil
+}
+
+// ensureDesktopIntegration registers missing launcher files without installing
+// or replacing an executable. Headless update tests must not touch user launchers.
+func ensureDesktopIntegration() error {
+	if os.Getenv("OPENVIBELY_UPDATE_E2E_HEADLESS_DESKTOP") == "1" {
+		return nil
+	}
+	if installed, err := linuxDesktopIntegrationInstalled(); err == nil && installed {
+		return nil
+	}
+	return installLinuxDesktopIntegrationInternal(false)
+}
+
+func linuxDesktopIntegrationInstalled() (bool, error) {
+	paths, err := resolveLinuxDesktopPaths()
+	if err != nil {
+		return false, err
+	}
+	if info, statErr := os.Stat(paths.desktopPath); statErr != nil || info.Size() == 0 {
+		return false, nil
+	}
+	for _, size := range linuxDesktopIconSizes {
+		iconPath := filepath.Join(paths.iconThemePath, size+"x"+size, "apps", desktopAppID+".png")
+		if info, statErr := os.Stat(iconPath); statErr != nil || info.Size() == 0 {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func installLinuxDesktopIntegration() error {
+	return installLinuxDesktopIntegrationInternal(true)
+}
+
+func installLinuxDesktopIntegrationInternal(forceCopy bool) error {
+	paths, err := resolveLinuxDesktopPaths()
+	if err != nil {
+		return err
+	}
+	dataHome := paths.dataHome
+	sourceExecutable := paths.sourceExecutable
+	destinationExecutable := paths.destinationExecutable
+	desktopPath := paths.desktopPath
+	iconThemePath := paths.iconThemePath
+	// Prefer the installed app. A portable first launch can register its current
+	// location, but must never create a second executable behind the user's back.
+	launcherExecutable := destinationExecutable
+	if !forceCopy {
+		if _, err := os.Stat(destinationExecutable); os.IsNotExist(err) {
+			launcherExecutable = sourceExecutable
+		} else if err != nil {
+			return err
+		}
+	}
+	escapedExecutable, err := escapeDesktopExec(launcherExecutable)
 	if err != nil {
 		return fmt.Errorf("prepare application-menu entry: %w", err)
 	}
@@ -56,31 +124,37 @@ Type=Application
 Name=OpenVibely
 Comment=OpenVibely desktop application
 Exec="%s"
-Icon=com.openvibely.desktop
+Icon=%[2]s
 Terminal=false
 Categories=Development;Utility;
-StartupWMClass=com.openvibely.desktop
-`, escapedExecutable)
+StartupWMClass=%[2]s
+`, escapedExecutable, desktopAppID)
 
-	if filepath.Clean(sourceExecutable) != filepath.Clean(destinationExecutable) {
+	if forceCopy && filepath.Clean(sourceExecutable) != filepath.Clean(destinationExecutable) {
 		if err := copyLinuxDesktopFile(sourceExecutable, destinationExecutable, 0o755); err != nil {
 			return fmt.Errorf("install OpenVibely executable: %w", err)
 		}
 	}
 
-	for _, size := range []string{"16", "24", "32", "48", "64", "128", "256", "512", "1024"} {
+	for _, size := range linuxDesktopIconSizes {
 		icon, readErr := desktopicons.LinuxIconFiles.ReadFile("linux/" + size + "x" + size + ".png")
 		if readErr != nil {
 			return fmt.Errorf("read %spx application icon: %w", size, readErr)
 		}
-		iconPath := filepath.Join(iconThemePath, size+"x"+size, "apps", "com.openvibely.desktop.png")
+		iconPath := filepath.Join(iconThemePath, size+"x"+size, "apps", desktopAppID+".png")
 		if err := writeLinuxDesktopFile(iconPath, icon, 0o644); err != nil {
 			return fmt.Errorf("install %spx application icon: %w", size, err)
 		}
 	}
 
-	if err := writeLinuxDesktopFile(desktopPath, []byte(desktopEntry), 0o644); err != nil {
-		return fmt.Errorf("install application-menu entry: %w", err)
+	// Repairing an icon must not redirect an existing launcher to another copy.
+	info, statErr := os.Stat(desktopPath)
+	if forceCopy || os.IsNotExist(statErr) || (statErr == nil && info.Size() == 0) {
+		if err := writeLinuxDesktopFile(desktopPath, []byte(desktopEntry), 0o644); err != nil {
+			return fmt.Errorf("install application-menu entry: %w", err)
+		}
+	} else if statErr != nil {
+		return statErr
 	}
 
 	var iconCacheErr error
@@ -95,7 +169,9 @@ StartupWMClass=com.openvibely.desktop
 	if iconCacheErr != nil {
 		return iconCacheErr
 	}
-	fmt.Printf("Installed OpenVibely desktop integration in %s\n", dataHome)
+	if forceCopy {
+		fmt.Printf("Installed OpenVibely desktop integration in %s\n", dataHome)
+	}
 	return nil
 }
 
