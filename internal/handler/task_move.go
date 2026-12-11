@@ -337,7 +337,7 @@ func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, rep
 	if err = os.Rename(path+".tmp", path); err != nil {
 		return err
 	}
-	return saveHandoffBaseline(ctx, task.ID, task.WorktreePath, s)
+	return nil
 }
 
 func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (taskMoveResult, error) {
@@ -428,7 +428,6 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	if existing != nil && existing.WorktreePath != "" {
 		worktree, branch = existing.WorktreePath, existing.WorktreeBranch
 	}
-	receiving := false
 	if existing != nil {
 		state, e := h.taskRepo.GetTaskMove(ctx, existing.ID)
 		if e != nil {
@@ -444,20 +443,30 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 			result.TaskID = imported.TaskID
 			return result, nil
 		}
-		receiving = state.State == "receiving"
 	}
-	// An earlier checkout is optional. Check it before reserving the import, so
-	// a conflict never turns an unrelated checkout into a retry-owned directory.
+	// Reuse only a checkout belonging to this task and repository. Its file
+	// contents are deliberately replaced by the incoming state.
 	if _, e := os.Stat(worktree); e == nil {
-		if !receiving {
-			if e = verifyHandoffBaseline(ctx, s.Task.ID, worktree); e != nil {
-				return result, e
-			}
+		got, e := moveGit(ctx, worktree, nil, "symbolic-ref", "--short", "HEAD")
+		if e != nil {
+			return result, e
 		}
-		branch, err = moveGit(ctx, worktree, nil, "symbolic-ref", "--short", "HEAD")
-		if err != nil {
+		if existing != nil && existing.WorktreeBranch != "" {
+			if got != existing.WorktreeBranch {
+				return result, fmt.Errorf("Transfer checkout belongs to another branch")
+			}
+		} else if !strings.HasPrefix(got, "task/"+s.Task.ID+"-") {
+			return result, fmt.Errorf("Transfer checkout belongs to another task")
+		}
+		checkoutRoot, pathErr := filepath.EvalSymlinks(worktree)
+		repositoryRoot, repoErr := filepath.EvalSymlinks(repoRoot)
+		if pathErr != nil || repoErr != nil || checkoutRoot == repositoryRoot {
+			return result, fmt.Errorf("Transfer destination must be a task worktree, not the project checkout")
+		}
+		if err = verifyTaskCheckout(ctx, repoRoot, worktree); err != nil {
 			return result, err
 		}
+		branch = got
 	} else if !os.IsNotExist(e) {
 		return result, e
 	}
@@ -500,9 +509,6 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	}
 	err = service.WithRepositoryMutation(project.RepoPath, func() error { return restoreTaskGit(ctx, repoRoot, temp.Name(), worktree, branch, s) })
 	if err != nil {
-		return result, err
-	}
-	if err = saveHandoffBaseline(ctx, imported.TaskID, worktree, s); err != nil {
 		return result, err
 	}
 	return result, h.taskRepo.FinishTaskMoveImport(ctx, imported.TaskID, a.TransferID, worktree, branch)
