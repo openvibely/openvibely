@@ -423,8 +423,8 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	if err != nil {
 		return result, err
 	}
-	worktree := filepath.Join(repoRoot, ".worktrees", "task_"+s.Task.ID)
-	branch := "task/" + s.Task.ID + "-followup-transfer-" + s.TransferID
+	worktree := service.TaskWorktreePath(repoRoot, s.Task.ID)
+	branch := service.TaskWorktreeBranch(&s.Task)
 	if existing != nil && existing.WorktreePath != "" {
 		worktree, branch = existing.WorktreePath, existing.WorktreeBranch
 	}
@@ -455,7 +455,7 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 			if got != existing.WorktreeBranch {
 				return result, fmt.Errorf("Transfer checkout belongs to another branch")
 			}
-		} else if !strings.HasPrefix(got, "task/"+s.Task.ID+"-") {
+		} else if !strings.HasPrefix(got, "task/"+s.Task.ID[:8]+"-") {
 			return result, fmt.Errorf("Transfer checkout belongs to another task")
 		}
 		checkoutRoot, pathErr := filepath.EvalSymlinks(worktree)
