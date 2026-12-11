@@ -68,6 +68,7 @@ func taskMovePath(id string) (string, error) {
 }
 
 type taskMoveHistoryArgs struct {
+	Branch    string `remote:"raw"`
 	ProjectID string
 	Offset    int
 }
@@ -82,7 +83,7 @@ var actTaskMoveKnownCommits = defineAction("task.move.known_commits", func(h *Ha
 	if p == nil {
 		return nil, statusErr(http.StatusNotFound, "Project not found")
 	}
-	return taskMoveKnownCommits(ctx, p.RepoPath, a.Offset)
+	return taskMoveKnownCommits(ctx, p.RepoPath, a.Branch, a.Offset)
 })
 
 var actTaskMoveCommonCommits = defineAction("task.move.common_commits", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) ([]string, error) {
@@ -645,7 +646,7 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 	}
 	stage = "destination-history"
 	known, err := negotiateTaskMoveHistory(ctx, func(offset int) ([]string, error) {
-		return actTaskMoveKnownCommits(h, ctx, taskMoveHistoryArgs{ProjectID: copied.ProjectID, Offset: offset})
+		return actTaskMoveKnownCommits(h, ctx, taskMoveHistoryArgs{ProjectID: copied.ProjectID, Branch: task.WorktreeBranch, Offset: offset})
 	}, func(commits []string) ([]string, error) {
 		return actTaskMoveCommonCommits(h, ctx, taskMoveArgs{TaskID: taskID, DestinationCommits: commits})
 	})

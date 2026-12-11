@@ -280,16 +280,29 @@ func validMoveCommit(sha string) bool {
 	return true
 }
 
-// Report only commits actually stored here, never inferred remote availability.
-func taskMoveKnownCommits(ctx context.Context, repo string, offsets ...int) ([]string, error) {
-	offset := 0
-	if len(offsets) > 0 {
-		offset = offsets[0]
-	}
+// Read only the task branch, or the project's primary branch on first arrival.
+// Repository-wide refs can contain unrelated histories and are not candidates.
+func taskMoveKnownCommits(ctx context.Context, repo, taskBranch string, offset int) ([]string, error) {
 	if offset < 0 {
 		return nil, fmt.Errorf("Invalid transfer history offset")
 	}
-	out, err := moveGit(ctx, repo, nil, "rev-list", "--all", fmt.Sprintf("--max-count=%d", taskMoveHistoryBatchSize), fmt.Sprintf("--skip=%d", offset))
+	tip := ""
+	if taskBranch != "" {
+		ref := "refs/heads/" + taskBranch
+		if _, err := moveGit(ctx, repo, nil, "check-ref-format", ref); err != nil {
+			return nil, fmt.Errorf("Invalid task branch")
+		}
+		tip, _ = moveGit(ctx, repo, nil, "rev-parse", "--verify", ref+"^{commit}")
+	}
+	if tip == "" {
+		primary := service.GetDefaultBranchContext(ctx, repo)
+		var err error
+		tip, err = moveGit(ctx, repo, nil, "rev-parse", "--verify", "refs/heads/"+primary+"^{commit}")
+		if err != nil {
+			return nil, fmt.Errorf("Reading destination primary branch: %w", err)
+		}
+	}
+	out, err := moveGit(ctx, repo, nil, "rev-list", tip, fmt.Sprintf("--max-count=%d", taskMoveHistoryBatchSize), fmt.Sprintf("--skip=%d", offset))
 	if err != nil {
 		return nil, err
 	}
