@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,64 +106,101 @@ func TestInstallLinuxDesktopIntegrationRefreshesDesktopDatabaseAfterIconCacheFai
 	}
 }
 
-func TestEnsureDesktopIntegrationInstallsOnNormalLaunch(t *testing.T) {
+func TestEnsureDesktopIntegrationNeverReplacesExecutable(t *testing.T) {
+	for _, installed := range []bool{false, true} {
+		t.Run(fmt.Sprint(installed), func(t *testing.T) {
+			root := t.TempDir()
+			dataHome := filepath.Join(root, "data")
+			binHome := filepath.Join(root, "bin")
+			t.Setenv("HOME", root)
+			t.Setenv("XDG_DATA_HOME", dataHome)
+			t.Setenv("XDG_BIN_HOME", binHome)
+			t.Setenv("OPENVIBELY_UPDATE_E2E_HEADLESS_DESKTOP", "")
+			t.Setenv("PATH", "")
+			destination := filepath.Join(binHome, "openvibely-desktop")
+			fixture := []byte("installed newer version; different size from running executable")
+			if installed {
+				if err := writeLinuxDesktopFile(destination, fixture, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for attempt := 0; attempt < 2; attempt++ {
+				if err := ensureDesktopIntegration(); err != nil {
+					t.Fatal(err)
+				}
+				got, err := os.ReadFile(destination)
+				if installed {
+					if err != nil || !bytes.Equal(got, fixture) {
+						t.Fatalf("installed executable changed: %q, %v", got, err)
+					}
+				} else if !os.IsNotExist(err) {
+					t.Fatalf("normal launch created executable: %v", err)
+				}
+				entry, err := os.ReadFile(filepath.Join(dataHome, "applications", desktopAppID+".desktop"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				paths, err := resolveLinuxDesktopPaths()
+				if err != nil {
+					t.Fatal(err)
+				}
+				target := paths.sourceExecutable
+				if installed {
+					target = destination
+				}
+				escaped, err := escapeDesktopExec(target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(string(entry), `Exec="`+escaped+`"`) {
+					t.Fatalf("wrong launcher: %s", entry)
+				}
+				icon := filepath.Join(dataHome, "icons", "hicolor", "512x512", "apps", desktopAppID+".png")
+				if err := os.Remove(icon); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestEnsureDesktopIntegrationPreservesExistingLauncher(t *testing.T) {
 	root := t.TempDir()
 	dataHome := filepath.Join(root, "data")
-	binHome := filepath.Join(root, "bin")
 	t.Setenv("HOME", root)
 	t.Setenv("XDG_DATA_HOME", dataHome)
-	t.Setenv("XDG_BIN_HOME", binHome)
+	t.Setenv("XDG_BIN_HOME", filepath.Join(root, "bin"))
+	t.Setenv("OPENVIBELY_UPDATE_E2E_HEADLESS_DESKTOP", "")
 	t.Setenv("PATH", "")
-
-	if err := ensureDesktopIntegration(); err != nil {
-		t.Fatal(err)
-	}
-	desktopEntry, err := os.ReadFile(filepath.Join(dataHome, "applications", "com.openvibely.desktop.desktop"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"Icon=com.openvibely.desktop", "StartupWMClass=com.openvibely.desktop"} {
-		if !strings.Contains(string(desktopEntry), want) {
-			t.Fatalf("desktop entry missing %q:\n%s", want, desktopEntry)
-		}
-	}
-	destinationExecutable := filepath.Join(binHome, "openvibely-desktop")
-	installed, err := os.ReadFile(destinationExecutable)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, size := range []string{"16", "512", "1024"} {
-		icon := filepath.Join(dataHome, "icons", "hicolor", size+"x"+size, "apps", "com.openvibely.desktop.png")
-		if info, statErr := os.Stat(icon); statErr != nil || info.Size() == 0 {
-			t.Fatalf("installed %spx icon = %v, err = %v", size, info, statErr)
-		}
-	}
-
-	// A same-size installed executable counts as current: a normal launch
-	// must not re-copy the (large) binary over it.
-	mutated := make([]byte, len(installed))
-	copy(mutated, installed)
-	mutated[0] = 'x'
-	if err := os.WriteFile(destinationExecutable, mutated, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// A missing icon, however, must be repaired by the next launch.
-	missingIcon := filepath.Join(dataHome, "icons", "hicolor", "512x512", "apps", "com.openvibely.desktop.png")
-	if err := os.Remove(missingIcon); err != nil {
+	entryPath := filepath.Join(dataHome, "applications", desktopAppID+".desktop")
+	entry := []byte("[Desktop Entry]\nExec=/opt/openvibely/openvibely-desktop\nIcon=com.openvibely.desktop\n")
+	if err := writeLinuxDesktopFile(entryPath, entry, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := ensureDesktopIntegration(); err != nil {
 		t.Fatal(err)
 	}
-	if _, statErr := os.Stat(missingIcon); statErr != nil {
-		t.Fatalf("ensure did not repair missing icon: %v", statErr)
+	got, err := os.ReadFile(entryPath)
+	if err != nil || !bytes.Equal(got, entry) {
+		t.Fatalf("launcher redirected: %s, %v", got, err)
 	}
-	after, err := os.ReadFile(destinationExecutable)
-	if err != nil {
+	if _, err := os.Stat(filepath.Join(dataHome, "icons", "hicolor", "512x512", "apps", desktopAppID+".png")); err != nil {
 		t.Fatal(err)
 	}
-	if string(after) != string(mutated) {
-		t.Fatal("ensure re-copied a same-size installed executable on a normal launch")
+}
+
+func TestEnsureDesktopIntegrationHeadlessDoesNotWrite(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(root, "data"))
+	t.Setenv("XDG_BIN_HOME", filepath.Join(root, "bin"))
+	t.Setenv("OPENVIBELY_UPDATE_E2E_HEADLESS_DESKTOP", "1")
+	if err := ensureDesktopIntegration(); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("headless launch wrote files: %v, %v", entries, err)
 	}
 }
 
