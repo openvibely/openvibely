@@ -68,17 +68,31 @@ type FileSession struct {
 	seen map[string]fileVersion
 }
 
-// Do leaves unrelated scoped files unchanged. Existing managed memory files must
-// be read in this session before mutation; stale writes require a fresh read.
-func (s *FileSession) Do(ctx context.Context, path string, write bool, operation func() error) error {
+// managedMemoryRoot returns the <repo>/.openvibely/memories directory that
+// contains path, if path lies inside managed memory storage.
+func managedMemoryRoot(path string) (string, bool) {
 	root := filepath.Dir(path)
 	for root != filepath.Dir(root) {
 		if filepath.Base(root) == "memories" && filepath.Base(filepath.Dir(root)) == ".openvibely" {
-			break
+			return root, true
 		}
 		root = filepath.Dir(root)
 	}
-	if root == filepath.Dir(root) {
+	return "", false
+}
+
+// IsManagedMemoryPath reports whether path lies inside managed memory storage
+// (<repo>/.openvibely/memories). Only that path applies memory redaction.
+func IsManagedMemoryPath(path string) bool {
+	_, ok := managedMemoryRoot(path)
+	return ok
+}
+
+// Do leaves unrelated scoped files unchanged. Existing managed memory files must
+// be read in this session before mutation; stale writes require a fresh read.
+func (s *FileSession) Do(ctx context.Context, path string, write bool, operation func() error) error {
+	root, ok := managedMemoryRoot(path)
+	if !ok {
 		return operation()
 	}
 	s.mu.Lock()
