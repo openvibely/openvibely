@@ -108,10 +108,10 @@ func attachProviderConnectionTx(ctx context.Context, tx *manualTx, configID, nam
 		return nil, fmt.Errorf("provider name must contain 1–160 characters")
 	}
 	var existing, oauth string
-	if err := tx.QueryRowContext(ctx, `SELECT provider_connection_id,COALESCE(oauth_connection_id,'') FROM agent_configs WHERE id=?`, configID).Scan(&existing, &oauth); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(oauth_connection_id,'') FROM agent_configs WHERE id=?`, configID).Scan(&oauth); err != nil {
 		return nil, err
 	}
-	if existing == "" && oauth != "" {
+	if oauth != "" {
 		err := tx.QueryRowContext(ctx, `SELECT provider_connection_id FROM agent_configs WHERE oauth_connection_id=? AND provider_connection_id!='' LIMIT 1`, oauth).Scan(&existing)
 		if err != nil && err != sql.ErrNoRows {
 			return nil, err
