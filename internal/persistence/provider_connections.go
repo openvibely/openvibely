@@ -8,9 +8,15 @@ import (
 
 var ErrProviderNameConflict = errors.New("Choose a distinct connection name")
 
-type ProviderAccountConflict struct{ CardName string }
+type ProviderAccountConflict struct {
+	CardName    string
+	NeedsReauth bool
+}
 
 func (e *ProviderAccountConflict) Error() string {
+	if e.NeedsReauth {
+		return e.CardName + " is signed out. Reconnect " + e.CardName + " to use this account."
+	}
 	return "This account is already connected as " + e.CardName + "."
 }
 
