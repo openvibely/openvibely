@@ -236,6 +236,24 @@ func (r *TaskRepo) ImportTaskMove(ctx context.Context, snapshot models.TaskMoveS
 				}
 			}
 		}
+		// Persist the link in the same transaction as the imported task. A failed
+		// import must not acknowledge a handoff without its PR metadata.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM task_pull_requests WHERE task_id=?`, task.ID); err != nil {
+			return err
+		}
+		if pr := snapshot.PullRequest; pr != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO task_pull_requests
+                (task_id, pr_number, pr_url, pr_state, published_head_sha, needs_republish, issue_number, issue_url, head_repo_url, base_branch)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				task.ID, pr.PRNumber, pr.PRURL, pr.PRState, pr.PublishedHeadSHA, pr.NeedsRepublish, pr.IssueNumber, pr.IssueURL, pr.HeadRepoURL, pr.BaseBranch); err != nil {
+				return err
+			}
+			if !pr.CreatedAt.IsZero() && !pr.UpdatedAt.IsZero() {
+				if _, err := tx.ExecContext(ctx, `UPDATE task_pull_requests SET created_at=?,updated_at=? WHERE task_id=?`, pr.CreatedAt, pr.UpdatedAt, task.ID); err != nil {
+					return err
+				}
+			}
+		}
 		for _, att := range snapshot.Attachments {
 			att.TaskID = task.ID
 			if att.ExecutionID != "" {

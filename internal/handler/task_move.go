@@ -172,6 +172,12 @@ func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, rep
 	}
 	defer os.RemoveAll(dir)
 	s := models.TaskMoveSnapshot{TransferID: id, Task: *task, RepoURL: repoURL}
+	if h.taskPullRequestRepo != nil {
+		s.PullRequest, err = h.taskPullRequestRepo.GetByTaskID(ctx, task.ID)
+		if err != nil {
+			return err
+		}
+	}
 	move, err := h.taskRepo.GetTaskMove(ctx, task.ID)
 	if err != nil {
 		return err

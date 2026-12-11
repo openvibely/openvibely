@@ -112,6 +112,7 @@ func wireTestHandler(t testing.TB, stores persistence.Stores, o testHandlerOptio
 	h := New(env.ProjectSvc, env.TaskSvc, env.LLMSvc, env.WorkerSvc, schedulerSvc, alertSvc, upcomingSvc, insightsSvc,
 		env.LLMConfigRepo, env.TaskRepo, env.ScheduleRepo, env.ExecRepo, env.WorkerRepo, env.AttachmentRepo, chatAttachmentRepo,
 		env.ProjectRepo, env.SettingsRepo, o.broadcaster, nil, runtimeStoresForTests(stores))
+	h.taskPullRequestRepo = stores.TaskPullRequests
 	h.oauthIdentityResolver = nil
 	h.SetGitHubAuthRepo(stores.GitHubAuth)
 	h.SetSlackAuthRepo(stores.SlackAuth)

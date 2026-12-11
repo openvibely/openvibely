@@ -24,6 +24,7 @@ type TaskMoveSnapshot struct {
 	Task        Task                `json:"task"`
 	Executions  []TaskMoveExecution `json:"executions"`
 	Attachments []Attachment        `json:"attachments,omitempty"`
+	PullRequest *TaskPullRequest    `json:"pull_request,omitempty"`
 	Head        string              `json:"head"`
 	Index       string              `json:"index"`
 	Worktree    string              `json:"worktree"`
