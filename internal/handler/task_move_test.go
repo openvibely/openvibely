@@ -75,6 +75,61 @@ func TestTaskMoveGitPreservesCheckout(t *testing.T) {
 	require.True(t, os.IsNotExist(err))
 }
 
+func TestTaskMoveGitReplacesDestinationState(t *testing.T) {
+	source, target := moveTestRepo(t)
+	ctx := context.Background()
+	snapshot := models.TaskMoveSnapshot{TransferID: generateSessionID()}
+	temp := t.TempDir()
+	require.NoError(t, snapshotTaskGit(ctx, source, temp, &snapshot))
+	bundle := filepath.Join(temp, "code.bundle")
+	dest := filepath.Join(target, ".worktrees", "replace")
+	branch := "task/replace"
+	require.NoError(t, restoreTaskGit(ctx, target, bundle, dest, branch, snapshot))
+	moveTestGit(t, dest, "config", "user.email", "test@example.com")
+	moveTestGit(t, dest, "config", "user.name", "Test")
+	require.NoError(t, os.WriteFile(filepath.Join(dest, "destination-commit.txt"), []byte("discard"), 0600))
+	moveTestGit(t, dest, "add", "-A")
+	moveTestGit(t, dest, "commit", "-m", "destination-only commit")
+	require.NoError(t, os.WriteFile(filepath.Join(dest, "file.txt"), []byte("destination staged"), 0600))
+	moveTestGit(t, dest, "add", "file.txt")
+	require.NoError(t, os.WriteFile(filepath.Join(dest, "file.txt"), []byte("destination unstaged"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dest, "extra.txt"), []byte("discard"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dest, "secret.env"), []byte("discard"), 0600))
+	require.NoError(t, restoreTaskGit(ctx, target, bundle, dest, branch, snapshot))
+	require.Equal(t, snapshot.Head, moveTestGit(t, dest, "rev-parse", "HEAD"))
+	require.Equal(t, moveTestGit(t, source, "diff", "--cached"), moveTestGit(t, dest, "diff", "--cached"))
+	require.Equal(t, moveTestGit(t, source, "diff"), moveTestGit(t, dest, "diff"))
+	require.Equal(t, moveTestGit(t, source, "status", "--porcelain"), moveTestGit(t, dest, "status", "--porcelain"))
+	for _, name := range []string{"destination-commit.txt", "extra.txt", "secret.env"} {
+		_, err := os.Stat(filepath.Join(dest, name))
+		require.True(t, os.IsNotExist(err), name)
+	}
+}
+
+func TestTaskMoveGitRejectsUnrelatedCheckout(t *testing.T) {
+	source, target := moveTestRepo(t)
+	ctx := context.Background()
+	snapshot := models.TaskMoveSnapshot{TransferID: generateSessionID()}
+	temp := t.TempDir()
+	require.NoError(t, snapshotTaskGit(ctx, source, temp, &snapshot))
+	bundle := filepath.Join(temp, "code.bundle")
+	// A different repository with the expected branch must not be reset.
+	foreign, _ := moveTestRepo(t)
+	before := moveTestGit(t, foreign, "status", "--porcelain")
+	head := moveTestGit(t, foreign, "rev-parse", "HEAD")
+	require.ErrorContains(t, restoreTaskGit(ctx, target, bundle, foreign, "main", snapshot), "another repository")
+	require.Equal(t, before, moveTestGit(t, foreign, "status", "--porcelain"))
+	require.Equal(t, head, moveTestGit(t, foreign, "rev-parse", "HEAD"))
+	// Nor may a checkout of another branch in the correct repository be reset.
+	dest := filepath.Join(target, ".worktrees", "other")
+	moveTestGit(t, target, "worktree", "add", "-b", "task/other", dest)
+	require.NoError(t, os.WriteFile(filepath.Join(dest, "file.txt"), []byte("keep"), 0600))
+	require.ErrorContains(t, restoreTaskGit(ctx, target, bundle, dest, "task/expected", snapshot), "another branch")
+	data, err := os.ReadFile(filepath.Join(dest, "file.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "keep", string(data))
+}
+
 func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	h, e := setupHubHandler(t)
 	e.GET("/tasks/:taskId/owner-check", func(c echo.Context) error { return c.String(200, c.Param("taskId")) })
@@ -307,22 +362,21 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	remoteTasks, err = owner.taskRepo.ListByProject(ctx, imported.ProjectID, "")
 	require.NoError(t, err)
 	require.Empty(t, remoteTasks)
-	// A leftover checkout is optional, but independent changes must still be
-	// protected when that directory exists without a source task record.
-	priorFile, err := os.ReadFile(filepath.Join(imported.WorktreePath, "file.txt"))
+	// The incoming task state replaces independent edits in its old checkout.
+	priorFile, err := os.ReadFile(filepath.Join(back.WorktreePath, "file.txt"))
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(imported.WorktreePath, "file.txt"), []byte("independent edit"), 0600))
-	rec = moveRequest(t, h, ctx, task.ID, sid)
-	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	require.Contains(t, rec.Body.String(), "changed independently")
-	preserved, err := os.ReadFile(filepath.Join(imported.WorktreePath, "file.txt"))
-	require.NoError(t, err)
-	require.Equal(t, "independent edit", string(preserved))
-	require.NoError(t, os.WriteFile(filepath.Join(imported.WorktreePath, "file.txt"), priorFile, 0600))
-	// Retrying the handoff keeps the same identity again.
-	rec = httptest.NewRecorder()
+	require.NoError(t, os.WriteFile(filepath.Join(imported.WorktreePath, "extra.txt"), []byte("discard"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(imported.WorktreePath, "secret.env"), []byte("discard ignored"), 0600))
 	rec = moveRequest(t, h, ctx, task.ID, sid)
 	require.Equal(t, 200, rec.Code, rec.Body.String())
+	replaced, err := os.ReadFile(filepath.Join(imported.WorktreePath, "file.txt"))
+	require.NoError(t, err)
+	require.Equal(t, string(priorFile), string(replaced))
+	for _, name := range []string{"extra.txt", "secret.env"} {
+		_, err = os.Stat(filepath.Join(imported.WorktreePath, name))
+		require.True(t, os.IsNotExist(err))
+	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
 	require.Equal(t, task.ID, remoteid.Strip(sid, result.TaskID))
 	_, err = actRetireTaskMove(h, ctx, taskMoveArgs{TaskID: task.ID, TransferID: result.TransferID})
@@ -381,9 +435,8 @@ func TestTaskMoveGitRoundTripRemovesDeletedUntrackedFiles(t *testing.T) {
 	require.NoError(t, restoreTaskGit(ctx, source, filepath.Join(incoming, "code.bundle"), source, "main", back))
 	_, err := os.Stat(filepath.Join(source, "new.txt"))
 	require.True(t, os.IsNotExist(err))
-	secret, err := os.ReadFile(filepath.Join(source, "secret.env"))
-	require.NoError(t, err)
-	require.Equal(t, "secret\n", string(secret))
+	_, err = os.Stat(filepath.Join(source, "secret.env"))
+	require.True(t, os.IsNotExist(err))
 	require.Equal(t, moveTestGit(t, dest, "status", "--porcelain"), moveTestGit(t, source, "status", "--porcelain"))
 }
 
