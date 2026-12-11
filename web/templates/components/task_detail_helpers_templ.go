@@ -844,7 +844,7 @@ func taskThreadView(task *models.Task, executions []models.Execution, agents []m
 			Agents:                 agents,
 			ShowModelSelector:      true,
 			ShowChangesSummary:     threadProjectID(ctx) == "",
-			ShowServerSwitch:       threadProjectID(ctx) == "" && task.SwarmRole == "" && task.ParentTaskID == nil,
+			AllowTaskServerMove:    threadProjectID(ctx) == "" && task.SwarmRole == "" && task.ParentTaskID == nil,
 			TaskID:                 task.ID,
 			ProjectID:              task.ProjectID,
 			IsRunning:              TaskThreadHasActiveComposerStopState(task, executions),
