@@ -130,33 +130,12 @@ func snapshotTaskGit(ctx context.Context, dir, temp string, s *models.TaskMoveSn
 	}
 	defer moveGit(context.WithoutCancel(ctx), dir, nil, "update-ref", "-d", ref)
 	args := []string{"bundle", "create", filepath.Join(temp, "code.bundle"), ref}
-	bases := []string{}
-	seen := map[string]bool{}
-	candidates := []string{}
-	if len(destinationCommits) > 4096 {
-		return fmt.Errorf("Too many destination transfer commits")
+	bases, err := taskMoveCommonCommits(ctx, dir, destinationCommits)
+	if err != nil {
+		return err
 	}
-	for _, sha := range destinationCommits {
-		if validMoveCommit(sha) && !seen[sha] {
-			seen[sha] = true
-			candidates = append(candidates, sha)
-		}
-	}
-	if len(candidates) > 0 {
-		cmd := exec.CommandContext(ctx, "git", "cat-file", "--batch-check=%(objectname) %(objecttype)")
-		cmd.Dir = dir
-		cmd.Stdin = strings.NewReader(strings.Join(candidates, "\n") + "\n")
-		out, err := cmd.Output()
-		if err != nil {
-			return fmt.Errorf("Checking destination transfer commits: %w", err)
-		}
-		for _, line := range strings.Split(string(out), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) == 2 && fields[1] == "commit" && seen[fields[0]] {
-				bases = append(bases, fields[0])
-				args = append(args, "^"+fields[0])
-			}
-		}
+	for _, base := range bases {
+		args = append(args, "^"+base)
 	}
 	log.Printf("[task-handoff] stage=bundle-create task=%s transfer=%s head=%s destination_bases=%v full_history=%t", s.Task.ID, s.TransferID, s.Head, bases, len(bases) == 0)
 	if _, err = moveGit(ctx, dir, nil, args...); err != nil {
@@ -302,10 +281,76 @@ func validMoveCommit(sha string) bool {
 }
 
 // Report only commits actually stored here, never inferred remote availability.
-func taskMoveKnownCommits(ctx context.Context, repo string) ([]string, error) {
-	out, err := moveGit(ctx, repo, nil, "rev-list", "--all", "--max-count=4096")
+func taskMoveKnownCommits(ctx context.Context, repo string, offsets ...int) ([]string, error) {
+	offset := 0
+	if len(offsets) > 0 {
+		offset = offsets[0]
+	}
+	if offset < 0 {
+		return nil, fmt.Errorf("Invalid transfer history offset")
+	}
+	out, err := moveGit(ctx, repo, nil, "rev-list", "--all", fmt.Sprintf("--max-count=%d", taskMoveHistoryBatchSize), fmt.Sprintf("--skip=%d", offset))
 	if err != nil {
 		return nil, err
 	}
 	return strings.Fields(out), nil
+}
+
+const taskMoveHistoryBatchSize = 4096
+
+func taskMoveCommonCommits(ctx context.Context, dir string, destinationCommits []string) ([]string, error) {
+	bases := []string{}
+	seen := map[string]bool{}
+	candidates := []string{}
+	if len(destinationCommits) > taskMoveHistoryBatchSize {
+		return nil, fmt.Errorf("Too many destination transfer commits")
+	}
+	for _, sha := range destinationCommits {
+		if validMoveCommit(sha) && !seen[sha] {
+			seen[sha] = true
+			candidates = append(candidates, sha)
+		}
+	}
+	if len(candidates) > 0 {
+		cmd := exec.CommandContext(ctx, "git", "cat-file", "--batch-check=%(objectname) %(objecttype)")
+		cmd.Dir = dir
+		cmd.Stdin = strings.NewReader(strings.Join(candidates, "\n") + "\n")
+		out, err := cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("Checking destination transfer commits: %w", err)
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 2 && fields[1] == "commit" && seen[fields[0]] {
+				bases = append(bases, fields[0])
+			}
+		}
+	}
+	return bases, nil
+}
+
+// Continue past a full unmatched page instead of interpreting it as no shared history.
+func negotiateTaskMoveHistory(ctx context.Context, read func(int) ([]string, error), match func([]string) ([]string, error)) ([]string, error) {
+	for offset := 0; ; offset += taskMoveHistoryBatchSize {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		commits, err := read(offset)
+		if err != nil {
+			return nil, err
+		}
+		if len(commits) == 0 {
+			return nil, nil
+		}
+		common, err := match(commits)
+		if err != nil {
+			return nil, err
+		}
+		if len(common) != 0 {
+			return common, nil
+		}
+		if len(commits) < taskMoveHistoryBatchSize {
+			return nil, nil
+		}
+	}
 }
