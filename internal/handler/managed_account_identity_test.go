@@ -48,6 +48,29 @@ func TestManagedAccountIdentityGrouping(t *testing.T) {
 	require.Equal(t, "account-a", saved.OAuthAccountID)
 }
 
+func TestManagedAccountEmailSave(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+	env := teststores.New(t)
+	ctx := context.Background()
+	h := &Handler{llmConfigRepo: env.LLMConfigs}
+	cfg := &models.LLMConfig{Name: "Managed", Model: "model", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "fixture"}
+	require.NoError(t, env.LLMConfigs.Create(ctx, cfg))
+	require.NoError(t, h.saveManagedAccountID(ctx, cfg, "account-a"))
+	require.NoError(t, h.saveManagedAccountEmail(ctx, cfg, ""))
+	require.NoError(t, h.saveManagedAccountEmail(ctx, cfg, "a@example.com"))
+	saved, err := env.LLMConfigs.GetByID(ctx, cfg.ID)
+	require.NoError(t, err)
+	require.Equal(t, "a@example.com", saved.OAuthProviderDisplayName)
+	require.Equal(t, "account-a", saved.OAuthAccountID)
+	// A response from before a reconnect must not replace the new identity.
+	stale := *cfg
+	stale.OAuthConfigRevision--
+	require.Error(t, h.saveManagedAccountEmail(ctx, &stale, "wrong@example.com"))
+	saved, err = env.LLMConfigs.GetByID(ctx, cfg.ID)
+	require.NoError(t, err)
+	require.Equal(t, "a@example.com", saved.OAuthProviderDisplayName)
+}
+
 type managedBalanceTransport func(*http.Request) (*http.Response, error)
 
 func (f managedBalanceTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
