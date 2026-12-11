@@ -150,7 +150,7 @@ func snapshotTaskGit(ctx context.Context, dir, temp string, s *models.TaskMoveSn
 	return nil
 }
 
-func restoreTaskGit(ctx context.Context, repo, bundle, path, branch string, s models.TaskMoveSnapshot) error {
+func restoreTaskGit(ctx context.Context, repo, bundle, path, branch string, s models.TaskMoveSnapshot, existingBranch ...string) error {
 	for _, sha := range []string{s.Head, s.Index, s.Worktree} {
 		if len(sha) != 40 && len(sha) != 64 {
 			return fmt.Errorf("Invalid transfer commit")
@@ -179,8 +179,18 @@ func restoreTaskGit(ctx context.Context, repo, bundle, path, branch string, s mo
 			return err
 		}
 		got, err := moveGit(ctx, path, nil, "symbolic-ref", "--short", "HEAD")
-		if err != nil || got != branch {
+		expected := branch
+		if len(existingBranch) > 0 {
+			expected = existingBranch[0]
+		}
+		if err != nil || got != expected {
 			return fmt.Errorf("Transfer checkout already exists and belongs to another branch")
+		}
+		if got != branch {
+			// Ownership was checked above; keep the incoming PR head branch.
+			if _, err := moveGit(ctx, path, nil, "checkout", "-f", "-B", branch, s.Head); err != nil {
+				return err
+			}
 		}
 	} else if !os.IsNotExist(err) {
 		return err

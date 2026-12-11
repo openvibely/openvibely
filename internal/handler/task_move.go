@@ -430,9 +430,13 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 		return result, err
 	}
 	worktree := service.TaskWorktreePath(repoRoot, s.Task.ID)
-	branch := service.TaskWorktreeBranch(&s.Task)
+	branch := s.Task.WorktreeBranch
+	if branch == "" {
+		branch = service.TaskWorktreeBranch(&s.Task)
+	}
+	existingBranch := branch
 	if existing != nil && existing.WorktreePath != "" {
-		worktree, branch = existing.WorktreePath, existing.WorktreeBranch
+		worktree = existing.WorktreePath
 	}
 	if existing != nil {
 		state, e := h.taskRepo.GetTaskMove(ctx, existing.ID)
@@ -472,7 +476,7 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 		if err = verifyTaskCheckout(ctx, repoRoot, worktree); err != nil {
 			return result, err
 		}
-		branch = got
+		existingBranch = got
 	} else if !os.IsNotExist(e) {
 		return result, e
 	}
@@ -513,7 +517,7 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	if closeErr != nil {
 		return result, closeErr
 	}
-	err = service.WithRepositoryMutation(project.RepoPath, func() error { return restoreTaskGit(ctx, repoRoot, temp.Name(), worktree, branch, s) })
+	err = service.WithRepositoryMutation(project.RepoPath, func() error { return restoreTaskGit(ctx, repoRoot, temp.Name(), worktree, branch, s, existingBranch) })
 	if err != nil {
 		return result, err
 	}
