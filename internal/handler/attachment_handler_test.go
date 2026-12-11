@@ -18,6 +18,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/openvibely/openvibely/pkg/filecontent"
 )
 
 func TestUploadAttachment_TaskNotFound(t *testing.T) {
@@ -1415,5 +1416,162 @@ func TestTaskFilesTabIncludesGeneratedOutputs(t *testing.T) {
 	tc.Assert(rec).StatusCode(http.StatusOK)
 	if strings.Contains(rec.Body.String(), file.ID) {
 		t.Fatal("Files tab included another task's output")
+	}
+}
+
+func TestTaskAttachmentUploadRejectsTooManyFilesBeforePersistence(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	withTaskAttachmentUploadsDir(t)
+	task := tc.CreateTask(project.ID).WithCategory(models.CategoryBacklog).Build()
+	var files []taskAttachmentTestFile
+	for i := 0; i < maxTaskAttachmentFilesPerRequest+1; i++ {
+		files = append(files, taskAttachmentTestFile{name: fmt.Sprintf("file-%02d.txt", i), contentType: "text/plain", content: []byte("x")})
+	}
+	req := newTaskAttachmentMultipartRequestWithFiles(t, http.MethodPost, "/tasks/"+task.ID+"/attachments", nil, files)
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+
+	tc.echo.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for %d files, got %d; body=%s", len(files), rec.Code, rec.Body.String())
+	}
+	attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
+	if err != nil {
+		t.Fatalf("list attachments: %v", err)
+	}
+	if len(attachments) != 0 {
+		t.Fatalf("expected no attachments persisted, got %d", len(attachments))
+	}
+}
+
+func TestTaskAttachmentUploadAcceptsExactlyMaxFilesPerRequest(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	withTaskAttachmentUploadsDir(t)
+	task := tc.CreateTask(project.ID).WithCategory(models.CategoryBacklog).Build()
+	var files []taskAttachmentTestFile
+	for i := 0; i < maxTaskAttachmentFilesPerRequest; i++ {
+		files = append(files, taskAttachmentTestFile{name: fmt.Sprintf("file-%02d.txt", i), contentType: "text/plain", content: []byte("x")})
+	}
+	req := newTaskAttachmentMultipartRequestWithFiles(t, http.MethodPost, "/tasks/"+task.ID+"/attachments", nil, files)
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+
+	tc.echo.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for %d files, got %d; body=%s", len(files), rec.Code, rec.Body.String())
+	}
+	attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
+	if err != nil {
+		t.Fatalf("list attachments: %v", err)
+	}
+	if len(attachments) != len(files) {
+		t.Fatalf("expected %d attachments persisted, got %d", len(files), len(attachments))
+	}
+}
+
+func TestTaskCreateAndEditAttachmentFormsEnforceFileCountLimit(t *testing.T) {
+	for _, count := range []int{maxTaskAttachmentFilesPerRequest, maxTaskAttachmentFilesPerRequest + 1} {
+		var files []taskAttachmentTestFile
+		for i := 0; i < count; i++ {
+			files = append(files, taskAttachmentTestFile{name: fmt.Sprintf("file-%02d.txt", i), contentType: "text/plain", content: []byte("x")})
+		}
+		wantCode := http.StatusOK
+		if count > maxTaskAttachmentFilesPerRequest {
+			wantCode = http.StatusBadRequest
+		}
+
+		t.Run(fmt.Sprintf("create/%d", count), func(t *testing.T) {
+			tc := NewStoreTestContext(t)
+			project := tc.CreateProject().Build()
+			withTaskAttachmentUploadsDir(t)
+			title := fmt.Sprintf("file count create %d", count)
+			req := newTaskAttachmentMultipartRequestWithFiles(t, http.MethodPost, "/tasks?project_id="+project.ID, map[string]string{
+				"title": title, "category": "backlog", "priority": "2", "prompt": "created with files",
+			}, files)
+			req.Header.Set("HX-Request", "true")
+			rec := httptest.NewRecorder()
+			tc.echo.ServeHTTP(rec, req)
+			if rec.Code != wantCode {
+				t.Fatalf("expected %d for %d files, got %d; body=%s", wantCode, count, rec.Code, rec.Body.String())
+			}
+			task, err := tc.taskRepo.GetByProjectAndTitle(context.Background(), project.ID, title)
+			if err != nil {
+				t.Fatalf("get created task: %v", err)
+			}
+			if wantCode != http.StatusOK {
+				if task != nil {
+					t.Fatalf("expected no task created for rejected upload, got %s", task.ID)
+				}
+				return
+			}
+			if task == nil {
+				t.Fatalf("created task %q not found", title)
+			}
+			attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
+			if err != nil {
+				t.Fatalf("list attachments: %v", err)
+			}
+			if len(attachments) != count {
+				t.Fatalf("expected %d attachments, got %d", count, len(attachments))
+			}
+		})
+
+		t.Run(fmt.Sprintf("edit/%d", count), func(t *testing.T) {
+			tc := NewStoreTestContext(t)
+			project := tc.CreateProject().Build()
+			withTaskAttachmentUploadsDir(t)
+			task := tc.CreateTask(project.ID).WithTitle("file count edit").WithCategory(models.CategoryBacklog).WithPriority(2).Build()
+			req := newTaskAttachmentMultipartRequestWithFiles(t, http.MethodPut, "/tasks/"+task.ID, map[string]string{
+				"title": task.Title, "category": "backlog", "priority": "2", "prompt": task.Prompt,
+			}, files)
+			req.Header.Set("HX-Request", "true")
+			rec := httptest.NewRecorder()
+			tc.echo.ServeHTTP(rec, req)
+			if rec.Code != wantCode {
+				t.Fatalf("expected %d for %d files, got %d; body=%s", wantCode, count, rec.Code, rec.Body.String())
+			}
+			attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
+			if err != nil {
+				t.Fatalf("list attachments: %v", err)
+			}
+			wantAttachments := 0
+			if wantCode == http.StatusOK {
+				wantAttachments = count
+			}
+			if len(attachments) != wantAttachments {
+				t.Fatalf("expected %d attachments, got %d", wantAttachments, len(attachments))
+			}
+		})
+	}
+}
+
+func TestTaskAttachmentAggregateByteLimitAppliesWithinFileCount(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	project := tc.CreateProject().Build()
+	withTaskAttachmentUploadsDir(t)
+	task := tc.CreateTask(project.ID).WithCategory(models.CategoryBacklog).Build()
+	req := newTaskAttachmentMultipartRequestWithFiles(t, http.MethodPost, "/tasks/"+task.ID+"/attachments", nil, []taskAttachmentTestFile{
+		{name: "small.txt", contentType: "text/plain", content: []byte("x")},
+	})
+	// A single small file within the file-count limit must still be refused when the declared body exceeds the aggregate cap.
+	req.ContentLength = attachmentRequestLimit(filecontent.MaxVideoBytes, maxTaskAttachmentFilesPerRequest) + 1
+	req.Header.Set("HX-Request", "true")
+	rec := httptest.NewRecorder()
+
+	tc.echo.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for oversized aggregate body, got %d; body=%s", rec.Code, rec.Body.String())
+	}
+	attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
+	if err != nil {
+		t.Fatalf("list attachments: %v", err)
+	}
+	if len(attachments) != 0 {
+		t.Fatalf("expected no attachments persisted, got %d", len(attachments))
 	}
 }
