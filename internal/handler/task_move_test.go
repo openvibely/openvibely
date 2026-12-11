@@ -161,7 +161,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 		task.WorktreeBranch = "main"
 	})
 	// Start in the same checkout and branch format as an ordinary local task.
-	initialPath := service.TaskWorktreePath(source, task.ID)
+	initialPath := filepath.Join(source, ".worktrees", "task_"+task.ID+"_followup_12345")
 	initialBranch := "task/" + task.ID[:8] + "-followup-12345"
 	require.NoError(t, service.CreateTaskCheckout(ctx, source, initialPath, initialBranch, "HEAD"))
 	initial := models.TaskMoveSnapshot{TransferID: generateSessionID()}
@@ -372,8 +372,8 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 		t.Fatal("existing local repository should be reused")
 		return "", "", nil
 	}})
-	// The source record has been retired. Returning creates a new local
-	// checkout from the remote bundle, without depending on the old directory.
+	// The source record has been retired. Returning finds the original follow-up
+	// checkout by its branch and restores the remote bundle there.
 	retired, err := h.taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Nil(t, retired)
@@ -391,7 +391,9 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	back, err := h.taskRepo.GetByID(ctx, returned.TaskID)
 	require.NoError(t, err)
 	require.Equal(t, task.ID, back.ID)
-	require.Equal(t, filepath.Join(source, ".worktrees", "task_"+task.ID), back.WorktreePath)
+	resolvedInitialPath, err := filepath.EvalSymlinks(initialPath)
+	require.NoError(t, err)
+	require.Equal(t, resolvedInitialPath, back.WorktreePath)
 	require.Equal(t, initialBranch, back.WorktreeBranch)
 	assertLinkedPR(h)
 	require.Equal(t, project.ID, back.ProjectID)
@@ -647,4 +649,15 @@ func TestTaskMoveSingleSendFromRemoteToLocal(t *testing.T) {
 	turns, err = h.execRepo.ListByTaskChronological(ctx, task.ID)
 	require.NoError(t, err)
 	require.Len(t, turns, 2)
+}
+
+func TestTaskMoveCheckoutRejectsUnrelatedBranchLocation(t *testing.T) {
+	source, _ := moveTestRepo(t)
+	ctx := context.Background()
+	taskID := "abcdef0123456789abcdef0123456789"
+	branch := "task/abcdef01-followup-12345"
+	path := filepath.Join(source, ".worktrees", "unrelated")
+	require.NoError(t, service.CreateTaskCheckout(ctx, source, path, branch, "HEAD"))
+	_, err := findTaskMoveCheckout(ctx, source, taskID, branch)
+	require.ErrorContains(t, err, "outside this task's worktrees")
 }

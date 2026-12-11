@@ -244,3 +244,30 @@ func verifyTaskCheckout(ctx context.Context, repo, path string) error {
 	}
 	return nil
 }
+
+// Reuse only the task's standard initial/follow-up directories. A matching
+// branch alone is not permission to overwrite an unrelated checkout.
+func findTaskMoveCheckout(ctx context.Context, repo, taskID, branch string) (string, error) {
+	worktrees, err := service.ListGitWorktreesContext(ctx, repo)
+	if err != nil {
+		return "", err
+	}
+	for _, worktree := range worktrees {
+		if worktree.Branch != branch {
+			continue
+		}
+		name := filepath.Base(worktree.Path)
+		base := "task_" + taskID
+		validName := name == base
+		if suffix, ok := strings.CutPrefix(name, base+"_followup_"); ok && suffix != "" {
+			validName = strings.Trim(suffix, "0123456789") == ""
+		}
+		parent, parentErr := filepath.EvalSymlinks(filepath.Dir(worktree.Path))
+		expected, expectedErr := filepath.EvalSymlinks(filepath.Join(repo, ".worktrees"))
+		if worktree.IsMain || !validName || parentErr != nil || expectedErr != nil || parent != expected {
+			return "", fmt.Errorf("Transfer branch is checked out outside this task's worktrees")
+		}
+		return worktree.Path, nil
+	}
+	return "", nil
+}
