@@ -1186,7 +1186,7 @@ func TestCallDirectLifecycleHookKeepsAgentPromptDropsCodingFraming(t *testing.T)
 	if !strings.Contains(body, "SENTINEL_AGENT_PROMPT") {
 		t.Fatalf("lifecycle hook lost its agent prompt: %s", body)
 	}
-	if strings.Contains(body, "expert software engineer") {
+	if strings.Contains(body, "You are OpenVibely, a coding agent.") {
 		t.Fatalf("lifecycle hook must not receive the coding-agent system prompt: %s", body)
 	}
 }
@@ -1223,7 +1223,7 @@ func TestCallDirectNonLifecycleKeepsBothPrompts(t *testing.T) {
 
 	payload, _ := json.Marshal(gotBody)
 	body := string(payload)
-	for _, want := range []string{"SENTINEL_AGENT_PROMPT", "expert software engineer"} {
+	for _, want := range []string{"SENTINEL_AGENT_PROMPT", "You are OpenVibely, a coding agent."} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("ordinary direct call missing %q: %s", want, body)
 		}

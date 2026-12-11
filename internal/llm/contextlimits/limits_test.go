@@ -120,17 +120,23 @@ func TestResolveCompatiblePreservesOutputForLargerWindows(t *testing.T) {
 	}
 }
 
-func TestOllamaBudgetsAreNotDetectedCapacity(t *testing.T) {
-	agent := models.LLMConfig{Provider: models.ProviderOllama, ContextWindow: 65536, DefaultMaxTokens: 10000, ProviderContextWindow: 8192, ProviderMaxOutputTokens: 4096}
-	got := Resolve(agent)
-	if got.EffectiveInputWindow != 65536 || got.EffectiveOutputCap != 10000 {
-		t.Fatalf("saved budgets silently reduced: %+v", got)
-	}
-	agent.ContextWindow = 0
-	agent.DefaultMaxTokens = 0
-	got = Resolve(agent)
-	if got.EffectiveInputWindow != DefaultOllamaContextWindow || got.EffectiveOutputCap != 2048 {
-		t.Fatalf("fallback budget: %+v", got)
+func TestOllamaUsesDiscoveredAllocation(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		discovered, manual, want int
+	}{
+		{"discovered", 65536, 0, 65536},
+		{"manual cap", 65536, 32768, 32768},
+		{"allocation ceiling", 8192, 65536, 8192},
+		{"manual without discovery", 0, 65536, 65536},
+		{"unknown", 0, 0, DefaultOllamaContextWindow},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Resolve(models.LLMConfig{Provider: models.ProviderOllama, ProviderContextWindow: tc.discovered, ContextWindow: tc.manual})
+			if got.EffectiveInputWindow != tc.want {
+				t.Fatalf("input window = %d, want %d", got.EffectiveInputWindow, tc.want)
+			}
+		})
 	}
 }
 

@@ -24,7 +24,8 @@ func New(execRepo persistence.ExecutionStore, streamHub llmstream.ExecutionStrea
 
 func (a *Adapter) Call(ctx context.Context, req llmcontracts.AgentRequest, workDir string, _ *llmstream.Writer) (llmcontracts.AgentResult, error) {
 	// Only translate the request snapshot; persisted provider identity and settings
-	// remain Ollama. ContextWindow is a local admission budget, never num_ctx.
+	// remain Ollama. Discovered allocation and optional ContextWindow cap govern
+	// admission; neither changes the server's num_ctx.
 	base := strings.TrimRight(strings.TrimSpace(req.Agent.OllamaBaseURL), "/")
 	if base == "" {
 		base = "http://localhost:11434"
