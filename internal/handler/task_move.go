@@ -454,6 +454,13 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 			return result, nil
 		}
 	}
+	// A retired task may have left its branch checked out in a follow-up
+	// directory. Locate that checkout before falling back to the initial path.
+	if found, e := findTaskMoveCheckout(ctx, repoRoot, s.Task.ID, branch); e != nil {
+		return result, e
+	} else if found != "" {
+		worktree = found
+	}
 	// Reuse only a checkout belonging to this task and repository. Its file
 	// contents are deliberately replaced by the incoming state.
 	if _, e := os.Stat(worktree); e == nil {
