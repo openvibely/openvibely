@@ -1,16 +1,20 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
+	geminiclient "github.com/openvibely/openvibely/pkg/gemini_client"
 	"github.com/stretchr/testify/require"
 )
 
@@ -150,8 +154,9 @@ func TestProviderOAuthConnectBeforeSaveAndReconnect(t *testing.T) {
 }
 
 func TestProviderRejectsSecondCardForSameAccount(t *testing.T) {
-	for _, provider := range []string{"openai", "anthropic"} {
+	for _, provider := range []string{"openai", "anthropic", "gemini", "openvibely"} {
 		t.Run(provider, func(t *testing.T) {
+			t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
 			t.Setenv("OAUTH_REDIRECT_MODE", "hosted")
 			t.Setenv("APP_BASE_URL", "https://app.example.com")
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -170,9 +175,37 @@ func TestProviderRejectsSecondCardForSameAccount(t *testing.T) {
 			h.oauthIdentityResolver = func(context.Context, string) (service.AnthropicOAuthIdentity, error) {
 				return service.AnthropicOAuthIdentity{AccountID: account, DisplayName: account, PrincipalHash: "principal-" + account}, nil
 			}
+			google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/token":
+					json.NewEncoder(w).Encode(map[string]any{"access_token": "token", "refresh_token": "refresh", "expires_in": 3600})
+				case "/userinfo":
+					json.NewEncoder(w).Encode(map[string]string{"id": account, "email": account + "@example.com"})
+				default:
+					json.NewEncoder(w).Encode(map[string]any{"currentTier": map[string]string{"id": "standard-tier"}, "cloudaicompanionProject": "proj-1"})
+				}
+			}))
+			defer google.Close()
+			oldToken, oldUser, oldAssist := geminiclient.OAuthTokenURL, geminiclient.UserInfoURL, geminiclient.CodeAssistBaseURL
+			geminiclient.OAuthTokenURL, geminiclient.UserInfoURL, geminiclient.CodeAssistBaseURL = google.URL+"/token", google.URL+"/userinfo", google.URL+"/v1internal"
+			defer func() {
+				geminiclient.OAuthTokenURL, geminiclient.UserInfoURL, geminiclient.CodeAssistBaseURL = oldToken, oldUser, oldAssist
+			}()
+			h.managedAccountClient = &http.Client{Transport: managedBalanceTransport(func(r *http.Request) (*http.Response, error) {
+				body, _ := json.Marshal(map[string]any{"access_token": "ovi_token", "refresh_token": "refresh", "expires_in": 900, "account_id": account, "account_email": account + "@example.com", "workspace": nil})
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(body))}, nil
+			})}
 			signIn := func(values url.Values) url.Values {
 				t.Helper()
-				rec := postForm(e, "/models/oauth/setup", values)
+				setup := url.Values{}
+				for k, v := range values {
+					setup[k] = v
+				}
+				if provider == "openvibely" && setup.Get("provider") != "" {
+					setup.Set("provider", "openai_compatible")
+					setup.Set("preset_slug", "openvibely")
+				}
+				rec := postForm(e, "/models/oauth/setup", setup)
 				require.Equal(t, 200, rec.Code, rec.Body.String())
 				var flow struct {
 					Session    string `json:"session_id"`
@@ -185,6 +218,10 @@ func TestProviderRejectsSecondCardForSameAccount(t *testing.T) {
 				require.NoError(t, err)
 				result := h.completeOAuthFlow(u.Query().Get("state"), "code")
 				require.Equal(t, oauthCompletionSucceeded, result.Outcome, result.Err)
+				require.Eventually(t, func() bool {
+					_, err := h.modelOAuthSetupConfig(flow.Session, true)
+					return err == nil
+				}, 5*time.Second, 20*time.Millisecond)
 				out := url.Values{}
 				for k, v := range values {
 					out[k] = v
