@@ -520,6 +520,11 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 			// Saved tasks load their composer actions. Only IDs actually created
 			// by this fixture may make these requests; drafts must still fail.
 			for id := int32(1); id <= sends.Load(); id++ {
+				if r.Method == http.MethodGet && r.URL.Path == fmt.Sprintf("/tasks/created-%d/move", id) {
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprint(w, `{"servers":[],"move":null}`)
+					return
+				}
 				if r.Method == http.MethodGet && r.URL.Path == fmt.Sprintf("/tasks/created-%d/changes", id) && r.URL.Query().Get("composer_action") == "1" {
 					w.WriteHeader(http.StatusOK)
 					return

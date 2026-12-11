@@ -61,10 +61,10 @@ setTimeout(async()=>{try{
  if(button.querySelector('.chat-custom-select-label').textContent!==(root.dataset.currentServerName||'Local'))throw Error('current server label missing');
  button.click();await wait(()=>document.querySelector('#task-thread-form-destination-picker button[data-value="local"]'));
  document.querySelector('#task-thread-form-destination-picker button[data-value="local"]').click();
- if(attempts!==0||root.querySelector('dialog').open)throw Error('selecting current server started a move');
+ if(attempts!==0||!!root.querySelector('dialog'))throw Error('selecting current server started a move');
  button.click();await wait(()=>document.querySelector('#task-thread-form-destination-picker button[data-value="cloud"]'));
  document.querySelector('#task-thread-form-destination-picker button[data-value="cloud"]').click();
- if(attempts!==0||sends!==0||root.querySelector('dialog').open)throw Error('selection started a move');
+ if(attempts!==0||sends!==0||!!root.querySelector('dialog'))throw Error('selection started a move');
  if(button.querySelector('.chat-custom-select-label').textContent!=='Cloud')throw Error('selected destination not shown');
  await wait(()=>document.querySelector('form').dataset.destinationModelsPending==='false');
  document.querySelector('form')._captureChatSubmission=()=>({message:document.querySelector('textarea').value,modelID:'cloud-model',reasoningEffort:'high',serviceTier:'priority'});
@@ -72,18 +72,12 @@ setTimeout(async()=>{try{
  const submit=()=>document.querySelector('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
  if(submit())throw Error('source submission not intercepted');
  if(submit()||attempts!==1)throw Error('duplicate submission started another move');
- await wait(()=>root.querySelector('[data-move-status]').textContent.includes('Connection lost'));
+ await wait(()=>root.dataset.status.includes('Connection lost'));
  if(button.querySelector('.chat-custom-select-label').textContent!=='Cloud')throw Error('failed transfer lost selected destination');
  if(document.querySelector('textarea').value!=='Keep this follow-up'||sends!==0)throw Error('failed move lost or sent draft');
- if(!document.querySelector('textarea').readOnly)throw Error('source not frozen');
+ if(document.querySelector('textarea').readOnly)throw Error('draft remains frozen after failure');
 
- root.querySelector('[data-move-submit]').click();
- if(lostSendResponse){
-  await wait(()=>root.querySelector('[data-move-submit]').textContent==='Open task');
-  const event=new Event('submit',{bubbles:true,cancelable:true});document.querySelector('form').dispatchEvent(event);
-  if(!event.defaultPrevented||sends!==1)throw Error('uncertain follow-up resent');
-  root.querySelector('[data-move-submit]').click();
- }
+ submit();
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}},100);
 </script>`)
 			}))
@@ -113,11 +107,7 @@ window.openVibelyNavigate=url=>{document.body.dataset.testResult=resumed&&url===
 setTimeout(async()=>{try{
  const root=document.querySelector('[data-task-server-switch]');
  for(let i=0;i<100&&root.dataset.loaded!=='true';i++)await new Promise(r=>setTimeout(r,20));
- if(!root.querySelector('dialog').open)throw Error('missing recovery dialog');
- if(document.querySelector('textarea').value!=='')throw Error('fixture needs empty composer');
- const resume=root.querySelector('[data-move-submit]');
- if(resume.hidden||resume.textContent!=='Resume')throw Error('missing resume control');
- resume.click();
+ if(root.querySelector('dialog'))throw Error('handoff added a dialog');
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}},100);
 </script>`)
 	}))

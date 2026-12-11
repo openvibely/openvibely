@@ -39,7 +39,7 @@ func TestRemoteProjectCopyCreatesMissingDestinationAndReusesIt(t *testing.T) {
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodGet, "/tasks/new?project_id="+p.ID, nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	require.Contains(t, rec.Body.String(), "data-copy-open")
+	require.NotContains(t, rec.Body.String(), "data-copy-open")
 	endpoint := "/projects/" + p.ID + "/remote-copy"
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodGet, endpoint, nil))

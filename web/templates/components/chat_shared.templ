@@ -115,6 +115,7 @@ type ChatInputFormConfig struct {
 	Agents                 []models.LLMConfig
 	ShowModelSelector      bool
 	AllowTaskServerMove bool
+ ProjectSetupID string
  ShowChangesSummary     bool // task workspace review card above attachments and pending inputs
 	ShowModeSelector       bool
 	ChatMode               models.ChatMode // default when not persisted
@@ -1633,6 +1634,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 	<div class="chat-input-shadow-gutter w-full min-w-0 max-w-full mt-2">
 		<form
 			id={ config.FormID }
+            data-project-setup={ config.ProjectSetupID }
 			method="post"
 			novalidate
 			hx-post={ config.PostEndpoint }
@@ -2644,6 +2646,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							form.dispatchEvent(submitEvent);
 						}
 							function submitComposer(endpoint, intent, payload) {
+                                if (form._prepareMissingProject && form._prepareMissingProject(function() { submitComposer(normalPostEndpoint, intent, payload); })) return;
 								if (!endpoint || (form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true')) return;
 								var submittedMessage = payload && typeof payload.message === 'string' ? payload.message : composerMessage();
 								if (submittedMessage.trim() === '') return;
@@ -3351,7 +3354,63 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			}
 			if (projectSelect && projectInput) {
 				if (window._initChatCustomSelect) window._initChatCustomSelect(projectSelect);
+                var setupServers = [], setupBusy = false;
+                var setupID = form.dataset.projectSetup;
+                var setupEnabled = setupID && setupID !== '__all_projects__';
+                function addMissingDestinations() {
+                    if (!setupEnabled) return;
+                    var projects = projectSelect.parentElement.querySelector('.chat-custom-select-options');
+                    var serverOptions = serverSelect?.parentElement.querySelector('.chat-custom-select-options');
+                    for (var server of setupServers) {
+                        if (serverOptions && !Array.from(serverOptions.children).some(item => item.dataset.value === server.id)) {
+                            var item = document.createElement('li'); item.dataset.value = server.id; item.textContent = server.name; serverOptions.appendChild(item);
+                        }
+                        if (!Array.from(projects.children).some(item => item.dataset.destinationServer === server.id)) {
+                            var item = document.createElement('li');
+                            item.dataset.value = 'r-' + server.id + '-__all_projects__';
+                            item.dataset.destinationServer = server.id; item.dataset.remote = 'true'; item.dataset.needsProject = 'true';
+                            item.textContent = server.name; projects.appendChild(item);
+                        }
+                    }
+                }
+                function missingDestination() {
+                    return Array.from(projectSelect.parentElement.querySelectorAll('li[data-value]')).find(item => item.dataset.value === projectInput.value && item.dataset.needsProject === 'true');
+                }
+                form._prepareMissingProject = function(resume) {
+                    var pending = missingDestination();
+                    if (!pending) return setupBusy;
+                    if (setupBusy) return true;
+                    if (!composerMessage().trim()) return false;
+                    setupBusy = true;form.inert = true;
+                    window.showToast?.('Preparing project on server…', 'info');
+                    (async function() {
+                        try {
+                            var response = await fetch('/projects/' + encodeURIComponent(setupID) + '/remote-copy', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({server_id:pending.dataset.destinationServer})});
+                            var result = await response.json();
+                            if (!response.ok) throw Error(result.message || 'Could not prepare remote project');
+                            await selectAddedProject(result);
+                            await new Promise((resolve, reject) => {
+                                var timer, observer = new MutationObserver(check);
+                                function check() {
+                                    if (!form.isConnected) { done(Error('Composer closed')); return; }
+                                    if (form.dataset.destinationOffline === 'true') { done(Error('Destination unavailable. Send again to retry.')); return; }
+                                    if (['destinationCatalogPending','destinationModelsPending','destinationAttachmentsPending'].every(key => form.dataset[key] !== 'true')) done();
+                                }
+                                function done(error) { observer.disconnect(); clearTimeout(timer); error ? reject(error) : resolve(); }
+                                observer.observe(form,{attributes:true}); timer=setTimeout(()=>done(Error('Destination is still loading. Send again to retry.')),30000);check();
+                            });
+                            setupBusy=false;form.inert=false;resume();
+                        } catch(error) { window.showToast?.(error.message,'error'); }
+                        finally { setupBusy=false;form.inert=false; }
+                    })();
+                    return true;
+                };
+                form.addEventListener('submit', function(event) {
+                    if (form._prepareMissingProject(() => form.requestSubmit())) { event.preventDefault();event.stopImmediatePropagation(); }
+                }, true);
 				var syncProjectLabel = function() {
+                    addMissingDestinations();
+                    if (setupEnabled && !serverSelect) projectSelect.parentElement.hidden = projectSelect.parentElement.querySelectorAll('li[data-value]').length < 2;
                     if (serverSelect) {
                         var options = Array.from(projectSelect.parentElement.querySelectorAll('li[data-value]'));
                         var selected = options.find(function(option) { return option.dataset.value === projectInput.value; });
@@ -3390,7 +3449,8 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         recoveringDestination = false;
                         var current = projectSelect.parentElement.querySelector('li[data-value="' + CSS.escape(projectInput.value) + '"]');
                         if (!current || current.dataset.destinationServer !== selectedServer) {
-                            projectInput.value = '';
+                            var candidates = Array.from(projectSelect.parentElement.querySelectorAll('li[data-value]')).filter(item => item.dataset.destinationServer === selectedServer);
+                            projectInput.value = setupEnabled && candidates.length === 1 ? candidates[0].dataset.value : '';
                             projectInput.dispatchEvent(new Event('change', {bubbles:true}));
                         }
                         syncProjectLabel();
@@ -3457,8 +3517,10 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					syncProjectLabel();
                     if (projectSelect.getAttribute('data-project-send-url')) refreshProjectModels();
 					// Re-stage attachments on the new owner without discarding the draft.
-                    if (uploadedForProject !== projectInput.value) transferDestinationAttachments();
-					uploadedForProject = projectInput.value;
+                    if (!missingDestination()) {
+                        if (uploadedForProject !== projectInput.value) transferDestinationAttachments();
+                        uploadedForProject = projectInput.value;
+                    }
 				});
                 var destinationStorageKey = projectSelect.dataset.destinationScope ? 'ov.composer.destination.' + projectSelect.dataset.destinationScope : '';
                 function usableDestination(value) {
@@ -3569,6 +3631,10 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     var token = ++catalogRequest;
                     setCatalogPending(true);
                     try {
+                        if (setupEnabled) {
+                            var setupResponse = await fetch('/projects/' + encodeURIComponent(setupID) + '/remote-copy');
+                            if (setupResponse.ok && setupResponse.headers.get('Content-Type')?.includes('application/json')) setupServers = (await setupResponse.json()).servers || [];
+                        }
                         var response = await fetch('/tasks/new?project_id=' + encodeURIComponent(window.openVibelyProjectPage?.(scope) || scope), {headers: {'HX-Request':'true'}});
                         if (token !== catalogRequest || !form.isConnected) return;
                         if (!response.ok) {
@@ -3587,6 +3653,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                             var sourceGroup = doc.querySelector('[data-composer-server]');
                             if (sourceGroup) serverSelect.parentElement.querySelector('.chat-custom-select-options').innerHTML = sourceGroup.parentElement.querySelector('.chat-custom-select-options').innerHTML;
                         }
+                        addMissingDestinations();
                         var available = Array.from(options.children).some(function(item) { return item.dataset.value === projectInput.value; });
                         var recoverDestination = form.id === 'task-thread-form' && !!projectInput.value && !available;
                         var offline = !!projectInput.value && !available && !recoverDestination;
@@ -3703,19 +3770,20 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     }
                     finally { if (token === catalogRequest && form.isConnected) setCatalogPending(false); }
                 }
-                form.addEventListener('remote-project-added', async function(event) {
+                async function selectAddedProject(result) {
                     explicitDestination = true;
                     projectSendPending = false;
-                    if (event.detail.workspaceID) projectSelect.dataset.destinationScope = event.detail.workspaceID;
+                    if (result.workspace_id) projectSelect.dataset.destinationScope = result.workspace_id;
+                    // Keep the same server's model selection while replacing the pending project.
+                    projectInput.value = result.project_id;
                     await updateDraftDestinations();
                     if (!form.isConnected) return;
-                    var id = event.detail.projectID;
+                    var id = result.project_id;
                     if (!usableDestination(id)) {
-                        window.showToast?.('Project added. Reopen the server picker to select it.', 'info');
-                        return;
+                        throw Error('Project added. Select the server again to continue.');
                     }
                     projectSelect.dispatchEvent(new CustomEvent('chat-select-change', {detail:{value:id}}));
-                });
+                }
                 window.addEventListener('openvibely-project-catalog-updated', updateDraftDestinations);
                 var catalogObserver = new MutationObserver(function() {
                     if (form.isConnected) return;
