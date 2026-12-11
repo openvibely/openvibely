@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1016,13 +1017,13 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 		customState.WorkspaceActor = flow.ActorUserID
 	}
 	if flow.SetupID != "" {
-		return tokens.ExpiresAt, h.finishModelOAuthSetup(flow.SetupID, tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt, llmcustomauth.MarshalState(customState), managedOAuthAccountID(flow.TokenURL, tokens.AccountID), managedOAuthAccountID(flow.TokenURL, tokens.AccountEmail), "")
+		return tokens.ExpiresAt, h.finishModelOAuthSetup(flow.SetupID, tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt, llmcustomauth.MarshalState(customState), managedOAuthAccountID(flow.TokenURL, tokens.AccountID), managedOAuthAccountID(flow.TokenURL, tokens.AccountEmail), managedPrincipalHash(managedOAuthAccountID(flow.TokenURL, tokens.AccountID)))
 	}
 
 	if flow.ConnectionID != "" {
 		updated, err := h.llmConfigRepo.ReplaceLinkedOAuthConnectionWithProfileIfRevision(
 			oauthActorContext(context.Background(), flow.ActorUserID), flow.ConfigID, flow.ConnectionID, flow.ConfigRevision, flow.Provider,
-			tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt, managedOAuthAccountID(flow.TokenURL, tokens.AccountID), managedOAuthAccountID(flow.TokenURL, tokens.AccountEmail), "")
+			tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt, managedOAuthAccountID(flow.TokenURL, tokens.AccountID), managedOAuthAccountID(flow.TokenURL, tokens.AccountEmail), managedPrincipalHash(managedOAuthAccountID(flow.TokenURL, tokens.AccountID)))
 		if err != nil {
 			return 0, err
 		}
@@ -1454,6 +1455,15 @@ func parsePortOrDefault(u *url.URL, provider models.LLMProvider) int {
 		return 443
 	}
 	return 80
+}
+
+func managedPrincipalHash(accountID string) string {
+	accountID = strings.TrimSpace(accountID)
+	if accountID == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("openvibely\x00" + accountID))
+	return hex.EncodeToString(sum[:])
 }
 
 func managedOAuthAccountID(tokenURL, accountID string) string {

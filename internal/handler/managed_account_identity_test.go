@@ -156,3 +156,28 @@ func TestManagedBalanceRefreshRejectsAccountChange(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedSameAccountConnectionsMerge(t *testing.T) {
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+	env := teststores.New(t)
+	ctx := context.Background()
+	h := &Handler{llmConfigRepo: env.LLMConfigs}
+	create := func(name, accountID string) *models.LLMConfig {
+		cfg := &models.LLMConfig{Name: name, Model: "model", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: name}
+		require.NoError(t, env.LLMConfigs.Create(ctx, cfg))
+		require.NoError(t, h.saveManagedAccountID(ctx, cfg, accountID))
+		require.NoError(t, h.saveManagedAccountEmail(ctx, cfg, ""))
+		return cfg
+	}
+	a := create("A", "account-a")
+	b := create("B", "account-a")
+	c := create("C", "account-c")
+	savedA, err := env.LLMConfigs.GetByID(ctx, a.ID)
+	require.NoError(t, err)
+	savedB, err := env.LLMConfigs.GetByID(ctx, b.ID)
+	require.NoError(t, err)
+	savedC, err := env.LLMConfigs.GetByID(ctx, c.ID)
+	require.NoError(t, err)
+	require.Equal(t, savedA.OAuthConnectionID, savedB.OAuthConnectionID)
+	require.NotEqual(t, savedA.OAuthConnectionID, savedC.OAuthConnectionID)
+}
