@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -151,6 +154,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.NoError(t, err)
 	defer h.broadcaster.Unsubscribe(localEvents)
 	source, target := moveTestRepo(t)
+	addMoveHistoryAhead(t, target)
 	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	project := createProject(t, h, "Move project")
 	project.RepoPath = source
@@ -735,4 +739,70 @@ func TestTaskMoveGitNoSharedHistoryCreatesFullBundle(t *testing.T) {
 	empty := t.TempDir()
 	moveTestGit(t, empty, "init", "-b", "main")
 	require.NoError(t, restoreTaskGit(context.Background(), empty, filepath.Join(temp, "code.bundle"), filepath.Join(empty, ".worktrees", "new"), "task/new", snapshot))
+}
+
+// Populate another destination branch so the shared base is beyond the first page.
+func addMoveHistoryAhead(t *testing.T, repo string) string {
+	t.Helper()
+	base := moveTestGit(t, repo, "rev-parse", "HEAD")
+	var input strings.Builder
+	for i := 1; i <= taskMoveHistoryBatchSize; i++ {
+		fmt.Fprintf(&input, "commit refs/heads/ahead\nmark :%d\ncommitter Test <test@example.com> %d +0000\ndata 4\ntest\n", i, 1900000000+i)
+		if i == 1 {
+			fmt.Fprintf(&input, "from %s\n", base)
+		} else {
+			fmt.Fprintf(&input, "from :%d\n", i-1)
+		}
+		input.WriteString("\n")
+	}
+	cmd := exec.Command("git", "fast-import", "--quiet")
+	cmd.Dir = repo
+	cmd.Stdin = strings.NewReader(input.String())
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	return base
+}
+
+func TestTaskMoveHistoryBeyondFirstPage(t *testing.T) {
+	source, target := moveTestRepo(t)
+	base := addMoveHistoryAhead(t, target)
+	ctx := context.Background()
+	var offsets []int
+	known, err := negotiateTaskMoveHistory(ctx, func(offset int) ([]string, error) {
+		offsets = append(offsets, offset)
+		return taskMoveKnownCommits(ctx, target, offset)
+	}, func(commits []string) ([]string, error) {
+		return taskMoveCommonCommits(ctx, source, commits)
+	})
+	require.NoError(t, err)
+	require.Equal(t, []int{0, taskMoveHistoryBatchSize}, offsets)
+	require.Contains(t, known, base)
+	snap := models.TaskMoveSnapshot{TransferID: generateSessionID()}
+	temp := t.TempDir()
+	require.NoError(t, snapshotTaskGit(ctx, source, temp, &snap, known...))
+	bundle, err := os.ReadFile(filepath.Join(temp, "code.bundle"))
+	require.NoError(t, err)
+	header := strings.SplitN(string(bundle), "\n\n", 2)[0]
+	require.Contains(t, header, "\n-"+base+" ")
+	require.NoError(t, restoreTaskGit(ctx, target, filepath.Join(temp, "code.bundle"), filepath.Join(target, ".worktrees", "paged"), "task/paged", snap))
+}
+
+func TestTaskMoveHistoryExhaustionAndErrors(t *testing.T) {
+	ctx := context.Background()
+	var offsets []int
+	known, err := negotiateTaskMoveHistory(ctx, func(offset int) ([]string, error) {
+		offsets = append(offsets, offset)
+		if offset == 0 {
+			return make([]string, taskMoveHistoryBatchSize), nil
+		}
+		return []string{"last"}, nil
+	}, func([]string) ([]string, error) { return nil, nil })
+	require.NoError(t, err)
+	require.Empty(t, known)
+	require.Equal(t, []int{0, taskMoveHistoryBatchSize}, offsets)
+	failure := errors.New("destination disconnected")
+	_, err = negotiateTaskMoveHistory(ctx, func(int) ([]string, error) { return nil, failure }, func([]string) ([]string, error) { t.Fatal("must not match after read failure"); return nil, nil })
+	require.ErrorIs(t, err, failure)
+	_, err = negotiateTaskMoveHistory(ctx, func(int) ([]string, error) { return []string{"commit"}, nil }, func([]string) ([]string, error) { return nil, failure })
+	require.ErrorIs(t, err, failure)
 }

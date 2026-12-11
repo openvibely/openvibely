@@ -67,15 +67,36 @@ func taskMovePath(id string) (string, error) {
 	return filepath.Join(uploadsDir, "task-moves", id, "move.zip"), nil
 }
 
-var actTaskMoveKnownCommits = defineAction("task.move.known_commits", editProject, func(h *Handler, ctx context.Context, id string) ([]string, error) {
-	p, err := h.projectSvc.GetByID(ctx, id)
+type taskMoveHistoryArgs struct {
+	ProjectID string
+	Offset    int
+}
+
+var actTaskMoveKnownCommits = defineAction("task.move.known_commits", func(h *Handler, ctx context.Context, a taskMoveHistoryArgs) (string, authz.Permission, error) {
+	return editProject(h, ctx, a.ProjectID)
+}, func(h *Handler, ctx context.Context, a taskMoveHistoryArgs) ([]string, error) {
+	p, err := h.projectSvc.GetByID(ctx, a.ProjectID)
 	if err != nil {
 		return nil, err
 	}
 	if p == nil {
 		return nil, statusErr(http.StatusNotFound, "Project not found")
 	}
-	return taskMoveKnownCommits(ctx, p.RepoPath)
+	return taskMoveKnownCommits(ctx, p.RepoPath, a.Offset)
+})
+
+var actTaskMoveCommonCommits = defineAction("task.move.common_commits", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) ([]string, error) {
+	task, err := h.taskRepo.GetByID(ctx, a.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	if task == nil {
+		return nil, statusErr(http.StatusNotFound, "Task not found")
+	}
+	if task.WorktreePath == "" {
+		return nil, statusErr(http.StatusBadRequest, "This task has no checkout to transfer")
+	}
+	return taskMoveCommonCommits(ctx, task.WorktreePath, a.DestinationCommits)
 })
 
 var actPrepareTaskMove = defineAction("task.move.prepare", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (taskMoveExport, error) {
@@ -623,7 +644,11 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 		return taskMoveResult{}, actionHTTPError(err)
 	}
 	stage = "destination-history"
-	known, err := actTaskMoveKnownCommits(h, ctx, copied.ProjectID)
+	known, err := negotiateTaskMoveHistory(ctx, func(offset int) ([]string, error) {
+		return actTaskMoveKnownCommits(h, ctx, taskMoveHistoryArgs{ProjectID: copied.ProjectID, Offset: offset})
+	}, func(commits []string) ([]string, error) {
+		return actTaskMoveCommonCommits(h, ctx, taskMoveArgs{TaskID: taskID, DestinationCommits: commits})
+	})
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
