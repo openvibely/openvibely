@@ -2974,6 +2974,15 @@ func (h *Handler) processTaskThreadAttachments(ctx context.Context, sessionID, e
 func (h *Handler) TaskThreadSend(c echo.Context) error {
 	taskID := c.Param("taskId")
 	ctx := h.actionCtx(c)
+	if c.Get("newTaskThread") != true && c.FormValue("server_id") != "" {
+		server, _ := remoteid.ServerOf(taskID)
+		if server == "" {
+			server = "local"
+		}
+		if c.FormValue("server_id") != server {
+			return h.sendTaskOnServer(c)
+		}
+	}
 	if c.Get("newTaskThread") == true && c.Get(newTaskThreadForceReselectionContextKey) != true {
 		if agent, ok := c.Get(newTaskThreadSelectedAgentContextKey).(*models.LLMConfig); ok {
 			ctx = context.WithValue(ctx, selectedThreadAgentKey{}, agent)

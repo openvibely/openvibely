@@ -9,7 +9,8 @@ CREATE TABLE task_moves (
 CREATE TABLE task_move_imports (
  transfer_id TEXT PRIMARY KEY,
  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
- ready INTEGER NOT NULL DEFAULT 0
+ ready INTEGER NOT NULL DEFAULT 0,
+ followup_started INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX idx_task_move_import_task ON task_move_imports(task_id,ready);
 CREATE TABLE task_handoff_lineage (

@@ -269,3 +269,13 @@ func (r *TaskRepo) FinishTaskMoveImport(ctx context.Context, taskID, transferID,
 		return err
 	})
 }
+
+// ClaimTaskMoveFollowup consumes the initial follow-up once, including after a lost reply.
+func (r *TaskRepo) ClaimTaskMoveFollowup(ctx context.Context, taskID, transferID string) (bool, error) {
+	result, err := r.db.ExecContext(ctx, `UPDATE task_move_imports SET followup_started=1 WHERE task_id=? AND transfer_id=? AND ready=1 AND followup_started=0`, taskID, transferID)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}

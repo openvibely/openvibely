@@ -675,6 +675,7 @@ var paramNames = map[string]map[string][]string{
 		"ClaimReservedTaskForDispatch":                     {"id", "executionID"},
 		"ClaimTask":                                        {"id"},
 		"ClaimTaskForDispatch":                             {"id"},
+		"ClaimTaskMoveFollowup":                            {"taskID", "transferID"},
 		"ClearActiveMergeConflictOwner":                    {"taskID"},
 		"ClearWorktreeInfo":                                {"id"},
 		"CompleteExecutionSuccess":                         {"executionID", "output", "tokensUsed", "durationMs"},
@@ -4999,6 +5000,13 @@ func (s *TaskStore) ClaimTaskForDispatch(ctx context.Context, a1 string) (r0 *pe
 		return
 	}
 	return s.local.ClaimTaskForDispatch(ctx, a1)
+}
+
+func (s *TaskStore) ClaimTaskMoveFollowup(ctx context.Context, a1 string, a2 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "ClaimTaskMoveFollowup", []any{a1, a2}, func() []any { r0, r1 = s.local.ClaimTaskMoveFollowup(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.ClaimTaskMoveFollowup(ctx, a1, a2)
 }
 
 func (s *TaskStore) ClearActiveMergeConflictOwner(ctx context.Context, a1 string) (r0 error) {

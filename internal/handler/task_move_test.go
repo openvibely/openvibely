@@ -117,13 +117,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	sid := savedServerID(t, h)
 	require.Eventually(t, func() bool { return len(h.remoteServerGroups(ctx)) == 1 }, 5*time.Second, 10*time.Millisecond)
-	endpoint := "/tasks/" + task.ID + "/move"
-	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodGet, endpoint, nil))
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	require.JSONEq(t, `{"move":null}`, rec.Body.String(), "server choices come from the existing project catalog")
-	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"server_id": {sid}}))
+	rec = moveRequest(t, h, ctx, task.ID, sid)
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	untouched, err := h.taskRepo.GetTaskMove(ctx, task.ID)
 	require.NoError(t, err)
@@ -133,7 +127,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	obstruction := filepath.Join(target, ".worktrees")
 	require.NoError(t, os.WriteFile(obstruction, []byte("blocked checkout directory"), 0600))
 	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"server_id": {sid}}))
+	rec = moveRequest(t, h, ctx, task.ID, sid)
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	projects, err := owner.projectSvc.List(ctx)
 	require.NoError(t, err)
@@ -155,7 +149,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	var result taskMoveResult
 	for i := 0; i < 2; i++ {
 		rec = httptest.NewRecorder()
-		e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"server_id": {sid}}))
+		rec = moveRequest(t, h, ctx, task.ID, sid)
 		require.Equal(t, 200, rec.Code, rec.Body.String())
 		var current taskMoveResult
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &current))
@@ -197,9 +191,9 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	path, _, _, err := ws.SetupFollowupWorktree(ctx, imported, target)
 	require.NoError(t, err)
 	require.Equal(t, imported.WorktreePath, path)
-	// Stable URLs resolve to the execution owner without exposing another task ID.
+	// Existing transport-qualified URLs load the destination directly.
 	route := httptest.NewRecorder()
-	e.ServeHTTP(route, serversRequest(http.MethodGet, "/tasks/"+task.ID+"/owner-check", nil))
+	e.ServeHTTP(route, serversRequest(http.MethodGet, "/tasks/"+result.TaskID+"/owner-check", nil))
 	require.Equal(t, 200, route.Code, route.Body.String())
 	require.Equal(t, result.TaskID, route.Body.String())
 	// A real follow-up is admitted on the destination and receives the old conversation.
@@ -225,8 +219,14 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	}
 	owner.llmSvc.SetLLMCaller(mock)
 	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Continue on the cloud"}}))
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Continue on the cloud"}, "server_id": {sid}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "true", rec.Header().Get("X-Task-Handoff-Accepted"))
+	require.Equal(t, "/tasks/"+result.TaskID+"?tab=chat", rec.Header().Get("X-Task-Handoff-URL"))
+	retry := httptest.NewRecorder()
+	e.ServeHTTP(retry, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Continue on the cloud"}, "server_id": {sid}}))
+	require.Equal(t, 200, retry.Code, retry.Body.String())
+	require.Empty(t, retry.Header().Get("X-Task-Handoff-Accepted"))
 	require.Eventually(t, func() bool { return mock.CallCount() == 1 }, 5*time.Second, 20*time.Millisecond)
 	require.Equal(t, imported.WorktreePath, mock.LastCall().WorkDir)
 	request := mock.LastAgentRequest()
@@ -262,7 +262,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(source, "file.txt"), []byte("independent local edit"), 0600))
 	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+result.TaskID+"/move", url.Values{"server_id": {"local"}}))
+	rec = moveRequest(t, h, ctx, result.TaskID, "local")
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), "changed independently")
 	unchanged, err := os.ReadFile(filepath.Join(source, "file.txt"))
@@ -270,7 +270,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.Equal(t, "independent local edit", string(unchanged))
 	require.NoError(t, os.WriteFile(filepath.Join(source, "file.txt"), originalFile, 0600))
 	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+result.TaskID+"/move", url.Values{"server_id": {"local"}}))
+	rec = moveRequest(t, h, ctx, result.TaskID, "local")
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	var returned taskMoveResult
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &returned))
@@ -294,14 +294,9 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	remoteTasks, err = owner.taskRepo.ListByProject(ctx, imported.ProjectID, "")
 	require.NoError(t, err)
 	require.Empty(t, remoteTasks)
-	// An earlier transport address resolves back to the same local identity.
-	route = httptest.NewRecorder()
-	e.ServeHTTP(route, serversRequest(http.MethodGet, "/tasks/"+result.TaskID+"/owner-check", nil))
-	require.Equal(t, 200, route.Code, route.Body.String())
-	require.Equal(t, task.ID, route.Body.String())
 	// A further handoff keeps the same identity again.
 	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"server_id": {sid}}))
+	rec = moveRequest(t, h, ctx, task.ID, sid)
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
 	require.Equal(t, task.ID, remoteid.Strip(sid, result.TaskID))
@@ -367,27 +362,6 @@ func TestTaskMoveGitFetchesMissingPublishedBase(t *testing.T) {
 	require.Equal(t, snapshot.Head, moveTestGit(t, dest, "rev-parse", "HEAD"))
 }
 
-func TestTaskMoveStableRouteForTaskCreatedRemotely(t *testing.T) {
-	h, e := setupHubHandler(t)
-	srv, _, owner := fakeRemoteOV(t, "secret")
-	project := createProject(t, owner, "Remote only")
-	task := createTask(t, owner, project.ID, "Remote origin", func(task *models.Task) {
-		task.Category = models.CategoryCompleted
-		task.Status = models.StatusCompleted
-	})
-	e.GET("/tasks/:taskId/owner-check", func(c echo.Context) error { return c.String(200, c.Param("taskId")) })
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Cloud"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
-	require.Equal(t, 200, rec.Code, rec.Body.String())
-	sid := savedServerID(t, h)
-	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
-	require.Eventually(t, func() bool { return len(h.remoteServerGroups(ctx)) == 1 }, 5*time.Second, 10*time.Millisecond)
-	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodGet, "/tasks/"+task.ID+"/owner-check", nil))
-	require.Equal(t, 200, rec.Code, rec.Body.String())
-	require.Equal(t, remoteid.ID(sid, task.ID), rec.Body.String())
-}
-
 func TestTaskMoveUploadLimit(t *testing.T) {
 	h, _ := setupHubHandler(t)
 	previousUploads := uploadsDir
@@ -417,4 +391,104 @@ func TestTaskMoveUploadLimit(t *testing.T) {
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	require.Equal(t, int64(taskMoveLimit), info.Size(), "rejected chunks must not be written")
+}
+
+// Exercise the internal coordinator independently of the Send endpoint.
+func moveRequest(t *testing.T, h *Handler, ctx context.Context, taskID, serverID string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	result, err := h.moveTask(ctx, taskID, serverID)
+	if err != nil {
+		var status *echo.HTTPError
+		code := 500
+		if errors.As(err, &status) {
+			code = status.Code
+		}
+		rec.WriteHeader(code)
+		_, _ = rec.WriteString(err.Error())
+	} else {
+		require.NoError(t, json.NewEncoder(rec).Encode(result))
+	}
+	return rec
+}
+
+func TestTaskMoveSingleSendFromRemoteToLocal(t *testing.T) {
+	h, e := setupHubHandler(t)
+	srv, _, owner := fakeRemoteOV(t, "secret")
+	previous := uploadsDir
+	uploadsDir = t.TempDir()
+	t.Cleanup(func() { uploadsDir = previous })
+	source, target := moveTestRepo(t)
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	remoteProject := createProject(t, owner, "Remote origin")
+	remoteProject.RepoPath = source
+	remoteProject.RepoURL = "https://github.com/acme/task-move.git"
+	require.NoError(t, owner.projectSvc.Update(ctx, remoteProject))
+	localProject := createProject(t, h, "Local copy")
+	localProject.RepoPath = target
+	localProject.RepoURL = remoteProject.RepoURL
+	require.NoError(t, h.projectSvc.Update(ctx, localProject))
+	task := createTask(t, owner, remoteProject.ID, "Remote-first task", func(task *models.Task) {
+		task.Status = models.StatusCompleted
+		task.Category = models.CategoryCompleted
+		task.WorktreePath = source
+		task.WorktreeBranch = "main"
+	})
+	previousTurn := &models.Execution{TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Remote work", Output: "Remember this"}
+	require.NoError(t, owner.execRepo.Create(ctx, previousTurn))
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Cloud"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	sid := savedServerID(t, h)
+	require.Eventually(t, func() bool { return len(h.remoteServerGroups(ctx)) == 1 }, 5*time.Second, 10*time.Millisecond)
+	h.workerSvc = nil
+	agent := createAgent(t, h.llmConfigRepo)
+	ws := service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo)
+	h.SetWorktreeService(ws)
+	h.llmSvc.SetWorktreeService(ws)
+	mock := testutil.NewMockLLMCaller()
+	mock.Response = "Continued locally"
+	mock.TextOnly = mock.Response
+	historyPrompt := make(chan string, 4)
+	mock.OnCall = func(_ context.Context, call testutil.MockLLMCall) {
+		history := mock.LastAgentRequest().ChatHistory
+		if len(history) == 1 {
+			historyPrompt <- history[0].PromptSent
+		}
+	}
+	h.llmSvc.SetLLMCaller(mock)
+	endpoint := "/tasks/" + remoteid.ID(sid, task.ID) + "/thread"
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"message": {"Continue locally"}, "server_id": {"local"}, "agent_id": {agent.ID}}))
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	require.Equal(t, "true", rec.Header().Get("X-Task-Handoff-Accepted"))
+	require.Equal(t, "/tasks/"+task.ID+"?tab=chat", rec.Header().Get("X-Task-Handoff-URL"))
+	require.Eventually(t, func() bool {
+		current, err := h.taskRepo.GetByID(ctx, task.ID)
+		return err == nil && current != nil && models.IsTerminalStatus(current.Status)
+	}, 5*time.Second, 20*time.Millisecond)
+	imported, err := h.taskRepo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, localProject.ID, imported.ProjectID)
+	require.Equal(t, imported.WorktreePath, mock.LastCall().WorkDir)
+	select {
+	case prompt := <-historyPrompt:
+		require.Equal(t, "Remote work", prompt)
+	default:
+		t.Fatal("remote history missing from follow-up")
+	}
+	data, err := os.ReadFile(filepath.Join(imported.WorktreePath, "file.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "unstaged\n", string(data))
+	turns, err := h.execRepo.ListByTaskChronological(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, turns, 2)
+	// Retrying the old transport address never admits the prompt twice.
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"message": {"Continue locally"}, "server_id": {"local"}, "agent_id": {agent.ID}}))
+	require.Equal(t, 200, rec.Code, rec.Body.String())
+	require.Empty(t, rec.Header().Get("X-Task-Handoff-Accepted"))
+	turns, err = h.execRepo.ListByTaskChronological(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, turns, 2)
 }

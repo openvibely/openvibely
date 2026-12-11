@@ -2,11 +2,12 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -18,6 +19,9 @@ import (
 )
 
 func TestRemoteProjectCopyCreatesMissingDestinationAndReusesIt(t *testing.T) {
+	oldUploads := uploadsDir
+	uploadsDir = t.TempDir()
+	t.Cleanup(func() { uploadsDir = oldUploads })
 	h, e := setupHubHandler(t)
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	p := createProject(t, h, "Cloud project")
@@ -40,28 +44,30 @@ func TestRemoteProjectCopyCreatesMissingDestinationAndReusesIt(t *testing.T) {
 	e.ServeHTTP(rec, serversRequest(http.MethodGet, "/tasks/new?project_id="+p.ID, nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.NotContains(t, rec.Body.String(), "data-copy-open")
-	endpoint := "/projects/" + p.ID + "/remote-copy"
+	endpoint := "/tasks?project_id=" + p.ID + "&from=new&thread=1"
+	session := generateSessionID()
+	require.NoError(t, bindPendingProject(session, p.ID))
+	pending := filepath.Join(uploadsDir, "chat", "pending", session)
+	require.NoError(t, os.MkdirAll(pending, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(pending, "notes.txt"), []byte("Keep this attachment"), 0600))
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodGet, "/ui/project-catalog", nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), sid)
 	require.Contains(t, rec.Body.String(), "data-project-catalog-servers")
-	var created, workspace string
+	var created string
 	for i := 0; i < 2; i++ {
 		rec = httptest.NewRecorder()
-		e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"server_id": {sid}}))
+		e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"destination_project": {remoteid.ID(sid, "__all_projects__")}, "title": {fmt.Sprintf("Remote new task %d", i)}, "category": {"backlog"}, "message": {"Work remotely"}, "attachment_session_id": {session}}))
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		var result remoteProjectCopyResult
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
-		server, ok := remoteid.ServerOf(result.ProjectID)
-		require.True(t, ok, result.ProjectID)
-		require.Equal(t, sid, server)
-		if created != "" {
-			require.Equal(t, created, result.ProjectID)
+		projects, err := owner.projectSvc.List(ctx)
+		require.NoError(t, err)
+		for _, project := range projects {
+			if project.RepoURL == "https://github.com/acme/cloud-project" {
+				created = remoteid.ID(sid, project.ID)
+			}
 		}
-		created = result.ProjectID
-		workspace = result.WorkspaceID
-		require.True(t, models.IsSharedProjectID(workspace))
+		require.NotEmpty(t, created)
 	}
 	require.Equal(t, 1, calls)
 	remoteProject, err := owner.projectSvc.GetByID(ctx, remoteid.Strip(sid, created))
@@ -69,13 +75,24 @@ func TestRemoteProjectCopyCreatesMissingDestinationAndReusesIt(t *testing.T) {
 	require.Equal(t, p.Name, remoteProject.Name)
 	require.Equal(t, filepath.Join(cloneRoot, remoteProject.ID), remoteProject.RepoPath)
 	require.Eventually(t, func() bool { return len(h.taskServerChoices(ctx, p.ID)) == 2 }, 5*time.Second, 10*time.Millisecond)
+	tasks, err := owner.taskRepo.ListByProject(ctx, remoteProject.ID, "")
+	require.NoError(t, err)
+	require.Len(t, tasks, 2)
+	for _, task := range tasks {
+		attachments, err := owner.attachmentRepo.ListByTask(ctx, task.ID)
+		require.NoError(t, err)
+		require.Len(t, attachments, 1)
+		data, err := os.ReadFile(attachments[0].FilePath)
+		require.NoError(t, err)
+		require.Equal(t, "Keep this attachment", string(data))
+	}
+	// Source pending files remain available if the initial Send response is lost.
+	_, err = os.Stat(filepath.Join(pending, "notes.txt"))
+	require.NoError(t, err)
 	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodGet, "/tasks/new?project_id="+workspace, nil))
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	require.Contains(t, rec.Body.String(), `data-value="`+created+`"`)
-	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"server_id": {"unknown"}}))
-	require.Equal(t, http.StatusBadRequest, rec.Code)
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"destination_project": {remoteid.ID("0123456789abcdef", "__all_projects__")}, "title": {"Invalid"}}))
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+
 }
 
 func TestRemoteProjectCopyFailureDoesNotLeaveProject(t *testing.T) {

@@ -2646,7 +2646,6 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							form.dispatchEvent(submitEvent);
 						}
 							function submitComposer(endpoint, intent, payload) {
-                                if (form._prepareMissingProject && form._prepareMissingProject(function() { submitComposer(normalPostEndpoint, intent, payload); })) return;
 								if (!endpoint || (form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true')) return;
 								var submittedMessage = payload && typeof payload.message === 'string' ? payload.message : composerMessage();
 								if (submittedMessage.trim() === '') return;
@@ -3354,7 +3353,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			}
 			if (projectSelect && projectInput) {
 				if (window._initChatCustomSelect) window._initChatCustomSelect(projectSelect);
-                var setupServers = [], setupBusy = false;
+                var setupServers = [];
                 var setupID = form.dataset.projectSetup;
                 var setupEnabled = setupID && setupID !== '__all_projects__';
                 function addMissingDestinations() {
@@ -3376,38 +3375,6 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 function missingDestination() {
                     return Array.from(projectSelect.parentElement.querySelectorAll('li[data-value]')).find(item => item.dataset.value === projectInput.value && item.dataset.needsProject === 'true');
                 }
-                form._prepareMissingProject = function(resume) {
-                    var pending = missingDestination();
-                    if (!pending) return setupBusy;
-                    if (setupBusy) return true;
-                    if (!composerMessage().trim()) return false;
-                    setupBusy = true;form.inert = true;
-                    window.showToast?.('Preparing project on server…', 'info');
-                    (async function() {
-                        try {
-                            var response = await fetch('/projects/' + encodeURIComponent(setupID) + '/remote-copy', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({server_id:pending.dataset.destinationServer})});
-                            var result = await response.json();
-                            if (!response.ok) throw Error(result.message || 'Could not prepare remote project');
-                            await selectAddedProject(result);
-                            await new Promise((resolve, reject) => {
-                                var timer, observer = new MutationObserver(check);
-                                function check() {
-                                    if (!form.isConnected) { done(Error('Composer closed')); return; }
-                                    if (form.dataset.destinationOffline === 'true') { done(Error('Destination unavailable. Send again to retry.')); return; }
-                                    if (['destinationCatalogPending','destinationModelsPending','destinationAttachmentsPending'].every(key => form.dataset[key] !== 'true')) done();
-                                }
-                                function done(error) { observer.disconnect(); clearTimeout(timer); error ? reject(error) : resolve(); }
-                                observer.observe(form,{attributes:true}); timer=setTimeout(()=>done(Error('Destination is still loading. Send again to retry.')),30000);check();
-                            });
-                            setupBusy=false;form.inert=false;resume();
-                        } catch(error) { window.showToast?.(error.message,'error'); }
-                        finally { setupBusy=false;form.inert=false; }
-                    })();
-                    return true;
-                };
-                form.addEventListener('submit', function(event) {
-                    if (form._prepareMissingProject(() => form.requestSubmit())) { event.preventDefault();event.stopImmediatePropagation(); }
-                }, true);
 				var syncProjectLabel = function() {
                     addMissingDestinations();
                     if (setupEnabled && !serverSelect) projectSelect.parentElement.hidden = projectSelect.parentElement.querySelectorAll('li[data-value]').length < 2;
@@ -3771,20 +3738,6 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         if (token === catalogRequest && form.isConnected) form.dataset.destinationOffline = 'true';
                     }
                     finally { if (token === catalogRequest && form.isConnected) setCatalogPending(false); }
-                }
-                async function selectAddedProject(result) {
-                    explicitDestination = true;
-                    projectSendPending = false;
-                    if (result.workspace_id) projectSelect.dataset.destinationScope = result.workspace_id;
-                    // Keep the same server's model selection while replacing the pending project.
-                    projectInput.value = result.project_id;
-                    await updateDraftDestinations();
-                    if (!form.isConnected) return;
-                    var id = result.project_id;
-                    if (!usableDestination(id)) {
-                        throw Error('Project added. Select the server again to continue.');
-                    }
-                    projectSelect.dispatchEvent(new CustomEvent('chat-select-change', {detail:{value:id}}));
                 }
                 window.addEventListener('openvibely-project-catalog-updated', updateDraftDestinations);
                 var catalogObserver = new MutationObserver(function() {
@@ -4287,16 +4240,17 @@ templ ChatInputForm(config ChatInputFormConfig) {
 						var submittedMessage = request._chatSubmittedMessage || '';
 						var submittedAttachmentSession = request._chatSubmittedAttachmentSession || '';
 						var accepted = false;
+                        var handoffAccepted = request.getResponseHeader('X-Task-Handoff-Accepted') === 'true';
 						var replayAsNormal = false;
 						var createdTaskID = request.status >= 200 && request.status < 300 && request.getResponseHeader('X-Created-Task-ID');
 						// HX-Location returns before HTMX sets detail.successful.
-						if (event.detail.successful || createdTaskID) {
+						if (event.detail.successful || createdTaskID || handoffAccepted) {
 							var responseText = request.responseText || '';
 							// First-message creation redirects with an empty body, but explicitly
 							// acknowledges acceptance and supplies the new task's history scope.
 							if (createdTaskID) messageHistoryStorageKey = 'openvibely-task-thread-message-history-' + createdTaskID;
 							// Keep user draft intact for empty model-setup guard responses.
-							if (responseText.trim() !== '' || createdTaskID) {
+							if (responseText.trim() !== '' || createdTaskID || handoffAccepted) {
 								accepted = true;
                                 document.body.dispatchEvent(new Event('taskAttachmentsChanged'));
 								if (window.markChatSendScrollIntent) window.markChatSendScrollIntent(form);

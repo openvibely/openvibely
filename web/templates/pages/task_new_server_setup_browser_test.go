@@ -32,25 +32,12 @@ func TestBrowserFunctional_NewTaskMissingServerProject(t *testing.T) {
 			fmt.Fprint(w, `<select data-project-catalog-servers><option value="0123456789abcdef">Cloud</option></select>`)
 			return
 		}
-		if r.URL.Path == "/projects/"+scope+"/remote-copy" {
-			w.Header().Set("Content-Type", "application/json")
-			if r.Method == http.MethodPost {
-				cloned.Store(true)
-				fmt.Fprintf(w, `{"project_id":%q,"workspace_id":%q}`, remote.ID, scope)
-			} else {
-				t.Error("unexpected project server-list request")
-				w.WriteHeader(http.StatusMethodNotAllowed)
-			}
-			return
-		}
 		if r.URL.Path == "/tasks" && r.Method == http.MethodPost {
 			if err := r.ParseForm(); err != nil {
 				t.Error(err)
 			}
-			if !cloned.Load() {
-				t.Error("sent before project existed")
-			}
-			if got := r.FormValue("destination_project"); got != remote.ID {
+			cloned.Store(true)
+			if got := r.FormValue("destination_project"); got != remoteid.ID(sid, "__all_projects__") {
 				t.Errorf("destination=%q", got)
 			}
 			if got := r.FormValue("agent_id"); got != model.ID {
@@ -104,7 +91,6 @@ func TestBrowserFunctional_NewTaskMissingServerProject(t *testing.T) {
 		b.waitFor("remote model choice", `String(!!document.querySelector('[data-model="r-0123456789abcdef-cloud-model"]'))`, "true")
 		b.click(`[data-model="r-0123456789abcdef-cloud-model"]`)
 		b.evaluate(`document.getElementById('task-message-input').value='Run remotely';document.getElementById('task-message-input').dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('task-thread-form').requestSubmit();'sent'`)
-		b.waitFor("setup completed", `document.getElementById('new-task-project').value`, remote.ID)
 		b.waitFor("draft submitted", `document.getElementById('task-message-input').value`, "")
 	})
 	if sends.Load() != 1 {

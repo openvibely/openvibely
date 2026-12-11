@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
@@ -48,7 +50,8 @@ type taskMoveImportArgs struct {
 	TransferID string `remote:"raw"`
 }
 type taskMoveResult struct {
-	TaskID string `json:"task_id"`
+	TaskID     string `json:"task_id"`
+	TransferID string `json:"transfer_id" remote:"raw"`
 }
 
 func taskMoveOwner(h *Handler, ctx context.Context, a taskMoveArgs) (string, authz.Permission, error) {
@@ -473,112 +476,102 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	return result, h.taskRepo.FinishTaskMoveImport(ctx, imported.TaskID, a.TransferID, worktree, branch)
 }
 
-// TaskMove moves a saved conversation and its checkout, then makes the source
-// read-only. Every retry imports the same transfer ID and returns the same task.
-func (h *Handler) TaskMove(c echo.Context) error {
-	ctx := remote.WithServer(c.Request().Context(), "")
-	taskID := c.Param("taskId")
+// moveTask hands off an idle task before its follow-up is submitted.
+func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (taskMoveResult, error) {
+	ctx = remote.WithServer(ctx, "")
 	task, err := h.taskRepo.GetByID(ctx, taskID)
 	if err != nil {
-		return actionHTTPError(err)
+		return taskMoveResult{}, actionHTTPError(err)
 	}
 	if task == nil {
-		return echo.NewHTTPError(404, "Task not found")
+		return taskMoveResult{}, echo.NewHTTPError(404, "Task not found")
 	}
 	if err = h.requireActionProject(ctx, task.ProjectID, authz.Edit); err != nil {
-		return err
+		return taskMoveResult{}, err
 	}
 	move, err := h.taskRepo.GetTaskMove(ctx, taskID)
 	if err != nil {
-		return actionHTTPError(err)
-	}
-	if c.Request().Method == http.MethodGet {
-		return c.JSON(http.StatusOK, map[string]any{"move": move})
-	}
-	var input struct {
-		ServerID string `json:"server_id" form:"server_id"`
-	}
-	if err = c.Bind(&input); err != nil {
-		return echo.NewHTTPError(400, "Invalid server selection")
+		return taskMoveResult{}, actionHTTPError(err)
 	}
 	owner, _ := remoteid.ServerOf(taskID)
-	found := owner != "" && input.ServerID == "local"
+	found := owner != "" && serverID == "local"
 	for _, server := range h.remoteServerGroups(ctx) {
-		if server.ID != owner && server.ID == input.ServerID {
+		if server.ID != owner && server.ID == serverID {
 			found = true
 		}
 	}
 	if !found {
-		return echo.NewHTTPError(400, "Select a connected destination server")
+		return taskMoveResult{}, echo.NewHTTPError(400, "Select a connected destination server")
+	}
+	if move != nil && move.Destination != serverID {
+		return taskMoveResult{}, echo.NewHTTPError(http.StatusConflict, "Resume the current server switch before selecting another server")
 	}
 	if move != nil && move.State == "moved" {
-		return c.JSON(200, taskMoveResult{TaskID: move.TargetTaskID})
+		return taskMoveResult{TaskID: move.TargetTaskID, TransferID: move.ID}, nil
 	}
 
-	if move != nil && move.Destination != input.ServerID {
-		return echo.NewHTTPError(http.StatusConflict, "Resume the current server switch before selecting another server")
-	}
 	if !models.IsTerminalStatus(task.Status) {
-		return echo.NewHTTPError(http.StatusConflict, "Wait for this task to finish or stop it before switching servers")
+		return taskMoveResult{}, echo.NewHTTPError(http.StatusConflict, "Wait for this task to finish or stop it before switching servers")
 	}
 	source, err := actRemoteProjectSource(h, ctx, task.ProjectID)
 	if err != nil {
-		return actionHTTPError(err)
+		return taskMoveResult{}, actionHTTPError(err)
 	}
 	var copied remoteProjectCopyResult
 	// Clone before freezing the source so missing Git credentials do not leave
 	// an otherwise usable local conversation locked.
-	if input.ServerID == "local" {
+	if serverID == "local" {
 		if _, _, err = remoteProjectCopyOwner(h, ctx, source); err != nil {
-			return actionHTTPError(err)
+			return taskMoveResult{}, actionHTTPError(err)
 		}
 		copied, err = h.cloneRemoteProject(ctx, source)
 	} else {
-		err = h.remoteHub().Act(ctx, input.ServerID, "project.clone_copy", source, &copied)
+		err = h.remoteHub().Act(ctx, serverID, "project.clone_copy", source, &copied)
 	}
 	if err != nil {
-		return actionHTTPError(err)
+		return taskMoveResult{}, actionHTTPError(err)
 	}
-	exported, err := actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, Destination: input.ServerID})
+	exported, err := actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, Destination: serverID})
 	if err != nil {
-		return actionHTTPError(err)
+		return taskMoveResult{}, actionHTTPError(err)
 	}
 	if exported.Move.State == "moved" {
-		return c.JSON(http.StatusOK, taskMoveResult{TaskID: exported.Move.TargetTaskID})
+		return taskMoveResult{TaskID: exported.Move.TargetTaskID, TransferID: exported.Move.ID}, nil
 	}
 	token := generateSessionID()
 	for offset := int64(0); offset < exported.Size; {
 		data, e := actReadTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, TransferID: exported.Move.ID, Offset: offset})
 		if e != nil {
-			return actionHTTPError(e)
+			return taskMoveResult{}, actionHTTPError(e)
 		}
 		if len(data) == 0 {
-			return echo.NewHTTPError(502, "Transfer interrupted; retry the server switch")
+			return taskMoveResult{}, echo.NewHTTPError(502, "Transfer interrupted; retry the server switch")
 		}
 		_, e = actStageTaskMove(h, ctx, stageUploadArgs{ProjectID: copied.ProjectID, Token: token, Name: "move.zip", Offset: offset, Data: data})
 		if e != nil {
-			return actionHTTPError(e)
+			return taskMoveResult{}, actionHTTPError(e)
 		}
 		offset += int64(len(data))
 	}
 	imported, err := actImportTaskMove(h, ctx, taskMoveImportArgs{ProjectID: copied.ProjectID, Token: token, TransferID: exported.Move.ID})
 	if err != nil {
-		return actionHTTPError(err)
+		return taskMoveResult{}, actionHTTPError(err)
 	}
 	_, err = actFinishTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, TransferID: exported.Move.ID, TargetTaskID: imported.TaskID})
 	if err != nil {
-		return actionHTTPError(err)
+		return taskMoveResult{}, actionHTTPError(err)
 	}
-	if input.ServerID != "local" {
-		h.remoteSessions.serverChanged(principalUserID(ctx), input.ServerID)
+	if serverID != "local" {
+		h.remoteSessions.serverChanged(principalUserID(ctx), serverID)
 	}
-	return c.JSON(200, imported)
+	imported.TransferID = exported.Move.ID
+	return imported, nil
 }
 
 func (h *Handler) taskMoveBoundary(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		method := c.Request().Method
-		if id := c.Param("taskId"); id != "" && method != http.MethodGet && method != http.MethodHead && c.Path() != "/tasks/:taskId/move" && c.Path() != "/tasks/:taskId/changes/live" {
+		if id := c.Param("taskId"); id != "" && method != http.MethodGet && method != http.MethodHead && !(c.Path() == "/tasks/:taskId/thread" && c.FormValue("server_id") != "") && c.Path() != "/tasks/:taskId/changes/live" {
 			move, err := h.taskRepo.GetTaskMove(c.Request().Context(), id)
 			if err != nil {
 				return actionHTTPError(err)
@@ -591,4 +584,50 @@ func (h *Handler) taskMoveBoundary(next echo.HandlerFunc) echo.HandlerFunc {
 		}
 		return next(c)
 	}
+}
+
+// The destination consumes the handoff's initial prompt at most once. A lost
+// response must not turn a retry of the source Send into a second execution.
+type taskMoveSendArgs struct {
+	Send       threadSendArgs
+	TransferID string `remote:"raw"`
+}
+type taskMoveSendResult struct{ Accepted bool }
+
+var actSendTaskMove = defineAction("task.move.send", func(h *Handler, ctx context.Context, a taskMoveSendArgs) (string, authz.Permission, error) {
+	return h.taskActionOwner(ctx, a.Send.TaskID, authz.Edit)
+}, func(h *Handler, ctx context.Context, a taskMoveSendArgs) (taskMoveSendResult, error) {
+	claimed, err := h.taskRepo.ClaimTaskMoveFollowup(ctx, a.Send.TaskID, a.TransferID)
+	if err != nil || !claimed {
+		return taskMoveSendResult{}, err
+	}
+	result, err := actThreadSend(h, ctx, a.Send)
+	return taskMoveSendResult{Accepted: err == nil && (result.Execution != nil || result.Queued != nil || result.Swarm)}, err
+})
+
+func (h *Handler) sendTaskOnServer(c echo.Context) error {
+	if strings.TrimSpace(c.FormValue("message")) == "" {
+		return echo.NewHTTPError(400, "Message is required")
+	}
+	if c.FormValue("attachment_session_id") != "" {
+		return echo.NewHTTPError(409, "Send or remove draft attachments before switching servers")
+	}
+	ctx := remote.WithServer(h.actionCtx(c), "")
+	moved, err := h.moveTask(ctx, c.Param("taskId"), c.FormValue("server_id"))
+	if err != nil {
+		return err
+	}
+	// Render no old-server fragments: navigation loads controls with the existing
+	// destination-qualified IDs, while the current conversation remains visible.
+	c.Response().Header().Set("HX-Reswap", "none")
+	c.Response().Header().Set("X-Task-Handoff-URL", "/tasks/"+url.PathEscape(moved.TaskID)+"?tab=chat")
+	result, err := actSendTaskMove(h, ctx, taskMoveSendArgs{Send: threadSendArgs{
+		TaskRef: TaskRef{TaskID: moved.TaskID}, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"), Effort: parseEffortForm(c),
+	}, TransferID: moved.TransferID})
+	if err != nil || !result.Accepted {
+		setHTMXToast(c, "The task has moved. Check its conversation before sending again; your draft is kept.", "failed")
+	} else {
+		c.Response().Header().Set("X-Task-Handoff-Accepted", "true")
+	}
+	return c.NoContent(http.StatusOK)
 }

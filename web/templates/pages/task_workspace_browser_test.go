@@ -523,11 +523,6 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 			// Saved tasks load their composer actions. Only IDs actually created
 			// by this fixture may make these requests; drafts must still fail.
 			for id := int32(1); id <= sends.Load(); id++ {
-				if r.Method == http.MethodGet && r.URL.Path == fmt.Sprintf("/tasks/created-%d/move", id) {
-					w.Header().Set("Content-Type", "application/json")
-					fmt.Fprint(w, `{"move":null}`)
-					return
-				}
 				if r.Method == http.MethodGet && r.URL.Path == fmt.Sprintf("/tasks/created-%d/changes", id) && r.URL.Query().Get("composer_action") == "1" {
 					w.WriteHeader(http.StatusOK)
 					return
@@ -662,6 +657,8 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		switch r.URL.Path {
+		case "/ui/project-catalog":
+			fmt.Fprint(w, `<select data-project-catalog-servers></select>`)
 		case "/chat/input-requests":
 			// Completed executions have no pending question cards.
 		case "/tasks/workspace-task/detail-status":
