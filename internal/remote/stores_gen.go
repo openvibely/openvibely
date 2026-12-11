@@ -866,6 +866,7 @@ var paramNames = map[string]map[string][]string{
 		"RotateSecret":                   {"id"},
 		"SetEndpointAgents":              {"endpointID", "agentIDs"},
 		"SetTaskAgentAssignments":        {"taskID", "agentIDs"},
+		"SetTaskAgentAssignmentsInTx":    {"tx", "taskID", "agentIDs"},
 		"Update":                         {"w"},
 	},
 	"Workers": {
@@ -6320,6 +6321,14 @@ func (s *WebhookStore) SetTaskAgentAssignments(ctx context.Context, a1 string, a
 		return
 	}
 	return s.local.SetTaskAgentAssignments(ctx, a1, a2)
+}
+
+func (s *WebhookStore) SetTaskAgentAssignmentsInTx(ctx context.Context, a1 persistence.Tx, a2 string, a3 []string) (r0 error) {
+	if s.r.Refuse(ctx, "Webhooks", "SetTaskAgentAssignmentsInTx", []any{nil, a2, a3}) {
+		r0 = ErrUnsupported
+		return
+	}
+	return s.local.SetTaskAgentAssignmentsInTx(ctx, a1, a2, a3)
 }
 
 func (s *WebhookStore) Update(ctx context.Context, a1 *models.WebhookEndpoint) (r0 error) {
