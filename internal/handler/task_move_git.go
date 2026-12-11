@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -28,6 +30,10 @@ func moveGit(ctx context.Context, dir string, env []string, args ...string) (str
 // snapshotTaskGit uses a private index and temporary ref. The user's HEAD,
 // index, worktree and branch are never changed, even when export fails.
 func snapshotTaskGit(ctx context.Context, dir, temp string, s *models.TaskMoveSnapshot) error {
+	return snapshotTaskGitWithBundle(ctx, dir, temp, s, true)
+}
+
+func snapshotTaskGitWithBundle(ctx context.Context, dir, temp string, s *models.TaskMoveSnapshot, bundle bool) error {
 	if unresolved, err := moveGit(ctx, dir, nil, "ls-files", "-u"); err != nil {
 		return err
 	} else if unresolved != "" {
@@ -123,6 +129,9 @@ func snapshotTaskGit(ctx context.Context, dir, temp string, s *models.TaskMoveSn
 	if err != nil {
 		return err
 	}
+	if !bundle {
+		return nil
+	}
 	ref := "refs/openvibely/transfers/" + s.TransferID
 	if _, err = moveGit(ctx, dir, nil, "update-ref", ref, s.Worktree); err != nil {
 		return err
@@ -161,7 +170,13 @@ func restoreTaskGit(ctx context.Context, repo, bundle, path, branch string, s mo
 		}
 	}
 	if _, err := moveGit(ctx, repo, nil, "bundle", "verify", bundle); err != nil {
-		return fmt.Errorf("Destination repository is missing the published base; fetch it and retry: %w", err)
+		// Existing checkouts may predate the source's published base.
+		if _, fetchErr := moveGit(ctx, repo, nil, "fetch", "origin"); fetchErr != nil {
+			return fmt.Errorf("Fetching destination repository: %w", fetchErr)
+		}
+		if _, verifyErr := moveGit(ctx, repo, nil, "bundle", "verify", bundle); verifyErr != nil {
+			return verifyErr
+		}
 	}
 	if _, err := moveGit(ctx, repo, nil, "fetch", "--no-tags", bundle, "refs/openvibely/transfers/"+s.TransferID); err != nil {
 		return err
@@ -186,9 +201,101 @@ func restoreTaskGit(ctx context.Context, repo, bundle, path, branch string, s mo
 			return err
 		}
 	}
+	// Include old untracked files in the temporary checkout index so files removed
+	// on the other server are removed here too. The incoming index is restored below.
+	// The caller verified this checkout against its handoff baseline before importing.
+	ignored, err := moveGit(ctx, path, nil, "ls-files", "--others", "--ignored", "--exclude-standard", "-z")
+	if err != nil {
+		return err
+	}
+	incoming, err := moveGit(ctx, path, nil, "ls-tree", "-r", "--name-only", "-z", s.Worktree)
+	if err != nil {
+		return err
+	}
+	for _, old := range strings.Split(ignored, "\x00") {
+		if old == "" {
+			continue
+		}
+		for _, next := range strings.Split(incoming, "\x00") {
+			if next != "" && (old == next || strings.HasPrefix(old, next+"/") || strings.HasPrefix(next, old+"/")) {
+				return fmt.Errorf("Incoming code would overwrite an ignored file: %s", old)
+			}
+		}
+	}
+	if _, err := moveGit(ctx, path, nil, "add", "-A", "--", "."); err != nil {
+		return err
+	}
 	if _, err := moveGit(ctx, path, nil, "read-tree", "--reset", "-u", s.Worktree); err != nil {
 		return err
 	}
-	_, err := moveGit(ctx, path, nil, "read-tree", s.Index)
+	if _, err := moveGit(ctx, path, nil, "read-tree", s.Index); err != nil {
+		return err
+	}
+	_, err = moveGit(ctx, path, nil, "update-ref", "HEAD", s.Head)
 	return err
+}
+
+// A baseline records precisely what this machine last handed off. Returning work
+// may replace it only if no one independently edited the inactive checkout.
+func handoffBaselinePath(taskID, worktree string) string {
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte(worktree)))[:16]
+	return filepath.Join(uploadsDir, "task-handoff-baselines", taskID+"-"+key+".json")
+}
+
+type handoffBaseline struct{ Head, IndexTree, WorktreeTree string }
+
+func gitHandoffBaseline(ctx context.Context, worktree string, s models.TaskMoveSnapshot) (handoffBaseline, error) {
+	b := handoffBaseline{Head: s.Head}
+	var err error
+	b.IndexTree, err = moveGit(ctx, worktree, nil, "rev-parse", s.Index+"^{tree}")
+	if err != nil {
+		return b, err
+	}
+	b.WorktreeTree, err = moveGit(ctx, worktree, nil, "rev-parse", s.Worktree+"^{tree}")
+	return b, err
+}
+func saveHandoffBaseline(ctx context.Context, taskID, worktree string, snapshot models.TaskMoveSnapshot) error {
+	path := handoffBaselinePath(taskID, worktree)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	baseline, err := gitHandoffBaseline(ctx, worktree, snapshot)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(baseline)
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(path+".tmp", data, 0600); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
+}
+func verifyHandoffBaseline(ctx context.Context, taskID, worktree string) error {
+	data, err := os.ReadFile(handoffBaselinePath(taskID, worktree))
+	if err != nil {
+		return fmt.Errorf("Cannot verify the original worktree before returning: %w", err)
+	}
+	var baseline handoffBaseline
+	if err = json.Unmarshal(data, &baseline); err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp("", "ov-handoff-check-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	current := models.TaskMoveSnapshot{TransferID: generateSessionID()}
+	if err = snapshotTaskGitWithBundle(ctx, worktree, dir, &current, false); err != nil {
+		return err
+	}
+	actual, err := gitHandoffBaseline(ctx, worktree, current)
+	if err != nil {
+		return err
+	}
+	if baseline != actual {
+		return fmt.Errorf("The destination worktree changed independently. Resolve or save those edits before switching servers; no files were overwritten")
+	}
+	return nil
 }

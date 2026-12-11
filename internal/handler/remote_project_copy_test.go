@@ -120,3 +120,20 @@ func TestRemoteProjectCopyRequiresDestinationAdmin(t *testing.T) {
 	require.NotEmpty(t, result.Code)
 	require.Zero(t, calls)
 }
+
+func TestRemoteProjectCopyReusesProjectForEditor(t *testing.T) {
+	_, _, owner := fakeRemoteOV(t, "secret")
+	project := createProject(t, owner, "Reusable project")
+	setRepoURL(t, owner, project.ID, "https://github.com/acme/reusable.git")
+	org := service.NewOrganizationService(owner.remoteExecutor.Stores.Organizations, "secret")
+	token, err := org.Invite(t.Context(), models.BootstrapUserID, "member")
+	require.NoError(t, err)
+	user, err := org.Accept(t.Context(), token, "handoff-editor", "long-password-value", "")
+	require.NoError(t, err)
+	require.NoError(t, owner.remoteExecutor.Stores.ProjectAccess.SetMember(t.Context(), models.BootstrapUserID, project.ID, user.Principal.UserID, "editor"))
+	ctx := models.WithPrincipal(t.Context(), user.Principal)
+	result, response := runAction[remoteProjectCopyResult](t, owner, ctx, "project.clone_copy", remoteProjectSource{Name: project.Name, RepoURL: "https://github.com/acme/reusable.git"})
+	require.Empty(t, response.Code)
+	require.Empty(t, response.Error)
+	require.Equal(t, project.ID, result.ProjectID)
+}

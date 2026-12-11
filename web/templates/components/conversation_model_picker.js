@@ -249,6 +249,8 @@
   }
   function settingsEndpoint(btn) {
     const form = btn.closest("form");
+    // Destination settings are a draft until this task is handed over.
+    if (form.dataset.handoffDestination === "true") return "";
     const destination = form.querySelector(
       '[data-project-send-url]:not([data-project-send-url=""])[data-project-input]',
     );

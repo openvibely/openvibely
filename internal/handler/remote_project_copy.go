@@ -64,20 +64,30 @@ type remoteProjectCopyResult struct {
 }
 
 func init() {
-	registerAction("project.clone_copy", func(h *Handler, ctx context.Context, a remoteProjectSource) (string, authz.Permission, error) {
-		return instanceActionProject, authz.Manage, h.requireActionAdmin(ctx)
-	}, func(h *Handler, ctx context.Context, a remoteProjectSource) (remoteProjectCopyResult, error) {
+	registerAction("project.clone_copy", remoteProjectCopyOwner, func(h *Handler, ctx context.Context, a remoteProjectSource) (remoteProjectCopyResult, error) {
 		return h.cloneRemoteProject(ctx, a)
 	})
+}
+
+// Reusing a project requires edit access; only creating one requires admin.
+func remoteProjectCopyOwner(h *Handler, ctx context.Context, a remoteProjectSource) (string, authz.Permission, error) {
+	projects, err := h.projectSvc.List(ctx)
+	if err != nil {
+		return "", authz.Edit, err
+	}
+	key := repokey.Normalize(a.RepoURL)
+	for _, p := range projects {
+		if key != "" && repokey.For(p.RepoURL, p.RepoPath) == key {
+			return p.ID, authz.Edit, h.requireActionProject(ctx, p.ID, authz.Edit)
+		}
+	}
+	return instanceActionProject, authz.Manage, h.requireActionAdmin(ctx)
 }
 
 func (h *Handler) cloneRemoteProject(ctx context.Context, source remoteProjectSource) (remoteProjectCopyResult, error) {
 	var result remoteProjectCopyResult
 	if h.localServicesAllowed != nil && !h.localServicesAllowed() {
 		return result, statusErr(http.StatusConflict, "Local services are disabled on the destination server.")
-	}
-	if h.githubSvc == nil {
-		return result, statusErr(http.StatusBadRequest, "Repository cloning is unavailable on this server.")
 	}
 	repo, err := service.ParseGitHubRepoURL(source.RepoURL)
 	if err != nil {
@@ -101,6 +111,12 @@ func (h *Handler) cloneRemoteProject(ctx context.Context, source remoteProjectSo
 			}
 			return remoteProjectCopyResult{ProjectID: p.ID}, nil
 		}
+	}
+	if err := h.requireActionAdmin(ctx); err != nil {
+		return result, err
+	}
+	if h.githubSvc == nil {
+		return result, statusErr(http.StatusBadRequest, "Repository cloning is unavailable on this server.")
 	}
 	// Publish repository identity only after the checkout is ready, so tasks
 	// cannot select this copy while Git is still cloning it.

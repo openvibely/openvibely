@@ -35,7 +35,7 @@ func TestTaskMoveAdmissionAndImportRecovery(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, frozen)
 
-	snapshot := models.TaskMoveSnapshot{TransferID: persistence.NewID(), Task: models.Task{ProjectID: "default", Title: "Recovered import", Prompt: "Continue with context"}, Executions: []models.TaskMoveExecution{{Execution: models.Execution{ID: "old", Status: models.ExecCompleted, PromptSent: "Original request", Output: "Original answer"}}}}
+	snapshot := models.TaskMoveSnapshot{TransferID: persistence.NewID(), Task: models.Task{ID: persistence.NewID(), ProjectID: "default", Title: "Recovered import", Prompt: "Continue with context"}, Executions: []models.TaskMoveExecution{{Execution: models.Execution{ID: "old", Status: models.ExecCompleted, PromptSent: "Original request", Output: "Original answer"}}}}
 	imported, err := repo.ImportTaskMove(ctx, snapshot)
 	require.NoError(t, err)
 	require.False(t, imported.Ready)
@@ -65,7 +65,7 @@ func TestTaskMoveAdmissionAndImportRecovery(t *testing.T) {
 func TestTaskMoveInvalidHistoryRollsBackImport(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewTaskRepo(db, nil)
-	snapshot := models.TaskMoveSnapshot{TransferID: persistence.NewID(), Task: models.Task{ProjectID: "default", Title: "Invalid import"}, Executions: []models.TaskMoveExecution{{Execution: models.Execution{Status: models.ExecRunning}}}}
+	snapshot := models.TaskMoveSnapshot{TransferID: persistence.NewID(), Task: models.Task{ID: persistence.NewID(), ProjectID: "default", Title: "Invalid import"}, Executions: []models.TaskMoveExecution{{Execution: models.Execution{Status: models.ExecRunning}}}}
 	_, err := repo.ImportTaskMove(context.Background(), snapshot)
 	require.ErrorContains(t, err, "active execution")
 	var count int
@@ -73,4 +73,35 @@ func TestTaskMoveInvalidHistoryRollsBackImport(t *testing.T) {
 	require.Zero(t, count)
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM task_move_imports`).Scan(&count))
 	require.Zero(t, count)
+}
+
+func TestTaskMoveReturnRequiresLatestLineage(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewTaskRepo(db, nil)
+	ctx := context.Background()
+	task := &models.Task{ProjectID: "default", Title: "Round trip identity", Category: models.CategoryCompleted, Status: models.StatusCompleted, WorktreePath: "/original/worktree", WorktreeBranch: "task/original"}
+	require.NoError(t, repo.Create(ctx, task))
+	snapshot := models.TaskMoveSnapshot{TransferID: persistence.NewID(), Task: *task}
+	_, err := repo.ImportTaskMove(ctx, snapshot)
+	require.ErrorContains(t, err, "already owns")
+	outgoing, err := repo.BeginTaskMove(ctx, task.ID, "remote")
+	require.NoError(t, err)
+	require.NoError(t, repo.FinishTaskMove(ctx, task.ID, outgoing.ID, task.ID))
+	_, err = repo.ImportTaskMove(ctx, snapshot)
+	require.ErrorContains(t, err, "stale")
+	snapshot.Lineage = []string{outgoing.ID}
+	imported, err := repo.ImportTaskMove(ctx, snapshot)
+	require.NoError(t, err)
+	require.Equal(t, task.ID, imported.TaskID)
+	restored, err := repo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, task.WorktreePath, restored.WorktreePath)
+	require.NoError(t, repo.FinishTaskMoveImport(ctx, task.ID, snapshot.TransferID, task.WorktreePath, task.WorktreeBranch))
+	next, err := repo.BeginTaskMove(ctx, task.ID, "remote")
+	require.NoError(t, err)
+	require.Contains(t, next.Lineage, snapshot.TransferID)
+	require.NoError(t, repo.FinishTaskMove(ctx, task.ID, next.ID, task.ID))
+	snapshot.TransferID = persistence.NewID()
+	_, err = repo.ImportTaskMove(ctx, snapshot)
+	require.ErrorContains(t, err, "stale")
 }
