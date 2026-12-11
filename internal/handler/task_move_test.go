@@ -515,7 +515,7 @@ func TestTaskMoveGitRoundTripRemovesDeletedUntrackedFiles(t *testing.T) {
 func TestTaskMoveGitIncludesCommitsMissingAtDestination(t *testing.T) {
 	source, target := moveTestRepo(t)
 	ctx := context.Background()
-	known, err := taskMoveKnownCommits(ctx, target, "", 0)
+	known, err := taskMoveKnownCommits(ctx, target, "https://github.com/acme/task-move.git", "", 0)
 	require.NoError(t, err)
 	// A stale cached branch must not cause this unpushed commit to be excluded.
 	moveTestGit(t, source, "update-ref", "refs/remotes/origin/deleted-task", "HEAD")
@@ -707,7 +707,7 @@ func TestTaskMoveGitRoundTripWithUpstreamWithoutHEAD(t *testing.T) {
 	moveTestGit(t, target, "symbolic-ref", "--delete", "refs/remotes/upstream/HEAD")
 	first := models.TaskMoveSnapshot{TransferID: generateSessionID(), RepoURL: repoURL}
 	outgoing := t.TempDir()
-	known, err := taskMoveKnownCommits(ctx, target, "", 0)
+	known, err := taskMoveKnownCommits(ctx, target, "https://github.com/acme/task-move.git", "", 0)
 	require.NoError(t, err)
 	require.NoError(t, snapshotTaskGit(ctx, source, outgoing, &first, known...))
 	dest := filepath.Join(target, ".worktrees", "roundtrip")
@@ -715,7 +715,7 @@ func TestTaskMoveGitRoundTripWithUpstreamWithoutHEAD(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dest, "cloud.txt"), []byte("cloud edit"), 0600))
 	back := models.TaskMoveSnapshot{TransferID: generateSessionID(), RepoURL: repoURL}
 	incoming := t.TempDir()
-	known, err = taskMoveKnownCommits(ctx, source, "main", 0)
+	known, err = taskMoveKnownCommits(ctx, source, "https://github.com/acme/task-move.git", "main", 0)
 	require.NoError(t, err)
 	require.NoError(t, snapshotTaskGit(ctx, dest, incoming, &back, known...))
 	// A prerequisite in the bundle header proves published history was excluded.
@@ -770,7 +770,7 @@ func TestTaskMoveHistoryBeyondFirstPage(t *testing.T) {
 	var offsets []int
 	known, err := negotiateTaskMoveHistory(ctx, func(offset int) ([]string, error) {
 		offsets = append(offsets, offset)
-		return taskMoveKnownCommits(ctx, target, "ahead", offset)
+		return taskMoveKnownCommits(ctx, target, "https://github.com/acme/task-move.git", "ahead", offset)
 	}, func(commits []string) ([]string, error) {
 		return taskMoveCommonCommits(ctx, source, commits)
 	})
@@ -813,12 +813,12 @@ func TestTaskMoveHistoryUsesTaskBranchOrPrimary(t *testing.T) {
 	base := moveTestGit(t, target, "rev-parse", "main")
 	// Unrelated newer branch history must not affect fallback to primary.
 	addMoveHistoryAhead(t, target)
-	known, err := taskMoveKnownCommits(ctx, target, "task/returning", 0)
+	known, err := taskMoveKnownCommits(ctx, target, "https://github.com/acme/task-move.git", "task/returning", 0)
 	require.NoError(t, err)
 	require.Equal(t, []string{base}, known)
 	moveTestGit(t, target, "fetch", source, "main:refs/heads/task/returning")
 	taskHead := moveTestGit(t, source, "rev-parse", "HEAD")
-	known, err = taskMoveKnownCommits(ctx, target, "task/returning", 0)
+	known, err = taskMoveKnownCommits(ctx, target, "https://github.com/acme/task-move.git", "task/returning", 0)
 	require.NoError(t, err)
 	require.Equal(t, taskHead, known[0])
 	require.Contains(t, known, base)
@@ -827,7 +827,35 @@ func TestTaskMoveHistoryUsesTaskBranchOrPrimary(t *testing.T) {
 	moveTestGit(t, target, "branch", "-m", "main", "trunk")
 	moveTestGit(t, target, "update-ref", "refs/remotes/origin/trunk", base)
 	moveTestGit(t, target, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
-	known, err = taskMoveKnownCommits(ctx, target, "task/returning", 0)
+	moveTestGit(t, target, "remote", "set-url", "origin", "git@github.com:acme/task-move.git")
+	moveTestGit(t, target, "remote", "rename", "origin", "upstream")
+	known, err = taskMoveKnownCommits(ctx, target, "https://github.com/acme/task-move.git", "task/returning", 0)
+	require.NoError(t, err)
+	require.Equal(t, []string{base}, known)
+}
+
+func TestTaskMovePrimaryFallbacks(t *testing.T) {
+	_, target := moveTestRepo(t)
+	ctx := context.Background()
+	url := "https://github.com/acme/task-move.git"
+	base := moveTestGit(t, target, "rev-parse", "main")
+	moveTestGit(t, target, "remote", "remove", "origin")
+	known, err := taskMoveKnownCommits(ctx, target, url, "task/missing", 0)
+	require.NoError(t, err)
+	require.Equal(t, []string{base}, known)
+	moveTestGit(t, target, "branch", "-m", "main", "master")
+	known, err = taskMoveKnownCommits(ctx, target, url, "task/missing", 0)
+	require.NoError(t, err)
+	require.Equal(t, []string{base}, known)
+	moveTestGit(t, target, "branch", "-m", "master", "trunk")
+	moveTestGit(t, target, "remote", "add", "origin", "https://github.com/other/repo.git")
+	moveTestGit(t, target, "update-ref", "refs/remotes/origin/trunk", base)
+	moveTestGit(t, target, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+	_, err = taskMoveKnownCommits(ctx, target, url, "task/missing", 0)
+	require.ErrorContains(t, err, "Cannot determine destination primary branch")
+	// The task branch still takes precedence without a known primary branch.
+	moveTestGit(t, target, "branch", "task/existing", "trunk")
+	known, err = taskMoveKnownCommits(ctx, target, url, "task/existing", 0)
 	require.NoError(t, err)
 	require.Equal(t, []string{base}, known)
 }

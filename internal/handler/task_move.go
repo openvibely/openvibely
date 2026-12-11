@@ -83,7 +83,7 @@ var actTaskMoveKnownCommits = defineAction("task.move.known_commits", func(h *Ha
 	if p == nil {
 		return nil, statusErr(http.StatusNotFound, "Project not found")
 	}
-	return taskMoveKnownCommits(ctx, p.RepoPath, a.Branch, a.Offset)
+	return taskMoveKnownCommits(ctx, p.RepoPath, repokey.RemoteURL(p.RepoURL, p.RepoPath), a.Branch, a.Offset)
 })
 
 var actTaskMoveCommonCommits = defineAction("task.move.common_commits", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) ([]string, error) {

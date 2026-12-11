@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/repokey"
 	"github.com/openvibely/openvibely/internal/service"
 )
 
@@ -282,7 +283,7 @@ func validMoveCommit(sha string) bool {
 
 // Read only the task branch, or the project's primary branch on first arrival.
 // Repository-wide refs can contain unrelated histories and are not candidates.
-func taskMoveKnownCommits(ctx context.Context, repo, taskBranch string, offset int) ([]string, error) {
+func taskMoveKnownCommits(ctx context.Context, repo, repoURL, taskBranch string, offset int) ([]string, error) {
 	if offset < 0 {
 		return nil, fmt.Errorf("Invalid transfer history offset")
 	}
@@ -295,11 +296,10 @@ func taskMoveKnownCommits(ctx context.Context, repo, taskBranch string, offset i
 		tip, _ = moveGit(ctx, repo, nil, "rev-parse", "--verify", ref+"^{commit}")
 	}
 	if tip == "" {
-		primary := service.GetDefaultBranchContext(ctx, repo)
 		var err error
-		tip, err = moveGit(ctx, repo, nil, "rev-parse", "--verify", "refs/heads/"+primary+"^{commit}")
+		tip, err = taskMovePrimaryTip(ctx, repo, repoURL)
 		if err != nil {
-			return nil, fmt.Errorf("Reading destination primary branch: %w", err)
+			return nil, err
 		}
 	}
 	out, err := moveGit(ctx, repo, nil, "rev-list", tip, fmt.Sprintf("--max-count=%d", taskMoveHistoryBatchSize), fmt.Sprintf("--skip=%d", offset))
@@ -366,4 +366,37 @@ func negotiateTaskMoveHistory(ctx context.Context, read func(int) ([]string, err
 			return nil, nil
 		}
 	}
+}
+
+// Resolve only local refs; history negotiation never contacts the Git host.
+func taskMovePrimaryTip(ctx context.Context, repo, repoURL string) (string, error) {
+	key := repokey.Normalize(repoURL)
+	remotes, err := moveGit(ctx, repo, nil, "remote")
+	if err != nil {
+		return "", err
+	}
+	for _, name := range strings.Fields(remotes) {
+		remoteURL, err := moveGit(ctx, repo, nil, "remote", "get-url", name)
+		if err != nil || key == "" || repokey.Normalize(remoteURL) != key {
+			continue
+		}
+		ref, err := moveGit(ctx, repo, nil, "symbolic-ref", "refs/remotes/"+name+"/HEAD")
+		prefix := "refs/remotes/" + name + "/"
+		if err != nil || !strings.HasPrefix(ref, prefix) {
+			continue
+		}
+		branch := strings.TrimPrefix(ref, prefix)
+		if tip, err := moveGit(ctx, repo, nil, "rev-parse", "--verify", "refs/heads/"+branch+"^{commit}"); err == nil {
+			return tip, nil
+		}
+	}
+	for _, branch := range []string{"main", "master"} {
+		if tip, err := moveGit(ctx, repo, nil, "rev-parse", "--verify", "refs/heads/"+branch+"^{commit}"); err == nil {
+			return tip, nil
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return "", fmt.Errorf("Cannot determine destination primary branch: configure the matching Git remote's default-branch reference or create a local main or master branch")
 }
