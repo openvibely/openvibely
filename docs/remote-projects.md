@@ -7,3 +7,13 @@ The remote account must be an organization admin to create the copy. Cloning use
 This clones the published repository's default branch. Unpushed commits, uncommitted changes, ignored files, project settings and existing task conversations are not transferred. Projects without a Git remote must add one and publish their code first.
 
 If cloning fails, the dialog shows the error and keeps the draft so you can retry. Local services must be enabled on the destination server.
+
+## Continue an existing task on another server
+
+Open the task's conversation and choose **Switch server** beside the follow-up controls, then **Move and continue**. You can move from local to remote, between connected remote servers, or back to local. A missing destination project is cloned automatically. Your typed follow-up draft is kept.
+
+The move carries the conversation, saved attachments, unpushed commits, staged changes, unstaged edits, and untracked files that Git does not ignore. The destination uses its own model configuration and credentials; source Agent assignments and automatic merge settings are not copied. The original conversation becomes read-only and offers **Open on server**. If a transfer is interrupted, choose **Resume server switch**; retries reuse the destination task. A Git authentication failure before transfer leaves the source usable.
+
+Move an idle standalone task after its current execution has finished or stopped. Tasks with chaining, child tasks, schedules, or uncleared goals must have those resolved first. Swarms and tasks owned by automations or external channels cannot move yet. Send or remove draft attachments and pasted text cards before switching.
+
+Transfers are limited to 25 MB of conversation, attachments, and bundled Git data. Push large commits first to reduce the bundle. Git conflicts and ongoing Git operations must be resolved; submodules and Git LFS are not supported yet. Ignored files, including ignored environment files, stay on the source machine. Both servers must run a version that supports task transfers.

@@ -632,6 +632,12 @@ type TaskPullRequestStore interface {
 
 // TaskStore persists tasks and their lifecycle state.
 type TaskStore interface {
+	GetTaskMove(ctx context.Context, taskID string) (*models.TaskMove, error)
+	BeginTaskMove(ctx context.Context, taskID, destination string) (*models.TaskMove, error)
+	FinishTaskMove(ctx context.Context, taskID, transferID, target string) error
+	AbortTaskMove(ctx context.Context, taskID, transferID string) error
+	ImportTaskMove(ctx context.Context, snapshot models.TaskMoveSnapshot) (*models.TaskMoveImport, error)
+	FinishTaskMoveImport(ctx context.Context, taskID, transferID, worktreePath, branch string) error
 	// IsPageConversation checks durable ownership, even if category was changed.
 	IsPageConversation(context.Context, string) (bool, error)
 	UpdatePreservingTitle(ctx context.Context, task *models.Task) error

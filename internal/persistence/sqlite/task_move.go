@@ -1,0 +1,207 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+)
+
+func readTaskMove(ctx context.Context, db sqlExecutor, taskID string) (*models.TaskMove, error) {
+	var m models.TaskMove
+	err := db.QueryRowContext(ctx, `SELECT id,task_id,destination,target_task_id,state FROM task_moves WHERE task_id=?`, taskID).Scan(&m.ID, &m.TaskID, &m.Destination, &m.TargetTaskID, &m.State)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &m, err
+}
+func (r *TaskRepo) GetTaskMove(ctx context.Context, taskID string) (*models.TaskMove, error) {
+	move, err := readTaskMove(ctx, r.db, taskID)
+	if err != nil || move != nil {
+		return move, err
+	}
+	receiving := &models.TaskMove{TaskID: taskID, State: "receiving"}
+	err = r.db.QueryRowContext(ctx, `SELECT transfer_id FROM task_move_imports WHERE task_id=? AND ready=0`, taskID).Scan(&receiving.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return receiving, err
+}
+
+func (r *TaskRepo) BeginTaskMove(ctx context.Context, taskID, destination string) (*models.TaskMove, error) {
+	var result *models.TaskMove
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		var task models.Task
+		err := tx.QueryRowContext(ctx, `SELECT project_id,status,swarm_role,parent_task_id,category,created_via,chain_config FROM tasks WHERE id=?`, taskID).Scan(&task.ProjectID, &task.Status, &task.SwarmRole, &task.ParentTaskID, &task.Category, &task.CreatedVia, &task.ChainConfig)
+		if err != nil {
+			return err
+		}
+		if err := requireProjectMutation(ctx, tx, task.ProjectID, false); err != nil {
+			return err
+		}
+		previous, err := readTaskMove(ctx, tx, taskID)
+		if err != nil {
+			return err
+		}
+		if previous != nil {
+			if previous.Destination != destination {
+				return fmt.Errorf("A move to another server is already in progress")
+			}
+			result = previous
+			return nil
+		}
+		if !models.IsTerminalStatus(task.Status) {
+			return fmt.Errorf("Wait for this task to finish or stop it before switching servers")
+		}
+		if task.SwarmRole != "" || task.ParentTaskID != nil || task.Category == models.CategoryChat || task.Category == models.CategoryPageChat || task.CreatedVia != "" && task.CreatedVia != models.TaskOriginWeb {
+			return fmt.Errorf("Only standalone tasks created in the app can switch servers")
+		}
+		chain, err := task.ParseChainConfig()
+		if err != nil {
+			return err
+		}
+		if chain.Enabled {
+			return fmt.Errorf("Disable task chaining before switching servers")
+		}
+		var busy bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM executions WHERE task_id=? AND status IN ('running','queued')) OR EXISTS(SELECT 1 FROM thread_inputs WHERE task_id=? AND input_status='pending') OR EXISTS(SELECT 1 FROM tasks WHERE parent_task_id=?)`, taskID, taskID, taskID).Scan(&busy)
+		if err != nil {
+			return err
+		}
+		if busy {
+			return fmt.Errorf("Finish queued messages and child tasks before switching servers")
+		}
+		var scheduled bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schedules WHERE task_id=?) OR EXISTS(SELECT 1 FROM task_goals WHERE task_id=? AND status<>'cleared')`, taskID, taskID).Scan(&scheduled)
+		if err != nil {
+			return err
+		}
+		if scheduled {
+			return fmt.Errorf("Remove schedules and clear the task goal before switching servers")
+		}
+		// Keep terminal sources out of active-lane maintenance before making the
+		// row immutable. No scheduler may interpret the source as pending work.
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET category='completed' WHERE id=?`, taskID); err != nil {
+			return err
+		}
+		result = &models.TaskMove{ID: persistence.NewID(), TaskID: taskID, Destination: destination, State: "preparing"}
+		_, err = tx.ExecContext(ctx, `INSERT INTO task_moves(id,task_id,destination,state) VALUES(?,?,?,'preparing')`, result.ID, taskID, destination)
+		return err
+	})
+	return result, err
+}
+func (r *TaskRepo) FinishTaskMove(ctx context.Context, taskID, transferID, target string) error {
+	if target == "" {
+		return fmt.Errorf("Destination task is missing")
+	}
+	result, err := r.db.ExecContext(ctx, `UPDATE task_moves SET state='moved',target_task_id=? WHERE task_id=? AND id=? AND (target_task_id='' OR target_task_id=?)`, target, taskID, transferID, target)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n != 1 {
+		return fmt.Errorf("Task transfer changed; reopen the task")
+	}
+	return err
+}
+func (r *TaskRepo) AbortTaskMove(ctx context.Context, taskID, transferID string) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM task_moves WHERE task_id=? AND id=? AND state='preparing' AND target_task_id=''`, taskID, transferID)
+	return err
+}
+
+func (r *TaskRepo) ImportTaskMove(ctx context.Context, snapshot models.TaskMoveSnapshot) (*models.TaskMoveImport, error) {
+	result := &models.TaskMoveImport{}
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if err := requireProjectMutation(ctx, tx, snapshot.Task.ProjectID, false); err != nil {
+			return err
+		}
+		err := tx.QueryRowContext(ctx, `SELECT task_id,ready FROM task_move_imports WHERE transfer_id=?`, snapshot.TransferID).Scan(&result.TaskID, &result.Ready)
+		if err == nil {
+			var project string
+			if err := tx.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, result.TaskID).Scan(&project); err != nil {
+				return err
+			}
+			if project != snapshot.Task.ProjectID {
+				return persistence.ErrProjectDenied
+			}
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		original := snapshot.Task
+		var titleExists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE project_id=? AND title=?)`, original.ProjectID, original.Title).Scan(&titleExists); err != nil {
+			return err
+		}
+		if titleExists {
+			original.Title += " (moved " + snapshot.TransferID + ")"
+		}
+		task := &models.Task{ProjectID: original.ProjectID, Title: original.Title, Prompt: original.Prompt, Tag: original.Tag, Priority: original.Priority, Category: models.CategoryBacklog, Status: models.StatusBlocked, CreatedVia: models.TaskOriginWeb, MergeTargetBranch: original.MergeTargetBranch, BaseCommitSHA: original.BaseCommitSHA, BaseBranch: original.BaseBranch}
+		if err := r.createWithExecutor(ctx, tx, task); err != nil {
+			return err
+		}
+		result.TaskID = task.ID
+		_, err = tx.ExecContext(ctx, `INSERT INTO task_move_imports(transfer_id,task_id) VALUES(?,?)`, snapshot.TransferID, task.ID)
+		if err != nil {
+			return err
+		}
+		executionIDs := map[string]string{}
+		for _, turn := range snapshot.Executions {
+			source := turn.Execution
+			if source.Status == models.ExecRunning || source.Status == models.ExecQueued {
+				return fmt.Errorf("Cannot import an active execution")
+			}
+			e := &models.Execution{TaskID: task.ID, Status: source.Status, PromptSent: source.PromptSent, IsFollowup: source.IsFollowup, StartsNewContext: source.StartsNewContext, AuthorName: source.AuthorName}
+			if err := createExecutionWithExecutor(ctx, tx, e); err != nil {
+				return err
+			}
+			executionIDs[source.ID] = e.ID
+			if _, err := tx.ExecContext(ctx, `UPDATE executions SET error_message=?,tokens_used=?,duration_ms=?,started_at=?,completed_at=? WHERE id=?`, source.ErrorMessage, source.TokensUsed, source.DurationMs, source.StartedAt, source.CompletedAt, e.ID); err != nil {
+				return err
+			}
+			if err := finalizeDisplayOutput(ctx, tx, e.ID, source.Output); err != nil {
+				return err
+			}
+			if len(turn.Replay) > 0 {
+				if err := replaceExecutionReplayMessages(ctx, tx, e.ID, turn.Replay); err != nil {
+					return err
+				}
+			}
+		}
+		for _, att := range snapshot.Attachments {
+			att.TaskID = task.ID
+			if att.ExecutionID != "" {
+				id, ok := executionIDs[att.ExecutionID]
+				if !ok {
+					return fmt.Errorf("Attachment message is missing")
+				}
+				att.ExecutionID = id
+			}
+			if err := createAttachmentWithExecutor(ctx, tx, &att); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return result, err
+}
+func (r *TaskRepo) FinishTaskMoveImport(ctx context.Context, taskID, transferID, worktreePath, branch string) error {
+	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		var ready bool
+		if err := tx.QueryRowContext(ctx, `SELECT ready FROM task_move_imports WHERE task_id=? AND transfer_id=?`, taskID, transferID).Scan(&ready); err != nil {
+			return err
+		}
+		if ready {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET worktree_path=?,worktree_branch=?,status='completed',category='completed',merge_status='pending' WHERE id=?`, worktreePath, branch, taskID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE task_move_imports SET ready=1 WHERE task_id=? AND transfer_id=?`, taskID, transferID)
+		return err
+	})
+}

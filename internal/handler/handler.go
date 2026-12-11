@@ -142,6 +142,7 @@ type Handler struct {
 	desktopMode                bool
 	remoteSessions             remoteSessions
 	remoteProjectCopyMu        sync.Mutex
+	taskMoveMu                 sync.Mutex
 	savedServersMu             sync.Mutex
 	managedAccountClient       *http.Client
 	remoteExecutor             *remote.Executor
@@ -817,7 +818,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	// Resolve the virtual workspace to the item owner before enforcing project consistency.
 	e.Use(h.remoteRouting)
 	e.Use(h.allProjectsScope)
-	e.Use(h.projectAccessBoundary, h.taskProjectBoundary, h.threadInputProjectBoundary)
+	e.Use(h.projectAccessBoundary, h.taskProjectBoundary, h.threadInputProjectBoundary, h.taskMoveBoundary)
 	e.GET("/files", h.ListFilesPanel)
 	e.GET("/files/:id", h.GeneratedFileContent)
 	e.POST("/files/:id", h.saveDesktopFile(h.GeneratedFileContent))
@@ -947,6 +948,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.PATCH("/tasks/batch-category", h.BatchUpdateTaskCategory)
 
 	// Tasks (task-specific, no project in URL)
+	e.GET("/tasks/:taskId/move", h.TaskMove)
+	e.POST("/tasks/:taskId/move", h.TaskMove)
 	e.GET("/tasks/:taskId/executions", h.GetTaskExecutions)
 	e.GET("/tasks/:taskId/detail-status", h.GetTaskDetailStatus)
 	e.GET("/tasks/:taskId/detail-actions", h.GetTaskDetailActions)
