@@ -316,7 +316,7 @@ func (r *LLMConfigRepo) saveProviderCatalog(ctx context.Context, id string, cata
 		} else {
 			// Preserve IDs, defaults, user overrides and retired selections. Visibility
 			// affects new selections, not the ability to resolve historical references.
-			if _, err = tx.ExecContext(ctx, `UPDATE agent_configs SET discovered_model_json=?,discovery_visible=(? AND id=?),provider_context_window=CASE WHEN ?>0 THEN ? ELSE provider_context_window END,provider_max_output_tokens=CASE WHEN ?>0 THEN ? ELSE provider_max_output_tokens END WHERE provider_connection_id=? AND model=?`, string(metadata), m.Visible, modelID, m.ContextWindow, m.ContextWindow, m.MaxOutputTokens, m.MaxOutputTokens, id, m.ID); err != nil {
+			if _, err = tx.ExecContext(ctx, `UPDATE agent_configs SET discovered_model_json=?,discovery_visible=(? AND id=?),provider_context_window=CASE WHEN provider='ollama' OR ?>0 THEN ? ELSE provider_context_window END,provider_max_output_tokens=CASE WHEN ?>0 THEN ? ELSE provider_max_output_tokens END WHERE provider_connection_id=? AND model=?`, string(metadata), m.Visible, modelID, m.ContextWindow, m.ContextWindow, m.MaxOutputTokens, m.MaxOutputTokens, id, m.ID); err != nil {
 				return err
 			}
 		}
