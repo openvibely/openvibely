@@ -637,6 +637,7 @@ type TaskStore interface {
 	FinishTaskMove(ctx context.Context, taskID, transferID, target string) error
 	AbortTaskMove(ctx context.Context, taskID, transferID string) error
 	ImportTaskMove(ctx context.Context, snapshot models.TaskMoveSnapshot) (*models.TaskMoveImport, error)
+	ClaimTaskMoveFollowup(ctx context.Context, taskID, transferID string) (bool, error)
 	FinishTaskMoveImport(ctx context.Context, taskID, transferID, worktreePath, branch string) error
 	// IsPageConversation checks durable ownership, even if category was changed.
 	IsPageConversation(context.Context, string) (bool, error)

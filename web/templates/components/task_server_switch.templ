@@ -4,17 +4,15 @@ import templateui "github.com/openvibely/openvibely/web/templates"
 
 templ TaskServerSwitch(taskID, projectID string) {
  <div class="contents" data-task-server-switch data-task-id={ taskID } data-current-server={ composerDestinationServer(projectID) } data-current-server-name={ templateui.ProjectServerName(ctx, projectID) }>
+  <input type="hidden" name="server_id" value={ composerDestinationServer(projectID) }/>
   <script>
    (()=>{
     const root=document.querySelector('[data-task-server-switch]');if(!root||root._taskServerSwitchBound)return;root._taskServerSwitchBound=true;
     const form=root.closest('form'),button=form?.querySelector('[data-composer-server]');if(!button)return;
-    const options=button.parentElement.querySelector('.chat-custom-select-options'),notify=(message)=>{root.dataset.status=message;window.showToast?.(message,'info')};
+    const field=root.querySelector('[name="server_id"]'), options=button.parentElement.querySelector('.chat-custom-select-options');
+    const notify=message=>window.showToast?.(message,'info');
     const current=root.dataset.currentServer,currentName=root.dataset.currentServerName||(current==='local'?'Local':'Remote server');
-    const endpoint='/tasks/'+encodeURIComponent(root.dataset.taskId)+'/move';let busy=false,move=null,destination=current,servers=[],loadError=false,submission=null,sendFailed=false,modelRequest=0,modelsReady=true,initialized=false;
-    const stableID=root.dataset.taskId.replace(/^r-[a-f0-9]{16}-/,'');
-    const pendingKey='ov.task-handoff.'+stableID;
-    try{const saved=JSON.parse(sessionStorage.getItem(pendingKey)||'null');if(saved){submission=saved.submission;sendFailed=saved.sendAttempted;}}catch(_){}
-    function remember(sendAttempted=false){try{sessionStorage.setItem(pendingKey,JSON.stringify({submission,sendAttempted}));}catch(_){}}
+    const pendingKey='ov.task-handoff.'+root.dataset.taskId;let destination=current,servers=[],modelRequest=0,modelsReady=true,submittedText=null;
     async function loadModels(){
      const picker=form.querySelector('.chat-model-select'),field=form.querySelector('[name="agent_id"]');
      if(!picker||!field)return;
@@ -35,86 +33,50 @@ templ TaskServerSwitch(taskID, projectID string) {
       modelsReady=true;form.dataset.destinationModelsPending='false';picker.disabled=false;
      }catch(error){if(token===modelRequest){notify(error.message);}}
     }
-    function resetLabel(){button.dataset.currentValue=destination;button.querySelector('.chat-custom-select-label').textContent=servers.find(server=>server.id===destination)?.name||(destination===current?currentName:'Destination server');}
-    resetLabel();button.disabled=true;
-    async function request(settings){const response=await fetch(endpoint,settings);const body=await response.json();if(!response.ok)throw Error(body.message||'Could not switch servers');return body;}
-    function freeze(){const input=form.querySelector('textarea[name="message"]');if(input){input.readOnly=true;input.placeholder='Send to continue on the selected server';}}
-    form.addEventListener('submit',event=>{
-     if(destination===current&&!move&&!busy)return;
-     event.preventDefault();event.stopImmediatePropagation();if(busy||!modelsReady)return;
-     if(sendFailed){navigate(move.target_task_id);return;}
-     submission=form._captureChatSubmission?form._captureChatSubmission():{message:form.querySelector('textarea[name="message"]').value};
-     if(!submission.message?.trim()&&!move)return;
-     remember();transfer();
-    },true);
-    form.addEventListener('htmx:beforeRequest',event=>{if((busy||move||destination!==current)&&event.detail.elt===form){event.preventDefault();event.stopImmediatePropagation();}});
-    async function refresh(){
-     const [data,catalog]=await Promise.all([request(),fetch('/ui/project-catalog')]);
-     if(!catalog.ok)throw Error('Could not load servers. Choose the server again to retry.');
-     const doc=new DOMParser().parseFromString(await catalog.text(),'text/html');
-     if(!root.isConnected)return;
-     servers=Array.from(doc.querySelectorAll('[data-project-catalog-servers] option'),item=>({id:item.value,name:item.textContent})).filter(server=>server.id!==current);
-     if(current!=='local')servers.unshift({id:'local',name:'Local'});
-     loadError=false;move=data.move;options.replaceChildren();
-     if(!initialized&&submission){const input=form.querySelector('textarea[name="message"]');if(input&&!input.value){input.value=submission.composerText??submission.message??'';input.dispatchEvent(new Event('input',{bubbles:true}));}}
-     if(!move&&!busy&&!initialized){submission=null;sendFailed=false;try{sessionStorage.removeItem(pendingKey);}catch(_){}}
-     initialized=true;
-     const choices=[{id:current,name:currentName},...servers];
-     if(move?.destination&&!choices.some(server=>server.id===move.destination))choices.push({id:move.destination,name:'Destination server (disconnected)'});
-     for(const server of choices){const item=document.createElement('li');item.dataset.value=server.id;item.textContent=server.name;options.appendChild(item);}
-     button.parentElement.hidden=!move&&!servers.length;
-     if(move){
-      destination=move.destination||current;freeze();
-      if(!busy){notify(move.state==='moved'?'The task is ready on its execution server.':move.state==='receiving'?'Finish the handoff from the server that started it.':'Resuming server handoff…');
-       }
-     }resetLabel();button.disabled=busy;root.dataset.loaded='true';
-    }
-    function navigate(id,accepted=false){
-     const textarea=form.querySelector('textarea[name="message"]');window._taskThreadDrafts=window._taskThreadDrafts||{};window._taskThreadDrafts['task-thread-draft-'+id]=accepted?'':textarea?.value||'';if(accepted){if(textarea)textarea.value='';window._taskThreadDrafts['task-thread-draft-'+root.dataset.taskId]='';}
-     if(accepted||!submission){try{sessionStorage.removeItem(pendingKey);}catch(_){}}
-     const url='/tasks/'+encodeURIComponent(id.replace(/^r-[a-f0-9]{16}-/,''))+'?tab=chat';
-     if(window.openVibelyNavigate)window.openVibelyNavigate(url);else window.location.assign(url);
-    }
-    async function transfer(){
-     if(busy)return;
-     if(form.querySelector('[data-pending-attachment], [data-pasted-text-cards]:not(:empty)')){notify('Send or remove draft attachments and pasted text cards before moving. Your typed draft will be kept.');return;}
-     if(move?.state==='receiving'){notify('Finish the server switch from the original task.');return;}
-     if(move&&destination!==move.destination){notify('Choose this task’s destination server to continue.');return;}
-     if(move?.state==='moved'&&!submission){navigate(move.target_task_id);return;}
-     if(!servers.some(server=>server.id===destination)){notify('Reconnect the destination in Servers, then send again.');return;}
-     busy=true;const input=form.querySelector('textarea[name="message"]');if(input)input.readOnly=true;button.disabled=true;notify('Moving conversation and code to '+servers.find(server=>server.id===destination).name+'…');
-     try{
-      if(move?.state!=='moved'){
-       const result=await request({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({server_id:destination})});
-       move={state:'moved',destination:destination,target_task_id:result.task_id};
-      }
-      freeze();
-      if(!submission){navigate(move.target_task_id);return;}
-      notify('Sending follow-up…');
-      try{
-       const fields=new URLSearchParams({message:submission.message});
-       if(submission.modelID!==undefined)fields.set('agent_id',submission.modelID);
-       if(submission.reasoningEffort!==undefined)fields.set('reasoning_effort',submission.reasoningEffort);
-       if(submission.serviceTier!==undefined)fields.set('service_tier',submission.serviceTier);
-       remember(true);
-       const response=await fetch('/tasks/'+encodeURIComponent(move.target_task_id)+'/thread',{method:'POST',body:fields});
-       if(!response.ok||response.redirected)throw Error('The destination did not accept the follow-up.');
-       navigate(move.target_task_id,true);
-      }catch(error){
-       // A lost response may still have started execution. Never retry this POST automatically.
-       sendFailed=true;notify('Follow-up could not be confirmed. Opening the task to check; your draft is kept.');navigate(move.target_task_id);
 
-      }
-     }
-     catch(error){const message=error.message;try{await refresh();}catch(_){}notify(message);}
-     finally{if(input)input.readOnly=false;busy=false;button.disabled=false;resetLabel();}
-    }
-    button.addEventListener('chat-select-change',event=>{
-     if(busy){resetLabel();return;}
-     destination=event.detail.value;resetLabel();loadModels();
+    function label(){button.dataset.currentValue=destination;button.querySelector('.chat-custom-select-label').textContent=servers.find(s=>s.id===destination)?.name||currentName;field.value=destination;}
+    button.addEventListener('chat-select-change',event=>{destination=event.detail.value;label();loadModels();});
+    form.addEventListener('htmx:beforeRequest',event=>{
+     if(event.detail.elt!==form||destination===current)return;
+     if(!modelsReady){event.preventDefault();return;}
+     const input=form.querySelector('textarea[name="message"]');
+     submittedText=input?.value||'';button.disabled=true;
+     try{sessionStorage.setItem(pendingKey,JSON.stringify({destination,message:input?.value||''}));}catch(_){}
+     notify('Transferring conversation and code…');
     });
-    button.addEventListener('click',event=>{if(loadError){event.preventDefault();event.stopImmediatePropagation();refresh().catch(error=>notify(error.message));}},true);
-    refresh().then(()=>{if(move?.state==='moved'&&sendFailed)navigate(move.target_task_id);else if(move)transfer();}).catch(error=>{loadError=true;button.disabled=false;notify(error.message);});
+    form.addEventListener('htmx:afterRequest',event=>{
+     if(event.detail.elt!==form)return;button.disabled=false;
+     const xhr=event.detail.xhr,url=xhr?.getResponseHeader('X-Task-Handoff-URL');if(!url)return;
+     const accepted=xhr.getResponseHeader('X-Task-Handoff-Accepted')==='true';
+     const id=decodeURIComponent(url.split('/tasks/')[1].split('?')[0]);
+     const input=form.querySelector('textarea[name="message"]');
+     window._taskThreadDrafts=window._taskThreadDrafts||{};
+     window._taskThreadDrafts['task-thread-draft-'+id]=accepted&&input?.value===submittedText?'':input?.value||'';
+     if(accepted){try{sessionStorage.removeItem(pendingKey);}catch(_){} window._taskThreadDrafts['task-thread-draft-'+root.dataset.taskId]='';}
+     const transcript=document.getElementById('task-thread-messages'),tracker=window._taskThreadPageTracker;
+     if(transcript){
+      window._taskThreadScrollStates=window._taskThreadScrollStates||{};
+      window._taskThreadScrollStates['task-thread-scroll-'+id]=tracker?.snapshot?.()||{scrollTop:transcript.scrollTop,userScrolledUp:true,pinned:false};
+      if(window._taskThreadFreshOpenTasks)delete window._taskThreadFreshOpenTasks[id];
+     }
+     const positions=Array.from(document.querySelectorAll('[id]')).filter(el=>el.scrollTop>0).map(el=>[el.id,el.scrollTop]);
+     const restore=()=>positions.forEach(([id,top])=>{const el=document.getElementById(id);if(el)el.scrollTop=top;});
+     // Navigation retains the current panel until the destination is ready.
+     document.body.addEventListener('htmx:afterSwap',restore,{once:true});
+     window.openVibelyNavigate?.(url)?.then?.(restore).catch(error=>{document.body.removeEventListener('htmx:afterSwap',restore);notify('The task has moved, but its conversation could not be loaded. Reconnect and try again.');});
+    });
+    (async()=>{
+     const response=await fetch('/ui/project-catalog');if(!response.ok)throw Error('Could not load servers');
+     const doc=new DOMParser().parseFromString(await response.text(),'text/html');if(!root.isConnected)return;
+     servers=Array.from(doc.querySelectorAll('[data-project-catalog-servers] option'),item=>({id:item.value,name:item.textContent})).filter(s=>s.id!==current);
+     if(current!=='local')servers.unshift({id:'local',name:'Local'});
+     options.replaceChildren();for(const server of [{id:current,name:currentName},...servers]){const item=document.createElement('li');item.dataset.value=server.id;item.textContent=server.name;options.appendChild(item);}
+     button.parentElement.hidden=!servers.length;
+     try{const saved=JSON.parse(sessionStorage.getItem(pendingKey)||'null');if(saved&&servers.some(s=>s.id===saved.destination)){
+      destination=saved.destination;const input=form.querySelector('textarea[name="message"]');if(input&&!input.value){input.value=saved.message;input.dispatchEvent(new Event('input',{bubbles:true}));}loadModels();
+     }}catch(_){}
+     label();root.dataset.loaded='true';
+    })().catch(error=>notify(error.message));
    })();
   </script>
  </div>

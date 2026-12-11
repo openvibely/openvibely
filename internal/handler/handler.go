@@ -816,8 +816,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 		}
 	})
 	// Resolve the virtual workspace to the item owner before enforcing project consistency.
-	e.Use(h.taskExecutionRouting, h.remoteRouting)
-	e.Use(h.allProjectsScope)
+	e.Use(h.remoteRouting)
+	e.Use(h.prepareNewTaskDestination, h.allProjectsScope)
 	e.Use(h.projectAccessBoundary, h.taskProjectBoundary, h.threadInputProjectBoundary, h.taskMoveBoundary)
 	e.GET("/files", h.ListFilesPanel)
 	e.GET("/files/:id", h.GeneratedFileContent)
@@ -903,7 +903,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/projects/:id/computer/:action", h.ProjectComputerLifecycle)
 	e.GET("/projects/:id/computer/stream/:mode", h.ProjectComputerStream)
 	e.POST("/projects/:id/reclone", h.RecoverProjectRepo)
-	e.POST("/projects/:id/remote-copy", h.RemoteProjectCopy)
 
 	// Automations (project-scoped via ?project_id= query param)
 	e.GET("/breadcrumb-selectors/:resource", h.GetBreadcrumbSelectorResults)
@@ -947,8 +946,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.PATCH("/tasks/batch-category", h.BatchUpdateTaskCategory)
 
 	// Tasks (task-specific, no project in URL)
-	e.GET("/tasks/:taskId/move", h.TaskMove)
-	e.POST("/tasks/:taskId/move", h.TaskMove)
 	e.GET("/tasks/:taskId/executions", h.GetTaskExecutions)
 	e.GET("/tasks/:taskId/detail-status", h.GetTaskDetailStatus)
 	e.GET("/tasks/:taskId/detail-actions", h.GetTaskDetailActions)

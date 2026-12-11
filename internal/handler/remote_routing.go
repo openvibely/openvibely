@@ -85,9 +85,6 @@ func (h *Handler) remoteRouting(next echo.HandlerFunc) echo.HandlerFunc {
 		// Only the path and project_id name a page's server; other query values
 		// may be free text, and remote IDs in them route their own store calls.
 		server, _ := remoteid.FindServer(r.URL.Path)
-		if taskID := c.Param("taskId"); taskID != "" {
-			server, _ = remoteid.ServerOf(taskID)
-		}
 		if server == "" {
 			server, _ = remoteid.ServerOf(r.URL.Query().Get("project_id"))
 		}

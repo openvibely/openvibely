@@ -59,8 +59,7 @@ var actRemoteProjectSource = defineAction("project.copy_source", func(h *Handler
 })
 
 type remoteProjectCopyResult struct {
-	ProjectID   string `json:"project_id"`
-	WorkspaceID string `json:"workspace_id,omitempty" remote:"raw"`
+	ProjectID string `json:"project_id"`
 }
 
 func init() {
@@ -143,43 +142,69 @@ func (h *Handler) cloneRemoteProject(ctx context.Context, source remoteProjectSo
 	return remoteProjectCopyResult{ProjectID: p.ID}, nil
 }
 
-// RemoteProjectCopy prepares a project on the selected connected server.
-func (h *Handler) RemoteProjectCopy(c echo.Context) error {
-	ctx := remote.WithServer(c.Request().Context(), "")
-	id := c.Param("id")
-	if models.IsSharedProjectID(id) {
-		shared := h.sharedProject(ctx, id)
-		if shared == nil || len(shared.Members) == 0 {
-			return echo.NewHTTPError(http.StatusNotFound, "Project not found")
+// Resolve a missing destination inside the ordinary task-create request, before
+// the existing project scope/access middleware validates its concrete project.
+func (h *Handler) prepareNewTaskDestination(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		if c.Request().Method != http.MethodPost || c.Path() != "/tasks" {
+			return next(c)
 		}
-		id = shared.Members[0].ID
-	}
-	source, err := actRemoteProjectSource(h, ctx, id)
-	if err != nil {
-		return err
-	}
-	var input struct {
-		ServerID string `json:"server_id" form:"server_id"`
-	}
-	if err := c.Bind(&input); err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, "Invalid server selection")
-	}
-	found := false
-	owner, _ := remoteid.ServerOf(id)
-	for _, server := range h.remoteServerGroups(ctx) {
-		if server.ID != owner && server.ID == input.ServerID {
-			found = true
-			break
+		// Bound file uploads before FormValue can implicitly parse multipart data.
+		form, err := parseTaskAttachmentForm(c, "CreateTask destination")
+		if err != nil {
+			return err
 		}
+		if form != nil {
+			defer form.RemoveAll()
+		}
+		destination := c.FormValue("destination_project")
+		server, ok := remoteid.ServerOf(destination)
+		if !ok || !strings.HasSuffix(destination, "-__all_projects__") {
+			return next(c)
+		}
+		if strings.TrimSpace(c.FormValue("message")) == "" && strings.TrimSpace(c.FormValue("prompt")) == "" {
+			return echo.NewHTTPError(400, "Task prompt is required")
+		}
+		ctx := remote.WithServer(c.Request().Context(), "")
+		id := c.QueryParam("project_id")
+		if models.IsSharedProjectID(id) {
+			shared := h.sharedProject(ctx, id)
+			if shared == nil || len(shared.Members) == 0 {
+				return echo.NewHTTPError(404, "Project not found")
+			}
+			id = shared.Members[0].ID
+		}
+		source, err := actRemoteProjectSource(h, ctx, id)
+		if err != nil {
+			return actionHTTPError(err)
+		}
+		found := false
+		for _, candidate := range h.remoteServerGroups(ctx) {
+			if candidate.ID == server {
+				found = true
+			}
+		}
+		if !found {
+			return echo.NewHTTPError(400, "Select a connected remote server")
+		}
+		var result remoteProjectCopyResult
+		if err := h.remoteHub().Act(ctx, server, "project.clone_copy", source, &result); err != nil {
+			return actionHTTPError(err)
+		}
+		if session := c.FormValue("attachment_session_id"); session != "" {
+			transferred, err := h.transferPendingAttachments(ctx, session, result.ProjectID)
+			if err != nil {
+				return actionHTTPError(err)
+			}
+			c.Request().PostForm.Set("attachment_session_id", transferred)
+			c.Request().Form.Set("attachment_session_id", transferred)
+		}
+		h.remoteSessions.serverChanged(principalUserID(ctx), server)
+		c.Request().PostForm.Set("destination_project", result.ProjectID)
+		c.Request().Form.Set("destination_project", result.ProjectID)
+		query := c.QueryParams()
+		query.Set("project_id", result.ProjectID)
+		c.Request().URL.RawQuery = query.Encode()
+		return next(c)
 	}
-	if !found {
-		return echo.NewHTTPError(http.StatusBadRequest, "Select a connected remote server")
-	}
-	var result remoteProjectCopyResult
-	if err := h.remoteHub().Act(ctx, input.ServerID, "project.clone_copy", source, &result); err != nil {
-		return actionHTTPError(err)
-	}
-	h.remoteSessions.serverChanged(principalUserID(ctx), input.ServerID)
-	result.WorkspaceID = models.SharedProjectID(repokey.Normalize(source.RepoURL))
-	return c.JSON(http.StatusOK, result)
 }
