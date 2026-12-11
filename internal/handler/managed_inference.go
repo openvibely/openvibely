@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -118,6 +119,10 @@ func (h *Handler) managedInferenceBalanceWithClient(ctx context.Context, agent *
 			if err := h.saveManagedAccountID(ctx, agent, accountID); err != nil {
 				return nil, err
 			}
+			email, _ := account["account_email"].(string)
+			if err := h.saveManagedAccountEmail(ctx, agent, email); err != nil {
+				return nil, err
+			}
 		}
 		account["billing_url"] = origin + "/billing/inference"
 		account["base_url"] = origin + "/inference/v1"
@@ -165,6 +170,37 @@ func (h *Handler) saveManagedAccountID(ctx context.Context, agent *models.LLMCon
 		}
 	}
 	agent.OAuthAccountID = accountID
+	return nil
+}
+
+func (h *Handler) saveManagedAccountEmail(ctx context.Context, agent *models.LLMConfig, email string) error {
+	email = strings.TrimSpace(email)
+	if agent == nil || agent.PresetSlug != "openvibely" || agent.AuthMethod != models.AuthMethodOAuth || agent.ID == "" || agent.OAuthConnectionID == "" {
+		return nil
+	}
+	principal := managedPrincipalHash(agent.OAuthAccountID)
+	if principal == "" {
+		return nil
+	}
+	connection, err := h.llmConfigRepo.GetOAuthConnectionByID(ctx, agent.OAuthConnectionID)
+	if err != nil || connection == nil {
+		return err
+	}
+	if email == "" {
+		email = connection.ProviderDisplayName
+	}
+	if email == connection.ProviderDisplayName && connection.PrincipalHash == principal && connection.PrincipalVerified {
+		agent.OAuthProviderDisplayName = email
+		return nil
+	}
+	updated, err := h.llmConfigRepo.UpdateLinkedOAuthConnectionProfileIfRevision(ctx, agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision, models.ProviderOpenAICompatible, agent.OAuthAccountID, email, principal)
+	if err != nil {
+		return err
+	}
+	if !updated {
+		return fmt.Errorf("OpenVibely connection changed while loading account identity")
+	}
+	agent.OAuthProviderDisplayName = email
 	return nil
 }
 
