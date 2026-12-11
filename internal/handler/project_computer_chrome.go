@@ -127,7 +127,7 @@ func (h *Handler) ProjectComputerChromeGrants(c echo.Context) error {
 		if err != nil {
 			return err
 		}
-		return c.JSON(200, map[string]any{"grants": res.Grants, "offset": offset, "has_more": res.More, "next_offset": offset + len(res.Grants)})
+		return c.JSON(200, map[string]any{"grants": res.Grants, "offset": offset, "has_more": res.More, "next_offset": offset + len(res.Grants), "chrome_available": res.ChromeAvailable})
 	}
 	if revoke != "" {
 		input := struct{ ID string }{revoke}
