@@ -20,23 +20,30 @@ templ TaskServerSwitch(taskID, projectID string) {
     const form=root.closest('form'),button=form?.querySelector('[data-composer-server]');if(!button)return;
     const options=button.parentElement.querySelector('.chat-custom-select-options'),dialog=root.querySelector('dialog'),status=root.querySelector('[data-move-status]'),retry=root.querySelector('[data-move-submit]'),cancel=root.querySelector('[data-move-cancel]');
     const current=root.dataset.currentServer,currentName=root.dataset.currentServerName||(current==='local'?'Local':'Remote server');
-    const endpoint='/tasks/'+encodeURIComponent(root.dataset.taskId)+'/move';let busy=false,move=null,destination='',servers=[],loadError=false;
-    function resetLabel(){button.dataset.currentValue=current;button.querySelector('.chat-custom-select-label').textContent=currentName;}
+    const endpoint='/tasks/'+encodeURIComponent(root.dataset.taskId)+'/move';let busy=false,move=null,destination=current,servers=[],loadError=false,submission=null,sendFailed=false;
+    function resetLabel(){button.dataset.currentValue=destination;button.querySelector('.chat-custom-select-label').textContent=servers.find(server=>server.id===destination)?.name||(destination===current?currentName:'Destination server');}
     resetLabel();button.disabled=true;
     async function request(settings){const response=await fetch(endpoint,settings);const body=await response.json();if(!response.ok)throw Error(body.message||'Could not switch servers');return body;}
     function freeze(){const input=form.querySelector('textarea[name="message"]');if(input){input.readOnly=true;input.placeholder='Choose the destination in the server picker to continue';}form.dataset.taskMoving='true';}
-    form.addEventListener('submit',event=>{if(busy||move){event.preventDefault();event.stopImmediatePropagation();}},true);
-    form.addEventListener('htmx:beforeRequest',event=>{if((busy||move)&&event.detail.elt===form)event.preventDefault();});
+    form.addEventListener('submit',event=>{
+     if(destination===current&&!move&&!busy)return;
+     event.preventDefault();event.stopImmediatePropagation();if(busy)return;
+     if(sendFailed){dialog.showModal();return;}
+     submission=form._captureChatSubmission?form._captureChatSubmission():{message:form.querySelector('textarea[name="message"]').value};
+     if(!submission.message?.trim())return;
+     dialog.showModal();transfer();
+    },true);
+    form.addEventListener('htmx:beforeRequest',event=>{if((busy||move||destination!==current)&&event.detail.elt===form){event.preventDefault();event.stopImmediatePropagation();}});
     async function refresh(){
      const data=await request();if(!root.isConnected)return;loadError=false;move=data.move;servers=data.servers;options.replaceChildren();
      const choices=[{id:current,name:currentName},...servers];
      if(move?.destination&&!choices.some(server=>server.id===move.destination))choices.push({id:move.destination,name:'Destination server (disconnected)'});
      for(const server of choices){const item=document.createElement('li');item.dataset.value=server.id;item.textContent=server.name;options.appendChild(item);}
      button.parentElement.hidden=!move&&!servers.length;
-     if(move)freeze();resetLabel();button.disabled=busy;root.dataset.loaded='true';
+     if(move){destination=move.destination||current;freeze();}resetLabel();button.disabled=busy;root.dataset.loaded='true';
     }
-    function navigate(id){
-     const textarea=form.querySelector('textarea[name="message"]');window._taskThreadDrafts=window._taskThreadDrafts||{};window._taskThreadDrafts['task-thread-draft-'+id]=textarea?.value||'';
+    function navigate(id,accepted=false){
+     const textarea=form.querySelector('textarea[name="message"]');window._taskThreadDrafts=window._taskThreadDrafts||{};window._taskThreadDrafts['task-thread-draft-'+id]=accepted?'':textarea?.value||'';if(accepted){if(textarea)textarea.value='';window._taskThreadDrafts['task-thread-draft-'+root.dataset.taskId]='';}
      dialog.close();const url='/tasks/'+encodeURIComponent(id)+'?tab=chat';
      if(window.openVibelyNavigate)window.openVibelyNavigate(url);else window.location.assign(url);
     }
@@ -45,22 +52,36 @@ templ TaskServerSwitch(taskID, projectID string) {
      if(form.querySelector('[data-pending-attachment], [data-pasted-text-cards]:not(:empty)')){status.textContent='Send or remove draft attachments and pasted text cards before moving. Your typed draft will be kept.';return;}
      if(move?.state==='receiving'){status.textContent='Finish the server switch from the original task.';return;}
      if(move&&destination!==move.destination){status.textContent='Choose this task’s destination server to continue.';return;}
-     if(move?.state==='moved'){navigate(move.target_task_id);return;}
+     if(move?.state==='moved'&&!submission){navigate(move.target_task_id);return;}
      if(!servers.some(server=>server.id===destination)){status.textContent='Reconnect the destination in Servers, then retry.';retry.hidden=false;return;}
-     busy=true;button.disabled=true;cancel.disabled=true;status.textContent='Moving conversation and code to '+servers.find(server=>server.id===destination).name+'…';
-     try{const result=await request({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({server_id:destination})});move={state:'moved',destination:destination,target_task_id:result.task_id};freeze();navigate(result.task_id);}
+     busy=true;const input=form.querySelector('textarea[name="message"]');if(input)input.readOnly=true;button.disabled=true;cancel.disabled=true;status.textContent='Moving conversation and code to '+servers.find(server=>server.id===destination).name+'…';
+     try{
+      if(move?.state!=='moved'){
+       const result=await request({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({server_id:destination})});
+       move={state:'moved',destination:destination,target_task_id:result.task_id};
+      }
+      freeze();
+      status.textContent='Sending follow-up…';
+      try{
+       const response=await fetch('/tasks/'+encodeURIComponent(move.target_task_id)+'/thread',{method:'POST',body:new URLSearchParams({message:submission.message})});
+       if(!response.ok)throw Error('The destination did not accept the follow-up.');
+       navigate(move.target_task_id,true);
+      }catch(error){
+       // A lost response may still have started execution. Never retry this POST automatically.
+       sendFailed=true;status.textContent='Task moved, but the follow-up could not be confirmed. Open the task to check before sending again. Your draft is kept.';
+       retry.textContent='Open task';retry.hidden=false;
+      }
+     }
      catch(error){const message=error.message;try{await refresh();}catch(_){}status.textContent=message;retry.hidden=false;}
-     finally{busy=false;button.disabled=false;cancel.disabled=false;resetLabel();}
+     finally{if(!move&&input)input.readOnly=false;busy=false;button.disabled=false;cancel.disabled=false;resetLabel();}
     }
-    button.addEventListener('chat-select-change',async event=>{
-     resetLabel();if(busy)return;
-     destination=event.detail.value;
-     if(destination===current&&!move)return;
-     dialog.showModal();await transfer();
+    button.addEventListener('chat-select-change',event=>{
+     if(busy){resetLabel();return;}
+     destination=event.detail.value;resetLabel();
     });
     button.addEventListener('click',event=>{if(loadError){event.preventDefault();event.stopImmediatePropagation();dialog.showModal();retry.hidden=false;}},true);
     cancel.onclick=()=>dialog.close();dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
-    retry.onclick=async()=>{retry.hidden=true;try{await refresh();if(destination)await transfer();else dialog.close();}catch(error){status.textContent=error.message;retry.hidden=false;}};
+    retry.onclick=async()=>{if(sendFailed){navigate(move.target_task_id);return;}retry.hidden=true;try{await refresh();if(submission)await transfer();else dialog.close();}catch(error){status.textContent=error.message;retry.hidden=false;}};
     refresh().catch(error=>{loadError=true;button.disabled=false;status.textContent=error.message;});
    })();
   </script>

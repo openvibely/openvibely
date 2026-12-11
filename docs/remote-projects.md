@@ -10,10 +10,12 @@ If cloning fails, the dialog shows the error and keeps the draft so you can retr
 
 ## Continue an existing task on another server
 
-Open the task's conversation and choose the destination in the existing composer server picker. You can move from local to remote, between connected remote servers, or back to local. A missing destination project is cloned automatically. Your typed follow-up draft is kept.
+Open the task's conversation and choose the destination in the existing composer server picker, then send your follow-up. Selecting a server alone does not move anything. Sending moves the task and runs that follow-up on the selected server. You can move from local to remote, between connected remote servers, or back to local. A missing destination project is cloned automatically. Your draft is kept if the move fails.
 
-The move carries the conversation, saved attachments, unpushed commits, staged changes, unstaged edits, and untracked files that Git does not ignore. The destination uses its own model configuration and credentials; source Agent assignments and automatic merge settings are not copied. The original conversation becomes read-only and lets you open the destination through the same server picker. If a transfer is interrupted, select the destination again or click **Retry** in the transfer dialog; retries reuse the destination task. A Git authentication failure before transfer leaves the source usable.
+The move carries the conversation, saved attachments, unpushed commits, staged changes, unstaged edits, and untracked files that Git does not ignore. The destination uses its own model configuration and credentials; source Agent assignments and automatic merge settings are not copied. The original conversation becomes read-only; further work continues in the destination task. If a transfer is interrupted, click **Retry** in the transfer dialog; retries reuse the destination task. A Git authentication failure before transfer leaves the source usable.
 
 Move an idle standalone task after its current execution has finished or stopped. Tasks with chaining, child tasks, schedules, or uncleared goals must have those resolved first. Swarms and tasks owned by automations or external channels cannot move yet. Send or remove draft attachments and pasted text cards before switching.
 
 Transfers are limited to 25 MB of conversation, attachments, and bundled Git data. Push large commits first to reduce the bundle. Git conflicts and ongoing Git operations must be resolved; submodules and Git LFS are not supported yet. Ignored files, including ignored environment files, stay on the source machine. Both servers must run a version that supports task transfers.
+
+If the move succeeds but the follow-up response is lost, open the destination task to check whether it started. The draft is preserved and the message is not automatically resent.
