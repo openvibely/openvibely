@@ -461,6 +461,8 @@ func (r *LLMConfigRepo) MarkLinkedOAuthConnectionNeedsReauthIfRevision(ctx conte
 	return changed == 1, err
 }
 
+// DisconnectLinkedOAuthConnection removes access while retaining the verified identity
+// so signed-out provider cards can still be recognized during a later sign-in.
 func (r *LLMConfigRepo) DisconnectLinkedOAuthConnection(ctx context.Context, modelID, connectionID string, expectedRevision int64, provider models.LLMProvider) (bool, error) {
 	// Read the type before clearing credentials, including connections predating
 	// the account-type column. The update's revision guard protects this snapshot.
@@ -478,7 +480,6 @@ func (r *LLMConfigRepo) DisconnectLinkedOAuthConnection(ctx context.Context, mod
 	result, err := execBoundSQLite(ctx, r.db, `
 		UPDATE oauth_connections
 			SET oauth_account_type = ?, oauth_access_token = '', oauth_refresh_token = '', oauth_expires_at = 0,
-				oauth_account_id = '', oauth_provider_display_name = '', oauth_principal_hash = '', oauth_principal_verified = 0,
 			oauth_needs_reauth = 1,
 			oauth_revision = oauth_revision + 1, updated_at = datetime('now')
 		WHERE id = ? AND provider = ? AND oauth_revision = ?
