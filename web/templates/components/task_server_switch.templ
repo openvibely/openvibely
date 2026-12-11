@@ -49,7 +49,13 @@ templ TaskServerSwitch(taskID, projectID string) {
     },true);
     form.addEventListener('htmx:beforeRequest',event=>{if((busy||move||destination!==current)&&event.detail.elt===form){event.preventDefault();event.stopImmediatePropagation();}});
     async function refresh(){
-     const data=await request();if(!root.isConnected)return;loadError=false;move=data.move;servers=data.servers;options.replaceChildren();
+     const [data,catalog]=await Promise.all([request(),fetch('/ui/project-catalog')]);
+     if(!catalog.ok)throw Error('Could not load servers. Choose the server again to retry.');
+     const doc=new DOMParser().parseFromString(await catalog.text(),'text/html');
+     if(!root.isConnected)return;
+     servers=Array.from(doc.querySelectorAll('[data-project-catalog-servers] option'),item=>({id:item.value,name:item.textContent})).filter(server=>server.id!==current);
+     if(current!=='local')servers.unshift({id:'local',name:'Local'});
+     loadError=false;move=data.move;options.replaceChildren();
      if(!initialized&&submission){const input=form.querySelector('textarea[name="message"]');if(input&&!input.value){input.value=submission.composerText??submission.message??'';input.dispatchEvent(new Event('input',{bubbles:true}));}}
      if(!move&&!busy&&!initialized){submission=null;sendFailed=false;try{sessionStorage.removeItem(pendingKey);}catch(_){}}
      initialized=true;

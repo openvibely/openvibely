@@ -42,9 +42,10 @@ func TestRemoteProjectCopyCreatesMissingDestinationAndReusesIt(t *testing.T) {
 	require.NotContains(t, rec.Body.String(), "data-copy-open")
 	endpoint := "/projects/" + p.ID + "/remote-copy"
 	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodGet, endpoint, nil))
+	e.ServeHTTP(rec, serversRequest(http.MethodGet, "/ui/project-catalog", nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), sid)
+	require.Contains(t, rec.Body.String(), "data-project-catalog-servers")
 	var created, workspace string
 	for i := 0; i < 2; i++ {
 		rec = httptest.NewRecorder()

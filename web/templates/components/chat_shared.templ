@@ -3632,8 +3632,10 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     setCatalogPending(true);
                     try {
                         if (setupEnabled) {
-                            var setupResponse = await fetch('/projects/' + encodeURIComponent(setupID) + '/remote-copy');
-                            if (setupResponse.ok && setupResponse.headers.get('Content-Type')?.includes('application/json')) setupServers = (await setupResponse.json()).servers || [];
+                            var setupResponse = await fetch('/ui/project-catalog');
+                            if (!setupResponse.ok) throw Error('Destinations unavailable');
+                            var catalog = new DOMParser().parseFromString(await setupResponse.text(), 'text/html');
+                            setupServers = Array.from(catalog.querySelectorAll('[data-project-catalog-servers] option'), item => ({id:item.value, name:item.textContent}));
                         }
                         var response = await fetch('/tasks/new?project_id=' + encodeURIComponent(window.openVibelyProjectPage?.(scope) || scope), {headers: {'HX-Request':'true'}});
                         if (token !== catalogRequest || !form.isConnected) return;

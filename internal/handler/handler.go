@@ -903,7 +903,6 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/projects/:id/computer/:action", h.ProjectComputerLifecycle)
 	e.GET("/projects/:id/computer/stream/:mode", h.ProjectComputerStream)
 	e.POST("/projects/:id/reclone", h.RecoverProjectRepo)
-	e.GET("/projects/:id/remote-copy", h.RemoteProjectCopy)
 	e.POST("/projects/:id/remote-copy", h.RemoteProjectCopy)
 
 	// Automations (project-scoped via ?project_id= query param)
