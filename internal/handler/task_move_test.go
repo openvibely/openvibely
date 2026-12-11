@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
@@ -141,6 +142,14 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	originalErrorHandler := e.HTTPErrorHandler
 	e.HTTPErrorHandler = func(err error, c echo.Context) { t.Logf("HTTP error: %v", err); originalErrorHandler(err, c) }
 	srv, _, owner := fakeRemoteOV(t, "secret")
+	owner.broadcaster = events.NewBroadcaster()
+	h.broadcaster = events.NewBroadcaster()
+	remoteEvents, err := owner.broadcaster.Subscribe()
+	require.NoError(t, err)
+	defer owner.broadcaster.Unsubscribe(remoteEvents)
+	localEvents, err := h.broadcaster.Subscribe()
+	require.NoError(t, err)
+	defer h.broadcaster.Unsubscribe(localEvents)
 	source, target := moveTestRepo(t)
 	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	project := createProject(t, h, "Move project")
@@ -210,7 +219,10 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	sid := savedServerID(t, h)
 	require.Eventually(t, func() bool { return len(h.remoteServerGroups(ctx)) == 1 }, 5*time.Second, 10*time.Millisecond)
-	rec = moveRequest(t, h, ctx, task.ID, sid)
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Keep this draft"}, "server_id": {sid}}))
+	require.Equal(t, "none", rec.Header().Get("HX-Reswap"))
+	require.Contains(t, rec.Header().Get("HX-Trigger"), "Task transfer failed")
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	untouched, err := h.taskRepo.GetTaskMove(ctx, task.ID)
 	require.NoError(t, err)
@@ -308,6 +320,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.Equal(t, imported.WorktreePath, path)
 	// Existing transport-qualified URLs load the destination directly.
 	route := httptest.NewRecorder()
+	assertHandoffEvent(t, remoteEvents, events.TaskBoardUpdated, task.ID)
 	e.ServeHTTP(route, serversRequest(http.MethodGet, "/tasks/"+result.TaskID+"/owner-check", nil))
 	require.Equal(t, 200, route.Code, route.Body.String())
 	require.Equal(t, result.TaskID, route.Body.String())
@@ -339,6 +352,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.Equal(t, "true", rec.Header().Get("X-Task-Handoff-Accepted"))
 	require.Equal(t, "/tasks/"+result.TaskID+"?tab=chat", rec.Header().Get("X-Task-Handoff-URL"))
 	retry := httptest.NewRecorder()
+	assertHandoffEvent(t, localEvents, events.TaskDeleted, task.ID)
 	e.ServeHTTP(retry, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Continue on the cloud"}, "server_id": {sid}}))
 	require.Equal(t, http.StatusNotFound, retry.Code, retry.Body.String())
 	require.Empty(t, retry.Header().Get("X-Task-Handoff-Accepted"))
@@ -660,4 +674,21 @@ func TestTaskMoveCheckoutRejectsUnrelatedBranchLocation(t *testing.T) {
 	require.NoError(t, service.CreateTaskCheckout(ctx, source, path, branch, "HEAD"))
 	_, err := findTaskMoveCheckout(ctx, source, taskID, branch)
 	require.ErrorContains(t, err, "outside this task's worktrees")
+}
+
+func assertHandoffEvent(t *testing.T, sub events.Subscriber, kind events.TaskEventType, taskID string) {
+	t.Helper()
+	timeout := time.NewTimer(3 * time.Second)
+	defer timeout.Stop()
+	for {
+		select {
+		case event := <-sub:
+			if event.Type == kind && event.TaskID == taskID {
+				require.NotEmpty(t, event.ProjectID)
+				return
+			}
+		case <-timeout.C:
+			t.Fatalf("missing %s event for task %s", kind, taskID)
+		}
+	}
 }
