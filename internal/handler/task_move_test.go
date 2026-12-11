@@ -95,7 +95,9 @@ func TestTaskMoveGitReplacesDestinationState(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dest, "file.txt"), []byte("destination unstaged"), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(dest, "extra.txt"), []byte("discard"), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(dest, "secret.env"), []byte("discard"), 0600))
-	require.NoError(t, restoreTaskGit(ctx, target, bundle, dest, branch, snapshot))
+	incomingBranch := "task/replace-followup-12345"
+	require.NoError(t, restoreTaskGit(ctx, target, bundle, dest, incomingBranch, snapshot, branch))
+	require.Equal(t, incomingBranch, moveTestGit(t, dest, "symbolic-ref", "--short", "HEAD"))
 	require.Equal(t, snapshot.Head, moveTestGit(t, dest, "rev-parse", "HEAD"))
 	require.Equal(t, moveTestGit(t, source, "diff", "--cached"), moveTestGit(t, dest, "diff", "--cached"))
 	require.Equal(t, moveTestGit(t, source, "diff"), moveTestGit(t, dest, "diff"))
@@ -160,7 +162,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	})
 	// Start in the same checkout and branch format as an ordinary local task.
 	initialPath := service.TaskWorktreePath(source, task.ID)
-	initialBranch := service.TaskWorktreeBranch(task)
+	initialBranch := "task/" + task.ID[:8] + "-followup-12345"
 	require.NoError(t, service.CreateTaskCheckout(ctx, source, initialPath, initialBranch, "HEAD"))
 	initial := models.TaskMoveSnapshot{TransferID: generateSessionID()}
 	initialBundle := t.TempDir()
@@ -255,6 +257,9 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	imported, err := owner.taskRepo.GetByID(ctx, destID)
 	require.NoError(t, err)
 	require.Equal(t, initialBranch, imported.WorktreeBranch)
+	prRepo, err := service.ParseGitHubRepoURL(linkedPR.HeadRepoURL)
+	require.NoError(t, err)
+	require.NoError(t, service.ValidateTaskPullRequestLiveState(nil, imported, &prRepo, &service.GitHubPullRequest{Number: 42, State: "open", HeadRef: initialBranch, HeadRepoFullName: "acme/task-move"}))
 	assertLinkedPR(owner)
 	require.NotNil(t, imported)
 	require.Nil(t, imported.AgentID)
@@ -578,6 +583,13 @@ func TestTaskMoveSingleSendFromRemoteToLocal(t *testing.T) {
 		task.WorktreePath = source
 		task.WorktreeBranch = "main"
 	})
+	branch := service.TaskWorktreeBranch(task)
+	path := service.TaskWorktreePath(source, task.ID)
+	bundleDir := t.TempDir()
+	snapshot := models.TaskMoveSnapshot{TransferID: generateSessionID()}
+	require.NoError(t, snapshotTaskGit(ctx, source, bundleDir, &snapshot))
+	require.NoError(t, restoreTaskGit(ctx, source, filepath.Join(bundleDir, "code.bundle"), path, branch, snapshot))
+	require.NoError(t, owner.taskRepo.UpdateWorktreeInfo(ctx, task.ID, path, branch))
 	previousTurn := &models.Execution{TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Remote work", Output: "Remember this"}
 	require.NoError(t, owner.execRepo.Create(ctx, previousTurn))
 	rec := httptest.NewRecorder()
