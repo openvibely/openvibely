@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -83,6 +84,50 @@ func TestCheckIfDueFailsClosedWhenRollbackStateCannotBeRead(t *testing.T) {
 	}
 	if requests.Load() != 0 {
 		t.Fatalf("update service requests = %d, want 0", requests.Load())
+	}
+}
+
+func TestCheckIfDueDoesNotExposeReleaseWhenRollbackStateSaveFails(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permission bits do not make directories read-only on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory permission bits, so the state directory stays writable")
+	}
+	unsetEnvForTest(t, installIDOptOutEnvForTest)
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	target := Target{ID: "binary-linux-amd64", Kind: "executable", OS: "linux", Arch: "amd64", URL: "https://downloads.openvibely.ai/openvibely", Filename: "openvibely", Filetype: "binary", Size: 3, SHA256: hex.EncodeToString(make([]byte, 32))}
+	metadata := ReleaseMetadata{SchemaVersion: 1, Version: "2.0.0", Commit: "def", Channel: "stable", ExpiresAt: now.Add(time.Hour), Targets: []Target{target}}
+	response := signedCheckResponse(t, private, metadata)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(response)
+	}))
+	defer server.Close()
+
+	stateDir := t.TempDir()
+	if err := os.Chmod(stateDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(stateDir, 0o700) })
+	client := NewClient(ClientConfig{
+		Channel:    "stable",
+		ServiceURL: server.URL,
+		StatePath:  filepath.Join(stateDir, "state.json"),
+		HTTPClient: server.Client(),
+		Now:        func() time.Time { return now },
+		PublicKeys: map[string]ed25519.PublicKey{"release": public},
+	})
+	current := CurrentBuild{Build: buildinfo.Build{Version: "1.0.0", Commit: "abc", OS: "linux", Arch: "amd64"}, Distribution: buildinfo.DistributionBinary}
+	release, _, err := client.CheckIfDue(context.Background(), current)
+	if err == nil {
+		t.Fatalf("CheckIfDue returned no error after rollback-protection save failed; release exposed=%v", release != nil)
+	}
+	if release != nil {
+		t.Fatalf("release exposed as checked after rollback-protection save failed: version=%s", release.Metadata.Version)
 	}
 }
 
