@@ -35,11 +35,12 @@ var actStageTaskMove = defineAction("task.move.stage", func(h *Handler, ctx cont
 })
 
 type taskMoveArgs struct {
-	TaskID       string
-	Destination  string `remote:"raw"`
-	TransferID   string `remote:"raw"`
-	TargetTaskID string `remote:"raw"`
-	Offset       int64
+	TaskID             string
+	Destination        string   `remote:"raw"`
+	TransferID         string   `remote:"raw"`
+	TargetTaskID       string   `remote:"raw"`
+	DestinationCommits []string `remote:"raw"`
+	Offset             int64
 }
 type taskMoveExport struct {
 	Move   *models.TaskMove
@@ -65,6 +66,17 @@ func taskMovePath(id string) (string, error) {
 	}
 	return filepath.Join(uploadsDir, "task-moves", id, "move.zip"), nil
 }
+
+var actTaskMoveKnownCommits = defineAction("task.move.known_commits", editProject, func(h *Handler, ctx context.Context, id string) ([]string, error) {
+	p, err := h.projectSvc.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		return nil, statusErr(http.StatusNotFound, "Project not found")
+	}
+	return taskMoveKnownCommits(ctx, p.RepoPath)
+})
 
 var actPrepareTaskMove = defineAction("task.move.prepare", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (taskMoveExport, error) {
 	h.taskMoveMu.Lock()
@@ -99,7 +111,7 @@ var actPrepareTaskMove = defineAction("task.move.prepare", taskMoveOwner, func(h
 	if err != nil {
 		return result, err
 	}
-	if err = h.exportTaskMove(ctx, task, result.Move.ID, result.Source.RepoURL, path); err != nil {
+	if err = h.exportTaskMove(ctx, task, result.Move.ID, result.Source.RepoURL, path, a.DestinationCommits...); err != nil {
 		_ = h.taskRepo.AbortTaskMove(context.WithoutCancel(ctx), a.TaskID, result.Move.ID)
 		return result, statusErr(http.StatusBadRequest, err.Error())
 	}
@@ -179,7 +191,7 @@ var actImportTaskMove = defineAction("task.move.import", func(h *Handler, ctx co
 	return result, nil
 })
 
-func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, repoURL, path string) error {
+func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, repoURL, path string, destinationCommits ...string) error {
 	if task.WorktreePath == "" {
 		return fmt.Errorf("This task has no checkout to transfer")
 	}
@@ -214,7 +226,7 @@ func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, rep
 	if project == nil {
 		return fmt.Errorf("Source project no longer exists")
 	}
-	err = service.WithRepositoryMutation(project.RepoPath, func() error { return snapshotTaskGit(ctx, task.WorktreePath, dir, &s) })
+	err = service.WithRepositoryMutation(project.RepoPath, func() error { return snapshotTaskGit(ctx, task.WorktreePath, dir, &s, destinationCommits...) })
 	if err != nil {
 		return err
 	}
@@ -610,8 +622,13 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
+	stage = "destination-history"
+	known, err := actTaskMoveKnownCommits(h, ctx, copied.ProjectID)
+	if err != nil {
+		return taskMoveResult{}, actionHTTPError(err)
+	}
 	stage = "prepare"
-	exported, err := actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, Destination: serverID})
+	exported, err := actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, Destination: serverID, DestinationCommits: known})
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
