@@ -140,6 +140,16 @@ var actFinishTaskMove = defineAction("task.move.finish", taskMoveOwner, func(h *
 	}
 	return struct{}{}, err
 })
+
+// Final confirmation removes the source record rather than retaining a hidden
+// replica. Until then the frozen source and import receipt permit retries.
+var actRetireTaskMove = defineAction("task.move.retire", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (struct{}, error) {
+	return struct{}{}, h.taskRepo.RetireTaskMove(ctx, a.TaskID, a.TransferID)
+})
+var actAcknowledgeTaskMove = defineAction("task.move.acknowledge", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (struct{}, error) {
+	return struct{}{}, h.taskRepo.AcknowledgeTaskMoveImport(ctx, a.TaskID, a.TransferID)
+})
+
 var actImportTaskMove = defineAction("task.move.import", func(h *Handler, ctx context.Context, a taskMoveImportArgs) (string, authz.Permission, error) {
 	return editProject(h, ctx, a.ProjectID)
 }, func(h *Handler, ctx context.Context, a taskMoveImportArgs) (taskMoveResult, error) {
@@ -409,16 +419,47 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	if err != nil {
 		return result, err
 	}
+	repoRoot, err := filepath.Abs(project.RepoPath)
+	if err != nil {
+		return result, err
+	}
+	worktree := filepath.Join(repoRoot, ".worktrees", "task_"+s.Task.ID)
+	branch := "task/" + s.Task.ID + "-followup-transfer-" + s.TransferID
+	if existing != nil && existing.WorktreePath != "" {
+		worktree, branch = existing.WorktreePath, existing.WorktreeBranch
+	}
+	receiving := false
 	if existing != nil {
 		state, e := h.taskRepo.GetTaskMove(ctx, existing.ID)
 		if e != nil {
 			return result, e
 		}
-		if state != nil && state.State != "receiving" {
-			if e = verifyHandoffBaseline(ctx, existing.ID, existing.WorktreePath); e != nil {
+		if state == nil {
+			// An already completed import is an acknowledgement, not another
+			// checkout restore. It may have started work since a reply was lost.
+			imported, e := h.taskRepo.ImportTaskMove(ctx, s)
+			if e != nil {
+				return result, e
+			}
+			result.TaskID = imported.TaskID
+			return result, nil
+		}
+		receiving = state.State == "receiving"
+	}
+	// An earlier checkout is optional. Check it before reserving the import, so
+	// a conflict never turns an unrelated checkout into a retry-owned directory.
+	if _, e := os.Stat(worktree); e == nil {
+		if !receiving {
+			if e = verifyHandoffBaseline(ctx, s.Task.ID, worktree); e != nil {
 				return result, e
 			}
 		}
+		branch, err = moveGit(ctx, worktree, nil, "symbolic-ref", "--short", "HEAD")
+		if err != nil {
+			return result, err
+		}
+	} else if !os.IsNotExist(e) {
+		return result, e
 	}
 	imported, err := h.taskRepo.ImportTaskMove(ctx, s)
 	if err != nil {
@@ -456,15 +497,6 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	}
 	if closeErr != nil {
 		return result, closeErr
-	}
-	repoRoot, err := filepath.Abs(project.RepoPath)
-	if err != nil {
-		return result, err
-	}
-	worktree := filepath.Join(repoRoot, ".worktrees", "task_"+imported.TaskID)
-	branch := "task/" + imported.TaskID + "-followup-transfer"
-	if existing != nil && existing.WorktreePath != "" {
-		worktree, branch = existing.WorktreePath, existing.WorktreeBranch
 	}
 	err = service.WithRepositoryMutation(project.RepoPath, func() error { return restoreTaskGit(ctx, repoRoot, temp.Name(), worktree, branch, s) })
 	if err != nil {
@@ -624,6 +656,14 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 	result, err := actSendTaskMove(h, ctx, taskMoveSendArgs{Send: threadSendArgs{
 		TaskRef: TaskRef{TaskID: moved.TaskID}, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"), Effort: parseEffortForm(c),
 	}, TransferID: moved.TransferID})
+	// Import completion was confirmed before submitting the prompt. Even if
+	// prompt admission fails, the destination owns the task and the source can
+	// relinquish it. A late retry at the old address cannot execute it again.
+	if _, retireErr := actRetireTaskMove(h, ctx, taskMoveArgs{TaskID: c.Param("taskId"), TransferID: moved.TransferID}); retireErr == nil {
+		// A lost final acknowledgement leaves only a temporary import receipt,
+		// never a second task record on the source.
+		_, _ = actAcknowledgeTaskMove(h, ctx, taskMoveArgs{TaskID: moved.TaskID, TransferID: moved.TransferID})
+	}
 	if err != nil || !result.Accepted {
 		setHTMXToast(c, "The task has moved. Check its conversation before sending again; your draft is kept.", "failed")
 	} else {

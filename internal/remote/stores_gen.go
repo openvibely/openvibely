@@ -663,6 +663,7 @@ var paramNames = map[string]map[string][]string{
 	},
 	"Tasks": {
 		"AbortTaskMove":                                    {"taskID", "transferID"},
+		"AcknowledgeTaskMoveImport":                        {"taskID", "transferID"},
 		"ActivateAllBacklog":                               {"projectID"},
 		"ActivateAutomationChainedTask":                    {"parent", "child", "event"},
 		"ActiveMergeConflictOwner":                         {"projectID"},
@@ -746,6 +747,7 @@ var paramNames = map[string]map[string][]string{
 		"ReserveCalendarPlanner":                           {"parentID", "makePlanner"},
 		"ResetOrphanedRunning":                             {},
 		"RestoreBoardState":                                {"task"},
+		"RetireTaskMove":                                   {"taskID", "transferID"},
 		"SearchByTitle":                                    {"projectID", "titleQuery"},
 		"SetActiveMergeConflictOwner":                      {"projectID", "taskID"},
 		"SetModelEffort":                                   {"taskID", "agent", "effort"},
@@ -4915,6 +4917,13 @@ func (s *TaskStore) AbortTaskMove(ctx context.Context, a1 string, a2 string) (r0
 	return s.local.AbortTaskMove(ctx, a1, a2)
 }
 
+func (s *TaskStore) AcknowledgeTaskMoveImport(ctx context.Context, a1 string, a2 string) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "AcknowledgeTaskMoveImport", []any{a1, a2}, func() []any { r0 = s.local.AcknowledgeTaskMoveImport(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.AcknowledgeTaskMoveImport(ctx, a1, a2)
+}
+
 func (s *TaskStore) ActivateAllBacklog(ctx context.Context, a1 string) (r0 int, r1 error) {
 	if s.r.Remote(ctx, "Tasks", "ActivateAllBacklog", []any{a1}, func() []any { r0, r1 = s.local.ActivateAllBacklog(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -5512,6 +5521,13 @@ func (s *TaskStore) RestoreBoardState(ctx context.Context, a1 models.Task) (r0 e
 		return
 	}
 	return s.local.RestoreBoardState(ctx, a1)
+}
+
+func (s *TaskStore) RetireTaskMove(ctx context.Context, a1 string, a2 string) (r0 error) {
+	if s.r.Remote(ctx, "Tasks", "RetireTaskMove", []any{a1, a2}, func() []any { r0 = s.local.RetireTaskMove(ctx, a1, a2); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.RetireTaskMove(ctx, a1, a2)
 }
 
 func (s *TaskStore) SearchByTitle(ctx context.Context, a1 string, a2 string) (r0 []models.Task, r1 error) {

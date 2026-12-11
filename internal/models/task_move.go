@@ -1,6 +1,6 @@
 package models
 
-// TaskMove fences the inactive replica while execution ownership is handed off.
+// TaskMove freezes the source until handoff is confirmed and the source is retired.
 // The task ID stays stable; the destination address is transport-specific.
 type TaskMove struct {
 	ID           string   `json:"id" remote:"raw"`

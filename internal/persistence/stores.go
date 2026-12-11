@@ -635,6 +635,8 @@ type TaskStore interface {
 	GetTaskMove(ctx context.Context, taskID string) (*models.TaskMove, error)
 	BeginTaskMove(ctx context.Context, taskID, destination string) (*models.TaskMove, error)
 	FinishTaskMove(ctx context.Context, taskID, transferID, target string) error
+	RetireTaskMove(ctx context.Context, taskID, transferID string) error
+	AcknowledgeTaskMoveImport(ctx context.Context, taskID, transferID string) error
 	AbortTaskMove(ctx context.Context, taskID, transferID string) error
 	ImportTaskMove(ctx context.Context, snapshot models.TaskMoveSnapshot) (*models.TaskMoveImport, error)
 	ClaimTaskMoveFollowup(ctx context.Context, taskID, transferID string) (bool, error)
