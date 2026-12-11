@@ -190,8 +190,7 @@ func TestGeminiProviderReconnectPreservesAccountType(t *testing.T) {
 			credential, err := json.Marshal(map[string]string{"client_id": "saved-client", "token": "refresh", "account_type": tc.saved})
 			require.NoError(t, err)
 			cfg := &models.LLMConfig{Name: "Google account", Provider: models.ProviderGemini, Model: "gemini-test", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "access", OAuthRefreshToken: "ov-gemini-v1:" + base64.RawURLEncoding.EncodeToString(credential)}
-			require.NoError(t, repo.Create(t.Context(), cfg))
-			provider, err := repo.AttachProviderConnection(t.Context(), cfg.ID, "Google account")
+			provider, err := repo.CreateProviderConnection(t.Context(), cfg, "Google account")
 			require.NoError(t, err)
 			providerID := provider.ID
 			if tc.signout {

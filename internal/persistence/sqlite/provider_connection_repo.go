@@ -102,25 +102,6 @@ func checkProviderAccountTx(ctx context.Context, tx *manualTx, cfg *models.LLMCo
 	return &conflict
 }
 
-func (r *LLMConfigRepo) AttachProviderConnection(ctx context.Context, configID, name string) (*models.ProviderConnection, error) {
-	tx, cleanup, err := beginImmediateTx(ctx, r.db)
-	if err != nil {
-		return nil, err
-	}
-	defer cleanup()
-	if err := requireCredentialActor(ctx, tx); err != nil {
-		return nil, err
-	}
-	p, err := attachProviderConnectionTx(ctx, tx, configID, name)
-	if err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return p, nil
-}
-
 func attachProviderConnectionTx(ctx context.Context, tx *manualTx, configID, name string) (*models.ProviderConnection, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 160 {

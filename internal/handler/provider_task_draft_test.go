@@ -23,12 +23,10 @@ func providerTaskDraftFixture(t *testing.T) (*Handler, *echo.Echo, persistence.L
 	h, e, repo := setupTestHandler(t)
 	ctx := context.Background()
 	personal := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, Model: "gpt-5.6-luna", AuthMethod: models.AuthMethodAPIKey, APIKey: "personal-key", IsDefault: true}
-	require.NoError(t, repo.Create(ctx, personal))
-	_, err := repo.AttachProviderConnection(ctx, personal.ID, "Personal")
+	_, err := repo.CreateProviderConnection(ctx, personal, "Personal")
 	require.NoError(t, err)
 	work := &models.LLMConfig{Name: "Work", Provider: models.ProviderOpenAI, Model: personal.Model, AuthMethod: models.AuthMethodAPIKey, APIKey: "work-key"}
-	require.NoError(t, repo.Create(ctx, work))
-	p, err := repo.AttachProviderConnection(ctx, work.ID, "Work")
+	p, err := repo.CreateProviderConnection(ctx, work, "Work")
 	require.NoError(t, err)
 	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: work.Model, Visible: true}, {ID: "work-project-default", Visible: true}}, "live"))
 	options, err := repo.ListPickerOptions(ctx)

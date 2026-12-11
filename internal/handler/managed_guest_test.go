@@ -21,8 +21,7 @@ func TestManagedGuestSignInPreservesAccessUntilSave(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	ctx := context.Background()
 	guest := &models.LLMConfig{Name: "Free guest", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodOAuth, OAuthScopes: "openvibely:guest", BaseURL: managedinference.Origin + "/inference/v1", ModelsURL: managedinference.Origin + "/inference/v1/models", Transport: "chat_completions", Model: "free", IsDefault: true, OAuthAccessToken: "ovg_" + strings.Repeat("g", 43), OAuthExpiresAt: time.Now().Add(time.Hour).UnixMilli()}
-	require.NoError(t, repo.Create(ctx, guest))
-	p, err := repo.AttachProviderConnection(ctx, guest.ID, "OpenVibely")
+	p, err := repo.CreateProviderConnection(ctx, guest, "OpenVibely")
 	require.NoError(t, err)
 	tools := true
 	catalog := []models.DiscoveredModel{{ID: "free", Visible: true, IsFree: true, SupportsTools: &tools}, {ID: "second", Visible: true, IsFree: true, SupportsTools: &tools}}
@@ -101,8 +100,7 @@ func TestManagedGuestSignInPreservesAccessUntilSave(t *testing.T) {
 func TestManagedGuestUsageHasNoBalanceRequest(t *testing.T) {
 	h, _, repo := setupTestHandler(t)
 	cfg := &models.LLMConfig{Name: "Guest", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodOAuth, OAuthScopes: "openvibely:guest", BaseURL: managedinference.Origin + "/inference/v1", Model: "free"}
-	require.NoError(t, repo.Create(t.Context(), cfg))
-	p, err := repo.AttachProviderConnection(t.Context(), cfg.ID, "OpenVibely")
+	p, err := repo.CreateProviderConnection(t.Context(), cfg, "OpenVibely")
 	require.NoError(t, err)
 	cfg, err = repo.GetByID(t.Context(), cfg.ID)
 	require.NoError(t, err)

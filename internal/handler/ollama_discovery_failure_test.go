@@ -39,8 +39,7 @@ func TestOllamaFailedDiscoveryPreservesContext(t *testing.T) {
 	h.providerCatalogFetch = (providerdiscovery.Client{HTTP: server.Client()}).Fetch
 	ctx := context.Background()
 	cfg := &models.LLMConfig{Name: "Local", Provider: models.ProviderOllama, Model: "muse-ember:latest", OllamaBaseURL: server.URL}
-	require.NoError(t, repo.Create(ctx, cfg))
-	connection, err := repo.AttachProviderConnection(ctx, cfg.ID, "Local")
+	connection, err := repo.CreateProviderConnection(ctx, cfg, "Local")
 	require.NoError(t, err)
 	for i := int32(0); i < 4; i++ {
 		phase.Store(i)

@@ -57,8 +57,7 @@ func TestBuiltinOpenVibelyReusesConnection(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
 	cfg := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodAPIKey, APIKey: "test", Model: "existing"}
-	require.NoError(t, repo.Create(ctx, cfg))
-	p, err := repo.AttachProviderConnection(ctx, cfg.ID, "Personal")
+	p, err := repo.CreateProviderConnection(ctx, cfg, "Personal")
 	require.NoError(t, err)
 	require.NoError(t, repo.BootstrapManagedProvider(ctx, false))
 	require.NoError(t, repo.BootstrapManagedProvider(ctx, false))
@@ -73,8 +72,7 @@ func TestBuiltinOpenVibelyReusesConnection(t *testing.T) {
 	require.Equal(t, "test", unchanged.APIKey)
 	require.Equal(t, "existing", unchanged.Model)
 	other := &models.LLMConfig{Name: "Backup", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodAPIKey, Model: "other"}
-	require.NoError(t, repo.Create(ctx, other))
-	extra, err := repo.AttachProviderConnection(ctx, other.ID, "Backup")
+	extra, err := repo.CreateProviderConnection(ctx, other, "Backup")
 	require.NoError(t, err)
 	require.NoError(t, repo.DeleteProviderConnection(ctx, extra.ID))
 }

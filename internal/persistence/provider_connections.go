@@ -30,7 +30,6 @@ type ProviderConnectionStore interface {
 	ListProviderConnections(context.Context) ([]models.ProviderConnection, error)
 	GetProviderConnection(context.Context, string) (*models.ProviderConnection, error)
 	CreateProviderConnection(context.Context, *models.LLMConfig, string) (*models.ProviderConnection, error)
-	AttachProviderConnection(context.Context, string, string) (*models.ProviderConnection, error)
 	SaveProviderCatalog(context.Context, string, []models.DiscoveredModel, string) error
 	SaveProviderCatalogIfCurrent(context.Context, string, []models.DiscoveredModel, string, string) error
 	SetProviderDiscoveryError(context.Context, string, string) error
