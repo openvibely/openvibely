@@ -202,7 +202,7 @@ func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, rep
 			}
 			historyBytes += len(encoded)
 			if historyBytes > taskMoveLimit {
-				return fmt.Errorf("Task conversation exceeds the 25 MB transfer limit")
+				return fmt.Errorf("Task conversation exceeds the 100 MB transfer limit")
 			}
 			s.Executions = append(s.Executions, portable)
 		}
@@ -236,7 +236,7 @@ func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, rep
 		n, e := io.Copy(w, io.LimitReader(r, int64(taskMoveLimit)+1-total))
 		total += n
 		if total > taskMoveLimit {
-			return fmt.Errorf("Task transfer exceeds 25 MB; reduce large files or history before switching servers")
+			return fmt.Errorf("Task transfer exceeds 100 MB; reduce large files or history before switching servers")
 		}
 		return e
 	}
@@ -268,7 +268,7 @@ func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, rep
 		return err
 	}
 	if int64(len(metadata))+total > taskMoveLimit {
-		return fmt.Errorf("Task conversation exceeds the 25 MB transfer limit")
+		return fmt.Errorf("Task conversation exceeds the 100 MB transfer limit")
 	}
 	w, err := z.Create("metadata.json")
 	if err != nil {
@@ -288,7 +288,7 @@ func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, rep
 		return err
 	}
 	if info.Size() > taskMoveLimit {
-		return fmt.Errorf("Task transfer exceeds 25 MB")
+		return fmt.Errorf("Task transfer exceeds 100 MB")
 	}
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
@@ -340,7 +340,7 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	for _, f := range z.File {
 		total += f.UncompressedSize64
 		if total > taskMoveLimit || f.UncompressedSize64 > taskMoveLimit {
-			return result, fmt.Errorf("Task transfer exceeds 25 MB")
+			return result, fmt.Errorf("Task transfer exceeds 100 MB")
 		}
 		if entries[f.Name] != nil {
 			return result, fmt.Errorf("Duplicate archive entry")
