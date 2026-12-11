@@ -143,7 +143,7 @@ func (h *Handler) cloneRemoteProject(ctx context.Context, source remoteProjectSo
 	return remoteProjectCopyResult{ProjectID: p.ID}, nil
 }
 
-// RemoteProjectCopy offers connected servers even when none owns a matching project.
+// RemoteProjectCopy prepares a project on the selected connected server.
 func (h *Handler) RemoteProjectCopy(c echo.Context) error {
 	ctx := remote.WithServer(c.Request().Context(), "")
 	id := c.Param("id")
@@ -158,20 +158,6 @@ func (h *Handler) RemoteProjectCopy(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	type destination struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	}
-	servers := []destination{}
-	for _, server := range h.remoteServerGroups(ctx) {
-		if owner, _ := remoteid.ServerOf(id); owner == server.ID {
-			continue
-		}
-		servers = append(servers, destination{ID: server.ID, Name: server.Name})
-	}
-	if c.Request().Method == http.MethodGet {
-		return c.JSON(http.StatusOK, map[string]any{"source": source, "servers": servers})
-	}
 	var input struct {
 		ServerID string `json:"server_id" form:"server_id"`
 	}
@@ -179,8 +165,9 @@ func (h *Handler) RemoteProjectCopy(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "Invalid server selection")
 	}
 	found := false
-	for _, server := range servers {
-		if server.ID == input.ServerID {
+	owner, _ := remoteid.ServerOf(id)
+	for _, server := range h.remoteServerGroups(ctx) {
+		if server.ID != owner && server.ID == input.ServerID {
 			found = true
 			break
 		}

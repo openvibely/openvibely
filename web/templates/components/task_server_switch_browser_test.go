@@ -23,6 +23,7 @@ func TestBrowserFunctional_TaskServerSwitchKeepsDraftAndRetries(t *testing.T) {
 const lostSendResponse=`+fmt.Sprint(lostSendResponse)+`;
 let attempts=0,sends=0,preparing=false;
 window.fetch=async(url,options)=>{
+ if(url==='/ui/project-catalog')return {ok:true,text:async()=>'<select data-project-catalog-servers><option value="cloud">Cloud</option></select>'};
  if(url.startsWith('/ui/model-favorites'))return new Response('{}');
  if(url.startsWith('/conversation/model-settings'))return new Response(JSON.stringify({agent_id:'default',reasoning_effort:'',service_tier:''}));
  if(url.startsWith('/conversation/model-options?'))return {ok:true,text:async()=>'<li data-value="default">Auto</li><li data-value="cloud-model">Cloud model</li>'};
@@ -40,7 +41,7 @@ window.fetch=async(url,options)=>{
   if(attempts===1)return {ok:false,json:async()=>({message:'Connection lost. Retry.'})};
   return {ok:true,json:async()=>({task_id:'remote-target'})};
  }
- return {ok:true,json:async()=>({servers:[{id:'cloud',name:'Cloud'}],move:preparing?{state:'preparing',destination:'cloud'}:null})};
+ return {ok:true,json:async()=>({move:preparing?{state:'preparing',destination:'cloud'}:null})};
 };
 window.openVibelyNavigate=url=>{try{
  if(url!='/tasks/remote-target?tab=chat')throw Error('wrong navigation');
@@ -98,9 +99,10 @@ func TestBrowserFunctional_TaskServerSwitchResumesAfterReload(t *testing.T) {
 		fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script>
 sessionStorage.clear();let resumed=false;
 window.fetch=async(url,opts)=>{
+ if(url==='/ui/project-catalog')return {ok:true,text:async()=>'<select data-project-catalog-servers><option value="cloud">Cloud</option></select>'};
  if(url!='/tasks/source/move')throw Error('unexpected follow-up after reload');
  if(opts?.method==='POST'){resumed=true;return {ok:true,json:async()=>({task_id:'destination'})};}
- return {ok:true,json:async()=>({servers:[{id:'cloud',name:'Cloud'}],move:{state:'preparing',destination:'cloud'}})};
+ return {ok:true,json:async()=>({move:{state:'preparing',destination:'cloud'}})};
 };
 window.openVibelyNavigate=url=>{document.body.dataset.testResult=resumed&&url==='/tasks/destination?tab=chat'?'pass':'fail';};
 </script><div id="messages"></div>`+content.String()+`<script>

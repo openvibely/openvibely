@@ -20,6 +20,10 @@ func TestBrowserFunctional_ComposerCreatesMissingProjectOnSend(t *testing.T) {
 	var cloned atomic.Bool
 	var attempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ui/project-catalog" {
+			fmt.Fprint(w, `<select data-project-catalog-servers><option value="0123456789abcdef">Cloud</option></select>`)
+			return
+		}
 		if r.URL.Path == "/projects/local/remote-copy" {
 			w.Header().Set("Content-Type", "application/json")
 			if r.Method == http.MethodPost {
@@ -31,7 +35,8 @@ func TestBrowserFunctional_ComposerCreatesMissingProjectOnSend(t *testing.T) {
 				cloned.Store(true)
 				fmt.Fprintf(w, `{"project_id":%q,"workspace_id":"shared-test"}`, remote)
 			} else {
-				fmt.Fprint(w, `{"servers":[{"id":"0123456789abcdef","name":"Cloud"}]}`)
+				t.Error("unexpected project server-list request")
+				w.WriteHeader(http.StatusMethodNotAllowed)
 			}
 			return
 		}

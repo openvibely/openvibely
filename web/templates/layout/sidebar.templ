@@ -1484,6 +1484,11 @@ templ projectSelectorResults(projects []models.Project, currentProjectID string)
 
 // ProjectCatalog is the project picker's data, refetched when saved servers come or go.
 templ ProjectCatalog(projects []models.Project, currentProjectID string) {
+	<select data-project-catalog-servers>
+		for _, server := range RemoteServers(ctx) {
+			<option value={ server.ID }>{ server.Name }</option>
+		}
+	</select>
 	{{ projects = withAllProjectsOption(projects) }}
 	<select data-project-catalog-options>
 		@projectSelectorOptions(projects, currentProjectID)

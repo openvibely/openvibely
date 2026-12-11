@@ -492,22 +492,8 @@ func (h *Handler) TaskMove(c echo.Context) error {
 	if err != nil {
 		return actionHTTPError(err)
 	}
-	type destination struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
-	}
-	choices := []destination{}
-	owner, _ := remoteid.ServerOf(taskID)
-	if owner != "" {
-		choices = append(choices, destination{ID: "local", Name: "Local"})
-	}
-	for _, s := range h.remoteServerGroups(ctx) {
-		if s.ID != owner {
-			choices = append(choices, destination{ID: s.ID, Name: s.Name})
-		}
-	}
 	if c.Request().Method == http.MethodGet {
-		return c.JSON(200, map[string]any{"servers": choices, "move": move})
+		return c.JSON(http.StatusOK, map[string]any{"move": move})
 	}
 	var input struct {
 		ServerID string `json:"server_id" form:"server_id"`
@@ -515,9 +501,10 @@ func (h *Handler) TaskMove(c echo.Context) error {
 	if err = c.Bind(&input); err != nil {
 		return echo.NewHTTPError(400, "Invalid server selection")
 	}
-	found := false
-	for _, s := range choices {
-		if s.ID == input.ServerID {
+	owner, _ := remoteid.ServerOf(taskID)
+	found := owner != "" && input.ServerID == "local"
+	for _, server := range h.remoteServerGroups(ctx) {
+		if server.ID != owner && server.ID == input.ServerID {
 			found = true
 		}
 	}

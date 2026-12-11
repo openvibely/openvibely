@@ -119,6 +119,10 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.Eventually(t, func() bool { return len(h.remoteServerGroups(ctx)) == 1 }, 5*time.Second, 10*time.Millisecond)
 	endpoint := "/tasks/" + task.ID + "/move"
 	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodGet, endpoint, nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.JSONEq(t, `{"move":null}`, rec.Body.String(), "server choices come from the existing project catalog")
+	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"server_id": {sid}}))
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
 	untouched, err := h.taskRepo.GetTaskMove(ctx, task.ID)

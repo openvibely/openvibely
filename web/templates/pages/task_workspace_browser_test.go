@@ -465,6 +465,9 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		var view templ.Component
 		switch r.URL.Path {
+		case "/ui/project-catalog":
+			fmt.Fprint(w, `<select data-project-catalog-servers></select>`)
+			return
 		case "/ui/preferences":
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -522,7 +525,7 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 			for id := int32(1); id <= sends.Load(); id++ {
 				if r.Method == http.MethodGet && r.URL.Path == fmt.Sprintf("/tasks/created-%d/move", id) {
 					w.Header().Set("Content-Type", "application/json")
-					fmt.Fprint(w, `{"servers":[],"move":null}`)
+					fmt.Fprint(w, `{"move":null}`)
 					return
 				}
 				if r.Method == http.MethodGet && r.URL.Path == fmt.Sprintf("/tasks/created-%d/changes", id) && r.URL.Query().Get("composer_action") == "1" {
