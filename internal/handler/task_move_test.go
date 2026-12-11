@@ -516,6 +516,7 @@ func TestTaskMoveGitFetchesMissingPublishedBase(t *testing.T) {
 	moveTestGit(t, origin, "init", "--bare", "-b", "main")
 	moveTestGit(t, source, "remote", "set-url", "origin", origin)
 	moveTestGit(t, target, "remote", "set-url", "origin", origin)
+	moveTestGit(t, target, "remote", "rename", "origin", "upstream")
 	moveTestGit(t, source, "push", "origin", "main")
 	snapshot := models.TaskMoveSnapshot{TransferID: generateSessionID(), RepoURL: origin}
 	temp := t.TempDir()
@@ -694,4 +695,44 @@ func assertHandoffEvent(t *testing.T, sub events.Subscriber, kind events.TaskEve
 			t.Fatalf("missing %s event for task %s", kind, taskID)
 		}
 	}
+}
+
+func TestTaskMoveGitRoundTripWithUpstreamWithoutHEAD(t *testing.T) {
+	source, target := moveTestRepo(t)
+	ctx := context.Background()
+	repoURL := "https://github.com/acme/task-move.git"
+	moveTestGit(t, target, "remote", "set-url", "origin", repoURL)
+	moveTestGit(t, target, "remote", "rename", "origin", "upstream")
+	moveTestGit(t, target, "symbolic-ref", "--delete", "refs/remotes/upstream/HEAD")
+	first := models.TaskMoveSnapshot{TransferID: generateSessionID(), RepoURL: repoURL}
+	outgoing := t.TempDir()
+	require.NoError(t, snapshotTaskGit(ctx, source, outgoing, &first))
+	dest := filepath.Join(target, ".worktrees", "roundtrip")
+	require.NoError(t, restoreTaskGit(ctx, target, filepath.Join(outgoing, "code.bundle"), dest, "task/roundtrip", first))
+	require.NoError(t, os.WriteFile(filepath.Join(dest, "cloud.txt"), []byte("cloud edit"), 0600))
+	back := models.TaskMoveSnapshot{TransferID: generateSessionID(), RepoURL: repoURL}
+	incoming := t.TempDir()
+	require.NoError(t, snapshotTaskGit(ctx, dest, incoming, &back))
+	// A prerequisite in the bundle header proves published history was excluded.
+	bundle, err := os.ReadFile(filepath.Join(incoming, "code.bundle"))
+	require.NoError(t, err)
+	base := moveTestGit(t, target, "rev-parse", "refs/remotes/upstream/main")
+	require.Contains(t, string(bundle), "\n-"+base+" ")
+	require.NoError(t, restoreTaskGit(ctx, source, filepath.Join(incoming, "code.bundle"), source, "main", back))
+	data, err := os.ReadFile(filepath.Join(source, "cloud.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "cloud edit", string(data))
+	require.Equal(t, moveTestGit(t, dest, "status", "--porcelain"), moveTestGit(t, source, "status", "--porcelain"))
+}
+
+func TestTaskMoveGitMissingPublishedRefsFailsExplicitly(t *testing.T) {
+	source, _ := moveTestRepo(t)
+	moveTestGit(t, source, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
+	moveTestGit(t, source, "update-ref", "-d", "refs/remotes/origin/main")
+	snapshot := models.TaskMoveSnapshot{TransferID: generateSessionID(), RepoURL: "https://github.com/acme/task-move.git"}
+	temp := t.TempDir()
+	err := snapshotTaskGit(context.Background(), source, temp, &snapshot)
+	require.ErrorContains(t, err, "Cannot find shared published history")
+	_, err = os.Stat(filepath.Join(temp, "code.bundle"))
+	require.True(t, os.IsNotExist(err))
 }
