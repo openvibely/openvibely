@@ -13,8 +13,7 @@ func TestProviderSettingsAtomicAndDiscoveryPreservesOverrides(t *testing.T) {
 	repo := NewLLMConfigRepo(testutil.NewTestDB(t))
 	create := func(name string) (*models.LLMConfig, *models.ProviderConnection) {
 		cfg := &models.LLMConfig{Name: name, Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey, Model: "shared-model", APIKey: name + "-key", BaseURL: "http://localhost:8000/v1"}
-		require.NoError(t, repo.Create(ctx, cfg))
-		p, err := repo.AttachProviderConnection(ctx, cfg.ID, name)
+		p, err := repo.CreateProviderConnection(ctx, cfg, name)
 		require.NoError(t, err)
 		return cfg, p
 	}
@@ -58,10 +57,9 @@ func TestProviderSettingsCredentialSavePreservesConcurrentModelChanges(t *testin
 	repo := NewLLMConfigRepo(testutil.NewTestDB(t))
 	work := &models.LLMConfig{Name: "Work", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey, Model: "shared", APIKey: "old", IsDefault: true}
 	personal := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodAPIKey, Model: "shared"}
-	require.NoError(t, repo.Create(ctx, work))
-	require.NoError(t, repo.Create(ctx, personal))
-	p, err := repo.AttachProviderConnection(ctx, work.ID, "Work")
+	p, err := repo.CreateProviderConnection(ctx, work, "Work")
 	require.NoError(t, err)
+	require.NoError(t, repo.Create(ctx, personal))
 	stale, err := repo.GetByID(ctx, work.ID)
 	require.NoError(t, err)
 	fingerprint := stale.DiscoveryFingerprint()
@@ -87,8 +85,7 @@ func TestProviderRenameRequiresDistinctName(t *testing.T) {
 			repo := NewLLMConfigRepo(testutil.NewTestDB(t))
 			create := func(name, preset string) *models.ProviderConnection {
 				cfg := &models.LLMConfig{Name: name, Provider: models.ProviderOpenAICompatible, PresetSlug: preset, AuthMethod: models.AuthMethodAPIKey, Model: "test-model", BaseURL: "http://localhost:8000/v1"}
-				require.NoError(t, repo.Create(ctx, cfg))
-				p, err := repo.AttachProviderConnection(ctx, cfg.ID, name)
+				p, err := repo.CreateProviderConnection(ctx, cfg, name)
 				require.NoError(t, err)
 				return p
 			}

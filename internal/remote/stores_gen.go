@@ -480,7 +480,6 @@ var paramNames = map[string]map[string][]string{
 	"LLMConfigs": {
 		"AdoptUnrefreshableOpenAIConnectionIfPrincipalMatches": {"modelID", "sourceID", "expectedRevision", "principalHash"},
 		"AdvanceCustomOAuthRevision":                           {"id"},
-		"AttachProviderConnection":                             {"configID", "name"},
 		"Create":                                               {"a"},
 		"CreateProviderConnection":                             {"cfg", "name"},
 		"Delete":                                               {"id"},
@@ -3695,13 +3694,6 @@ func (s *LLMConfigStore) AdvanceCustomOAuthRevision(ctx context.Context, a1 stri
 		return
 	}
 	return s.local.AdvanceCustomOAuthRevision(ctx, a1)
-}
-
-func (s *LLMConfigStore) AttachProviderConnection(ctx context.Context, a1 string, a2 string) (r0 *models.ProviderConnection, r1 error) {
-	if s.r.Remote(ctx, "LLMConfigs", "AttachProviderConnection", []any{a1, a2}, func() []any { r0, r1 = s.local.AttachProviderConnection(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
-		return
-	}
-	return s.local.AttachProviderConnection(ctx, a1, a2)
 }
 
 func (s *LLMConfigStore) Create(ctx context.Context, a1 *models.LLMConfig) (r0 error) {

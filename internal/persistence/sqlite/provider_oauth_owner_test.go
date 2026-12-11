@@ -16,10 +16,9 @@ func TestProviderCustomOAuthUsesOneCredentialOwner(t *testing.T) {
 	repo := NewLLMConfigRepo(db)
 	create := func(name string) (*models.LLMConfig, *models.ProviderConnection, []models.LLMConfig) {
 		cfg := &models.LLMConfig{Name: name, Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, Model: "original", BaseURL: "https://example.com/v1", OAuthAccessToken: name + "-old", OAuthRefreshToken: name + "-refresh", OAuthClientSecret: "secret", CustomAuthStateJSON: `{"team_id":"old"}`}
-		require.NoError(t, repo.Create(ctx, cfg))
-		require.Empty(t, cfg.OAuthConnectionID)
-		p, err := repo.AttachProviderConnection(ctx, cfg.ID, name)
+		p, err := repo.CreateProviderConnection(ctx, cfg, name)
 		require.NoError(t, err)
+		require.Empty(t, cfg.OAuthConnectionID)
 		require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "one", Visible: true}, {ID: "two", Visible: true}}, "live"))
 		all, err := repo.ListPickerOptions(ctx)
 		require.NoError(t, err)
@@ -99,8 +98,7 @@ func TestCustomOAuthDefaultAndGenericSaveDoNotCopyCredentials(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	repo := NewLLMConfigRepo(db)
 	owner := &models.LLMConfig{Name: "Custom owner", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, Model: "original", BaseURL: "https://example.com/v1", OAuthAccessToken: "access", OAuthRefreshToken: "refresh", OAuthClientSecret: "secret", CustomAuthStateJSON: `{"team":"one"}`}
-	require.NoError(t, repo.Create(ctx, owner))
-	conn, err := repo.AttachProviderConnection(ctx, owner.ID, "Custom")
+	conn, err := repo.CreateProviderConnection(ctx, owner, "Custom")
 	require.NoError(t, err)
 	require.NoError(t, repo.SaveProviderCatalog(ctx, conn.ID, []models.DiscoveredModel{{ID: "child", Visible: true}}, "live"))
 	options, err := repo.ListPickerOptions(ctx)

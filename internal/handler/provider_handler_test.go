@@ -59,8 +59,7 @@ func TestProviderConnectionsDiscoverModelsWithoutManualConfiguration(t *testing.
 func TestProviderPickerRetainsRetiredSelectionWithoutOfferingIt(t *testing.T) {
 	_, e, repo := setupTestHandler(t)
 	cfg := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "private-key", Model: "retired-model"}
-	require.NoError(t, repo.Create(t.Context(), cfg))
-	p, err := repo.AttachProviderConnection(t.Context(), cfg.ID, "Personal")
+	p, err := repo.CreateProviderConnection(t.Context(), cfg, "Personal")
 	require.NoError(t, err)
 	require.NoError(t, repo.SaveProviderCatalog(t.Context(), p.ID, []models.DiscoveredModel{{ID: "replacement", Visible: true}}, "live"))
 	rec := htmxGet(e, "/conversation/model-options?server_id=local&current_id="+cfg.ID)
@@ -76,8 +75,7 @@ func TestProviderReconnectDuringDiscoveryQueuesFreshCatalog(t *testing.T) {
 	h, _, repo := setupTestHandler(t)
 	ctx := t.Context()
 	cfg := &models.LLMConfig{Name: "Race", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, Model: "saved"}
-	require.NoError(t, repo.Create(ctx, cfg))
-	p, err := repo.AttachProviderConnection(ctx, cfg.ID, "Race")
+	p, err := repo.CreateProviderConnection(ctx, cfg, "Race")
 	require.NoError(t, err)
 	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "saved", Visible: true}}, "live"))
 	entered := make(chan int, 2)
@@ -163,12 +161,10 @@ func TestProviderDisappearanceRetainsRuntimeDefaultsAndChatPreferences(t *testin
 	h, e, repo := setupTestHandler(t)
 	ctx := t.Context()
 	cfg := &models.LLMConfig{Name: "Saved work account", Provider: models.ProviderOpenAI, Model: "gpt-5.6-luna", AuthMethod: models.AuthMethodAPIKey, APIKey: "work-key"}
-	require.NoError(t, repo.Create(ctx, cfg))
-	p, err := repo.AttachProviderConnection(ctx, cfg.ID, "Work")
+	p, err := repo.CreateProviderConnection(ctx, cfg, "Work")
 	require.NoError(t, err)
 	peer := &models.LLMConfig{Name: "Personal peer", Provider: models.ProviderOpenAI, Model: cfg.Model, AuthMethod: models.AuthMethodAPIKey, APIKey: "personal-key"}
-	require.NoError(t, repo.Create(ctx, peer))
-	_, err = repo.AttachProviderConnection(ctx, peer.ID, "Personal")
+	_, err = repo.CreateProviderConnection(ctx, peer, "Personal")
 	require.NoError(t, err)
 	project, err := h.projectRepo.GetByID(ctx, "default")
 	require.NoError(t, err)
@@ -229,8 +225,7 @@ func TestProviderDefaultPreservesCredentialOwner(t *testing.T) {
 	_, e, repo := setupTestHandler(t)
 	ctx := t.Context()
 	owner := &models.LLMConfig{Name: "Custom OAuth", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, Model: "original", BaseURL: "https://example.com/v1", OAuthAccessToken: "access", OAuthRefreshToken: "refresh"}
-	require.NoError(t, repo.Create(ctx, owner))
-	conn, err := repo.AttachProviderConnection(ctx, owner.ID, owner.Name)
+	conn, err := repo.CreateProviderConnection(ctx, owner, owner.Name)
 	require.NoError(t, err)
 	require.NoError(t, repo.SaveProviderCatalog(ctx, conn.ID, []models.DiscoveredModel{{ID: "child", Visible: true}}, "live"))
 	before, err := repo.GetByID(ctx, owner.ID)
@@ -251,8 +246,7 @@ func TestProviderDefaultPreservesCredentialOwner(t *testing.T) {
 func TestProviderExplicitRefreshReturnsSavedResultWithoutPolling(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	cfg := &models.LLMConfig{Name: "Work", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, Model: "saved", APIKey: "test-key"}
-	require.NoError(t, repo.Create(t.Context(), cfg))
-	p, err := repo.AttachProviderConnection(t.Context(), cfg.ID, "Work")
+	p, err := repo.CreateProviderConnection(t.Context(), cfg, "Work")
 	require.NoError(t, err)
 	require.NoError(t, repo.SaveProviderCatalog(t.Context(), p.ID, []models.DiscoveredModel{{ID: "saved", Visible: true}}, "live"))
 	for _, fail := range []bool{false, true} {
@@ -411,8 +405,7 @@ func TestProviderSettingsExcludeRemovedModelsAfterRefresh(t *testing.T) {
 	_, e, repo := setupTestHandler(t)
 	ctx := t.Context()
 	cfg := &models.LLMConfig{Name: "OpenVibely", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", AuthMethod: models.AuthMethodAPIKey, Model: "beam-contributor"}
-	require.NoError(t, repo.Create(ctx, cfg))
-	p, err := repo.AttachProviderConnection(ctx, cfg.ID, "OpenVibely")
+	p, err := repo.CreateProviderConnection(ctx, cfg, "OpenVibely")
 	require.NoError(t, err)
 	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "beam-contributor", Visible: true}}, "live"))
 	before := htmxGet(e, "/providers/"+p.ID+"/settings")

@@ -25,8 +25,7 @@ func TestDiscoveredCustomOAuthModelsUseReconnectedOwner(t *testing.T) {
 	env := teststores.New(t)
 	repo := env.Stores.LLMConfigs
 	seed := &models.LLMConfig{Name: "Custom OAuth", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, Model: "original", Transport: "chat_completions", BaseURL: srv.URL + "/v1", OAuthAccessToken: "old", CustomAuthConfigJSON: llmcustomauth.MarshalConfig(llmcustomauth.Config{AllowPrivateEndpoints: true, AuthorizationMode: "bearer"})}
-	require.NoError(t, repo.Create(ctx, seed))
-	p, err := repo.AttachProviderConnection(ctx, seed.ID, "Custom")
+	p, err := repo.CreateProviderConnection(ctx, seed, "Custom")
 	require.NoError(t, err)
 	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "one", Visible: true}, {ID: "two", Visible: true}}, "live"))
 	revision, ok, err := repo.AdvanceCustomOAuthRevision(ctx, seed.ID)

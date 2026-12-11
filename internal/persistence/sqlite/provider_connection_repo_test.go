@@ -55,8 +55,7 @@ func TestProviderCatalogAccountIsolationAndLastGoodCache(t *testing.T) {
 	repo := NewLLMConfigRepo(testutil.NewTestDB(t))
 	create := func(name, key string) (*models.ProviderConnection, *models.LLMConfig) {
 		cfg := &models.LLMConfig{Name: name, Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: key, Model: "legacy"}
-		require.NoError(t, repo.Create(ctx, cfg))
-		p, err := repo.AttachProviderConnection(ctx, cfg.ID, name)
+		p, err := repo.CreateProviderConnection(ctx, cfg, name)
 		require.NoError(t, err)
 		return p, cfg
 	}
@@ -104,8 +103,7 @@ func TestProviderKeyRotationAndRemoval(t *testing.T) {
 	repo := NewLLMConfigRepo(testutil.NewTestDB(t))
 	ctx := t.Context()
 	seed := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "old", Model: "old-model"}
-	require.NoError(t, repo.Create(ctx, seed))
-	p, err := repo.AttachProviderConnection(ctx, seed.ID, "Personal")
+	p, err := repo.CreateProviderConnection(ctx, seed, "Personal")
 	require.NoError(t, err)
 	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "new-model", Visible: true}}, "live"))
 	seed, err = repo.GetByID(ctx, seed.ID)
@@ -137,8 +135,7 @@ func TestProviderRemovalDeletesOnlyItsUnsharedOAuthCredential(t *testing.T) {
 	var oauthIDs []string
 	for _, name := range []string{"Personal OAuth", "Work OAuth"} {
 		cfg := &models.LLMConfig{Name: name, Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, Model: "gpt-5.6-luna"}
-		require.NoError(t, repo.Create(ctx, cfg))
-		p, err := repo.AttachProviderConnection(ctx, cfg.ID, name)
+		p, err := repo.CreateProviderConnection(ctx, cfg, name)
 		require.NoError(t, err)
 		accounts = append(accounts, p)
 		oauthIDs = append(oauthIDs, cfg.OAuthConnectionID)
@@ -162,8 +159,7 @@ func TestProviderDiscoveryFenceRejectsChangedCredentialsAndEndpoints(t *testing.
 			if kind == "account" || kind == "reconnect" {
 				cfg.AuthMethod = models.AuthMethodOAuth
 			}
-			require.NoError(t, repo.Create(ctx, cfg))
-			p, err := repo.AttachProviderConnection(ctx, cfg.ID, "Fence")
+			p, err := repo.CreateProviderConnection(ctx, cfg, "Fence")
 			require.NoError(t, err)
 			require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "saved", Visible: true}}, "live"))
 			before, err := repo.GetByID(ctx, cfg.ID)
@@ -204,8 +200,7 @@ func TestProviderCatalogDisappearancePreservesAccountReferences(t *testing.T) {
 	var selected []*models.LLMConfig
 	for _, name := range []string{"Personal", "Work"} {
 		cfg := &models.LLMConfig{Name: name, Provider: models.ProviderOpenAI, Model: "same-model", AuthMethod: models.AuthMethodAPIKey, APIKey: name + "-key"}
-		require.NoError(t, repo.Create(ctx, cfg))
-		p, err := repo.AttachProviderConnection(ctx, cfg.ID, name)
+		p, err := repo.CreateProviderConnection(ctx, cfg, name)
 		require.NoError(t, err)
 		accounts = append(accounts, p)
 		selected = append(selected, cfg)
@@ -278,17 +273,14 @@ func TestConcurrentProviderCreationRejectsDuplicateNames(t *testing.T) {
 		{Name: "seed-a", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, Model: "test"},
 		{Name: "seed-b", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, Model: "test"},
 	}
-	for _, cfg := range configs {
-		require.NoError(t, repo.Create(ctx, cfg))
-	}
 	start := make(chan struct{})
 	results := make(chan error, 2)
 	for i, cfg := range configs {
-		go func(id, name string) {
+		go func(cfg *models.LLMConfig, name string) {
 			<-start
-			_, err := repo.AttachProviderConnection(ctx, id, name)
+			_, err := repo.CreateProviderConnection(ctx, cfg, name)
 			results <- err
-		}(cfg.ID, []string{"Backup", " backup "}[i])
+		}(cfg, []string{"Backup", " backup "}[i])
 	}
 	close(start)
 	successes, conflicts := 0, 0
@@ -306,14 +298,17 @@ func TestConcurrentProviderCreationRejectsDuplicateNames(t *testing.T) {
 	connections, err := repo.ListProviderConnections(ctx)
 	require.NoError(t, err)
 	require.Len(t, connections, 1)
+	rolledBack := 0
 	for _, cfg := range configs {
 		saved, err := repo.GetByID(ctx, cfg.ID)
 		require.NoError(t, err)
-		if saved.ProviderConnectionID == "" {
-			_, err = repo.AttachProviderConnection(ctx, cfg.ID, "Other")
+		if saved == nil {
+			rolledBack++
+			_, err = repo.CreateProviderConnection(ctx, cfg, "Other")
 			require.NoError(t, err, "rejected creation must leave no partial connection")
 		}
 	}
+	require.Equal(t, 1, rolledBack, "rejected creation must roll back its model config")
 }
 
 func TestProviderAccountIdentityProjection(t *testing.T) {
@@ -339,13 +334,12 @@ func TestProviderAccountIdentityProjection(t *testing.T) {
 			cfg.PresetSlug = "openvibely"
 			cfg.BaseURL = "https://openvibely.ai/inference/v1"
 		}
-		require.NoError(t, repo.Create(ctx, cfg))
+		p, err := repo.CreateProviderConnection(ctx, cfg, tc.name)
+		require.NoError(t, err)
 		if cfg.OAuthConnectionID != "" {
 			_, err := db.ExecContext(ctx, `UPDATE oauth_connections SET oauth_provider_display_name=? WHERE id=?`, tc.identity, cfg.OAuthConnectionID)
 			require.NoError(t, err)
 		}
-		p, err := repo.AttachProviderConnection(ctx, cfg.ID, tc.name)
-		require.NoError(t, err)
 		identities[p.ID] = tc.identity
 		loaded, err := repo.GetProviderConnection(ctx, p.ID)
 		require.NoError(t, err)
@@ -369,8 +363,7 @@ func TestProviderCardReflectsOAuthSignout(t *testing.T) {
 			cfg.PresetSlug = "openvibely"
 			cfg.BaseURL = "https://openvibely.ai/inference/v1"
 		}
-		require.NoError(t, repo.Create(ctx, cfg))
-		p, err := repo.AttachProviderConnection(ctx, cfg.ID, cfg.Name)
+		p, err := repo.CreateProviderConnection(ctx, cfg, cfg.Name)
 		require.NoError(t, err)
 		require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "one", Visible: true}}, "live"))
 		p, err = repo.GetProviderConnection(ctx, p.ID)

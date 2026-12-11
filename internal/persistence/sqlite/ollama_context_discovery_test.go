@@ -14,8 +14,7 @@ func TestOllamaCatalogContextBudgetRefresh(t *testing.T) {
 	ctx := context.Background()
 	repo := NewLLMConfigRepo(testutil.NewTestDB(t))
 	cfg := &models.LLMConfig{Name: "Ollama", Provider: models.ProviderOllama, Model: "muse-ember:latest", OllamaBaseURL: "http://localhost:11434"}
-	require.NoError(t, repo.Create(ctx, cfg))
-	connection, err := repo.AttachProviderConnection(ctx, cfg.ID, "Local")
+	connection, err := repo.CreateProviderConnection(ctx, cfg, "Local")
 	require.NoError(t, err)
 	for _, window := range []int{65536, 32768, 0} {
 		require.NoError(t, repo.SaveProviderCatalog(ctx, connection.ID, []models.DiscoveredModel{{ID: cfg.Model, Visible: true, ContextWindow: window}, {ID: "new-model", Visible: true, ContextWindow: window}}, "live"))
