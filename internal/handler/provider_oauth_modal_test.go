@@ -291,6 +291,30 @@ func TestProviderRejectsSecondCardForSameAccount(t *testing.T) {
 			rec = add("Work again")
 			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
 			require.Contains(t, rec.Body.String(), "Work is signed out. Reconnect Work to use this account.")
+
+			// Explicit sign-out also keeps enough identity to reject a duplicate.
+			changed, err = repo.DisconnectLinkedOAuthConnection(t.Context(), cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, cfg.Provider)
+			require.NoError(t, err)
+			require.True(t, changed)
+			rec = add("Work after sign-out")
+			require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), "Work is signed out. Reconnect Work to use this account.")
+			signedOut, err := repo.GetByID(t.Context(), cfg.ID)
+			require.NoError(t, err)
+			require.Empty(t, signedOut.OAuthAccessToken)
+			require.Empty(t, signedOut.OAuthRefreshToken)
+			require.True(t, signedOut.OAuthNeedsReauth)
+			cards, err := repo.ListProviderConnections(t.Context())
+			require.NoError(t, err)
+			require.Len(t, cards, len(before)+1) // Work and Personal, plus any built-in card.
+
+			reconnect = signIn(url.Values{"provider_connection_id": {work.ID}})
+			rec = postForm(e, "/providers/"+work.ID+"/oauth", reconnect)
+			require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
+			reconnected, err := repo.GetByID(t.Context(), cfg.ID)
+			require.NoError(t, err)
+			require.NotEmpty(t, reconnected.OAuthAccessToken)
+			require.False(t, reconnected.OAuthNeedsReauth)
 		})
 	}
 }
