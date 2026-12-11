@@ -38,7 +38,7 @@ templ TaskServerSwitch(taskID, projectID string) {
     function resetLabel(){button.dataset.currentValue=destination;button.querySelector('.chat-custom-select-label').textContent=servers.find(server=>server.id===destination)?.name||(destination===current?currentName:'Destination server');}
     resetLabel();button.disabled=true;
     async function request(settings){const response=await fetch(endpoint,settings);const body=await response.json();if(!response.ok)throw Error(body.message||'Could not switch servers');return body;}
-    function freeze(){const input=form.querySelector('textarea[name="message"]');if(input){input.readOnly=true;input.placeholder='Send to continue on the selected server';}form.dataset.taskMoving='true';}
+    function freeze(){const input=form.querySelector('textarea[name="message"]');if(input){input.readOnly=true;input.placeholder='Send to continue on the selected server';}}
     form.addEventListener('submit',event=>{
      if(destination===current&&!move&&!busy)return;
      event.preventDefault();event.stopImmediatePropagation();if(busy||!modelsReady)return;
