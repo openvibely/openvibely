@@ -41,6 +41,7 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			diff += fmt.Sprintf("-old %d\n+%s line %d\n", line, path, line)
 		}
 	}
+	var returnFailures atomic.Int32
 	var cleared atomic.Bool
 	var edited atomic.Bool
 	var explorerDiff atomic.Pointer[string]
@@ -92,6 +93,11 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 				t.Error(err)
 			}
 		case "/tasks/explorer-task":
+			if returnFailures.Load() > 0 {
+				returnFailures.Add(-1)
+				http.Error(w, "Unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			if r.Header.Get("HX-Request") == "true" {
 				tab := r.URL.Query().Get("tab")
 				if tab == "" {
@@ -116,7 +122,9 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"merge_available":true,"rebase_available":true}`)
 		case "/tasks/explorer-task/thread":
-			fmt.Fprint(w, `<textarea id="task-message-input">Keep this draft</textarea>`)
+			if err := components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30).Render(r.Context(), w); err != nil && r.Context().Err() == nil {
+				t.Error(err)
+			}
 		case "/tasks/explorer-task/changes":
 			current := currentDiff()
 			responseTask := *task
@@ -161,7 +169,7 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.waitFor("board ready", `String(document.readyState==='complete' && !!window.htmx)`, "true")
 		b.evaluate(`document.getElementById('open-explorer-task').click();'task'`)
 		b.waitFor("workspace ready", `String(document.readyState==='complete' && !!window.taskWorkspace && !!document.getElementById('task-message-input'))`, "true")
-		b.evaluate(`window.changesLoads=0;document.addEventListener('htmx:beforeSend',e=>{if(e.detail.target&&e.detail.target.id==='changes-content')window.changesLoads++;});document.addEventListener('htmx:afterRequest',e=>{if(e.detail.target&&e.detail.target.id==='changes-content')window.changesLoads--;});'track changes loads'`)
+		b.evaluate(`document.getElementById('task-message-input').value='Keep this draft';window.changesLoads=0;document.addEventListener('htmx:beforeSend',e=>{if(e.detail.target&&e.detail.target.id==='changes-content')window.changesLoads++;});document.addEventListener('htmx:afterRequest',e=>{if(e.detail.target&&e.detail.target.id==='changes-content')window.changesLoads--;});'track changes loads'`)
 		waitChangesLoaded := func(name string) {
 			b.waitFor(name+" settled", `String(window.changesLoads===0 && !!document.querySelector('#changes-content #diff-viewer') && !document.getElementById('changes-content')._diffRefreshState?.pending && !document.querySelector('#changes-content.htmx-swapping, #changes-content.htmx-settling'))`, "true")
 		}
@@ -214,6 +222,17 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		edited.Store(true)
 		b.evaluate(`_updateDiffViewer('final');_updateDiffViewer('final');'final update during draft'`)
 		b.waitFor("final update retained without disturbing draft", `String(document.getElementById('changes-content')._diffRefreshState.dirty && !document.getElementById('changes-content')._diffRefreshState.pending && document.getElementById('diff-viewer').dataset.diffRevision===window.beforeDiffRevision && document.querySelector('.review-comment-form textarea').value==='Keep review draft')`, "true")
+		for _, back := range []string{"Settings Back", "browser Back"} {
+			b.evaluate(`localStorage.setItem('openvibely.lastSettingsSection','/themes#themes');document.querySelector('.sidebar-aside [data-settings-entry]').click();'settings during review'`)
+			b.waitFor("settings during review", `String(!!document.getElementById('themes-container') && !document.querySelector('.htmx-settling'))`, "true")
+			if back == "Settings Back" {
+				b.click(`#appearance-settings-nav [data-settings-back]`)
+			} else {
+				b.evaluate(`history.back();'return to review'`)
+			}
+			b.waitFor(back+" returns to review", `String(location.pathname==='/tasks/explorer-task' && !document.getElementById('settings-content') && !!document.querySelector('#diff-file-0 tr.diff-review-line') && !document.querySelector('.htmx-settling'))`, "true")
+			b.waitFor(back+" preserves inline comment", `document.querySelector('#diff-file-0 .review-comment-form textarea')?.value || ''`, "Keep review draft")
+		}
 		b.evaluate(`document.querySelector('.review-cancel-btn').click();'cancel draft'`)
 		b.waitFor("final update resumes after cancel", `String(document.getElementById('diff-viewer').dataset.diffRevision!==window.beforeDiffRevision && !document.getElementById('changes-content')._diffRefreshState.cleanup)`, "true")
 		b.waitFor("unchanged body preserved", `String(document.getElementById('diff-body-0')===window.retainedDiffBody)`, "true")
@@ -275,10 +294,17 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.evaluate(`window.taskWorkspace.openChanges();'reopen'`)
 		b.waitFor("changes reopened", `String(!!document.querySelector('#tab-changes #diff-viewer') && !document.querySelector('#changes-content.htmx-settling'))`, "true")
 
-		b.evaluate(`window.historyComposer=document.getElementById('task-message-input');window.historyComposer.value='Unsent history draft';history.back();'thread via browser back'`)
+		b.evaluate(`window.historyComposer=document.getElementById('task-message-input');window.historyComposer.value='Unsent history draft';window.historyComposer.dispatchEvent(new Event('input',{bubbles:true}));history.back();'thread via browser back'`)
 		b.waitFor("thread via history", `String(!document.documentElement.classList.contains('changes-explorer-active') && document.getElementById('task-message-input')===window.historyComposer)`, "true")
 		b.evaluate(`history.forward();'changes via history'`)
 		b.waitFor("changes via history", `String(document.documentElement.classList.contains('changes-explorer-active') && document.getElementById('task-message-input')===window.historyComposer && window.historyComposer.value==='Unsent history draft')`, "true")
+		waitChangesLoaded("before Settings")
+		// Undo the temporary split layout and toolbar sizing so the same line
+		// has the same pixel offset in the freshly rendered inline diff.
+		b.evaluate(`document.querySelector('[data-diff-toolbar]').style.height='';switchDiffView('inline',false);toggleAllDiffFiles(true);document.getElementById('tab-changes').scrollTop=0;'reset layout'`)
+		b.waitFor("inline diff ready", `String(document.getElementById('diff-body-0').style.maxHeight==='' && document.getElementById('diff-body-0').getBoundingClientRect().height>2000 && document.querySelector('[data-diff-toolbar]').getBoundingClientRect().height<60)`, "true")
+		b.evaluate(`document.getElementById('tab-changes').scrollTop=900;'scroll into diff'`)
+		b.waitFor("scrolled into diff", `String(document.querySelector('#diff-file-0 tr.diff-review-line') && document.getElementById('tab-changes').scrollTop)`, "900")
 		b.evaluate(`window.retainedTaskComposer=document.getElementById('task-message-input');window.retainedTaskWorkspace=window.taskWorkspace;document.getElementById('task-list-toggle').click();localStorage.setItem('openvibely.lastSettingsSection','/themes#themes');document.querySelector('.sidebar-aside [data-settings-entry]').click();'settings from collapsed explorer'`)
 		b.waitFor("settings ready", `String(!!document.getElementById('themes-container') && !document.querySelector('#main-content.htmx-settling'))`, "true")
 		b.waitFor("settings expands navigation without changing saved preference", `String(!document.documentElement.classList.contains('task-list-collapsed') && document.querySelector('#appearance-settings-nav [data-settings-back]').getBoundingClientRect().height>0 && localStorage.getItem('openvibely.taskListCollapsed')==='true')`, "true")
@@ -294,7 +320,55 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.waitFor("return URL retains task and changes view", `(function(){var u=new URL(document.querySelector('#appearance-settings-nav [data-settings-back]').href);return u.pathname+'?tab='+u.searchParams.get('tab');})()`, "/tasks/explorer-task?tab=changes")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-settings-back]').click();'return'`)
 		b.waitFor("returned to changes", `String(location.pathname==='/tasks/explorer-task' && document.documentElement.classList.contains('changes-explorer-active') && !!document.querySelector('#tab-changes #diff-viewer') && !document.querySelector('#main-content.htmx-settling'))`, "true")
-		b.waitFor("same task controller and composer after settings", `String(window.taskWorkspace===window.retainedTaskWorkspace && document.getElementById('task-message-input')===window.retainedTaskComposer)`, "true")
+		b.waitFor("diff scroll after Settings", `String(document.querySelector('#diff-file-0 tr.diff-review-line') && document.getElementById('tab-changes').scrollTop)`, "900")
+		b.waitFor("fresh task with draft after Settings", `String(window.taskWorkspace!==window.retainedTaskWorkspace && document.getElementById('task-message-input')?.value==='Unsent history draft')`, "true")
+
+		// A connection failure on the way into Settings removes the original diff.
+		b.call("Network.enable", map[string]any{}, nil)
+		b.call("Network.setBlockedURLs", map[string]any{"urls": []string{"*/themes?*"}}, nil)
+		b.evaluate(`document.querySelector('.sidebar-aside [data-settings-entry]').click();'open Settings offline'`)
+		b.waitFor("failed Settings entry", `String(!document.querySelector('.htmx-settling') && !!document.querySelector('[data-page-load-error] button:enabled'))`, "true")
+		b.call("Network.setBlockedURLs", map[string]any{"urls": []string{}}, nil)
+		b.evaluate(`document.querySelector('[data-page-load-error] button').click();'retry Settings'`)
+		b.waitFor("Settings after failed entry", `String(!!document.getElementById('themes-container') && !document.querySelector('.htmx-settling'))`, "true")
+		b.evaluate(`document.querySelector('#appearance-settings-nav [data-settings-back]').click();'back'`)
+		waitChangesLoaded("after Settings entry retry")
+		b.waitFor("scroll after Settings entry retry", `String(document.getElementById('tab-changes').scrollTop)`, "900")
+		b.waitFor("draft after Settings entry retry", `document.getElementById('task-message-input')?.value || ''`, "Unsent history draft")
+
+		// Failed returns replace the retained workspace with a new error panel each time.
+		b.evaluate(`document.querySelector('.sidebar-aside [data-settings-entry]').click();'settings again'`)
+		b.waitFor("settings before failed return", `String(!!document.getElementById('settings-content') && !document.querySelector('.htmx-settling'))`, "true")
+		returnFailures.Store(2)
+		b.evaluate(`document.querySelector('#appearance-settings-nav [data-settings-back]').click();'return'`)
+		for attempt := range 3 {
+			b.waitFor("failed Changes return", `String(!document.querySelector('.htmx-settling') && !!document.querySelector('[data-page-load-error] button:enabled'))`, "true")
+			if attempt == 0 {
+				b.call("Network.enable", map[string]any{}, nil)
+				b.call("Network.setBlockedURLs", map[string]any{"urls": []string{"*/tasks/explorer-task*"}}, nil)
+			} else if attempt == 1 {
+				b.waitFor("dropped Changes request", `document.querySelector('[data-page-load-error] span')?.textContent || ''`, "Connection failed")
+				b.call("Network.setBlockedURLs", map[string]any{"urls": []string{}}, nil)
+			}
+			b.evaluate(`window.previousError=document.querySelector('[data-page-load-error]');window.previousError.querySelector('button').click();'retry'`)
+			b.waitFor("retry replaced error", `String(!window.previousError.isConnected)`, "true")
+		}
+		waitChangesLoaded("after Settings retries")
+		b.waitFor("diff scroll after Settings retries", `String(document.querySelector('#diff-file-0 tr.diff-review-line') && document.getElementById('tab-changes').scrollTop)`, "900")
+		b.waitFor("draft after Settings retries", `document.getElementById('task-message-input')?.value || ''`, "Unsent history draft")
+
+		// Revisit Settings through browser history instead of using the error's Retry button.
+		b.evaluate(`document.querySelector('.sidebar-aside [data-settings-entry]').click();'settings'`)
+		b.waitFor("Settings before history recovery", `String(!!document.getElementById('themes-container') && !document.querySelector('.htmx-settling'))`, "true")
+		returnFailures.Store(1)
+		b.click(`#appearance-settings-nav [data-settings-back]`)
+		b.waitFor("failed return before history", `String(!!document.querySelector('[data-page-load-error]') && !document.querySelector('.htmx-settling'))`, "true")
+		b.evaluate(`history.back();'back to Settings'`)
+		b.waitFor("Settings via history", `String(!!document.getElementById('themes-container') && !document.querySelector('.htmx-settling'))`, "true")
+		b.click(`#appearance-settings-nav [data-settings-back]`)
+		waitChangesLoaded("after history recovery")
+		b.waitFor("diff scroll after history recovery", `String(document.getElementById('tab-changes').scrollTop)`, "900")
+		b.waitFor("draft after history recovery", `document.getElementById('task-message-input')?.value || ''`, "Unsent history draft")
 		b.evaluate(`document.querySelector('.explorer-back').click();'thread'`)
 		b.waitFor("original collapse state after settings round trip", `String(document.documentElement.classList.contains('task-list-collapsed') && !document.documentElement.classList.contains('changes-explorer-active'))`, "true")
 		b.waitFor("restored collapsed toggle state", `JSON.stringify([document.getElementById('task-list-toggle').getAttribute('aria-expanded'),document.getElementById('task-list-toggle').getAttribute('aria-label')])`, `["false","Expand task list"]`)
@@ -309,7 +383,7 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		waitChangesLoaded("changes")
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("mobile explorer", `String(!!document.querySelector('#changes-explorer-mobile .changes-explorer') && document.getElementById('changes-explorer-mobile').getBoundingClientRect().height>0)`, "true")
-		b.evaluate(`search.value='';search.dispatchEvent(new Event('input'));'clear filter'`)
+		b.evaluate(`search=document.querySelector('.explorer-search');search.value='';search.dispatchEvent(new Event('input'));'clear filter'`)
 		b.waitFor("files before refresh", `String(document.querySelectorAll('[data-explorer-path]').length===2)`, "true")
 		cleared.Store(true)
 		b.evaluate(`_updateDiffViewer('');'refresh empty'`)
@@ -341,9 +415,9 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		explorerDiff.Store(&largeDiff)
 		b.evaluate(`_updateDiffViewer('');'return folder to first page'`)
 		b.waitFor("folder keeps focus and position on return", `String(document.querySelector('#diff-viewer').dataset.fileCount==='352' && document.activeElement===folderRow() && Math.abs(folderOffset()-originalOffset)<1)`, "true")
-		// Rebuild and focus before the pending syncPosition frame can run.
+		// Focus the last row before the rebuilt tree's pending selection reveal runs.
 		b.evaluate(`window.setChangesExplorerSearch('');var explorerHost=document.querySelector('.changes-explorer').parentElement;var focusedFile=document.querySelectorAll('[data-explorer-path]')[99];var originalFolder=document.querySelector('.changes-explorer details');focusedFile.focus();'focus last file to scroll to next page'`)
-		b.waitFor("mobile explorer loads next page on scroll", `String(document.querySelectorAll('[data-explorer-path]').length===200 && explorerHost.scrollTop>0)`, "true")
+		b.waitFor("mobile explorer loads next page on scroll", `JSON.stringify([document.querySelectorAll('[data-explorer-path]').length,explorerHost.scrollTop>0,document.activeElement===focusedFile])`, `[200,true,true]`)
 		b.waitFor("pagination preserves keyboard focus and existing folders", `String(document.activeElement===focusedFile && focusedFile.isConnected && document.querySelector('.changes-explorer details')===originalFolder)`, "true")
 		explorerDiff.Store(&renamedDiff)
 		b.evaluate(`var mobileTop=explorerHost.scrollTop;_updateDiffViewer('');'refresh while browsing the file tree'`)

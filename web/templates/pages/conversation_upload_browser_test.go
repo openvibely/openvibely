@@ -1,0 +1,153 @@
+package pages
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/a-h/templ"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/web/static"
+	"github.com/openvibely/openvibely/web/templates/components"
+	"github.com/openvibely/openvibely/web/templates/layout"
+)
+
+func TestBrowserFunctional_ConversationUploadsAfterSettings(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "first", Name: "First"}
+	var failReturn atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		var content templ.Component
+		switch r.URL.Path {
+		case "/agents":
+			content = templ.Raw(`<div id="agents-container">Agents</div>`)
+		case "/chat":
+			content = ChatContent(nil, nil, r.URL.Query().Get("project_id"), nil, nil, nil, false, false, 30)
+		case "/tasks/one", "/tasks/two", "/tasks/one/thread", "/tasks/two/thread":
+			task := &models.Task{ID: strings.Split(r.URL.Path, "/")[2], ProjectID: project.ID, Title: "Task", Category: models.CategoryActive, Status: models.StatusCompleted}
+			if r.URL.Path == "/tasks/"+task.ID {
+				content = TaskDetailContent(task, nil, nil, nil, nil, nil, nil, "chat", nil)
+			} else {
+				content = components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
+			}
+		default:
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Header.Get("HX-Request") == "true" {
+			if r.URL.Path != "/agents" && failReturn.Swap(false) {
+				http.Error(w, "Unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			if err := content.Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		if err := layout.Base("Uploads", []models.Project{project}, project.ID).Render(templ.WithChildren(r.Context(), content), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	for _, view := range []struct{ name, url, other, form string }{
+		{"chat", "/chat?project_id=first", "/chat?project_id=second", "chat-form"},
+		{"task", "/tasks/one", "/tasks/two", "task-thread-form"},
+	} {
+		for _, scenario := range []string{"back", "retry", "while-away", "switch"} {
+			t.Run(view.name+"-"+scenario, func(t *testing.T) {
+				runComposerFocusCDP(t, chrome, server.URL+view.url, "upload-"+view.name+scenario, func(b *composerFocusCDP) {
+					b.waitFor("ready", `String(document.readyState==='complete'&&!!document.getElementById('`+view.form+`')&&!document.querySelector('.htmx-settling'))`, "true")
+					b.evaluate(`window.composer = () => document.getElementById('` + view.form + `');
+window.owner = composer().dataset.attachmentStateKey;
+window.uploads = [];
+const originalFetch = window.fetch;
+window.fetch = function(url, options) {
+    if (!String(url).startsWith('/chat/attachments')) return originalFetch(url,options);
+    // Deliberately allow a late response even after Clear All aborts the request.
+    return new Promise((resolve, reject) => uploads.push({
+        disconnect: () => reject(new TypeError('Connection lost')),
+        body: options.body,
+        finish(ok) {
+            const attachments = options.body.getAll('files').map(file => ({filename:file.name, size:file.size}));
+            resolve(new Response(JSON.stringify({session_id:'ready', attachments}), {status:ok ? 200 : 503}));
+        }
+    }));
+};
+window.attach = name => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['hello'], name, {type:'text/plain'}));
+    const file = composer().querySelector('input[type=file]');
+    file.files = dt.files;
+    file.dispatchEvent(new Event('change', {bubbles:true}));
+};
+window.statusOfUpload = () => JSON.stringify([
+    new FormData(composer()).get('attachment_session_id'),
+    composer().innerText.includes('draft.txt'),
+    composer().dataset.destinationAttachmentsPending === 'true'
+]);
+attach('draft.txt');'started'`)
+					b.waitFor("upload started", `String(uploads.length)`, "1")
+					if scenario == "switch" {
+						b.evaluate(`window.openVibelyNavigate('` + view.other + `');'other'`)
+						b.waitFor("other conversation", `String(!!composer()&&composer().dataset.attachmentStateKey!==owner&&!document.querySelector('.htmx-settling'))`, "true")
+						b.evaluate(`uploads[0].finish(true);'finish'`)
+						b.waitFor("original session stored", `String(sessionStorage.getItem(owner)?.includes('ready'))`, "true")
+						b.waitFor("isolated", `statusOfUpload()`, `["",false,false]`)
+						b.evaluate(`window.openVibelyNavigate('` + view.url + `');'return'`)
+					} else {
+						b.evaluate(`document.querySelector('[data-settings-entry]').click();'open'`)
+						b.waitFor("settings", `String(!!document.getElementById('agents-container')&&!document.querySelector('.htmx-settling'))`, "true")
+						failReturn.Store(scenario != "back")
+						b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
+						if scenario != "back" {
+							b.waitFor("failed return", `String(!!document.querySelector('[data-page-load-error] button:enabled')&&!document.querySelector('.htmx-settling'))`, "true")
+							if scenario == "while-away" {
+								b.evaluate(`uploads[0].finish(true);'finish'`)
+								b.waitFor("completed on error screen", `String(sessionStorage.getItem(owner)?.includes('ready'))`, "true")
+							}
+							b.evaluate(`document.querySelector('[data-page-load-error] button').click();'retry'`)
+						}
+						b.waitFor("returned", `String(!!composer()&&!document.querySelector('#settings-retained-workspace,.htmx-settling,[data-page-loading]'))`, "true")
+						if scenario == "while-away" {
+							b.waitFor("restored completed upload", `statusOfUpload()`, `["ready",true,false]`)
+							return
+						}
+						b.waitFor("send blocked", `String(composer().querySelector('button[type=submit]')?.disabled)`, "true")
+						if got := b.evaluate(`statusOfUpload()`); got != `["",true,true]` {
+							t.Fatalf("pending draft = %s", got)
+						}
+						if scenario == "retry" {
+							b.evaluate(`uploads[0].finish(false);'failed'`)
+							b.waitFor("upload retry", `String(composer().innerText.includes('Attachments unavailable'))`, "true")
+							b.evaluate(`composer().querySelector('[data-attachment-retry]').click();'retry'`)
+							b.waitFor("second upload", `String(uploads.length)`, "2")
+							b.waitFor("retry reuses the original upload ID", `String(/^[a-f0-9]{32}$/.test(uploads[0].body.get('upload_id')) && uploads[0].body.get('upload_id')===uploads[1].body.get('upload_id'))`, "true")
+						}
+						b.evaluate(`uploads.at(-1).finish(true);'finish'`)
+					}
+					b.waitFor("ready to submit", `composer()&&composer().dataset.attachmentStateKey===owner?statusOfUpload():''`, `["ready",true,false]`)
+					if scenario == "back" {
+						b.evaluate(`window.alert=msg=>window.uploadAlert=msg;attach('second.txt');attach('third.txt');attach('fourth.txt');'queued'`)
+						b.waitFor("three file limit", `String(window.uploadAlert)`, "Maximum 3 files allowed")
+						b.waitFor("append to session", `JSON.stringify([uploads.length,uploads[1]?.body.get('attachment_session_id')])`, `[2,"ready"]`)
+						b.evaluate(`uploads[1].disconnect();'lost confirmation'`)
+						b.waitFor("append retry", `String(!composer().querySelector('[data-attachment-retry]').hidden)`, "true")
+						b.evaluate(`composer().querySelector('[data-attachment-retry]').click();'retry'`)
+						b.waitFor("retry only the failed batch", `JSON.stringify(uploads[2]?.body.getAll('files').map(f=>f.name))`, `["second.txt"]`)
+						b.evaluate(`uploads[2].finish(true);'finish'`)
+						b.waitFor("serialized third upload", `String(uploads.length)`, "4")
+						b.waitFor("distinct IDs across intentional drops", `String(new Set(uploads.map(u=>u.body.get('upload_id'))).size===3 && uploads[1].body.get('upload_id')===uploads[2].body.get('upload_id'))`, "true")
+						b.evaluate(`composer().querySelector('[data-clear-func]').click();uploads[3].finish(true);'clear'`)
+						b.waitFor("clear canceled upload", `statusOfUpload()`, `["",false,false]`)
+						b.waitFor("cleared session", `String(!sessionStorage.getItem(owner)&&!composer().querySelector('[data-pending-attachment]'))`, "true")
+					}
+				})
+			})
+		}
+	}
+}

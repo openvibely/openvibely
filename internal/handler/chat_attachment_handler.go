@@ -3,6 +3,8 @@ package handler
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -75,10 +77,19 @@ func (h *Handler) UploadChatAttachment(c echo.Context) error {
 
 	// Create or reuse a temporary directory for this upload session.
 	// We'll associate these with an execution ID when the message is sent.
+	uploadID := c.FormValue("upload_id")
+	if uploadID != "" && !isValidPendingAttachmentSessionID(uploadID) {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid upload ID")
+	}
 	sessionID := strings.TrimSpace(c.FormValue("attachment_session_id"))
 	_, localSession, _ := remoteid.Split(sessionID)
 	if !isValidPendingAttachmentSessionID(localSession) {
-		sessionID = generateSessionID()
+		// A lost first response leaves the browser without a session ID.
+		// Its random batch ID gives every retry the same session lock.
+		sessionID = uploadID
+		if sessionID == "" {
+			sessionID = generateSessionID()
+		}
 	}
 	projectID := c.QueryParam("project_id")
 	if h.projectSvc != nil {
@@ -91,7 +102,7 @@ func (h *Handler) UploadChatAttachment(c echo.Context) error {
 	if err != nil {
 		return actionHTTPError(err)
 	}
-	args := pendingUploadArgs{ProjectID: projectID, SessionID: sessionID, Files: staged}
+	args := pendingUploadArgs{ProjectID: projectID, SessionID: sessionID, UploadID: uploadID, Files: staged}
 	var out pendingUploadResult
 	if projectID == "" || h.projectRepo == nil {
 		if _, remote := remoteid.ServerOf(sessionID); remote {
@@ -108,6 +119,7 @@ func (h *Handler) UploadChatAttachment(c echo.Context) error {
 }
 
 type pendingUploadArgs struct {
+	UploadID  string `remote:"raw"`
 	ProjectID string
 	SessionID string
 	Files     []uploadFile
@@ -130,7 +142,7 @@ var actPendingUpload = defineAction("chat.upload", func(h *Handler, ctx context.
 func (h *Handler) publishPendingUpload(ctx context.Context, a pendingUploadArgs) (pendingUploadResult, error) {
 	defer removeStagedUploads(a.ProjectID, a.Files)
 	sessionID, files := a.SessionID, a.Files
-	if !isValidPendingAttachmentSessionID(sessionID) {
+	if !isValidPendingAttachmentSessionID(sessionID) || (a.UploadID != "" && !isValidPendingAttachmentSessionID(a.UploadID)) {
 		return pendingUploadResult{}, statusErr(http.StatusBadRequest, "invalid attachment session ID")
 	}
 	if len(files) == 0 || len(files) > maxFilesPerUpload {
@@ -165,6 +177,21 @@ func (h *Handler) publishPendingUpload(ctx context.Context, a pendingUploadArgs)
 		applog.Infof("[handler] UploadChatAttachment error creating directory: %v", err)
 		return pendingUploadResult{}, echo.NewHTTPError(http.StatusInternalServerError, "failed to create directory")
 	}
+	// Receipts live and expire with the pending session. Check after ownership
+	// and retirement, but before counting files already committed by this batch.
+	var receiptPath string
+	if a.UploadID != "" {
+		dir := filepath.Join(sessionDir, uploadReceiptDir)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return pendingUploadResult{}, err
+		}
+		receiptPath = filepath.Join(dir, a.UploadID)
+		if data, err := os.ReadFile(receiptPath); err == nil {
+			return replayPendingUpload(data, a)
+		} else if !os.IsNotExist(err) {
+			return pendingUploadResult{}, err
+		}
+	}
 	existingCount, err := countPendingAttachmentFiles(sessionDir)
 	if err != nil {
 		applog.Infof("[handler] UploadChatAttachment error reading pending session: %v", err)
@@ -192,6 +219,7 @@ func (h *Handler) publishPendingUpload(ctx context.Context, a pendingUploadArgs)
 
 	// Process each file
 	var attachmentInfos []pendingUploadInfo
+	var inputs []uploadFingerprint
 	for _, file := range files {
 		// Check file size
 		if file.Size > filecontent.UploadLimit(file.Name) {
@@ -217,7 +245,15 @@ func (h *Handler) publishPendingUpload(ctx context.Context, a pendingUploadArgs)
 		}
 		createdPaths = append(createdPaths, destPath)
 
-		_, copyErr := io.Copy(dest, src)
+		var sink io.Writer = dest
+		digest := sha256.New()
+		if receiptPath != "" {
+			sink = io.MultiWriter(dest, digest)
+		}
+		_, copyErr := io.Copy(sink, src)
+		if receiptPath != "" {
+			inputs = append(inputs, uploadFingerprint{file.Name, file.ContentType, fmt.Sprintf("%x", digest.Sum(nil))})
+		}
 		closeErr := dest.Close()
 		if err := errors.Join(copyErr, closeErr); err != nil {
 			applog.Infof("[handler] UploadChatAttachment error copying file %s: %v", filename, err)
@@ -232,9 +268,56 @@ func (h *Handler) publishPendingUpload(ctx context.Context, a pendingUploadArgs)
 		attachmentInfos = append(attachmentInfos, pendingUploadInfo{Filename: filename, Size: file.Size, MediaType: mediaType, SessionID: sessionID})
 	}
 
+	result := pendingUploadResult{SessionID: sessionID, Attachments: attachmentInfos}
+	if receiptPath != "" {
+		data, err := json.Marshal(uploadReceipt{inputs, result})
+		if err != nil {
+			return pendingUploadResult{}, err
+		}
+		if err := os.WriteFile(receiptPath, data, 0600); err != nil {
+			_ = os.Remove(receiptPath)
+			return pendingUploadResult{}, err
+		}
+	}
 	filesSaved = true
+	return result, nil
+}
 
-	return pendingUploadResult{SessionID: sessionID, Attachments: attachmentInfos}, nil
+const uploadReceiptDir = ".upload-receipts"
+
+type uploadFingerprint struct{ Name, ContentType, SHA256 string }
+type uploadReceipt struct {
+	Inputs []uploadFingerprint
+	Result pendingUploadResult
+}
+
+// Only replay a confirmation for the exact same ordered batch. Deliberate
+// uploads with identical filenames have different IDs and still append.
+func replayPendingUpload(data []byte, a pendingUploadArgs) (pendingUploadResult, error) {
+	var receipt uploadReceipt
+	if err := json.Unmarshal(data, &receipt); err != nil {
+		return pendingUploadResult{}, err
+	}
+	conflict := echo.NewHTTPError(http.StatusConflict, "upload ID already used for a different batch")
+	if len(receipt.Inputs) != len(a.Files) {
+		return pendingUploadResult{}, conflict
+	}
+	for i, file := range a.Files {
+		src, _, err := file.open(a.ProjectID)
+		if err != nil {
+			return pendingUploadResult{}, err
+		}
+		digest := sha256.New()
+		_, err = io.Copy(digest, src)
+		src.Close()
+		if err != nil {
+			return pendingUploadResult{}, err
+		}
+		if receipt.Inputs[i] != (uploadFingerprint{file.Name, file.ContentType, fmt.Sprintf("%x", digest.Sum(nil))}) {
+			return pendingUploadResult{}, conflict
+		}
+	}
+	return receipt.Result, nil
 }
 
 // DownloadChatAttachment handles downloading a chat attachment
