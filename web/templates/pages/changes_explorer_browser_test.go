@@ -493,6 +493,26 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			b.evaluate(`document.querySelector('[data-explorer-path="zextra348.txt"]').click();scroller.dispatchEvent(new WheelEvent('wheel',{deltaY:20}));window.refreshChangesExplorerPosition();'wheel at bottom without moving the diff'`)
 			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('selection settled'))))`)
 			b.waitFor(mode+" explicit selection at bottom takes precedence", `String(document.querySelector('[data-explorer-path="zextra348.txt"]')?.getAttribute('aria-current')==='page')`, "true")
+			// Deliver blocked input just before the refresh adjusts scrollTop for a new file above.
+			above := *explorerDiff.Load() + fileBlock("inserted.txt")
+			explorerDiff.Store(&above)
+			blocked := `new WheelEvent('wheel',{deltaY:20})`
+			if saved {
+				blocked = `new KeyboardEvent('keydown',{key:'PageDown'})`
+			}
+			b.evaluate(`var captureBeforeInsert=window._captureDiffScroll, bottomBeforeInsert=null;
+				window._captureDiffScroll=function(){
+					window._captureDiffScroll=captureBeforeInsert;
+					bottomBeforeInsert=scroller.scrollTop;
+					scroller.dispatchEvent(` + blocked + `);
+					return captureBeforeInsert();
+				};
+				_updateDiffViewer('');'insert above at bottom'`)
+			b.waitFor(mode+" refresh adjusts bottom offset", `String(bottomBeforeInsert!==null && scroller.scrollTop>bottomBeforeInsert && document.querySelector('#diff-viewer').dataset.fileCount==='353')`, "true")
+			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('insert settled'))))`)
+			if got := b.evaluate(`document.querySelector('[data-explorer-path][aria-current="page"]')?.dataset.explorerPath`); got != "zextra348.txt" {
+				t.Fatalf("%s blocked input during refresh changed selection to %q", mode, got)
+			}
 			if mode == "split" {
 				explorerDiff.Store(&largeDiff)
 			} else {
@@ -523,7 +543,7 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			case saved && mode == "split":
 				inputEvent = `new PointerEvent('pointerdown')`
 			case saved:
-				inputEvent = `new Event('touchmove')`
+				inputEvent = `new TouchEvent('touchmove',{touches:[new Touch({identifier:1,target:scroller,clientY:120})]})`
 			case mode == "inline":
 				inputEvent = `new KeyboardEvent('keydown',{key:'ArrowUp'})`
 			}
@@ -533,7 +553,11 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 					document.removeEventListener('changes-explorer-ready',onRefresh);
 					queueMicrotask(()=>requestAnimationFrame(()=>{
 						const before=scroller.scrollTop;
-						scroller.dispatchEvent(` + inputEvent + `);
+						const input=` + inputEvent + `;
+						if (input.type==='touchmove') {
+							scroller.dispatchEvent(new TouchEvent('touchstart',{touches:[new Touch({identifier:1,target:scroller,clientY:100})]}));
+						}
+						scroller.dispatchEvent(input);
 						scroller.scrollTop-=20;
 						movedDuringRefresh=scroller.scrollTop<before;
 					}));
