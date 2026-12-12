@@ -215,6 +215,7 @@ func testKanbanHeaderSearch(t *testing.T, width int) {
 
 func TestBrowserFunctional_KanbanSearchAfterSettings(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
+	var entryFailures atomic.Int32
 	var failures atomic.Int32
 	var updated atomic.Bool
 	projects := []models.Project{{ID: "first", Name: "First"}, {ID: "second", Name: "Second"}}
@@ -224,6 +225,11 @@ func TestBrowserFunctional_KanbanSearchAfterSettings(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/agents":
+			if entryFailures.Load() > 0 {
+				entryFailures.Add(-1)
+				http.Error(w, "Unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			fmt.Fprint(w, `<div id="agents-container">Agents</div>`)
 		case "/tasks":
 			project := projects[0]
@@ -276,6 +282,19 @@ func TestBrowserFunctional_KanbanSearchAfterSettings(t *testing.T) {
 			b.evaluate(`window.previousError=document.querySelector('[data-page-load-error]');window.previousError.querySelector('button').click();'retry'`)
 			b.waitFor("retry replaced error", `String(!window.previousError.isConnected)`, "true")
 		}
+		entryFailures.Store(2)
+		b.evaluate(`document.querySelector('[data-settings-entry]').click();'settings'`)
+		retry()
+		retry()
+		b.waitFor("Settings after failed entry", `String(!!document.getElementById('agents-container') && !document.querySelector('.htmx-settling'))`, "true")
+		updated.Store(true)
+		b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
+		b.waitFor("fresh board after failed entry", `String(!!document.querySelector('#kanban-board [data-task-title="Login page"]') && !document.querySelector('.htmx-settling'))`, "true")
+		if got := b.evaluate(`document.getElementById('kanban-search-input').value`); got != "login" {
+			t.Fatalf("search after Settings entry retries = %q, want login", got)
+		}
+		b.waitFor("search filters refreshed results", visible, "login")
+		updated.Store(false)
 		openSettings()
 		failures.Store(2)
 		b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)

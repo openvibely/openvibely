@@ -204,6 +204,7 @@ templ TaskListPanel(currentProjectID string) {
             var inSettings = false;
             var retainedWorkspace = null;
             var settingsPane = null;
+            var savedWorkspaceURL = null;
             var retainedScroll = [];
             var retainedBoardSearch = null;
             var pendingWorkspaceReturn = null;
@@ -239,10 +240,6 @@ templ TaskListPanel(currentProjectID string) {
                 if (!settingsPane && main.querySelector('#plugin-page-root')) return;
                 if (!settingsPane && showingSettings(main)) return;
                 if (!settingsPane) {
-                    // The hidden board can change project scope while Settings is open.
-                    var boardProject = main.querySelector('#tasks-page')?.dataset.projectId;
-                    var query = main.querySelector('[data-kanban-search-input]')?.value;
-                    retainedBoardSearch = boardProject && query?.trim() ? {projectID:boardProject, query:query} : null;
                     retainedWorkspace = document.createElement('div');
                     retainedWorkspace.id = 'settings-retained-workspace';
                     retainedWorkspace.hidden = true;
@@ -330,9 +327,12 @@ templ TaskListPanel(currentProjectID string) {
                 }
                 var localTask = taskView && taskView.matches(next);
                 var stored = new URL(workspaceURL, location.href);
-                var retained = retainedWorkspace && (localTask || next.href === stored.href);
-                if (!retained && (!localTask || retainedWorkspace)) return false;
-                if (retained) return reloadWorkspace(next.pathname + next.search + next.hash, push);
+                // A failed Settings entry can replace the live workspace before
+                // Retry succeeds. Its saved state still belongs to the original URL.
+                var savedReturn = savedWorkspaceURL === next.href && showingSettings(document.getElementById('main-content'));
+                var returning = next.href === stored.href && (retainedWorkspace || savedReturn);
+                if (returning || (retainedWorkspace && localTask)) return reloadWorkspace(next.pathname + next.search + next.hash, push);
+                if (!localTask) return false;
                 if (settingsRequest && settingsRequest.readyState !== 4) settingsRequest.abort();
                 if (push) commitURL(next.href);
                 if (localTask) taskView.show(next);
@@ -366,8 +366,6 @@ templ TaskListPanel(currentProjectID string) {
             }, true);
             document.addEventListener('htmx:beforeCleanupElement', function(event) {
                 if (event.detail.elt === retainedWorkspace) {
-                    retainedScroll = [];
-                    retainedBoardSearch = null;
                     retainedWorkspace = null;
                     settingsPane = null;
                 }
@@ -391,6 +389,13 @@ templ TaskListPanel(currentProjectID string) {
                 if (main?.id !== 'main-content') return;
                 var url = event.detail.xhr?.responseURL || (window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href);
                 mountedProject = workspaceProject(url);
+                // Preserve the snapshot through Settings errors and retries. A
+                // return request has already captured its own copy before swapping.
+                if (!isSettingsURL(url)) {
+                    savedWorkspaceURL = null;
+                    retainedScroll = [];
+                    retainedBoardSearch = null;
+                }
                 // Carry a failed Settings return only through its own Retry button.
                 var state = pendingWorkspaceReturn;
                 pendingWorkspaceReturn = null;
@@ -450,6 +455,10 @@ templ TaskListPanel(currentProjectID string) {
                     // The page loader hides the workspace before the swap, so
                     // read the scroll offsets while the task is still visible.
                     if (settingsRequest === e.detail.xhr && !settingsPane) {
+                        savedWorkspaceURL = new URL(workspaceURL, location.href).href;
+                        var boardProject = e.detail.target.querySelector('#tasks-page')?.dataset.projectId;
+                        var query = e.detail.target.querySelector('[data-kanban-search-input]')?.value;
+                        retainedBoardSearch = boardProject && query?.trim() ? {projectID:boardProject, query:query} : null;
                         retainedScroll = Array.from(e.detail.target.querySelectorAll('[id]')).filter(function(el) {
                             return el.scrollTop || el.scrollLeft;
                         }).map(function(el) {
