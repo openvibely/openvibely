@@ -312,7 +312,7 @@ func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
 	if err := TaskServerSwitch(source, "local-project").Render(context.Background(), &switcher); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"control", "delayedMove", "delayedSend"} {
+	for _, mode := range []string{"control", "delayedMove", "delayedSend", "failedSelection"} {
 		t.Run(mode, func(t *testing.T) {
 			delayedSend := mode == "delayedSend"
 			wantRequests := int32(1)
@@ -353,6 +353,10 @@ func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
 						return
 					case <-time.After(5 * time.Second):
 					}
+					if mode == "failedSelection" {
+						http.Error(w, "unavailable", http.StatusServiceUnavailable)
+						return
+					}
 					fmt.Fprint(w, `<div id="chosen">Task B</div>`)
 				case "/release":
 					close(release)
@@ -386,14 +390,19 @@ window.addEventListener('load',async()=>{try{
   await new Promise(resolve=>setTimeout(resolve,0)); // Let the canceled navigation's catch run.
   if(aborts.length!==1||aborts[0]!=='/tasks/%s?tab=chat'||!root.isConnected)throw Error('expected Task A to be canceled while its panel was visible');
  }
- if(%t)window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_moved:true,task_id:'%s'}}));
+ const emit=()=>window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_moved:true,task_id:'%s'}}));
+ if(%t)emit();
  await fetch('/release');
- await wait(()=>document.querySelector('#chosen,#moved'));
- if(!document.getElementById('chosen')||aborts.length!==(delayedSend?0:1))throw Error('Task A displaced Task B, canceled requests: '+aborts.join(', '));
+ await wait(()=>document.querySelector('#chosen,#moved,[data-task-load-error]'));
+ if(%t){
+  emit();
+  if(root.isConnected||!document.querySelector('[data-task-load-error] button')||location.pathname!==document.getElementById('other').getAttribute('hx-get'))throw Error('failed Task B did not replace the outgoing panel');
+ }else if(!document.getElementById('chosen'))throw Error('Task A displaced Task B');
+ if(aborts.length!==(delayedSend?0:1))throw Error('unexpected canceled requests: '+aborts.join(', '));
  if(warnings.length)throw Error('false warning: '+warnings.join(', '));
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
-</script>`, other, switcher.String(), delayedSend, moved, mode != "control", moved)
+</script>`, other, switcher.String(), delayedSend, moved, moved, mode != "control", mode == "failedSelection")
 				default:
 					http.NotFound(w, r)
 				}

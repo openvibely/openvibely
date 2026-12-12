@@ -148,7 +148,8 @@
 
 
     window.openVibelyDisplayedURL = function () {
-        return pending?.cached ? new URL(activeURL, location.href).href : location.href;
+        if (pending?.cached) return new URL(activeURL, location.href).href;
+        return document.querySelector('#main-content > [data-task-load-error]')?.dataset.taskLoadError || location.href;
     };
     window.updateCachedThreadNavigationURL = function (url) {
         if (!pending?.cached) return false;
@@ -478,6 +479,7 @@
         if (!pending.cached) return;
         if (detail.xhr.status < 200 || detail.xhr.status >= 300) {
             entries.delete(key(pending.url));
+            if (detail._ovTaskLoadError) return;
             // A deleted/inaccessible thread must not stay visible from cache.
             detail.shouldSwap = true;
             detail.serverResponse = '<p role="alert">This thread could not be refreshed. Please reload or choose another thread.</p>';
@@ -635,6 +637,10 @@
         setTimeout(function () {
             if (pending || !snapshot || historySnapshot !== snapshot) return;
             const main = document.getElementById('main-content');
+            if (main.querySelector('[data-task-load-error]')) {
+                releaseHistorySnapshot();
+                return;
+            }
             const rollback = { target: main, xhr: xhr, serverResponse: snapshot.innerHTML, shouldSwap: true, _ovCachedPreview: true };
             if (htmx.trigger(main, 'htmx:beforeSwap', rollback) && rollback.shouldSwap) {
                 htmx.swap(main, snapshot.innerHTML, { swapStyle: 'innerHTML', settleDelay: 0 }, { eventInfo: rollback });
