@@ -127,6 +127,12 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 		}()
 		work, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
+		// Discovery may have exhausted its entire deadline before reporting failure.
+		recordFailure := func(message, fingerprint string) error {
+			saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(work), 5*time.Second)
+			defer cancelSave()
+			return h.llmConfigRepo.SetProviderDiscoveryErrorIfCurrent(saveCtx, p.ID, message, fingerprint)
+		}
 		cfg, err := h.llmConfigRepo.GetByID(work, p.ConfigID)
 		if err != nil || cfg == nil {
 			return
@@ -134,7 +140,7 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 		if cfg.IsManagedGuest() {
 			fresh, err := managedinference.EnsureGuest(work, h.llmConfigRepo, *cfg, llmcustomauth.NewHTTPClient(10*time.Second, false))
 			if err != nil {
-				_ = h.llmConfigRepo.SetProviderDiscoveryErrorIfCurrent(work, p.ID, err.Error(), cfg.DiscoveryFingerprint())
+				_ = recordFailure(err.Error(), cfg.DiscoveryFingerprint())
 				return
 			}
 			cfg = &fresh
@@ -168,7 +174,7 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 		}
 		catalog, err := fetch(work, *cfg)
 		if err != nil {
-			if errors.Is(h.llmConfigRepo.SetProviderDiscoveryErrorIfCurrent(work, p.ID, err.Error(), fingerprint), persistence.ErrProviderDiscoveryStale) {
+			if errors.Is(recordFailure(err.Error(), fingerprint), persistence.ErrProviderDiscoveryStale) {
 				h.refreshProviderLater(ctx, p, true)
 			}
 			return
@@ -178,7 +184,7 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 				h.refreshProviderLater(ctx, p, true)
 				return
 			}
-			_ = h.llmConfigRepo.SetProviderDiscoveryErrorIfCurrent(work, p.ID, "Could not save refreshed models.", fingerprint)
+			_ = recordFailure("Could not save refreshed models.", fingerprint)
 			return
 		}
 		h.notifyProviderCatalogChange(previous, catalog)
