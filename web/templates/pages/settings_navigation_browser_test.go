@@ -109,6 +109,9 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 				retry := func(message string) {
 					b.waitFor("retry available", `String(!document.querySelector('.htmx-settling') && !!document.querySelector('[data-page-load-error] button:enabled'))`, "true")
 					b.waitFor("failure status", `document.querySelector('[data-page-load-error] span').textContent`, message)
+					if b.evaluate(`String(document.querySelector('#appearance-settings-nav [data-settings-back]').offsetWidth > 0)`) != "true" {
+						t.Fatalf("Settings Back hidden after %s", message)
+					}
 					if got := b.evaluate(`location.pathname+location.search+location.hash`); got != want {
 						t.Fatalf("%s destination = %q, want %q", message, got, want)
 					}
@@ -924,6 +927,13 @@ func TestBrowserFunctional_SettingsNewTaskDraft(t *testing.T) {
 				return
 			}
 			content = templ.Raw(`<div id="agents-container">Agents</div>`)
+		case "/servers":
+			w.Header().Set("HX-Reswap", "none")
+			http.Error(w, "denied", http.StatusForbidden)
+			return
+		case "/skills":
+			http.NotFound(w, r)
+			return
 		case "/tasks/new":
 			if r.URL.Query().Has("model_options") || r.URL.Query().Has("agent_options") {
 				w.WriteHeader(http.StatusNoContent)
@@ -942,7 +952,7 @@ func TestBrowserFunctional_SettingsNewTaskDraft(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	for _, scenario := range []string{"back", "browser-back", "retry"} {
+	for _, scenario := range []string{"back", "browser-back", "retry", "denied"} {
 		t.Run(scenario, func(t *testing.T) {
 			runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id=first", "settings-new-task-"+scenario, func(b *composerFocusCDP) {
 				b.waitFor("ready", `String(document.readyState==='complete' && !!window.workspaceNavigation)`, "true")
@@ -970,7 +980,16 @@ func TestBrowserFunctional_SettingsNewTaskDraft(t *testing.T) {
 					b.evaluate(`document.querySelector('[data-page-load-error] button').click();'retry'`)
 				}
 				b.waitFor("Settings", `String(!!document.querySelector('#agents-container')&&!document.querySelector('.htmx-settling'))`, "true")
-				if scenario == "browser-back" {
+				if scenario == "denied" {
+					for _, failure := range []struct{ route, status string }{{"/servers", "HTTP 403"}, {"/skills", "HTTP 404"}} {
+						b.click(`#appearance-settings-nav [data-nav-base="` + failure.route + `"]`)
+						b.waitFor("Settings error", `document.querySelector('.htmx-settling,.htmx-swapping') ? '' : document.querySelector('[data-page-load-error] span')?.textContent || ''`, failure.status)
+						if b.evaluate(`String(document.querySelector('#appearance-settings-nav [data-settings-back]').offsetWidth > 0 && !document.querySelector('[data-page-load-error] button'))`) != "true" {
+							t.Fatalf("expected visible Settings Back and no retry after %s", failure.status)
+						}
+					}
+					b.click(`#appearance-settings-nav [data-settings-back]`)
+				} else if scenario == "browser-back" {
 					b.evaluate(`history.back();'back'`)
 				} else {
 					b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)

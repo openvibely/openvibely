@@ -217,9 +217,12 @@ templ TaskListPanel(currentProjectID string) {
             window.isSettingsWorkspaceURL = isSettingsURL;
             // A failed Settings load replaced the workspace. Keep its return URL
             // and let Back fetch it instead of retaining the error screen.
+            function hasSettingsError(main) {
+                var error = (settingsPane || main)?.querySelector(':scope > [data-page-load-error]');
+                return !!error && isSettingsURL(error.dataset.pageLoadError);
+            }
             function showingSettings(main) {
-                var error = (settingsPane || main).querySelector(':scope > [data-page-load-error]');
-                return inSettings || (error && isSettingsURL(error.dataset.pageLoadError));
+                return inSettings || hasSettingsError(main);
             }
             // Keep the workspace connected: its drafts, live subscriptions and
             // virtual transcript remain owned by the original page.
@@ -537,12 +540,14 @@ templ TaskListPanel(currentProjectID string) {
                 var reviewing = !settingsPane && !!changes && !changes.classList.contains('hidden');
                 root.classList.toggle('changes-explorer-active', reviewing);
                 if (window.syncChangesExplorer) window.syncChangesExplorer(reviewing);
-                var settings = appearance || workers || !!document.querySelector('#main-content #servers-container, #main-content #shortcuts-container, #main-content #providers-container, #main-content #agents-container, #main-content #skills-container, #main-content #channels-container, #main-content #organization-container, #main-content #plugin-settings, #main-content #computer-settings-content, #main-content #update-settings-content');
+                var loadedSettings = appearance || workers || !!document.querySelector('#main-content #servers-container, #main-content #shortcuts-container, #main-content #providers-container, #main-content #agents-container, #main-content #skills-container, #main-content #channels-container, #main-content #organization-container, #main-content #plugin-settings, #main-content #computer-settings-content, #main-content #update-settings-content');
                 // Polling fragments also settle here. Only a change of destination
                 // may replace the preference shared with other browser tabs.
-                var settingsVisit = settings ? location.pathname + location.search + location.hash : '';
-                syncSettingsEntry(settings && settingsVisit !== lastSettingsVisit);
+                var settingsVisit = loadedSettings ? location.pathname + location.search + location.hash : '';
+                syncSettingsEntry(loadedSettings && settingsVisit !== lastSettingsVisit);
                 lastSettingsVisit = settingsVisit;
+                // Keep Settings navigation available without remembering a failed section.
+                var settings = loadedSettings || hasSettingsError(document.getElementById('main-content'));
                 var active = reviewing || settings;
                 if (active && !inContextSidebar) {
                     wasCollapsed = root.classList.contains('task-list-collapsed');
