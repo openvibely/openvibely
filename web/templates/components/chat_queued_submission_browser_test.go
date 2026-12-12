@@ -143,3 +143,49 @@ func TestBrowserFunctional_ChatQueuedSubmissionSnapshots(t *testing.T) {
 		})
 	}
 }
+
+func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
+	chrome := testChromePath(t)
+	var rows, live bytes.Buffer
+	input := models.ThreadInput{ID: "initial", TaskID: "task", RunExecutionID: "current", InputMode: models.ThreadInputModeQueued}
+	if err := ChatComposerQueuedInputRowsForTask([]models.ThreadInput{input}, TaskQueuedSteerEndpoint, "task").Render(context.Background(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := TaskThreadLiveEventsScript("task").Render(context.Background(), &live); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/htmx.js":
+			w.Header().Set("Content-Type", "text/javascript")
+			_, _ = w.Write(htmx2011)
+		case "/tasks/task/thread/queued/initial/steer", "/tasks/task/thread/queued/live/steer":
+			if r.Method != http.MethodPost || r.FormValue("expected_turn_id") != "current" || len(r.PostForm) != 0 {
+				t.Errorf("unexpected steering request %s with body %v", r.URL, r.PostForm)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case "/":
+			fmt.Fprint(w, `<!doctype html><script src="/htmx.js"></script><body data-test-result="pending">
+<div id="task-thread-view" data-task-id="task"><form id="task-thread-form">
+<input type="hidden" name="expected_turn_id" value="previous"><textarea name="message">draft</textarea>`+rows.String()+`</form></div>
+<script>window.setPendingInputPreview = () => {}; window.appendPendingThreadInputEditButton = () => {};</script>`+live.String()+`
+<script>
+window.addEventListener('load', async () => {
+  window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_input_queued', task_id:'task', pending_input_id:'live', exec_id:'current'}}));
+  for (const id of ['initial', 'live']) {
+    const button = document.querySelector('#thread-input-' + id + ' button[hx-post*="/steer"]');
+    const result = await new Promise(resolve => {
+      button.addEventListener('htmx:afterRequest', resolve, {once:true});
+      button.click();
+    });
+    if (result.detail.xhr.status !== 204) { document.body.dataset.testResult = 'fail'; return; }
+  }
+  document.body.dataset.testResult = 'pass';
+});</script>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	runHeadlessChromeCDPFixture(t, chrome, srv.URL, "queued steer turn", 1000, 800, 10*time.Second)
+}
