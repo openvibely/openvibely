@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -214,6 +215,8 @@ func testKanbanHeaderSearch(t *testing.T, width int) {
 
 func TestBrowserFunctional_KanbanSearchAfterSettings(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
+	var failures atomic.Int32
+	var updated atomic.Bool
 	projects := []models.Project{{ID: "first", Name: "First"}, {ID: "second", Name: "Second"}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -232,8 +235,15 @@ func TestBrowserFunctional_KanbanSearchAfterSettings(t *testing.T) {
 				{ID: "docs", Title: "Docs", ProjectID: project.ID, Category: models.CategoryBacklog, Status: models.StatusPending},
 			}
 			if r.Header.Get("HX-Request") == "true" {
-				tasks[0].Title = "Profile page"
-				tasks[1].Title = "Login docs"
+				if failures.Load() > 0 {
+					failures.Add(-1)
+					http.Error(w, "Unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				if !updated.Load() {
+					tasks[0].Title = "Profile page"
+					tasks[1].Title = "Login docs"
+				}
 				_ = TasksContent(&project, tasks, nil, nil, "", "").Render(r.Context(), w)
 			} else {
 				_ = Tasks(projects, &project, tasks, nil, nil, "", "").Render(r.Context(), w)
@@ -261,8 +271,31 @@ func TestBrowserFunctional_KanbanSearchAfterSettings(t *testing.T) {
 		b.evaluate(`history.back();'browser back'`)
 		b.waitFor("browser Back restores search", `String(!document.getElementById('settings-retained-workspace') && document.getElementById('kanban-search-input')?.value==='login' && !document.querySelector('.htmx-settling'))`, "true")
 		b.waitFor("browser Back applies search", visible, "docs")
+		retry := func() {
+			b.waitFor("failed board return", `String(!document.querySelector('.htmx-settling') && !!document.querySelector('[data-page-load-error] button:enabled'))`, "true")
+			b.evaluate(`window.previousError=document.querySelector('[data-page-load-error]');window.previousError.querySelector('button').click();'retry'`)
+			b.waitFor("retry replaced error", `String(!window.previousError.isConnected)`, "true")
+		}
 		openSettings()
+		failures.Store(2)
+		b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
+		// A dropped connection uses a direct error swap without HTMX request metadata.
+		b.waitFor("initial board failure", `document.querySelector('[data-page-load-error] span')?.textContent || ''`, "HTTP 503")
+		b.call("Network.enable", map[string]any{}, nil)
+		b.call("Network.setBlockedURLs", map[string]any{"urls": []string{"*/tasks?project_id=first*"}}, nil)
+		retry()
+		b.waitFor("connection failure", `document.querySelector('[data-page-load-error] span')?.textContent || ''`, "Connection failed")
+		b.call("Network.setBlockedURLs", map[string]any{"urls": []string{}}, nil)
+		retry()
+		b.waitFor("second board failure", `document.querySelector('[data-page-load-error] span')?.textContent || ''`, "HTTP 503")
+		updated.Store(true)
+		retry()
+		b.waitFor("retried board restores search", `String(document.getElementById('kanban-search-input')?.value==='login' && !document.querySelector('.htmx-settling'))`, "true")
+		b.waitFor("retried board applies search to fresh results", visible, "login")
+		openSettings()
+		failures.Store(1)
 		b.evaluate(`window.dispatchEvent(new CustomEvent('openvibely-workspace-scope-changed',{detail:{projectID:'second'}}));document.querySelector('[data-settings-back]').click();'switch and return'`)
+		retry()
 		b.waitFor("different project", `String(!document.getElementById('settings-retained-workspace') && document.getElementById('tasks-page')?.dataset.projectId==='second' && !document.querySelector('.htmx-settling'))`, "true")
 		b.waitFor("unfiltered board", visible, "docs,login")
 		b.waitFor("empty search", `document.getElementById('kanban-search-input').value`, "")
