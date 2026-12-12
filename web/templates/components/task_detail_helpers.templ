@@ -1155,6 +1155,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						steerBtn.type = 'button';
 						steerBtn.className = 'btn btn-ghost btn-xs h-6 min-h-0 rounded-md px-2 text-sm font-normal';
 						steerBtn.setAttribute('hx-post', window.taskThreadURL(taskId, '/queued/' + encodeURIComponent(data.pending_input_id) + '/steer', 'expected_turn_id=' + encodeURIComponent(data.exec_id || '')));
+						steerBtn.setAttribute('hx-params', 'none');
 						steerBtn.setAttribute('hx-target', '#thread-input-' + data.pending_input_id);
 						steerBtn.setAttribute('hx-swap', 'outerHTML');
 						steerBtn.setAttribute('data-tooltip-disabled', '');
