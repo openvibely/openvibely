@@ -40,6 +40,14 @@ func TestBrowserFunctional_ModelRefreshLoadsEffectivePreferences(t *testing.T) {
 				if static.ServeAsset(w, r) {
 					return
 				}
+				if r.URL.Path == "/catalog/expired" {
+					http.Redirect(w, r, "/login", http.StatusFound)
+					return
+				}
+				if r.URL.Path == "/login" || r.URL.Path == "/catalog/invalid" {
+					fmt.Fprint(w, `<html><body><form action="/login">Sign in</form></body></html>`)
+					return
+				}
 				if strings.HasPrefix(r.URL.Path, "/catalog/") {
 					configs, defaultID := agents, strings.TrimPrefix(r.URL.Path, "/catalog/")
 					if defaultID == "removed" {
@@ -66,7 +74,7 @@ window.fetch=async(url,opts)=>{
   const snapshot=catalogDefault;
   if(catalogGate)await catalogGate;
   if(failCatalog)return new Response('unavailable',{status:503});
-  return originalFetch('/catalog/'+snapshot);
+  return originalFetch('/catalog/'+snapshot,opts);
  }
  if(path.pathname==='/conversation/model-settings'){
   if(opts?.method==='POST'){writes++;return new Response(null,{status:204});}
@@ -151,7 +159,18 @@ window.fetch=async(url,opts)=>{
   picker.disabled=false;
   await until(()=>effective()==='b','queued refresh after enable');
   assert(message.value==='Unsaved draft'&&search.value==='Work'&&effort.value==='high'&&writes===priorWrites,'retry changed draft or preferences');
-  catalogDefault='a';
+  const cached=picker.parentElement.querySelector('.chat-custom-select-options');
+  for(const invalid of ['expired','invalid']){
+   const cachedHTML=cached.innerHTML;
+   catalogDefault=invalid;
+   testSocket.frame('provider_models_updated',invalid);
+   await until(()=>picker._ovCatalogUpdate.revision===invalid&&picker._ovCatalogUpdate.timer,'retry after '+invalid);
+   assert(cached.innerHTML===cachedHTML&&!picker._ovCatalogUpdate.applied,'accepted login HTML for '+invalid);
+   assert(!picker.disabled&&!panel.hidden&&send.disabled===disabled&&picker.dataset.currentValue==='a','invalid response disrupted composer');
+   catalogDefault='a';
+   await until(()=>picker._ovCatalogUpdate.applied,'valid catalog after '+invalid);
+   assert(effective()==='a'&&message.value==='Unsaved draft'&&effort.value==='high','recovery lost draft or selection');
+  }
   window.ovModelPicker.close(false);
  }
  let releaseFirst;catalogGate=new Promise(resolve=>releaseFirst=resolve);refresh();
