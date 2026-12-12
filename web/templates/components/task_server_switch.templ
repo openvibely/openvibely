@@ -3,15 +3,25 @@ package components
 import templateui "github.com/openvibely/openvibely/web/templates"
 
 templ TaskServerSwitch(taskID, projectID string) {
- <div class="contents" data-task-server-switch data-task-id={ taskID } data-current-server={ composerDestinationServer(projectID) } data-current-server-name={ templateui.ProjectServerName(ctx, projectID) }>
+ <div id={ "task-server-switch-" + taskID } class="contents" data-task-server-switch data-task-id={ taskID } data-current-server={ composerDestinationServer(projectID) } data-current-server-name={ templateui.ProjectServerName(ctx, projectID) }>
   <input type="hidden" name="server_id" value={ composerDestinationServer(projectID) }/>
   <script>
    (()=>{
+    // Polling morphs must retain the populated picker and its selected-server field.
+    // Full navigation still replaces them so listeners bind to the new form.
+    if(window.Idiomorph&&!window._taskServerPickerMorphBound){
+     window._taskServerPickerMorphBound=true;
+     const before=Idiomorph.defaults.callbacks.beforeNodeMorphed;
+     Idiomorph.defaults.callbacks.beforeNodeMorphed=(oldNode,newNode)=>{
+      if(oldNode.id&&oldNode.id===newNode.id&&oldNode.matches?.('[data-task-server-picker], [data-task-server-switch]'))return false;
+      return before?.(oldNode,newNode);
+     };
+    }
     const root=document.querySelector('[data-task-server-switch]');if(!root||root._taskServerSwitchBound)return;root._taskServerSwitchBound=true;
     const form=root.closest('form'),button=form?.querySelector('[data-composer-server]');if(!button)return;
     const field=root.querySelector('[name="server_id"]'), options=button.parentElement.querySelector('.chat-custom-select-options');
     const notify=message=>window.showToast?.(message,'info');
-    const current=root.dataset.currentServer,currentName=root.dataset.currentServerName||(current==='local'?'Local':'Remote server');
+    const current=root.dataset.currentServer,currentName=current==='local'?'Local':root.dataset.currentServerName||'Remote server';
     const pendingKey='ov.task-handoff.'+root.dataset.taskId;let destination=current,servers=[],modelRequest=0,modelsReady=true,submittedText=null;
     async function loadModels(){
      const picker=form.querySelector('.chat-model-select'),field=form.querySelector('[name="agent_id"]');
