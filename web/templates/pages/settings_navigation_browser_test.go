@@ -272,6 +272,66 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 	})
 }
 
+func TestBrowserFunctional_SettingsBackReloadsWaitingWorkspace(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	const taskURL = "/tasks/waiting?project_id=first&tab=chat"
+	for _, tc := range []struct {
+		kind          string
+		readyOnReturn bool
+	}{{"server", true}, {"server", false}, {"repository", true}, {"repository", false}} {
+		kind := tc.kind
+		name := kind + "-ready"
+		if !tc.readyOnReturn {
+			name = kind + "-waiting"
+		}
+		t.Run(name, func(t *testing.T) {
+			var ready atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if static.ServeAsset(w, r) {
+					return
+				}
+				var content templ.Component
+				switch r.URL.Path {
+				case "/tasks/waiting":
+					if ready.Load() {
+						content = templ.Raw(`<div id="connected">Connected</div>`)
+					} else if kind == "repository" {
+						content = layout.RepositoryWaitingContent()
+					} else {
+						content = layout.ServerWaitingContent("Oldmac")
+					}
+				case "/servers":
+					content = templ.Raw(`<div id="servers-container">Servers</div>`)
+				default:
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				if r.Header.Get("HX-Request") != "true" {
+					if err := layout.Base("Waiting", []models.Project{{ID: "first", Name: "First"}}, "first").Render(templ.WithChildren(r.Context(), content), w); err != nil {
+						t.Error(err)
+					}
+				} else if err := content.Render(r.Context(), w); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			runComposerFocusCDP(t, chrome, server.URL+taskURL, "settings-waiting-"+name, func(b *composerFocusCDP) {
+				b.waitFor("waiting workspace", `String(document.readyState==='complete' && !!document.querySelector('[data-`+kind+`-waiting]'))`, "true")
+				b.evaluate(`window.oldWait=document.querySelector('[data-` + kind + `-waiting]');document.querySelector('#appearance-settings-nav [data-nav-base="/servers"]').click();'open settings'`)
+				b.waitFor("settings settled", `String(!!document.querySelector('#servers-container') && document.documentElement.classList.contains('appearance-settings'))`, "true")
+				ready.Store(tc.readyOnReturn)
+				b.evaluate(`window.dispatchEvent(new Event('openvibely-servers-changed'));document.querySelector('[data-settings-back]').click();'back'`)
+				if !tc.readyOnReturn {
+					b.waitFor("fresh offline listener", `String(!window.oldWait.isConnected && !!document.querySelector('[data-`+kind+`-waiting]') && !window.openVibelyNavigationSelectionURL())`, "true")
+					ready.Store(true)
+					b.evaluate(`window.dispatchEvent(new Event('openvibely-servers-changed'));'reconnected'`)
+				}
+				b.waitFor("original destination ready", `String(!!document.querySelector('#connected'))+'|'+location.pathname+location.search`, "true|"+taskURL)
+			})
+		})
+	}
+}
+
 // Outside clicks dismiss the shared picker before navigation handlers run.
 // A second click navigates, and retained composers remain usable.
 func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
