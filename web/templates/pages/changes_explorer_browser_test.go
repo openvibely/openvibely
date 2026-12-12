@@ -47,7 +47,7 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 	var metadataChanged atomic.Bool
 	largeDiff := diff
 	for i := 0; i < 350; i++ {
-		largeDiff += fmt.Sprintf("diff --git a/extra%d.txt b/extra%d.txt\n--- a/extra%d.txt\n+++ b/extra%d.txt\n@@ -0,0 +1 @@\n+extra file %d\n", i, i, i, i, i)
+		largeDiff += fmt.Sprintf("diff --git a/zextra%03d.txt b/zextra%03d.txt\n--- a/zextra%03d.txt\n+++ b/zextra%03d.txt\n@@ -0,0 +1 @@\n+extra file %d\n", i, i, i, i, i)
 	}
 	currentDiff := func() string {
 		if cleared.Load() {
@@ -317,27 +317,27 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.waitFor("desktop explorer loads next page on scroll", `String(document.querySelectorAll('[data-explorer-path]').length===300 && explorerHost.scrollTop>0)`, "true")
 		b.waitFor("desktop pagination preserves keyboard focus", `String(document.activeElement===focusedFile && focusedFile.isConnected)`, "true")
 		b.evaluate(`var panel=document.querySelector('#diff-content-inline:not(.hidden),#diff-content-split:not(.hidden)');var card=panel.querySelector('[id$="-330"]');var scroller=document.getElementById('tab-changes');scroller.scrollTop+=card.getBoundingClientRect().top-scroller.getBoundingClientRect().top-parseFloat(document.getElementById('diff-viewer').style.getPropertyValue('--diff-toolbar-height'));'scroll to unlisted file'`)
-		b.waitFor("scroll reveals current file beyond pagination", `String((()=>{var row=document.querySelector('[data-explorer-path="extra328.txt"]');if(!row || row.getAttribute('aria-current')!=='page')return false;var rect=row.getBoundingClientRect(),host=explorerHost.getBoundingClientRect();return rect.top>=host.top-1 && rect.bottom<=host.bottom+1})())`, "true")
+		b.waitFor("scroll reveals current file beyond pagination", `String((()=>{var row=document.querySelector('[data-explorer-path="zextra328.txt"]');if(!row || row.getAttribute('aria-current')!=='page')return false;var rect=row.getBoundingClientRect(),host=explorerHost.getBoundingClientRect();return rect.top>=host.top-1 && rect.bottom<=host.bottom+1})())`, "true")
 		b.evaluate(`window.setChangesExplorerSearch('no-matching-file');'filter out current file'`)
 		b.waitFor("search can exclude current file", `String(!document.querySelector('[data-explorer-path]') && window.getChangesExplorerSearch()==='no-matching-file')`, "true")
 		b.evaluate(`window.setChangesExplorerSearch('');'clear search without scrolling diff'`)
-		b.waitFor("clearing search restores current row beyond first page", `String((()=>{var row=document.querySelector('[data-explorer-path="extra328.txt"]');if(!row || row.getAttribute('aria-current')!=='page')return false;var rect=row.getBoundingClientRect(),host=explorerHost.getBoundingClientRect();return rect.top>=host.top-1 && rect.bottom<=host.bottom+1})())`, "true")
+		b.waitFor("clearing search restores current row beyond first page", `String((()=>{var row=document.querySelector('[data-explorer-path="zextra328.txt"]');if(!row || row.getAttribute('aria-current')!=='page')return false;var rect=row.getBoundingClientRect(),host=explorerHost.getBoundingClientRect();return rect.top>=host.top-1 && rect.bottom<=host.bottom+1})())`, "true")
 		b.evaluate(`explorerHost.scrollTop=explorerHost.scrollHeight;'scroll final page'`)
 		b.waitFor("explorer loads final partial page", `String(document.querySelectorAll('[data-explorer-path]').length===352)`, "true")
 		b.evaluate(`var input=document.querySelector('.explorer-search');input.value='extra349';input.dispatchEvent(new Event('input'));'search unloaded file'`)
-		b.waitFor("search beyond old limit", `String(document.querySelectorAll('[data-explorer-path]').length===1 && !!document.querySelector('[data-explorer-path="extra349.txt"]'))`, "true")
-		b.evaluate(`document.querySelector('[data-explorer-path="extra349.txt"]').click();'open distant file'`)
+		b.waitFor("search beyond old limit", `String(document.querySelectorAll('[data-explorer-path]').length===1 && !!document.querySelector('[data-explorer-path="zextra349.txt"]'))`, "true")
+		b.evaluate(`document.querySelector('[data-explorer-path="zextra349.txt"]').click();'open distant file'`)
 		b.waitFor("distant file loads", `String(!!document.querySelector('#diff-file-351 .diff-line-content, #diff-file-split-351 .diff-line-content'))`, "true")
 		b.waitFor("navigation leaves intervening files unloaded", `String(document.querySelectorAll('#diff-viewer .diff-file-card').length<40 && document.querySelectorAll('#diff-viewer .diff-file-slot').length>300)`, "true")
 		for _, mode := range []string{"split", "inline"} {
-			b.evaluate(fmt.Sprintf(`switchDiffView(%q,false);document.querySelector('[data-explorer-path="extra349.txt"]').click();'navigate short final file'`, mode))
+			b.evaluate(fmt.Sprintf(`switchDiffView(%q,false);document.querySelector('[data-explorer-path="zextra349.txt"]').click();'navigate short final file'`, mode))
 			b.waitFor(mode+" final file loaded", `String(!!document.querySelector('#diff-content-`+mode+` [id$="-351"] .diff-line-content'))`, "true")
 			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('scroll tracking settled'))))`)
-			b.waitFor(mode+" bottom-limited navigation keeps highlight", `String((()=>{var row=document.querySelector('[data-explorer-path="extra349.txt"]'),scroller=document.getElementById('tab-changes'),card=document.querySelector('#diff-content-`+mode+` [id$="-351"]');return row.getAttribute('aria-current')==='page' && scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<=1 && card.getBoundingClientRect().top>scroller.getBoundingClientRect().top+parseFloat(document.getElementById('diff-viewer').style.getPropertyValue('--diff-toolbar-height'))})())`, "true")
+			b.waitFor(mode+" bottom-limited navigation keeps highlight", `String((()=>{var row=document.querySelector('[data-explorer-path="zextra349.txt"]'),scroller=document.getElementById('tab-changes'),card=document.querySelector('#diff-content-`+mode+` [id$="-351"]');return row.getAttribute('aria-current')==='page' && scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<=1 && card.getBoundingClientRect().top>scroller.getBoundingClientRect().top+parseFloat(document.getElementById('diff-viewer').style.getPropertyValue('--diff-toolbar-height'))})())`, "true")
 			b.evaluate(`window.setChangesExplorerSearch('');'clear search at bottom'`)
-			b.waitFor(mode+" bottom selection survives tree rebuild", `String(document.querySelector('[data-explorer-path="extra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
+			b.waitFor(mode+" bottom selection survives tree rebuild", `String(document.querySelector('[data-explorer-path="zextra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
 			b.evaluate(`document.getElementById('tab-changes').scrollTop-=200;'scroll away from final file'`)
-			b.waitFor(mode+" scrolling away resumes tracking", `String(!!document.querySelector('[data-explorer-path][aria-current="page"]') && document.querySelector('[data-explorer-path][aria-current="page"]').dataset.explorerPath!=='extra349.txt')`, "true")
+			b.waitFor(mode+" scrolling away resumes tracking", `String(!!document.querySelector('[data-explorer-path][aria-current="page"]') && document.querySelector('[data-explorer-path][aria-current="page"]').dataset.explorerPath!=='zextra349.txt')`, "true")
 		}
 		b.evaluate(`toggleAllDiffFiles(false);switchDiffView('inline',false);'collapse across layouts'`)
 		b.waitFor("unvisited files remain collapsed", `String(document.getElementById('diff-file-200').hasAttribute('data-collapsed') && !document.querySelector('#diff-file-200 .diff-line-content'))`, "true")
