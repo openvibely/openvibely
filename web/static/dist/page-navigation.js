@@ -39,12 +39,12 @@
             detail.target.setAttribute('data-page-loading', '');
         }
     });
-    // Only explicit task page requests get a retry screen. Automatic moves and
+    // Only explicit task page requests get an error screen. Automatic moves and
     // workspace restoration have their own recovery and draft handling.
     function taskLoadError(detail) {
         const {target, xhr, requestConfig} = detail;
         if (target?.id !== 'main-content' || xhr !== currentPageRequest || requestConfig?.verb !== 'get' ||
-            xhr._ovOwnsRecovery || xhr.status === 401 || xhr.status === 403) return;
+            xhr._ovOwnsRecovery || xhr.status === 401) return;
         const url = new URL(detail.pathInfo?.finalRequestPath || requestConfig.path, location.href);
         const id = url.pathname.match(/^\/tasks\/([^/]+)$/)?.[1];
         if (url.origin !== location.origin || !id || id === 'new' || id === 'sidebar') return;
@@ -60,7 +60,7 @@
                 <path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3ZM12 9v4m0 4h.01"/>
             </svg>
             <p class="font-medium"></p>
-            <p class="text-sm opacity-60">The task is temporarily unavailable. Try again in a moment.</p>
+            <p class="text-sm opacity-60"></p>
             <button type="button" class="btn btn-ghost btn-sm" title="Retry loading this task" aria-label="Retry loading this task" hx-target="#main-content" hx-swap="innerHTML" hx-disabled-elt="this">
                 <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
@@ -71,8 +71,19 @@
         heading.textContent = title ? `Couldn’t load “${title}”` : 'Couldn’t load this task';
         panel.dataset.openvibelyPageTitle = heading.textContent + ' - OpenVibely';
         const retry = panel.querySelector('button');
-        retry.setAttribute('hx-get', url.pathname + url.search);
-        retry.setAttribute('hx-replace-url', 'true');
+        const message = panel.querySelector('p + p');
+        if (xhr.status === 403 || xhr.status === 404) {
+            message.textContent = xhr.status === 403
+                ? 'You don’t have permission to view this task.'
+                : 'This task could not be found. It may have been deleted or moved.';
+            retry.remove();
+        } else {
+            message.textContent = xhr.status
+                ? 'The task is temporarily unavailable. Try again in a moment.'
+                : 'Couldn’t connect. Check your connection and try again.';
+            retry.setAttribute('hx-get', url.pathname + url.search);
+            retry.setAttribute('hx-replace-url', 'true');
+        }
         panel.querySelector('span').textContent = xhr.status ? `HTTP ${xhr.status}` : 'Connection failed';
         return {html: panel.outerHTML, url};
     }
@@ -145,6 +156,9 @@
             const failure = taskLoadError(detail);
             if (!failure) return;
             detail.shouldSwap = true;
+            // Permission denials normally suppress swaps. A task page must
+            // replace the previous conversation even with HX-Reswap: none.
+            if (detail.xhr.status === 403) detail.swapOverride = 'innerHTML';
             detail.serverResponse = failure.html;
             detail._ovTaskLoadError = true;
         }

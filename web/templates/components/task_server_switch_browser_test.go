@@ -312,7 +312,7 @@ func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
 	if err := TaskServerSwitch(source, "local-project").Render(context.Background(), &switcher); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"control", "delayedMove", "delayedSend", "failedSelection"} {
+	for _, mode := range []string{"control", "delayedMove", "delayedSend", "failedSelection", "deniedSelection"} {
 		t.Run(mode, func(t *testing.T) {
 			delayedSend := mode == "delayedSend"
 			wantRequests := int32(1)
@@ -352,6 +352,11 @@ func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
 					case <-r.Context().Done():
 						return
 					case <-time.After(5 * time.Second):
+					}
+					if mode == "deniedSelection" {
+						w.Header().Set("HX-Reswap", "none")
+						http.Error(w, "denied", http.StatusForbidden)
+						return
 					}
 					if mode == "failedSelection" {
 						http.Error(w, "unavailable", http.StatusServiceUnavailable)
@@ -396,13 +401,13 @@ window.addEventListener('load',async()=>{try{
  await wait(()=>document.querySelector('#chosen,#moved,[data-task-load-error]'));
  if(%t){
   emit();
-  if(root.isConnected||!document.querySelector('[data-task-load-error] button')||location.pathname!==document.getElementById('other').getAttribute('hx-get'))throw Error('failed Task B did not replace the outgoing panel');
+  if(root.isConnected||!document.querySelector('[data-task-load-error]')||!!document.querySelector('[data-task-load-error] button')!==%t||location.pathname!==document.getElementById('other').getAttribute('hx-get'))throw Error('failed Task B did not replace the outgoing panel');
  }else if(!document.getElementById('chosen'))throw Error('Task A displaced Task B');
  if(aborts.length!==(delayedSend?0:1))throw Error('unexpected canceled requests: '+aborts.join(', '));
  if(warnings.length)throw Error('false warning: '+warnings.join(', '));
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
-</script>`, other, switcher.String(), delayedSend, moved, moved, mode != "control", mode == "failedSelection")
+</script>`, other, switcher.String(), delayedSend, moved, moved, mode != "control", mode == "failedSelection" || mode == "deniedSelection", mode == "failedSelection")
 				default:
 					http.NotFound(w, r)
 				}
