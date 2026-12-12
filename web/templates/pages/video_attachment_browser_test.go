@@ -85,3 +85,46 @@ func TestBrowserFunctional_VideoAttachmentPreviewStableLayout(t *testing.T) {
 		b.waitFor("unsupported video keeps compact fallback", `String(!!thumb.error && thumb.style.opacity==='0' && Math.abs(card.getBoundingClientRect().height-before.height)<1 && !!card.querySelector('.attachment-video-play'))`, "true")
 	})
 }
+
+func TestBrowserFunctional_PublishedVideoTaskPreview(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/events/ws":
+			serveBrowserLiveFixture(w, r, nil)
+		case "/files/abc123":
+			if r.URL.Query().Get("project_id") != "project" {
+				http.NotFound(w, r)
+				return
+			}
+			if r.URL.Query().Has("metadata") {
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, `{"file_name":"clip.webm","media_type":"video/webm"}`)
+			} else if r.URL.Query().Has("raw") {
+				http.ServeFile(w, r, "testdata/video-preview.webm")
+			}
+		case "/":
+			child := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+				if err := components.ChatAutoScrollScript().Render(ctx, w); err != nil {
+					return err
+				}
+				_, err := io.WriteString(w, `<div id="task-thread-messages" data-chat-transcript><div id="response"></div></div>`)
+				return err
+			})
+			_ = layout.Base("Video", nil, "project").Render(templ.WithChildren(r.Context(), child), w)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL, "published-video", func(b *composerFocusCDP) {
+		b.waitFor("renderer ready", `String(document.readyState==='complete' && !!window.renderLiveChatContent)`, "true")
+		b.evaluateAwait(`(async()=>{await renderLiveChatContent(document.querySelector('#response'),'[Watch the animation](/files/abc123?project_id=project)',true,true);return 'ready'})()`)
+		b.waitFor("published frame", `String((()=>{const v=document.querySelector('#response a video');return !!v && v.readyState>=2 && v.paused && v.playsInline && v.currentTime>0 && v.getBoundingClientRect().width>0})())`, "true")
+		b.click("#response a video")
+		b.waitFor("full video starts at beginning", `String((()=>{const v=document.querySelector('#image-gallery[open] video[controls]');return !!v && v.readyState>=1 && v.currentTime===0})())`, "true")
+	})
+}
