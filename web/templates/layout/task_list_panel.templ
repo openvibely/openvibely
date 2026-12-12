@@ -206,6 +206,7 @@ templ TaskListPanel(currentProjectID string) {
             var settingsPane = null;
             var retainedScroll = [];
             var retainedBoardSearch = null;
+            var pendingBoardSearch = null;
             var taskView = null;
             var settingsRequest = null;
             function isSettingsURL(value) {
@@ -382,9 +383,20 @@ templ TaskListPanel(currentProjectID string) {
             // Update ownership only when content actually swaps or is restored.
             var mountedProject = workspaceProject(document.getElementById('task-list-groups').getAttribute('hx-get'));
             document.addEventListener('htmx:afterSwap', function(event) {
-                if (event.detail.target?.id !== 'main-content') return;
+                // Direct htmx.swap on connection errors has no request metadata.
+                var main = event.detail.target || event.target;
+                if (main?.id !== 'main-content') return;
                 var url = event.detail.xhr?.responseURL || (window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href);
                 mountedProject = workspaceProject(url);
+                // Carry a failed Settings return only through its own Retry button.
+                var search = pendingBoardSearch;
+                pendingBoardSearch = null;
+                if (!search) return;
+                var retry = main.querySelector(':scope > [data-page-load-error] button');
+                if (retry) retry._boardSearch = search;
+                else if (event.detail.requestConfig?.elt?._boardSearch && main.querySelector('#tasks-page')) {
+                    document.dispatchEvent(new CustomEvent('openvibely:workspace-restored', {detail:{boardSearch:search}}));
+                }
             });
             document.addEventListener('htmx:historyRestore', function() {
                 mountedProject = workspaceProject(location.href);
@@ -414,6 +426,10 @@ templ TaskListPanel(currentProjectID string) {
             // Capture the outgoing workspace before cached thread navigation can
             // synchronously swap the DOM and change inSettings during this event.
             document.addEventListener('htmx:beforeRequest', function(e) {
+                if (e.detail.target?.id === 'main-content') {
+                    var source = e.detail.elt;
+                    pendingBoardSearch = source?.dataset?.settingsReturn === 'true' ? retainedBoardSearch : source?._boardSearch;
+                }
                 if (e.detail.target?.id === 'main-content' && isSettingsURL(e.detail.requestConfig?.path || location.href)) settingsRequest = e.detail.xhr;
                 if (e.detail.target && e.detail.target.id === 'main-content' && !showingSettings(e.detail.target)) {
                     if (e.detail.elt?.dataset.workspaceHistoryNavigation !== 'true') {
