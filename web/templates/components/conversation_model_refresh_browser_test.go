@@ -73,7 +73,7 @@ window.fetch=async(url,opts)=>{
   catalogRequests++;
   const snapshot=catalogDefault;
   if(catalogGate)await catalogGate;
-  if(failCatalog)return new Response('unavailable',{status:503});
+  if(failCatalog)return new Response('unavailable',{status:503,headers:failCatalog==='temporary'?{}:{'Retry-After':'121'}});
   return originalFetch('/catalog/'+snapshot,opts);
  }
  if(path.pathname==='/conversation/model-settings'){
@@ -82,7 +82,7 @@ window.fetch=async(url,opts)=>{
   const selected=path.searchParams.get('agent_id')||'a';
   const effective=selected==='default'?(catalogDefault==='removed'?'b':catalogDefault):selected;
   const data={agent_id:selected,...saved[effective]};
-  if(failNext){failNext=false;return new Response('unavailable',{status:503});}
+  if(failNext){failNext=false;return new Response('unavailable',{status:503,headers:{'Retry-After':'121'}});}
   if(gate)await gate;
   return new Response(JSON.stringify(data));
  }
@@ -131,8 +131,23 @@ window.fetch=async(url,opts)=>{
   testSocket.frame('ready',{provider_catalog_revision:'three'});
   await until(()=>picker.parentElement.querySelector('li[data-value="default"]').dataset.pickerEffectiveId==='a','missed catalog change');
   const effective=()=>picker.parentElement.querySelector('li[data-value="default"]').dataset.pickerEffectiveId;
+  // Stall one catalog request even after abort, as a desktop bridge can do.
+  const http=window.openVibelyHTTP, normalFetch=window.fetch;
+  let stalledSignal;
+  window.openVibelyHTTP=(url,opts)=>http(url,{...opts,timeoutMs:250});
+  window.fetch=(url,opts)=>{
+   if(!stalledSignal&&String(url).startsWith('/conversation/model-options')){
+    stalledSignal=opts.signal;
+    return new Promise(()=>{});
+   }
+   return normalFetch(url,opts);
+  };
+  testSocket.frame('provider_models_updated','stall');
+  await until(()=>stalledSignal?.aborted,'cancel stalled request');
+  await until(()=>picker._ovCatalogUpdate.applied,'recover stalled request');
+  window.openVibelyHTTP=http;window.fetch=normalFetch;
   const beforeFailure=catalogRequests;
-  failCatalog=true;catalogDefault='b';
+  failCatalog='temporary';catalogDefault='b';
   testSocket.frame('provider_models_updated','four');
   await until(()=>catalogRequests===beforeFailure+1,'first failed refresh');
   assert(effective()==='a'&&!picker.disabled&&!panel.hidden&&send.disabled===disabled,'failure disrupted cached models');
@@ -142,29 +157,29 @@ window.fetch=async(url,opts)=>{
   const beforeOutage=catalogRequests;
   failCatalog=true;catalogDefault='a';
   testSocket.frame('provider_models_updated','five');
-  for(let i=0;i<450&&catalogRequests<beforeOutage+4;i++)await wait();
-  assert(catalogRequests===beforeOutage+4&&effective()==='b','expected three retries during outage');
-  await new Promise(resolve=>setTimeout(resolve,150));
-  assert(!picker._ovCatalogUpdate.running,'retries did not stop');
+  await until(()=>picker._ovCatalogUpdate.revision==='five'&&!picker._ovCatalogUpdate.running,'server requested a wait beyond deadline');
+  assert(catalogRequests===beforeOutage+1&&effective()==='b','ignored Retry-After during outage');
   failCatalog=false;
   const offline=testSocket;offline.onclose();
   await until(()=>testSocket!==offline,'outage reconnect');
   testSocket.frame('ready',{provider_catalog_revision:'five'});
   await until(()=>effective()==='a','recover same revision on reconnect');
-  assert(catalogRequests===beforeOutage+5,'duplicate reconnect request');
+  assert(catalogRequests===beforeOutage+2,'duplicate reconnect request');
   picker.disabled=true;catalogDefault='b';
   testSocket.frame('provider_models_updated','six');
   await new Promise(resolve=>setTimeout(resolve,180));
-  assert(catalogRequests===beforeOutage+5,'fetched while disabled');
+  assert(catalogRequests===beforeOutage+2,'fetched while disabled');
   picker.disabled=false;
   await until(()=>effective()==='b','queued refresh after enable');
   assert(message.value==='Unsaved draft'&&search.value==='Work'&&effort.value==='high'&&writes===priorWrites,'retry changed draft or preferences');
   const cached=picker.parentElement.querySelector('.chat-custom-select-options');
   for(const invalid of ['expired','invalid']){
    const cachedHTML=cached.innerHTML;
+   const beforeInvalid=catalogRequests;
    catalogDefault=invalid;
    testSocket.frame('provider_models_updated',invalid);
-   await until(()=>picker._ovCatalogUpdate.revision===invalid&&picker._ovCatalogUpdate.timer,'retry after '+invalid);
+   await until(()=>catalogRequests===beforeInvalid+1,'request for '+invalid);
+   await new Promise(resolve=>setTimeout(resolve,150));
    assert(cached.innerHTML===cachedHTML&&!picker._ovCatalogUpdate.applied,'accepted login HTML for '+invalid);
    assert(!picker.disabled&&!panel.hidden&&send.disabled===disabled&&picker.dataset.currentValue==='a','invalid response disrupted composer');
    catalogDefault='a';

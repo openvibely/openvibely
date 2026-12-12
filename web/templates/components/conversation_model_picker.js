@@ -117,19 +117,14 @@
     return url.pathname + url.search;
   }
   async function requestFavorites(payload, endpoint = favoritesURL()) {
-    const response = await fetch(
-      endpoint,
-      payload
-        ? {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          }
-        : undefined,
-    );
-    if (!response.ok)
-      throw Error("Could not save favorites. Reopen the picker to retry.");
-    return response.json();
+    return window.openVibelyHTTP(endpoint, {
+      ...(payload && {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }),
+      read: response => response.json(),
+    }).catch(() => { throw Error("Could not save favorites. Reopen the picker to retry."); });
   }
   async function loadFavorites() {
     const token = ++favoritesLoadToken;
@@ -331,19 +326,30 @@
           service_tier: tiers[id] || "",
         };
     }
-    const response = await fetch(settingsEndpoint(btn), {
-      method: "POST",
+    await writeSettings(settingsEndpoint(btn), {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ agent_id: selected, import_only: true, overrides }),
-    });
-    if (!response.ok)
-      throw await settingsError(
-        response,
-        "Could not migrate model settings. Reopen the picker to retry.",
-      );
+    }, "Could not migrate model settings. Reopen the picker to retry.");
     try {
       keys.forEach((k) => localStorage.removeItem(k));
     } catch (_) {}
+  }
+  async function writeSettings(endpoint, options, fallback) {
+    try {
+      await window.openVibelyHTTP(endpoint, {
+        ...options, method: "POST", read: () => undefined,
+        readError: response => settingsError(response, fallback),
+      });
+    } catch (error) {
+      throw error.toastOnly ? error : Error(fallback);
+    }
+  }
+  async function readSettings(url, fallback) {
+    try {
+      return await window.openVibelyHTTP(url, {read: response => response.json()});
+    } catch {
+      throw Error(fallback);
+    }
   }
   function save(btn) {
     const s = state(btn);
@@ -357,14 +363,7 @@
       reasoning_effort: field(btn).value,
       service_tier: tierField(btn)?.value || "",
     });
-    const request = () =>
-      fetch(endpoint, { method: "POST", body }).then(async (r) => {
-        if (!r.ok)
-          throw await settingsError(
-            r,
-            "Could not save model settings. Try again.",
-          );
-      });
+    const request = () => writeSettings(endpoint, {body}, "Could not save model settings. Try again.");
     s.pending = (s.pending || Promise.resolve()).catch(() => {}).then(request);
     s.pending.then(
       () => {
@@ -407,10 +406,7 @@
       if (initial) await importLegacyPreferences(btn);
       const url = new URL(endpoint, window.location.href);
       if (!initial) url.searchParams.set("agent_id", m.id);
-      const response = await fetch(url.pathname + url.search);
-      if (!response.ok)
-        throw Error("Could not load effort. Reopen the picker to retry.");
-      const data = await response.json();
+      const data = await readSettings(url.pathname + url.search, "Could not load effort. Reopen the picker to retry.");
       if (initial && data.agent_id !== undefined) {
         let selected = options(btn).find((item) => item.id === data.agent_id);
         if (!selected && data.agent_id && data.agent_id !== "auto" && data.agent_id !== "default") {
@@ -1008,20 +1004,18 @@
   }
   // Settings retains the composer DOM, including its original model options.
   // Refresh only the catalog so drafts and per-model preferences survive.
-  function refreshBackgroundCatalog(btn, {revision, reconnect}) {
+  function refreshBackgroundCatalog(btn, {revision}) {
     const project = modelProject(btn);
     // The socket describes this server only. A remote destination owns its catalog.
     if (!project || /^r-[a-f0-9]{16}-/.test(project)) return;
     const previous = btn._ovCatalogUpdate;
     if (revision !== undefined && previous?.project === project &&
         previous.revision === revision) {
-      if (previous.applied || (previous.running && !(reconnect && previous.timer))) return;
+      if (previous.applied || previous.running) return;
     }
-    clearTimeout(previous?.timer);
     previous?.observer?.disconnect();
     const update = {project, revision, running: true};
     btn._ovCatalogUpdate = update;
-    const delays = [1000, 2000, 4000];
     const currentUpdate = () => btn._ovCatalogUpdate === update &&
       btn.isConnected && project === modelProject(btn);
     function waitForEnable() {
@@ -1033,7 +1027,6 @@
       update.observer.observe(btn, {attributeFilter: ["disabled"]});
     }
     async function attempt() {
-      update.timer = null;
       const pending = state(btn);
       if (pending?.catalogLoading) await pending.catalogReady;
       if (!currentUpdate()) return;
@@ -1044,11 +1037,7 @@
         : await refreshModelCatalog(btn, project, true);
       if (!currentUpdate()) return;
       if (btn.disabled) return waitForEnable();
-      if (loaded) update.applied = true;
-      else if (delays.length) {
-        update.timer = setTimeout(attempt, delays.shift());
-        return;
-      }
+      update.applied = !!loaded;
       update.running = false;
     }
     attempt();
@@ -1129,22 +1118,31 @@
     if (btn.dataset.currentValue) params.set("current_id", btn.dataset.currentValue);
     return params;
   }
-  async function fetchModelOptions(params, errorMessage) {
-    const response = await fetch("/conversation/model-options?" + params, {redirect: "error"});
-    if (!response.ok || response.redirected) throw Error(errorMessage);
-    // ComposerModelOptions always includes Auto and Default, even with no providers.
-    // Validate the detached fragment before replacing any usable cached options.
-    const template = document.createElement("template");
-    template.innerHTML = await response.text();
-    const items = template.content.children;
-    if (items[0]?.dataset.value !== "auto" || items[1]?.dataset.value !== "default" ||
-        !Array.from(items).every(item => item.matches("li[data-value]"))) {
+  async function fetchModelOptions(params, errorMessage, signal) {
+    try {
+      return await window.openVibelyHTTP("/conversation/model-options?" + params, {
+        signal, redirect: "error",
+        async read(response) {
+          // Even an empty catalog includes Auto and Default. Validate before replacing cached options.
+          const template = document.createElement("template");
+          template.innerHTML = await response.text();
+          const items = template.content.children;
+          if (response.redirected || items[0]?.dataset.value !== "auto" || items[1]?.dataset.value !== "default" ||
+              !Array.from(items).every(item => item.matches("li[data-value]"))) {
+            throw Object.assign(Error(errorMessage), {retryable: true});
+          }
+          return template.content;
+        },
+      });
+    } catch {
       throw Error(errorMessage);
     }
-    return template.content;
   }
   async function refreshModelCatalog(btn, project, background = false) {
     const s = state(btn);
+    btn._ovCatalogController?.abort();
+    const controller = new AbortController();
+    btn._ovCatalogController = controller;
     const token = (btn._ovCatalogToken || 0) + 1;
     btn._ovCatalogToken = token;
     const container = btn.parentElement.querySelector(
@@ -1153,7 +1151,7 @@
     try {
       const requested = btn.dataset.currentValue;
       const params = catalogParams(btn, project);
-      const incoming = await fetchModelOptions(params, "Could not refresh models. Reopen the picker to retry.");
+      const incoming = await fetchModelOptions(params, "Could not refresh models. Reopen the picker to retry.", controller.signal);
       if (
         !btn.isConnected ||
         token !== btn._ovCatalogToken ||
@@ -1551,10 +1549,7 @@
               throw Error("Could not resolve the selected model. Please retry sending.");
             const url = new URL(snapshotEndpoint, window.location.href);
             url.searchParams.set("agent_id", payload.modelID);
-            const response = await fetch(url.pathname + url.search);
-            if (!response.ok)
-              throw Error("Could not load preferences for the selected model. Please retry sending.");
-            const preferences = await response.json();
+            const preferences = await readSettings(url.pathname + url.search, "Could not load preferences for the selected model. Please retry sending.");
             if (
               catalogProject !== modelProject(btn) ||
               effectiveKey !== window.ovModelPicker.modelKey(btn, payload.modelID) ||
