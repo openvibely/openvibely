@@ -103,7 +103,9 @@ templ ChangesExplorerScript() {
         function includePathPage(path) {
             var query = search.value.trim().toLowerCase();
             var matching = query ? files.filter(function(file) { return file.path.toLowerCase().includes(query); }) : files;
-            var index = matching.findIndex(function(file) { return file.path === path; });
+            // Folder paths end in '/' and appear with their first matching file.
+            var folder = path.endsWith('/');
+            var index = matching.findIndex(function(file) { return folder ? file.path.startsWith(path) : file.path === path; });
             if (index < shownLimit) return false;
             shownLimit = Math.ceil((index + 1) / pageSize) * pageSize;
             return true;
@@ -270,14 +272,16 @@ templ ChangesExplorerScript() {
                     var bounds = host.getBoundingClientRect(), rect = focused.getBoundingClientRect();
                     if (rect.bottom > bounds.top && rect.top < bounds.bottom) offset = rect.top - bounds.top;
                 }
-                // Insertions can push the focused file onto the next page.
-                if (focused && focused.dataset.explorerPath) includePathPage(focused.dataset.explorerPath);
+                // Include the focused row before rebuilding, even if it changed pages.
+                var folder = focused && focused.matches('summary');
+                var path = focused && (folder ? focused.parentElement.dataset.folder : focused.dataset.explorerPath);
+                if (path) includePathPage(path);
                 render();
                 var target = null;
-                if (focused) {
-                    target = focused.matches('summary')
-                        ? tree.querySelector('[data-folder="' + CSS.escape(focused.parentElement.dataset.folder) + '"] > summary')
-                        : tree.querySelector('[data-explorer-path="' + CSS.escape(focused.dataset.explorerPath) + '"]');
+                if (path) {
+                    target = folder
+                        ? tree.querySelector('[data-folder="' + CSS.escape(path) + '"] > summary')
+                        : tree.querySelector('[data-explorer-path="' + CSS.escape(path) + '"]');
                 }
                 if (activeTree && host) {
                     if (target && offset !== null) {
