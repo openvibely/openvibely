@@ -221,51 +221,68 @@ window.addEventListener('load',async()=>{try{
 }
 
 func TestBrowserFunctional_TaskMoveRedirectPreservesPasteDraft(t *testing.T) {
-	chrome := testChromePath(t)
-	const id = "494a8c18085c05111292205cc86e1aa1"
-	const oldID = "r-713d761760b93621-" + id
-	var source, destination bytes.Buffer
-	for taskID, buffer := range map[string]*bytes.Buffer{oldID: &source, id: &destination} {
-		if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: taskID, ProjectID: "project", AllowTaskServerMove: true}).Render(context.Background(), buffer); err != nil {
-			t.Fatal(err)
-		}
-	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if static.ServeAsset(w, r) {
-			return
-		}
-		switch r.URL.Path {
-		case "/tasks/" + oldID:
-			w.Header().Set("HX-Location", `{"path":"/tasks/`+id+`?tab=chat","target":"#main-content","swap":"innerHTML"}`)
-			w.Header().Set("HX-Reswap", "none")
-		case "/tasks/" + id:
-			fmt.Fprint(w, destination.String())
-		case "/send":
-			t.Error("recovery submitted a message")
-		default:
-			fmt.Fprintf(w, `<!doctype html><body data-test-result="pending"><script src="/static/vendor/htmx.min.js"></script><script>window.fetch=async()=>new Response('<select data-project-catalog-servers></select>');</script><div id="messages"></div><main id="main-content">%s<a id="old-link" href="/tasks/%s" hx-get="/tasks/%s" hx-target="#main-content">Open task</a></main><script>
+	for _, mode := range []string{"redirect", "event"} {
+		t.Run(mode, func(t *testing.T) {
+			chrome := testChromePath(t)
+			const id = "494a8c18085c05111292205cc86e1aa1"
+			const oldID = "r-713d761760b93621-" + id
+			var source, destination bytes.Buffer
+			for taskID, buffer := range map[string]*bytes.Buffer{oldID: &source, id: &destination} {
+				if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: taskID, ProjectID: "project", AllowTaskServerMove: true}).Render(context.Background(), buffer); err != nil {
+					t.Fatal(err)
+				}
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if static.ServeAsset(w, r) {
+					return
+				}
+				switch r.URL.Path {
+				case "/tasks/" + oldID:
+					w.Header().Set("HX-Location", `{"path":"/tasks/`+id+`?tab=chat","target":"#main-content","swap":"innerHTML"}`)
+					w.Header().Set("HX-Reswap", "none")
+				case "/tasks/" + id:
+					fmt.Fprint(w, destination.String())
+				case "/send":
+					t.Error("recovery submitted a message")
+				default:
+					fmt.Fprintf(w, `<!doctype html><body data-test-result="pending"><script src="/static/vendor/htmx.min.js"></script><script>window.fetch=async()=>new Response('<select data-project-catalog-servers></select>');</script><div id="messages"></div><main id="main-content">%s<a id="old-link" href="/tasks/%s" hx-get="/tasks/%s" hx-target="#main-content">Open task</a></main><script>
 window.addEventListener('load',async()=>{try{
  const input=document.getElementById('message');input.value='typed draft';
  const clipboard=new DataTransfer();clipboard.setData('text/plain','long log '.repeat(700));
  input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clipboard}));
- document.getElementById('old-link').click();
+ const destinationID='%s';
+ let editedWhileLoading=false;
+ document.body.addEventListener('htmx:beforeSend',event=>{
+  if(!event.detail.requestConfig.path.startsWith('/tasks/'+destinationID))return;
+  input.value='typed draft plus edits during loading';input.dispatchEvent(new Event('input',{bubbles:true}));
+  const extra=new DataTransfer();extra.setData('text/plain','second log '.repeat(700));
+  input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:extra}));
+  editedWhileLoading=true;
+ });
+ window.openVibelyNavigate=url=>htmx.ajax('GET',url,{target:'#main-content',swap:'innerHTML'});
+ if(%q==='event')window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:destinationID}}));
+ else document.getElementById('old-link').click();
  for(let i=0;i<150;i++){
   const root=document.querySelector('[data-task-server-switch]');
   if(root?.dataset.taskId==='%s'){
-   if(window._taskThreadDrafts['task-thread-draft-%s']!=='typed draft')throw Error('typed draft not copied before redirect');
+   if(!editedWhileLoading||window._taskThreadDrafts['task-thread-draft-%s']!=='typed draft plus edits during loading')throw Error('latest typed draft not copied');
+   if(root.closest('form').querySelector('textarea').value!=='typed draft plus edits during loading')throw Error('latest typed draft not visible');
    const cards=root.closest('form').querySelector('[data-pasted-text-cards]');
-   if(cards.hidden||cards.children.length!==1)throw Error('pasted card not restored in destination composer');
+   if(cards.hidden||cards.children.length!==2)throw Error('latest pasted cards not restored in destination composer');
    const pastes=window._ovPasteDrafts['openvibely-task-thread-attachments-%s-pasted-text'];
-   if(pastes?.[0]?.text!=='long log '.repeat(700))throw Error('pasted text changed');
+   if(pastes?.[0]?.text!=='long log '.repeat(700)||pastes?.[1]?.text!=='second log '.repeat(700))throw Error('pasted text changed');
    document.body.dataset.testResult='pass';return;
   }
   await new Promise(r=>setTimeout(r,20));
  }
  throw Error('redirect did not finish');
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack;}});
-</script>`, source.String(), oldID, oldID, id, id, id)
-		}
-	}))
-	defer server.Close()
-	runHeadlessChromeCDPFixture(t, chrome, server.URL, "move redirect draft", 1200, 900, 10*time.Second)
+</script>`, source.String(), oldID, oldID, id, mode, id, id, id)
+				}
+			}))
+			defer server.Close()
+			runHeadlessChromeCDPFixture(t, chrome, server.URL, "move redirect draft", 1200, 900, 10*time.Second)
+
+		})
+	}
 }

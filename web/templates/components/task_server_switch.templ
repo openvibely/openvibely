@@ -37,6 +37,36 @@ templ TaskServerSwitch(taskID, projectID string) {
       window._ovPasteDrafts[targetKey]=copied;
       try{sessionStorage.setItem(targetKey,JSON.stringify(copied));}catch(_){}
      };
+     // Capture again at cleanup: the outgoing composer stays editable while
+     // its replacement loads. Match the actual incoming view, so cancelled
+     // moves and navigation to other tasks cannot transfer the wrong draft.
+     const replacingDrafts=new WeakMap();
+     document.addEventListener('htmx:beforeSwap',event=>{
+      const detail=event.detail;
+      if(!detail?.shouldSwap||event.defaultPrevented||detail.target?.id!=='main-content')return;
+      const root=detail.target.querySelector('[data-task-server-switch]');
+      if(!root||root._handoffInFlight)return;
+      replacingDrafts.delete(root);
+      const incoming=new DOMParser().parseFromString(detail.serverResponse||'','text/html').querySelector('[data-task-server-switch]');
+      const target=incoming?.dataset.taskId;
+      if(target&&/^(?:r-[a-f0-9]{16}-)?[a-f0-9]{32}$/.test(target)&&target!==root.dataset.taskId&&localID(target)===localID(root.dataset.taskId))replacingDrafts.set(root,target);
+     });
+     document.body.addEventListener('htmx:beforeCleanupElement',event=>{
+      const element=event.detail?.elt;
+      const root=element?.matches?.('[data-task-server-switch]')?element:element?.querySelector?.('[data-task-server-switch]');
+      const target=root&&replacingDrafts.get(root);
+      if(!target)return;
+      replacingDrafts.delete(root);
+      preserveDraft(root,target);
+      // HTMX may initialize inserted scripts before cleaning the old form.
+      // Reconcile an already-mounted destination as well as its saved draft.
+      document.querySelectorAll('[data-task-server-switch]').forEach(current=>{
+       if(current===root||current.dataset.taskId!==target)return;
+       const form=current.closest('form'),input=form?.querySelector('textarea[name="message"]');
+       if(input){input.value=window._taskThreadDrafts['task-thread-draft-'+target];input.dispatchEvent(new Event('input',{bubbles:true}));}
+       form?._refreshPastedTextDraft?.();
+      });
+     });
      // HX-Location is followed before afterRequest. Save the draft before
      // HTMX mounts the destination, but never copy another task's composer.
      document.body.addEventListener('htmx:beforeOnLoad',event=>{
