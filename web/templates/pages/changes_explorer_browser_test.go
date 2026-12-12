@@ -43,22 +43,27 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 	}
 	var cleared atomic.Bool
 	var edited atomic.Bool
-	var many, renamed atomic.Bool
+	var explorerDiff atomic.Pointer[string]
 	var metadataChanged atomic.Bool
+	fileBlock := func(name string) string {
+		return fmt.Sprintf("diff --git a/%[1]s b/%[1]s\n--- a/%[1]s\n+++ b/%[1]s\n@@ -0,0 +1 @@\n+extra file %[1]s\n", name)
+	}
 	largeDiff := diff
 	for i := 0; i < 350; i++ {
-		largeDiff += fmt.Sprintf("diff --git a/zextra%03d.txt b/zextra%03d.txt\n--- a/zextra%03d.txt\n+++ b/zextra%03d.txt\n@@ -0,0 +1 @@\n+extra file %d\n", i, i, i, i, i)
+		largeDiff += fileBlock(fmt.Sprintf("zextra%03d.txt", i))
 	}
 	renamedDiff := strings.ReplaceAll(largeDiff, "zextra010.txt", "zextra010a.txt")
+	removedDiff := strings.Replace(renamedDiff, fileBlock("zextra328.txt"), "", 1)
+	expandedDiff := renamedDiff
+	for i := 0; i < 125; i++ {
+		expandedDiff += fileBlock(fmt.Sprintf("inserted%03d.txt", i))
+	}
 	currentDiff := func() string {
 		if cleared.Load() {
 			return ""
 		}
-		if many.Load() {
-			if renamed.Load() {
-				return renamedDiff
-			}
-			return largeDiff
+		if snapshot := explorerDiff.Load(); snapshot != nil {
+			return *snapshot
 		}
 		if edited.Load() {
 			return strings.ReplaceAll(diff, "+src/nested/second.go line 0", "+updated second file")
@@ -308,7 +313,7 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		cleared.Store(false)
 		b.evaluate(`_updateDiffViewer('');'refresh files'`)
 		b.waitFor("live refresh repopulates explorer", `String(document.querySelectorAll('[data-explorer-path]').length===2 && !document.getElementById('diff-file-0').hidden && !document.getElementById('diff-file-1').hidden)`, "true")
-		many.Store(true)
+		explorerDiff.Store(&largeDiff)
 		b.evaluate(`_updateDiffViewer('');'many files'`)
 		b.waitFor("explorer first page", `String(document.querySelector('#diff-viewer').dataset.fileCount==='352' && document.querySelectorAll('[data-explorer-path]').length===100)`, "true")
 		b.waitFor("distant files remain lightweight", `String(document.querySelectorAll('#diff-viewer .diff-file-card').length<30 && document.querySelectorAll('#diff-viewer .diff-file-slot').length>300)`, "true")
@@ -316,7 +321,7 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.evaluate(`window.setChangesExplorerSearch('');var explorerHost=document.querySelector('.changes-explorer').parentElement;var focusedFile=document.querySelectorAll('[data-explorer-path]')[99];var originalFolder=document.querySelector('.changes-explorer details');focusedFile.focus();'focus last file to scroll to next page'`)
 		b.waitFor("mobile explorer loads next page on scroll", `String(document.querySelectorAll('[data-explorer-path]').length===200 && explorerHost.scrollTop>0)`, "true")
 		b.waitFor("pagination preserves keyboard focus and existing folders", `String(document.activeElement===focusedFile && focusedFile.isConnected && document.querySelector('.changes-explorer details')===originalFolder)`, "true")
-		renamed.Store(true)
+		explorerDiff.Store(&renamedDiff)
 		b.evaluate(`var mobileTop=explorerHost.scrollTop;_updateDiffViewer('');'refresh while browsing the file tree'`)
 		b.waitFor("changed tree restores focus by path", `String(!!document.querySelector('[data-explorer-path="zextra010a.txt"]') && document.activeElement.dataset.explorerPath===focusedFile.dataset.explorerPath)`, "true")
 		b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('refresh settled'))))`)
@@ -330,6 +335,21 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.waitFor("diff highlight updates without moving the focused explorer", `String(document.querySelector('[aria-current="page"][data-explorer-path="zextra328.txt"]') && explorerHost.scrollTop===treeTop && document.activeElement===focusedFile)`, "true")
 		b.evaluate(`scroller.dispatchEvent(new WheelEvent('wheel',{deltaY:100}));'resume diff navigation'`)
 		b.waitFor("scroll reveals current file beyond pagination", `String((()=>{var row=document.querySelector('[data-explorer-path="zextra328.txt"]');if(!row || row.getAttribute('aria-current')!=='page')return false;var rect=row.getBoundingClientRect(),host=explorerHost.getBoundingClientRect();return rect.top>=host.top-1 && rect.bottom<=host.bottom+1})())`, "true")
+		b.evaluate(`var anchorRow=()=>document.querySelector('[data-explorer-path="zextra328.txt"]');anchorRow().focus();var anchorOffset=()=>anchorRow().getBoundingClientRect().top-explorerHost.getBoundingClientRect().top;var beforeOffset=anchorOffset(),beforeTop=explorerHost.scrollTop;'focus visible file'`)
+		explorerDiff.Store(&expandedDiff)
+		b.evaluate(`_updateDiffViewer('');'insert 125 files before focus'`)
+		b.waitFor("insertions keep focused file in place across pages", `String(document.querySelector('#diff-viewer').dataset.fileCount==='477' && document.activeElement===anchorRow() && explorerHost.scrollTop>beforeTop && Math.abs(anchorOffset()-beforeOffset)<1)`, "true")
+		explorerDiff.Store(&renamedDiff)
+		b.evaluate(`_updateDiffViewer('');'remove inserted files'`)
+		b.waitFor("removals keep focused file in place", `String(document.querySelector('#diff-viewer').dataset.fileCount==='352' && document.activeElement===anchorRow() && Math.abs(anchorOffset()-beforeOffset)<1 && Math.abs(explorerHost.scrollTop-beforeTop)<1)`, "true")
+		explorerDiff.Store(&removedDiff)
+		b.evaluate(`_updateDiffViewer('');'remove focused file'`)
+		b.waitFor("missing focused file falls back to scroll offset", `String(!anchorRow() && Math.abs(explorerHost.scrollTop-beforeTop)<1)`, "true")
+		explorerDiff.Store(&renamedDiff)
+		b.evaluate(`_updateDiffViewer('');'restore file'`)
+		b.waitFor("restored file available", `String(!!anchorRow())`, "true")
+		b.evaluate(`scroller=document.getElementById('tab-changes');scroller.dispatchEvent(new WheelEvent('wheel',{deltaY:100}));anchorRow().click();'resume navigation'`)
+
 		b.evaluate(`window.setChangesExplorerSearch('no-matching-file');'filter out current file'`)
 		b.waitFor("search can exclude current file", `String(!document.querySelector('[data-explorer-path]') && window.getChangesExplorerSearch()==='no-matching-file')`, "true")
 		b.evaluate(`window.setChangesExplorerSearch('');'clear search without scrolling diff'`)
