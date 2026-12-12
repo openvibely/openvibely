@@ -418,10 +418,7 @@
           // deleted. Retrieve that exact identity rather than choosing a peer.
           const params = catalogParams(btn, modelProject(btn));
           params.set("current_id", data.agent_id);
-          const catalog = await fetch("/conversation/model-options?" + params);
-          if (!catalog.ok) throw Error("Could not restore the saved model. Retry before sending.");
-          const fragment = document.createElement("div");
-          fragment.innerHTML = await catalog.text();
+          const fragment = await fetchModelOptions(params, "Could not restore the saved model. Retry before sending.");
           const entry = [...fragment.querySelectorAll("li")].find(li => li.dataset.value === data.agent_id);
           if (token !== s.loadToken) return;
           if (entry) btn.parentElement.querySelector(".chat-custom-select-options").append(entry);
@@ -1132,6 +1129,20 @@
     if (btn.dataset.currentValue) params.set("current_id", btn.dataset.currentValue);
     return params;
   }
+  async function fetchModelOptions(params, errorMessage) {
+    const response = await fetch("/conversation/model-options?" + params, {redirect: "error"});
+    if (!response.ok || response.redirected) throw Error(errorMessage);
+    // ComposerModelOptions always includes Auto and Default, even with no providers.
+    // Validate the detached fragment before replacing any usable cached options.
+    const template = document.createElement("template");
+    template.innerHTML = await response.text();
+    const items = template.content.children;
+    if (items[0]?.dataset.value !== "auto" || items[1]?.dataset.value !== "default" ||
+        !Array.from(items).every(item => item.matches("li[data-value]"))) {
+      throw Error(errorMessage);
+    }
+    return template.content;
+  }
   async function refreshModelCatalog(btn, project, background = false) {
     const s = state(btn);
     const token = (btn._ovCatalogToken || 0) + 1;
@@ -1142,10 +1153,7 @@
     try {
       const requested = btn.dataset.currentValue;
       const params = catalogParams(btn, project);
-      const response = await fetch("/conversation/model-options?" + params);
-      if (!response.ok)
-        throw Error("Could not refresh models. Reopen the picker to retry.");
-      const html = await response.text();
+      const incoming = await fetchModelOptions(params, "Could not refresh models. Reopen the picker to retry.");
       if (
         !btn.isConnected ||
         token !== btn._ovCatalogToken ||
@@ -1156,9 +1164,7 @@
       // A selection made during the fetch may need a retained, retired option.
       if (background && selected !== requested) return refreshModelCatalog(btn, project, true);
       const previousModel = current(btn);
-      const incoming = document.createElement("div");
-      incoming.innerHTML = html;
-      container.replaceChildren(...incoming.childNodes);
+      container.replaceChildren(incoming);
       btn.dispatchEvent(new CustomEvent("composer-model-options-updated", {
         bubbles: true,
         detail: options(btn).filter(model => !model.hidden),
