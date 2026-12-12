@@ -151,9 +151,15 @@ func TestBrowserFunctional_TaskServerMoveOtherWindow(t *testing.T) {
 (async()=>{try{
  const root=document.querySelector('[data-task-server-switch]'),input=root.closest('form').querySelector('textarea');
  input.value='unsent draft';let navigations=0;
+ const clipboard=new DataTransfer();clipboard.setData('text/plain','x'.repeat(6000));
+ input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clipboard}));
+ const pasteKey='openvibely-task-thread-attachments-'+root.dataset.taskId.replace(/^r-[a-f0-9]{16}-/,'')+'-pasted-text';
  window.openVibelyNavigate=url=>{
   if(url!='/tasks/%s?tab=chat')throw Error('wrong destination');
   if(window._taskThreadDrafts['task-thread-draft-%s']!=='unsent draft')throw Error('lost draft');
+  const pastes=window._ovPasteDrafts[pasteKey];
+  if(pastes?.length!==1||pastes[0].text!=='x'.repeat(6000))throw Error('lost pasted text');
+  if(JSON.parse(sessionStorage.getItem(pasteKey))[0].text!==pastes[0].text)throw Error('pasted text not persisted');
   navigations++;return Promise.resolve();
  };
  const mode=%q;
@@ -212,4 +218,54 @@ window.addEventListener('load',async()=>{try{
 			runHeadlessChromeCDPFixture(t, chrome, server.URL, "old task link", 1200, 900, 10*time.Second)
 		})
 	}
+}
+
+func TestBrowserFunctional_TaskMoveRedirectPreservesPasteDraft(t *testing.T) {
+	chrome := testChromePath(t)
+	const id = "494a8c18085c05111292205cc86e1aa1"
+	const oldID = "r-713d761760b93621-" + id
+	var source, destination bytes.Buffer
+	for taskID, buffer := range map[string]*bytes.Buffer{oldID: &source, id: &destination} {
+		if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: taskID, ProjectID: "project", AllowTaskServerMove: true}).Render(context.Background(), buffer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/tasks/" + oldID:
+			w.Header().Set("HX-Location", `{"path":"/tasks/`+id+`?tab=chat","target":"#main-content","swap":"innerHTML"}`)
+			w.Header().Set("HX-Reswap", "none")
+		case "/tasks/" + id:
+			fmt.Fprint(w, destination.String())
+		case "/send":
+			t.Error("recovery submitted a message")
+		default:
+			fmt.Fprintf(w, `<!doctype html><body data-test-result="pending"><script src="/static/vendor/htmx.min.js"></script><script>window.fetch=async()=>new Response('<select data-project-catalog-servers></select>');</script><div id="messages"></div><main id="main-content">%s<a id="old-link" href="/tasks/%s" hx-get="/tasks/%s" hx-target="#main-content">Open task</a></main><script>
+window.addEventListener('load',async()=>{try{
+ const input=document.getElementById('message');input.value='typed draft';
+ const clipboard=new DataTransfer();clipboard.setData('text/plain','long log '.repeat(700));
+ input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clipboard}));
+ document.getElementById('old-link').click();
+ for(let i=0;i<150;i++){
+  const root=document.querySelector('[data-task-server-switch]');
+  if(root?.dataset.taskId==='%s'){
+   if(window._taskThreadDrafts['task-thread-draft-%s']!=='typed draft')throw Error('typed draft not copied before redirect');
+   const cards=root.closest('form').querySelector('[data-pasted-text-cards]');
+   if(cards.hidden||cards.children.length!==1)throw Error('pasted card not restored in destination composer');
+   const pastes=window._ovPasteDrafts['openvibely-task-thread-attachments-%s-pasted-text'];
+   if(pastes?.[0]?.text!=='long log '.repeat(700))throw Error('pasted text changed');
+   document.body.dataset.testResult='pass';return;
+  }
+  await new Promise(r=>setTimeout(r,20));
+ }
+ throw Error('redirect did not finish');
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack;}});
+</script>`, source.String(), oldID, oldID, id, id, id)
+		}
+	}))
+	defer server.Close()
+	runHeadlessChromeCDPFixture(t, chrome, server.URL, "move redirect draft", 1200, 900, 10*time.Second)
 }
