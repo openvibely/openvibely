@@ -207,7 +207,6 @@ templ TaskListPanel(currentProjectID string) {
             var savedWorkspaceURL = null;
             var retainedScroll = [];
             var retainedBoardSearch = null;
-            var pendingWorkspaceReturn = null;
             var taskView = null;
             var settingsRequest = null;
             function isSettingsURL(value) {
@@ -220,6 +219,9 @@ templ TaskListPanel(currentProjectID string) {
             function hasSettingsError(main) {
                 var error = (settingsPane || main)?.querySelector(':scope > [data-page-load-error]');
                 return !!error && isSettingsURL(error.dataset.pageLoadError);
+            }
+            function failedWorkspaceReturn(main) {
+                return savedWorkspaceURL && main.querySelector(':scope > [data-page-load-error]')?.dataset.pageLoadError === savedWorkspaceURL;
             }
             function showingSettings(main) {
                 return inSettings || hasSettingsError(main);
@@ -292,7 +294,8 @@ templ TaskListPanel(currentProjectID string) {
             function reloadWorkspace(url, push) {
                 if (settingsRequest && settingsRequest.readyState !== 4) settingsRequest.abort();
                 settingsRequest = null;
-                if (savedWorkspaceURL === new URL(url, location.href).href && hasWorkspaceDraft(retainedWorkspace)) {
+                var sameWorkspace = savedWorkspaceURL === new URL(url, location.href).href;
+                if (sameWorkspace && hasWorkspaceDraft(retainedWorkspace)) {
                     var main = document.getElementById('main-content');
                     if (push) commitURL(url);
                     htmx.swap(settingsPane, '', {swapStyle:'innerHTML', settleDelay:0});
@@ -316,8 +319,8 @@ templ TaskListPanel(currentProjectID string) {
                 source.dataset.workspaceHistoryNavigation = 'true';
                 source.dataset.settingsReturn = 'true';
                 document.body.appendChild(source);
-                var positions = retainedScroll;
-                var boardSearch = retainedBoardSearch;
+                var positions = sameWorkspace ? retainedScroll : [];
+                var boardSearch = sameWorkspace ? retainedBoardSearch : null;
                 var request = htmx.ajax('GET', url, {source:source, target:'#main-content', swap:'innerHTML'});
                 var generation = window.openVibelyNavigationGeneration();
                 request.then(function() {
@@ -422,25 +425,18 @@ templ TaskListPanel(currentProjectID string) {
                 if (main?.id !== 'main-content') return;
                 var url = event.detail.xhr?.responseURL || (window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href);
                 mountedProject = workspaceProject(url);
-                // Preserve the snapshot through Settings errors and retries. A
-                // return request has already captured its own copy before swapping.
-                if (!isSettingsURL(url)) {
-                    savedWorkspaceURL = null;
-                    retainedScroll = [];
-                    retainedBoardSearch = null;
-                }
-                // Carry a failed Settings return only through its own Retry button.
-                var state = pendingWorkspaceReturn;
-                pendingWorkspaceReturn = null;
-                if (!state) return;
-                var retry = main.querySelector(':scope > [data-page-load-error] button');
-                if (retry) retry._workspaceReturn = state;
-                else if (event.detail.requestConfig?.elt?._workspaceReturn) {
-                    if (state.changes && main.querySelector('#tab-changes')) {
-                        restoreWorkspaceScroll(main, [state.changes], window.openVibelyNavigationGeneration());
-                    }
-                    if (state.boardSearch && main.querySelector('#tasks-page')) {
-                        document.dispatchEvent(new CustomEvent('openvibely:workspace-restored', {detail:{boardSearch:state.boardSearch}}));
+                // History can revisit Settings from a failed return without clicking Retry.
+                if (isSettingsURL(url) || failedWorkspaceReturn(main)) return;
+                var positions = retainedScroll;
+                var boardSearch = retainedBoardSearch;
+                savedWorkspaceURL = null;
+                retainedScroll = [];
+                retainedBoardSearch = null;
+                // Direct retries bypass reloadWorkspace's completion handler.
+                if (event.detail.xhr?._workspaceRetry) {
+                    restoreWorkspaceScroll(main, positions, window.openVibelyNavigationGeneration());
+                    if (boardSearch && main.querySelector('#tasks-page')) {
+                        document.dispatchEvent(new CustomEvent('openvibely:workspace-restored', {detail:{boardSearch:boardSearch}}));
                     }
                 }
             });
@@ -472,12 +468,8 @@ templ TaskListPanel(currentProjectID string) {
             // Capture the outgoing workspace before cached thread navigation can
             // synchronously swap the DOM and change inSettings during this event.
             document.addEventListener('htmx:beforeRequest', function(e) {
-                if (e.detail.target?.id === 'main-content') {
-                    var source = e.detail.elt;
-                    pendingWorkspaceReturn = source?.dataset?.settingsReturn === 'true' ? {
-                        boardSearch: retainedBoardSearch,
-                        changes: retainedScroll.find(position => position.id === 'tab-changes')
-                    } : source?._workspaceReturn;
+                if (e.detail.target?.id === 'main-content' && failedWorkspaceReturn(e.detail.target) && e.detail.elt?.closest('[data-page-load-error]')) {
+                    e.detail.xhr._workspaceRetry = true;
                 }
                 if (e.detail.target?.id === 'main-content' && isSettingsURL(e.detail.requestConfig?.path || location.href)) settingsRequest = e.detail.xhr;
                 if (e.detail.target && e.detail.target.id === 'main-content' && !showingSettings(e.detail.target)) {
@@ -487,7 +479,7 @@ templ TaskListPanel(currentProjectID string) {
                     }
                     // The page loader hides the workspace before the swap, so
                     // read the scroll offsets while the task is still visible.
-                    if (settingsRequest === e.detail.xhr && !settingsPane) {
+                    if (settingsRequest === e.detail.xhr && !settingsPane && !failedWorkspaceReturn(e.detail.target)) {
                         savedWorkspaceURL = new URL(workspaceURL, location.href).href;
                         var boardProject = e.detail.target.querySelector('#tasks-page')?.dataset.projectId;
                         var query = e.detail.target.querySelector('[data-kanban-search-input]')?.value;
