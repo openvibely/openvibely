@@ -147,9 +147,16 @@ func TestBrowserFunctional_ChatQueuedSubmissionSnapshots(t *testing.T) {
 
 func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 	chrome := testChromePath(t)
-	var rows, live bytes.Buffer
+	var rows, live, refreshed bytes.Buffer
 	input := models.ThreadInput{ID: "initial", TaskID: "task", RunExecutionID: "current", InputMode: models.ThreadInputModeQueued}
-	if err := ChatComposerQueuedInputRowsForTask([]models.ThreadInput{input}, TaskQueuedSteerEndpoint, "task").Render(context.Background(), &rows); err != nil {
+	waiting := models.ThreadInput{ID: "waiting", TaskID: "task", InputMode: models.ThreadInputModeQueued}
+	if err := ChatComposerQueuedInputRowsForTask([]models.ThreadInput{input, waiting}, TaskQueuedSteerEndpoint, "task").Render(context.Background(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	waiting.RunExecutionID = "current"
+	bound := waiting
+	bound.ID = "waiting-live"
+	if err := ChatComposerQueuedInputRowsForTask([]models.ThreadInput{waiting, bound}, TaskQueuedSteerEndpoint, "task").Render(context.Background(), &refreshed); err != nil {
 		t.Fatal(err)
 	}
 	if err := TaskThreadLiveEventsScript("task").Render(context.Background(), &live); err != nil {
@@ -160,7 +167,9 @@ func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 		case "/htmx.js":
 			w.Header().Set("Content-Type", "text/javascript")
 			_, _ = w.Write(htmx2011)
-		case "/tasks/task/thread/queued/initial/steer", "/tasks/task/thread/queued/live/steer":
+		case "/tasks/task/thread/pending-inputs":
+			fmt.Fprint(w, refreshed.String())
+		case "/tasks/task/thread/queued/initial/steer", "/tasks/task/thread/queued/live/steer", "/tasks/task/thread/queued/waiting/steer", "/tasks/task/thread/queued/waiting-live/steer":
 			if r.Method != http.MethodPost || r.FormValue("expected_turn_id") != "current" || len(r.PostForm) != 0 {
 				t.Errorf("unexpected steering request %s with body %v", r.URL, r.PostForm)
 			}
@@ -173,15 +182,34 @@ func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 <script>
 window.addEventListener('load', async () => {
   window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_input_queued', task_id:'task', pending_input_id:'live', exec_id:'current'}}));
-  for (const id of ['initial', 'live']) {
-    const button = document.querySelector('#thread-input-' + id + ' button[hx-post*="/steer"]');
+  const steer = id => document.querySelector('#thread-input-' + id + ' button[hx-post*="/steer"]');
+  async function clickSteer(id) {
+    const button = steer(id);
+    if (!button || button.disabled) throw Error('Steer unavailable for ' + id);
     const result = await new Promise(resolve => {
       button.addEventListener('htmx:afterRequest', resolve, {once:true});
       button.click();
     });
-    if (result.detail.xhr.status !== 204) { document.body.dataset.testResult = 'fail'; return; }
+    if (result.detail.xhr.status !== 204) throw Error('Steer failed for ' + id);
   }
-  document.body.dataset.testResult = 'pass';
+  try {
+    await clickSteer('initial');
+    await clickSteer('live');
+    window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_input_queued', task_id:'task', pending_input_id:'waiting-live'}}));
+    for (const id of ['waiting', 'waiting-live']) {
+      if (!steer(id)?.disabled) throw Error('Expected disabled Steer for ' + id);
+    }
+    await new Promise(resolve => {
+      document.body.addEventListener('htmx:afterSettle', resolve, {once:true});
+      window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_execution_started', task_id:'task', exec_id:'current'}}));
+    });
+    await clickSteer('waiting');
+    await clickSteer('waiting-live');
+    document.body.dataset.testResult = 'pass';
+  } catch (e) {
+    document.body.dataset.testError = e.stack;
+    document.body.dataset.testResult = 'fail';
+  }
 });</script>`)
 		default:
 			http.NotFound(w, r)
