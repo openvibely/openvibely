@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -92,6 +93,12 @@ func progressiveDiffMetas(files []DiffFile, comments []models.ReviewComment) []D
 			TooLarge:     tooLarge,
 		})
 	}
+	// Live diffs can append new files after the tracked changes. Keep folder
+	// contents contiguous in both the explorer and the panels, retaining the
+	// original block index for lazy file requests.
+	slices.SortStableFunc(result, func(a, b DiffFileRenderMeta) int {
+		return strings.Compare(a.File.Path, b.File.Path)
+	})
 	return result
 }
 
