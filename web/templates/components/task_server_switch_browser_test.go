@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -298,6 +300,107 @@ window.addEventListener('load',async()=>{try{
 			defer server.Close()
 			runHeadlessChromeCDPFixture(t, chrome, server.URL, "move redirect draft", 1200, 900, 10*time.Second)
 
+		})
+	}
+}
+
+func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
+	chrome := testChromePath(t)
+	// Exercise the real page request owner, including the XHR abort and promise rejection.
+	base, err := os.ReadFile("../layout/base.templ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := bytes.Index(base, []byte("let currentPageRequest = null;"))
+	end := bytes.Index(base, []byte("window.syncOpenVibelyPageTitle = function"))
+	if start < 0 || end <= start {
+		t.Fatal("cannot find page navigation script")
+	}
+	const source = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const moved = "r-bbbbbbbbbbbbbbbb-" + source
+	const other = "cccccccccccccccccccccccccccccccc"
+	var switcher bytes.Buffer
+	if err := TaskServerSwitch(source, "local-project").Render(context.Background(), &switcher); err != nil {
+		t.Fatal(err)
+	}
+	for _, delayed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("delayedMove=%t", delayed), func(t *testing.T) {
+			var requests atomic.Int32
+			started, release := make(chan struct{}), make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/static/vendor/htmx.min.js", "/static/thread-navigation.js":
+					static.ServeAsset(w, r)
+				case "/ui/project-catalog":
+					fmt.Fprint(w, `<select data-project-catalog-servers><option value="cloud">Cloud</option></select>`)
+				case "/send":
+					w.Header().Set("X-Task-Handoff-URL", "/tasks/"+moved+"?tab=chat")
+					w.Header().Set("X-Task-Handoff-Accepted", "true")
+				case "/tasks/" + moved:
+					if requests.Add(1) == 1 {
+						close(started)
+						select {
+						case <-r.Context().Done():
+							return
+						case <-time.After(5 * time.Second):
+						}
+					}
+					fmt.Fprint(w, `<div id="moved">Task A</div>`)
+				case "/started":
+					select {
+					case <-started:
+					case <-r.Context().Done():
+					case <-time.After(5 * time.Second):
+					}
+				case "/tasks/" + other:
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return
+					case <-time.After(5 * time.Second):
+					}
+					fmt.Fprint(w, `<div id="chosen">Task B</div>`)
+				case "/release":
+					close(release)
+				case "/tasks/" + source:
+					fmt.Fprintf(w, `<!doctype html><body data-test-result="pending">
+<script src="/static/vendor/htmx.min.js"></script><script src="/static/thread-navigation.js"></script>
+<script>%s</script>
+<a id="other" hx-get="/tasks/%s" hx-target="#main-content" hx-push-url="true">Task B</a>
+<main id="main-content"><form hx-post="/send" hx-swap="none">
+<textarea name="message">Example</textarea><div><button type="button" data-composer-server><span class="chat-custom-select-label"></span></button><ul class="chat-custom-select-options"></ul></div>%s</form></main>
+<script>
+window.addEventListener('load',async()=>{try{
+ const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,20))}throw Error('timeout')};
+ const root=document.querySelector('[data-task-server-switch]'),warnings=[],aborts=[];
+ await wait(()=>root.dataset.loaded==='true');
+ document.querySelector('[data-composer-server]').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'cloud'}}));
+ document.addEventListener('htmx:sendAbort',e=>aborts.push(e.detail.requestConfig.path));
+ root.closest('form').requestSubmit();
+ await fetch('/started');
+ window.showToast=message=>warnings.push(message);
+ document.getElementById('other').click();
+ await new Promise(resolve=>setTimeout(resolve,0)); // Let the canceled navigation's catch run.
+ if(aborts.length!==1||aborts[0]!=='/tasks/%s?tab=chat'||!root.isConnected)throw Error('expected Task A to be canceled while its panel was visible');
+ if(%t)window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_moved:true,task_id:'%s'}}));
+ await fetch('/release');
+ await wait(()=>document.querySelector('#chosen,#moved'));
+ if(!document.getElementById('chosen')||aborts.length!==1)throw Error('Task A displaced Task B, canceled requests: '+aborts.join(', '));
+ if(warnings.length)throw Error('false warning: '+warnings.join(', '));
+ document.body.dataset.testResult='pass';
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
+</script>`, base[start:end], other, switcher.String(), moved, delayed, moved)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			defer func() {
+				if n := requests.Load(); n != 1 {
+					t.Errorf("expected one request for moved Task A, got %d", n)
+				}
+			}()
+			runHeadlessChromeCDPFixture(t, chrome, server.URL+"/tasks/"+source, "handoff interrupted by user navigation", 1200, 900, 10*time.Second)
 		})
 	}
 }
