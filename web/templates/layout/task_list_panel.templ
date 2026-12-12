@@ -206,7 +206,7 @@ templ TaskListPanel(currentProjectID string) {
             var settingsPane = null;
             var retainedScroll = [];
             var retainedBoardSearch = null;
-            var pendingBoardSearch = null;
+            var pendingWorkspaceReturn = null;
             var taskView = null;
             var settingsRequest = null;
             function isSettingsURL(value) {
@@ -257,6 +257,28 @@ templ TaskListPanel(currentProjectID string) {
                 main.classList.remove('htmx-swapping', 'htmx-settling');
                 detail.target = settingsPane;
             }, true);
+            function restoreWorkspaceScroll(main, positions, generation) {
+                positions.forEach(function(position) {
+                    var el = document.getElementById(position.id);
+                    if (!el || !main.contains(el)) return;
+                    if (el.id === 'tab-changes' && el.querySelector('#changes-content [hx-trigger="load"]')) {
+                        // The task shell arrives before the diff. Restore once the
+                        // viewer has initialized its lazy file and line anchors.
+                        el.addEventListener('htmx:afterSettle', function() {
+                            // The viewer initializes in a body-level settle listener.
+                            requestAnimationFrame(function() {
+                                if (generation !== window.openVibelyNavigationGeneration() || !el.offsetHeight) return;
+                                el.scrollTop = position.top;
+                                el.scrollLeft = position.left;
+                                if (position.diff?.anchor) window._restoreDiffScroll?.(position.diff, true);
+                            });
+                        }, {once:true});
+                        return;
+                    }
+                    el.scrollTop = position.top;
+                    el.scrollLeft = position.left;
+                });
+            }
             // The retained workspace keeps live drafts while Settings is open.
             // Always request current content, including on browser Back.
             function reloadWorkspace(url, push) {
@@ -276,26 +298,7 @@ templ TaskListPanel(currentProjectID string) {
                     if (generation !== window.openVibelyNavigationGeneration() || retainedWorkspace) return;
                     var main = document.getElementById('main-content');
                     if (main.querySelector('[data-page-load-error]')) return;
-                    positions.forEach(function(position) {
-                        var el = document.getElementById(position.id);
-                        if (!el || !main.contains(el)) return;
-                        if (el.id === 'tab-changes' && el.querySelector('#changes-content [hx-trigger="load"]')) {
-                            // The task shell arrives before the diff. Restore once the
-                            // viewer has initialized its lazy file and line anchors.
-                            el.addEventListener('htmx:afterSettle', function() {
-                                // The viewer initializes in a body-level settle listener.
-                                requestAnimationFrame(function() {
-                                    if (generation !== window.openVibelyNavigationGeneration() || !el.offsetHeight) return;
-                                    el.scrollTop = position.top;
-                                    el.scrollLeft = position.left;
-                                    if (position.diff?.anchor) window._restoreDiffScroll?.(position.diff, true);
-                                });
-                            }, {once:true});
-                            return;
-                        }
-                        el.scrollTop = position.top;
-                        el.scrollLeft = position.left;
-                    });
+                    restoreWorkspaceScroll(main, positions, generation);
                     document.dispatchEvent(new CustomEvent('openvibely:workspace-restored', {detail:{boardSearch:boardSearch}}));
                 }).finally(function() { source.remove(); }).catch(function() {});
                 return true;
@@ -389,13 +392,18 @@ templ TaskListPanel(currentProjectID string) {
                 var url = event.detail.xhr?.responseURL || (window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href);
                 mountedProject = workspaceProject(url);
                 // Carry a failed Settings return only through its own Retry button.
-                var search = pendingBoardSearch;
-                pendingBoardSearch = null;
-                if (!search) return;
+                var state = pendingWorkspaceReturn;
+                pendingWorkspaceReturn = null;
+                if (!state) return;
                 var retry = main.querySelector(':scope > [data-page-load-error] button');
-                if (retry) retry._boardSearch = search;
-                else if (event.detail.requestConfig?.elt?._boardSearch && main.querySelector('#tasks-page')) {
-                    document.dispatchEvent(new CustomEvent('openvibely:workspace-restored', {detail:{boardSearch:search}}));
+                if (retry) retry._workspaceReturn = state;
+                else if (event.detail.requestConfig?.elt?._workspaceReturn) {
+                    if (state.changes && main.querySelector('#tab-changes')) {
+                        restoreWorkspaceScroll(main, [state.changes], window.openVibelyNavigationGeneration());
+                    }
+                    if (state.boardSearch && main.querySelector('#tasks-page')) {
+                        document.dispatchEvent(new CustomEvent('openvibely:workspace-restored', {detail:{boardSearch:state.boardSearch}}));
+                    }
                 }
             });
             document.addEventListener('htmx:historyRestore', function() {
@@ -428,7 +436,10 @@ templ TaskListPanel(currentProjectID string) {
             document.addEventListener('htmx:beforeRequest', function(e) {
                 if (e.detail.target?.id === 'main-content') {
                     var source = e.detail.elt;
-                    pendingBoardSearch = source?.dataset?.settingsReturn === 'true' ? retainedBoardSearch : source?._boardSearch;
+                    pendingWorkspaceReturn = source?.dataset?.settingsReturn === 'true' ? {
+                        boardSearch: retainedBoardSearch,
+                        changes: retainedScroll.find(position => position.id === 'tab-changes')
+                    } : source?._workspaceReturn;
                 }
                 if (e.detail.target?.id === 'main-content' && isSettingsURL(e.detail.requestConfig?.path || location.href)) settingsRequest = e.detail.xhr;
                 if (e.detail.target && e.detail.target.id === 'main-content' && !showingSettings(e.detail.target)) {
