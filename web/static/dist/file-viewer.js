@@ -467,7 +467,28 @@
  const meta=new URL(url);meta.searchParams.set('metadata','1');fetch(meta).then(r=>r.ok?r.json():null).then(file=>{
  if(!file||!link.isConnected||link.closest('[data-thread-refresh-preview]'))return;
  if(/^(image|video)\//.test(file.media_type)||/\.svg$/i.test(file.file_name)){
- const video=file.media_type.startsWith('video/');link.removeAttribute('data-file-preview');link.dataset.imageGalleryItem='';link.dataset.imageName=file.file_name;link.dataset.mediaKind=video?'video':'image';(link.closest('.chat-markdown')||link.parentElement).dataset.imageGalleryGroup='';const preview=document.createElement(video?'video':'img');preview.src=mode(url,video?'raw':'thumbnail');preview.alt=file.file_name;preview.style.cssText='max-width:100%;max-height:400px;object-fit:contain';if(video){preview.muted=true;preview.preload='metadata'}link.prepend(preview);return;
+ const video=file.media_type.startsWith('video/');
+ link.removeAttribute('data-file-preview');link.dataset.imageGalleryItem='';link.dataset.imageName=file.file_name;link.dataset.mediaKind=video?'video':'image';
+ (link.closest('.chat-markdown')||link.parentElement).dataset.imageGalleryGroup='';
+ const preview=document.createElement(video?'video':'img');
+ preview.style.cssText='max-width:100%;max-height:400px;object-fit:contain';
+ if(video){
+  // As in VideoAttachmentThumbnail, seek to decode a still on WebKit.
+  // Keep the gallery URL unchanged so playback starts at the beginning.
+  preview.muted=true;preview.playsInline=true;preview.preload='metadata';
+  preview.onloadedmetadata=()=>{
+   if(Number.isFinite(preview.duration)&&preview.duration>0)preview.currentTime=Math.min(0.1,preview.duration/2);
+  };
+  const source=new URL(mode(url,'raw'));source.hash='t=0.1';preview.src=source.href;
+  const frame=document.createElement('span'),play=document.createElement('span');
+  frame.setAttribute('aria-hidden','true');frame.style.cssText='display:block;position:relative;width:fit-content;max-width:100%';
+  // Keep the link text stable for prepareStream's identity check.
+  play.style.cssText='position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);border:16px solid transparent;border-left:26px solid white;border-right:0;filter:drop-shadow(0 1px 4px black);pointer-events:none';
+  frame.append(preview,play);link.prepend(frame);
+ }else{
+  preview.alt=file.file_name;preview.src=mode(url,'thumbnail');link.prepend(preview);
+ }
+ return;
  }
  if(!/^text\/html(?:;|$)/i.test(file.media_type)&&! /\.html?$/i.test(file.file_name))return;
  link.dataset.fileName=file.file_name;
