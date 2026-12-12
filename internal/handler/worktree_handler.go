@@ -9,7 +9,9 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/applog"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/components"
@@ -214,8 +216,9 @@ var actAutoMerge = defineAction("task.automerge", func(h *Handler, ctx context.C
 // mutationOutcome is how a worktree action's result is shown: a toast, then
 // either a refreshed View or a plain Code/Message response.
 type mutationOutcome struct {
-	Code    int
-	Message string
+	MergePublished bool `json:",omitempty"`
+	Code           int
+	Message        string
 	// Toast is the toast status; without ToastAlways it shows only to HTMX.
 	Toast          string
 	ToastAlways    bool
@@ -519,6 +522,11 @@ func (h *Handler) MergeTaskBranch(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	// Both ends must support live merges. Older owners and clients still
+	// need the HTML fragment and HX-Trigger response.
+	if out.MergePublished && c.Request().Header.Get("X-OpenVibely-Live-Merge") == "1" {
+		return c.NoContent(http.StatusNoContent)
+	}
 	return h.respondMutation(c, args.TaskID, out)
 }
 
@@ -623,15 +631,35 @@ var actMergeTaskBranch = defineAction("task.merge", ownBranchMutation, func(h *H
 	}
 
 	view := mutationView(a.FromTaskCard, a.FromChangesTab)
-	if result != nil && !result.Success && len(result.ConflictFiles) > 0 {
-		return failView(view, "Local merge has conflicts. Resolve conflicts or abort merge."), nil
+	if result == nil || !result.Success {
+		if result != nil && len(result.ConflictFiles) > 0 {
+			return failView(view, "Local merge has conflicts. Resolve conflicts or abort merge."), nil
+		}
+		return failText(http.StatusConflict, "Local merge failed"), nil
 	}
 	if targetBranch == "" {
 		targetBranch = "main"
 	}
-	// Changes actions return the refreshed panel. Emitting refreshChanges
-	// as well would fetch and swap that panel a second time, rebuilding its diffs.
+	// Publish on the owner, including when invoked by a remote action.
+	// The calling hub forwards this event with its own scoped task/project IDs.
+	published := false
+	if h.broadcaster != nil {
+		fresh, err := h.taskRepo.GetByID(ctx, task.ID)
+		if err != nil || fresh == nil || fresh.MergeStatus != models.MergeStatusMerged {
+			return failText(http.StatusInternalServerError, "Git merge succeeded but the task's merge status could not be confirmed. Refresh before retrying."), nil
+		}
+		files, added, removed := diffCounts(h.resolveTaskChangesDiffOutput(ctx, fresh))
+		h.broadcaster.Publish(events.TaskEvent{
+			Type: events.TaskMerged, TaskID: fresh.ID, ProjectID: fresh.ProjectID, Status: string(fresh.Status),
+			Merge: &events.MergeNotification{
+				Token: persistence.NewID(), Method: a.MergeType, TargetBranch: targetBranch,
+				Files: files, Insertions: added, Deletions: removed,
+			},
+		})
+		published = true
+	}
 	return mutationOutcome{
+		MergePublished: published,
 		View:           view,
 		Message:        fmt.Sprintf("Merged locally into %s", targetBranch),
 		Toast:          "completed",

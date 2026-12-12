@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil"
@@ -2081,7 +2082,7 @@ func TestHandler_MergeTaskBranch_TaskCardFastForwardFailureRefreshesCardWithToas
 
 func TestHandler_MergeTaskBranch_RefreshesOwningSurfaceOnce(t *testing.T) {
 	for _, mergeType := range []string{"ff", "merge", "squash"} {
-		for _, source := range []string{"changes_tab", "worktree"} {
+		for _, source := range []string{"changes_tab", "worktree", "live"} {
 			t.Run(mergeType+"/"+source, func(t *testing.T) {
 
 				h, e, _ := setupTestHandler(t)
@@ -2133,9 +2134,50 @@ func TestHandler_MergeTaskBranch_RefreshesOwningSurfaceOnce(t *testing.T) {
 					"merge_type":   {mergeType},
 					"merge_source": {source},
 				}
+				if source == "live" {
+					form.Set("merge_source", "changes_tab")
+				}
+				h.broadcaster = events.NewBroadcaster()
+				peers := []events.Subscriber{}
+				for range 2 {
+					peer, err := h.broadcaster.SubscribeProject(project.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer h.broadcaster.Unsubscribe(peer)
+					peers = append(peers, peer)
+				}
+				other, err := h.broadcaster.SubscribeProject("unrelated")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer h.broadcaster.Unsubscribe(other)
 				req := worktreeFormRequest(http.MethodPost, "/tasks/"+task.ID+"/worktree/merge", form)
 				req.Header.Set("HX-Request", "true")
+				if source == "live" {
+					req.Header.Set("X-OpenVibely-Live-Merge", "1")
+				}
 				rec := worktreeExecute(e, req)
+				if len(other) != 0 {
+					t.Fatal("merge reached unrelated project")
+				}
+				var token string
+				for _, peer := range peers {
+					if len(peer) != 1 {
+						t.Fatalf("got %d notifications, response %d", len(peer), rec.Code)
+					}
+					event := <-peer
+					if event.Type != events.TaskMerged || event.TaskID != task.ID || event.ProjectID != project.ID || event.Merge == nil || event.Merge.Method != mergeType || event.Merge.TargetBranch != targetBranch || event.Merge.Token == "" || token != "" && token != event.Merge.Token {
+						t.Fatalf("unexpected merge notification %+v", event)
+					}
+					token = event.Merge.Token
+				}
+				if source == "live" {
+					if rec.Code != 204 || rec.Body.Len() != 0 || rec.Header().Get("HX-Trigger") != "" {
+						t.Fatalf("unexpected live response %d, %v", rec.Code, rec.Header())
+					}
+					return
+				}
 
 				if rec.Code != http.StatusOK {
 					t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())

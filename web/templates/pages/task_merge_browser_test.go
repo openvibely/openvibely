@@ -1,0 +1,156 @@
+package pages
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/a-h/templ"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/web/static"
+	"github.com/openvibely/openvibely/web/templates/components"
+	"github.com/openvibely/openvibely/web/templates/layout"
+)
+
+func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	for _, scenario := range []string{"local-response-first", "remote-event-first", "peer", "reconnect"} {
+		t.Run(scenario, func(t *testing.T) {
+			const serverID = "0123456789abcdef"
+			project := models.Project{ID: "project", Name: "Demo"}
+			id := "example"
+			want := "Merged locally into main"
+			remote := scenario == "remote-event-first"
+			if remote {
+				id = "r-" + serverID + "-" + id
+				project.ID = "r-" + serverID + "-project"
+				want = "Merged into main on Oldmac"
+			}
+			base := "/tasks/" + id
+			events := make(chan string, 8)
+			event := fmt.Sprintf(`{"type":"task_merged","task_id":%q,"project_id":%q,"status":"completed","merge":{"method":"ff","target_branch":"main","files":2,"insertions":3,"deletions":0,"token":"one"}}`, id, project.ID)
+			var gets, posts atomic.Int32
+			var merged atomic.Bool
+			release := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if static.ServeAsset(w, r) {
+					return
+				}
+				ctx := r.Context()
+				projects := []models.Project{project}
+				if remote {
+					ctx = layout.WithRemoteServers(ctx, []layout.RemoteServer{{Name: "Oldmac", ID: serverID, Projects: []layout.RemoteProject{{ID: project.ID, Name: project.Name, ServerID: serverID}}}})
+					projects = nil
+				}
+				task := &models.Task{ID: id, ProjectID: project.ID, Title: "Draft", Status: models.StatusCompleted, Category: models.CategoryCompleted, WorktreeBranch: "task/example"}
+				if merged.Load() {
+					task.MergeStatus = models.MergeStatusMerged
+				}
+				var component templ.Component
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				switch r.URL.Path {
+				case "/events/ws":
+					serveBrowserLiveFixture(w, r, events)
+					return
+				case base:
+					component = TaskDetailPage(projects, task, nil, nil, nil, nil, nil, nil, "chat", nil)
+				case "/card":
+					component = components.TaskCard(*task, project.ID, "completed", nil, nil, map[string]components.TaskCardMergeMenuState{id: {LocalEligible: true, FastForwardEligible: true}})
+				case base + "/thread":
+					component = components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
+				case base + "/changes/summary":
+					gets.Add(1)
+					fmt.Fprintf(w, `{"files":1,"insertions":1,"deletions":0,"status":"completed","action_revision":"completed:%s"}`, task.MergeStatus)
+					return
+				case base + "/changes":
+					gets.Add(1)
+					component = ComposerChangesAction(task, nil, false, false)
+				case base + "/worktree/action-settings":
+					fmt.Fprint(w, `{"preferences":{"mode":"local","method":"ff","local_branch":"main"},"local_branches":["main"]}`)
+					return
+				case base + "/worktree/action-local":
+					fmt.Fprint(w, `{"target":"main","merge_available":true}`)
+					return
+				case base + "/worktree/merge":
+					if r.Method != "POST" || r.Header.Get("X-OpenVibely-Live-Merge") != "1" || r.FormValue("merge_type") != "ff" {
+						t.Errorf("unexpected request: %v", r.Header)
+					}
+					posts.Add(1)
+					merged.Store(true)
+					if remote {
+						events <- event
+						select {
+						case <-release:
+						case <-time.After(6 * time.Second):
+							t.Error("no update before response")
+						}
+					}
+					w.WriteHeader(204)
+					return
+				default:
+					w.WriteHeader(204)
+					return
+				}
+				if err := component.Render(ctx, w); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			runComposerFocusCDP(t, chrome, server.URL+base, "live-merge", func(b *composerFocusCDP) {
+				b.waitFor("live action ready", `String(!!window._sidebarSSE && !!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
+				b.evaluate(`window.mergeToasts=[];const originalToast=window.showToast;window.showToast=(message,...args)=>{mergeToasts.push(message);originalToast(message,...args)};document.querySelector('#task-message-input').value='keep draft';document.addEventListener('htmx:afterRequest',e=>{if(e.detail.requestConfig.path.includes('/worktree/merge'))window.mergeHTTP=e.detail.xhr.status});'ok'`)
+				time.Sleep(650 * time.Millisecond)
+				before := gets.Load()
+				if scenario == "reconnect" {
+					merged.Store(true)
+					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
+					b.waitFor("missed merge reconciled", `String(!document.querySelector('#composer-changes-action [data-changes-primary]'))`, "true")
+					if got := b.evaluate(`mergeToasts.length+'|'+document.querySelector('#task-message-input').value`); got != "0|keep draft" {
+						t.Errorf("unexpected reconnect: %s", got)
+					}
+					return
+				}
+				var expectedPosts int32
+				if scenario == "peer" {
+					b.evaluate(`fetch('/card').then(r=>r.text()).then(html=>document.body.insertAdjacentHTML('beforeend',html));'ok'`)
+					b.waitFor("mergeable card", `String(!!document.querySelector('#task-example [data-merge-endpoint="merge"]:enabled'))`, "true")
+				} else {
+					expectedPosts = 1
+					b.click(`#composer-changes-action [data-changes-primary]`)
+				}
+				if scenario == "local-response-first" {
+					b.waitFor("204 before event", `String(window.mergeHTTP)`, "204")
+				}
+				if !remote {
+					merged.Store(true)
+					events <- event
+				}
+				b.waitFor("merge toast", `document.querySelector('[data-toast-key^="merge:"] .toast-message-container span:last-child')?.textContent || ""`, want)
+				if remote {
+					close(release)
+					b.waitFor("204 after event", `String(window.mergeHTTP)`, "204")
+				}
+				events <- event
+				b.waitFor("no stale merge action", `String(!document.querySelector('#composer-changes-action [data-changes-primary]'))`, "true")
+				b.waitFor("summary applied", `document.querySelector('[data-change-files]').textContent`, "2 files")
+				time.Sleep(500 * time.Millisecond)
+				if got := b.evaluate(`mergeToasts.join(',')+'|'+document.querySelector('#task-message-input').value`); got != want+"|keep draft" {
+					t.Errorf("toast and draft: %s", got)
+				}
+				if scenario == "peer" {
+					b.waitFor("merged card", `String(!!document.querySelector('#task-example[data-task-merge="merged"] [data-task-state="merged"]') && !document.querySelector('#task-example [data-merge-endpoint="merge"]:enabled'))`, "true")
+				}
+				if gets.Load() != before || posts.Load() != expectedPosts {
+					t.Errorf("extra GETs %d, merge POSTs %d", gets.Load()-before, posts.Load())
+				}
+				if !strings.Contains(b.evaluate(`location.pathname`), id) {
+					t.Error("navigated away")
+				}
+			})
+		})
+	}
+}

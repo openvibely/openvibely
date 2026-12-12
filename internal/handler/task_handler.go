@@ -1646,19 +1646,8 @@ func (h *Handler) resolveTaskChangesFileMeta(ctx context.Context, task *models.T
 	return meta, true
 }
 
-// GetTaskChangesSummary returns authoritative counts without rendering diff cards.
-func (h *Handler) GetTaskChangesSummary(c echo.Context) error {
-	ctx := c.Request().Context()
-	projectID := h.mutationProjectID(c)
-	if projectID == "" {
-		return echo.NewHTTPError(http.StatusBadRequest, "project context is required")
-	}
-	task, err := h.requireTaskInRequestProject(ctx, c.Param("taskId"), projectID)
-	if err != nil {
-		return err
-	}
-	files := components.ParseDiffOutput(h.resolveTaskChangesDiffOutput(ctx, task))
-	insertions, deletions := 0, 0
+func diffCounts(output string) (count, insertions, deletions int) {
+	files := components.ParseDiffOutput(output)
 	for _, file := range files {
 		for _, hunk := range file.Hunks {
 			for _, line := range hunk.Lines {
@@ -1671,12 +1660,27 @@ func (h *Handler) GetTaskChangesSummary(c echo.Context) error {
 			}
 		}
 	}
+	return len(files), insertions, deletions
+}
+
+// GetTaskChangesSummary returns authoritative counts without rendering diff cards.
+func (h *Handler) GetTaskChangesSummary(c echo.Context) error {
+	ctx := c.Request().Context()
+	projectID := h.mutationProjectID(c)
+	if projectID == "" {
+		return echo.NewHTTPError(http.StatusBadRequest, "project context is required")
+	}
+	task, err := h.requireTaskInRequestProject(ctx, c.Param("taskId"), projectID)
+	if err != nil {
+		return err
+	}
+	files, insertions, deletions := diffCounts(h.resolveTaskChangesDiffOutput(ctx, task))
 	metrics, err := h.execRepo.GetTaskExecutionMetrics(ctx, task.ID)
 	if err != nil {
 		return err
 	}
 	return c.JSON(http.StatusOK, map[string]any{
-		"title": task.Title, "files": len(files), "insertions": insertions, "deletions": deletions,
+		"title": task.Title, "files": files, "insertions": insertions, "deletions": deletions,
 		"review_comments": len(h.loadTaskReviewComments(ctx, task.ID)),
 		"action_revision": fmt.Sprintf("%s:%s:%s:%s", task.Status, task.MergeStatus, task.WorktreeBranch, task.WorktreePath),
 		"status":          task.Status, "duration": components.FormatDuration(metrics.LatestDurationMs),

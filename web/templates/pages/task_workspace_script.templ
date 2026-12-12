@@ -275,18 +275,36 @@ templ TaskWorkspaceScript() {
         }
         on(document,'htmx:afterRequest',function(event){
             var config=event.detail && event.detail.requestConfig;
+            if (event.detail?.xhr?.status === 204 && config?.path?.split('?')[0] === '/tasks/'+taskID+'/worktree/merge') return;
             if (config && config.verb === 'post' && config.path.indexOf('/tasks/'+taskID+'/worktree/')===0) refreshComposerActions();
         });
-		function refreshSummary() {
+		var lastMerge = null;
+        on(window, 'task-merged', function(event) {
+            var data = event.detail;
+            if (data.task_id !== taskID || !root.isConnected) return;
+            lastMerge = data.merge.token;
+            summary = Object.assign({}, summary, {files:data.merge.files, insertions:data.merge.insertions, deletions:data.merge.deletions});
+            renderSummary();
+            var panel = root.querySelector('#worktree-info-panel');
+            if (panel) {
+                panel.querySelector('#merge-dropdown')?.remove();
+                var badge = panel.querySelector('summary .badge');
+                if (badge) { badge.textContent = 'Merged'; badge.className = 'badge badge-sm badge-success'; }
+            }
+            // Merged tasks use the saved review diff. The viewer defers a
+            // refresh while reviewing and hidden tabs revalidate when opened.
+            if (!changes.classList.contains('hidden')) _updateDiffViewer();
+        });
+        function refreshSummary() {
 			timer = null;
 			if (!taskID || signal.aborted || !root.isConnected) return;
 			if (pending) { dirty = true; return; }
 			pending = true;
-			var requestedTitleVersion = titleVersion;
+			var requestedTitleVersion = titleVersion, requestedMerge = lastMerge;
 			fetch('/tasks/' + encodeURIComponent(taskID) + '/changes/summary?project_id=' + encodeURIComponent(root.dataset.projectId), {signal:signal}).then(function(response) {
 				if (!response.ok) throw new Error('Summary unavailable');
 				return response.json();
-			}).then(function(value) { if (!signal.aborted) { summary = value; var revision=value.action_revision || value.status; if(actionRevision===null || revision!==actionRevision) refreshComposerActions(); actionRevision=revision; if (requestedTitleVersion === titleVersion) applyTitle(value.title); renderSummary(); } }).catch(function() {}).finally(function() {
+			}).then(function(value) { if (!signal.aborted && requestedMerge === lastMerge) { summary = value; var revision=value.action_revision || value.status; if(actionRevision===null || revision!==actionRevision) refreshComposerActions(); actionRevision=revision; if (requestedTitleVersion === titleVersion) applyTitle(value.title); renderSummary(); } }).catch(function() {}).finally(function() {
 				pending = false;
 				if (dirty && !signal.aborted) { dirty = false; scheduleSummary(); }
 			});
