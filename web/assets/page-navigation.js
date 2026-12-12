@@ -34,52 +34,56 @@
         }
         if (previous && previous !== detail.xhr && previous.readyState !== 4) previous.abort();
         const cached = window.showCachedThreadNavigation && window.showCachedThreadNavigation(detail);
-        const path = new URL(detail.pathInfo?.finalRequestPath || detail.requestConfig?.path || '', location.href).pathname;
-        if (!cached && detail.requestConfig?.verb === 'get' && /^\/tasks\/[^/]+$/.test(path)) {
+        if (!cached && detail.requestConfig?.verb === 'get') {
             detail.target.setAttribute('data-page-loading', '');
         }
     });
-    // Only explicit task page requests get an error screen. Automatic moves and
+    // Only full-page GET requests get an error screen. Automatic moves and
     // workspace restoration have their own recovery and draft handling.
-    function taskLoadError(detail) {
+    function pageLoadError(detail) {
         const {target, xhr, requestConfig} = detail;
         if (target?.id !== 'main-content' || xhr !== currentPageRequest || requestConfig?.verb !== 'get' ||
             xhr._ovOwnsRecovery || xhr.status === 401) return;
         const url = new URL(detail.pathInfo?.finalRequestPath || requestConfig.path, location.href);
+        if (url.origin !== location.origin) return;
         const id = url.pathname.match(/^\/tasks\/([^/]+)$/)?.[1];
-        if (url.origin !== location.origin || !id || id === 'new' || id === 'sidebar') return;
-
-        const row = document.querySelector('[data-task-list-row="' + CSS.escape(id) + '"]');
-        const title = row?.querySelector('.task-list-title')?.textContent.trim();
+        const isTask = id && id !== 'new' && id !== 'sidebar';
+        const subject = isTask ? 'task' : 'page';
+        const title = isTask
+            ? document.querySelector('[data-task-list-row="' + CSS.escape(id) + '"] .task-list-title')?.textContent.trim()
+            : Array.from(document.querySelectorAll('a[data-nav-base]'))
+                .find(link => link.pathname === url.pathname || link.dataset.navBase === url.pathname)
+                ?.querySelector('.sidebar-text')?.textContent.trim()
+                || (url.pathname === '/servers' ? 'Servers settings' : '');
         const panel = document.createElement('div');
         panel.className = 'flex h-full flex-col items-center justify-center gap-3 text-center';
         panel.setAttribute('role', 'alert');
-        panel.dataset.taskLoadError = url.href;
+        panel.dataset.pageLoadError = url.href;
         panel.innerHTML = `
             <svg class="h-8 w-8 text-warning" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3ZM12 9v4m0 4h.01"/>
             </svg>
             <p class="font-medium"></p>
             <p class="text-sm opacity-60"></p>
-            <button type="button" class="btn btn-ghost btn-sm" title="Retry loading this task" aria-label="Retry loading this task" hx-target="#main-content" hx-swap="innerHTML" hx-disabled-elt="this">
+            <button type="button" class="btn btn-ghost btn-sm" title="Retry loading this ${subject}" aria-label="Retry loading this ${subject}" hx-target="#main-content" hx-swap="innerHTML" hx-disabled-elt="this">
                 <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
                 </svg>
             </button>
             <span class="text-xs opacity-50"></span>`;
         const heading = panel.querySelector('p');
-        heading.textContent = title ? `Couldn’t load “${title}”` : 'Couldn’t load this task';
+        heading.textContent = title ? `Couldn’t load “${title}”` : `Couldn’t load this ${subject}`;
         panel.dataset.openvibelyPageTitle = heading.textContent + ' - OpenVibely';
         const retry = panel.querySelector('button');
         const message = panel.querySelector('p + p');
         if (xhr.status === 403 || xhr.status === 404) {
             message.textContent = xhr.status === 403
-                ? 'You don’t have permission to view this task.'
-                : 'This task could not be found. It may have been deleted or moved.';
+                ? `You don’t have permission to view this ${subject}.`
+                : isTask ? 'This task could not be found. It may have been deleted or moved.' : 'This page could not be found.';
             retry.remove();
         } else {
             message.textContent = xhr.status
-                ? 'The task is temporarily unavailable. Try again in a moment.'
+                ? `The ${subject} is temporarily unavailable. Try again in a moment.`
                 : 'Couldn’t connect. Check your connection and try again.';
             retry.setAttribute('hx-get', url.pathname + url.search);
             retry.setAttribute('hx-replace-url', 'true');
@@ -115,7 +119,7 @@
         htmx.trigger(document.body, 'htmx:pushedIntoHistory', {path});
     }
     function showTransportFailure(event) {
-        const failure = taskLoadError(event.detail);
+        const failure = pageLoadError(event.detail);
         if (!failure) return;
         commitTransportFailure(failure.url);
         htmx.swap(event.detail.target, failure.html, {swapStyle: 'innerHTML'});
@@ -138,9 +142,8 @@
         // again, including later workspace/history changes. An aborted
         // older request must not clear a newer request's selection.
         syncNavigationSelection(null);
-        if (!event.detail.successful) {
-            clearPageLoading();
-        }
+        // Settings can retarget a successful swap to its own pane.
+        clearPageLoading();
     });
     document.addEventListener('htmx:sendAbort', function(event) {
         if (event.detail.target && event.detail.target.id === 'main-content' && !currentPageRequest) clearPageLoading();
@@ -153,14 +156,14 @@
             return;
         }
         if (detail.xhr?.status >= 400 && !event.defaultPrevented) {
-            const failure = taskLoadError(detail);
+            const failure = pageLoadError(detail);
             if (!failure) return;
             detail.shouldSwap = true;
-            // Permission denials normally suppress swaps. A task page must
+            // Permission denials normally suppress swaps. A page navigation must
             // replace the previous conversation even with HX-Reswap: none.
             if (detail.xhr.status === 403) detail.swapOverride = 'innerHTML';
             detail.serverResponse = failure.html;
-            detail._ovTaskLoadError = true;
+            detail._ovPageLoadError = true;
         }
     });
     window.openVibelyNavigate = function(url, historyURL, signal, restoreWorkspace, options) {
