@@ -441,6 +441,11 @@ func (r *ExecutionRepo) MarkRunning(ctx context.Context, id string) error {
 		if changed == 0 {
 			return fmt.Errorf("execution is not queued/running: %s", id)
 		}
+		// Inputs submitted while this follow-up waited for capacity had no
+		// running turn to bind to. Make the transition and its queue visible together.
+		if _, err := tx.ExecContext(ctx, bindPreExecutionQueuedTaskInputsSQL, id, taskID); err != nil {
+			return fmt.Errorf("binding queued follow-up inputs: %w", err)
+		}
 		return nil
 	})
 }

@@ -340,6 +340,13 @@ window.addEventListener('load', async () => {
     window.fetch = originalFetch;
     if (reconnectReads !== 2) throw Error('Expected one fresh queue request after live events, got ' + reconnectReads);
     await clickSteer('waiting');
+    // A worker becomes available after a follow-up and its queue are already displayed.
+    const waiting = steer('waiting');
+    waiting.setAttribute('hx-post', '/tasks/task/thread/queued/waiting/steer?expected_turn_id=');
+    waiting.disabled = true;
+    rememberDisabled('waiting');
+    window.dispatchEvent(new CustomEvent('sse-task-event', {detail:{type:'task_thread_execution_running', task_id:'task', exec_id:'current'}}));
+    await verifyEnabled('waiting');
     document.body.dataset.testResult = 'pass';
   } catch (e) {
     document.body.dataset.testError = e.stack;

@@ -517,6 +517,11 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 			completeCancelledBeforeModel()
 			return
 		}
+		// The initial start event may precede worker admission. Refresh the
+		// queue after MarkRunning has committed, without remounting the transcript.
+		if h.broadcaster != nil {
+			h.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadExecutionRunning, ProjectID: params.ProjectID, TaskID: params.TaskID, ExecID: params.ExecID})
+		}
 	} else if params.IsTaskFollowup {
 		if err := h.execRepo.MarkRunning(preRuntimeCtx(), params.ExecID); err != nil {
 			applog.Infof("[handler] processStreamingResponse exec=%s failed to mark execution running without worker service: %v", params.ExecID, err)
