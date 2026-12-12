@@ -427,3 +427,51 @@ func TestProviderSettingsExcludeRemovedModelsAfterRefresh(t *testing.T) {
 	require.Equal(t, "beam-contributor", saved.Model)
 	require.False(t, saved.DiscoveryVisible)
 }
+
+func TestProviderCatalogStartupRefreshesFreshConnections(t *testing.T) {
+	h, _, repo := setupTestHandler(t)
+	ctx := t.Context()
+	for _, provider := range []models.LLMProvider{models.ProviderOpenAI, models.ProviderAnthropic} {
+		cfg := &models.LLMConfig{Name: string(provider), Provider: provider, AuthMethod: models.AuthMethodAPIKey, APIKey: "test", Model: "cached"}
+		p, err := repo.CreateProviderConnection(ctx, cfg, string(provider))
+		require.NoError(t, err)
+		require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "cached", Visible: true}}, "live"))
+	}
+	h.providerCatalogFetch = func(ctx context.Context, cfg models.LLMConfig) ([]models.DiscoveredModel, error) {
+		if cfg.Provider == models.ProviderAnthropic {
+			return nil, errors.New("offline")
+		}
+		return []models.DiscoveredModel{{ID: "new", Visible: true}}, nil
+	}
+	h.RefreshProviderCatalogs(ctx, false)
+	require.Empty(t, h.providerRefreshDone)
+	h.RefreshProviderCatalogs(ctx, true)
+	require.Len(t, h.providerRefreshDone, 2)
+	for id, done := range h.providerRefreshDone {
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("startup discovery timed out")
+		}
+		p, err := repo.GetProviderConnection(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, p.Catalog, 1)
+		if p.Provider == models.ProviderAnthropic {
+			require.Equal(t, "cached", p.Catalog[0].ID)
+		} else {
+			require.Equal(t, "new", p.Catalog[0].ID)
+		}
+	}
+}
+
+func TestProviderCatalogExpiresAfterOneHour(t *testing.T) {
+	h, _, _ := setupTestHandler(t)
+	fresh := time.Now().Add(-59 * time.Minute)
+	stale := time.Now().Add(-time.Hour)
+	p := models.ProviderConnection{ID: "expired", FetchedAt: &fresh}
+	require.Nil(t, h.refreshProviderLater(t.Context(), p, false))
+	p.FetchedAt = &stale
+	done := h.refreshProviderLater(t.Context(), p, false)
+	require.NotNil(t, done)
+	<-done
+}

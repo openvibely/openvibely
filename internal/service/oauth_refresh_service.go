@@ -31,7 +31,7 @@ type OAuthRefreshService struct {
 	identityResolver func(context.Context, string) (AnthropicOAuthIdentity, error)
 	openAIIdentity   OpenAIOAuthIdentityResolver
 	identityTimeout  time.Duration
-	afterRefresh     func(context.Context)
+	afterRefresh     func(context.Context, bool)
 	interval         time.Duration
 	wg               sync.WaitGroup
 }
@@ -69,8 +69,11 @@ func (s *OAuthRefreshService) SetOpenAIIdentityResolver(resolver OpenAIOAuthIden
 	s.openAIIdentity = resolver
 }
 
-// SetAfterRefresh installs a nonblocking hook invoked after each scheduled credential check.
-func (s *OAuthRefreshService) SetAfterRefresh(hook func(context.Context)) { s.afterRefresh = hook }
+// SetAfterRefresh installs a nonblocking hook invoked after each credential check.
+// The hook receives true only for the initial startup check.
+func (s *OAuthRefreshService) SetAfterRefresh(hook func(context.Context, bool)) {
+	s.afterRefresh = hook
+}
 
 func (s *OAuthRefreshService) Start(ctx context.Context) {
 	if s == nil || s.repo == nil || s.manager == nil {
@@ -79,7 +82,7 @@ func (s *OAuthRefreshService) Start(ctx context.Context) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		s.runAndLog(ctx)
+		s.runAndLog(ctx, true)
 		ticker := time.NewTicker(s.interval)
 		defer ticker.Stop()
 		for {
@@ -87,7 +90,7 @@ func (s *OAuthRefreshService) Start(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				s.runAndLog(ctx)
+				s.runAndLog(ctx, false)
 			}
 		}
 	}()
@@ -99,12 +102,12 @@ func (s *OAuthRefreshService) Stop() {
 	}
 }
 
-func (s *OAuthRefreshService) runAndLog(ctx context.Context) {
+func (s *OAuthRefreshService) runAndLog(ctx context.Context, startup bool) {
 	if err := s.RunOnce(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		applog.Infof("[oauth-refresh] background refresh completed with errors: %v", err)
 	}
 	if ctx.Err() == nil && s.afterRefresh != nil {
-		s.afterRefresh(ctx)
+		s.afterRefresh(ctx, startup)
 	}
 }
 
