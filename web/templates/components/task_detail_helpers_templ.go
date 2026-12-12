@@ -47,7 +47,7 @@ func taskThreadActiveTurnID(executions []models.Execution) string {
 	return queuedTurnID
 }
 
-func taskQueuedSteerEndpoint(input models.ThreadInput) string {
+func TaskQueuedSteerEndpoint(input models.ThreadInput) string {
 	return fmt.Sprintf("/tasks/%s/thread/queued/%s/steer?expected_turn_id=%s", input.TaskID, input.ID, input.RunExecutionID)
 }
 

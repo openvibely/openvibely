@@ -53,7 +53,7 @@ func threadStopEndpoint(ctx context.Context, task *models.Task) string {
 }
 func threadQueuedSteerEndpoint(ctx context.Context, task *models.Task) func(models.ThreadInput) string {
 	if threadProjectID(ctx) == "" {
-		return taskQueuedSteerEndpoint
+		return TaskQueuedSteerEndpoint
 	}
 	return func(in models.ThreadInput) string {
 		return threadEndpoint(ctx, task, "/queued/"+url.PathEscape(in.ID)+"/steer", "expected_turn_id="+url.QueryEscape(in.RunExecutionID))
