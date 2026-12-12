@@ -242,7 +242,7 @@ func TestGPT63AstraBundledForBothOpenAIAuthMethods(t *testing.T) {
 			require.Equal(t, 872000, m.MaxContextWindow)
 			require.Equal(t, 128000, m.MaxOutputTokens)
 			require.Equal(t, []string{"low", "medium", "high", "xhigh", "max"}, m.ReasoningEfforts)
-			require.Equal(t, "low", m.DefaultEffort)
+			require.Equal(t, "medium", m.DefaultEffort)
 			require.Equal(t, "0.177.1", m.MinimumClientVersion)
 			require.True(t, models.BuiltInModelSupportedForAuth(cfg.Provider, cfg.Model, auth))
 		})
