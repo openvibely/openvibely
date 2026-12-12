@@ -207,32 +207,17 @@ func TestBaseProvidesCentralClientSidePageTitleAndHistorySynchronization(t *test
 	}
 	html := buf.String()
 
-	for _, expected := range []string{
-		"window.openVibelyNavigate = function",
-		"hx-push-url",
-		"window.syncOpenVibelyPageTitle = function",
-		"[data-openvibely-page-title]",
-		"document.title = marker.getAttribute('data-openvibely-page-title')",
-		"htmx:afterSwap",
-		"htmx:historyRestore",
-	} {
-		if !strings.Contains(html, expected) {
-			t.Errorf("base layout missing client-side title/history synchronization contract %q", expected)
-		}
+	if !strings.Contains(html, `src="`+static.URL("page-navigation.js")+`"`) {
+		t.Fatal("base layout missing page navigation asset")
 	}
-	if strings.Contains(html, "history.pushState") {
+	asset, err := os.ReadFile("../../static/dist/page-navigation.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scriptBody := string(asset)
+	if strings.Contains(html, "history.pushState") || strings.Contains(scriptBody, "history.pushState") {
 		t.Fatal("base layout and sidebar must use HTMX-managed navigation instead of manual history.pushState")
 	}
-
-	start := strings.Index(html, "window.openVibelyNavigate = function")
-	if start < 0 {
-		t.Fatal("could not find rendered client-side navigation script")
-	}
-	end := strings.Index(html[start:], "// Scroll position restoration for drop zones")
-	if end < 0 {
-		t.Fatal("could not extract rendered client-side navigation and page title script")
-	}
-	scriptBody := html[start : start+end]
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is required to execute the rendered page title synchronization script")
