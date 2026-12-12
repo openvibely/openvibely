@@ -242,9 +242,6 @@ templ TaskListPanel(currentProjectID string) {
                     var boardProject = main.querySelector('#tasks-page')?.dataset.projectId;
                     var query = main.querySelector('[data-kanban-search-input]')?.value;
                     retainedBoardSearch = boardProject && query?.trim() ? {projectID:boardProject, query:query} : null;
-                    retainedScroll = Array.from(main.querySelectorAll('[id]')).filter(function(el) {
-                        return el.scrollTop || el.scrollLeft;
-                    }).map(function(el) { return {id:el.id, top:el.scrollTop, left:el.scrollLeft}; });
                     retainedWorkspace = document.createElement('div');
                     retainedWorkspace.id = 'settings-retained-workspace';
                     retainedWorkspace.hidden = true;
@@ -280,10 +277,23 @@ templ TaskListPanel(currentProjectID string) {
                     if (main.querySelector('[data-page-load-error]')) return;
                     positions.forEach(function(position) {
                         var el = document.getElementById(position.id);
-                        if (el && main.contains(el)) {
-                            el.scrollTop = position.top;
-                            el.scrollLeft = position.left;
+                        if (!el || !main.contains(el)) return;
+                        if (el.id === 'tab-changes' && el.querySelector('#changes-content [hx-trigger="load"]')) {
+                            // The task shell arrives before the diff. Restore once the
+                            // viewer has initialized its lazy file and line anchors.
+                            el.addEventListener('htmx:afterSettle', function() {
+                                // The viewer initializes in a body-level settle listener.
+                                requestAnimationFrame(function() {
+                                    if (generation !== window.openVibelyNavigationGeneration() || !el.offsetHeight) return;
+                                    el.scrollTop = position.top;
+                                    el.scrollLeft = position.left;
+                                    if (position.diff?.anchor) window._restoreDiffScroll?.(position.diff, true);
+                                });
+                            }, {once:true});
+                            return;
                         }
+                        el.scrollTop = position.top;
+                        el.scrollLeft = position.left;
                     });
                     document.dispatchEvent(new CustomEvent('openvibely:workspace-restored', {detail:{boardSearch:boardSearch}}));
                 }).finally(function() { source.remove(); }).catch(function() {});
@@ -409,6 +419,17 @@ templ TaskListPanel(currentProjectID string) {
                     if (e.detail.elt?.dataset.workspaceHistoryNavigation !== 'true') {
                         workspaceURL = location.pathname + location.search + location.hash;
                         workspaceURLs.set(workspaceProject(workspaceURL), workspaceURL);
+                    }
+                    // The page loader hides the workspace before the swap, so
+                    // read the scroll offsets while the task is still visible.
+                    if (settingsRequest === e.detail.xhr && !settingsPane) {
+                        retainedScroll = Array.from(e.detail.target.querySelectorAll('[id]')).filter(function(el) {
+                            return el.scrollTop || el.scrollLeft;
+                        }).map(function(el) {
+                            var position = {id:el.id, top:el.scrollTop, left:el.scrollLeft};
+                            if (el.id === 'tab-changes') position.diff = window._captureDiffScroll?.();
+                            return position;
+                        });
                     }
                     workspaceScroll = document.getElementById('main-content').scrollTop;
                     boardScroll.clear();
