@@ -409,7 +409,32 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			b.evaluate(`document.querySelector('[data-explorer-path="zextra348.txt"]').click();window.refreshChangesExplorerPosition();'select another visible file at bottom'`)
 			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('selection settled'))))`)
 			b.waitFor(mode+" explicit selection at bottom takes precedence", `String(document.querySelector('[data-explorer-path="zextra348.txt"]')?.getAttribute('aria-current')==='page')`, "true")
+			if mode == "split" {
+				explorerDiff.Store(&largeDiff)
+			} else {
+				explorerDiff.Store(&renamedDiff)
+			}
+			b.evaluate(`var oldViewer=document.getElementById('diff-viewer');_updateDiffViewer('');'refresh an unrelated file'`)
+			b.waitFor(mode+" viewer replaced", `String(!!document.getElementById('diff-viewer') && oldViewer!==document.getElementById('diff-viewer'))`, "true")
+			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('refresh settled'))))`)
+			b.waitFor(mode+" refresh preserves explicit selection", `String(document.querySelector('[data-explorer-path="zextra348.txt"]')?.getAttribute('aria-current')==='page')`, "true")
+			b.evaluate(`scroller.scrollTop-=200;'scroll away from explicit selection'`)
+			b.waitFor(mode+" scrolling clears explicit selection", `String(document.querySelector('[data-explorer-path="zextra348.txt"]')?.getAttribute('aria-current')!=='page')`, "true")
+			b.evaluate(`scroller.scrollTop=scroller.scrollHeight;'return to bottom'`)
+			b.waitFor(mode+" returning to bottom follows the last file", `String(document.querySelector('[data-explorer-path="zextra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
 		}
+		// Reuse identical paths to check that the click belongs only to the original task.
+		b.evaluate(`document.querySelector('[data-explorer-path="zextra348.txt"]').click();
+			var content=document.getElementById('changes-content'),originalTask=content.dataset.taskId;
+			content.dataset.taskId='other-task';window.syncChangesExplorer(true);'change explorer task'`)
+		b.waitFor("task change clears explicit selection", `String(document.querySelector('[data-explorer-path="zextra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
+		b.evaluate(`content.dataset.taskId=originalTask;window.syncChangesExplorer(true);'restore task'`)
+		b.waitFor("original task follows bottom", `String(document.querySelector('[data-explorer-path="zextra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
+		b.evaluate(`document.querySelector('[data-explorer-path="zextra348.txt"]').click();'select file before removal'`)
+		withoutClicked := strings.Replace(renamedDiff, fileBlock("zextra348.txt"), "", 1)
+		explorerDiff.Store(&withoutClicked)
+		b.evaluate(`_updateDiffViewer('');'remove explicitly selected file'`)
+		b.waitFor("deleted selection falls back to last file", `String(!document.querySelector('[data-explorer-path="zextra348.txt"]') && document.querySelector('[data-explorer-path="zextra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
 		b.evaluate(`toggleAllDiffFiles(false);switchDiffView('inline',false);'collapse across layouts'`)
 		b.waitFor("unvisited files remain collapsed", `String(document.getElementById('diff-file-200').hasAttribute('data-collapsed') && !document.querySelector('#diff-file-200 .diff-line-content'))`, "true")
 
