@@ -412,7 +412,7 @@
         forgetExpired();
         const entry = id && entries.get(id);
         pending = { xhr: detail.xhr, url: url, mutation: mutation, cached: false, source: detail.elt, pushURL: detail.elt?.getAttribute('hx-push-url') ?? null };
-        if (!entry || key(activeURL) === id) return;
+        if (detail.elt?.dataset?.settingsReturn || !entry || key(activeURL) === id) return;
         // Non-thread tabs return a lazy shell; ask for the embedded transcript so
         // the refresh never replaces the preview with a loading placeholder.
         if (new URL(url, location.href).pathname.startsWith('/tasks/')) {
@@ -471,11 +471,49 @@
             entries.clear();
         }
     }, true);
+    function preserveComposers(detail, next, root) {
+        // Keep the live draft, attachment controls and their handlers. Queue and
+        // active-turn controls belong to the server and must still be refreshed.
+        const composers = [];
+        composerRefreshes.set(detail.xhr, composers);
+        next.content.querySelectorAll('form[id][data-attachment-state-key], #chat-form, #task-thread-form').forEach(form => {
+            const id = form.id;
+            const live = document.getElementById(id);
+            if (form.dataset.attachmentStateKey === '') return;
+            if (!live || !root.contains(live) || live.dataset.attachmentStateKey !== form.dataset.attachmentStateKey ||
+                live.getAttribute('hx-post') !== form.getAttribute('hx-post')) return;
+            form.setAttribute('hx-preserve', 'true');
+            // Preserve the composer as one subtree. Preserving a child as well
+            // makes HTMX pull it out of the retained form and lose its slot.
+            form.querySelectorAll('[hx-preserve], [data-hx-preserve]').forEach(el => {
+                el.removeAttribute('hx-preserve');
+                el.removeAttribute('data-hx-preserve');
+            });
+            composers.push({
+                form: live,
+                regions: ['pending-thread-inputs', id + '-primary-action'].map(regionID => ({
+                    id: regionID, html: form.querySelector('#' + regionID)?.outerHTML
+                })),
+                turn: form.querySelector('input[name="expected_turn_id"]')?.cloneNode(true)
+            });
+        });
+    }
     document.addEventListener('htmx:beforeSwap', function (event) {
         const detail = event.detail;
         if (detail.target?.matches?.('#main-content, #thread-content, #task-thread-view, #chat-page-root, [data-chat-transcript]')) clearRefreshPreview?.();
         if (detail._ovCachedPreview || detail.target?.id !== 'main-content') return;
         if (!pending || pending.xhr !== detail.xhr) return;
+        if (pending.source?.dataset?.settingsReturn && detail.shouldSwap && detail.xhr.status === 200) {
+            const retained = detail.target.querySelector('#settings-retained-workspace');
+            if (!retained?.querySelector('form[data-attachment-state-key], [data-execution-pair]')) return;
+            const next = document.createElement('template');
+            next.innerHTML = detail.serverResponse;
+            // Completed rows can have changed while the page was hidden.
+            next.content.querySelectorAll('[data-execution-pair][hx-preserve]').forEach(row => row.removeAttribute('hx-preserve'));
+            preserveComposers(detail, next, retained);
+            detail.serverResponse = next.innerHTML;
+            return;
+        }
         if (!pending.cached) return;
         if (detail.xhr.status < 200 || detail.xhr.status >= 300) {
             entries.delete(key(pending.url));
@@ -555,29 +593,7 @@
         if (nextMessages?.hasAttribute('data-transcript-hydrating') && nextMessages.getAttribute('hx-preserve') !== 'true') {
             holdRefreshPreview(currentMessages, detail.xhr);
         }
-        // Keep the live draft, attachment controls and their handlers. Queue and
-        // active-turn controls belong to the server and must still be refreshed.
-        const composers = [];
-        composerRefreshes.set(detail.xhr, composers);
-        ['chat-form', 'task-thread-form'].forEach(id => {
-            const form = next.content.querySelector('#' + id);
-            const live = document.getElementById(id);
-            if (!form || !live) return;
-            form.setAttribute('hx-preserve', 'true');
-            // Preserve the composer as one subtree. Preserving a child as well
-            // makes HTMX pull it out of the retained form and lose its slot.
-            form.querySelectorAll('[hx-preserve], [data-hx-preserve]').forEach(el => {
-                el.removeAttribute('hx-preserve');
-                el.removeAttribute('data-hx-preserve');
-            });
-            composers.push({
-                form: live,
-                regions: ['pending-thread-inputs', id + '-primary-action'].map(regionID => ({
-                    id: regionID, html: form.querySelector('#' + regionID)?.outerHTML
-                })),
-                turn: form.querySelector('input[name="expected_turn_id"]')?.cloneNode(true)
-            });
-        });
+        preserveComposers(detail, next, currentRoot);
         detail.serverResponse = next.innerHTML;
     }, true);
     document.addEventListener('htmx:afterSwap', function (event) {
@@ -609,6 +625,8 @@
             composerRefreshes.delete(event.detail.xhr);
             composers.forEach(update => {
                 if (!update.form.isConnected) return;
+                const handoff = update.form.querySelector('[data-task-server-switch]');
+                if (handoff) handoff._followingMove = false;
                 update.regions.forEach(region => {
                     const target = update.form.querySelector('#' + region.id);
                     if (target && region.html) {

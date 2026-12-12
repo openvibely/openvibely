@@ -20,6 +20,7 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 	var workspaceRequests atomic.Int32
 	var failWorkspace atomic.Bool
 	var serverAttempts atomic.Int32
+	var threadDeleted atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -27,6 +28,10 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		var content templ.Component
 		switch r.URL.Path {
 		case "/tasks/first-thread", "/tasks/second-thread":
+			if threadDeleted.Load() {
+				http.NotFound(w, r)
+				return
+			}
 			content = templ.Raw(`<div id="task-thread-view" data-task-id="` + r.URL.Path[len("/tasks/"):] + `">Thread</div>`)
 		case "/servers":
 			if serverAttempts.Add(1) <= 2 {
@@ -54,7 +59,7 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
 			}
-			content = templ.Raw(`<div id="settings-workspace"><a id="open-settings" href="/themes" hx-get="/themes" hx-target="#main-content" hx-push-url="true">Settings</a><div id="kanban-board" style="display:block;height:100px;overflow:auto"><div style="height:300px">
+			content = templ.Raw(`<div id="settings-workspace"><form id="draft" data-attachment-state-key="board"><textarea></textarea><input type="file"></form><a id="open-settings" href="/themes" hx-get="/themes" hx-target="#main-content" hx-push-url="true">Settings</a><div id="kanban-board" style="display:block;height:100px;overflow:auto"><div style="height:300px">
 <div class="category-drop-zone" data-category="backlog" style="height:60px;overflow:auto"><div style="height:600px">Backlog</div></div>
 <div class="task-drop-zone category-drop-zone" data-category="active" data-status="running" style="height:60px;overflow:auto"><div style="height:600px">Running</div></div>
 <div class="task-drop-zone category-drop-zone" data-category="active" data-status="pending" style="height:60px;overflow:auto"><div style="height:600px">Queued</div></div>
@@ -123,6 +128,14 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		b.waitFor("settings loaded", `String(!!document.querySelector('#servers-container') && document.documentElement.classList.contains('appearance-settings'))`, "true")
 		b.evaluate(`document.querySelector('[data-settings-back]').click();'back to task'`)
 		b.waitFor("Back restores the original task after retries", `String(!!document.querySelector('#task-thread-view[data-task-id="first-thread"]'))+'|'+location.pathname+location.search`, "true|"+taskURL)
+		b.evaluate(`document.querySelector('[data-settings-entry]').click();'settings before deletion'`)
+		b.waitFor("settings retained task", `String(!!document.querySelector('#settings-retained-workspace #task-thread-view') && document.documentElement.classList.contains('appearance-settings'))`, "true")
+		threadDeleted.Store(true)
+		b.evaluate(`window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_deleted',task_id:'first-thread',project_id:'first'}}));'deleted elsewhere'`)
+		b.waitFor("deletion did not interrupt settings", `String(!!document.querySelector('#settings-retained-workspace') && !window.openVibelyNavigationSelectionURL())`, "true")
+		b.evaluate(`document.querySelector('[data-settings-back]').click();'check deleted task'`)
+		b.waitFor("deleted task is not restored from memory", `String(!document.querySelector('#task-thread-view') && document.querySelector('[data-page-load-error]')?.textContent.includes('HTTP 404'))`, "true")
+		threadDeleted.Store(false)
 	})
 	workspaceRequests.Store(0)
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks", "settings-navigation", func(b *composerFocusCDP) {
@@ -133,7 +146,8 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 			b.waitFor(label, `(document.readyState === 'complete' && document.documentElement && document.getElementById('main-content') && !document.querySelector('#main-content.htmx-settling, #main-content.htmx-swapping, #settings-content.htmx-settling, #settings-content.htmx-swapping')) ? (`+expression+`) : 'loading'`, want)
 		}
 		waitFor("workspace ready", `String(document.readyState === 'complete' && !!window.htmx && !!window.syncAppearanceSettings)`, "true")
-		b.evaluate(`window.streamClosed=false;window._threadEventSources=[{close(){window.streamClosed=true}}];window._taskThreadStreamingActive=true;window.originalWorkspace=document.getElementById('settings-workspace');window.workspaceDraft=document.createElement('textarea');window.workspaceDraft.value='Unsent draft';window.originalWorkspace.appendChild(window.workspaceDraft);document.getElementById('task-list-toggle').click();document.querySelector('[data-category=backlog]').scrollTop=120;document.querySelector('[data-status=running]').scrollTop=180;document.querySelector('[data-status=pending]').scrollTop=240;document.getElementById('kanban-board').scrollTop=80;document.getElementById('open-settings').click();'opened'`)
+		b.evaluate(`const files=new DataTransfer();files.items.add(new File(['example'],'draft.txt'));document.querySelector('#draft input').files=files.files;'attachment selected'`)
+		b.evaluate(`window.streamClosed=false;window._threadEventSources=[{close(){window.streamClosed=true}}];window._taskThreadStreamingActive=true;window.originalWorkspace=document.getElementById('settings-workspace');window.workspaceDraft=document.querySelector('#draft textarea');window.workspaceDraft.value='Unsent draft';document.getElementById('task-list-toggle').click();document.querySelector('[data-category=backlog]').scrollTop=120;document.querySelector('[data-status=running]').scrollTop=180;document.querySelector('[data-status=pending]').scrollTop=240;document.getElementById('kanban-board').scrollTop=80;document.getElementById('open-settings').click();'opened'`)
 		waitFor("themes only", `String(document.documentElement.classList.contains('appearance-settings') && !document.documentElement.classList.contains('task-list-collapsed') && !document.querySelector('[data-settings-section="themes"]').hidden && document.querySelector('[data-settings-section="layout"]').hidden)`, "true")
 		waitFor("title bar controls visible", `String(['#task-list-toggle', '#task-list-header .task-list-brand', '#task-list-search-toggle', '#task-list-new'].every(selector => { const el=document.querySelector(selector); return el && el.getBoundingClientRect().width>0 && getComputedStyle(el).visibility==='visible'; }))`, "true")
 		waitFor("settings rows clear scrollbar", `(function(){var nav=document.getElementById('appearance-settings-nav'),row=nav.querySelector('.settings-back');return String(nav.getBoundingClientRect().right-row.getBoundingClientRect().right>=16 && nav.scrollWidth<=nav.clientWidth)})()`, "true")
@@ -181,9 +195,10 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		waitFor("layout reachable from configuration", `String(!!document.querySelector('[data-settings-section="layout"]') && !document.querySelector('[data-settings-section="layout"]').hidden)`, "true")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-settings-back]').click();'workspace'`)
 		waitFor("workspace restored", `String(!!document.getElementById('settings-workspace') && !document.documentElement.classList.contains('appearance-settings') && document.documentElement.classList.contains('task-list-collapsed'))`, "true")
-		waitFor("original workspace and draft restored", `String(document.getElementById('settings-workspace')===window.originalWorkspace && window.workspaceDraft.isConnected && window.workspaceDraft.value==='Updated while Settings is open')`, "true")
-		if n := workspaceRequests.Load(); n != 1 {
-			t.Fatalf("workspace reloaded on return: %d requests", n)
+		waitFor("workspace refreshed and draft restored", `String(document.getElementById('settings-workspace')!==window.originalWorkspace && window.workspaceDraft.isConnected && window.workspaceDraft.value==='Updated while Settings is open')`, "true")
+		waitFor("selected file retained", `document.querySelector('#draft input').files[0]?.name`, "draft.txt")
+		if n := workspaceRequests.Load(); n != 2 {
+			t.Fatalf("expected one fresh request on return: %d requests", n)
 		}
 		waitFor("independent board scroll restored", `JSON.stringify([document.getElementById('kanban-board').scrollTop,document.querySelector('[data-category=backlog]').scrollTop,document.querySelector('[data-status=running]').scrollTop,document.querySelector('[data-status=pending]').scrollTop])`, "[80,120,180,240]")
 		b.evaluate(`document.getElementById('open-settings').click();'settings again'`)
@@ -193,7 +208,7 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		b.evaluate(`history.forward();'forward to settings'`)
 		waitFor("browser forward reopens settings", `String(document.documentElement.classList.contains('appearance-settings') && !!document.getElementById('themes-container'))`, "true")
 		b.evaluate(`history.back();'back to retained workspace'`)
-		waitFor("browser back restores same workspace", `String(!document.documentElement.classList.contains('appearance-settings') && document.getElementById('settings-workspace')===window.originalWorkspace)`, "true")
+		waitFor("browser back refreshes workspace", `String(!document.documentElement.classList.contains('appearance-settings') && !!document.getElementById('settings-workspace') && window.workspaceDraft.isConnected)`, "true")
 		b.evaluate(`document.getElementById('open-settings').click();'settings for search'`)
 		waitFor("settings before search", `String(document.documentElement.classList.contains('appearance-settings'))`, "true")
 		b.evaluate(`document.getElementById('task-list-search-toggle').click();var input=document.getElementById('task-list-search-input');input.value='themes';input.dispatchEvent(new Event('input'));'search settings'`)
@@ -201,8 +216,8 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		b.evaluate(`document.getElementById('task-list-search-input').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));document.querySelector('#appearance-settings-nav [data-settings-back]').click();'back after search'`)
 		waitFor("workspace restored after settings search", `String(!!document.getElementById('settings-workspace') && !document.documentElement.classList.contains('appearance-settings'))`, "true")
 
-		if n := workspaceRequests.Load(); n != 1 {
-			t.Fatalf("workspace reloaded by Back or Search: %d requests", n)
+		if n := workspaceRequests.Load(); n != 5 {
+			t.Fatalf("expected initial load and four returns: %d requests", n)
 		}
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.evaluate(`document.getElementById('open-settings').click();'mobile settings'`)
@@ -257,6 +272,17 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		waitFor("original thread return destination", `document.querySelector('#appearance-settings-nav [data-settings-back]').getAttribute('href')`, "/tasks/first-thread?project_id=first")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-settings-back]').click();'back to original thread'`)
 		waitFor("original thread restored", `String(location.pathname==='/tasks/first-thread' && location.search==='?project_id=first' && !!document.getElementById('task-thread-view') && !document.documentElement.classList.contains('appearance-settings'))`, "true")
+
+		b.evaluate(`window.openVibelyNavigate('/tasks?project_id=first');'board'`)
+		waitFor("board loaded", `String(!!document.getElementById('settings-workspace'))`, "true")
+		b.evaluate(`document.getElementById('open-settings').click();'open settings before failure'`)
+		waitFor("settings before failure", `String(!!document.getElementById('settings-retained-workspace'))`, "true")
+		failWorkspace.Store(true)
+		b.evaluate(`document.querySelector('[data-settings-back]').click();'return to unavailable workspace'`)
+		waitFor("failed refresh replaces retained board", `String(!document.getElementById('settings-workspace') && !!document.querySelector('[data-page-load-error] button') && location.pathname==='/tasks')`, "true")
+		failWorkspace.Store(false)
+		b.evaluate(`document.querySelector('[data-page-load-error] button').click();'retry'`)
+		waitFor("board retry", `String(!!document.getElementById('settings-workspace') && location.search==='?project_id=first')`, "true")
 
 		// Search on a direct Settings link does not need a workspace request.
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1280, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
@@ -391,11 +417,15 @@ func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 				b.waitFor("workspace hidden in settings", `String(!!document.getElementById('agents-container') && !!window.originalPickerButton.closest('#settings-retained-workspace'))`, "true")
 				b.waitFor("picker dismissed", `String(document.getElementById('conversation-model-picker').hidden && window.originalPickerButton.getAttribute('aria-expanded')==='false')`, "true")
 				// Restoring starts an asynchronous catalog refresh that disables the picker.
-				b.evaluateAwait(`(async()=>{window.restoreSettingsWorkspace(false);await window.originalPickerButton._ovModelState.catalogReady;window.ovModelPicker.open(window.originalPickerButton);return 'reopened';})()`)
+				b.evaluate(`window.returnToPicker=async()=>{
+                    await new Promise(resolve=>{document.addEventListener('openvibely:workspace-restored',resolve,{once:true});window.restoreSettingsWorkspace(true)});
+                    await window.originalPickerButton._ovModelState.catalogReady;
+                };'ready'`)
+				b.evaluateAwait(`(async()=>{await window.returnToPicker();window.ovModelPicker.open(window.originalPickerButton);return 'reopened';})()`)
 				b.waitFor("retained picker usable", `String(window.originalPickerButton.isConnected && !document.getElementById('conversation-model-picker').hidden)`, "true")
 				b.click(`#conversation-model-picker .ov-mp-rail-action`)
 				b.waitFor("manage providers gear dismisses picker and navigates to providers", `String(document.getElementById('conversation-model-picker').hidden && !!document.getElementById('providers-container') && !!window.originalPickerButton.closest('#settings-retained-workspace'))`, "true")
-				b.evaluateAwait(`(async()=>{window.restoreSettingsWorkspace(false);await window.originalPickerButton._ovModelState.catalogReady;window.ovModelPicker.open(window.originalPickerButton);return 'reopened-after-providers';})()`)
+				b.evaluateAwait(`(async()=>{await window.returnToPicker();window.ovModelPicker.open(window.originalPickerButton);return 'reopened-after-providers';})()`)
 				b.waitFor("picker reopens after returning from providers", `String(window.originalPickerButton.isConnected && !document.getElementById('conversation-model-picker').hidden)`, "true")
 				// Every shared menu consumes dismissal before Settings' capture handler.
 				windowClose := `window.ovModelPicker.close(false);`
@@ -412,7 +442,7 @@ func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 					b.waitFor(menu.name+" first click only dismisses", `String((`+menu.closed+`) && location.href===window.pickerOriginalURL && window.pickerNavigationRequests===0 && !document.getElementById('settings-retained-workspace'))`, "true")
 					b.click(`#sidebar [data-settings-entry]`)
 					b.waitFor(menu.name+" second click navigates", `String(!!document.getElementById('settings-retained-workspace'))`, "true")
-					b.evaluateAwait(`(async()=>{window.restoreSettingsWorkspace(false);await window.originalPickerButton._ovModelState.catalogReady;document.getElementById('dismiss-test')?.remove();return 'restored';})()`)
+					b.evaluateAwait(`(async()=>{await window.returnToPicker();document.getElementById('dismiss-test')?.remove();return 'restored';})()`)
 				}
 
 				// The same lifecycle must work without Settings or HTMX events.
