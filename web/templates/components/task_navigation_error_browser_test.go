@@ -142,3 +142,57 @@ window.addEventListener('load',async()=>{try{
 	defer server.Close()
 	runHeadlessChromeCDPFixture(t, chrome, server.URL+"/tasks/a", "task navigation errors", 1200, 900, 15*time.Second)
 }
+
+func TestBrowserFunctional_ReconnectRespectsTaskNavigation(t *testing.T) {
+	chrome := testChromePath(t)
+	for _, kind := range []string{"server", "repository"} {
+		t.Run(kind, func(t *testing.T) {
+			waiting := layout.ServerWaitingContent("Oldmac")
+			if kind == "repository" {
+				waiting = layout.RepositoryWaitingContent()
+			}
+			var panel bytes.Buffer
+			if err := waiting.Render(context.Background(), &panel); err != nil {
+				t.Fatal(err)
+			}
+			var reloads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/static/vendor/htmx.min.js", "/static/page-navigation.js":
+					static.ServeAsset(w, r)
+				case "/tasks/b":
+					fmt.Fprint(w, `<div id="chosen">Task B</div>`)
+				case "/tasks/a":
+					if r.Header.Get("HX-Request") == "true" {
+						reloads.Add(1)
+						fmt.Fprint(w, `<div id="reconnected">Task A</div>`)
+						return
+					}
+					fmt.Fprintf(w, `<!doctype html><body data-test-result="pending">
+<script src="/static/vendor/htmx.min.js"></script><script src="/static/page-navigation.js"></script>
+<a id="other" hx-get="/tasks/b" hx-target="#main-content" hx-push-url="true">Task B</a>
+<main id="main-content" hx-history-elt>%s</main>
+<script>
+window.addEventListener('load',()=>{
+ document.addEventListener('htmx:afterSwap',()=>{
+  const ok=document.getElementById('chosen') && location.pathname==='/tasks/b';
+  if(!ok)document.body.dataset.testError='Reconnection displaced Task B: '+location.pathname;
+  document.body.dataset.testResult=ok?'pass':'fail';
+ });
+ document.getElementById('other').click();
+ // Deliver the reconnect before the asynchronous Task B response can swap.
+ window.dispatchEvent(new Event('openvibely-servers-changed'));
+});
+</script>`, panel.String())
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			runHeadlessChromeCDPFixture(t, chrome, server.URL+"/tasks/a", "reconnect during navigation", 1200, 900, 10*time.Second)
+			if reloads.Load() != 0 {
+				t.Error("reconnection requested the outgoing page")
+			}
+		})
+	}
+}
