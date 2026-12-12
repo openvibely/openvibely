@@ -1043,7 +1043,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								return badge;
 							}
 						var waitingSteer = '[data-input-mode="queued"] button[disabled][hx-post*="/steer"]';
-						var executionStarted = false;
+						var steerTurnID = '';
 						function refreshPendingInputsIfVisible() {
 							var pendingContainer = currentPendingContainer();
 							if (!pendingContainer || !pendingContainer.querySelector('[data-thread-input-id]') || typeof htmx === 'undefined') return;
@@ -1063,7 +1063,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 										steerSyncScheduled = false;
 										var container = currentPendingContainer();
 										if (!container || window._taskThreadLiveHandlers[taskId] !== handler) return;
-										await syncWaitingSteerButtons(container);
+										await syncWaitingSteerButtons(container, steerTurnID);
 									}
 								} finally {
 									steerSyncRunning = false;
@@ -1072,7 +1072,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						}
 						// Only enable the same buttons that were waiting when the request began.
 						// A late queue response may belong to a different turn than the last start event.
-						async function syncWaitingSteerButtons(container) {
+						async function syncWaitingSteerButtons(container, requestedTurnID) {
 							var buttons = container.querySelectorAll(waitingSteer);
 							if (!buttons.length) return;
 							try {
@@ -1080,7 +1080,8 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								if (!response.ok) return;
 								var template = document.createElement('template');
 								template.innerHTML = await response.text();
-								if (container !== currentPendingContainer()) return;
+								// A newer start queued another lookup. Leave the buttons disabled for it.
+								if (requestedTurnID !== steerTurnID || window._taskThreadLiveHandlers[taskId] !== handler || container !== currentPendingContainer()) return;
 								buttons.forEach(function(button) {
 									if (!button.disabled || !container.contains(button)) return;
 									var row = template.content.getElementById(button.closest('[data-thread-input-id]').id);
@@ -1096,7 +1097,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							}
 						}
 						function queuedSteerMounted(event) {
-							if (!executionStarted || !event.target.matches(waitingSteer)) return;
+							if (!steerTurnID || !event.target.matches(waitingSteer)) return;
 							var container = currentPendingContainer();
 							if (container && container.contains(event.target)) scheduleSteerSync();
 						}
@@ -1357,17 +1358,12 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						refreshPendingInputsIfVisible();
 						return;
 					}
-					if (data.type === 'task_thread_execution_started') {
-						executionStarted = true;
-						var container = currentPendingContainer();
-						if (container && container.querySelector(waitingSteer)) scheduleSteerSync();
-						else refreshPendingInputsIfVisible();
-						ensureStreamingFragment(data);
-						return;
-					}
-							if (data.type === 'task_thread_input_applied') {
-								removePendingRow(data.pending_input_id);
-								refreshPendingInputsIfVisible();
+							if (data.type === 'task_thread_execution_started' || data.type === 'task_thread_input_applied') {
+								if (data.type === 'task_thread_input_applied') removePendingRow(data.pending_input_id);
+								if (data.exec_id) steerTurnID = data.exec_id;
+								var container = currentPendingContainer();
+								if (container && container.querySelector(waitingSteer)) scheduleSteerSync();
+								else refreshPendingInputsIfVisible();
 								ensureStreamingFragment(data);
 								return;
 							}

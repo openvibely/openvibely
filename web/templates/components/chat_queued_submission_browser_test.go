@@ -229,9 +229,28 @@ window.addEventListener('load', async () => {
       await clickSteer(id);
     }
     for (const id of ['waiting', 'waiting-live']) original.set(id, [document.getElementById('thread-input-' + id), steer(id)]);
-    window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_execution_started', task_id:'task', exec_id:'current'}}));
+    // Start a new turn while the previous turn's pending-inputs response is in flight.
+    const originalFetch = window.fetch.bind(window);
+    let oldReady, releaseOld, turnReads = 0;
+    const oldLookup = new Promise(resolve => { oldReady = resolve; });
+    const holdOld = new Promise(resolve => { releaseOld = resolve; });
+    window.fetch = async (url, options) => {
+      const response = await originalFetch(url, options);
+      if (!String(url).includes('/thread/pending-inputs') || ++turnReads !== 1) return response;
+      const oldRows = (await response.text()).replaceAll('expected_turn_id=current', 'expected_turn_id=previous');
+      oldReady();
+      await holdOld;
+      return new Response(oldRows);
+    };
+    const start = exec_id => window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_execution_started', task_id:'task', exec_id}}));
+    start('previous');
+    await oldLookup;
+    start('current');
+    releaseOld();
     await verifyEnabled('waiting');
     await verifyEnabled('waiting-live');
+    if (turnReads !== 2) throw Error('Expected a fresh lookup after the turn changed');
+    window.fetch = originalFetch;
     // The next execution starts with no rows mounted. Neither arrival should replace the queue.
     const queue = document.getElementById('pending-thread-inputs');
     queue.replaceChildren();
@@ -247,7 +266,6 @@ window.addEventListener('load', async () => {
     await verifyEnabled('waiting');
     replayRow.remove();
     // Several live rows mounted together should share a single pending-inputs lookup.
-    const originalFetch = window.fetch.bind(window);
     let lookups = 0, started, release;
     const firstLookup = new Promise(resolve => { started = resolve; });
     const holdResponse = new Promise(resolve => { release = resolve; });
