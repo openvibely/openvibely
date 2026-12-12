@@ -183,6 +183,11 @@ func TestBrowserFunctional_TaskServerMoveOtherWindow(t *testing.T) {
  if(navigations)throw Error('unrelated task navigated');
  root._handoffInFlight=true;emit();if(navigations)throw Error('interrupted sending window');
  root._handoffInFlight=false;
+ const retained=document.createElement('div');
+ retained.id='settings-retained-workspace';retained.hidden=true;
+ const composer=root.closest('form');composer.before(retained);retained.append(composer);
+ emit();if(navigations||root._followingMove)throw Error('hidden task displaced Settings');
+ retained.replaceWith(composer);
  const navigate=window.openVibelyNavigate,warnings=[];
  window.showToast=message=>warnings.push(message);
  window.openVibelyNavigate=()=>Promise.reject(new DOMException('superseded','AbortError'));
@@ -312,9 +317,13 @@ func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
 	if err := TaskServerSwitch(source, "local-project").Render(context.Background(), &switcher); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"control", "delayedMove", "delayedSend", "failedSelection", "deniedSelection"} {
+	for _, mode := range []string{"control", "delayedMove", "delayedSend", "failedSelection", "deniedSelection", "failedSettings"} {
 		t.Run(mode, func(t *testing.T) {
 			delayedSend := mode == "delayedSend"
+			otherPath := "/tasks/" + other
+			if mode == "failedSettings" {
+				otherPath = "/servers"
+			}
 			wantRequests := int32(1)
 			if delayedSend {
 				wantRequests = 0
@@ -346,7 +355,7 @@ func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
 					case <-r.Context().Done():
 					case <-time.After(5 * time.Second):
 					}
-				case "/tasks/" + other:
+				case otherPath:
 					select {
 					case <-release:
 					case <-r.Context().Done():
@@ -358,7 +367,7 @@ func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
 						http.Error(w, "denied", http.StatusForbidden)
 						return
 					}
-					if mode == "failedSelection" {
+					if mode == "failedSelection" || mode == "failedSettings" {
 						http.Error(w, "unavailable", http.StatusServiceUnavailable)
 						return
 					}
@@ -369,7 +378,7 @@ func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
 					fmt.Fprintf(w, `<!doctype html><body data-test-result="pending">
 <script src="/static/vendor/htmx.min.js"></script><script src="/static/thread-navigation.js"></script>
 <script src="/static/page-navigation.js"></script>
-<a id="other" hx-get="/tasks/%s" hx-target="#main-content" hx-push-url="true">Task B</a>
+<a id="other" hx-get="%s" hx-target="#main-content" hx-push-url="true">Task B</a>
 <main id="main-content"><form hx-post="/send" hx-swap="none">
 <textarea name="message">Example</textarea><div><button type="button" data-composer-server><span class="chat-custom-select-label"></span></button><ul class="chat-custom-select-options"></ul></div>%s</form></main>
 <script>
@@ -398,16 +407,16 @@ window.addEventListener('load',async()=>{try{
  const emit=()=>window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_moved:true,task_id:'%s'}}));
  if(%t)emit();
  await fetch('/release');
- await wait(()=>document.querySelector('#chosen,#moved,[data-task-load-error]'));
+ await wait(()=>document.querySelector('#chosen,#moved,[data-page-load-error]'));
  if(%t){
   emit();
-  if(root.isConnected||!document.querySelector('[data-task-load-error]')||!!document.querySelector('[data-task-load-error] button')!==%t||location.pathname!==document.getElementById('other').getAttribute('hx-get'))throw Error('failed Task B did not replace the outgoing panel');
+  if(root.isConnected||!document.querySelector('[data-page-load-error]')||!!document.querySelector('[data-page-load-error] button')!==%t||location.pathname!==document.getElementById('other').getAttribute('hx-get'))throw Error('failed Task B did not replace the outgoing panel');
  }else if(!document.getElementById('chosen'))throw Error('Task A displaced Task B');
  if(aborts.length!==(delayedSend?0:1))throw Error('unexpected canceled requests: '+aborts.join(', '));
  if(warnings.length)throw Error('false warning: '+warnings.join(', '));
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
-</script>`, other, switcher.String(), delayedSend, moved, moved, mode != "control", mode == "failedSelection" || mode == "deniedSelection", mode == "failedSelection")
+</script>`, otherPath, switcher.String(), delayedSend, moved, moved, mode != "control", mode == "failedSelection" || mode == "deniedSelection" || mode == "failedSettings", mode == "failedSelection" || mode == "failedSettings")
 				default:
 					http.NotFound(w, r)
 				}

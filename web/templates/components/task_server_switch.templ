@@ -112,7 +112,7 @@ templ TaskServerSwitch(taskID, projectID string) {
      const follow=(target)=>{
       const root=document.querySelector('[data-task-server-switch]');
       // During a pending page change, the outgoing composer is still mounted.
-      if(window.openVibelyNavigationSelectionURL?.())return;
+      if(window.openVibelyNavigationSelectionURL?.()||root?.closest('#settings-retained-workspace'))return;
       if(!root||root._handoffInFlight||root._followingMove||target===root.dataset.taskId||localID(target)!==localID(root.dataset.taskId))return;
       if(!/^(?:r-[a-f0-9]{16}-)?[a-f0-9]{32}$/.test(target))return;
       preserveDraft(root,target);
@@ -121,6 +121,7 @@ templ TaskServerSwitch(taskID, projectID string) {
      window.addEventListener('sse-task-event',event=>{
       if(!event.detail?.task_moved||window.openVibelyNavigationSelectionURL?.())return;
       const root=document.querySelector('[data-task-server-switch]');
+      if(root?.closest('#settings-retained-workspace'))return;
       if(root&&event.detail.task_id===root.dataset.taskId&&!root._handoffInFlight&&!root._followingMove){
        // Source-scoped subscribers see retirement, even when they do not
        // subscribe to the destination project's import event.
