@@ -334,9 +334,6 @@ templ TaskListPanel(currentProjectID string) {
                 }).finally(function() { source.remove(); }).catch(function() {});
                 return true;
             }
-            window.restoreSettingsWorkspace = function(push) {
-                return !!retainedWorkspace && reloadWorkspace(workspaceURL, push);
-            };
             // One history owner for mounted workspace views. Page-specific
             // controllers register how to display their local view, not another
             // popstate listener. Other destinations retain normal HTMX navigation.
@@ -369,7 +366,7 @@ templ TaskListPanel(currentProjectID string) {
                 if (!localTask) return false;
                 if (settingsRequest && settingsRequest.readyState !== 4) settingsRequest.abort();
                 if (push) commitURL(next.href);
-                if (localTask) taskView.show(next);
+                taskView.show(next);
                 if (window.syncAppearanceSettings) window.syncAppearanceSettings();
                 if (window.syncOpenVibelyPageTitle) window.syncOpenVibelyPageTitle(document.getElementById('main-content'));
                 return true;
