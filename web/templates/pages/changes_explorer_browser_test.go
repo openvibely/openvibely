@@ -299,6 +299,19 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.waitFor("diff scroll after Settings", `String(document.querySelector('#diff-file-0 tr.diff-review-line') && document.getElementById('tab-changes').scrollTop)`, "900")
 		b.waitFor("fresh task with draft after Settings", `String(window.taskWorkspace!==window.retainedTaskWorkspace && document.getElementById('task-message-input')?.value==='Unsent history draft')`, "true")
 
+		// A connection failure on the way into Settings removes the original diff.
+		b.call("Network.enable", map[string]any{}, nil)
+		b.call("Network.setBlockedURLs", map[string]any{"urls": []string{"*/themes?*"}}, nil)
+		b.evaluate(`document.querySelector('.sidebar-aside [data-settings-entry]').click();'open Settings offline'`)
+		b.waitFor("failed Settings entry", `String(!document.querySelector('.htmx-settling') && !!document.querySelector('[data-page-load-error] button:enabled'))`, "true")
+		b.call("Network.setBlockedURLs", map[string]any{"urls": []string{}}, nil)
+		b.evaluate(`document.querySelector('[data-page-load-error] button').click();'retry Settings'`)
+		b.waitFor("Settings after failed entry", `String(!!document.getElementById('themes-container') && !document.querySelector('.htmx-settling'))`, "true")
+		b.evaluate(`document.querySelector('#appearance-settings-nav [data-settings-back]').click();'back'`)
+		waitChangesLoaded("after Settings entry retry")
+		b.waitFor("scroll after Settings entry retry", `String(document.getElementById('tab-changes').scrollTop)`, "900")
+		b.waitFor("draft after Settings entry retry", `document.getElementById('task-message-input')?.value || ''`, "Unsent history draft")
+
 		// Failed returns replace the retained workspace with a new error panel each time.
 		b.evaluate(`document.querySelector('.sidebar-aside [data-settings-entry]').click();'settings again'`)
 		b.waitFor("settings before failed return", `String(!!document.getElementById('settings-content') && !document.querySelector('.htmx-settling'))`, "true")

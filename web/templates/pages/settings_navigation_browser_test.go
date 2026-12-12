@@ -191,7 +191,7 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		}
 		b.waitFor("settings loaded", `String(!!document.querySelector('#servers-container') && document.documentElement.classList.contains('appearance-settings'))`, "true")
 		b.evaluate(`document.querySelector('[data-settings-back]').click();'back to task'`)
-		b.waitFor("Back restores the original task after retries", `String(!!document.querySelector('#task-thread-view[data-task-id="first-thread"]'))+'|'+location.pathname+location.search`, "true|"+taskURL)
+		b.waitFor("Back restores the original task after retries", `String(!document.querySelector('.htmx-settling,.htmx-swapping') && !!document.querySelector('#task-thread-view[data-task-id="first-thread"]'))+'|'+location.pathname+location.search`, "true|"+taskURL)
 		b.evaluate(`document.querySelector('[data-settings-entry]').click();'settings before deletion'`)
 		b.waitFor("settings retained task", `String(!!document.querySelector('#settings-retained-workspace #task-thread-view') && document.documentElement.classList.contains('appearance-settings'))`, "true")
 		threadDeleted.Store(true)
@@ -316,6 +316,8 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		b.evaluate(`htmx.ajax('GET','/tasks?project_id=second',{target:'#main-content',swap:'innerHTML'}).then(()=>history.replaceState(history.state,'','/tasks?project_id=second'));'second tab'`)
 		waitFor("second project workspace", `String(location.search==='?project_id=second' && !document.getElementById('themes-container') && !document.getElementById('settings-retained-workspace'))`, "true")
 		b.evaluate(`window.workspaceNavigation.navigate('/themes?project_id=first',true);'return to first settings'`)
+		// The Back link can still have the first project's URL from its previous visit.
+		waitFor("first settings mounted again", `String(location.search==='?project_id=first' && !!document.getElementById('themes-container'))`, "true")
 		waitFor("first settings return destination", `document.querySelector('#appearance-settings-nav [data-settings-back]').getAttribute('href')`, "/tasks?project_id=first&category=backlog#board")
 		waitFor("second workspace is not retained by first settings", `String(!document.getElementById('settings-retained-workspace'))`, "true")
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-settings-back]').click();'return to first workspace'`)
