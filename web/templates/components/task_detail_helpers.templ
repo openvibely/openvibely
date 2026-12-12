@@ -1045,6 +1045,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						var queuedSteer = '[data-input-mode="queued"] button[hx-post*="/steer"]';
 						var steerTurnID = '';
 						var reconnectVersion = 0;
+						var queueRevision = 0;
 						function refreshPendingInputsIfVisible() {
 							var pendingContainer = currentPendingContainer();
 							if (!pendingContainer || !pendingContainer.querySelector('[data-thread-input-id]') || typeof htmx === 'undefined') return;
@@ -1371,10 +1372,8 @@ templ TaskThreadLiveEventsScript(taskID string) {
 					}
 							if (data.type === 'task_thread_execution_started' || data.type === 'task_thread_input_applied') {
 								if (data.type === 'task_thread_input_applied') removePendingRow(data.pending_input_id);
-								if (data.exec_id) {
-									reconnectVersion++;
-									steerTurnID = data.exec_id;
-								}
+								queueRevision++;
+								if (data.exec_id) steerTurnID = data.exec_id;
 								var container = currentPendingContainer();
 								var buttons = container && container.querySelectorAll(queuedSteer);
 								if (buttons && buttons.length) {
@@ -1388,14 +1387,17 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								return;
 							}
 								if (data.type === 'task_thread_input_cancelled') {
+									queueRevision++;
 									removePendingRow(data.pending_input_id);
 									return;
 								}
 								if (data.type === 'task_thread_input_steered') {
+									queueRevision++;
 									renderSteeringRow(data);
 									return;
 								}
 								if (data.type === 'task_thread_input_queued') {
+									queueRevision++;
 									renderQueuedRow(data);
 								}				};
 						window._taskThreadLiveHandlers[taskId] = handler;
@@ -1414,12 +1416,21 @@ templ TaskThreadLiveEventsScript(taskID string) {
 					async function reconnectPendingInputs(container, version) {
 						try {
 							var url = window.taskThreadURL(taskId, '/pending-inputs', 'reconnect=1');
-							var response = await fetch(url, {headers: {'HX-Request': 'true'}});
-							if (!response.ok) return;
-							var html = await response.text();
-							if (version !== reconnectVersion || window._taskThreadLiveHandlers[taskId] !== handler || container !== currentPendingContainer()) return;
-							steerTurnID = response.headers.get('X-Active-Turn-ID') || '';
-							htmx.swap(container, html, {swapStyle: 'outerHTML'});
+							// A newer reconnect owns its own request. Live changes share one fresh snapshot.
+							while (container) {
+								var revision = queueRevision;
+								var response = await fetch(url, {headers: {'HX-Request': 'true'}});
+								if (!response.ok) return;
+								var html = await response.text();
+								if (version !== reconnectVersion || window._taskThreadLiveHandlers[taskId] !== handler) return;
+								if (revision !== queueRevision || container !== currentPendingContainer()) {
+									container = currentPendingContainer();
+									continue;
+								}
+								steerTurnID = response.headers.get('X-Active-Turn-ID') || '';
+								htmx.swap(container, html, {swapStyle: 'outerHTML'});
+								return;
+							}
 						} catch (err) {
 							console.warn('[task-thread] Could not reconcile pending inputs', err);
 						}

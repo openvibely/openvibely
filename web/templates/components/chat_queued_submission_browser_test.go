@@ -305,13 +305,14 @@ window.addEventListener('load', async () => {
     queue.replaceChildren();
     document.querySelector('#task-thread-messages [data-exec-id]').dataset.execId = 'previous';
     start('previous');
-    const reconnected = new Promise(resolve => {
+    const waitForQueue = queue => new Promise(resolve => {
       document.body.addEventListener('htmx:afterSettle', function settled() {
         if (queue.isConnected || !steer('waiting')) return;
         document.body.removeEventListener('htmx:afterSettle', settled);
         resolve();
       });
     });
+    const reconnected = waitForQueue(queue);
     window.dispatchEvent(new CustomEvent('sse-live-connected', {detail:{reconnected:true}}));
     await reconnected;
     await clickSteer('waiting');
@@ -320,6 +321,25 @@ window.addEventListener('load', async () => {
     window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_input_queued', task_id:'task', pending_input_id:'late-live', exec_id:'previous'}}));
     rememberDisabled('late-live');
     await verifyEnabled('late-live');
+    // An applied event during reconnect invalidates the snapshot, even on the same turn.
+    const offlineQueue = document.getElementById('pending-thread-inputs');
+    offlineQueue.replaceChildren();
+    document.querySelector('#task-thread-messages [data-exec-id]').dataset.execId = 'current';
+    let reconnectReads = 0;
+    window.fetch = async (url, options) => {
+      if (String(url).includes('reconnect=1') && ++reconnectReads === 1) {
+        for (const id of ['applied-1', 'applied-2']) {
+          window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_input_applied', task_id:'task', pending_input_id:id, exec_id:'current'}}));
+        }
+        return new Response('<div id="pending-thread-inputs" data-task-id="task"></div>');
+      }
+      return originalFetch(url, options);
+    };
+    window.dispatchEvent(new CustomEvent('sse-live-connected', {detail:{reconnected:true}}));
+    await waitForQueue(offlineQueue);
+    window.fetch = originalFetch;
+    if (reconnectReads !== 2) throw Error('Expected one fresh queue request after live events, got ' + reconnectReads);
+    await clickSteer('waiting');
     document.body.dataset.testResult = 'pass';
   } catch (e) {
     document.body.dataset.testError = e.stack;
