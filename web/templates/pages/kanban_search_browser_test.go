@@ -311,6 +311,24 @@ func TestBrowserFunctional_KanbanSearchAfterSettings(t *testing.T) {
 		retry()
 		b.waitFor("retried board restores search", `String(document.getElementById('kanban-search-input')?.value==='login' && !document.querySelector('.htmx-settling'))`, "true")
 		b.waitFor("retried board applies search to fresh results", visible, "login")
+		for _, action := range []string{"Settings Back", "browser Forward"} {
+			openSettings()
+			failures.Store(1)
+			b.click(`#appearance-settings-nav [data-settings-back]`)
+			b.waitFor("failed board return before history", `String(!!document.querySelector('[data-page-load-error]') && !document.querySelector('.htmx-settling'))`, "true")
+			b.evaluate(`history.back();'back to Settings'`)
+			b.waitFor("Settings via history", `String(!!document.querySelector('#agents-container') && !document.querySelector('.htmx-settling'))`, "true")
+			if action == "browser Forward" {
+				b.evaluate(`history.forward();'forward'`)
+			} else {
+				b.click(`#appearance-settings-nav [data-settings-back]`)
+			}
+			b.waitFor("board via "+action, `String(!!document.querySelector('#tasks-page') && !document.querySelector('#settings-retained-workspace,.htmx-settling'))`, "true")
+			if got := b.evaluate(`document.getElementById('kanban-search-input').value`); got != "login" {
+				t.Fatalf("search after failed return and %s = %q, want login", action, got)
+			}
+			b.waitFor("filtered after "+action, visible, "login")
+		}
 		openSettings()
 		failures.Store(1)
 		b.evaluate(`window.dispatchEvent(new CustomEvent('openvibely-workspace-scope-changed',{detail:{projectID:'second'}}));document.querySelector('[data-settings-back]').click();'switch and return'`)
