@@ -246,11 +246,35 @@ window.addEventListener('load', async () => {
     document.body.append(remount);
     await verifyEnabled('waiting');
     replayRow.remove();
-    window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_input_queued', task_id:'task', pending_input_id:'late-live'}}));
-    await verifyEnabled('late-live');
+    // Several live rows mounted together should share a single pending-inputs lookup.
+    const originalFetch = window.fetch.bind(window);
+    let lookups = 0, started, release;
+    const firstLookup = new Promise(resolve => { started = resolve; });
+    const holdResponse = new Promise(resolve => { release = resolve; });
+    window.fetch = async (url, options) => {
+      const response = originalFetch(url, options);
+      if (String(url).includes('/thread/pending-inputs') && ++lookups === 1) {
+        started();
+        await holdResponse;
+      }
+      return response;
+    };
+    const batch = ['waiting', 'waiting-live', 'late-live'];
+    for (const id of batch) {
+      original.delete(id);
+      window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_input_queued', task_id:'task', pending_input_id:id}}));
+    }
+    await firstLookup;
+    // Hold the first batch until a later row has mounted from the HTMX response.
+    const mounted = new Promise(resolve => document.body.addEventListener('htmx:afterSettle', resolve, {once:true}));
     await htmx.ajax('POST', '/late', {target:'#task-thread-form', swap:'none'});
+    await mounted;
+    if (lookups !== 1) throw Error('Expected one pending-inputs lookup, got ' + lookups);
+    release();
+    for (const id of batch) await verifyEnabled(id);
     await verifyEnabled('late');
-    if (!queue.isConnected || queue.children.length !== 2) throw Error('Replaced or duplicated pending inputs');
+    if (lookups !== 2) throw Error('A later batch must request fresh turn IDs');
+    if (!queue.isConnected || queue.children.length !== batch.length + 1) throw Error('Replaced or duplicated pending inputs');
     document.body.dataset.testResult = 'pass';
   } catch (e) {
     document.body.dataset.testError = e.stack;
