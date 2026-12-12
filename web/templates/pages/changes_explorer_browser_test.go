@@ -41,6 +41,7 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			diff += fmt.Sprintf("-old %d\n+%s line %d\n", line, path, line)
 		}
 	}
+	var returnFailures atomic.Int32
 	var cleared atomic.Bool
 	var edited atomic.Bool
 	var many atomic.Bool
@@ -79,6 +80,11 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 				t.Error(err)
 			}
 		case "/tasks/explorer-task":
+			if returnFailures.Load() > 0 {
+				returnFailures.Add(-1)
+				http.Error(w, "Unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			if r.Header.Get("HX-Request") == "true" {
 				tab := r.URL.Query().Get("tab")
 				if tab == "" {
@@ -292,6 +298,27 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.waitFor("returned to changes", `String(location.pathname==='/tasks/explorer-task' && document.documentElement.classList.contains('changes-explorer-active') && !!document.querySelector('#tab-changes #diff-viewer') && !document.querySelector('#main-content.htmx-settling'))`, "true")
 		b.waitFor("diff scroll after Settings", `String(document.querySelector('#diff-file-0 tr.diff-review-line') && document.getElementById('tab-changes').scrollTop)`, "900")
 		b.waitFor("fresh task with draft after Settings", `String(window.taskWorkspace!==window.retainedTaskWorkspace && document.getElementById('task-message-input')?.value==='Unsent history draft')`, "true")
+
+		// Failed returns replace the retained workspace with a new error panel each time.
+		b.evaluate(`document.querySelector('.sidebar-aside [data-settings-entry]').click();'settings again'`)
+		b.waitFor("settings before failed return", `String(!!document.getElementById('settings-content') && !document.querySelector('.htmx-settling'))`, "true")
+		returnFailures.Store(2)
+		b.evaluate(`document.querySelector('#appearance-settings-nav [data-settings-back]').click();'return'`)
+		for attempt := range 3 {
+			b.waitFor("failed Changes return", `String(!document.querySelector('.htmx-settling') && !!document.querySelector('[data-page-load-error] button:enabled'))`, "true")
+			if attempt == 0 {
+				b.call("Network.enable", map[string]any{}, nil)
+				b.call("Network.setBlockedURLs", map[string]any{"urls": []string{"*/tasks/explorer-task*"}}, nil)
+			} else if attempt == 1 {
+				b.waitFor("dropped Changes request", `document.querySelector('[data-page-load-error] span')?.textContent || ''`, "Connection failed")
+				b.call("Network.setBlockedURLs", map[string]any{"urls": []string{}}, nil)
+			}
+			b.evaluate(`window.previousError=document.querySelector('[data-page-load-error]');window.previousError.querySelector('button').click();'retry'`)
+			b.waitFor("retry replaced error", `String(!window.previousError.isConnected)`, "true")
+		}
+		waitChangesLoaded("after Settings retries")
+		b.waitFor("diff scroll after Settings retries", `String(document.querySelector('#diff-file-0 tr.diff-review-line') && document.getElementById('tab-changes').scrollTop)`, "900")
+		b.waitFor("draft after Settings retries", `document.getElementById('task-message-input')?.value || ''`, "Unsent history draft")
 		b.evaluate(`document.querySelector('.explorer-back').click();'thread'`)
 		b.waitFor("original collapse state after settings round trip", `String(document.documentElement.classList.contains('task-list-collapsed') && !document.documentElement.classList.contains('changes-explorer-active'))`, "true")
 		b.waitFor("restored collapsed toggle state", `JSON.stringify([document.getElementById('task-list-toggle').getAttribute('aria-expanded'),document.getElementById('task-list-toggle').getAttribute('aria-label')])`, `["false","Expand task list"]`)
