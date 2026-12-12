@@ -322,6 +322,7 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 			}
 		}
 		queued := &models.ThreadInput{
+			BindActiveTurn:      true,
 			Scope:               models.ThreadInputScopeChat,
 			ProjectID:           projectID,
 			RunExecutionID:      activeChatExec.ID,

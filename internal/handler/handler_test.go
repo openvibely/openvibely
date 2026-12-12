@@ -9088,3 +9088,82 @@ func newestStoreHistoryExecutionID(t testing.TB, env *teststores.Env, taskID str
 	require.GreaterOrEqual(t, len(execs), offset)
 	return execs[offset-1].ID
 }
+
+type beforeQueueInsertStore struct {
+	persistence.ThreadInputStore
+	beforeInsert func(*models.ThreadInput)
+}
+
+func (s beforeQueueInsertStore) CreateQueued(ctx context.Context, input *models.ThreadInput) error {
+	s.beforeInsert(input)
+	return s.ThreadInputStore.CreateQueued(ctx, input)
+}
+
+func TestQueuedSteerTurnChangesBeforeInsert(t *testing.T) {
+	for _, state := range []models.ExecutionStatus{models.ExecRunning, models.ExecQueued} {
+		t.Run(string(state), func(t *testing.T) {
+			h, e, agents := setupTestHandler(t)
+			ctx := t.Context()
+			agent := createAgent(t, agents)
+			project := createProject(t, h, "Turn change")
+			task := createTask(t, h, project.ID, "Queue", func(task *models.Task) {
+				task.Status = models.StatusRunning
+				task.AgentID = &agent.ID
+			})
+			first := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning })
+			var next *models.Execution
+			h.threadInputRepo = beforeQueueInsertStore{h.threadInputRepo, func(input *models.ThreadInput) {
+				require.Equal(t, first.ID, input.RunExecutionID)
+				require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "done", "", 0, 0))
+				next = createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = state })
+			}}
+			endpoint := "/tasks/" + task.ID + "/thread"
+			response := postForm(e, endpoint, url.Values{"message": {"queued during change"}})
+			assertCode(t, response, http.StatusOK)
+			require.NotNil(t, next)
+			rows, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.NotContains(t, response.Body.String(), first.ID)
+			if state == models.ExecQueued {
+				require.Empty(t, rows[0].RunExecutionID)
+				require.NoError(t, h.execRepo.MarkRunning(ctx, next.ID))
+			} else {
+				require.Contains(t, response.Body.String(), "expected_turn_id="+next.ID)
+			}
+			steer := endpoint + "/queued/" + rows[0].ID + "/steer?expected_turn_id="
+			assertCode(t, postForm(e, steer+first.ID, nil), http.StatusConflict)
+			assertCode(t, postForm(e, steer+next.ID, nil), http.StatusOK)
+		})
+	}
+}
+
+func TestQueuedSteerChatTurnChangesBeforeInsert(t *testing.T) {
+	h, e, agents := setupTestHandler(t)
+	ctx := t.Context()
+	agent := createAgent(t, agents)
+	project := createProject(t, h, "Chat turn change")
+	start := func(title string) *models.Execution {
+		task := createTask(t, h, project.ID, title, func(task *models.Task) {
+			task.Category = models.CategoryChat
+			task.Status = models.StatusRunning
+			task.AgentID = &agent.ID
+		})
+		return createExec(t, h, task.ID, agent.ID)
+	}
+	first := start("First chat")
+	var next *models.Execution
+	h.threadInputRepo = beforeQueueInsertStore{h.threadInputRepo, func(input *models.ThreadInput) {
+		require.Equal(t, first.ID, input.RunExecutionID)
+		require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "done", "", 0, 0))
+		next = start("Next chat")
+	}}
+	response := postForm(e, "/chat/send?project_id="+project.ID, url.Values{"message": {"queued during change"}, "agent_id": {agent.ID}})
+	assertCode(t, response, http.StatusOK)
+	require.NotNil(t, next)
+	require.Contains(t, response.Body.String(), "expected_turn_id="+next.ID)
+	rows, err := h.threadInputRepo.ListPendingForChat(ctx, project.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, next.ID, rows[0].RunExecutionID)
+}

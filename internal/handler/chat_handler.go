@@ -315,6 +315,7 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 			return threadSendResult{}, echo.NewHTTPError(http.StatusInternalServerError, "chat input queue is unavailable")
 		}
 		queued := &models.ThreadInput{
+			BindActiveTurn:      true,
 			Scope:               models.ThreadInputScopeChat,
 			ProjectID:           projectID,
 			RunExecutionID:      activeChatExec.ID,
