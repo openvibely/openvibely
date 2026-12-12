@@ -261,11 +261,32 @@ func TestDiffFileTooLarge(t *testing.T) {
 	}
 }
 
+func TestProgressiveDiffMetasOrderByPathAndKeepSourceIndex(t *testing.T) {
+	var diff strings.Builder
+	for _, path := range []string{"httpapi/plan.go", "store/holds.go", "httpapi/hold_test.go"} {
+		fmt.Fprintf(&diff, "diff --git a/%[1]s b/%[1]s\n--- a/%[1]s\n+++ b/%[1]s\n@@ -0,0 +1 @@\n+%[1]s\n", path)
+	}
+	metas := progressiveDiffMetas(ParseDiffOutput(diff.String()), nil)
+	want := []string{"httpapi/hold_test.go", "httpapi/plan.go", "store/holds.go"}
+	if len(metas) != len(want) {
+		t.Fatalf("got %d files, want %d", len(metas), len(want))
+	}
+	for i, meta := range metas {
+		if meta.File.Path != want[i] {
+			t.Fatalf("position %d got %q, want %q", i, meta.File.Path, want[i])
+		}
+		lazy, ok := DiffRenderMetaByIndex(diff.String(), meta.Index)
+		if !ok || lazy.File.Path != meta.File.Path {
+			t.Fatalf("lazy index %d resolved %q, want %q", meta.Index, lazy.File.Path, meta.File.Path)
+		}
+	}
+}
+
 func TestDiffViewerMarksOversizedFiles(t *testing.T) {
 	diff := "diff --git a/small.txt b/small.txt\n--- a/small.txt\n+++ b/small.txt\n@@ -0,0 +1 @@\n+ok\n" +
 		"diff --git a/huge.txt b/huge.txt\n--- a/huge.txt\n+++ b/huge.txt\n@@ -0,0 +1,50001 @@\n" + strings.Repeat("+x\n", maxDiffFileLines+1)
 	metas := progressiveDiffMetas(ParseDiffOutput(diff), nil)
-	if metas[0].TooLarge || !metas[1].TooLarge {
+	if !metas[0].TooLarge || metas[1].TooLarge {
 		t.Fatal("wrong too-large flags")
 	}
 	var output strings.Builder
