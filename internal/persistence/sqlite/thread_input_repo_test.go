@@ -2308,3 +2308,72 @@ func TestInstallationActiveQuestionsExcludeAnsweredHistory(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, old, "filtering active cards must not delete history")
 }
+
+func TestQueuedSteerFallbackClaim(t *testing.T) {
+	for _, newer := range []bool{false, true} {
+		t.Run(fmt.Sprintf("newer=%t", newer), func(t *testing.T) {
+			db := testutil.NewTestDB(t)
+			ctx := t.Context()
+			repo := NewThreadInputRepo(db)
+			project := createThreadInputProject(t, ctx, db)
+			task := createThreadInputTask(t, ctx, db, project.ID)
+			agent := createThreadInputLLMConfig(t, ctx, db)
+			executions := NewExecutionRepo(db)
+			prior := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecCompleted, PromptSent: "first"}
+			require.NoError(t, executions.Create(ctx, prior))
+			require.NoError(t, NewTaskRepo(db, nil).UpdateStatus(ctx, task.ID, models.StatusCompleted))
+			input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: project.ID, TaskID: task.ID, RunExecutionID: prior.ID, AgentConfigID: agent.ID, Content: "queued"}
+			require.NoError(t, repo.CreateQueued(ctx, input))
+			manual := persistence.WithQueueClaimGuard(ctx, input.ID, persistence.QueueClaimGuard{ExpectedTurnID: prior.ID})
+			claim := func(ctx context.Context) error {
+				return repo.ClaimQueuedForTaskExecution(ctx, input.ID, &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, IsFollowup: true})
+			}
+			if newer {
+				require.NoError(t, executions.Create(ctx, &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecCompleted, PromptSent: "intervening"}))
+				require.ErrorIs(t, claim(manual), persistence.ErrActiveTurnChanged)
+				stored, err := repo.GetByID(ctx, input.ID)
+				require.NoError(t, err)
+				require.Equal(t, models.ThreadInputPending, stored.InputStatus)
+				return
+			}
+			results := make(chan error, 2)
+			ready := make(chan struct{})
+			for _, c := range []context.Context{ctx, manual} {
+				go func() { <-ready; results <- claim(c) }()
+			}
+			close(ready)
+			require.ElementsMatch(t, []error{nil, persistence.ErrInputNotPending}, []error{<-results, <-results})
+			all, err := executions.ListByTaskChronological(ctx, task.ID)
+			require.NoError(t, err)
+			require.Len(t, all, 2)
+		})
+	}
+}
+
+func TestQueuedSteerChatFallbackBlocksConcurrentAutomaticPromotion(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := t.Context()
+	repo := NewThreadInputRepo(db)
+	project := createThreadInputProject(t, ctx, db)
+	agent := createThreadInputLLMConfig(t, ctx, db)
+	task := &models.Task{ProjectID: project.ID, Category: models.CategoryChat, Status: models.StatusCompleted, Title: "Previous chat"}
+	require.NoError(t, NewTaskRepo(db, nil).Create(ctx, task))
+	prior := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecCompleted, PromptSent: "previous"}
+	require.NoError(t, NewExecutionRepo(db).Create(ctx, prior))
+	queue := func(message string) string {
+		input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, RunExecutionID: prior.ID, AgentConfigID: agent.ID, Content: message}
+		require.NoError(t, repo.CreateQueued(ctx, input))
+		return input.ID
+	}
+	first, selected := queue("automatic"), queue("selected")
+	claim := func(id string, guard persistence.QueueClaimGuard) error {
+		next := &models.Task{ProjectID: project.ID, Category: models.CategoryChat, Status: models.StatusRunning, Title: "Next chat"}
+		exec := &models.Execution{AgentConfigID: agent.ID, Status: models.ExecRunning}
+		return repo.ClaimQueuedForChatExecution(persistence.WithQueueClaimGuard(ctx, id, guard), id, next, exec, nil, nil, nil)
+	}
+	require.NoError(t, claim(selected, persistence.QueueClaimGuard{ExpectedTurnID: prior.ID}))
+	require.ErrorIs(t, claim(first, persistence.QueueClaimGuard{FinishingChatID: prior.ID}), persistence.ErrActiveTurnChanged)
+	stored, err := repo.GetByID(ctx, first)
+	require.NoError(t, err)
+	require.Equal(t, models.ThreadInputPending, stored.InputStatus)
+}

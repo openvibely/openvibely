@@ -66,3 +66,12 @@ func threadEmptyMessage(ctx context.Context) string {
 	}
 	return "No messages yet. Click \"Run Now\" to start, then follow up here."
 }
+
+// Keep the click bound to the turn displayed before any queue promotion.
+func ChatQueuedSteerEndpoint(input models.ThreadInput) string {
+	endpoint := "/chat/queued/" + url.PathEscape(input.ID) + "/steer"
+	if input.RunExecutionID != "" {
+		endpoint += "?expected_turn_id=" + url.QueryEscape(input.RunExecutionID)
+	}
+	return endpoint
+}

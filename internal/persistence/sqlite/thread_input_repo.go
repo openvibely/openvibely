@@ -1145,6 +1145,48 @@ func (r *ThreadInputRepo) ClaimQueuedForTaskExecutionWithModel(ctx context.Conte
 	return r.claimQueuedForTaskExecution(ctx, inputID, exec, expectedAgentID, true, agent, false)
 }
 
+// Check inside the claim transaction. Even a newer turn that has already
+// finished makes the original click stale.
+func checkQueueClaimGuard(ctx context.Context, tx sqlExecutor, input models.ThreadInput) error {
+	guard, guarded := persistence.QueueClaimGuardFor(ctx, input.ID)
+	if !guarded {
+		return nil
+	}
+	if input.InputStatus != models.ThreadInputPending || input.InputMode != models.ThreadInputModeQueued {
+		return persistence.ErrInputNotPending
+	}
+	expected := guard.ExpectedTurnID
+	if expected != "" && input.RunExecutionID != expected {
+		return persistence.ErrActiveTurnChanged
+	}
+	query := `SELECT e.id, e.status FROM executions e WHERE e.task_id = ? ORDER BY e.started_at DESC, e.rowid DESC LIMIT 1`
+	key := input.TaskID
+	if input.Scope == models.ThreadInputScopeChat {
+		query = scopeWorkspaceExecutions(ctx, `SELECT e.id, e.status FROM executions e WHERE e.task_project_id = ? AND e.task_category = 'chat' ORDER BY e.started_at DESC, e.history_order DESC LIMIT 1`)
+		key = input.ProjectID
+		active, err := currentActiveExecutionIDForInput(ctx, tx, &input)
+		if err != nil {
+			return err
+		}
+		if active != "" && active != guard.FinishingChatID {
+			return persistence.ErrActiveTurnChanged
+		}
+	}
+	if expected == "" {
+		return nil
+	}
+	var latest string
+	var status models.ExecutionStatus
+	err := tx.QueryRowContext(ctx, query, key).Scan(&latest, &status)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	if latest != expected || status == models.ExecRunning || status == models.ExecQueued {
+		return persistence.ErrActiveTurnChanged
+	}
+	return nil
+}
+
 func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, inputID string, exec *models.Execution, expectedAgentID *string, checkModel bool, agent *models.LLMConfig, pageChat bool) error {
 	if exec == nil {
 		return fmt.Errorf("execution is required")
@@ -1172,6 +1214,9 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 		}
 		if err != nil {
 			return fmt.Errorf("loading queued input before claim: %w", err)
+		}
+		if err := checkQueueClaimGuard(ctx, dbexec, promoted); err != nil {
+			return err
 		}
 		exec.PromptSent = promoted.Content
 		if promoted.Scope != models.ThreadInputScopeTask || promoted.TaskID != exec.TaskID || promoted.InputMode != models.ThreadInputModeQueued || promoted.InputStatus != models.ThreadInputPending {
@@ -1363,6 +1408,9 @@ func (r *ThreadInputRepo) ClaimQueuedForChatExecution(ctx context.Context, input
 		}
 		if err != nil {
 			return fmt.Errorf("loading queued chat input before claim: %w", err)
+		}
+		if err := checkQueueClaimGuard(ctx, tx, promoted); err != nil {
+			return err
 		}
 		exec.PromptSent = promoted.Content
 		task.Prompt = promoted.Content

@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -469,7 +471,7 @@ func TestChatPendingInputs_SharedRowsAndProjectIsolation(t *testing.T) {
 	var expected bytes.Buffer
 	// Match the auth-off context supplied by the HTTP renderer.
 	renderCtx := templateui.WithMessageAuthors(ctx, false)
-	require.NoError(t, components.ChatComposerQueuedInputRows(inputs, func(input models.ThreadInput) string { return "/chat/queued/" + input.ID + "/steer" }).Render(renderCtx, &expected))
+	require.NoError(t, components.ChatComposerQueuedInputRows(inputs, components.ChatQueuedSteerEndpoint).Render(renderCtx, &expected))
 	for i := 0; i < 2; i++ {
 		rec := tc.HTTP().Get("/chat/pending-inputs?project_id=" + project.ID).Execute()
 		tc.Assert(rec).StatusCode(http.StatusOK)
@@ -480,5 +482,70 @@ func TestChatPendingInputs_SharedRowsAndProjectIsolation(t *testing.T) {
 		for _, input := range inputs {
 			require.Equal(t, 1, strings.Count(rec.Body.String(), `id="thread-input-`+input.ID+`"`))
 		}
+	}
+}
+
+func TestQueuedSteerIdleFallback(t *testing.T) {
+	for _, chat := range []bool{false, true} {
+		t.Run(fmt.Sprintf("chat=%t", chat), func(t *testing.T) {
+			h, e, configs := setupTestHandler(t)
+			ctx := t.Context()
+			agent := createAgent(t, configs)
+			project := createProject(t, h, "Idle steer")
+			task := createTask(t, h, project.ID, "Thread", func(task *models.Task) {
+				task.AgentID = &agent.ID
+				task.Status = models.StatusRunning
+				if chat {
+					task.Category = models.CategoryChat
+				}
+			})
+			first := createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
+			input := &models.ThreadInput{Scope: models.ThreadInputScopeTask, TaskID: task.ID, ProjectID: project.ID, AgentConfigID: agent.ID, RunExecutionID: first.ID, Content: "send this once", Source: models.TaskOriginWeb}
+			if chat {
+				input.Scope = models.ThreadInputScopeChat
+				input.TaskID = ""
+			}
+			oldUploads := uploadsDir
+			uploadsDir = t.TempDir()
+			t.Cleanup(func() { uploadsDir = oldUploads })
+			input.AttachmentSessionID = "00000000000000000000000000000015"
+			pendingDir := filepath.Join(uploadsDir, "chat", "pending", input.AttachmentSessionID)
+			require.NoError(t, os.MkdirAll(pendingDir, 0755))
+			require.NoError(t, os.WriteFile(filepath.Join(pendingDir, "notes.txt"), []byte("saved attachment"), 0644))
+			require.NoError(t, h.threadInputRepo.CreateQueued(ctx, input))
+			require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "done", "", 0, 0))
+			require.NoError(t, h.taskRepo.UpdateStatus(ctx, task.ID, models.StatusCompleted))
+			var starts []streamingResponseParams
+			h.startStreamingResponseOverride = func(p streamingResponseParams) error {
+				if p.updateWorkDone != nil {
+					p.updateWorkDone()
+				}
+				starts = append(starts, p)
+				return nil
+			}
+			endpoint := "/tasks/" + task.ID + "/thread/queued/" + input.ID + "/steer?expected_turn_id=" + first.ID
+			if chat {
+				endpoint = components.ChatQueuedSteerEndpoint(*input)
+			}
+			stale := postForm(e, strings.Replace(endpoint, first.ID, "stale", 1), nil)
+			require.Equal(t, http.StatusConflict, stale.Code)
+			require.Empty(t, starts)
+			for range 2 {
+				rec := postForm(e, endpoint, nil)
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				require.Empty(t, rec.Body.String())
+			}
+			require.Len(t, starts, 1)
+			require.Equal(t, input.Content, starts[0].Message)
+			savedPath := filepath.Join(uploadsDir, "chat", starts[0].ExecID, "notes.txt")
+			require.Contains(t, starts[0].AttachmentContext, savedPath)
+			saved, err := os.ReadFile(savedPath)
+			require.NoError(t, err)
+			require.Equal(t, "saved attachment", string(saved))
+			stored, err := h.threadInputRepo.GetByID(ctx, input.ID)
+			require.NoError(t, err)
+			require.Equal(t, models.ThreadInputApplied, stored.InputStatus)
+			require.Equal(t, starts[0].ExecID, stored.RunExecutionID)
+		})
 	}
 }

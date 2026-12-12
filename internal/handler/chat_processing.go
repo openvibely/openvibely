@@ -1721,10 +1721,11 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 	if queued == nil {
 		return
 	}
+	ctx = persistence.WithQueueClaimGuard(ctx, queued.ID, persistence.QueueClaimGuard{FinishingChatID: excludeExecID})
 	h.startQueuedChatInput(ctx, *queued)
 }
 
-func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadInput) {
+func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadInput) error {
 	if input.ProjectID == models.AllProjectsID && h.projectAccessSvc != nil {
 		// Restore the queued sender before loading history or any provider context.
 		restored, err := h.followupUserContext(ctx, input.AuthorUserID)
@@ -1733,7 +1734,7 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 		}
 		if err != nil {
 			h.cancelUnstartableQueuedInput(ctx, input)
-			return
+			return err
 		}
 		ctx = restored
 	}
@@ -1743,7 +1744,7 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 		var err error
 		updateWorkDone, err = h.updateWorkTracker.Start(update.WorkChat)
 		if err != nil {
-			return
+			return err
 		}
 		defer func() {
 			if updateWorkDone != nil {
@@ -1754,7 +1755,7 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 	agent, unstartable, err := h.resolveQueuedInputAgent(ctx, input)
 	if err != nil {
 		applog.Infof("[handler] startQueuedChatInput input=%s agent=%s load error: %v", input.ID, input.AgentConfigID, err)
-		return
+		return err
 	}
 	if agent == nil {
 		applog.Infof("[handler] startQueuedChatInput input=%s agent=%s no usable model", input.ID, input.AgentConfigID)
@@ -1762,7 +1763,7 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 			h.cancelUnstartableQueuedInput(ctx, input)
 			h.startNextQueuedTurnAfter(ctx, streamingResponseParams{ProjectID: input.ProjectID}, "")
 		}
-		return
+		return fmt.Errorf("no usable model for queued input %s", input.ID)
 	}
 	selectedAgentID := agent.ID
 	task := &models.Task{
@@ -1822,7 +1823,7 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 		if err != persistence.ErrInputNotPending {
 			applog.Infof("[handler] startQueuedChatInput input=%s claim error: %v", input.ID, err)
 		}
-		return
+		return err
 	}
 
 	input.Content = exec.PromptSent
@@ -1882,6 +1883,7 @@ func (h *Handler) startQueuedChatInput(ctx context.Context, input models.ThreadI
 		updateWorkDone:    updateWorkDone,
 	})
 	updateWorkDone = nil
+	return nil
 }
 
 func (h *Handler) queuedChatHistory(ctx context.Context, input models.ThreadInput, currentExecID string) ([]models.Execution, error) {
