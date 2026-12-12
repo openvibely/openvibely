@@ -211,3 +211,60 @@ func testKanbanHeaderSearch(t *testing.T, width int) {
 		check("In Progress drop hint hidden", `Array.from(document.querySelectorAll('[data-kanban-category="active"] [data-kanban-drop-hint]')).every(h => h.hidden)`)
 	})
 }
+
+func TestBrowserFunctional_KanbanSearchAfterSettings(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	projects := []models.Project{{ID: "first", Name: "First"}, {ID: "second", Name: "Second"}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/agents":
+			fmt.Fprint(w, `<div id="agents-container">Agents</div>`)
+		case "/tasks":
+			project := projects[0]
+			if r.URL.Query().Get("project_id") == "second" {
+				project = projects[1]
+			}
+			tasks := []models.Task{
+				{ID: "login", Title: "Login page", ProjectID: project.ID, Category: models.CategoryBacklog, Status: models.StatusPending},
+				{ID: "docs", Title: "Docs", ProjectID: project.ID, Category: models.CategoryBacklog, Status: models.StatusPending},
+			}
+			if r.Header.Get("HX-Request") == "true" {
+				tasks[0].Title = "Profile page"
+				tasks[1].Title = "Login docs"
+				_ = TasksContent(&project, tasks, nil, nil, "", "").Render(r.Context(), w)
+			} else {
+				_ = Tasks(projects, &project, tasks, nil, nil, "", "").Render(r.Context(), w)
+			}
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=first", "settings-board-search", func(b *composerFocusCDP) {
+		const visible = `Array.from(document.querySelectorAll('#kanban-board .card[data-task-id]')).filter(c=>!c.hidden).map(c=>c.dataset.taskId).sort().join(',')`
+		b.waitFor("board ready", `String(document.readyState==='complete' && !!window.kanbanRefresh)`, "true")
+		b.evaluate(`document.querySelector('[data-kanban-search-toggle]').click();const input=document.getElementById('kanban-search-input');input.value='login';input.dispatchEvent(new Event('input',{bubbles:true}));'search'`)
+		b.waitFor("initial matches", visible, "login")
+		openSettings := func() {
+			b.evaluate(`document.querySelector('[data-settings-entry]').click();'settings'`)
+			b.waitFor("settings ready", `String(!!document.querySelector('#settings-retained-workspace #tasks-page') && !!document.getElementById('agents-container') && !document.querySelector('.htmx-settling'))`, "true")
+		}
+		openSettings()
+		b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
+		b.waitFor("fresh board", `String(!document.getElementById('settings-retained-workspace') && !!document.querySelector('#kanban-board [data-task-title="Login docs"]') && !document.querySelector('.htmx-settling'))`, "true")
+		b.waitFor("updated matches", visible, "docs")
+		b.waitFor("search expanded", `String(document.getElementById('kanban-search-input').value==='login' && document.querySelector('[data-kanban-search-toggle]').getAttribute('aria-expanded')==='true')`, "true")
+		openSettings()
+		b.evaluate(`history.back();'browser back'`)
+		b.waitFor("browser Back restores search", `String(!document.getElementById('settings-retained-workspace') && document.getElementById('kanban-search-input')?.value==='login' && !document.querySelector('.htmx-settling'))`, "true")
+		b.waitFor("browser Back applies search", visible, "docs")
+		openSettings()
+		b.evaluate(`window.dispatchEvent(new CustomEvent('openvibely-workspace-scope-changed',{detail:{projectID:'second'}}));document.querySelector('[data-settings-back]').click();'switch and return'`)
+		b.waitFor("different project", `String(!document.getElementById('settings-retained-workspace') && document.getElementById('tasks-page')?.dataset.projectId==='second' && !document.querySelector('.htmx-settling'))`, "true")
+		b.waitFor("unfiltered board", visible, "docs,login")
+		b.waitFor("empty search", `document.getElementById('kanban-search-input').value`, "")
+	})
+}
