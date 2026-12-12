@@ -13,7 +13,7 @@ func TestProjectMenuMachineIndicators(t *testing.T) {
 	ctx := WithTaskMachines(context.Background(), map[string]TaskMachine{"0123456789abcdef": {Name: "Oldmac", Icon: "spider"}})
 	group := SharedProject{ID: "group", Name: "Repository", Members: []SharedMember{
 		{ID: remote, Machine: "Oldmac"},
-		{ID: "local", Machine: "This computer"},
+		{ID: "local", Machine: "Local"},
 		{ID: remoteid.ID("0123456789abcdef", "second-copy"), Machine: "Oldmac"},
 	}}
 	var out strings.Builder
@@ -27,7 +27,7 @@ func TestProjectMenuMachineIndicators(t *testing.T) {
 	if strings.Count(html, `aria-label="Oldmac"`) != 1 || strings.Count(html, "<svg") != 1 {
 		t.Fatal("expected one remote icon despite multiple copies")
 	}
-	if strings.Contains(html, ">This computer, Oldmac<") || strings.Contains(html, ">Oldmac</span>") {
+	if strings.Contains(html, ">Local, Oldmac<") || strings.Contains(html, ">Oldmac</span>") {
 		t.Fatal("legacy machine text rendered")
 	}
 	out.Reset()

@@ -5126,13 +5126,10 @@ func ComposerModelOptions(agents []models.LLMConfig, defaultAgentID string) temp
 func composerDestinationLabel(ctx context.Context, project models.Project, serverOnly bool) string {
 	if _, _, remote := remoteid.Split(project.ID); !remote {
 		if serverOnly {
-			if i := strings.Index(project.Name, " · This computer"); i >= 0 {
-				return "Local" + project.Name[i+len(" · This computer"):]
+			if i := strings.Index(project.Name, " · Local"); i >= 0 {
+				return "Local" + project.Name[i+len(" · Local"):]
 			}
 			return "Local"
-		}
-		if strings.Contains(project.Name, " · This computer") {
-			return strings.Replace(project.Name, " · This computer", " · Local", 1)
 		}
 		if strings.Contains(project.Name, " · Local") {
 			return project.Name
