@@ -1042,7 +1042,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								badge.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.586-6.586a4 4 0 00-5.657-5.657L5.757 10.757a6 6 0 108.486 8.486L21 12.486"></path></svg><span>' + label + '</span>';
 								return badge;
 							}
-						var waitingSteer = '[data-input-mode="queued"] button[disabled][hx-post*="/steer"]';
+						var queuedSteer = '[data-input-mode="queued"] button[hx-post*="/steer"]';
 						var steerTurnID = '';
 						function refreshPendingInputsIfVisible() {
 							var pendingContainer = currentPendingContainer();
@@ -1063,17 +1063,17 @@ templ TaskThreadLiveEventsScript(taskID string) {
 										steerSyncScheduled = false;
 										var container = currentPendingContainer();
 										if (!container || window._taskThreadLiveHandlers[taskId] !== handler) return;
-										await syncWaitingSteerButtons(container, steerTurnID);
+										await syncQueuedSteerButtons(container, steerTurnID);
 									}
 								} finally {
 									steerSyncRunning = false;
 								}
 							}, 0);
 						}
-						// Only enable the same buttons that were waiting when the request began.
+						// Include enabled buttons because queued messages can move to a new turn.
 						// A late queue response may belong to a different turn than the last start event.
-						async function syncWaitingSteerButtons(container, requestedTurnID) {
-							var buttons = container.querySelectorAll(waitingSteer);
+						async function syncQueuedSteerButtons(container, requestedTurnID) {
+							var buttons = container.querySelectorAll(queuedSteer);
 							if (!buttons.length) return;
 							try {
 								var response = await fetch(window.taskThreadURL(taskId, '/pending-inputs'), {headers: {'HX-Request': 'true'}});
@@ -1083,12 +1083,14 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								// A newer start queued another lookup. Leave the buttons disabled for it.
 								if (requestedTurnID !== steerTurnID || window._taskThreadLiveHandlers[taskId] !== handler || container !== currentPendingContainer()) return;
 								buttons.forEach(function(button) {
-									if (!button.disabled || !container.contains(button)) return;
+									if (!container.contains(button)) return;
 									var row = template.content.getElementById(button.closest('[data-thread-input-id]').id);
 									if (!row || row.dataset.taskId !== taskId || row.dataset.inputMode !== 'queued') return;
 									var next = row.querySelector('button[hx-post*="/steer"]:enabled');
 									if (!next) return;
-									button.setAttribute('hx-post', next.getAttribute('hx-post'));
+									var endpoint = next.getAttribute('hx-post');
+									if (!button.disabled && button.getAttribute('hx-post') === endpoint) return;
+									button.setAttribute('hx-post', endpoint);
 									button.disabled = false;
 									htmx.process(button);
 								});
@@ -1097,7 +1099,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							}
 						}
 						function queuedSteerMounted(event) {
-							if (!steerTurnID || !event.target.matches(waitingSteer)) return;
+							if (!steerTurnID || !event.target.disabled || !event.target.matches(queuedSteer)) return;
 							var container = currentPendingContainer();
 							if (container && container.contains(event.target)) scheduleSteerSync();
 						}
@@ -1362,8 +1364,15 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								if (data.type === 'task_thread_input_applied') removePendingRow(data.pending_input_id);
 								if (data.exec_id) steerTurnID = data.exec_id;
 								var container = currentPendingContainer();
-								if (container && container.querySelector(waitingSteer)) scheduleSteerSync();
-								else refreshPendingInputsIfVisible();
+								var buttons = container && container.querySelectorAll(queuedSteer);
+								if (buttons && buttons.length) {
+									// Block clicks targeting the previous turn until the server confirms each row.
+									buttons.forEach(function(button) {
+										var url = new URL(button.getAttribute('hx-post'), document.baseURI);
+										if (steerTurnID && url.searchParams.get('expected_turn_id') !== steerTurnID) button.disabled = true;
+									});
+									scheduleSteerSync();
+								} else refreshPendingInputsIfVisible();
 								ensureStreamingFragment(data);
 								return;
 							}
