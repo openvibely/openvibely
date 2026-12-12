@@ -152,6 +152,22 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		b.waitFor("deleted task is not restored from memory", `String(!document.querySelector('#task-thread-view') && document.querySelector('[data-page-load-error]')?.textContent.includes('HTTP 404'))`, "true")
 		threadDeleted.Store(false)
 	})
+	runComposerFocusCDP(t, chrome, server.URL+taskURL, "deletion-during-settings-navigation", func(b *composerFocusCDP) {
+		b.waitFor("task ready", `String(document.readyState==='complete' && !!window.workspaceNavigation)`, "true")
+		// Deliver the event in the same turn, before the Settings response can swap the task out.
+		threadDeleted.Store(true)
+		defer threadDeleted.Store(false)
+		selection := b.evaluate(`(() => {
+			document.querySelector('#appearance-settings-nav [data-nav-base="/agents"]').click();
+			const pending = window.openVibelyNavigationSelectionURL();
+			window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_deleted',task_id:'first-thread',project_id:'first'}}));
+			return [pending, window.openVibelyNavigationSelectionURL()].map(url => url && new URL(url).pathname).join('|');
+		})()`)
+		if selection != "/agents|/agents" {
+			t.Fatalf("pending destination before and after deletion = %q, want /agents|/agents", selection)
+		}
+		b.waitFor("Settings wins over deletion", `String(location.pathname==='/agents' && !!document.getElementById('agents-container') && !window.openVibelyNavigationSelectionURL())`, "true")
+	})
 	workspaceRequests.Store(0)
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks", "settings-navigation", func(b *composerFocusCDP) {
 		// A swapped fragment can be visible before HTMX processes its links. Wait
