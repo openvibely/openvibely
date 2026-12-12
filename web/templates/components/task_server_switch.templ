@@ -22,10 +22,16 @@ templ TaskServerSwitch(taskID, projectID string) {
      if(!root.isConnected||root._followingMove)return;
      root._followingMove=true;
      if(restore)document.body.addEventListener('htmx:afterSwap',restore,{once:true});
+     let generation;
      try{
-      await window.openVibelyNavigate(url);
+      const navigation=window.openVibelyNavigate(url);
+      // HTMX increments the generation synchronously when the request starts.
+      generation=window.openVibelyNavigationGeneration?.();
+      await navigation;
       restore?.();
      }catch(error){
+      // A newer navigation owns the page. Ignore late move events on this outgoing panel.
+      if(error?.name==='AbortError'&&generation!==undefined&&generation!==window.openVibelyNavigationGeneration?.())return;
       root._followingMove=false;
       if(root.isConnected&&error?.name!=='AbortError')window.showToast?.(warning,'info');
      }finally{
