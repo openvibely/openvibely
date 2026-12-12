@@ -50,7 +50,8 @@ func TestBrowserFunctional_ChatQueuedSubmissionSnapshots(t *testing.T) {
 				case "/conversation/model-settings":
 					modelReads++
 					if tc.recovery && modelReads == 1 {
-						http.Error(w, "temporary settings failure", http.StatusInternalServerError)
+						// Use a non-retryable response so the picker sees the failure before recovery.
+						http.Error(w, "invalid model settings", http.StatusUnprocessableEntity)
 						return
 					}
 					w.Header().Set("Content-Type", "application/json")
