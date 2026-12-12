@@ -203,7 +203,7 @@ templ TaskListPanel(currentProjectID string) {
             var root = document.documentElement;
             var inSettings = false;
             var retainedWorkspace = null;
-            var retainedScopeStale = false;
+            var retainedNeedsReload = false;
             var settingsPane = null;
             var restoringWorkspace = false;
             var retainedScroll = [];
@@ -242,6 +242,9 @@ templ TaskListPanel(currentProjectID string) {
                     retainedScroll = [main].concat(Array.from(main.querySelectorAll('*'))).filter(function(el) {
                         return el.scrollTop || el.scrollLeft;
                     }).map(function(el) { return {el:el, top:el.scrollTop, left:el.scrollLeft}; });
+                    // Waiting screens can miss a reconnect or exhaust their timer
+                    // while hidden. Recheck the destination when the user returns.
+                    retainedNeedsReload = !!main.querySelector('[data-server-waiting], [data-repository-waiting]');
                     retainedWorkspace = document.createElement('div');
                     retainedWorkspace.id = 'settings-retained-workspace';
                     retainedWorkspace.hidden = true;
@@ -260,7 +263,7 @@ templ TaskListPanel(currentProjectID string) {
                 if (!retainedWorkspace || !settingsPane) return false;
                 if (settingsRequest && settingsRequest.readyState !== 4) settingsRequest.abort();
                 settingsRequest = null;
-                if (retainedScopeStale) {
+                if (retainedNeedsReload) {
                     var source = document.createElement('a');
                     source.hidden = true;
                     source.setAttribute('hx-push-url', push ? workspaceURL : 'false');
@@ -322,7 +325,7 @@ templ TaskListPanel(currentProjectID string) {
                 var retained = retainedWorkspace && (localTask || next.href === stored.href);
                 if (!retained && (!localTask || retainedWorkspace)) return false;
                 if (settingsRequest && settingsRequest.readyState !== 4) settingsRequest.abort();
-                if (retained && retainedScopeStale) return window.restoreSettingsWorkspace(push);
+                if (retained && retainedNeedsReload) return window.restoreSettingsWorkspace(push);
                 if (push) commitURL(next.href);
                 if (retained) window.restoreSettingsWorkspace(false);
                 if (localTask) taskView.show(next);
@@ -357,7 +360,7 @@ templ TaskListPanel(currentProjectID string) {
             document.addEventListener('htmx:beforeCleanupElement', function(event) {
                 if (event.detail.elt === retainedWorkspace) {
                     retainedScroll = [];
-                    retainedScopeStale = false;
+                    retainedNeedsReload = false;
                     retainedWorkspace = null;
                     settingsPane = null;
                 }
@@ -388,7 +391,7 @@ templ TaskListPanel(currentProjectID string) {
                 var url = new URL(workspaceURL, location.href);
                 // Keep item pages bound to their owner. Lists follow the grouped tab.
                 if (['/tasks', '/analytics', '/automations'].includes(url.pathname)) {
-                    if (retainedWorkspace && url.searchParams.get('project_id') !== next && url.pathname !== '/tasks') retainedScopeStale = true;
+                    if (retainedWorkspace && url.searchParams.get('project_id') !== next && url.pathname !== '/tasks') retainedNeedsReload = true;
                     url.searchParams.set('project_id', next);
                     workspaceURL = url.pathname + url.search + url.hash;
                     workspaceURLs.set(next, workspaceURL);
