@@ -17,7 +17,7 @@ func TestBrowserFunctional_TaskServerSwitchSingleSend(t *testing.T) {
 		t.Run(fmt.Sprint(accepted), func(t *testing.T) {
 			chrome := testChromePath(t)
 			var content bytes.Buffer
-			if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: "source", ProjectID: "local-project", AllowTaskServerMove: true, ShowModelSelector: true}).Render(context.Background(), &content); err != nil {
+			if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ProjectID: "local-project", AllowTaskServerMove: true, ShowModelSelector: true}).Render(context.Background(), &content); err != nil {
 				t.Fatal(err)
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -47,17 +47,22 @@ setTimeout(async()=>{try{
  if(before.defaultPrevented)throw Error('normal Send intercepted');
  form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,successful:false,xhr:{status:503,getResponseHeader:()=>null}}}));
  if(input.value!=='Keep my prompt')throw Error('failed Send lost draft');
- const saved=JSON.parse(sessionStorage.getItem('ov.task-handoff.source'));if(saved.destination!=='cloud'||saved.message!=='Keep my prompt')throw Error('retry state not saved');
+ const saved=JSON.parse(sessionStorage.getItem('ov.task-handoff.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'));if(saved.destination!=='cloud'||saved.message!=='Keep my prompt')throw Error('retry state not saved');
  const messages=document.getElementById('messages');messages.scrollTop=200;
+ let navigations=0;
  window.openVibelyNavigate=url=>{
-  if(url!='/tasks/r-cloud-source?tab=chat')throw Error('wrong destination URL');
+  if(++navigations>1)return Promise.resolve();
+  if(url!='/tasks/r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?tab=chat')throw Error('wrong destination URL');
   if(!messages.textContent.includes('Existing conversation'))throw Error('conversation cleared before navigation');
-  if(window._taskThreadDrafts['task-thread-draft-r-cloud-source']!==(%t?'':'Keep my prompt'))throw Error('wrong destination draft');
+  if(window._taskThreadDrafts['task-thread-draft-r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']!==(%t?'':'Keep my prompt'))throw Error('wrong destination draft');
+  window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}));
+  document.body.dispatchEvent(new CustomEvent('htmx:afterRequest',{detail:{xhr:{getResponseHeader:key=>key==='X-Task-Location'?url:null}}}));
   messages.scrollTop=0;document.body.dispatchEvent(new CustomEvent('htmx:afterSwap'));
   if(messages.scrollTop!==200)throw Error('scroll lost');
   document.body.dataset.testResult='pass';return Promise.resolve();
  };
- form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,successful:true,xhr:{status:200,responseText:'',getResponseHeader:key=>key==='X-Task-Handoff-URL'?'/tasks/r-cloud-source?tab=chat':key==='X-Task-Handoff-Accepted'?%q:null}}}));
+ form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,successful:true,xhr:{status:200,responseText:'',getResponseHeader:key=>key==='X-Task-Handoff-URL'?'/tasks/r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?tab=chat':key==='X-Task-Handoff-Accepted'?%q:null}}}));
+ if(navigations!==1)throw Error('duplicate navigation');
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}},100);
 </script>`, accepted, fmt.Sprint(accepted))
 			}))
@@ -176,7 +181,17 @@ func TestBrowserFunctional_TaskServerMoveOtherWindow(t *testing.T) {
  window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}));
  if(navigations)throw Error('unrelated task navigated');
  root._handoffInFlight=true;emit();if(navigations)throw Error('interrupted sending window');
- root._handoffInFlight=false;emit();emit();
+ root._handoffInFlight=false;
+ const navigate=window.openVibelyNavigate,warnings=[];
+ window.showToast=message=>warnings.push(message);
+ window.openVibelyNavigate=()=>Promise.reject(new DOMException('superseded','AbortError'));
+ emit();await Promise.resolve();
+ if(warnings.length)throw Error('cancelled navigation warned');
+ window.openVibelyNavigate=()=>Promise.reject(new Error('offline'));
+ emit();await Promise.resolve();
+ if(warnings.length!==1)throw Error('missing navigation failure warning');
+ window.openVibelyNavigate=navigate;
+ emit();emit();
  if(navigations!==1)throw Error('expected one navigation, got '+navigations);
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack;}})();

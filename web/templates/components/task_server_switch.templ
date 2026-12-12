@@ -17,6 +17,21 @@ templ TaskServerSwitch(taskID, projectID string) {
       return before?.(oldNode,newNode);
      };
     }
+    // Send, move events and polling can all report a move before the panel swaps.
+    async function navigateMove(root,url,warning,restore){
+     if(!root.isConnected||root._followingMove)return;
+     root._followingMove=true;
+     if(restore)document.body.addEventListener('htmx:afterSwap',restore,{once:true});
+     try{
+      await window.openVibelyNavigate(url);
+      restore?.();
+     }catch(error){
+      root._followingMove=false;
+      if(root.isConnected&&error?.name!=='AbortError')window.showToast?.(warning,'info');
+     }finally{
+      if(restore)document.body.removeEventListener('htmx:afterSwap',restore);
+     }
+    }
     // Moves made in another window arrive through the existing task event stream.
     // Resolve elements at delivery time; full navigation replaces the composer.
     if(!window._taskMoveLocationBound){
@@ -82,11 +97,7 @@ templ TaskServerSwitch(taskID, projectID string) {
       if(!root||root._handoffInFlight||root._followingMove||target===root.dataset.taskId||localID(target)!==localID(root.dataset.taskId))return;
       if(!/^(?:r-[a-f0-9]{16}-)?[a-f0-9]{32}$/.test(target))return;
       preserveDraft(root,target);
-      root._followingMove=true;
-      Promise.resolve(window.openVibelyNavigate?.('/tasks/'+encodeURIComponent(target)+'?tab=chat')).catch(()=>{
-       root._followingMove=false;
-       window.showToast?.('The task moved. Reopen its conversation to continue.','info');
-      });
+      navigateMove(root,'/tasks/'+encodeURIComponent(target)+'?tab=chat','The task moved. Reopen its conversation to continue.');
      };
      window.addEventListener('sse-task-event',event=>{
       if(!event.detail?.task_moved)return;
@@ -157,9 +168,7 @@ templ TaskServerSwitch(taskID, projectID string) {
      }
      const positions=Array.from(document.querySelectorAll('[id]')).filter(el=>el.scrollTop>0).map(el=>[el.id,el.scrollTop]);
      const restore=()=>positions.forEach(([id,top])=>{const el=document.getElementById(id);if(el)el.scrollTop=top;});
-     // Navigation retains the current panel until the destination is ready.
-     document.body.addEventListener('htmx:afterSwap',restore,{once:true});
-     window.openVibelyNavigate?.(url)?.then?.(restore).catch(error=>{document.body.removeEventListener('htmx:afterSwap',restore);notify('The task has moved, but its conversation could not be loaded. Reconnect and try again.');});
+     navigateMove(root,url,'The task has moved, but its conversation could not be loaded. Reconnect and try again.',restore);
     });
     (async()=>{
      const response=await fetch('/ui/project-catalog');if(!response.ok)throw Error('Could not load servers');
