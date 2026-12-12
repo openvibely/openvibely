@@ -205,6 +205,7 @@ templ TaskListPanel(currentProjectID string) {
             var retainedWorkspace = null;
             var settingsPane = null;
             var retainedScroll = [];
+            var retainedBoardSearch = null;
             var taskView = null;
             var settingsRequest = null;
             function isSettingsURL(value) {
@@ -237,6 +238,10 @@ templ TaskListPanel(currentProjectID string) {
                 if (!settingsPane && main.querySelector('#plugin-page-root')) return;
                 if (!settingsPane && showingSettings(main)) return;
                 if (!settingsPane) {
+                    // The hidden board can change project scope while Settings is open.
+                    var boardProject = main.querySelector('#tasks-page')?.dataset.projectId;
+                    var query = main.querySelector('[data-kanban-search-input]')?.value;
+                    retainedBoardSearch = boardProject && query?.trim() ? {projectID:boardProject, query:query} : null;
                     retainedScroll = Array.from(main.querySelectorAll('[id]')).filter(function(el) {
                         return el.scrollTop || el.scrollLeft;
                     }).map(function(el) { return {id:el.id, top:el.scrollTop, left:el.scrollLeft}; });
@@ -266,6 +271,7 @@ templ TaskListPanel(currentProjectID string) {
                 source.dataset.settingsReturn = 'true';
                 document.body.appendChild(source);
                 var positions = retainedScroll;
+                var boardSearch = retainedBoardSearch;
                 var request = htmx.ajax('GET', url, {source:source, target:'#main-content', swap:'innerHTML'});
                 var generation = window.openVibelyNavigationGeneration();
                 request.then(function() {
@@ -279,7 +285,7 @@ templ TaskListPanel(currentProjectID string) {
                             el.scrollLeft = position.left;
                         }
                     });
-                    document.dispatchEvent(new CustomEvent('openvibely:workspace-restored'));
+                    document.dispatchEvent(new CustomEvent('openvibely:workspace-restored', {detail:{boardSearch:boardSearch}}));
                 }).finally(function() { source.remove(); }).catch(function() {});
                 return true;
             }
@@ -347,6 +353,7 @@ templ TaskListPanel(currentProjectID string) {
             document.addEventListener('htmx:beforeCleanupElement', function(event) {
                 if (event.detail.elt === retainedWorkspace) {
                     retainedScroll = [];
+                    retainedBoardSearch = null;
                     retainedWorkspace = null;
                     settingsPane = null;
                 }
