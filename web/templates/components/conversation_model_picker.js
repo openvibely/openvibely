@@ -1011,21 +1011,55 @@
   }
   // Settings retains the composer DOM, including its original model options.
   // Refresh only the catalog so drafts and per-model preferences survive.
-  async function refreshBackgroundCatalog(btn) {
+  function refreshBackgroundCatalog(btn, {revision, reconnect}) {
     const project = modelProject(btn);
     // The socket describes this server only. A remote destination owns its catalog.
     if (!project || /^r-[a-f0-9]{16}-/.test(project)) return;
-    const pending = state(btn);
-    if (pending?.catalogLoading) await pending.catalogReady;
-    if (!btn.isConnected || btn.disabled || project !== modelProject(btn)) return;
-    if (state(btn)?.catalogError) return refreshModels(btn, true);
-    init(btn);
-    await refreshModelCatalog(btn, project, true);
+    const previous = btn._ovCatalogUpdate;
+    if (revision !== undefined && previous?.project === project &&
+        previous.revision === revision) {
+      if (previous.applied || (previous.running && !(reconnect && previous.timer))) return;
+    }
+    clearTimeout(previous?.timer);
+    previous?.observer?.disconnect();
+    const update = {project, revision, running: true};
+    btn._ovCatalogUpdate = update;
+    const delays = [1000, 2000, 4000];
+    const currentUpdate = () => btn._ovCatalogUpdate === update &&
+      btn.isConnected && project === modelProject(btn);
+    function waitForEnable() {
+      update.observer = new MutationObserver(() => {
+        if (btn.disabled && currentUpdate()) return;
+        update.observer.disconnect();
+        if (currentUpdate()) attempt();
+      });
+      update.observer.observe(btn, {attributeFilter: ["disabled"]});
+    }
+    async function attempt() {
+      update.timer = null;
+      const pending = state(btn);
+      if (pending?.catalogLoading) await pending.catalogReady;
+      if (!currentUpdate()) return;
+      if (btn.disabled) return waitForEnable();
+      init(btn);
+      const loaded = state(btn).catalogError
+        ? await refreshModels(btn, true)
+        : await refreshModelCatalog(btn, project, true);
+      if (!currentUpdate()) return;
+      if (btn.disabled) return waitForEnable();
+      if (loaded) update.applied = true;
+      else if (delays.length) {
+        update.timer = setTimeout(attempt, delays.shift());
+        return;
+      }
+      update.running = false;
+    }
+    attempt();
   }
   function refreshComposerModels(event) {
     document.querySelectorAll(".chat-model-select").forEach((btn) => {
       if (event.detail?.background) {
-        refreshBackgroundCatalog(btn);
+        refreshBackgroundCatalog(btn, event.detail);
         return;
       }
       // A task draft refreshes both pickers using its saved model and destination.
@@ -1120,7 +1154,7 @@
       const selected = btn.dataset.currentValue;
       if (background && btn.disabled) return;
       // A selection made during the fetch may need a retained, retired option.
-      if (background && selected !== requested) return refreshBackgroundCatalog(btn);
+      if (background && selected !== requested) return refreshModelCatalog(btn, project, true);
       const previousModel = current(btn);
       const incoming = document.createElement("div");
       incoming.innerHTML = html;
@@ -1136,6 +1170,8 @@
         if (background) {
           updateCatalogSendLock(btn, true);
           if (active === btn) render();
+          // The catalog loaded. Retrying cannot restore a deleted selection.
+          return true;
         }
         return;
       }
@@ -1159,6 +1195,7 @@
         s.ready = load(btn);
       }
       if (active === btn) render();
+      if (background) return true;
       const loaded = s.loading ? await s.ready : null;
       if (s.error || (settingsEndpoint(btn) && loaded === undefined)) return;
       return loaded || {
