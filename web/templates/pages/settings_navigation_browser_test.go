@@ -504,7 +504,10 @@ func TestBrowserFunctional_SettingsClosesConversationModelPicker(t *testing.T) {
 				b.waitFor("picker dismissed", `String(document.getElementById('conversation-model-picker').hidden && window.originalPickerButton.getAttribute('aria-expanded')==='false')`, "true")
 				// Restoring starts an asynchronous catalog refresh that disables the picker.
 				b.evaluate(`window.returnToPicker=async()=>{
-                    await new Promise(resolve=>{document.addEventListener('openvibely:workspace-restored',resolve,{once:true});window.restoreSettingsWorkspace(true)});
+                    await new Promise(resolve=>{
+                        document.addEventListener('openvibely:workspace-restored',resolve,{once:true});
+                        document.querySelector('#appearance-settings-nav [data-settings-back]').click();
+                    });
                     await window.originalPickerButton._ovModelState.catalogReady;
                 };'ready'`)
 				b.evaluateAwait(`(async()=>{await window.returnToPicker();window.ovModelPicker.open(window.originalPickerButton);return 'reopened';})()`)
@@ -781,7 +784,7 @@ func TestBrowserFunctional_SettingsRefreshesConversationModels(t *testing.T) {
 	for _, route := range []string{"/chat?project_id=project", "/tasks/picker-thread?project_id=project", "/chat?project_id=__all_projects__"} {
 		t.Run(route, func(t *testing.T) {
 			runComposerFocusCDP(t, chrome, server.URL+route, "settings-model-refresh", func(b *composerFocusCDP) {
-				b.waitFor("composer ready", `String(document.readyState==='complete' && !!window.ovModelPicker && !!window.restoreSettingsWorkspace)`, "true")
+				b.waitFor("composer ready", `String(document.readyState==='complete' && !!window.ovModelPicker && !!window.workspaceNavigation && !!document.querySelector('.chat-model-select'))`, "true")
 				b.evaluate(`window.originalPicker=document.querySelector('.chat-model-select');document.getElementById('picker-message').value='Unsent draft';document.querySelector('[data-settings-entry]').click();'settings'`)
 				b.waitFor("settings retains composer", `String(!!document.getElementById('agents-container') && !!window.originalPicker.closest('#settings-retained-workspace') && !document.querySelector('.htmx-settling,.htmx-swapping'))`, "true")
 				b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/providers"]').click();'providers'`)
