@@ -1049,6 +1049,27 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							if (!pendingContainer || !pendingContainer.querySelector('[data-thread-input-id]') || typeof htmx === 'undefined') return;
 							htmx.ajax('GET', window.taskThreadURL(taskId, '/pending-inputs'), {target: scopedPendingContainerSelector(), swap: 'outerHTML'});
 						}
+						// Batch mounts from one render and serialize later batches behind the active lookup.
+						var steerSyncScheduled = false;
+						var steerSyncRunning = false;
+						function scheduleSteerSync() {
+							if (steerSyncScheduled) return;
+							steerSyncScheduled = true;
+							if (steerSyncRunning) return;
+							setTimeout(async function() {
+								steerSyncRunning = true;
+								try {
+									while (steerSyncScheduled) {
+										steerSyncScheduled = false;
+										var container = currentPendingContainer();
+										if (!container || window._taskThreadLiveHandlers[taskId] !== handler) return;
+										await syncWaitingSteerButtons(container);
+									}
+								} finally {
+									steerSyncRunning = false;
+								}
+							}, 0);
+						}
 						// Only enable the same buttons that were waiting when the request began.
 						// A late queue response may belong to a different turn than the last start event.
 						async function syncWaitingSteerButtons(container) {
@@ -1077,7 +1098,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						function queuedSteerMounted(event) {
 							if (!executionStarted || !event.target.matches(waitingSteer)) return;
 							var container = currentPendingContainer();
-							if (container && container.contains(event.target)) syncWaitingSteerButtons(container);
+							if (container && container.contains(event.target)) scheduleSteerSync();
 						}
 						function refreshThreadComposerAction() {
 							if (typeof htmx === 'undefined' || !document.getElementById('task-thread-form-primary-action')) return;
@@ -1339,7 +1360,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 					if (data.type === 'task_thread_execution_started') {
 						executionStarted = true;
 						var container = currentPendingContainer();
-						if (container && container.querySelector(waitingSteer)) syncWaitingSteerButtons(container);
+						if (container && container.querySelector(waitingSteer)) scheduleSteerSync();
 						else refreshPendingInputsIfVisible();
 						ensureStreamingFragment(data);
 						return;
