@@ -1299,7 +1299,10 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
             });
             groups.addEventListener('scroll', function() { closeTaskContextMenu(false); }, true);
             window.addEventListener('resize', function() { closeTaskContextMenu(false); });
-            window.addEventListener('task-list-action-finished', function() { closeTaskContextMenu(true); refreshSoon(0); });
+            window.addEventListener('task-list-action-finished', function(event) {
+                closeTaskContextMenu(true);
+                if (!event.detail?.liveMerge) refreshSoon(0);
+            });
             contextMenu.addEventListener('htmx:afterRequest', function(event) {
                 closeTaskContextMenu(true); refreshSoon(0);
             });

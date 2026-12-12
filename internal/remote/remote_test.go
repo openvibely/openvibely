@@ -248,6 +248,15 @@ func TestPublishTagsSocketOwner(t *testing.T) {
 	}
 }
 
+func TestMergeEventForwardedWithOwnerIDs(t *testing.T) {
+	var task events.TaskEvent
+	c := &Conn{hub: &Hub{OnTask: func(e events.TaskEvent) { task = e }}, userID: "alice", serverID: server}
+	c.publish(Frame{Event: "task_merged", Data: []byte(`{"type":"task_merged","project_id":"p1","task_id":"t1","merge":{"token":"test","method":"ff","target_branch":"main","files":2}}`)})
+	if task.Type != events.TaskMerged || task.RemoteUserID != "alice" || task.TaskID != remoteid.ID(server, "t1") || task.ProjectID != remoteid.ID(server, "p1") || task.Merge == nil || task.Merge.TargetBranch != "main" || task.Merge.Files != 2 {
+		t.Fatalf("forwarded merge: %+v", task)
+	}
+}
+
 func TestActionServerRoutesOnIDsOnly(t *testing.T) {
 	other := "fedcba9876543210"
 	type Ref struct{ TaskID, ProjectID string }

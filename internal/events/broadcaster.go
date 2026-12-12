@@ -32,6 +32,7 @@ const (
 	TaskGoalCleared               TaskEventType = "task_goal_cleared"
 	TaskGoalEvaluated             TaskEventType = "task_goal_evaluated"
 	TaskGoalFollowupQueued        TaskEventType = "task_goal_followup_queued"
+	TaskMerged                    TaskEventType = "task_merged"
 	TaskBoardUpdated              TaskEventType = "task_board_updated"
 	TaskDeleted                   TaskEventType = "task_deleted"
 	MixtureProgress               TaskEventType = "mixture_progress"
@@ -44,8 +45,21 @@ const (
 	AutomationResourceLinked      TaskEventType = "automation_resource_linked"
 )
 
+// MergeNotification identifies one manual merge. Counts describe the saved
+// review diff, which can differ from the live diff before integration.
+type MergeNotification struct {
+	Token        string `json:"token"`
+	Method       string `json:"method"`
+	TargetBranch string `json:"target_branch"`
+	Files        int    `json:"files"`
+	Insertions   int    `json:"insertions"`
+	Deletions    int    `json:"deletions"`
+}
+
 // TaskEvent represents a task state change event
 type TaskEvent struct {
+	Merge *MergeNotification `json:"merge,omitempty"`
+
 	RemoteUserID        string        `json:"-"` // local owner of the remote socket that delivered the event
 	AlertSource         string        `json:"alert_source,omitempty"`
 	AlertTitle          string        `json:"alert_title,omitempty"`

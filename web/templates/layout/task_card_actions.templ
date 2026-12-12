@@ -83,7 +83,7 @@ templ TaskCardActionsScript() {
 					showTaskCardActionFallbackFailure(request, event.detail && event.detail.xhr);
 					window.dispatchEvent(new CustomEvent('kanban-refresh-unblocked'));
 					if (request.sidebar) {
-                        window.dispatchEvent(new CustomEvent('task-list-action-finished', {detail: {taskID: request.taskID}}));
+                        window.dispatchEvent(new CustomEvent('task-list-action-finished', {detail: {taskID: request.taskID, liveMerge: event.detail.xhr?.status === 204 && request.path.split('?')[0].endsWith('/worktree/merge')}}));
                     } else restoreTaskCardActionFocus(request.taskID);
 				});
 			}

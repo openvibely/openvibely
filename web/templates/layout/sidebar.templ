@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/web/templates/taskstate"
  "github.com/openvibely/openvibely/internal/remoteid"
 	templateui "github.com/openvibely/openvibely/web/templates"
 )
@@ -587,11 +588,53 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         if(event.detail?.reconciliation)document.body.dispatchEvent(new CustomEvent('accountUsageUpdated'));
                     });
 
-					function handleLiveEvent(event) {
+					// Only opt into an empty merge response with a live subscription.
+                    let mergeLive = false;
+                    window.addEventListener('live-transport-disconnected', () => { mergeLive = false; });
+                    document.addEventListener('htmx:configRequest', function(event) {
+                        const config = event.detail;
+                        if (mergeLive && config.verb === 'post' && /^\/tasks\/[^/]+\/worktree\/merge(?:\?|$)/.test(config.path)) {
+                            config.headers['X-OpenVibely-Live-Merge'] = '1';
+                        }
+                    });
+
+                    // A merge is delivered to the subscribed project, including the
+                    // window that requested it. Avoid generic task invalidation GETs.
+                    const seenMerges = new Set();
+                    function applyMerge(data) {
+                        const merge = data.merge;
+                        if (!data.task_id || !data.project_id || !merge?.token || !merge.target_branch) return;
+                        const key = data.task_id + ':' + merge.token;
+                        if (seenMerges.has(key)) return;
+                        seenMerges.add(key);
+                        if (seenMerges.size > 128) seenMerges.delete(seenMerges.values().next().value);
+                        const id = CSS.escape(data.task_id);
+                        const card = document.getElementById('task-' + data.task_id);
+                        const row = document.querySelector('[data-task-list-row="'+id+'"]');
+                        for (const item of [card, row]) {
+                            if (!item) continue;
+                            item.dataset.taskMerge = 'merged';
+                            const icon = item.querySelector('[data-task-state-icon]');
+                            if (icon && item.dataset.taskStatus === 'completed') {
+                                icon.replaceWith(document.getElementById('merged-task-icon').content.cloneNode(true));
+                            }
+                        }
+                        document.querySelectorAll('[data-task-card-merge-action][data-task-id="'+id+'"][data-merge-endpoint="merge"]').forEach(button => { button.disabled = true; });
+                        if (card) window.kanbanRefresh?.();
+                        window.dispatchEvent(new CustomEvent('task-merged', {detail:data}));
+                        const remote = /^r-([0-9a-f]{16})-/.exec(data.project_id);
+                        const name = remote && (projectSelector?.querySelector('option[value="'+CSS.escape(data.project_id)+'"]')?.dataset.serverName ||
+                            document.querySelector('[data-remote-server-group="'+remote[1]+'"]')?.getAttribute('aria-label'));
+                        const message = remote ? 'Merged into ' + merge.target_branch + ' on ' + (name || 'remote server') : 'Merged locally into ' + merge.target_branch;
+                        window.showToast?.(message, 'completed', data.task_id, {toastKey:'merge:'+key});
+                    }
+
+                    function handleLiveEvent(event) {
 						try {
 							const data = JSON.parse(event.data);
 							const eventType = data.type || event.type;
 							if (!eventType) return;
+                            if (eventType === 'task_merged') { applyMerge(data); return; }
 
                             if (eventType === 'plugin_pages_changed') {
                                     if (window.htmx) htmx.trigger(document.body, 'plugin-nav-refresh');
@@ -669,7 +712,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 
 						var liveSSEHandlers = {
 								onopen: function() {
-									console.log('[SSE-Live] Connected to shared live events');
+									mergeLive = true;
+                                    console.log('[SSE-Live] Connected to shared live events');
 									window._tabVisibility.dispatchSSEEvent('sse-live-connected', {
 										reconnected: liveSSEHasConnected
 									});
@@ -682,6 +726,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 								},
 								listeners: {
                                     'plugin_pages_changed': handleLiveEvent,
+                                    'task_merged': handleLiveEvent,
                                 'task_deleted': handleLiveEvent,
                                     'task_board_updated': handleLiveEvent,
                                     'task_files_changed': handleLiveEvent,
@@ -726,6 +771,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             var scope = JSON.stringify([projectID || '', taskID || '']);
                             if (scope === liveScope) return;
                             liveScope = scope;
+                            mergeLive = false;
                             if (window._sidebarSSE) window._sidebarSSE.close();
                             window._sidebarSSE = projectID ? window.openVibelyLive.live(projectID, taskID, liveSSEHandlers) : null;
                         }
@@ -1271,6 +1317,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 			})();
 		</script>
 
+		<template id="merged-task-icon">@taskstate.Icon(models.Task{Status: models.StatusCompleted, MergeStatus: models.MergeStatusMerged})</template>
 	</aside>
 }
 
@@ -1438,7 +1485,7 @@ templ projectSelectorOptions(projects []models.Project, currentProjectID string)
 	}
 	for _, server := range RemoteServers(ctx) {
 		for _, p := range server.Projects {
-			<option value={ p.ID } selected?={ p.ID == currentProjectID }>{ p.Name }</option>
+			<option value={ p.ID } data-server-name={ server.Name } selected?={ p.ID == currentProjectID }>{ p.Name }</option>
 		}
 	}
 	for _, p := range SharedProjects(ctx) {
