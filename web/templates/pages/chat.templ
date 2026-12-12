@@ -360,7 +360,11 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 					messageInput.addEventListener('input', function() {
 						if (window._chatDraftSaveTimers[draftKey]) clearTimeout(window._chatDraftSaveTimers[draftKey]);
 						window._chatDraftSaveTimers[draftKey] = setTimeout(function() {
-							window.saveChatDraftState(chatRoot);
+							// Settings can move this composer into a freshly loaded chat.
+							var currentRoot = messageInput.closest('#chat-page-root');
+							if (currentRoot && window.chatDraftStorageKey(currentRoot) === draftKey) {
+								window.saveChatDraftState(currentRoot);
+							}
 						}, 500);
 					});
 

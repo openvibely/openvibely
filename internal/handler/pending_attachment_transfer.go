@@ -34,6 +34,9 @@ var actPendingManifest = defineAction("chat.pending_manifest", func(h *Handler, 
 	}
 	var files []uploadFile
 	for _, entry := range entries {
+		if entry.IsDir() && entry.Name() == uploadReceiptDir {
+			continue
+		}
 		if !entry.Type().IsRegular() {
 			return nil, statusErr(400, "Invalid pending attachment")
 		}
