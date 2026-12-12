@@ -222,8 +222,19 @@ templ ChangesExplorerScript() {
             applySelection(false);
             observeMore();
         }
-        search.oninput = function() { shownLimit = pageSize; save(); render(); };
-        window.setChangesExplorerSearch = function(query) { search.value = query; shownLimit = pageSize; save(); render(); };
+        function applySearch() {
+            // Clearing a filter returns to the selected file. Leave navigation
+            // alone for refreshes and repeated updates with an empty query.
+            if (!search.value.trim() && states.get(scope)?.query.trim()) {
+                navigatingTree = false;
+                focusAtDiffInput = null;
+            }
+            shownLimit = pageSize;
+            save();
+            render();
+        }
+        search.oninput = applySearch;
+        window.setChangesExplorerSearch = function(query) { search.value = query; applySearch(); };
         window.getChangesExplorerSearch = function() { return search.value; };
         window.syncChangesExplorer = function(active) {
             if (!active) { attachScrollHost(null); positionResize.disconnect(); nav.remove(); return; }

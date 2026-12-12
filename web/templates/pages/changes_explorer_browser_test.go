@@ -362,12 +362,21 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.waitFor("distant file loads", `String(!!document.querySelector('#diff-file-351 .diff-line-content, #diff-file-split-351 .diff-line-content'))`, "true")
 		b.waitFor("navigation leaves intervening files unloaded", `String(document.querySelectorAll('#diff-viewer .diff-file-card').length<40 && document.querySelectorAll('#diff-viewer .diff-file-slot').length>300)`, "true")
 		for _, mode := range []string{"split", "inline"} {
-			b.evaluate(fmt.Sprintf(`switchDiffView(%q,false);document.querySelector('[data-explorer-path="zextra349.txt"]').click();'navigate short final file'`, mode))
+			b.evaluate(fmt.Sprintf(`switchDiffView(%q,false);window.setChangesExplorerSearch('extra349');var result=document.querySelector('[data-explorer-path="zextra349.txt"]');result.focus();result.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));result.click();'navigate short final file'`, mode))
 			b.waitFor(mode+" final file loaded", `String(!!document.querySelector('#diff-content-`+mode+` [id$="-351"] .diff-line-content'))`, "true")
 			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('scroll tracking settled'))))`)
 			b.waitFor(mode+" bottom-limited navigation keeps highlight", `String((()=>{var row=document.querySelector('[data-explorer-path="zextra349.txt"]'),scroller=document.getElementById('tab-changes'),card=document.querySelector('#diff-content-`+mode+` [id$="-351"]');return row.getAttribute('aria-current')==='page' && scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<=1 && card.getBoundingClientRect().top>scroller.getBoundingClientRect().top+parseFloat(document.getElementById('diff-viewer').style.getPropertyValue('--diff-toolbar-height'))})())`, "true")
-			b.evaluate(`window.setChangesExplorerSearch('');'clear search at bottom'`)
-			b.waitFor(mode+" bottom selection survives tree rebuild", `String(document.querySelector('[data-explorer-path="zextra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
+			if mode == "split" {
+				b.evaluate(`window.setChangesExplorerSearch('');'clear sidebar search'`)
+			} else {
+				b.evaluate(`input.value='';input.dispatchEvent(new Event('input'));'clear explorer search'`)
+			}
+			b.waitFor(mode+" clearing search reveals the selected result", `String((()=>{
+				var row=document.querySelector('[data-explorer-path="zextra349.txt"][aria-current="page"]');
+				if(!row || document.querySelectorAll('[data-explorer-path]').length!==352) return false;
+				var rect=row.getBoundingClientRect(),host=explorerHost.getBoundingClientRect();
+				return rect.top>=host.top-1 && rect.bottom<=host.bottom+1;
+			})())`, "true")
 			b.evaluate(`document.getElementById('tab-changes').scrollTop-=200;'scroll away from final file'`)
 			b.waitFor(mode+" scrolling away resumes tracking", `String(!!document.querySelector('[data-explorer-path][aria-current="page"]') && document.querySelector('[data-explorer-path][aria-current="page"]').dataset.explorerPath!=='zextra349.txt')`, "true")
 		}
