@@ -215,8 +215,8 @@ func TestBaseProvidesCentralClientSidePageTitleAndHistorySynchronization(t *test
 		t.Fatal(err)
 	}
 	scriptBody := string(asset)
-	if strings.Contains(html, "history.pushState") || strings.Contains(scriptBody, "history.pushState") {
-		t.Fatal("base layout and sidebar must use HTMX-managed navigation instead of manual history.pushState")
+	if strings.Contains(html, "history.pushState") {
+		t.Fatal("base layout and sidebar must use centralized navigation")
 	}
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -227,7 +227,10 @@ const listeners = {};
 const ajaxCalls = [];
 let historyRoot;
 let navigationSource;
-global.window = {};
+// Only transport failures need a manual history entry. Normal page loads
+// and history restores must still leave history management to HTMX.
+global.history = { pushState() { throw new Error('unexpected manual history push'); } };
+global.window = {history: global.history};
 global.document = {
   title: 'Initial - OpenVibely',
   body: Object.assign(new EventTarget(), {
