@@ -424,8 +424,9 @@ func TestTaskThreadPendingInputs_SteerEndpointUsesTaskID(t *testing.T) {
 		t.Fatalf("create queued: %v", err)
 	}
 
-	rec := tc.HTTP().Get("/tasks/" + task.ID + "/thread/pending-inputs").Execute()
+	rec := tc.HTTP().Get("/tasks/" + task.ID + "/thread/pending-inputs?reconnect=1").Execute()
 	tc.Assert(rec).StatusCode(http.StatusOK)
+	require.Equal(t, exec.ID, rec.Header().Get("X-Active-Turn-ID"))
 	body := rec.Body.String()
 	expectedPath := "/tasks/" + task.ID + "/thread/queued/" + queued.ID + "/steer?expected_turn_id=" + exec.ID
 	if !strings.Contains(body, expectedPath) {

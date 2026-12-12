@@ -2,7 +2,6 @@ package handler
 
 import (
 	"github.com/openvibely/openvibely/internal/remoteid"
-	"net/http"
 	"net/url"
 
 	"github.com/labstack/echo/v4"
@@ -106,11 +105,7 @@ func (h *Handler) PluginChatThreadPending(c echo.Context) error {
 	if err := h.pluginThreadContext(c); err != nil {
 		return err
 	}
-	inputs, err := h.threadInputRepo.ListPendingForTask(c.Request().Context(), c.Param("taskId"))
-	if err != nil {
-		return err
-	}
-	return render(c, http.StatusOK, components.ChatComposerQueuedInputRowsForTask(inputs, func(input models.ThreadInput) string {
+	return h.renderThreadPendingInputs(c, c.Param("taskId"), func(input models.ThreadInput) string {
 		return pluginQueuedSteerURL(c.Param("instanceId"), c.QueryParam("project_id"), input)
-	}, c.Param("taskId")))
+	})
 }
