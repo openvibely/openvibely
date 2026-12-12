@@ -214,6 +214,12 @@ templ TaskListPanel(currentProjectID string) {
                 return /^\/(servers|themes|shortcuts|models|providers|agents|skills|channels|organization|workers|settings\/workers|settings\/computer|settings\/updates|settings\/plugin-pages)(\/|$)/.test(path);
             }
             window.isSettingsWorkspaceURL = isSettingsURL;
+            // A failed Settings load replaced the workspace. Keep its return URL
+            // and let Back fetch it instead of retaining the error screen.
+            function showingSettings(main) {
+                var error = main.querySelector(':scope > [data-page-load-error]');
+                return inSettings || (error && isSettingsURL(error.dataset.pageLoadError));
+            }
             // Keep the workspace connected: its drafts, live subscriptions and
             // virtual transcript remain owned by the original page.
             document.addEventListener('htmx:beforeSwap', function(event) {
@@ -231,7 +237,7 @@ templ TaskListPanel(currentProjectID string) {
                 // retained Settings content reloads the frame, and disabling a
                 // page revokes that capability. Return through a fresh request.
                 if (!settingsPane && main.querySelector('#plugin-page-root')) return;
-                if (!settingsPane && inSettings) return;
+                if (!settingsPane && showingSettings(main)) return;
                 if (!settingsPane) {
                     retainedScroll = [main].concat(Array.from(main.querySelectorAll('*'))).filter(function(el) {
                         return el.scrollTop || el.scrollLeft;
@@ -404,7 +410,7 @@ templ TaskListPanel(currentProjectID string) {
             // synchronously swap the DOM and change inSettings during this event.
             document.addEventListener('htmx:beforeRequest', function(e) {
                 if (e.detail.target?.id === 'main-content' && isSettingsURL(e.detail.requestConfig?.path || location.href)) settingsRequest = e.detail.xhr;
-                if (e.detail.target && e.detail.target.id === 'main-content' && !inSettings) {
+                if (e.detail.target && e.detail.target.id === 'main-content' && !showingSettings(e.detail.target)) {
                     if (e.detail.elt?.dataset.workspaceHistoryNavigation !== 'true') {
                         workspaceURL = location.pathname + location.search + location.hash;
                         workspaceURLs.set(workspaceProject(workspaceURL), workspaceURL);
