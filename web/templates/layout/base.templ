@@ -4765,6 +4765,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						document.body.appendChild(source);
                         let response = null;
                         let navigationXHR = null;
+                        let navigationAborted = false;
+                        source.addEventListener('htmx:sendAbort', function() { navigationAborted = true; });
                         let workspaceUnavailable = false;
                         // Restoring a tab must not strand the whole workspace on a
                         // sleeping/deleted server's last-opened item. Stop HTMX before
@@ -4812,6 +4814,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                                 error.status = response ? response.status : 0;
                                 throw error;
                             }
+                        }, function(error) {
+                            if (navigationAborted || signal?.aborted) throw new DOMException('Navigation cancelled', 'AbortError');
+                            throw error;
                         });
 					};
 
