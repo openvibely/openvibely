@@ -781,6 +781,8 @@ func TestTaskMoveGitNoSharedHistoryCreatesFullBundle(t *testing.T) {
 // Populate another destination branch so the shared base is beyond the first page.
 func addMoveHistoryAhead(t *testing.T, repo string) string {
 	t.Helper()
+	// A fetch after this import can start a detached commit-graph write during TempDir cleanup.
+	moveTestGit(t, repo, "config", "--local", "maintenance.auto", "false")
 	base := moveTestGit(t, repo, "rev-parse", "HEAD")
 	var input strings.Builder
 	for i := 1; i <= taskMoveHistoryBatchSize; i++ {

@@ -232,15 +232,24 @@
             });
     }
     let searchTimer = 0;
-    function setSearchOpen(search, open) {
+    function setSearchOpen(search, open, focus = true) {
         const input = search.querySelector('[data-kanban-search-input]');
         if (!open && input.value.trim()) return false;
         search.dataset.open = String(open);
         search.querySelector('[data-kanban-search-toggle]').setAttribute('aria-expanded', String(open));
         input.tabIndex = open ? 0 : -1;
-        if (open) input.focus();
+        if (open && focus) input.focus();
         return true;
     }
+    document.addEventListener('openvibely:workspace-restored', event => {
+        const saved = event.detail?.boardSearch;
+        if (!saved || document.getElementById('tasks-page')?.dataset.projectId !== saved.projectID) return;
+        const search = document.querySelector('[data-kanban-search]');
+        if (!search) return;
+        search.querySelector('[data-kanban-search-input]').value = saved.query;
+        setSearchOpen(search, true, false);
+        refresh();
+    });
     document.addEventListener('mousedown', event => {
         const toggle = event.target.closest && event.target.closest('[data-kanban-search-toggle], [data-kanban-search-clear]');
         // Keep focus in the open input so the click handler, not focusout, decides whether to collapse.

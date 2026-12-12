@@ -17,11 +17,43 @@ templ TaskServerSwitch(taskID, projectID string) {
       return before?.(oldNode,newNode);
      };
     }
+    const localID=id=>String(id||'').replace(/^r-[a-f0-9]{16}-/,'');
+    // Send, move events and polling can all report a move before the panel swaps.
+    async function navigateMove(root,url,warning,restore){
+     if(!root.isConnected||root._followingMove)return;
+     root._followingMove=true;
+     if(restore)document.body.addEventListener('htmx:afterSwap',restore,{once:true});
+     let generation;
+     try{
+      const visited=new Set();
+      while(true){
+       if(visited.has(url))throw Error('Task redirect loop');
+       visited.add(url);
+       const navigation=window.openVibelyNavigate(url,undefined,undefined,false,{captureLocation:true});
+       // HTMX increments the generation synchronously when the request starts.
+       generation=window.openVibelyNavigationGeneration?.();
+       const result=await navigation;
+       if(!result?.redirectLocation)break;
+       if(generation!==window.openVibelyNavigationGeneration?.())return;
+       const path=JSON.parse(result.redirectLocation).path;
+       const match=path?.match(/^\/tasks\/((?:r-[a-f0-9]{16}-)?[a-f0-9]{32})\?tab=chat$/);
+       if(!match||localID(match[1])!==localID(root.dataset.taskId))throw Error('Invalid task redirect');
+       url=path;
+      }
+      restore?.();
+     }catch(error){
+      // A newer navigation owns the page. Ignore late move events on this outgoing panel.
+      if(error?.name==='AbortError'&&generation!==undefined&&generation!==window.openVibelyNavigationGeneration?.())return;
+      root._followingMove=false;
+      if(root.isConnected&&error?.name!=='AbortError')window.showToast?.(warning,'info');
+     }finally{
+      if(restore)document.body.removeEventListener('htmx:afterSwap',restore);
+     }
+    }
     // Moves made in another window arrive through the existing task event stream.
     // Resolve elements at delivery time; full navigation replaces the composer.
     if(!window._taskMoveLocationBound){
      window._taskMoveLocationBound=true;
-     const localID=id=>String(id||'').replace(/^r-[a-f0-9]{16}-/,'');
      const preserveDraft=(root,target)=>{
       const form=root.closest('form');
       window._taskThreadDrafts=window._taskThreadDrafts||{};
@@ -79,18 +111,17 @@ templ TaskServerSwitch(taskID, projectID string) {
      });
      const follow=(target)=>{
       const root=document.querySelector('[data-task-server-switch]');
+      // During a pending page change, the outgoing composer is still mounted.
+      if(window.openVibelyNavigationSelectionURL?.()||root?.closest('#settings-retained-workspace'))return;
       if(!root||root._handoffInFlight||root._followingMove||target===root.dataset.taskId||localID(target)!==localID(root.dataset.taskId))return;
       if(!/^(?:r-[a-f0-9]{16}-)?[a-f0-9]{32}$/.test(target))return;
       preserveDraft(root,target);
-      root._followingMove=true;
-      Promise.resolve(window.openVibelyNavigate?.('/tasks/'+encodeURIComponent(target)+'?tab=chat')).catch(()=>{
-       root._followingMove=false;
-       window.showToast?.('The task moved. Reopen its conversation to continue.','info');
-      });
+      navigateMove(root,'/tasks/'+encodeURIComponent(target)+'?tab=chat','The task moved. Reopen its conversation to continue.');
      };
      window.addEventListener('sse-task-event',event=>{
-      if(!event.detail?.task_moved)return;
+      if(!event.detail?.task_moved||window.openVibelyNavigationSelectionURL?.())return;
       const root=document.querySelector('[data-task-server-switch]');
+      if(root?.closest('#settings-retained-workspace'))return;
       if(root&&event.detail.task_id===root.dataset.taskId&&!root._handoffInFlight&&!root._followingMove){
        // Source-scoped subscribers see retirement, even when they do not
        // subscribe to the destination project's import event.
@@ -136,6 +167,7 @@ templ TaskServerSwitch(taskID, projectID string) {
      if(event.detail.elt!==form||destination===current)return;
      if(!modelsReady){event.preventDefault();return;}
      const input=form.querySelector('textarea[name="message"]');
+     event.detail.xhr._handoffGeneration=window.openVibelyNavigationGeneration?.();
      submittedText=input?.value||'';button.disabled=true;root._handoffInFlight=true;
      try{sessionStorage.setItem(pendingKey,JSON.stringify({destination,message:input?.value||''}));}catch(_){}
      notify('Moving task and code to '+(servers.find(s=>s.id===destination)?.name||currentName)+'…');
@@ -149,6 +181,8 @@ templ TaskServerSwitch(taskID, projectID string) {
      window._taskThreadDrafts=window._taskThreadDrafts||{};
      window._taskThreadDrafts['task-thread-draft-'+id]=accepted&&input?.value===submittedText?'':input?.value||'';
      if(accepted){try{sessionStorage.removeItem(pendingKey);}catch(_){} window._taskThreadDrafts['task-thread-draft-'+root.dataset.taskId]='';}
+     // Keep the acknowledgement and draft even if the user left during Send.
+     if(!root.isConnected|| (xhr._handoffGeneration!==undefined&&xhr._handoffGeneration!==window.openVibelyNavigationGeneration?.()))return;
      const transcript=document.getElementById('task-thread-messages'),tracker=window._taskThreadPageTracker;
      if(transcript){
       window._taskThreadScrollStates=window._taskThreadScrollStates||{};
@@ -157,9 +191,7 @@ templ TaskServerSwitch(taskID, projectID string) {
      }
      const positions=Array.from(document.querySelectorAll('[id]')).filter(el=>el.scrollTop>0).map(el=>[el.id,el.scrollTop]);
      const restore=()=>positions.forEach(([id,top])=>{const el=document.getElementById(id);if(el)el.scrollTop=top;});
-     // Navigation retains the current panel until the destination is ready.
-     document.body.addEventListener('htmx:afterSwap',restore,{once:true});
-     window.openVibelyNavigate?.(url)?.then?.(restore).catch(error=>{document.body.removeEventListener('htmx:afterSwap',restore);notify('The task has moved, but its conversation could not be loaded. Reconnect and try again.');});
+     navigateMove(root,url,'The task has moved, but its conversation could not be loaded. Reconnect and try again.',restore);
     });
     (async()=>{
      const response=await fetch('/ui/project-catalog');if(!response.ok)throw Error('Could not load servers');

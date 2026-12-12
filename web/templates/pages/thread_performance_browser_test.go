@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/web/static"
-	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
 func TestBrowserFunctional_ThreadCacheAndVirtualRowsInChrome(t *testing.T) {
@@ -24,20 +23,6 @@ func TestBrowserFunctional_ThreadCacheAndVirtualRowsInChrome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var base bytes.Buffer
-	if err := layout.Base("Thread performance", nil, "project-test").Render(context.Background(), &base); err != nil {
-		t.Fatal(err)
-	}
-	html := base.String()
-	start := strings.Index(html, "// One owner for full-page fragment navigation")
-	if start < 0 {
-		t.Fatal("missing navigation owner")
-	}
-	end := strings.Index(html[start:], "// Scroll position restoration for drop zones")
-	if end < 0 {
-		t.Fatal("missing navigation end")
-	}
-	navigation := html[start : start+end]
 	var deleted atomic.Bool
 	var version atomic.Int32
 	version.Store(1)
@@ -194,7 +179,7 @@ window.addEventListener('DOMContentLoaded', function() {
 				_, _ = w.Write([]byte(fragment(name)))
 				return
 			}
-			_, _ = fmt.Fprintf(w, `<!doctype html><html><head><script src="/htmx.js"></script><script src="%s"></script><script src="%s"></script><script>%s</script><style>#task-thread-messages{height:400px;overflow:auto}.stream-tool{padding:8px;margin:12px 0;border:1px solid}pre{margin:0}button{height:24px}</style>%s</head><body><main id="main-content" hx-history-elt>%s</main></body></html>`, static.URL("thread-navigation.js"), static.URL("chat-virtual-list.js"), navigation, runner, fragment(name))
+			_, _ = fmt.Fprintf(w, `<!doctype html><html><head><script src="/htmx.js"></script><script src="%s"></script><script src="%s"></script><script src="%s"></script><style>#task-thread-messages{height:400px;overflow:auto}.stream-tool{padding:8px;margin:12px 0;border:1px solid}pre{margin:0}button{height:24px}</style>%s</head><body><main id="main-content" hx-history-elt>%s</main></body></html>`, static.URL("thread-navigation.js"), static.URL("chat-virtual-list.js"), static.URL("page-navigation.js"), runner, fragment(name))
 		}
 	}))
 	defer server.Close()
