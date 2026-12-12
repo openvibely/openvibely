@@ -3125,7 +3125,11 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					}
 				};
 				window.restoreChatPendingAttachmentState(form);
+                function newUploadID() {
+                    return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+                }
                 var destinationAttachmentController = null;
+                var destinationUploadID;
                 var destinationAttachments = Array.from(listContainer ? listContainer.querySelectorAll('[data-pending-attachment]') : []).map(function(row) {
                     return {filename: row.dataset.pendingAttachmentFilename, size: Number(row.dataset.pendingAttachmentSize), media_type: row.dataset.pendingAttachmentMediaType,
                         session_id: row.dataset.pendingAttachmentSession || sessionInput.value};
@@ -3141,7 +3145,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 attachmentRetry.addEventListener('click', function() {
                     var job = uploadJobs.get(uploadKey);
                     if (job) uploadFiles(job);
-                    else transferDestinationAttachments();
+                    else transferDestinationAttachments(true);
                 });
                 if (preview) preview.appendChild(attachmentRetry);
                 function setAttachmentsPending(pending) {
@@ -3199,11 +3203,12 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     if (preview) preview.classList.remove('hidden');
                     transferDestinationAttachments();
                 }
-                async function transferDestinationAttachments() {
+                async function transferDestinationAttachments(retry) {
                     if (!destinationAttachments.length) return;
                     var generation = ++attachmentUploadGeneration;
                     if (destinationAttachmentController) destinationAttachmentController.abort();
                     var controller = destinationAttachmentController = new AbortController();
+                    if (!retry) destinationUploadID = newUploadID();
                     var entries = destinationAttachments.slice();
                     var destination = chosenProject();
                     attachmentRetry.hidden = true;
@@ -3223,6 +3228,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         }));
                         if (generation !== attachmentUploadGeneration) return;
                         var body = new FormData();
+                        body.append('upload_id', destinationUploadID);
                         files.forEach(function(file) { body.append('files', file); });
                         var response = await fetch('/chat/attachments?project_id=' + encodeURIComponent(destination), {method: 'POST', body: body, signal: controller.signal});
                         if (!response.ok) throw new Error('Could not upload attachments');
@@ -3849,8 +3855,12 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 try {
                     // Serialize drops so each batch appends to the previous batch's session.
                     while (job.files.length) {
-                        var files = job.files.slice();
+                        // Files dropped during this request belong to the next batch,
+                        // even when a lost confirmation forces us to retry this one.
+                        job.batch ||= {id:newUploadID(), files:job.files.slice()};
+                        var files = job.batch.files;
                         var body = new FormData();
+                        body.append('upload_id', job.batch.id);
                         if (job.sessionID) body.append('attachment_session_id', job.sessionID);
                         files.forEach(function(file) { body.append('files', file); });
                         var url = '/chat/attachments' + (job.projectID ? '?project_id=' + encodeURIComponent(job.projectID) : '');
@@ -3866,6 +3876,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         job.sessionID = result.session_id;
                         job.attachments.push(...result.attachments);
                         job.files.splice(0, files.length);
+                        job.batch = null;
                         storeAttachments(uploadKey, {sessionID:job.sessionID, projectID:job.projectID, attachments:job.attachments.slice()});
                     }
                     uploadJobs.delete(uploadKey);

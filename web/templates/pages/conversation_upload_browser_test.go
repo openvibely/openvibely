@@ -69,7 +69,8 @@ const originalFetch = window.fetch;
 window.fetch = function(url, options) {
     if (!String(url).startsWith('/chat/attachments')) return originalFetch(url,options);
     // Deliberately allow a late response even after Clear All aborts the request.
-    return new Promise(resolve => uploads.push({
+    return new Promise((resolve, reject) => uploads.push({
+        disconnect: () => reject(new TypeError('Connection lost')),
         body: options.body,
         finish(ok) {
             const attachments = options.body.getAll('files').map(file => ({filename:file.name, size:file.size}));
@@ -125,6 +126,7 @@ attach('draft.txt');'started'`)
 							b.waitFor("upload retry", `String(composer().innerText.includes('Attachments unavailable'))`, "true")
 							b.evaluate(`composer().querySelector('[data-attachment-retry]').click();'retry'`)
 							b.waitFor("second upload", `String(uploads.length)`, "2")
+							b.waitFor("retry reuses the original upload ID", `String(/^[a-f0-9]{32}$/.test(uploads[0].body.get('upload_id')) && uploads[0].body.get('upload_id')===uploads[1].body.get('upload_id'))`, "true")
 						}
 						b.evaluate(`uploads.at(-1).finish(true);'finish'`)
 					}
@@ -133,9 +135,14 @@ attach('draft.txt');'started'`)
 						b.evaluate(`window.alert=msg=>window.uploadAlert=msg;attach('second.txt');attach('third.txt');attach('fourth.txt');'queued'`)
 						b.waitFor("three file limit", `String(window.uploadAlert)`, "Maximum 3 files allowed")
 						b.waitFor("append to session", `JSON.stringify([uploads.length,uploads[1]?.body.get('attachment_session_id')])`, `[2,"ready"]`)
-						b.evaluate(`uploads[1].finish(true);'finish'`)
-						b.waitFor("serialized third upload", `String(uploads.length)`, "3")
-						b.evaluate(`composer().querySelector('[data-clear-func]').click();uploads[2].finish(true);'clear'`)
+						b.evaluate(`uploads[1].disconnect();'lost confirmation'`)
+						b.waitFor("append retry", `String(!composer().querySelector('[data-attachment-retry]').hidden)`, "true")
+						b.evaluate(`composer().querySelector('[data-attachment-retry]').click();'retry'`)
+						b.waitFor("retry only the failed batch", `JSON.stringify(uploads[2]?.body.getAll('files').map(f=>f.name))`, `["second.txt"]`)
+						b.evaluate(`uploads[2].finish(true);'finish'`)
+						b.waitFor("serialized third upload", `String(uploads.length)`, "4")
+						b.waitFor("distinct IDs across intentional drops", `String(new Set(uploads.map(u=>u.body.get('upload_id'))).size===3 && uploads[1].body.get('upload_id')===uploads[2].body.get('upload_id'))`, "true")
+						b.evaluate(`composer().querySelector('[data-clear-func]').click();uploads[3].finish(true);'clear'`)
 						b.waitFor("clear canceled upload", `statusOfUpload()`, `["",false,false]`)
 						b.waitFor("cleared session", `String(!sessionStorage.getItem(owner)&&!composer().querySelector('[data-pending-attachment]'))`, "true")
 					}
