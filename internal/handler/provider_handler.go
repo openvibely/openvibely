@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -48,6 +50,33 @@ func (h *Handler) ProviderReconnectModal(c echo.Context) error {
 	}
 	projectID, _ := h.getCurrentProjectID(c)
 	return render(c, http.StatusOK, pages.ProviderReconnectContent(*p, projectID, h.desktopMode))
+}
+
+// All local windows watch the same channel. Rotating it wakes every reader
+// without holding a per-window subscription or blocking the discovery worker.
+func (h *Handler) providerCatalogWatch() (<-chan struct{}, string) {
+	h.providerRefreshMu.Lock()
+	defer h.providerRefreshMu.Unlock()
+	if h.providerCatalogChanged == nil {
+		h.providerCatalogChanged = make(chan struct{})
+	}
+	return h.providerCatalogChanged, h.providerCatalogRevision
+}
+
+func (h *Handler) notifyProviderCatalogChange(before, after []models.DiscoveredModel) {
+	// Compare the persisted representation (omitempty fields can round-trip as nil).
+	old, _ := json.Marshal(before)
+	next, _ := json.Marshal(after)
+	if bytes.Equal(old, next) {
+		return
+	}
+	h.providerRefreshMu.Lock()
+	defer h.providerRefreshMu.Unlock()
+	h.providerCatalogRevision = time.Now().UTC().Format(time.RFC3339Nano)
+	if h.providerCatalogChanged != nil {
+		close(h.providerCatalogChanged)
+	}
+	h.providerCatalogChanged = make(chan struct{})
 }
 
 // Discovery never blocks a picker and retries at most once per five minutes.
@@ -111,10 +140,14 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 			cfg = &fresh
 		}
 		fingerprint := cfg.DiscoveryFingerprint()
-		if len(p.Catalog) == 0 && !cfg.IsManagedGuest() {
+		previous := p.Catalog
+		if len(previous) == 0 && !cfg.IsManagedGuest() {
 			fallback := providerdiscovery.Bundled(*cfg)
 			if len(fallback) > 0 {
-				_ = h.llmConfigRepo.SaveProviderCatalogIfCurrent(work, p.ID, fallback, "bundled", fingerprint)
+				if err := h.llmConfigRepo.SaveProviderCatalogIfCurrent(work, p.ID, fallback, "bundled", fingerprint); err == nil {
+					h.notifyProviderCatalogChange(previous, fallback)
+					previous = fallback
+				}
 			}
 		}
 		private := cfg.Provider == models.ProviderOllama || openAICompatiblePresetUsesPrivateEndpoints(cfg.PresetSlug)
@@ -146,7 +179,9 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 				return
 			}
 			_ = h.llmConfigRepo.SetProviderDiscoveryErrorIfCurrent(work, p.ID, "Could not save refreshed models.", fingerprint)
+			return
 		}
+		h.notifyProviderCatalogChange(previous, catalog)
 
 	}()
 	return done

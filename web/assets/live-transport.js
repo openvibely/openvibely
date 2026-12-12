@@ -6,6 +6,16 @@
     var socket = null, nextID = 0, connected = false;
     var connectionRetry = window.openVibelyRetry(connect, {initialDelay:250, jitter:250});
     var subscriptions = new Map();
+    var catalogRevision = '', catalogTimer;
+    function providerCatalogChanged(revision) {
+        if (revision === catalogRevision) return;
+        catalogRevision = revision;
+        // Multiple providers can finish discovery together at startup.
+        clearTimeout(catalogTimer);
+        catalogTimer = setTimeout(function () {
+            document.dispatchEvent(new CustomEvent('openvibely:provider-models-updated', {detail: {background: true}}));
+        }, 100);
+    }
     // U+FEFF is output content, including at a replay/frame boundary.
     var encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', {ignoreBOM: true});
     function send(command) {
@@ -66,10 +76,16 @@
             var frame;
             try { frame = JSON.parse(event.data); } catch (_) { ws.close(); return; }
             if (frame.event === 'ready') {
+                // Catch changes between the initial render and connection, or while offline.
+                providerCatalogChanged(frame.data?.provider_catalog_revision || '');
                 attempt.success();
                 connected = true;
                 subscriptions.forEach(function (entry) { entry.retry.cancel(); entry.retry.start(); });
                 window.dispatchEvent(new CustomEvent('live-transport-connected'));
+                return;
+            }
+            if (frame.event === 'provider_models_updated') {
+                providerCatalogChanged(frame.data);
                 return;
             }
             if (frame.event === 'system_update') {
