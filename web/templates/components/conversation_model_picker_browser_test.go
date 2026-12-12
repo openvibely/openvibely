@@ -79,7 +79,7 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
  try{
  let favoriteReads=0;const baseFetch=window.fetch.bind(window);
  window.fetch=async(url,options)=>{
-   if(url!=='/ui/model-favorites'||options)return baseFetch(url,options);
+   if(url!=='/ui/model-favorites'||options?.method)return baseFetch(url,options);
    favoriteReads++;
    try{const r=await baseFetch(url,options),data=await r.json();return {ok:r.ok,json:async()=>data};}
    finally{setTimeout(()=>favoriteReads--);}
@@ -315,7 +315,7 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	 const holdNextFavorites=()=>new Promise(r=>{heldFavorites=r;});
 	 window.fetch=async(url,options)=>{
 	   const response=await originalFetch(url,options);
-	   if(url==='/ui/model-favorites'&&!options){
+	   if(url==='/ui/model-favorites'&&!options?.method){
 	     const saved=await response.json();saved.m13=true;
 	     return new Promise(resolve=>heldFavorites(()=>resolve(new Response(JSON.stringify(saved),{status:200}))));
 	   }
@@ -925,7 +925,7 @@ func TestBrowserFunctional_SharedChatDestinationModels(t *testing.T) {
  const saved=await fetch('/conversation/model-settings?project_id=r-1234567890abcdef-project').then(r=>r.json());
  assert(saved.agent_id==='default' && saved.writes===1,'explicit model choice saved once');
  window.fetch=(url,opts)=>String(url).startsWith('/conversation/model-settings')
-  ? Promise.resolve(new Response('unavailable',{status:503})) : originalFetch(url,opts);
+  ? Promise.resolve(new Response('unavailable',{status:503,headers:{'Retry-After':'121'}})) : originalFetch(url,opts);
  destination.dispatchEvent(new Event('change',{bubbles:true}));
  const retry=[...form.querySelectorAll('button')].find(b=>b.textContent.includes('Models unavailable — Retry'));
  for(let i=0;i<100&&retry.hidden;i++)await wait();

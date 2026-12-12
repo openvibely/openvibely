@@ -11,7 +11,7 @@ import (
 //go:embed conversation_model_picker.js
 var conversationModelPickerSource string
 
-var conversationModelPickerJS = templateui.WithModelNameSort(conversationModelPickerSource)
+var conversationModelPickerJS = templateui.HTTPClientJS + templateui.WithModelNameSort(conversationModelPickerSource)
 
 //go:embed conversation_model_picker.css
 var conversationModelPickerCSS string
