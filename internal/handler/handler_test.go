@@ -7461,6 +7461,47 @@ func TestHandler_TaskThreadSend_PickerSnapshotDoesNotReplaceLaterEffort(t *testi
 	require.Equal(t, "high", effort, "the later picker effort remains saved")
 }
 
+func TestTaskThreadFreshQueuedSteer(t *testing.T) {
+	h, e, agents := setupTestHandler(t)
+	agent := createAgent(t, agents)
+	project := createProject(t, h, "Queued steering")
+	task := createTask(t, h, project.ID, "Queued steering", func(task *models.Task) {
+		task.Status = models.StatusRunning
+		task.AgentID = &agent.ID
+	})
+	exec := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+		ex.Status = models.ExecRunning
+		ex.PromptSent = "active turn"
+	})
+	endpoint := "/tasks/" + task.ID + "/thread"
+	t.Run("immediate response", func(t *testing.T) {
+		response := postForm(e, endpoint, url.Values{"message": {"convert me"}})
+		assertCode(t, response, http.StatusOK)
+		_, rest, found := strings.Cut(response.Body.String(), `hx-post="`+endpoint+`/queued/`)
+		require.True(t, found)
+		suffix, _, _ := strings.Cut(rest, `"`)
+		steered := postForm(e, endpoint+"/queued/"+suffix, nil)
+		assertCode(t, steered, http.StatusOK)
+		require.Contains(t, steered.Body.String(), `data-input-mode="steering"`)
+	})
+	t.Run("live event", func(t *testing.T) {
+		h.broadcaster = events.NewBroadcaster()
+		sub, err := h.broadcaster.Subscribe()
+		require.NoError(t, err)
+		defer h.broadcaster.Unsubscribe(sub)
+		queued, err := h.enqueueTaskThreadInput(context.Background(), task.ID, "live message", models.TaskOriginWeb, "")
+		require.NoError(t, err)
+		select {
+		case event := <-sub:
+			require.Equal(t, events.TaskThreadInputQueued, event.Type)
+			require.Equal(t, queued.ID, event.PendingInputID)
+			require.Equal(t, exec.ID, event.ExecID)
+		case <-time.After(time.Second):
+			t.Fatal("missing queued input event")
+		}
+	})
+}
+
 func TestHandler_TaskThreadSend_QueuedPickerUsesCurrentTaskModel(t *testing.T) {
 	h, e, agents := setupTestHandler(t)
 	ctx := context.Background()

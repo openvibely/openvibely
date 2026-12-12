@@ -4663,6 +4663,7 @@ func (h *Handler) enqueueTaskThreadInputConfigured(ctx context.Context, taskID, 
 			ProjectID:      task.ProjectID,
 			TaskID:         task.ID,
 			TaskName:       task.Title,
+			ExecID:         queued.RunExecutionID,
 			PendingInputID: queued.ID,
 			Message:        message,
 		})
