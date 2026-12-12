@@ -329,8 +329,13 @@ func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
 	if err := TaskServerSwitch(source, "local-project").Render(context.Background(), &switcher); err != nil {
 		t.Fatal(err)
 	}
-	for _, delayed := range []bool{false, true} {
-		t.Run(fmt.Sprintf("delayedMove=%t", delayed), func(t *testing.T) {
+	for _, mode := range []string{"control", "delayedMove", "delayedSend"} {
+		t.Run(mode, func(t *testing.T) {
+			delayedSend := mode == "delayedSend"
+			wantRequests := int32(1)
+			if delayedSend {
+				wantRequests = 0
+			}
 			var requests atomic.Int32
 			started, release := make(chan struct{}), make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -343,7 +348,7 @@ func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
 					w.Header().Set("X-Task-Handoff-URL", "/tasks/"+moved+"?tab=chat")
 					w.Header().Set("X-Task-Handoff-Accepted", "true")
 				case "/tasks/" + moved:
-					if requests.Add(1) == 1 {
+					if requests.Add(1) == 1 && !delayedSend {
 						close(started)
 						select {
 						case <-r.Context().Done():
@@ -382,28 +387,38 @@ window.addEventListener('load',async()=>{try{
  await wait(()=>root.dataset.loaded==='true');
  document.querySelector('[data-composer-server]').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'cloud'}}));
  document.addEventListener('htmx:sendAbort',e=>aborts.push(e.detail.requestConfig.path));
- root.closest('form').requestSubmit();
- await fetch('/started');
+ const delayedSend=%t;
+ const form=root.closest('form');
+ let acknowledged=false;
+ form.addEventListener('htmx:afterRequest',e=>{acknowledged=e.detail.xhr.getResponseHeader('X-Task-Handoff-Accepted')==='true'});
+ form.requestSubmit();
+ // Click synchronously to get ahead of the asynchronous Send response.
+ if(!delayedSend)await fetch('/started');
  window.showToast=message=>warnings.push(message);
  document.getElementById('other').click();
- await new Promise(resolve=>setTimeout(resolve,0)); // Let the canceled navigation's catch run.
- if(aborts.length!==1||aborts[0]!=='/tasks/%s?tab=chat'||!root.isConnected)throw Error('expected Task A to be canceled while its panel was visible');
+ if(delayedSend){
+  await wait(()=>acknowledged);
+  if(sessionStorage.getItem('ov.task-handoff.'+root.dataset.taskId))throw Error('accepted handoff still pending');
+ }else{
+  await new Promise(resolve=>setTimeout(resolve,0)); // Let the canceled navigation's catch run.
+  if(aborts.length!==1||aborts[0]!=='/tasks/%s?tab=chat'||!root.isConnected)throw Error('expected Task A to be canceled while its panel was visible');
+ }
  if(%t)window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_moved:true,task_id:'%s'}}));
  await fetch('/release');
  await wait(()=>document.querySelector('#chosen,#moved'));
- if(!document.getElementById('chosen')||aborts.length!==1)throw Error('Task A displaced Task B, canceled requests: '+aborts.join(', '));
+ if(!document.getElementById('chosen')||aborts.length!==(delayedSend?0:1))throw Error('Task A displaced Task B, canceled requests: '+aborts.join(', '));
  if(warnings.length)throw Error('false warning: '+warnings.join(', '));
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
-</script>`, navigation, other, switcher.String(), moved, delayed, moved)
+</script>`, navigation, other, switcher.String(), delayedSend, moved, mode != "control", moved)
 				default:
 					http.NotFound(w, r)
 				}
 			}))
 			defer server.Close()
 			defer func() {
-				if n := requests.Load(); n != 1 {
-					t.Errorf("expected one request for moved Task A, got %d", n)
+				if n := requests.Load(); n != wantRequests {
+					t.Errorf("expected %d requests for moved Task A, got %d", wantRequests, n)
 				}
 			}()
 			runHeadlessChromeCDPFixture(t, chrome, server.URL+"/tasks/"+source, "handoff interrupted by user navigation", 1200, 900, 10*time.Second)
