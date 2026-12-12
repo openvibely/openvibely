@@ -161,8 +161,8 @@ func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 	bound.ID = "waiting-live"
 	lateRow := waiting
 	lateRow.ID = "late"
-	lateRow.RunExecutionID = ""
-	if err := ChatQueuedInputRowOOBForTask(lateRow.ID, "late message", TaskQueuedSteerEndpoint(lateRow), false, "task", "").Render(context.Background(), &late); err != nil {
+	lateRow.RunExecutionID = "previous"
+	if err := ChatQueuedInputRowOOBForTask(lateRow.ID, "late message", TaskQueuedSteerEndpoint(lateRow), false, "task", lateRow.RunExecutionID).Render(context.Background(), &late); err != nil {
 		t.Fatal(err)
 	}
 	lateRow.RunExecutionID = "current"
@@ -213,26 +213,20 @@ window.addEventListener('load', async () => {
     await clickSteer('initial');
     await clickSteer('live');
     window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_input_queued', task_id:'task', pending_input_id:'waiting-live'}}));
-    for (const id of ['waiting', 'waiting-live']) {
-      if (!steer(id)?.disabled) throw Error('Expected disabled Steer for ' + id);
-    }
     const replayRow = document.getElementById('thread-input-waiting').cloneNode(true);
     const original = new Map();
-    document.body.addEventListener('htmx:afterProcessNode', e => {
-      if (e.target.matches('button[disabled][hx-post*="/steer"]')) {
-        const row = e.target.closest('[data-thread-input-id]');
-        original.set(row.dataset.threadInputId, [row, e.target]);
-      }
-    });
+    function rememberDisabled(id) {
+      const button = steer(id);
+      if (!button?.disabled) throw Error('Expected disabled Steer for ' + id);
+      original.set(id, [button.closest('[data-thread-input-id]'), button]);
+    }
     async function verifyEnabled(id) {
-      for (let i = 0; i < 100 && !original.has(id); i++) await new Promise(resolve => setTimeout(resolve, 10));
-      if (!original.has(id)) throw Error('Missing disabled button for ' + id);
       const [row, button] = original.get(id);
       for (let i = 0; i < 100 && button.disabled; i++) await new Promise(resolve => setTimeout(resolve, 10));
       if (!row.isConnected || steer(id) !== button) throw Error('Replaced queued row or button for ' + id);
       await clickSteer(id);
     }
-    for (const id of ['waiting', 'waiting-live']) original.set(id, [document.getElementById('thread-input-' + id), steer(id)]);
+    for (const id of ['waiting', 'waiting-live']) rememberDisabled(id);
     // Start a new turn while the previous turn's pending-inputs response is in flight.
     const originalFetch = window.fetch.bind(window);
     let oldReady, releaseOld, turnReads = 0;
@@ -288,14 +282,15 @@ window.addEventListener('load', async () => {
     };
     const batch = ['waiting', 'waiting-live', 'late-live'];
     for (const id of batch) {
-      original.delete(id);
-      window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_input_queued', task_id:'task', pending_input_id:id}}));
+      window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_input_queued', task_id:'task', pending_input_id:id, exec_id:id === 'late-live' ? 'previous' : ''}}));
+      rememberDisabled(id);
     }
     await firstLookup;
     // Hold the first batch until a later row has mounted from the HTMX response.
     const mounted = new Promise(resolve => document.body.addEventListener('htmx:afterSettle', resolve, {once:true}));
     await htmx.ajax('POST', '/late', {target:'#task-thread-form', swap:'none'});
     await mounted;
+    rememberDisabled('late');
     if (lookups !== 1) throw Error('Expected one pending-inputs lookup, got ' + lookups);
     release();
     for (const id of batch) await verifyEnabled(id);
