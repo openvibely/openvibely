@@ -91,7 +91,8 @@ templ ChangesExplorerScript() {
             }
             if (!fromScroll && window._refreshDiffPerformance) window._refreshDiffPerformance();
         }
-        var clickedFile = null;
+        // A refresh replaces the viewer but keeps the task and file paths.
+        var clickedPath = null;
         var positionFrame = 0, treeNeedsReveal = false, positionResize = new ResizeObserver(queuePosition);
         function queuePosition() {
             if (!positionFrame) positionFrame = requestAnimationFrame(syncPosition);
@@ -129,8 +130,8 @@ templ ChangesExplorerScript() {
                 else high = middle - 1;
             }
             var atBottom = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
-            if (clickedFile) {
-                var clickedIndex = clickedFile.viewer === viewer ? files.findIndex(function(file) { return file.path === clickedFile.path; }) : -1;
+            if (clickedPath) {
+                var clickedIndex = files.findIndex(function(file) { return file.path === clickedPath; });
                 var clickedCard = clickedIndex >= 0 && document.getElementById(prefix + files[clickedIndex].index);
                 var rect = clickedCard && clickedCard.getBoundingClientRect();
                 // A short file near the end cannot reach the toolbar. Keep the
@@ -139,11 +140,11 @@ templ ChangesExplorerScript() {
                 if (rect && atBottom && (rect.top > top || clickedIndex === current) &&
                     rect.top < scroller.getBoundingClientRect().bottom && rect.bottom > top) {
                     current = clickedIndex;
-                } else clickedFile = null;
+                } else clickedPath = null;
             }
             // The last card may stop below the toolbar even at maximum scroll.
             // Leave a list that fits entirely in the viewport on its first file.
-            if (atBottom && scroller.scrollTop > 0 && !clickedFile) current = files.length - 1;
+            if (atBottom && scroller.scrollTop > 0 && !clickedPath) current = files.length - 1;
             if (selected === files[current].path && !treeNeedsReveal) return;
             treeNeedsReveal = false;
             selected = files[current].path; save();
@@ -202,7 +203,7 @@ templ ChangesExplorerScript() {
                 var label = document.createElement('span'); label.className = 'task-list-title'; label.textContent = parts[parts.length - 1]; button.append(label);
                 button.onclick = function() {
                     if (viewer._diffPerformance) viewer._diffPerformance.cancelAnchor();
-                    clickedFile = {viewer:viewer, path:file.path};
+                    clickedPath = file.path;
                     selected = file.path; save(); applySelection(true);
                     var panel = viewer.querySelector('#diff-content-inline:not(.hidden), #diff-content-split:not(.hidden)');
                     var prefix = panel && panel.id === 'diff-content-split' ? 'diff-file-split-' : 'diff-file-';
@@ -253,6 +254,7 @@ templ ChangesExplorerScript() {
             var nextFiles = nextViewer ? Array.from(nextViewer.querySelectorAll('[data-diff-index]')).map(function(el) { return {index: el.dataset.diffIndex, path: el.dataset.diffPath}; }) : [];
             var nextSignature = JSON.stringify(nextFiles);
             if (scope !== nextScope) {
+                clickedPath = null;
                 navigatingTree = false;
                 save(); scope = nextScope; shownLimit = pageSize;
                 var state = states.get(scope) || {}; selected = state.selected || ''; search.value = state.query || '';
@@ -260,11 +262,20 @@ templ ChangesExplorerScript() {
             }
             var signatureChanged = signature !== nextSignature;
             var changed = viewer !== nextViewer || signatureChanged;
+            // A direct refresh restores layout and scroll in the next frame.
+            // Don't invalidate a click against the temporary inline layout.
+            if (clickedPath && viewer !== nextViewer) {
+                cancelAnimationFrame(positionFrame);
+                positionFrame = requestAnimationFrame(function() { positionFrame = 0; queuePosition(); });
+            }
             viewer = nextViewer; signature = nextSignature; files = nextFiles;
             positionResize.disconnect();
             if (viewer) { positionResize.observe(viewer); positionResize.observe(viewer.closest('#tab-changes')); }
             queuePosition();
-            if (!files.some(function(f) { return f.path === selected; })) selected = files.length ? files[0].path : '';
+            if (!files.some(function(f) { return f.path === selected; })) {
+                clickedPath = null;
+                selected = files.length ? files[0].path : '';
+            }
             if (signatureChanged || !tree.childElementCount) {
                 var focused = tree.contains(document.activeElement) ? document.activeElement : null;
                 var activeTree = treeIsActive();
