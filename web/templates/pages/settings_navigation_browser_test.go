@@ -907,3 +907,79 @@ func TestBrowserFunctional_SettingsAutomationDraft(t *testing.T) {
 		})
 	}
 }
+
+func TestBrowserFunctional_SettingsNewTaskDraft(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "first", Name: "First"}
+	var failSettings atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		var content templ.Component
+		switch r.URL.Path {
+		case "/agents":
+			if failSettings.Swap(false) {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			content = templ.Raw(`<div id="agents-container">Agents</div>`)
+		case "/tasks/new":
+			if r.URL.Query().Has("model_options") || r.URL.Query().Has("agent_options") {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			content = NewTaskContent(&project, nil, nil, project)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Header.Get("HX-Request") != "true" {
+			content = NewTask([]models.Project{project}, &project, nil, nil)
+		}
+		if err := content.Render(r.Context(), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	for _, scenario := range []string{"back", "browser-back", "retry"} {
+		t.Run(scenario, func(t *testing.T) {
+			runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?project_id=first", "settings-new-task-"+scenario, func(b *composerFocusCDP) {
+				b.waitFor("ready", `String(document.readyState==='complete' && !!window.workspaceNavigation)`, "true")
+				b.evaluate(`if(!document.querySelector('[data-detail-editor="goal"]').offsetHeight) document.querySelector('#task-details-opener').click();'open'`)
+				b.click(`[data-detail-editor="goal"]`)
+				b.typeText("A draft goal")
+				b.click(`#task-detail-text-editor[open] [type="submit"]`)
+				b.click(`[data-detail-property="category"]`)
+				b.click(`#task-property-picker:popover-open [data-options="category"] [data-value="backlog"]`)
+				b.evaluate(`const files=new DataTransfer();
+					files.items.add(new File(['example'],'draft.txt',{type:'text/plain'}));
+					const file=document.getElementById('task-thread-form-file-input');
+					file.files=files.files;file.dispatchEvent(new Event('change',{bubbles:true}));
+					const msg=document.getElementById('task-message-input');
+					msg.value='draft text';msg.dispatchEvent(new Event('input',{bubbles:true}));'ready'`)
+				// Verify the values Send would submit, including controls outside the form.
+				const draft = `(()=>{const data=new FormData(document.getElementById('task-thread-form'));
+					return JSON.stringify([data.get('category'),data.get('goal'),data.get('message'),document.getElementById('main-content').innerText.includes('draft.txt')])})()`
+				const want = `["backlog","A draft goal","draft text",true]`
+				b.waitFor("draft before Settings", draft, want)
+				failSettings.Store(scenario == "retry")
+				b.evaluate(`document.querySelector('[data-settings-entry]').click();'settings'`)
+				if scenario == "retry" {
+					b.waitFor("Settings unavailable", `!document.querySelector('.htmx-settling,.htmx-swapping') && document.querySelector('[data-page-load-error] button:enabled') ? document.querySelector('[data-page-load-error] span').textContent : ''`, "HTTP 503")
+					b.evaluate(`document.querySelector('[data-page-load-error] button').click();'retry'`)
+				}
+				b.waitFor("Settings", `String(!!document.querySelector('#agents-container')&&!document.querySelector('.htmx-settling'))`, "true")
+				if scenario == "browser-back" {
+					b.evaluate(`history.back();'back'`)
+				} else {
+					b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
+				}
+				b.waitFor("New Task", `String(location.pathname==='/tasks/new' && !document.querySelector('#settings-retained-workspace,.htmx-settling,.htmx-swapping') && !!document.getElementById('task-thread-form'))`, "true")
+				if got := b.evaluate(draft); got != want {
+					t.Fatalf("New Task draft after Settings = %s, want %s", got, want)
+				}
+			})
+		})
+	}
+}
