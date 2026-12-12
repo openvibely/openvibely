@@ -52,7 +52,7 @@ templ TaskServerSwitch(taskID, projectID string) {
      const input=form.querySelector('textarea[name="message"]');
      submittedText=input?.value||'';button.disabled=true;
      try{sessionStorage.setItem(pendingKey,JSON.stringify({destination,message:input?.value||''}));}catch(_){}
-     notify('Transferring conversation and code…');
+     notify('Moving task and code to '+(servers.find(s=>s.id===destination)?.name||currentName)+'…');
     });
     form.addEventListener('htmx:afterRequest',event=>{
      if(event.detail.elt!==form)return;button.disabled=false;
