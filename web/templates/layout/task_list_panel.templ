@@ -286,6 +286,8 @@ templ TaskListPanel(currentProjectID string) {
             function hasWorkspaceDraft(workspace) {
                 // New Task owns unsent properties outside the composer as well as files.
                 if (workspace?.querySelector('#task-detail-content[data-task-id=""] [data-new-task-transcript]')) return true;
+                // Keep the draft on its original diff line until the reviewer saves or cancels.
+                if (workspace?.querySelector('#changes-content .review-comment-form')) return true;
                 var builder = workspace?.querySelector('#automation-builder');
                 return builder && (builder.hasAttribute('data-new-automation') || builder.hasUnsavedAutomationChanges?.());
             }
