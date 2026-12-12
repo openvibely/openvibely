@@ -134,3 +134,155 @@ setTimeout(async()=>{try{
 	defer server.Close()
 	runHeadlessChromeCDPFixture(t, chrome, server.URL, "picker after creation", 1200, 900, 10*time.Second)
 }
+
+func TestBrowserFunctional_TaskServerMoveOtherWindow(t *testing.T) {
+	for _, mode := range []string{"event", "poll", "source-retired"} {
+		t.Run(mode, func(t *testing.T) {
+			chrome := testChromePath(t)
+			const id = "494a8c18085c05111292205cc86e1aa1"
+			const oldID = "r-713d761760b93621-" + id
+			var content bytes.Buffer
+			if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: oldID, ProjectID: "r-713d761760b93621-project", AllowTaskServerMove: true}).Render(context.Background(), &content); err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script>window.fetch=async()=>new Response('<select data-project-catalog-servers></select>');</script><div id="messages"></div>`+content.String())
+				fmt.Fprintf(w, `<script>
+(async()=>{try{
+ const root=document.querySelector('[data-task-server-switch]'),input=root.closest('form').querySelector('textarea');
+ input.value='unsent draft';let navigations=0;
+ const clipboard=new DataTransfer();clipboard.setData('text/plain','x'.repeat(6000));
+ input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clipboard}));
+ const pasteKey='openvibely-task-thread-attachments-'+root.dataset.taskId.replace(/^r-[a-f0-9]{16}-/,'')+'-pasted-text';
+ window.openVibelyNavigate=url=>{
+  if(url!='/tasks/%s?tab=chat')throw Error('wrong destination');
+  if(window._taskThreadDrafts['task-thread-draft-%s']!=='unsent draft')throw Error('lost draft');
+  const pastes=window._ovPasteDrafts[pasteKey];
+  if(pastes?.length!==1||pastes[0].text!=='x'.repeat(6000))throw Error('lost pasted text');
+  if(JSON.parse(sessionStorage.getItem(pasteKey))[0].text!==pastes[0].text)throw Error('pasted text not persisted');
+  navigations++;return Promise.resolve();
+ };
+ const mode=%q;
+ const recovered=()=>document.body.dispatchEvent(new CustomEvent('htmx:afterRequest',{detail:{xhr:{getResponseHeader:key=>key==='X-Task-Location'?'/tasks/'+root.dataset.taskId.replace(/^r-[a-f0-9]{16}-/,'')+'?tab=chat':null}}}));
+ window.htmx={ajax:(method,url,options)=>{
+  if(method!=='GET'||url!='/tasks/'+root.dataset.taskId+'/detail-status'||options.swap!=='none')throw Error('unexpected recovery request');
+  recovered();return Promise.resolve();
+ }};
+ const emit=()=>{
+  if(mode==='source-retired'){window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:root.dataset.taskId}}));return;}
+  if(mode==='event')window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'%s'}}));
+  else document.body.dispatchEvent(new CustomEvent('htmx:afterRequest',{detail:{xhr:{getResponseHeader:key=>key==='X-Task-Location'?'/tasks/%s?tab=chat':null}}}));
+ };
+ window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}));
+ if(navigations)throw Error('unrelated task navigated');
+ root._handoffInFlight=true;emit();if(navigations)throw Error('interrupted sending window');
+ root._handoffInFlight=false;emit();emit();
+ if(navigations!==1)throw Error('expected one navigation, got '+navigations);
+ document.body.dataset.testResult='pass';
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack;}})();
+</script>`, id, id, mode, id, id)
+			}))
+			defer server.Close()
+			runHeadlessChromeCDPFixture(t, chrome, server.URL, "other window move", 1200, 900, 10*time.Second)
+		})
+	}
+}
+
+func TestBrowserFunctional_TaskMoveOldLinkNavigation(t *testing.T) {
+	for _, page := range []string{"board", "other-task"} {
+		t.Run(page, func(t *testing.T) {
+			chrome := testChromePath(t)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/static/vendor/htmx.min.js":
+					static.ServeAsset(w, r)
+				case "/tasks/old":
+					w.Header().Set("HX-Reswap", "none")
+					w.Header().Set("HX-Location", `{"path":"/tasks/current?tab=chat","target":"#main-content","swap":"innerHTML"}`)
+				case "/tasks/current":
+					fmt.Fprint(w, `<div id="current-task">Current conversation</div>`)
+				default:
+					fmt.Fprintf(w, `<!doctype html><body data-test-result="pending"><script src="/static/vendor/htmx.min.js"></script><main id="main-content"><div>%s</div><a id="old-link" href="/tasks/old" hx-get="/tasks/old" hx-target="#main-content" hx-push-url="true">Open task</a></main><script>
+window.addEventListener('load',async()=>{try{
+ document.getElementById('old-link').click();
+ for(let i=0;i<150;i++){
+  if(document.getElementById('current-task')&&location.pathname==='/tasks/current'){document.body.dataset.testResult='pass';return;}
+  await new Promise(r=>setTimeout(r,20));
+ }
+ throw Error('old task link did not open current location');
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack;}});
+</script>`, page)
+				}
+			}))
+			defer server.Close()
+			runHeadlessChromeCDPFixture(t, chrome, server.URL, "old task link", 1200, 900, 10*time.Second)
+		})
+	}
+}
+
+func TestBrowserFunctional_TaskMoveRedirectPreservesPasteDraft(t *testing.T) {
+	for _, mode := range []string{"redirect", "event"} {
+		t.Run(mode, func(t *testing.T) {
+			chrome := testChromePath(t)
+			const id = "494a8c18085c05111292205cc86e1aa1"
+			const oldID = "r-713d761760b93621-" + id
+			var source, destination bytes.Buffer
+			for taskID, buffer := range map[string]*bytes.Buffer{oldID: &source, id: &destination} {
+				if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: taskID, ProjectID: "project", AllowTaskServerMove: true}).Render(context.Background(), buffer); err != nil {
+					t.Fatal(err)
+				}
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if static.ServeAsset(w, r) {
+					return
+				}
+				switch r.URL.Path {
+				case "/tasks/" + oldID:
+					w.Header().Set("HX-Location", `{"path":"/tasks/`+id+`?tab=chat","target":"#main-content","swap":"innerHTML"}`)
+					w.Header().Set("HX-Reswap", "none")
+				case "/tasks/" + id:
+					fmt.Fprint(w, destination.String())
+				case "/send":
+					t.Error("recovery submitted a message")
+				default:
+					fmt.Fprintf(w, `<!doctype html><body data-test-result="pending"><script src="/static/vendor/htmx.min.js"></script><script>window.fetch=async()=>new Response('<select data-project-catalog-servers></select>');</script><div id="messages"></div><main id="main-content">%s<a id="old-link" href="/tasks/%s" hx-get="/tasks/%s" hx-target="#main-content">Open task</a></main><script>
+window.addEventListener('load',async()=>{try{
+ const input=document.getElementById('message');input.value='typed draft';
+ const clipboard=new DataTransfer();clipboard.setData('text/plain','long log '.repeat(700));
+ input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clipboard}));
+ const destinationID='%s';
+ let editedWhileLoading=false;
+ document.body.addEventListener('htmx:beforeSend',event=>{
+  if(!event.detail.requestConfig.path.startsWith('/tasks/'+destinationID))return;
+  input.value='typed draft plus edits during loading';input.dispatchEvent(new Event('input',{bubbles:true}));
+  const extra=new DataTransfer();extra.setData('text/plain','second log '.repeat(700));
+  input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:extra}));
+  editedWhileLoading=true;
+ });
+ window.openVibelyNavigate=url=>htmx.ajax('GET',url,{target:'#main-content',swap:'innerHTML'});
+ if(%q==='event')window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:destinationID}}));
+ else document.getElementById('old-link').click();
+ for(let i=0;i<150;i++){
+  const root=document.querySelector('[data-task-server-switch]');
+  if(root?.dataset.taskId==='%s'){
+   if(!editedWhileLoading||window._taskThreadDrafts['task-thread-draft-%s']!=='typed draft plus edits during loading')throw Error('latest typed draft not copied');
+   if(root.closest('form').querySelector('textarea').value!=='typed draft plus edits during loading')throw Error('latest typed draft not visible');
+   const cards=root.closest('form').querySelector('[data-pasted-text-cards]');
+   if(cards.hidden||cards.children.length!==2)throw Error('latest pasted cards not restored in destination composer');
+   const pastes=window._ovPasteDrafts['openvibely-task-thread-attachments-%s-pasted-text'];
+   if(pastes?.[0]?.text!=='long log '.repeat(700)||pastes?.[1]?.text!=='second log '.repeat(700))throw Error('pasted text changed');
+   document.body.dataset.testResult='pass';return;
+  }
+  await new Promise(r=>setTimeout(r,20));
+ }
+ throw Error('redirect did not finish');
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack;}});
+</script>`, source.String(), oldID, oldID, id, mode, id, id, id)
+				}
+			}))
+			defer server.Close()
+			runHeadlessChromeCDPFixture(t, chrome, server.URL, "move redirect draft", 1200, 900, 10*time.Second)
+
+		})
+	}
+}

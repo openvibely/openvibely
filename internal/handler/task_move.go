@@ -188,7 +188,7 @@ var actRetireTaskMove = defineAction("task.move.retire", taskMoveOwner, func(h *
 	if err == nil && task != nil && h.broadcaster != nil {
 		// A handoff removes the source row, not the conversation. TaskDeleted
 		// would close the open thread before Send navigates to its destination.
-		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: task.ID, ProjectID: task.ProjectID})
+		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: task.ID, ProjectID: task.ProjectID, TaskMoved: true})
 	}
 	return struct{}{}, err
 })
@@ -207,7 +207,7 @@ var actImportTaskMove = defineAction("task.move.import", func(h *Handler, ctx co
 		return result, statusErr(http.StatusBadRequest, err.Error())
 	}
 	if h.broadcaster != nil {
-		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: result.TaskID, ProjectID: a.ProjectID})
+		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: result.TaskID, ProjectID: a.ProjectID, TaskMoved: true})
 	}
 	applog.Infof("[task-handoff] stage=destination-import task=%s transfer=%s completed=true", result.TaskID, a.TransferID)
 	return result, nil
