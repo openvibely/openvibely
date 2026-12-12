@@ -131,6 +131,21 @@ window.fetch=async(url,opts)=>{
   testSocket.frame('ready',{provider_catalog_revision:'three'});
   await until(()=>picker.parentElement.querySelector('li[data-value="default"]').dataset.pickerEffectiveId==='a','missed catalog change');
   const effective=()=>picker.parentElement.querySelector('li[data-value="default"]').dataset.pickerEffectiveId;
+  // Reconnect with the same revision while the previous request is still pending.
+  const beforeReplay=catalogRequests;
+  catalogGate=new Promise(resolve=>unblock=resolve);
+  testSocket.frame('provider_models_updated','in-flight');
+  await until(()=>catalogRequests===beforeReplay+1,'pending catalog request');
+  const oldSignal=picker._ovCatalogController.signal;
+  catalogGate=null;catalogDefault='b';
+  const interrupted=testSocket;interrupted.onclose();
+  await until(()=>testSocket!==interrupted,'reconnect during refresh');
+  testSocket.frame('ready',{provider_catalog_revision:'in-flight'});
+  await until(()=>oldSignal.aborted&&effective()==='b','replace pending request on same revision');
+  unblock();
+  await new Promise(resolve=>setTimeout(resolve,100));
+  assert(catalogRequests===beforeReplay+2&&effective()==='b','stale request displaced replacement');
+  catalogDefault='a';
   // Stall one catalog request even after abort, as a desktop bridge can do.
   const http=window.openVibelyHTTP, normalFetch=window.fetch;
   let stalledSignal;

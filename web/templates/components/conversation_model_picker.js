@@ -1025,9 +1025,7 @@
     if (!project || /^r-[a-f0-9]{16}-/.test(project)) return;
     const previous = btn._ovCatalogUpdate;
     if (revision !== undefined && previous?.project === project &&
-        previous.revision === revision) {
-      if (previous.applied || previous.running) return;
-    }
+        previous.revision === revision && previous.applied) return;
     previous?.observer?.disconnect();
     const update = {project, revision, running: true};
     btn._ovCatalogUpdate = update;
