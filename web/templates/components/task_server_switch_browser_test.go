@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,7 +18,7 @@ func TestBrowserFunctional_TaskServerSwitchSingleSend(t *testing.T) {
 		t.Run(fmt.Sprint(accepted), func(t *testing.T) {
 			chrome := testChromePath(t)
 			var content bytes.Buffer
-			if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: "source", ProjectID: "local-project", AllowTaskServerMove: true, ShowModelSelector: true}).Render(context.Background(), &content); err != nil {
+			if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ProjectID: "local-project", AllowTaskServerMove: true, ShowModelSelector: true}).Render(context.Background(), &content); err != nil {
 				t.Fatal(err)
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -47,17 +48,22 @@ setTimeout(async()=>{try{
  if(before.defaultPrevented)throw Error('normal Send intercepted');
  form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,successful:false,xhr:{status:503,getResponseHeader:()=>null}}}));
  if(input.value!=='Keep my prompt')throw Error('failed Send lost draft');
- const saved=JSON.parse(sessionStorage.getItem('ov.task-handoff.source'));if(saved.destination!=='cloud'||saved.message!=='Keep my prompt')throw Error('retry state not saved');
+ const saved=JSON.parse(sessionStorage.getItem('ov.task-handoff.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'));if(saved.destination!=='cloud'||saved.message!=='Keep my prompt')throw Error('retry state not saved');
  const messages=document.getElementById('messages');messages.scrollTop=200;
+ let navigations=0;
  window.openVibelyNavigate=url=>{
-  if(url!='/tasks/r-cloud-source?tab=chat')throw Error('wrong destination URL');
+  if(++navigations>1)return Promise.resolve();
+  if(url!='/tasks/r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?tab=chat')throw Error('wrong destination URL');
   if(!messages.textContent.includes('Existing conversation'))throw Error('conversation cleared before navigation');
-  if(window._taskThreadDrafts['task-thread-draft-r-cloud-source']!==(%t?'':'Keep my prompt'))throw Error('wrong destination draft');
+  if(window._taskThreadDrafts['task-thread-draft-r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']!==(%t?'':'Keep my prompt'))throw Error('wrong destination draft');
+  window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}));
+  document.body.dispatchEvent(new CustomEvent('htmx:afterRequest',{detail:{xhr:{getResponseHeader:key=>key==='X-Task-Location'?url:null}}}));
   messages.scrollTop=0;document.body.dispatchEvent(new CustomEvent('htmx:afterSwap'));
   if(messages.scrollTop!==200)throw Error('scroll lost');
   document.body.dataset.testResult='pass';return Promise.resolve();
  };
- form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,successful:true,xhr:{status:200,responseText:'',getResponseHeader:key=>key==='X-Task-Handoff-URL'?'/tasks/r-cloud-source?tab=chat':key==='X-Task-Handoff-Accepted'?%q:null}}}));
+ form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,successful:true,xhr:{status:200,responseText:'',getResponseHeader:key=>key==='X-Task-Handoff-URL'?'/tasks/r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?tab=chat':key==='X-Task-Handoff-Accepted'?%q:null}}}));
+ if(navigations!==1)throw Error('duplicate navigation');
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}},100);
 </script>`, accepted, fmt.Sprint(accepted))
 			}))
@@ -176,7 +182,22 @@ func TestBrowserFunctional_TaskServerMoveOtherWindow(t *testing.T) {
  window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}));
  if(navigations)throw Error('unrelated task navigated');
  root._handoffInFlight=true;emit();if(navigations)throw Error('interrupted sending window');
- root._handoffInFlight=false;emit();emit();
+ root._handoffInFlight=false;
+ const retained=document.createElement('div');
+ retained.id='settings-retained-workspace';retained.hidden=true;
+ const composer=root.closest('form');composer.before(retained);retained.append(composer);
+ emit();if(navigations||root._followingMove)throw Error('hidden task displaced Settings');
+ retained.replaceWith(composer);
+ const navigate=window.openVibelyNavigate,warnings=[];
+ window.showToast=message=>warnings.push(message);
+ window.openVibelyNavigate=()=>Promise.reject(new DOMException('superseded','AbortError'));
+ emit();await Promise.resolve();
+ if(warnings.length)throw Error('cancelled navigation warned');
+ window.openVibelyNavigate=()=>Promise.reject(new Error('offline'));
+ emit();await Promise.resolve();
+ if(warnings.length!==1)throw Error('missing navigation failure warning');
+ window.openVibelyNavigate=navigate;
+ emit();emit();
  if(navigations!==1)throw Error('expected one navigation, got '+navigations);
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack;}})();
@@ -284,5 +305,181 @@ window.addEventListener('load',async()=>{try{
 			runHeadlessChromeCDPFixture(t, chrome, server.URL, "move redirect draft", 1200, 900, 10*time.Second)
 
 		})
+	}
+}
+
+func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
+	chrome := testChromePath(t)
+	const source = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const moved = "r-bbbbbbbbbbbbbbbb-" + source
+	const other = "cccccccccccccccccccccccccccccccc"
+	var switcher bytes.Buffer
+	if err := TaskServerSwitch(source, "local-project").Render(context.Background(), &switcher); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"control", "delayedMove", "delayedSend", "failedSelection", "deniedSelection", "failedSettings"} {
+		t.Run(mode, func(t *testing.T) {
+			delayedSend := mode == "delayedSend"
+			otherPath := "/tasks/" + other
+			if mode == "failedSettings" {
+				otherPath = "/servers"
+			}
+			wantRequests := int32(1)
+			if delayedSend {
+				wantRequests = 0
+			}
+			var requests atomic.Int32
+			started, release := make(chan struct{}), make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/static/vendor/htmx.min.js", "/static/thread-navigation.js", "/static/page-navigation.js":
+					static.ServeAsset(w, r)
+				case "/ui/project-catalog":
+					fmt.Fprint(w, `<select data-project-catalog-servers><option value="cloud">Cloud</option></select>`)
+				case "/send":
+					w.Header().Set("X-Task-Handoff-URL", "/tasks/"+moved+"?tab=chat")
+					w.Header().Set("X-Task-Handoff-Accepted", "true")
+				case "/tasks/" + moved:
+					if requests.Add(1) == 1 && !delayedSend {
+						close(started)
+						select {
+						case <-r.Context().Done():
+							return
+						case <-time.After(5 * time.Second):
+						}
+					}
+					fmt.Fprint(w, `<div id="moved">Task A</div>`)
+				case "/started":
+					select {
+					case <-started:
+					case <-r.Context().Done():
+					case <-time.After(5 * time.Second):
+					}
+				case otherPath:
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return
+					case <-time.After(5 * time.Second):
+					}
+					if mode == "deniedSelection" {
+						w.Header().Set("HX-Reswap", "none")
+						http.Error(w, "denied", http.StatusForbidden)
+						return
+					}
+					if mode == "failedSelection" || mode == "failedSettings" {
+						http.Error(w, "unavailable", http.StatusServiceUnavailable)
+						return
+					}
+					fmt.Fprint(w, `<div id="chosen">Task B</div>`)
+				case "/release":
+					close(release)
+				case "/tasks/" + source:
+					fmt.Fprintf(w, `<!doctype html><body data-test-result="pending">
+<script src="/static/vendor/htmx.min.js"></script><script src="/static/thread-navigation.js"></script>
+<script src="/static/page-navigation.js"></script>
+<a id="other" hx-get="%s" hx-target="#main-content" hx-push-url="true">Task B</a>
+<main id="main-content"><form hx-post="/send" hx-swap="none">
+<textarea name="message">Example</textarea><div><button type="button" data-composer-server><span class="chat-custom-select-label"></span></button><ul class="chat-custom-select-options"></ul></div>%s</form></main>
+<script>
+window.addEventListener('load',async()=>{try{
+ const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,20))}throw Error('timeout')};
+ const root=document.querySelector('[data-task-server-switch]'),warnings=[],aborts=[];
+ await wait(()=>root.dataset.loaded==='true');
+ document.querySelector('[data-composer-server]').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'cloud'}}));
+ document.addEventListener('htmx:sendAbort',e=>aborts.push(e.detail.requestConfig.path));
+ const delayedSend=%t;
+ const form=root.closest('form');
+ let acknowledged=false;
+ form.addEventListener('htmx:afterRequest',e=>{acknowledged=e.detail.xhr.getResponseHeader('X-Task-Handoff-Accepted')==='true'});
+ form.requestSubmit();
+ // Click synchronously to get ahead of the asynchronous Send response.
+ if(!delayedSend)await fetch('/started');
+ window.showToast=message=>warnings.push(message);
+ document.getElementById('other').click();
+ if(delayedSend){
+  await wait(()=>acknowledged);
+  if(sessionStorage.getItem('ov.task-handoff.'+root.dataset.taskId))throw Error('accepted handoff still pending');
+ }else{
+  await new Promise(resolve=>setTimeout(resolve,0)); // Let the canceled navigation's catch run.
+  if(aborts.length!==1||aborts[0]!=='/tasks/%s?tab=chat'||!root.isConnected)throw Error('expected Task A to be canceled while its panel was visible');
+ }
+ const emit=()=>window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_moved:true,task_id:'%s'}}));
+ if(%t)emit();
+ await fetch('/release');
+ await wait(()=>document.querySelector('#chosen,#moved,[data-page-load-error]'));
+ if(%t){
+  emit();
+  if(root.isConnected||!document.querySelector('[data-page-load-error]')||!!document.querySelector('[data-page-load-error] button')!==%t||location.pathname!==document.getElementById('other').getAttribute('hx-get'))throw Error('failed Task B did not replace the outgoing panel');
+ }else if(!document.getElementById('chosen'))throw Error('Task A displaced Task B');
+ if(aborts.length!==(delayedSend?0:1))throw Error('unexpected canceled requests: '+aborts.join(', '));
+ if(warnings.length)throw Error('false warning: '+warnings.join(', '));
+ document.body.dataset.testResult='pass';
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
+</script>`, otherPath, switcher.String(), delayedSend, moved, moved, mode != "control", mode == "failedSelection" || mode == "deniedSelection" || mode == "failedSettings", mode == "failedSelection" || mode == "failedSettings")
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			defer func() {
+				if n := requests.Load(); n != wantRequests {
+					t.Errorf("expected %d requests for moved Task A, got %d", wantRequests, n)
+				}
+			}()
+			runHeadlessChromeCDPFixture(t, chrome, server.URL+"/tasks/"+source, "handoff interrupted by user navigation", 1200, 900, 10*time.Second)
+		})
+	}
+}
+
+func TestBrowserFunctional_TaskServerSwitchRedirectRetry(t *testing.T) {
+	chrome := testChromePath(t)
+	const source = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const moved = "r-bbbbbbbbbbbbbbbb-" + source
+	const final = "r-cccccccccccccccc-" + source
+	var switcher bytes.Buffer
+	if err := TaskServerSwitch(source, "local-project").Render(context.Background(), &switcher); err != nil {
+		t.Fatal(err)
+	}
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/static/vendor/htmx.min.js", "/static/thread-navigation.js", "/static/page-navigation.js":
+			static.ServeAsset(w, r)
+		case "/tasks/" + moved:
+			w.Header().Set("HX-Reswap", "none")
+			w.Header().Set("HX-Location", `{"path":"/tasks/`+final+`?tab=chat","target":"#main-content","swap":"innerHTML"}`)
+		case "/tasks/" + final:
+			if attempts.Add(1) == 1 {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			fmt.Fprint(w, `<div id="loaded">Final conversation</div>`)
+		case "/tasks/" + source:
+			fmt.Fprintf(w, `<!doctype html><body data-test-result="pending">
+<script src="/static/vendor/htmx.min.js"></script><script src="/static/thread-navigation.js"></script>
+<script src="/static/page-navigation.js"></script><main id="main-content">%s</main><script>
+window.addEventListener('load',async()=>{try{
+ const root=document.querySelector('[data-task-server-switch]'),warnings=[];
+ window.showToast=message=>warnings.push(message);
+ const emit=()=>window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'%s'}}));
+ const wait=async fn=>{for(let i=0;i<150;i++){if(fn())return;await new Promise(r=>setTimeout(r,20))}throw Error('navigation timed out')};
+ let failed=false;
+ document.addEventListener('htmx:afterRequest',e=>{if(e.detail.xhr.status===503)failed=true});
+ emit();await wait(()=>failed);
+ if(!root.isConnected||root._followingMove||warnings.length!==1)throw Error('failed redirect must warn once and allow retry');
+ emit();await wait(()=>document.getElementById('loaded'));
+ if(warnings.length!==1||location.pathname!=='/tasks/%s')throw Error('retry failed to open final task');
+ document.body.dataset.testResult='pass';
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
+</script>`, switcher.String(), moved, final)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	runHeadlessChromeCDPFixture(t, chrome, server.URL+"/tasks/"+source, "redirect retry", 1200, 900, 10*time.Second)
+	if n := attempts.Load(); n != 2 {
+		t.Errorf("expected two final destination attempts, got %d", n)
 	}
 }

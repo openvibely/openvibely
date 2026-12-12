@@ -1692,7 +1692,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			<!-- File Attachments Preview -->
 			<div id={ chatAttachmentPreviewID(config.FormID) } class="hidden border-b border-base-content/10 -mx-4 px-4 -mt-4 pt-2.5 pb-2.5 mb-3">
 				<div class="flex items-center justify-between mb-1.5">
-					<span class="text-xs font-medium opacity-70">Attached Files</span>
+					<span class="text-xs font-medium opacity-70" data-attachment-label role="status">Attached Files</span>
 					<button type="button" class="btn btn-ghost btn-xs text-xs" data-clear-func={ config.FormID + "ClearAttachments" }>Clear All</button>
 				</div>
 				<div id={ chatAttachmentListID(config.FormID) } class="space-y-1"></div>
@@ -2983,9 +2983,17 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					return true;
 				}
 
-			var attachmentUploadQueue = Promise.resolve();
-			var attachmentUploadGeneration = 0;
-			var attachmentStateKey = form.getAttribute('data-attachment-state-key') || '';
+			var projectSelect = form.querySelector('[id$="-project-select"]');
+			var conversationNavigation = projectSelect?.dataset.projectNavigateUrl || "";
+            var retargetableDraft = projectSelect && !conversationNavigation;
+            // A conversation may outlive its current form. Only keep files in memory
+            // while uploading or awaiting an explicit retry. Never key by form ID.
+            var attachmentUploadGeneration = 0;
+            var attachmentStateKey = form.getAttribute('data-attachment-state-key') || '';
+            var uploads = window._conversationUploads ||= new Map();
+            var uploadKey = attachmentStateKey;
+            // Discard-on-leave forms must not share or retain files across mounts.
+            var uploadJobs = uploadKey ? uploads : new Map();
 			window._chatPendingAttachmentStates = window._chatPendingAttachmentStates || {};
 
 			function appendPendingAttachmentRow(targetList, attachment) {
@@ -3046,7 +3054,12 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					return { sessionID: sessionID, attachments: attachments, projectID: targetForm.dataset.attachmentProject || '' };
 				}
 
-				window.saveChatPendingAttachmentState = function(formOrID) {
+				function storeAttachments(key, state) {
+                    if (!key) return;
+                    window._chatPendingAttachmentStates[key] = state;
+                    try { sessionStorage.setItem(key, JSON.stringify(state)); } catch (_) {}
+                }
+                window.saveChatPendingAttachmentState = function(formOrID) {
 					var targetForm = typeof formOrID === 'string' ? document.getElementById(formOrID) : formOrID;
 					if (!targetForm) return null;
 					var key = targetForm.getAttribute('data-attachment-state-key') || '';
@@ -3055,8 +3068,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					if (!state) return null;
 					var targetSession = targetForm.querySelector('input[name="attachment_session_id"]');
 					if (targetSession) targetSession.setAttribute('value', state.sessionID);
-					window._chatPendingAttachmentStates[key] = state;
-					try { sessionStorage.setItem(key, JSON.stringify(state)); } catch (_) {}
+					storeAttachments(key, state);
 					return state;
 				};
 
@@ -3065,7 +3077,11 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					if (!targetForm) return false;
 					var key = targetForm.getAttribute('data-attachment-state-key') || '';
 					if (!key) return false;
-					var state = window._chatPendingAttachmentStates[key] || null;
+					if (uploads.has(key) && targetForm._renderConversationUpload) {
+                        targetForm._renderConversationUpload(uploads.get(key));
+                        return true;
+                    }
+                    var state = window._chatPendingAttachmentStates[key] || null;
 					if (!state) {
 						try {
 							var stored = sessionStorage.getItem(key);
@@ -3090,6 +3106,8 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			// Clear attachments function (registered on window for onclick handlers)
 				window[clearFuncName] = function() {
 					attachmentUploadGeneration++;
+                    uploadJobs.get(uploadKey)?.controller?.abort();
+                    uploadJobs.delete(uploadKey);
                     if (destinationAttachmentController) destinationAttachmentController.abort();
                     destinationAttachments = [];
                     attachmentRetry.hidden = true;
@@ -3107,23 +3125,63 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					}
 				};
 				window.restoreChatPendingAttachmentState(form);
+                function newUploadID() {
+                    return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+                }
                 var destinationAttachmentController = null;
+                var destinationUploadID;
                 var destinationAttachments = Array.from(listContainer ? listContainer.querySelectorAll('[data-pending-attachment]') : []).map(function(row) {
                     return {filename: row.dataset.pendingAttachmentFilename, size: Number(row.dataset.pendingAttachmentSize), media_type: row.dataset.pendingAttachmentMediaType,
                         session_id: row.dataset.pendingAttachmentSession || sessionInput.value};
                 });
+                // History snapshots may contain an inert copy of the old retry button.
+                preview?.querySelector('[data-attachment-retry]')?.remove();
                 var attachmentRetry = document.createElement('button');
+                attachmentRetry.dataset.attachmentRetry = '';
                 attachmentRetry.type = 'button';
                 attachmentRetry.className = 'btn btn-ghost btn-xs';
                 attachmentRetry.hidden = true;
                 attachmentRetry.textContent = 'Attachments unavailable — Retry';
-                attachmentRetry.addEventListener('click', transferDestinationAttachments);
+                attachmentRetry.addEventListener('click', function() {
+                    var job = uploadJobs.get(uploadKey);
+                    if (job) uploadFiles(job);
+                    else transferDestinationAttachments(true);
+                });
                 if (preview) preview.appendChild(attachmentRetry);
                 function setAttachmentsPending(pending) {
                     form.dataset.destinationAttachmentsPending = String(pending);
+                    var label = preview?.querySelector('[data-attachment-label]');
+                    if (label) label.textContent = pending && attachmentRetry.hidden ? 'Uploading…' : 'Attached Files';
                     var send = form.querySelector('button[type="submit"]');
                     if (send) send.disabled = pending || form.dataset.modelCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true';
                 }
+                form._renderConversationUpload = function(job) {
+                    sessionInput.value = job.files.length ? '' : job.sessionID;
+                    sessionInput.setAttribute('value', sessionInput.value);
+                    form.dataset.attachmentProject = job.projectID;
+                    listContainer.replaceChildren();
+                    job.attachments.forEach(function(att) { appendPendingAttachmentRow(listContainer, att); });
+                    job.files.forEach(function(file) {
+                        appendPendingAttachmentRow(listContainer, {filename:file.name, size:file.size, media_type:file.type});
+                    });
+                    preview.classList.remove('hidden');
+                    attachmentRetry.hidden = !job.failed;
+                    setAttachmentsPending(job.files.length > 0);
+                };
+                if (uploadJobs.has(uploadKey)) {
+                    form._renderConversationUpload(uploadJobs.get(uploadKey));
+                } else if (form.dataset.destinationAttachmentsPending === 'true' && !retargetableDraft) {
+                    // A cached page can still show an upload that finished while away.
+                    setAttachmentsPending(false);
+                    if (!sessionInput.value) {
+                        listContainer.replaceChildren();
+                        preview.classList.add('hidden');
+                    }
+                }
+                // Settings and live updates can replace the primary button independently.
+                form.addEventListener('htmx:afterSwap', function() {
+                    if (form.dataset.destinationAttachmentsPending === 'true') setAttachmentsPending(true);
+                });
                 // This guard also covers task drafts that do not use Chat model preferences.
                 form.addEventListener('submit', function(event) {
                     if (form.dataset.destinationAttachmentsPending === 'true') {
@@ -3145,15 +3203,16 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     if (preview) preview.classList.remove('hidden');
                     transferDestinationAttachments();
                 }
-                async function transferDestinationAttachments() {
+                async function transferDestinationAttachments(retry) {
                     if (!destinationAttachments.length) return;
                     var generation = ++attachmentUploadGeneration;
                     if (destinationAttachmentController) destinationAttachmentController.abort();
                     var controller = destinationAttachmentController = new AbortController();
+                    if (!retry) destinationUploadID = newUploadID();
                     var entries = destinationAttachments.slice();
                     var destination = chosenProject();
-                    setAttachmentsPending(true);
                     attachmentRetry.hidden = true;
+                    setAttachmentsPending(true);
                     // Never submit the previous server's session, even while a transfer fails.
                     sessionInput.value = '';
                     sessionInput.setAttribute('value', '');
@@ -3169,6 +3228,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         }));
                         if (generation !== attachmentUploadGeneration) return;
                         var body = new FormData();
+                        body.append('upload_id', destinationUploadID);
                         files.forEach(function(file) { body.append('files', file); });
                         var response = await fetch('/chat/attachments?project_id=' + encodeURIComponent(destination), {method: 'POST', body: body, signal: controller.signal});
                         if (!response.ok) throw new Error('Could not upload attachments');
@@ -3187,6 +3247,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     } catch (error) {
                         if (generation !== attachmentUploadGeneration || !form.isConnected) return;
                         attachmentRetry.hidden = false;
+                        setAttachmentsPending(true);
                     }
                 }
 
@@ -3207,7 +3268,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				}
 			// Wire up the Clear All button
 			if (clearBtn) {
-				clearBtn.onclick = function() { window[clearFuncName](); };
+				clearBtn.addEventListener('click', window[clearFuncName]);
 			}
 
 						// Keyboard submission and message history navigation
@@ -3337,14 +3398,12 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				}
 
 			// Aggregate workspaces send to one chosen project; Send opens the picker until then.
-			var projectSelect = form.querySelector('[id$="-project-select"]');
 			var projectInput = projectSelect ? document.getElementById(projectSelect.getAttribute('data-project-input')) : null;
 			var serverSelect = form.querySelector('[data-composer-server]');
             if (serverSelect && form.querySelector('[data-task-server-switch]')) window._initChatCustomSelect(serverSelect);
             var selectedServer = '';
             var recoveringDestination = false;
             var projectSendPending = false;
-			var conversationNavigation = projectSelect?.dataset.projectNavigateUrl || "";
 			var switchingConversation = false;
 			function chosenProject() { return projectInput ? projectInput.value : ''; }
 			function openProjectPicker() {
@@ -3507,8 +3566,6 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         switchingConversation = true;
                         form.inert = true;
                         try {
-                            // Finish queued uploads before leaving their owning conversation.
-                            await attachmentUploadQueue;
                             if (!form.isConnected) return;
                             window.saveChatDraftState?.(form.closest('#chat-page-root'));
                             await window.openVibelyNavigate(conversationNavigation + encodeURIComponent(destination));
@@ -3783,70 +3840,80 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				return (bytes / Math.pow(k, i)).toFixed(1) + ' ' + sizes[i - 1];
 			}
 
-				async function uploadFiles(files, uploadGeneration) {
-					var existingAttachmentCount = listContainer ? listContainer.querySelectorAll('[data-pending-attachment]').length : 0;
-					if (existingAttachmentCount + files.length > 3) {
-						alert('Maximum 3 files allowed');
-						return;
-					}
-					var maxSize = 25 * 1024 * 1024;
-					for (var j = 0; j < files.length; j++) {
-						if (files[j].size > (/\.(mp4|m4v|mov|webm|ogv)$/i.test(files[j].name) ? 200 * 1024 * 1024 : maxSize)) {
-							alert('File "' + files[j].name + '" exceeds the upload size limit');
-							return;
-						}
-					}
-					var formData = new FormData();
-					if (sessionInput && sessionInput.value) formData.append('attachment_session_id', sessionInput.value);
-					files.forEach(function(file) { formData.append('files', file); });
-					try {
-						var uploadProjectId = projectSelect ? chosenProject() : (projectId || (document.getElementById('task-detail-content')?.dataset.projectId || ''));
-						if (projectSelect && !uploadProjectId) {
-							openProjectPicker();
-							return;
-						}
-						var response = await fetch('/chat/attachments' + (uploadProjectId ? '?project_id='+encodeURIComponent(uploadProjectId) : ''), {
-							method: 'POST',
-							body: formData
-						});
-						if (!response.ok) {
-							if (await window.openVibelyPermissionErrors?.fetch(response)) return;
-							var error = await response.text();
-							alert('Upload failed: ' + error);
-							return;
-						}
-						var result = await response.json();
-						if (uploadGeneration !== attachmentUploadGeneration) return;
-						if (sessionInput) sessionInput.value = result.session_id;
-						if (preview) preview.classList.remove('hidden');
-						result.attachments.forEach(function(att) {
-							appendPendingAttachmentRow(listContainer, att);
-						});
-						window.saveChatPendingAttachmentState(form);
-						// Auto-scroll to show the attachment preview after upload
-						requestAnimationFrame(function() {
-							// Use this composer's transcript, including embedded conversations.
-							var chatMessages = document.querySelector(form.getAttribute('hx-target'));
-							if (chatMessages && window.chatAutoScroll) {
-								window.chatAutoScroll.scrollToBottom(chatMessages, true);
-							}
-						});
-					} catch (error) {
-						console.error('Upload error:', error);
-						alert('Upload failed: ' + error.message);
-					}
-				}
-
-				function handleFiles(files) {
-					if (files.length === 0) return;
-                    if (projectSelect) { addDestinationAttachments(files); return; }
-					var filesToUpload = files.slice();
-					var uploadGeneration = attachmentUploadGeneration;
-					attachmentUploadQueue = attachmentUploadQueue.then(function() {
-						if (uploadGeneration !== attachmentUploadGeneration) return;
-						return uploadFiles(filesToUpload, uploadGeneration);
-					});
-				}
+            function renderUpload(job) {
+                // A delayed response can arrive on another page or after a remount.
+                var current = document.getElementById(formId);
+                if (current && (uploadKey ? current.dataset.attachmentStateKey === uploadKey : current === form)) {
+                    current._renderConversationUpload?.(job);
+                }
+            }
+            async function uploadFiles(job) {
+                if (job.controller) return;
+                job.controller = new AbortController();
+                job.failed = false;
+                renderUpload(job);
+                try {
+                    // Serialize drops so each batch appends to the previous batch's session.
+                    while (job.files.length) {
+                        // Files dropped during this request belong to the next batch,
+                        // even when a lost confirmation forces us to retry this one.
+                        job.batch ||= {id:newUploadID(), files:job.files.slice()};
+                        var files = job.batch.files;
+                        var body = new FormData();
+                        body.append('upload_id', job.batch.id);
+                        if (job.sessionID) body.append('attachment_session_id', job.sessionID);
+                        files.forEach(function(file) { body.append('files', file); });
+                        var url = '/chat/attachments' + (job.projectID ? '?project_id=' + encodeURIComponent(job.projectID) : '');
+                        var response = await fetch(url, {method:'POST', body:body, signal:job.controller.signal});
+                        if (uploadJobs.get(uploadKey) !== job) return;
+                        if (!response.ok) {
+                            await window.openVibelyPermissionErrors?.fetch(response);
+                            throw Error('Could not upload attachments');
+                        }
+                        var result = await response.json();
+                        if (uploadJobs.get(uploadKey) !== job) return;
+                        if (!result.session_id || !Array.isArray(result.attachments)) throw Error('Invalid upload response');
+                        job.sessionID = result.session_id;
+                        job.attachments.push(...result.attachments);
+                        job.files.splice(0, files.length);
+                        job.batch = null;
+                        storeAttachments(uploadKey, {sessionID:job.sessionID, projectID:job.projectID, attachments:job.attachments.slice()});
+                    }
+                    uploadJobs.delete(uploadKey);
+                    requestAnimationFrame(function() {
+                        if (!form.isConnected || form.closest('#settings-retained-workspace')) return;
+                        var chatMessages = document.querySelector(form.getAttribute('hx-target'));
+                        if (chatMessages && window.chatAutoScroll) window.chatAutoScroll.scrollToBottom(chatMessages, true);
+                    });
+                } catch (_) {
+                    if (uploadJobs.get(uploadKey) !== job) return;
+                    job.failed = true;
+                }
+                job.controller = null;
+                renderUpload(job);
+            }
+            function handleFiles(files) {
+                if (!files.length) return;
+                // New Task and retargetable drafts re-stage files when their owner changes.
+                if (retargetableDraft) { addDestinationAttachments(files); return; }
+                var project = projectSelect ? chosenProject() : (projectId || document.getElementById('task-detail-content')?.dataset.projectId || '');
+                if (projectSelect && !project) { openProjectPicker(); return; }
+                var job = uploadJobs.get(uploadKey);
+                if (!job) {
+                    var saved = readPendingAttachmentState(form);
+                    job = {projectID:project, sessionID:saved?.sessionID || '', attachments:saved?.attachments || [], files:[]};
+                }
+                if (job.attachments.length + job.files.length + files.length > 3) { alert('Maximum 3 files allowed'); return; }
+                for (var file of files) {
+                    if (file.size > (/\.(mp4|m4v|mov|webm|ogv)$/i.test(file.name) ? 200 : 25) * 1024 * 1024) {
+                        alert('File "' + file.name + '" exceeds the upload size limit'); return;
+                    }
+                }
+                uploadJobs.set(uploadKey, job);
+                job.files.push(...files);
+                if (job.controller) renderUpload(job);
+                else uploadFiles(job);
+            }
 
 			// File input handler
 			if (fileInput) {
