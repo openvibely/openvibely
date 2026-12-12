@@ -183,6 +183,9 @@ func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 		case "/late":
 			fmt.Fprint(w, late.String())
 		case "/tasks/task/thread/pending-inputs":
+			if r.URL.Query().Get("reconnect") == "1" {
+				w.Header().Set("X-Active-Turn-ID", "current")
+			}
 			fmt.Fprint(w, refreshed.String())
 		case "/tasks/task/thread/queued/previously-enabled/steer", "/tasks/task/thread/queued/initial/steer", "/tasks/task/thread/queued/live/steer", "/tasks/task/thread/queued/waiting/steer", "/tasks/task/thread/queued/waiting-live/steer",
 			"/tasks/task/thread/queued/late/steer", "/tasks/task/thread/queued/late-live/steer":
@@ -297,6 +300,26 @@ window.addEventListener('load', async () => {
     await verifyEnabled('late');
     if (lookups !== 2) throw Error('A later batch must request fresh turn IDs');
     if (!queue.isConnected || queue.children.length !== batch.length + 1) throw Error('Replaced or duplicated pending inputs');
+    // Miss a turn change while disconnected. Reconcile before HTMX processes the rows.
+    window.fetch = originalFetch;
+    queue.replaceChildren();
+    document.querySelector('#task-thread-messages [data-exec-id]').dataset.execId = 'previous';
+    start('previous');
+    const reconnected = new Promise(resolve => {
+      document.body.addEventListener('htmx:afterSettle', function settled() {
+        if (queue.isConnected || !steer('waiting')) return;
+        document.body.removeEventListener('htmx:afterSettle', settled);
+        resolve();
+      });
+    });
+    window.dispatchEvent(new CustomEvent('sse-live-connected', {detail:{reconnected:true}}));
+    await reconnected;
+    await clickSteer('waiting');
+    // The recovered turn must also protect rows that arrive after reconnect.
+    document.getElementById('thread-input-late-live').remove();
+    window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_input_queued', task_id:'task', pending_input_id:'late-live', exec_id:'previous'}}));
+    rememberDisabled('late-live');
+    await verifyEnabled('late-live');
     document.body.dataset.testResult = 'pass';
   } catch (e) {
     document.body.dataset.testError = e.stack;
