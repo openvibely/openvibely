@@ -35,7 +35,15 @@ templ TaskServerSwitch(taskID, projectID string) {
        window.showToast?.('The task moved. Reopen its conversation to continue.','info');
       });
      };
-     window.addEventListener('sse-task-event',event=>{if(event.detail?.task_moved)follow(event.detail.task_id);});
+     window.addEventListener('sse-task-event',event=>{
+      if(!event.detail?.task_moved)return;
+      const root=document.querySelector('[data-task-server-switch]');
+      if(root&&event.detail.task_id===root.dataset.taskId&&!root._handoffInFlight&&!root._followingMove){
+       // Source-scoped subscribers see retirement, even when they do not
+       // subscribe to the destination project's import event.
+       window.htmx?.ajax('GET','/tasks/'+encodeURIComponent(root.dataset.taskId)+'/detail-status',{target:root,swap:'none'}).catch(()=>{});
+      }else follow(event.detail.task_id);
+     });
      document.body.addEventListener('htmx:afterRequest',event=>{
       const location=event.detail?.xhr?.getResponseHeader?.('X-Task-Location');
       const match=location?.match(/^\/tasks\/([^?]+)\?tab=chat$/);

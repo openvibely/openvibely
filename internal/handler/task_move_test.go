@@ -682,7 +682,11 @@ func TestTaskMoveSingleSendFromRemoteToLocal(t *testing.T) {
 			e.ServeHTTP(response, req)
 			if htmx {
 				require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-				require.Equal(t, "/tasks/"+task.ID+"?tab=chat", response.Header().Get("X-Task-Location"))
+				if suffix == "" {
+					require.Contains(t, response.Header().Get("HX-Location"), "/tasks/"+task.ID+"?tab=chat")
+				} else {
+					require.Equal(t, "/tasks/"+task.ID+"?tab=chat", response.Header().Get("X-Task-Location"))
+				}
 				require.Equal(t, "none", response.Header().Get("HX-Reswap"))
 			} else {
 				require.Equal(t, http.StatusFound, response.Code, response.Body.String())

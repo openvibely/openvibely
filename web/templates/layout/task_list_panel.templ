@@ -1274,7 +1274,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 if (data.type === 'task_deleted') { applyTaskDeletion(data); return; }
 				if (listEvents.indexOf(data.type) === -1) return;
 				if (data.project_id && !window.openVibelyProjectInScope(data.project_id, currentProjectID())) return;
-				refreshSoon(300);
+				refreshSoon(data.task_moved ? 0 : 300);
 			});
 			window.addEventListener('sse-live-connected', function() { refreshSoon(300); });
 
