@@ -17,7 +17,6 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/components"
-	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
 func TestBrowserFunctional_TaskThreadNavigationScrollStateInChrome(t *testing.T) {
@@ -27,17 +26,6 @@ func TestBrowserFunctional_TaskThreadNavigationScrollStateInChrome(t *testing.T)
 		t.Fatalf("read pinned HTMX fixture: %v", err)
 	}
 
-	var base bytes.Buffer
-	if err := layout.Base("Task Thread navigation fixture", nil, "project-browser").Render(context.Background(), &base); err != nil {
-		t.Fatalf("render base navigation script: %v", err)
-	}
-	baseHTML := base.String()
-	navStart := strings.Index(baseHTML, "// One owner for full-page fragment navigation")
-	navEnd := strings.Index(baseHTML[navStart:], "// Scroll position restoration for drop zones")
-	if navStart < 0 || navEnd < 0 {
-		t.Fatal("could not isolate production HTMX navigation helper")
-	}
-	navigationScript := baseHTML[navStart : navStart+navEnd]
 	performanceScripts := `<script src="` + static.URL("thread-navigation.js") + `"></script><script src="` + static.URL("chat-virtual-list.js") + `"></script>`
 
 	task := &models.Task{
@@ -274,7 +262,7 @@ html, body, #main-content { height: 100%; margin: 0; }
 				_, _ = w.Write([]byte(fragment))
 				return
 			}
-			document := `<!doctype html><html><head><meta charset="utf-8"><script src="/htmx-2.0.11.min.js"></script><script>` + navigationScript + `</script>` + performanceScripts + style + runner + `</head><body><main id="main-content">` + fragment + `</main></body></html>`
+			document := `<!doctype html><html><head><meta charset="utf-8"><script src="/htmx-2.0.11.min.js"></script><script src="/static/page-navigation.js"></script>` + performanceScripts + style + runner + `</head><body><main id="main-content">` + fragment + `</main></body></html>`
 			_, _ = w.Write([]byte(document))
 		case "/other":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")

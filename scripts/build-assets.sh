@@ -122,6 +122,7 @@ mv "$rfb.tmp" "$rfb"
 cp "$cache/novnc/LICENSE.txt" "$cache/novnc/docs/LICENSE.MPL-2.0" "$cache/novnc/docs/LICENSE.BSD-3-Clause" "$dist/vendor/novnc/"
 
 cp "$assets/kanban.js" "$dist/kanban.js"
+cp "$assets/page-navigation.js" "$dist/page-navigation.js"
 cp "$assets/thread-navigation.js" "$dist/thread-navigation.js"
 cp "$assets/prompt-history.js" "$dist/prompt-history.js"
 cp "$assets/prompt-navigation.js" "$dist/prompt-navigation.js"

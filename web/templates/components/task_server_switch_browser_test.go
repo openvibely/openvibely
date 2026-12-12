@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -304,24 +303,8 @@ window.addEventListener('load',async()=>{try{
 	}
 }
 
-func taskMoveNavigationScript(t *testing.T) []byte {
-	t.Helper()
-	// Exercise the real page request owner, including the XHR abort and promise rejection.
-	base, err := os.ReadFile("../layout/base.templ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := bytes.Index(base, []byte("let currentPageRequest = null;"))
-	end := bytes.Index(base, []byte("window.syncOpenVibelyPageTitle = function"))
-	if start < 0 || end <= start {
-		t.Fatal("cannot find page navigation script")
-	}
-	return base[start:end]
-}
-
 func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
 	chrome := testChromePath(t)
-	navigation := taskMoveNavigationScript(t)
 	const source = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const moved = "r-bbbbbbbbbbbbbbbb-" + source
 	const other = "cccccccccccccccccccccccccccccccc"
@@ -340,7 +323,7 @@ func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
 			started, release := make(chan struct{}), make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
-				case "/static/vendor/htmx.min.js", "/static/thread-navigation.js":
+				case "/static/vendor/htmx.min.js", "/static/thread-navigation.js", "/static/page-navigation.js":
 					static.ServeAsset(w, r)
 				case "/ui/project-catalog":
 					fmt.Fprint(w, `<select data-project-catalog-servers><option value="cloud">Cloud</option></select>`)
@@ -376,7 +359,7 @@ func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
 				case "/tasks/" + source:
 					fmt.Fprintf(w, `<!doctype html><body data-test-result="pending">
 <script src="/static/vendor/htmx.min.js"></script><script src="/static/thread-navigation.js"></script>
-<script>%s</script>
+<script src="/static/page-navigation.js"></script>
 <a id="other" hx-get="/tasks/%s" hx-target="#main-content" hx-push-url="true">Task B</a>
 <main id="main-content"><form hx-post="/send" hx-swap="none">
 <textarea name="message">Example</textarea><div><button type="button" data-composer-server><span class="chat-custom-select-label"></span></button><ul class="chat-custom-select-options"></ul></div>%s</form></main>
@@ -410,7 +393,7 @@ window.addEventListener('load',async()=>{try{
  if(warnings.length)throw Error('false warning: '+warnings.join(', '));
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
-</script>`, navigation, other, switcher.String(), delayedSend, moved, mode != "control", moved)
+</script>`, other, switcher.String(), delayedSend, moved, mode != "control", moved)
 				default:
 					http.NotFound(w, r)
 				}
@@ -428,7 +411,6 @@ window.addEventListener('load',async()=>{try{
 
 func TestBrowserFunctional_TaskServerSwitchRedirectRetry(t *testing.T) {
 	chrome := testChromePath(t)
-	navigation := taskMoveNavigationScript(t)
 	const source = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const moved = "r-bbbbbbbbbbbbbbbb-" + source
 	const final = "r-cccccccccccccccc-" + source
@@ -439,7 +421,7 @@ func TestBrowserFunctional_TaskServerSwitchRedirectRetry(t *testing.T) {
 	var attempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/static/vendor/htmx.min.js", "/static/thread-navigation.js":
+		case "/static/vendor/htmx.min.js", "/static/thread-navigation.js", "/static/page-navigation.js":
 			static.ServeAsset(w, r)
 		case "/tasks/" + moved:
 			w.Header().Set("HX-Reswap", "none")
@@ -453,7 +435,7 @@ func TestBrowserFunctional_TaskServerSwitchRedirectRetry(t *testing.T) {
 		case "/tasks/" + source:
 			fmt.Fprintf(w, `<!doctype html><body data-test-result="pending">
 <script src="/static/vendor/htmx.min.js"></script><script src="/static/thread-navigation.js"></script>
-<script>%s</script><main id="main-content">%s</main><script>
+<script src="/static/page-navigation.js"></script><main id="main-content">%s</main><script>
 window.addEventListener('load',async()=>{try{
  const root=document.querySelector('[data-task-server-switch]'),warnings=[];
  window.showToast=message=>warnings.push(message);
@@ -467,7 +449,7 @@ window.addEventListener('load',async()=>{try{
  if(warnings.length!==1||location.pathname!=='/tasks/%s')throw Error('retry failed to open final task');
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
-</script>`, navigation, switcher.String(), moved, final)
+</script>`, switcher.String(), moved, final)
 		default:
 			http.NotFound(w, r)
 		}
