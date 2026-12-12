@@ -218,7 +218,7 @@ templ TaskListPanel(currentProjectID string) {
             // A failed Settings load replaced the workspace. Keep its return URL
             // and let Back fetch it instead of retaining the error screen.
             function showingSettings(main) {
-                var error = main.querySelector(':scope > [data-page-load-error]');
+                var error = (settingsPane || main).querySelector(':scope > [data-page-load-error]');
                 return inSettings || (error && isSettingsURL(error.dataset.pageLoadError));
             }
             // Keep the workspace connected: its drafts, live subscriptions and
@@ -228,7 +228,9 @@ templ TaskListPanel(currentProjectID string) {
                 if (!detail.shouldSwap || detail.target?.id !== 'main-content') return;
                 var url = detail.xhr?.responseURL;
                 if (!url || !isSettingsURL(url)) return;
-                var main = detail.target;
+                detail.target = settingsTarget(detail.target, url) || detail.target;
+            }, true);
+            function settingsTarget(main, url) {
                 var destinationProject = workspaceProject(url);
                 workspaceURL = workspaceURLs.get(destinationProject) || '/tasks?project_id=' + encodeURIComponent(destinationProject);
                 // A settings page reopened in another project must not retain
@@ -252,8 +254,8 @@ templ TaskListPanel(currentProjectID string) {
                     main.appendChild(settingsPane);
                 }
                 main.classList.remove('htmx-swapping', 'htmx-settling');
-                detail.target = settingsPane;
-            }, true);
+                return settingsPane;
+            }
             function restoreWorkspaceScroll(main, positions, generation) {
                 positions.forEach(function(position) {
                     var el = document.getElementById(position.id);
@@ -276,11 +278,33 @@ templ TaskListPanel(currentProjectID string) {
                     el.scrollLeft = position.left;
                 });
             }
-            // The retained workspace keeps live drafts while Settings is open.
-            // Always request current content, including on browser Back.
+            function hasAutomationDraft(workspace) {
+                var builder = workspace?.querySelector('#automation-builder');
+                return builder && (builder.hasAttribute('data-new-automation') || builder.hasUnsavedAutomationChanges?.());
+            }
+            // A new or modified builder cannot be reconstructed from its GET URL.
+            // Restore the live editor only when returning to its exact workspace.
             function reloadWorkspace(url, push) {
                 if (settingsRequest && settingsRequest.readyState !== 4) settingsRequest.abort();
                 settingsRequest = null;
+                if (savedWorkspaceURL === new URL(url, location.href).href && hasAutomationDraft(retainedWorkspace)) {
+                    var main = document.getElementById('main-content');
+                    if (push) commitURL(url);
+                    htmx.swap(settingsPane, '', {swapStyle:'innerHTML', settleDelay:0});
+                    settingsPane.remove();
+                    retainedWorkspace.replaceWith(...retainedWorkspace.childNodes);
+                    retainedWorkspace = null;
+                    settingsPane = null;
+                    savedWorkspaceURL = null;
+                    window.syncAppearanceSettings();
+                    restoreWorkspaceScroll(main, retainedScroll, window.openVibelyNavigationGeneration());
+                    retainedScroll = [];
+                    window.syncOpenVibelyPageTitle?.(main);
+                    document.dispatchEvent(new CustomEvent('openvibely:workspace-restored'));
+                    window.dispatchEvent(new Event('resize'));
+                    document.body.dispatchEvent(new CustomEvent('htmx:afterSettle', {bubbles:true, detail:{target:main, elt:main}}));
+                    return true;
+                }
                 var source = document.createElement('a');
                 source.hidden = true;
                 source.setAttribute('hx-push-url', push ? url : 'false');
@@ -342,6 +366,10 @@ templ TaskListPanel(currentProjectID string) {
             }
             window.workspaceNavigation = {
                 navigate: navigateWorkspace,
+                // Keep an unsaved builder mounted even if opening Settings fails.
+                settingsErrorTarget: function(main, url) {
+                    if (isSettingsURL(url) && hasAutomationDraft(main)) return settingsTarget(main, url);
+                },
                 back: function() { return retainedWorkspace ? navigateWorkspace(workspaceURL, true) : false; },
                 commit: commitURL,
                 registerTask: function(view) {

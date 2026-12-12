@@ -3,6 +3,7 @@ package pages
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync/atomic"
 	"testing"
 
@@ -791,6 +792,117 @@ func TestBrowserFunctional_SettingsRefreshesConversationModels(t *testing.T) {
 				b.evaluate(`document.querySelector('#conversation-model-picker [data-model="added"]').click();'choose added model'`)
 				b.waitFor("new model can be selected", `document.querySelector('#picker-form [name="agent_id"]').value`, "added")
 
+			})
+		})
+	}
+}
+
+func TestBrowserFunctional_SettingsAutomationDraft(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "first", Name: "First"}
+	const editURL = "/automations/auto1/builder?project_id=first"
+	const listURL = "/automations?project_id=first"
+	var revision atomic.Int32
+	var failSettings atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		var content templ.Component
+		switch r.URL.Path {
+		case "/agents":
+			if failSettings.Swap(false) {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			content = templ.Raw(`<div id="agents-container">Agents</div>`)
+		case "/automations":
+			content = AutomationsContent(nil, project.ID)
+		case "/automations/builder", "/automations/auto1/builder":
+			page := models.AutomationBuilderPage{Source: "blank", UnsavedChanges: r.Method == http.MethodPost, YAML: "schema_version: 1\nname: Original\n"}
+			page.Result.Candidate = models.AutomationDraftCandidate{SchemaVersion: 1, Name: "Original", AutomationType: "custom", AdapterKey: "custom", Nodes: []models.AutomationDraftNode{{Key: "first", Name: "First", Type: models.AutomationNodeAgentTask, Role: "task", Config: map[string]any{"prompt": "Details prompt"}}}}
+			if r.URL.Path == "/automations/auto1/builder" {
+				page.AutomationID = "auto1"
+			}
+			if revision.Load() > 0 {
+				page.Result.Candidate.Name = "Updated on server"
+			}
+			content = AutomationBuilderContent(page, project.ID)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Header.Get("HX-Request") == "true" {
+			if err := content.Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		if err := layout.Base("Automations", []models.Project{project}, project.ID).Render(templ.WithChildren(r.Context(), content), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	for _, scenario := range []string{"yaml", "name", "new", "blank", "unchanged", "retry"} {
+		t.Run(scenario, func(t *testing.T) {
+			revision.Store(0)
+			url := editURL
+			if scenario == "new" {
+				url = listURL
+			} else if scenario == "blank" {
+				url = "/automations/builder?project_id=first"
+			}
+			runComposerFocusCDP(t, chrome, server.URL+url, "settings-automation-"+scenario, func(b *composerFocusCDP) {
+				b.waitFor("ready", `String(document.readyState==='complete' && !!window.workspaceNavigation)`, "true")
+				if scenario == "new" {
+					b.evaluate(`document.querySelector('[data-automation-new-custom]').click();'new'`)
+				}
+				b.waitFor("builder", `String(!!document.querySelector('#automation-builder')?.hasUnsavedAutomationChanges && !document.querySelector('.htmx-settling'))`, "true")
+				b.evaluate(`window.originalBuilder=document.getElementById('automation-builder');'ready'`)
+				switch scenario {
+				case "yaml", "retry":
+					b.evaluate(`document.querySelector('[data-automation-view-yaml]').click();var field=document.querySelector('[data-automation-yaml-editor]');field.value+='\n# unsaved';field.dispatchEvent(new Event('input',{bubbles:true}));'edited'`)
+				case "name":
+					b.evaluate(`var field=document.querySelector('[data-automation-name]');field.value='Edited name';field.dispatchEvent(new Event('input',{bubbles:true}));'renamed'`)
+				}
+				if got := b.evaluate(`String(originalBuilder.hasUnsavedAutomationChanges())`); got != strconv.FormatBool(scenario != "unchanged" && scenario != "blank") {
+					t.Fatalf("unexpected initial dirty state %s", got)
+				}
+				if scenario == "retry" {
+					failSettings.Store(true)
+					b.call("Network.enable", map[string]any{}, nil)
+					b.call("Network.setBlockedURLs", map[string]any{"urls": []string{"*/agents?*"}}, nil)
+				}
+				b.evaluate(`document.querySelector('[data-settings-entry]').click();'settings'`)
+				if scenario == "retry" {
+					b.waitFor("connection failure", `document.querySelector('[data-page-load-error] span')?.textContent || ''`, "Connection failed")
+					b.call("Network.setBlockedURLs", map[string]any{"urls": []string{}}, nil)
+					for _, message := range []string{"Connection failed", "HTTP 503"} {
+						b.waitFor("ready to retry", `!document.querySelector('.htmx-settling,.htmx-swapping') && document.querySelector('[data-page-load-error] button:enabled') ? document.querySelector('[data-page-load-error] span').textContent : ''`, message)
+						b.evaluate(`document.querySelector('[data-page-load-error] button').click();'retry'`)
+					}
+				}
+				b.waitFor("Settings", `String(!!document.querySelector('#agents-container')&&!document.querySelector('.htmx-settling'))`, "true")
+				revision.Store(1)
+				if scenario == "name" {
+					b.evaluate(`history.back();'browser back'`)
+				} else {
+					b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
+				}
+				b.waitFor("return to automation", `!document.getElementById('settings-retained-workspace')&&!document.querySelector('.htmx-settling,.htmx-swapping') ? location.pathname+location.search : ''`, url)
+				if scenario == "unchanged" {
+					b.waitFor("fresh saved automation", `document.querySelector('[data-automation-name]')?.value`, "Updated on server")
+					return
+				}
+				if got := b.evaluate(`String(originalBuilder===document.getElementById('automation-builder') && originalBuilder.offsetHeight>0)`); got != "true" {
+					t.Fatal("lost unsaved automation on return from Settings")
+				}
+				if scenario == "yaml" || scenario == "retry" {
+					b.waitFor("YAML draft", `String(field.offsetHeight>0 && field.value.endsWith('# unsaved'))`, "true")
+				}
+				if scenario == "name" {
+					b.waitFor("name draft", `field.value`, "Edited name")
+				}
 			})
 		})
 	}

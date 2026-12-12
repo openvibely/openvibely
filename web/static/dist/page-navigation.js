@@ -91,7 +91,7 @@
             retry.setAttribute('hx-replace-url', 'true');
         }
         panel.querySelector('span').textContent = xhr.status ? `HTTP ${xhr.status}` : 'Connection failed';
-        return {html: panel.outerHTML, url};
+        return {html: panel.outerHTML, url, target: window.workspaceNavigation?.settingsErrorTarget?.(target, url) || target};
     }
     // HTMX 2.0.11 skips its history step on sendError/timeout. Keep its
     // session cache and current path in sync before swapping in the error.
@@ -124,7 +124,7 @@
         const failure = pageLoadError(event.detail);
         if (!failure) return;
         commitTransportFailure(failure.url);
-        htmx.swap(event.detail.target, failure.html, {swapStyle: 'innerHTML'});
+        htmx.swap(failure.target, failure.html, {swapStyle: 'innerHTML'});
     }
     document.addEventListener('htmx:sendError', showTransportFailure);
     document.addEventListener('htmx:timeout', showTransportFailure);
@@ -164,6 +164,7 @@
             // Permission denials normally suppress swaps. A page navigation must
             // replace the previous conversation even with HX-Reswap: none.
             if (detail.xhr.status === 403) detail.swapOverride = 'innerHTML';
+            detail.target = failure.target;
             detail.serverResponse = failure.html;
             detail._ovPageLoadError = true;
         }
