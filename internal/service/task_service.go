@@ -14,6 +14,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/pkg/filecontent"
 )
 
 var ErrDuplicateTask = errors.New("task with this name already exists in this project")
@@ -862,7 +863,12 @@ func (s *TaskService) cleanupDeletionFiles(manifest persistence.TaskDeletionMani
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			applog.Infof("[task-svc] deletion cleanup error removing %s %s: %v", kind, path, err)
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("removing %s %s: %w", kind, path, err))
+		} else {
+			filecontent.RemoveVideoThumbnail(path)
 		}
+	}
+	for _, path := range manifest.GeneratedPreviewSources {
+		filecontent.RemoveVideoThumbnail(path)
 	}
 	for _, path := range manifest.TaskAttachmentPaths {
 		removeFile("attachment", path)

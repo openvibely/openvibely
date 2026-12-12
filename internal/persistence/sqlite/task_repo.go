@@ -2245,6 +2245,9 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 		  )`, &manifest.ExecutionAttachmentPaths, id); err != nil {
 		return manifest, false, fmt.Errorf("listing execution attachment paths for deletion: %w", err)
 	}
+	if err = readPaths(`SELECT f.file_path FROM generated_files f JOIN executions e ON e.id=f.execution_id WHERE e.task_id=?`, &manifest.GeneratedPreviewSources, id); err != nil {
+		return manifest, false, fmt.Errorf("listing generated previews: %w", err)
+	}
 	if err = readPaths(`
 		WITH owned_sessions(attachment_session_id) AS (
 			SELECT ti.attachment_session_id
