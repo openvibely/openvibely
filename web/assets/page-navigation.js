@@ -46,6 +46,8 @@
             xhr._ovOwnsRecovery || xhr.status === 401) return;
         const url = new URL(detail.pathInfo?.finalRequestPath || requestConfig.path, location.href);
         if (url.origin !== location.origin) return;
+        // HTMX stores the section separately from the GET request path.
+        if (detail.pathInfo?.anchor) url.hash = detail.pathInfo.anchor;
         const id = url.pathname.match(/^\/tasks\/([^/]+)$/)?.[1];
         const isTask = id && id !== 'new' && id !== 'sidebar';
         const subject = isTask ? 'task' : 'page';
@@ -85,7 +87,7 @@
             message.textContent = xhr.status
                 ? `The ${subject} is temporarily unavailable. Try again in a moment.`
                 : 'Couldn’t connect. Check your connection and try again.';
-            retry.setAttribute('hx-get', url.pathname + url.search);
+            retry.setAttribute('hx-get', url.pathname + url.search + url.hash);
             retry.setAttribute('hx-replace-url', 'true');
         }
         panel.querySelector('span').textContent = xhr.status ? `HTTP ${xhr.status}` : 'Connection failed';
@@ -94,9 +96,9 @@
     // HTMX 2.0.11 skips its history step on sendError/timeout. Keep its
     // session cache and current path in sync before swapping in the error.
     function commitTransportFailure(url) {
-        const path = url.pathname + url.search;
+        const path = url.pathname + url.search + url.hash;
         const previous = location.pathname + location.search;
-        if (path === previous || !htmx.config.historyEnabled) return;
+        if (path === previous + location.hash || !htmx.config.historyEnabled) return;
         const historyElt = document.querySelector('[hx-history-elt],[data-hx-history-elt]') || document.body;
         if (htmx.config.historyCacheSize > 0 && !document.querySelector('[hx-history="false" i],[data-hx-history="false" i]')) {
             htmx.trigger(document.body, 'htmx:beforeHistorySave', {path: previous, historyElt});

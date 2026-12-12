@@ -323,7 +323,7 @@ templ TaskListPanel(currentProjectID string) {
                     source.setAttribute('hx-replace-url', 'false');
                     source.dataset.workspaceHistoryNavigation = push ? 'false' : 'true';
                     document.body.appendChild(source);
-                    htmx.ajax('GET', next.pathname + next.search, {source:source, target:'#main-content', swap:'innerHTML'}).finally(function() {
+                    htmx.ajax('GET', next.pathname + next.search + next.hash, {source:source, target:'#main-content', swap:'innerHTML'}).finally(function() {
                         source.remove();
                     }).catch(function() {});
                     return true;
