@@ -998,6 +998,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						window.removeEventListener('sse-task-event', window._taskThreadLiveHandlers[taskId]);
 					}
 					if (window._taskThreadQueuedSteerRequestHandlers[taskId]) {
+						document.body.removeEventListener('htmx:afterProcessNode', window._taskThreadQueuedSteerRequestHandlers[taskId].mounted);
 						document.body.removeEventListener('htmx:beforeRequest', window._taskThreadQueuedSteerRequestHandlers[taskId].beforeRequest);
 						document.body.removeEventListener('htmx:afterRequest', window._taskThreadQueuedSteerRequestHandlers[taskId].afterRequest);
 						delete window._taskThreadQueuedSteerRequestHandlers[taskId];
@@ -1041,9 +1042,42 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								badge.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.586-6.586a4 4 0 00-5.657-5.657L5.757 10.757a6 6 0 108.486 8.486L21 12.486"></path></svg><span>' + label + '</span>';
 								return badge;
 							}
-							function refreshPendingInputsIfVisible() {							var pendingContainer = currentPendingContainer();
+						var waitingSteer = '[data-input-mode="queued"] button[disabled][hx-post*="/steer"]';
+						var executionStarted = false;
+						function refreshPendingInputsIfVisible() {
+							var pendingContainer = currentPendingContainer();
 							if (!pendingContainer || !pendingContainer.querySelector('[data-thread-input-id]') || typeof htmx === 'undefined') return;
 							htmx.ajax('GET', window.taskThreadURL(taskId, '/pending-inputs'), {target: scopedPendingContainerSelector(), swap: 'outerHTML'});
+						}
+						// Only enable the same buttons that were waiting when the request began.
+						// A late queue response may belong to a different turn than the last start event.
+						async function syncWaitingSteerButtons(container) {
+							var buttons = container.querySelectorAll(waitingSteer);
+							if (!buttons.length) return;
+							try {
+								var response = await fetch(window.taskThreadURL(taskId, '/pending-inputs'), {headers: {'HX-Request': 'true'}});
+								if (!response.ok) return;
+								var template = document.createElement('template');
+								template.innerHTML = await response.text();
+								if (container !== currentPendingContainer()) return;
+								buttons.forEach(function(button) {
+									if (!button.disabled || !container.contains(button)) return;
+									var row = template.content.getElementById(button.closest('[data-thread-input-id]').id);
+									if (!row || row.dataset.taskId !== taskId || row.dataset.inputMode !== 'queued') return;
+									var next = row.querySelector('button[hx-post*="/steer"]:enabled');
+									if (!next) return;
+									button.setAttribute('hx-post', next.getAttribute('hx-post'));
+									button.disabled = false;
+									htmx.process(button);
+								});
+							} catch (err) {
+								console.warn('[task-thread] Could not refresh queued steering', err);
+							}
+						}
+						function queuedSteerMounted(event) {
+							if (!executionStarted || !event.target.matches(waitingSteer)) return;
+							var container = currentPendingContainer();
+							if (container && container.contains(event.target)) syncWaitingSteerButtons(container);
 						}
 						function refreshThreadComposerAction() {
 							if (typeof htmx === 'undefined' || !document.getElementById('task-thread-form-primary-action')) return;
@@ -1302,7 +1336,10 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						return;
 					}
 					if (data.type === 'task_thread_execution_started') {
-						refreshPendingInputsIfVisible();
+						executionStarted = true;
+						var container = currentPendingContainer();
+						if (container && container.querySelector(waitingSteer)) syncWaitingSteerButtons(container);
+						else refreshPendingInputsIfVisible();
 						ensureStreamingFragment(data);
 						return;
 					}
@@ -1326,9 +1363,11 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						window._taskThreadLiveHandlers[taskId] = handler;
 						window.addEventListener('sse-task-event', handler);
 						window.addEventListener('sse-chat-live-event', chatHandler);
+						document.body.addEventListener('htmx:afterProcessNode', queuedSteerMounted);
 						document.body.addEventListener('htmx:beforeRequest', queuedSteerBeforeRequestHandler);
 						document.body.addEventListener('htmx:afterRequest', queuedSteerAfterRequestHandler);
 						window._taskThreadQueuedSteerRequestHandlers[taskId] = {
+							mounted: queuedSteerMounted,
 							beforeRequest: queuedSteerBeforeRequestHandler,
 							afterRequest: queuedSteerAfterRequestHandler,
 						};
@@ -1362,6 +1401,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							delete window._taskThreadLiveHandlers[taskId];
 								window.removeEventListener('sse-live-connected', reconnectHandler);
 								delete window._taskThreadReconnectHandlers[taskId];
+								document.body.removeEventListener('htmx:afterProcessNode', queuedSteerMounted);
 								document.body.removeEventListener('htmx:beforeRequest', queuedSteerBeforeRequestHandler);
 								document.body.removeEventListener('htmx:afterRequest', queuedSteerAfterRequestHandler);
 								delete window._taskThreadQueuedSteerRequestHandlers[taskId];
