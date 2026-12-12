@@ -6,14 +6,15 @@
     var socket = null, nextID = 0, connected = false;
     var connectionRetry = window.openVibelyRetry(connect, {initialDelay:250, jitter:250});
     var subscriptions = new Map();
-    var catalogRevision = '', catalogTimer;
-    function providerCatalogChanged(revision) {
-        if (revision === catalogRevision) return;
-        catalogRevision = revision;
+    var catalogAnnounced = false, catalogTimer;
+    function providerCatalogChanged(revision, reconnect) {
+        // Replay on reconnect. Each composer knows which revision it applied.
+        if (!revision && !catalogAnnounced) return;
+        catalogAnnounced = true;
         // Multiple providers can finish discovery together at startup.
         clearTimeout(catalogTimer);
         catalogTimer = setTimeout(function () {
-            document.dispatchEvent(new CustomEvent('openvibely:provider-models-updated', {detail: {background: true}}));
+            document.dispatchEvent(new CustomEvent('openvibely:provider-models-updated', {detail: {background: true, revision: revision, reconnect: reconnect}}));
         }, 100);
     }
     // U+FEFF is output content, including at a replay/frame boundary.
@@ -77,7 +78,7 @@
             try { frame = JSON.parse(event.data); } catch (_) { ws.close(); return; }
             if (frame.event === 'ready') {
                 // Catch changes between the initial render and connection, or while offline.
-                providerCatalogChanged(frame.data?.provider_catalog_revision || '');
+                providerCatalogChanged(frame.data?.provider_catalog_revision || '', true);
                 attempt.success();
                 connected = true;
                 subscriptions.forEach(function (entry) { entry.retry.cancel(); entry.retry.start(); });
