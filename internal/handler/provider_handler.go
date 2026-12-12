@@ -56,7 +56,7 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 	if remote.RoutingServer(ctx) != "" {
 		return nil
 	}
-	if !force && p.FetchedAt != nil && time.Since(*p.FetchedAt) < 6*time.Hour {
+	if !force && p.FetchedAt != nil && time.Since(*p.FetchedAt) < time.Hour {
 		return nil
 	}
 	h.providerRefreshMu.Lock()
@@ -428,12 +428,12 @@ func (h *Handler) SetProviderDefault(c echo.Context) error {
 }
 
 // RefreshProviderCatalogs runs after the owning server's scheduled token refresh.
-func (h *Handler) RefreshProviderCatalogs(ctx context.Context) {
+func (h *Handler) RefreshProviderCatalogs(ctx context.Context, startup bool) {
 	connections, err := h.llmConfigRepo.ListProviderConnections(ctx)
 	if err != nil {
 		return
 	}
 	for _, p := range connections {
-		h.refreshProviderLater(ctx, p, false)
+		h.refreshProviderLater(ctx, p, startup)
 	}
 }
