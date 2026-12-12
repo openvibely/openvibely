@@ -192,6 +192,7 @@ func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 <input type="hidden" name="expected_turn_id" value="previous"><textarea name="message">draft</textarea>`+rows.String()+`</form></div>
 <script>window.setPendingInputPreview = () => {}; window.appendPendingThreadInputEditButton = () => {};</script>`+live.String()+`
 <script>
+const liveScript = document.currentScript.previousElementSibling;
 window.addEventListener('load', async () => {
   window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_input_queued', task_id:'task', pending_input_id:'live', exec_id:'current'}}));
   const steer = id => document.querySelector('#thread-input-' + id + ' button[hx-post*="/steer"]');
@@ -211,6 +212,7 @@ window.addEventListener('load', async () => {
     for (const id of ['waiting', 'waiting-live']) {
       if (!steer(id)?.disabled) throw Error('Expected disabled Steer for ' + id);
     }
+    const replayRow = document.getElementById('thread-input-waiting').cloneNode(true);
     const original = new Map();
     document.body.addEventListener('htmx:afterProcessNode', e => {
       if (e.target.matches('button[disabled][hx-post*="/steer"]')) {
@@ -234,6 +236,16 @@ window.addEventListener('load', async () => {
     const queue = document.getElementById('pending-thread-inputs');
     queue.replaceChildren();
     window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_execution_started', task_id:'task', exec_id:'current'}}));
+    // Mount the transcript and rerun the live script with the start event buffered.
+    if (!window._pendingTaskThreadLiveEvents.task) throw Error('Missing buffered start');
+    document.getElementById('task-thread-view').insertAdjacentHTML('beforeend', '<div id="task-thread-messages"><div data-exec-id="current"></div></div>');
+    queue.append(replayRow);
+    original.set('waiting', [replayRow, steer('waiting')]);
+    const remount = document.createElement('script');
+    remount.textContent = liveScript.textContent;
+    document.body.append(remount);
+    await verifyEnabled('waiting');
+    replayRow.remove();
     window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_input_queued', task_id:'task', pending_input_id:'late-live'}}));
     await verifyEnabled('late-live');
     await htmx.ajax('POST', '/late', {target:'#task-thread-form', swap:'none'});
