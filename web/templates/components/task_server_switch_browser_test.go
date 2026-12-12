@@ -136,7 +136,7 @@ setTimeout(async()=>{try{
 }
 
 func TestBrowserFunctional_TaskServerMoveOtherWindow(t *testing.T) {
-	for _, mode := range []string{"event", "poll"} {
+	for _, mode := range []string{"event", "poll", "source-retired"} {
 		t.Run(mode, func(t *testing.T) {
 			chrome := testChromePath(t)
 			const id = "494a8c18085c05111292205cc86e1aa1"
@@ -156,8 +156,15 @@ func TestBrowserFunctional_TaskServerMoveOtherWindow(t *testing.T) {
   if(window._taskThreadDrafts['task-thread-draft-%s']!=='unsent draft')throw Error('lost draft');
   navigations++;return Promise.resolve();
  };
+ const mode=%q;
+ const recovered=()=>document.body.dispatchEvent(new CustomEvent('htmx:afterRequest',{detail:{xhr:{getResponseHeader:key=>key==='X-Task-Location'?'/tasks/'+root.dataset.taskId.replace(/^r-[a-f0-9]{16}-/,'')+'?tab=chat':null}}}));
+ window.htmx={ajax:(method,url,options)=>{
+  if(method!=='GET'||url!='/tasks/'+root.dataset.taskId+'/detail-status'||options.swap!=='none')throw Error('unexpected recovery request');
+  recovered();return Promise.resolve();
+ }};
  const emit=()=>{
-  if(%q==='event')window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'%s'}}));
+  if(mode==='source-retired'){window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:root.dataset.taskId}}));return;}
+  if(mode==='event')window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'%s'}}));
   else document.body.dispatchEvent(new CustomEvent('htmx:afterRequest',{detail:{xhr:{getResponseHeader:key=>key==='X-Task-Location'?'/tasks/%s?tab=chat':null}}}));
  };
  window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}));
@@ -171,6 +178,38 @@ func TestBrowserFunctional_TaskServerMoveOtherWindow(t *testing.T) {
 			}))
 			defer server.Close()
 			runHeadlessChromeCDPFixture(t, chrome, server.URL, "other window move", 1200, 900, 10*time.Second)
+		})
+	}
+}
+
+func TestBrowserFunctional_TaskMoveOldLinkNavigation(t *testing.T) {
+	for _, page := range []string{"board", "other-task"} {
+		t.Run(page, func(t *testing.T) {
+			chrome := testChromePath(t)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/static/vendor/htmx.min.js":
+					static.ServeAsset(w, r)
+				case "/tasks/old":
+					w.Header().Set("HX-Reswap", "none")
+					w.Header().Set("HX-Location", `{"path":"/tasks/current?tab=chat","target":"#main-content","swap":"innerHTML"}`)
+				case "/tasks/current":
+					fmt.Fprint(w, `<div id="current-task">Current conversation</div>`)
+				default:
+					fmt.Fprintf(w, `<!doctype html><body data-test-result="pending"><script src="/static/vendor/htmx.min.js"></script><main id="main-content"><div>%s</div><a id="old-link" href="/tasks/old" hx-get="/tasks/old" hx-target="#main-content" hx-push-url="true">Open task</a></main><script>
+window.addEventListener('load',async()=>{try{
+ document.getElementById('old-link').click();
+ for(let i=0;i<150;i++){
+  if(document.getElementById('current-task')&&location.pathname==='/tasks/current'){document.body.dataset.testResult='pass';return;}
+  await new Promise(r=>setTimeout(r,20));
+ }
+ throw Error('old task link did not open current location');
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack;}});
+</script>`, page)
+				}
+			}))
+			defer server.Close()
+			runHeadlessChromeCDPFixture(t, chrome, server.URL, "old task link", 1200, 900, 10*time.Second)
 		})
 	}
 }
