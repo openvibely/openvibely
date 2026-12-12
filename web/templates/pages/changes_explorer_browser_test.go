@@ -43,17 +43,21 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 	}
 	var cleared atomic.Bool
 	var edited atomic.Bool
-	var many atomic.Bool
+	var many, renamed atomic.Bool
 	var metadataChanged atomic.Bool
 	largeDiff := diff
 	for i := 0; i < 350; i++ {
 		largeDiff += fmt.Sprintf("diff --git a/zextra%03d.txt b/zextra%03d.txt\n--- a/zextra%03d.txt\n+++ b/zextra%03d.txt\n@@ -0,0 +1 @@\n+extra file %d\n", i, i, i, i, i)
 	}
+	renamedDiff := strings.ReplaceAll(largeDiff, "zextra010.txt", "zextra010a.txt")
 	currentDiff := func() string {
 		if cleared.Load() {
 			return ""
 		}
 		if many.Load() {
+			if renamed.Load() {
+				return renamedDiff
+			}
 			return largeDiff
 		}
 		if edited.Load() {
@@ -308,15 +312,23 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.evaluate(`_updateDiffViewer('');'many files'`)
 		b.waitFor("explorer first page", `String(document.querySelector('#diff-viewer').dataset.fileCount==='352' && document.querySelectorAll('[data-explorer-path]').length===100)`, "true")
 		b.waitFor("distant files remain lightweight", `String(document.querySelectorAll('#diff-viewer .diff-file-card').length<30 && document.querySelectorAll('#diff-viewer .diff-file-slot').length>300)`, "true")
-		b.evaluate(`var explorerHost=document.querySelector('.changes-explorer').parentElement;var focusedFile=document.querySelectorAll('[data-explorer-path]')[99];var originalFolder=document.querySelector('.changes-explorer details');focusedFile.focus();'focus last file to scroll to next page'`)
+		// Rebuild and focus before the pending syncPosition frame can run.
+		b.evaluate(`window.setChangesExplorerSearch('');var explorerHost=document.querySelector('.changes-explorer').parentElement;var focusedFile=document.querySelectorAll('[data-explorer-path]')[99];var originalFolder=document.querySelector('.changes-explorer details');focusedFile.focus();'focus last file to scroll to next page'`)
 		b.waitFor("mobile explorer loads next page on scroll", `String(document.querySelectorAll('[data-explorer-path]').length===200 && explorerHost.scrollTop>0)`, "true")
 		b.waitFor("pagination preserves keyboard focus and existing folders", `String(document.activeElement===focusedFile && focusedFile.isConnected && document.querySelector('.changes-explorer details')===originalFolder)`, "true")
+		renamed.Store(true)
+		b.evaluate(`var mobileTop=explorerHost.scrollTop;_updateDiffViewer('');'refresh while browsing the file tree'`)
+		b.waitFor("changed tree restores focus by path", `String(!!document.querySelector('[data-explorer-path="zextra010a.txt"]') && document.activeElement.dataset.explorerPath===focusedFile.dataset.explorerPath)`, "true")
+		b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('refresh settled'))))`)
+		b.waitFor("refresh keeps focused row and scroll position", `String(document.activeElement.dataset.explorerPath===focusedFile.dataset.explorerPath && explorerHost.scrollTop===mobileTop)`, "true")
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("desktop explorer after resize", `String(!!document.querySelector('#changes-explorer-host .changes-explorer'))`, "true")
 		b.evaluate(`explorerHost=document.querySelector('.changes-explorer').parentElement;focusedFile=document.querySelectorAll('[data-explorer-path]')[199];focusedFile.focus();'focus last desktop file to load next page'`)
 		b.waitFor("desktop explorer loads next page on scroll", `String(document.querySelectorAll('[data-explorer-path]').length===300 && explorerHost.scrollTop>0)`, "true")
 		b.waitFor("desktop pagination preserves keyboard focus", `String(document.activeElement===focusedFile && focusedFile.isConnected)`, "true")
-		b.evaluate(`var panel=document.querySelector('#diff-content-inline:not(.hidden),#diff-content-split:not(.hidden)');var card=panel.querySelector('[id$="-330"]');var scroller=document.getElementById('tab-changes');scroller.scrollTop+=card.getBoundingClientRect().top-scroller.getBoundingClientRect().top-parseFloat(document.getElementById('diff-viewer').style.getPropertyValue('--diff-toolbar-height'));'scroll to unlisted file'`)
+		b.evaluate(`var panel=document.querySelector('#diff-content-inline:not(.hidden),#diff-content-split:not(.hidden)');var card=panel.querySelector('[id$="-330"]');var scroller=document.getElementById('tab-changes');var treeTop=explorerHost.scrollTop;scroller.scrollTop+=card.getBoundingClientRect().top-scroller.getBoundingClientRect().top-parseFloat(document.getElementById('diff-viewer').style.getPropertyValue('--diff-toolbar-height'));'scroll to unlisted file'`)
+		b.waitFor("diff highlight updates without moving the focused explorer", `String(document.querySelector('[aria-current="page"][data-explorer-path="zextra328.txt"]') && explorerHost.scrollTop===treeTop && document.activeElement===focusedFile)`, "true")
+		b.evaluate(`scroller.dispatchEvent(new WheelEvent('wheel',{deltaY:100}));'resume diff navigation'`)
 		b.waitFor("scroll reveals current file beyond pagination", `String((()=>{var row=document.querySelector('[data-explorer-path="zextra328.txt"]');if(!row || row.getAttribute('aria-current')!=='page')return false;var rect=row.getBoundingClientRect(),host=explorerHost.getBoundingClientRect();return rect.top>=host.top-1 && rect.bottom<=host.bottom+1})())`, "true")
 		b.evaluate(`window.setChangesExplorerSearch('no-matching-file');'filter out current file'`)
 		b.waitFor("search can exclude current file", `String(!document.querySelector('[data-explorer-path]') && window.getChangesExplorerSearch()==='no-matching-file')`, "true")
