@@ -337,8 +337,23 @@
   async function writeSettings(endpoint, options, fallback) {
     try {
       await window.openVibelyHTTP(endpoint, {
-        ...options, method: "POST", read: () => undefined,
-        readError: response => settingsError(response, fallback),
+        ...options,
+        method: "POST",
+        redirect: "error",
+        headers: {
+          ...options.headers,
+          "HX-Request": "true",
+          "HX-Current-URL": window.location.href.split("#")[0],
+        },
+        read: () => undefined,
+        readError: response => {
+          if (response.status === 401) {
+            const target = response.headers.get("HX-Redirect");
+            if (/^\/(?:login|auth\/sso\/start)(?:\?|$)/.test(target))
+              window.location.assign(target);
+          }
+          return settingsError(response, fallback);
+        },
       });
     } catch (error) {
       throw error.toastOnly ? error : Error(fallback);

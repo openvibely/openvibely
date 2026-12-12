@@ -380,3 +380,65 @@ func modelRefreshEvent(scope string) string {
 	}
 	return "openvibely:workspace-restored"
 }
+
+func TestBrowserFunctional_ModelSettingsRedirects(t *testing.T) {
+	chrome := testChromePath(t)
+	var content bytes.Buffer
+	config := ChatInputFormConfig{FormID: "refresh-form", InputID: "message-input", TargetID: "messages", PostEndpoint: "/send", ProjectID: "project",
+		Agents: []models.LLMConfig{{ID: "a", Name: "Personal", Provider: models.ProviderOpenAI, Model: "gpt-6-astra", DiscoveryVisible: true}}, DefaultAgentID: "a", SelectedAgentID: "a", ShowModelSelector: true}
+	if err := ChatInputForm(config).Render(context.Background(), &content); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"/login?next=test", "/auth/sso/start?next=test", ""} {
+		t.Run("redirect"+target, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if static.ServeAsset(w, r) {
+					return
+				}
+				switch r.URL.Path {
+				case "/":
+					fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><iframe src="/composer?task=1"></iframe>`)
+				case "/composer":
+					fmt.Fprint(w, `<!doctype html><body><script>window.htmx={process(){}};</script>`+content.String()+`<div id="messages"></div><script>
+(async()=>{
+ const picker=document.querySelector('.chat-model-select');
+ await picker._ovModelState.ready;
+ try { await window.ovModelPicker.save(picker); }
+ catch(e) {
+  if(picker._ovModelState.failedSave){
+   if(`+fmt.Sprint(target == "")+`)parent.document.body.dataset.testResult='pass';
+   return;
+  }
+ }
+ parent.document.body.dataset.testResult='fail';
+})();</script>`)
+				case "/conversation/model-settings":
+					if r.Method != http.MethodPost {
+						fmt.Fprint(w, `{"agent_id":"a","reasoning_effort":"high"}`)
+						return
+					}
+					if r.Header.Get("HX-Request") != "true" || r.Header.Get("HX-Current-URL") != "http://"+r.Host+"/composer?task=1" {
+						t.Error("missing auth return URL or HX request header")
+					}
+					if target == "" {
+						http.Redirect(w, r, "/login", http.StatusFound)
+						return
+					}
+					w.Header().Set("HX-Redirect", target)
+					w.WriteHeader(http.StatusUnauthorized)
+				case "/login", "/auth/sso/start":
+					if r.URL.RequestURI() != target || r.Header.Get("Sec-Fetch-Mode") != "navigate" {
+						t.Error("unexpected login request")
+					}
+					fmt.Fprint(w, `<script>parent.document.body.dataset.testResult='pass'</script>`)
+				case "/ui/model-favorites":
+					fmt.Fprint(w, `{}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			runHeadlessChromeCDPFixture(t, chrome, server.URL, "model settings redirects", 1000, 800, 10*time.Second)
+		})
+	}
+}
