@@ -40,6 +40,14 @@ func TestBrowserFunctional_ModelRefreshLoadsEffectivePreferences(t *testing.T) {
 				if static.ServeAsset(w, r) {
 					return
 				}
+				if r.URL.Path == "/catalog/expired" {
+					http.Redirect(w, r, "/login", http.StatusFound)
+					return
+				}
+				if r.URL.Path == "/login" || r.URL.Path == "/catalog/invalid" {
+					fmt.Fprint(w, `<html><body><form action="/login">Sign in</form></body></html>`)
+					return
+				}
 				if strings.HasPrefix(r.URL.Path, "/catalog/") {
 					configs, defaultID := agents, strings.TrimPrefix(r.URL.Path, "/catalog/")
 					if defaultID == "removed" {
@@ -65,8 +73,8 @@ window.fetch=async(url,opts)=>{
   catalogRequests++;
   const snapshot=catalogDefault;
   if(catalogGate)await catalogGate;
-  if(failCatalog)return new Response('unavailable',{status:503});
-  return originalFetch('/catalog/'+snapshot);
+  if(failCatalog)return new Response('unavailable',{status:503,headers:failCatalog==='temporary'?{}:{'Retry-After':'121'}});
+  return originalFetch('/catalog/'+snapshot,opts);
  }
  if(path.pathname==='/conversation/model-settings'){
   if(opts?.method==='POST'){writes++;return new Response(null,{status:204});}
@@ -74,7 +82,7 @@ window.fetch=async(url,opts)=>{
   const selected=path.searchParams.get('agent_id')||'a';
   const effective=selected==='default'?(catalogDefault==='removed'?'b':catalogDefault):selected;
   const data={agent_id:selected,...saved[effective]};
-  if(failNext){failNext=false;return new Response('unavailable',{status:503});}
+  if(failNext){failNext=false;return new Response('unavailable',{status:503,headers:{'Retry-After':'121'}});}
   if(gate)await gate;
   return new Response(JSON.stringify(data));
  }
@@ -122,6 +130,77 @@ window.fetch=async(url,opts)=>{
   catalogDefault='a';
   testSocket.frame('ready',{provider_catalog_revision:'three'});
   await until(()=>picker.parentElement.querySelector('li[data-value="default"]').dataset.pickerEffectiveId==='a','missed catalog change');
+  const effective=()=>picker.parentElement.querySelector('li[data-value="default"]').dataset.pickerEffectiveId;
+  // Reconnect with the same revision while the previous request is still pending.
+  const beforeReplay=catalogRequests;
+  catalogGate=new Promise(resolve=>unblock=resolve);
+  testSocket.frame('provider_models_updated','in-flight');
+  await until(()=>catalogRequests===beforeReplay+1,'pending catalog request');
+  const oldSignal=picker._ovCatalogController.signal;
+  catalogGate=null;catalogDefault='b';
+  const interrupted=testSocket;interrupted.onclose();
+  await until(()=>testSocket!==interrupted,'reconnect during refresh');
+  testSocket.frame('ready',{provider_catalog_revision:'in-flight'});
+  await until(()=>oldSignal.aborted&&effective()==='b','replace pending request on same revision');
+  unblock();
+  await new Promise(resolve=>setTimeout(resolve,100));
+  assert(catalogRequests===beforeReplay+2&&effective()==='b','stale request displaced replacement');
+  catalogDefault='a';
+  // Stall one catalog request even after abort, as a desktop bridge can do.
+  const http=window.openVibelyHTTP, normalFetch=window.fetch;
+  let stalledSignal;
+  window.openVibelyHTTP=(url,opts)=>http(url,{...opts,timeoutMs:250});
+  window.fetch=(url,opts)=>{
+   if(!stalledSignal&&String(url).startsWith('/conversation/model-options')){
+    stalledSignal=opts.signal;
+    return new Promise(()=>{});
+   }
+   return normalFetch(url,opts);
+  };
+  testSocket.frame('provider_models_updated','stall');
+  await until(()=>stalledSignal?.aborted,'cancel stalled request');
+  await until(()=>picker._ovCatalogUpdate.applied,'recover stalled request');
+  window.openVibelyHTTP=http;window.fetch=normalFetch;
+  const beforeFailure=catalogRequests;
+  failCatalog='temporary';catalogDefault='b';
+  testSocket.frame('provider_models_updated','four');
+  await until(()=>catalogRequests===beforeFailure+1,'first failed refresh');
+  assert(effective()==='a'&&!picker.disabled&&!panel.hidden&&send.disabled===disabled,'failure disrupted cached models');
+  failCatalog=false;
+  await until(()=>effective()==='b','automatic retry');
+  assert(catalogRequests===beforeFailure+2,'expected one retry');
+  const beforeOutage=catalogRequests;
+  failCatalog=true;catalogDefault='a';
+  testSocket.frame('provider_models_updated','five');
+  await until(()=>picker._ovCatalogUpdate.revision==='five'&&!picker._ovCatalogUpdate.running,'server requested a wait beyond deadline');
+  assert(catalogRequests===beforeOutage+1&&effective()==='b','ignored Retry-After during outage');
+  failCatalog=false;
+  const offline=testSocket;offline.onclose();
+  await until(()=>testSocket!==offline,'outage reconnect');
+  testSocket.frame('ready',{provider_catalog_revision:'five'});
+  await until(()=>effective()==='a','recover same revision on reconnect');
+  assert(catalogRequests===beforeOutage+2,'duplicate reconnect request');
+  picker.disabled=true;catalogDefault='b';
+  testSocket.frame('provider_models_updated','six');
+  await new Promise(resolve=>setTimeout(resolve,180));
+  assert(catalogRequests===beforeOutage+2,'fetched while disabled');
+  picker.disabled=false;
+  await until(()=>effective()==='b','queued refresh after enable');
+  assert(message.value==='Unsaved draft'&&search.value==='Work'&&effort.value==='high'&&writes===priorWrites,'retry changed draft or preferences');
+  const cached=picker.parentElement.querySelector('.chat-custom-select-options');
+  for(const invalid of ['expired','invalid']){
+   const cachedHTML=cached.innerHTML;
+   const beforeInvalid=catalogRequests;
+   catalogDefault=invalid;
+   testSocket.frame('provider_models_updated',invalid);
+   await until(()=>catalogRequests===beforeInvalid+1,'request for '+invalid);
+   await new Promise(resolve=>setTimeout(resolve,150));
+   assert(cached.innerHTML===cachedHTML&&!picker._ovCatalogUpdate.applied,'accepted login HTML for '+invalid);
+   assert(!picker.disabled&&!panel.hidden&&send.disabled===disabled&&picker.dataset.currentValue==='a','invalid response disrupted composer');
+   catalogDefault='a';
+   await until(()=>picker._ovCatalogUpdate.applied,'valid catalog after '+invalid);
+   assert(effective()==='a'&&message.value==='Unsaved draft'&&effort.value==='high','recovery lost draft or selection');
+  }
   window.ovModelPicker.close(false);
  }
  let releaseFirst;catalogGate=new Promise(resolve=>releaseFirst=resolve);refresh();
@@ -315,4 +394,66 @@ func modelRefreshEvent(scope string) string {
 		return "openvibely:provider-models-updated"
 	}
 	return "openvibely:workspace-restored"
+}
+
+func TestBrowserFunctional_ModelSettingsRedirects(t *testing.T) {
+	chrome := testChromePath(t)
+	var content bytes.Buffer
+	config := ChatInputFormConfig{FormID: "refresh-form", InputID: "message-input", TargetID: "messages", PostEndpoint: "/send", ProjectID: "project",
+		Agents: []models.LLMConfig{{ID: "a", Name: "Personal", Provider: models.ProviderOpenAI, Model: "gpt-6-astra", DiscoveryVisible: true}}, DefaultAgentID: "a", SelectedAgentID: "a", ShowModelSelector: true}
+	if err := ChatInputForm(config).Render(context.Background(), &content); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"/login?next=test", "/auth/sso/start?next=test", ""} {
+		t.Run("redirect"+target, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if static.ServeAsset(w, r) {
+					return
+				}
+				switch r.URL.Path {
+				case "/":
+					fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><iframe src="/composer?task=1"></iframe>`)
+				case "/composer":
+					fmt.Fprint(w, `<!doctype html><body><script>window.htmx={process(){}};</script>`+content.String()+`<div id="messages"></div><script>
+(async()=>{
+ const picker=document.querySelector('.chat-model-select');
+ await picker._ovModelState.ready;
+ try { await window.ovModelPicker.save(picker); }
+ catch(e) {
+  if(picker._ovModelState.failedSave){
+   if(`+fmt.Sprint(target == "")+`)parent.document.body.dataset.testResult='pass';
+   return;
+  }
+ }
+ parent.document.body.dataset.testResult='fail';
+})();</script>`)
+				case "/conversation/model-settings":
+					if r.Method != http.MethodPost {
+						fmt.Fprint(w, `{"agent_id":"a","reasoning_effort":"high"}`)
+						return
+					}
+					if r.Header.Get("HX-Request") != "true" || r.Header.Get("HX-Current-URL") != "http://"+r.Host+"/composer?task=1" {
+						t.Error("missing auth return URL or HX request header")
+					}
+					if target == "" {
+						http.Redirect(w, r, "/login", http.StatusFound)
+						return
+					}
+					w.Header().Set("HX-Redirect", target)
+					w.WriteHeader(http.StatusUnauthorized)
+				case "/login", "/auth/sso/start":
+					if r.URL.RequestURI() != target || r.Header.Get("Sec-Fetch-Mode") != "navigate" {
+						t.Error("unexpected login request")
+					}
+					fmt.Fprint(w, `<script>parent.document.body.dataset.testResult='pass'</script>`)
+				case "/ui/model-favorites":
+					fmt.Fprint(w, `{}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			runHeadlessChromeCDPFixture(t, chrome, server.URL, "model settings redirects", 1000, 800, 10*time.Second)
+		})
+	}
 }

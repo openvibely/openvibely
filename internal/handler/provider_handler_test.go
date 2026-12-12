@@ -475,3 +475,56 @@ func TestProviderCatalogExpiresAfterOneHour(t *testing.T) {
 	require.NotNil(t, done)
 	<-done
 }
+
+func TestProviderCatalogRecordsTimeoutAfterDiscoveryDeadline(t *testing.T) {
+	h, _, repo := setupTestHandler(t)
+	ctx := t.Context()
+	cfg := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "test", Model: "cached"}
+	p, err := repo.CreateProviderConnection(ctx, cfg, "Personal")
+	require.NoError(t, err)
+	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "cached", Visible: true}}, "live"))
+	p, err = repo.GetProviderConnection(ctx, p.ID)
+	require.NoError(t, err)
+	h.providerCatalogFetch = func(work context.Context, _ models.LLMConfig) ([]models.DiscoveredModel, error) {
+		<-work.Done()
+		return nil, work.Err()
+	}
+	short, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	select {
+	case <-h.refreshProviderLater(short, *p, true):
+	case <-time.After(3 * time.Second):
+		t.Fatal("discovery did not finish")
+	}
+	updated, err := repo.GetProviderConnection(ctx, p.ID)
+	require.NoError(t, err)
+	require.Equal(t, context.DeadlineExceeded.Error(), updated.LastError)
+	require.Equal(t, p.Catalog, updated.Catalog)
+}
+
+func TestProviderCatalogCancellationPreservesStatus(t *testing.T) {
+	h, _, repo := setupTestHandler(t)
+	ctx := t.Context()
+	cfg := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "test", Model: "cached"}
+	p, err := repo.CreateProviderConnection(ctx, cfg, "Personal")
+	require.NoError(t, err)
+	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, []models.DiscoveredModel{{ID: "cached", Visible: true}}, "live"))
+	p, err = repo.GetProviderConnection(ctx, p.ID)
+	require.NoError(t, err)
+	server, shutdown := context.WithCancel(ctx)
+	defer shutdown()
+	h.providerCatalogFetch = func(work context.Context, _ models.LLMConfig) ([]models.DiscoveredModel, error) {
+		shutdown()
+		return nil, work.Err()
+	}
+	select {
+	case <-h.refreshProviderLater(server, *p, true):
+	case <-time.After(3 * time.Second):
+		t.Fatal("canceled discovery did not finish")
+	}
+	require.ErrorIs(t, server.Err(), context.Canceled)
+	updated, err := repo.GetProviderConnection(ctx, p.ID)
+	require.NoError(t, err)
+	require.Empty(t, updated.LastError)
+	require.Equal(t, p.Catalog, updated.Catalog)
+}

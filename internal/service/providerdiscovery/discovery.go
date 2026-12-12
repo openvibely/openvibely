@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/httpretry"
 	customauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	"github.com/openvibely/openvibely/internal/models"
 	gemini "github.com/openvibely/openvibely/pkg/gemini_client"
@@ -37,7 +38,6 @@ type Client struct {
 }
 
 func (c Client) request(ctx context.Context, method, endpoint string, headers http.Header, payload any, target any) error {
-	var body io.Reader
 	var exactBody []byte
 	if payload != nil {
 		raw, err := json.Marshal(payload)
@@ -45,28 +45,39 @@ func (c Client) request(ctx context.Context, method, endpoint string, headers ht
 			return err
 		}
 		exactBody = raw
-		body = bytes.NewReader(raw)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
-	if err != nil {
-		return fmt.Errorf("invalid discovery endpoint")
-	}
-	req.Header = headers.Clone()
-	req.Header.Set("Accept", "application/json")
-	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if c.prepare != nil {
-		if err := c.prepare(req, exactBody); err != nil {
-			return fmt.Errorf("invalid custom discovery authentication")
-		}
 	}
 	client := http.Client{Timeout: 25 * time.Second}
 	if c.HTTP != nil {
 		client = *c.HTTP
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := client.Do(req)
+	// Gemini's fetchAvailableModels is a read-only lookup despite using POST.
+	policy := httpretry.DefaultPolicy()
+	policy.AllowReplay = method == http.MethodPost && strings.HasSuffix(endpoint, ":fetchAvailableModels")
+	var buildErr error
+	resp, err := httpretry.Do(ctx, &client, func() (*http.Request, error) {
+		// Rebuild the body and timestamped custom signatures for each attempt.
+		req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(exactBody))
+		if err != nil {
+			buildErr = fmt.Errorf("invalid discovery endpoint")
+			return nil, buildErr
+		}
+		req.Header = headers.Clone()
+		req.Header.Set("Accept", "application/json")
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if c.prepare != nil {
+			if err := c.prepare(req, exactBody); err != nil {
+				buildErr = fmt.Errorf("invalid custom discovery authentication")
+				return nil, buildErr
+			}
+		}
+		return req, nil
+	}, policy)
+	if buildErr != nil {
+		return buildErr
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
