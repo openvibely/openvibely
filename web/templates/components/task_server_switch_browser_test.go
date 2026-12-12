@@ -134,3 +134,43 @@ setTimeout(async()=>{try{
 	defer server.Close()
 	runHeadlessChromeCDPFixture(t, chrome, server.URL, "picker after creation", 1200, 900, 10*time.Second)
 }
+
+func TestBrowserFunctional_TaskServerMoveOtherWindow(t *testing.T) {
+	for _, mode := range []string{"event", "poll"} {
+		t.Run(mode, func(t *testing.T) {
+			chrome := testChromePath(t)
+			const id = "494a8c18085c05111292205cc86e1aa1"
+			const oldID = "r-713d761760b93621-" + id
+			var content bytes.Buffer
+			if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: oldID, ProjectID: "r-713d761760b93621-project", AllowTaskServerMove: true}).Render(context.Background(), &content); err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script>window.fetch=async()=>new Response('<select data-project-catalog-servers></select>');</script><div id="messages"></div>`+content.String())
+				fmt.Fprintf(w, `<script>
+(async()=>{try{
+ const root=document.querySelector('[data-task-server-switch]'),input=root.closest('form').querySelector('textarea');
+ input.value='unsent draft';let navigations=0;
+ window.openVibelyNavigate=url=>{
+  if(url!='/tasks/%s?tab=chat')throw Error('wrong destination');
+  if(window._taskThreadDrafts['task-thread-draft-%s']!=='unsent draft')throw Error('lost draft');
+  navigations++;return Promise.resolve();
+ };
+ const emit=()=>{
+  if(%q==='event')window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'%s'}}));
+  else document.body.dispatchEvent(new CustomEvent('htmx:afterRequest',{detail:{xhr:{getResponseHeader:key=>key==='X-Task-Location'?'/tasks/%s?tab=chat':null}}}));
+ };
+ window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}));
+ if(navigations)throw Error('unrelated task navigated');
+ root._handoffInFlight=true;emit();if(navigations)throw Error('interrupted sending window');
+ root._handoffInFlight=false;emit();emit();
+ if(navigations!==1)throw Error('expected one navigation, got '+navigations);
+ document.body.dataset.testResult='pass';
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack;}})();
+</script>`, id, id, mode, id, id)
+			}))
+			defer server.Close()
+			runHeadlessChromeCDPFixture(t, chrome, server.URL, "other window move", 1200, 900, 10*time.Second)
+		})
+	}
+}
