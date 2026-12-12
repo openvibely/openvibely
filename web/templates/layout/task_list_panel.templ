@@ -278,16 +278,18 @@ templ TaskListPanel(currentProjectID string) {
                     el.scrollLeft = position.left;
                 });
             }
-            function hasAutomationDraft(workspace) {
+            function hasWorkspaceDraft(workspace) {
+                // New Task owns unsent properties outside the composer as well as files.
+                if (workspace?.querySelector('#task-detail-content[data-task-id=""] [data-new-task-transcript]')) return true;
                 var builder = workspace?.querySelector('#automation-builder');
                 return builder && (builder.hasAttribute('data-new-automation') || builder.hasUnsavedAutomationChanges?.());
             }
-            // A new or modified builder cannot be reconstructed from its GET URL.
+            // A draft cannot be reconstructed from its GET URL.
             // Restore the live editor only when returning to its exact workspace.
             function reloadWorkspace(url, push) {
                 if (settingsRequest && settingsRequest.readyState !== 4) settingsRequest.abort();
                 settingsRequest = null;
-                if (savedWorkspaceURL === new URL(url, location.href).href && hasAutomationDraft(retainedWorkspace)) {
+                if (savedWorkspaceURL === new URL(url, location.href).href && hasWorkspaceDraft(retainedWorkspace)) {
                     var main = document.getElementById('main-content');
                     if (push) commitURL(url);
                     htmx.swap(settingsPane, '', {swapStyle:'innerHTML', settleDelay:0});
@@ -366,9 +368,9 @@ templ TaskListPanel(currentProjectID string) {
             }
             window.workspaceNavigation = {
                 navigate: navigateWorkspace,
-                // Keep an unsaved builder mounted even if opening Settings fails.
+                // Keep the draft mounted even if opening Settings fails.
                 settingsErrorTarget: function(main, url) {
-                    if (isSettingsURL(url) && hasAutomationDraft(main)) return settingsTarget(main, url);
+                    if (isSettingsURL(url) && hasWorkspaceDraft(main)) return settingsTarget(main, url);
                 },
                 back: function() { return retainedWorkspace ? navigateWorkspace(workspaceURL, true) : false; },
                 commit: commitURL,
