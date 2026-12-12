@@ -53,7 +53,12 @@ func TestBrowserFunctional_TaskNavigationFailure(t *testing.T) {
 				t.Error("lost task query")
 			}
 			switch localAttempts.Add(1) {
-			case 1, 3:
+			case 1:
+				w.Header().Set("X-OpenVibely-Permission-Denied", "true")
+				w.Header().Set("HX-Reswap", "none")
+				http.Error(w, "raw server error", http.StatusForbidden)
+				return
+			case 2, 4:
 				http.Error(w, "raw server error", 503)
 				return
 			}
@@ -68,8 +73,10 @@ func TestBrowserFunctional_TaskNavigationFailure(t *testing.T) {
 		case "/tasks/" + remote:
 			switch remoteAttempts.Add(1) {
 			case 1:
-				http.Error(w, "unavailable", 502)
+				http.Error(w, "raw server error", http.StatusNotFound)
 			case 2:
+				http.Error(w, "unavailable", 502)
+			case 3:
 				close(retryStarted)
 				select {
 				case <-r.Context().Done():
@@ -97,8 +104,16 @@ window.addEventListener('load',async()=>{try{
  // An earlier swap can clear the settling class before the new button is wired.
  const wired=new WeakSet();document.addEventListener('htmx:afterProcessNode',e=>wired.add(e.detail.elt));
  const retry=()=>{const button=q('[data-task-load-error] button');return wired.has(button)&&button};
- await wait(()=>row(2)&&!q('.htmx-settling'),'sidebar');row(0).click();
+ await wait(()=>row(2)&&!q('.htmx-settling'),'sidebar');
+ for(const [index,status,message] of [[0,403,'You don’t have permission to view this task.'],[1,404,'This task could not be found. It may have been deleted or moved.']]){
+  row(index).click();
+  await wait(()=>q('[data-task-load-error]')?.textContent.includes('HTTP '+status),'missing error '+status);
+  const panel=q('[data-task-load-error]');
+  if(q('#old')||!selected(index)||location.href!==row(index).href||panel.querySelector('button')||!panel.textContent.includes(message)||panel.textContent.includes('raw server error'))throw Error('wrong destination or content for '+status);
+ }
+ row(0).click();
  await wait(retry,'missing local error');
+ if(!q('main').textContent.includes('The task is temporarily unavailable. Try again in a moment.'))throw Error('missing temporary error message');
  if(!selected(0)||q('#old')||!q('main').textContent.includes('B <example>')||q('main').textContent.includes('raw server error')||location.pathname!==row(0).pathname)throw Error('wrong local selection, title or page');
  const depth=history.length;retry().click();await wait(()=>q('#task-thread-view'),'retry failed');
  if(history.length!==depth||!selected(0))throw Error('retry changed history or selection');
@@ -109,7 +124,7 @@ window.addEventListener('load',async()=>{try{
  row(0).click();await wait(retry,'cached task failure');if(q('#task-thread-view')||!selected(0))throw Error('stale cached task');
  retry().click();await wait(()=>q('#task-thread-view')&&!q('.htmx-settling'),'local conversation');
  const localURL=location.href, beforeDrop=history.length;
- row(1).click();await wait(()=>retry()&&selected(1)&&!q('main').hasAttribute('data-page-loading')&&!q('main').textContent.includes('503'),'network failure');
+ row(1).click();await wait(()=>retry()&&selected(1)&&!q('main').hasAttribute('data-page-loading')&&q('main').textContent.includes('Couldn’t connect. Check your connection and try again.'),'network failure');
  if(location.href!==row(1).href||history.length!==beforeDrop+1)throw Error('network error missing history entry');
  const failedButton=retry();failedButton.click();await wait(()=>retry()&&retry()!==failedButton&&!retry().disabled&&!q('main').hasAttribute('data-page-loading'),'repeated network error');
  if(history.length!==beforeDrop+1)throw Error('failed retry added history');
