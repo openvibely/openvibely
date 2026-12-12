@@ -1087,7 +1087,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 									var row = template.content.getElementById(button.closest('[data-thread-input-id]').id);
 									if (!row || row.dataset.taskId !== taskId || row.dataset.inputMode !== 'queued') return;
 									var next = row.querySelector('button[hx-post*="/steer"]:enabled');
-									if (!next) return;
+									if (!next || !matchesSteerTurn(next)) return;
 									var endpoint = next.getAttribute('hx-post');
 									if (!button.disabled && button.getAttribute('hx-post') === endpoint) return;
 									button.setAttribute('hx-post', endpoint);
@@ -1098,10 +1098,18 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								console.warn('[task-thread] Could not refresh queued steering', err);
 							}
 						}
+						function matchesSteerTurn(button) {
+							var url = new URL(button.getAttribute('hx-post'), document.baseURI);
+							return !steerTurnID || url.searchParams.get('expected_turn_id') === steerTurnID;
+						}
 						function queuedSteerMounted(event) {
-							if (!steerTurnID || !event.target.disabled || !event.target.matches(queuedSteer)) return;
+							var button = event.target;
+							if (!steerTurnID || !button.matches(queuedSteer)) return;
 							var container = currentPendingContainer();
-							if (container && container.contains(event.target)) scheduleSteerSync();
+							if (!container || !container.contains(button)) return;
+							if (!button.disabled && matchesSteerTurn(button)) return;
+							button.disabled = true;
+							scheduleSteerSync();
 						}
 						function refreshThreadComposerAction() {
 							if (typeof htmx === 'undefined' || !document.getElementById('task-thread-form-primary-action')) return;
@@ -1368,8 +1376,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								if (buttons && buttons.length) {
 									// Block clicks targeting the previous turn until the server confirms each row.
 									buttons.forEach(function(button) {
-										var url = new URL(button.getAttribute('hx-post'), document.baseURI);
-										if (steerTurnID && url.searchParams.get('expected_turn_id') !== steerTurnID) button.disabled = true;
+										if (!matchesSteerTurn(button)) button.disabled = true;
 									});
 									scheduleSteerSync();
 								} else refreshPendingInputsIfVisible();
