@@ -147,7 +147,7 @@ func TestBrowserFunctional_ChatQueuedSubmissionSnapshots(t *testing.T) {
 
 func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 	chrome := testChromePath(t)
-	var rows, live, refreshed bytes.Buffer
+	var rows, live, refreshed, late bytes.Buffer
 	input := models.ThreadInput{ID: "initial", TaskID: "task", RunExecutionID: "current", InputMode: models.ThreadInputModeQueued}
 	waiting := models.ThreadInput{ID: "waiting", TaskID: "task", InputMode: models.ThreadInputModeQueued}
 	if err := ChatComposerQueuedInputRowsForTask([]models.ThreadInput{input, waiting}, TaskQueuedSteerEndpoint, "task").Render(context.Background(), &rows); err != nil {
@@ -156,7 +156,16 @@ func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 	waiting.RunExecutionID = "current"
 	bound := waiting
 	bound.ID = "waiting-live"
-	if err := ChatComposerQueuedInputRowsForTask([]models.ThreadInput{waiting, bound}, TaskQueuedSteerEndpoint, "task").Render(context.Background(), &refreshed); err != nil {
+	lateRow := waiting
+	lateRow.ID = "late"
+	lateRow.RunExecutionID = ""
+	if err := ChatQueuedInputRowOOBForTask(lateRow.ID, "late message", TaskQueuedSteerEndpoint(lateRow), false, "task", "").Render(context.Background(), &late); err != nil {
+		t.Fatal(err)
+	}
+	lateRow.RunExecutionID = "current"
+	lateLive := lateRow
+	lateLive.ID = "late-live"
+	if err := ChatComposerQueuedInputRowsForTask([]models.ThreadInput{waiting, bound, lateRow, lateLive}, TaskQueuedSteerEndpoint, "task").Render(context.Background(), &refreshed); err != nil {
 		t.Fatal(err)
 	}
 	if err := TaskThreadLiveEventsScript("task").Render(context.Background(), &live); err != nil {
@@ -167,9 +176,12 @@ func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 		case "/htmx.js":
 			w.Header().Set("Content-Type", "text/javascript")
 			_, _ = w.Write(htmx2011)
+		case "/late":
+			fmt.Fprint(w, late.String())
 		case "/tasks/task/thread/pending-inputs":
 			fmt.Fprint(w, refreshed.String())
-		case "/tasks/task/thread/queued/initial/steer", "/tasks/task/thread/queued/live/steer", "/tasks/task/thread/queued/waiting/steer", "/tasks/task/thread/queued/waiting-live/steer":
+		case "/tasks/task/thread/queued/initial/steer", "/tasks/task/thread/queued/live/steer", "/tasks/task/thread/queued/waiting/steer", "/tasks/task/thread/queued/waiting-live/steer",
+			"/tasks/task/thread/queued/late/steer", "/tasks/task/thread/queued/late-live/steer":
 			if r.Method != http.MethodPost || r.FormValue("expected_turn_id") != "current" || len(r.PostForm) != 0 {
 				t.Errorf("unexpected steering request %s with body %v", r.URL, r.PostForm)
 			}
@@ -199,12 +211,34 @@ window.addEventListener('load', async () => {
     for (const id of ['waiting', 'waiting-live']) {
       if (!steer(id)?.disabled) throw Error('Expected disabled Steer for ' + id);
     }
-    await new Promise(resolve => {
-      document.body.addEventListener('htmx:afterSettle', resolve, {once:true});
-      window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_execution_started', task_id:'task', exec_id:'current'}}));
+    const original = new Map();
+    document.body.addEventListener('htmx:afterProcessNode', e => {
+      if (e.target.matches('button[disabled][hx-post*="/steer"]')) {
+        const row = e.target.closest('[data-thread-input-id]');
+        original.set(row.dataset.threadInputId, [row, e.target]);
+      }
     });
-    await clickSteer('waiting');
-    await clickSteer('waiting-live');
+    async function verifyEnabled(id) {
+      for (let i = 0; i < 100 && !original.has(id); i++) await new Promise(resolve => setTimeout(resolve, 10));
+      if (!original.has(id)) throw Error('Missing disabled button for ' + id);
+      const [row, button] = original.get(id);
+      for (let i = 0; i < 100 && button.disabled; i++) await new Promise(resolve => setTimeout(resolve, 10));
+      if (!row.isConnected || steer(id) !== button) throw Error('Replaced queued row or button for ' + id);
+      await clickSteer(id);
+    }
+    for (const id of ['waiting', 'waiting-live']) original.set(id, [document.getElementById('thread-input-' + id), steer(id)]);
+    window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_execution_started', task_id:'task', exec_id:'current'}}));
+    await verifyEnabled('waiting');
+    await verifyEnabled('waiting-live');
+    // The next execution starts with no rows mounted. Neither arrival should replace the queue.
+    const queue = document.getElementById('pending-thread-inputs');
+    queue.replaceChildren();
+    window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_execution_started', task_id:'task', exec_id:'current'}}));
+    window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_input_queued', task_id:'task', pending_input_id:'late-live'}}));
+    await verifyEnabled('late-live');
+    await htmx.ajax('POST', '/late', {target:'#task-thread-form', swap:'none'});
+    await verifyEnabled('late');
+    if (!queue.isConnected || queue.children.length !== 2) throw Error('Replaced or duplicated pending inputs');
     document.body.dataset.testResult = 'pass';
   } catch (e) {
     document.body.dataset.testError = e.stack;
