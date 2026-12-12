@@ -352,11 +352,20 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 	serversChanged, unwatchServers := h.remoteSessions.watch(principalUserID(ctx))
 	defer unwatchServers()
 	var repositorySnapshot map[string]models.ProjectAPIItem
-	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"version": h.buildIdentity.Version, "machine_type": machinetype.Local()}})
+	catalogChanged, catalogRevision := h.providerCatalogWatch()
+	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-catalogChanged:
+			if !authorized() {
+				return nil
+			}
+			catalogChanged, catalogRevision = h.providerCatalogWatch()
+			if !writeFrame(liveFrame{Event: "provider_models_updated", Data: catalogRevision}) {
+				return nil
+			}
 		case <-repositoryChanged:
 			if !authorized() {
 				return nil

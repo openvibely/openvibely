@@ -1011,8 +1011,23 @@
   }
   // Settings retains the composer DOM, including its original model options.
   // Refresh only the catalog so drafts and per-model preferences survive.
+  async function refreshBackgroundCatalog(btn) {
+    const project = modelProject(btn);
+    // The socket describes this server only. A remote destination owns its catalog.
+    if (!project || /^r-[a-f0-9]{16}-/.test(project)) return;
+    const pending = state(btn);
+    if (pending?.catalogLoading) await pending.catalogReady;
+    if (!btn.isConnected || btn.disabled || project !== modelProject(btn)) return;
+    if (state(btn)?.catalogError) return refreshModels(btn, true);
+    init(btn);
+    await refreshModelCatalog(btn, project, true);
+  }
   function refreshComposerModels(event) {
     document.querySelectorAll(".chat-model-select").forEach((btn) => {
+      if (event.detail?.background) {
+        refreshBackgroundCatalog(btn);
+        return;
+      }
       // A task draft refreshes both pickers using its saved model and destination.
       const refresh = new CustomEvent("composer-destination-catalog-updated", {
         cancelable: true,
@@ -1083,7 +1098,7 @@
     if (btn.dataset.currentValue) params.set("current_id", btn.dataset.currentValue);
     return params;
   }
-  async function refreshModelCatalog(btn, project) {
+  async function refreshModelCatalog(btn, project, background = false) {
     const s = state(btn);
     const token = (btn._ovCatalogToken || 0) + 1;
     btn._ovCatalogToken = token;
@@ -1091,6 +1106,7 @@
       ".chat-custom-select-options",
     );
     try {
+      const requested = btn.dataset.currentValue;
       const params = catalogParams(btn, project);
       const response = await fetch("/conversation/model-options?" + params);
       if (!response.ok)
@@ -1102,6 +1118,9 @@
         project !== modelProject(btn)
       ) return;
       const selected = btn.dataset.currentValue;
+      if (background && btn.disabled) return;
+      // A selection made during the fetch may need a retained, retired option.
+      if (background && selected !== requested) return refreshBackgroundCatalog(btn);
       const previousModel = current(btn);
       const incoming = document.createElement("div");
       incoming.innerHTML = html;
@@ -1114,6 +1133,10 @@
       if (!current(btn)) {
         btn.querySelector(".chat-custom-select-label").textContent = "Saved model unavailable — choose a model";
         s.catalogError = "Selected model is missing from the refreshed list.";
+        if (background) {
+          updateCatalogSendLock(btn, true);
+          if (active === btn) render();
+        }
         return;
       }
       const value = selected;
@@ -1144,7 +1167,7 @@
         modelID: value,
       };
     } catch (error) {
-      if (token !== btn._ovCatalogToken || project !== modelProject(btn)) return;
+      if (background || token !== btn._ovCatalogToken || project !== modelProject(btn)) return;
       s.catalogError = error.message;
       btn.querySelector(".chat-custom-select-label").textContent = "Models unavailable";
       if (active === btn) status.textContent = error.message;

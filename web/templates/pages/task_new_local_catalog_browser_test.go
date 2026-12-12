@@ -54,6 +54,13 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if r.URL.Path == "/conversation/model-options" {
+			updated := append([]models.LLMConfig{{ID: "discovered", Name: "New model", Provider: models.ProviderOpenAI, Model: "gpt-6.3-astra"}}, agents...)
+			if err := components.ComposerModelOptions(updated, "").Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+			return
+		}
 		if r.URL.Path != "/tasks/new" {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -112,6 +119,10 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 			b.waitFor(label+" override", `document.querySelector('[data-chain-draft="chain_child_model"]').value`, override)
 		}
 		checkChain("configured", "local-model", "custom-model")
+		b.evaluate(`document.dispatchEvent(new CustomEvent('openvibely:provider-models-updated',{detail:{background:true}}));'changed'`)
+		b.waitFor("new model in detail picker", `String(!!document.querySelector('#task-property-picker [data-options="agent_id"] [data-value="discovered"]'))`, "true")
+		b.waitFor("draft selection after discovery", `document.getElementById('task-thread-form-agent-id').value`, "local-model")
+		checkChain("after discovery", "local-model", "custom-model")
 		b.evaluate(`window.originalModelFetch=window.fetch;window.fetch=function(url,opts){if(String(url).includes('model_options=1'))return new Promise((resolve,reject)=>{window.rejectModelRefresh=reject});return window.originalModelFetch(url,opts)};window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'refreshing'`)
 		b.waitFor("model refresh in flight", `String(typeof window.rejectModelRefresh)`, "function")
 		checkChain("while loading", "local-model", "custom-model")

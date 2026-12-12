@@ -31,6 +31,8 @@ import (
 type Handler struct {
 	providerCatalogFetch       func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error)
 	providerRefreshMu          sync.Mutex
+	providerCatalogChanged     chan struct{}
+	providerCatalogRevision    string
 	providerRefresh            map[string]time.Time
 	providerRefreshPending     map[string]bool
 	providerRefreshDone        map[string]chan struct{}

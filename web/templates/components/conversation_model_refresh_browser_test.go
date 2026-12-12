@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/web/static"
 )
 
 func TestBrowserFunctional_ModelRefreshLoadsEffectivePreferences(t *testing.T) {
@@ -36,6 +37,9 @@ func TestBrowserFunctional_ModelRefreshLoadsEffectivePreferences(t *testing.T) {
 				t.Fatal(err)
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if static.ServeAsset(w, r) {
+					return
+				}
 				if strings.HasPrefix(r.URL.Path, "/catalog/") {
 					configs, defaultID := agents, strings.TrimPrefix(r.URL.Path, "/catalog/")
 					if defaultID == "removed" {
@@ -48,6 +52,9 @@ func TestBrowserFunctional_ModelRefreshLoadsEffectivePreferences(t *testing.T) {
 				}
 				fmt.Fprint(w, `<!doctype html><html><body data-test-result="pending"><script>
 localStorage.clear();window.htmx={process(){}};
+window.WebSocket=class {constructor(){window.testSocket=this;} frame(event,data){this.onmessage({data:JSON.stringify({event,data})});}};
+</script><script src="/static/retry.js"></script><script src="/static/live-transport.js"></script><script>
+let catalogRequests=0;
 const originalFetch=window.fetch.bind(window);
 let catalogDefault='a',catalogGate=null,failCatalog=false,gate=null,failNext=false,reads=0,writes=0;
 const saved={a:{reasoning_effort:'high',service_tier:'default'},b:{reasoning_effort:'low',service_tier:'priority'}};
@@ -55,6 +62,7 @@ window.fetch=async(url,opts)=>{
  const path=new URL(url,location.href);
  if(path.pathname==='/ui/model-favorites')return new Response('{}');
  if(path.pathname==='/conversation/model-options'){
+  catalogRequests++;
   const snapshot=catalogDefault;
   if(catalogGate)await catalogGate;
   if(failCatalog)return new Response('unavailable',{status:503});
@@ -83,6 +91,39 @@ window.fetch=async(url,opts)=>{
  await picker._ovModelState.ready;
  // Settings can return before an earlier catalog request delivers its answer.
  await select('a');
+ if (`+fmt.Sprint(scope == "chat-provider-update" || scope == "task-provider-update")+`) {
+  await until(()=>window.testSocket?.onmessage,'live socket');
+  testSocket.frame('ready',{});
+  const initialRequests=catalogRequests;
+  message.value='Unsaved draft';
+  window.ovModelPicker.open(picker);
+  const panel=document.getElementById('conversation-model-picker'),search=panel.querySelector('input');
+  search.value='Work';search.dispatchEvent(new Event('input'));
+  const send=form.querySelector('[id$="-primary-action"] button[type="submit"]');
+  const disabled=send.disabled,priorWrites=writes;
+  let unblock;catalogGate=new Promise(resolve=>unblock=resolve);
+  catalogDefault='b';
+  assert(catalogRequests===initialRequests,'picker open fetched the catalog');
+  testSocket.frame('provider_models_updated','one');
+  testSocket.frame('provider_models_updated','two');
+  await until(()=>catalogRequests>initialRequests,'catalog request');
+  assert(!picker.disabled&&!panel.hidden&&send.disabled===disabled,'background fetch interrupted composer');
+  catalogGate=null;unblock();
+  await until(()=>picker.parentElement.querySelector('li[data-value="default"]').dataset.pickerEffectiveId==='b','silent catalog update');
+  assert(!panel.hidden&&search.value==='Work','lost open picker or search');
+  assert(message.value==='Unsaved draft'&&picker.dataset.currentValue==='a'&&effort.value==='high'&&writes===priorWrites,'changed draft or saved preferences');
+  const disconnected=testSocket;disconnected.onclose();
+  await until(()=>testSocket!==disconnected,'reconnected socket');
+  testSocket.frame('ready',{provider_catalog_revision:'two'});
+  await new Promise(resolve=>setTimeout(resolve,180));
+  assert(catalogRequests===initialRequests+1,'duplicate catalog refresh');
+  const reconnect=testSocket;reconnect.onclose();
+  await until(()=>testSocket!==reconnect,'second reconnect');
+  catalogDefault='a';
+  testSocket.frame('ready',{provider_catalog_revision:'three'});
+  await until(()=>picker.parentElement.querySelector('li[data-value="default"]').dataset.pickerEffectiveId==='a','missed catalog change');
+  window.ovModelPicker.close(false);
+ }
  let releaseFirst;catalogGate=new Promise(resolve=>releaseFirst=resolve);refresh();
  const first=picker._ovModelState.catalogReady;
  catalogGate=null;catalogDefault='removed';refresh();
