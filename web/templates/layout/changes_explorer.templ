@@ -47,7 +47,21 @@ templ ChangesExplorerScript() {
             if (!scrollHost || !viewer) return;
             if (scrollHost.contains(event.target)) {
                 navigatingTree = true;
-            } else if (treeIsActive() && viewer.closest('#tab-changes')?.contains(event.target)) {
+                return;
+            }
+            var scroller = viewer.closest('#tab-changes');
+            if (!scroller || !scroller.contains(event.target)) return;
+            // Sample before the browser scrolls, even while a refresh has
+            // invalidated the previous range. Input alone needn't move the pane.
+            if (clickSelection && clickSelection.inputTop == null && (
+                (event.type === 'wheel' && event.deltaY) || event.type === 'touchmove' ||
+                (event.type === 'pointerdown' && event.target === scroller) ||
+                (event.type === 'keydown' && ['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))
+            )) {
+                clickSelection.inputTop = scroller.scrollTop;
+                queuePosition();
+            }
+            if (treeIsActive()) {
                 navigatingTree = false;
                 focusAtDiffInput = tree.contains(document.activeElement) ? document.activeElement : null;
                 treeNeedsReveal = true;
@@ -134,9 +148,9 @@ templ ChangesExplorerScript() {
             if (clickSelection) {
                 // Refreshes restore the reading position in a new viewer. Lazy
                 // loading can also adjust scrollTop as the content changes size.
-                // Only compare offsets within the same layout.
-                var moved = clickSelection.range === scrollRange &&
-                    clickSelection.top !== scroller.scrollTop;
+                var moved = (clickSelection.inputTop != null && clickSelection.inputTop !== scroller.scrollTop) ||
+                    (clickSelection.range === scrollRange && clickSelection.top !== scroller.scrollTop);
+                clickSelection.inputTop = null;
                 var clickedIndex = files.findIndex(function(file) { return file.path === clickSelection.path; });
                 var clickedCard = clickedIndex >= 0 && document.getElementById(prefix + files[clickedIndex].index);
                 var rect = clickedCard && clickedCard.getBoundingClientRect();

@@ -416,7 +416,7 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			b.evaluate(`scroller=document.getElementById('tab-changes');scroller.dispatchEvent(new WheelEvent('wheel',{deltaY:200}));scroller.scrollTop=scroller.scrollHeight;'scroll to bottom without clicking'`)
 			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('scroll settled'))))`)
 			b.waitFor(mode+" scrolling to bottom selects the short final file", `String(scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<=1 && document.querySelector('[data-explorer-path="zextra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
-			b.evaluate(`document.querySelector('[data-explorer-path="zextra348.txt"]').click();window.refreshChangesExplorerPosition();'select another visible file at bottom'`)
+			b.evaluate(`document.querySelector('[data-explorer-path="zextra348.txt"]').click();scroller.dispatchEvent(new WheelEvent('wheel',{deltaY:20}));window.refreshChangesExplorerPosition();'wheel at bottom without moving the diff'`)
 			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('selection settled'))))`)
 			b.waitFor(mode+" explicit selection at bottom takes precedence", `String(document.querySelector('[data-explorer-path="zextra348.txt"]')?.getAttribute('aria-current')==='page')`, "true")
 			if mode == "split" {
@@ -439,9 +439,37 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			}
 			b.evaluate(`scroller.dispatchEvent(new WheelEvent('wheel',{deltaY:-20}));scroller.scrollTop-=20;'scroll while clicked file remains visible'`)
 			b.waitFor(mode+" scrolling clears explicit selection", `String(document.querySelector('[data-explorer-path="zextra348.txt"]')?.getAttribute('aria-current')!=='page')`, "true")
+			// Scroll after layout restoration but before the explorer measures the new range.
+			b.evaluate(`document.querySelector('[data-explorer-path="zextra348.txt"]').click();'select again'`)
+			b.waitFor(mode+" selected before overlapping scroll", `String(document.querySelector('[data-explorer-path="zextra348.txt"]')?.getAttribute('aria-current')==='page' && scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<=1)`, "true")
 			explorerDiff.Store(original)
-			b.evaluate(`_updateDiffViewer('');'remove appended file'`)
-			b.waitFor(mode+" original files restored", `String(document.getElementById('diff-viewer').dataset.fileCount==='352')`, "true")
+			// Exercise each input type across the four task/layout combinations.
+			inputEvent := `new WheelEvent('wheel',{deltaY:-20})`
+			switch {
+			case saved && mode == "split":
+				inputEvent = `new PointerEvent('pointerdown')`
+			case saved:
+				inputEvent = `new Event('touchmove')`
+			case mode == "inline":
+				inputEvent = `new KeyboardEvent('keydown',{key:'ArrowUp'})`
+			}
+			b.evaluate(`var movedDuringRefresh=false;
+				document.addEventListener('changes-explorer-ready',function onRefresh(){
+					if(document.getElementById('diff-viewer')?.dataset.fileCount!=='352') return;
+					document.removeEventListener('changes-explorer-ready',onRefresh);
+					queueMicrotask(()=>requestAnimationFrame(()=>{
+						const before=scroller.scrollTop;
+						scroller.dispatchEvent(` + inputEvent + `);
+						scroller.scrollTop-=20;
+						movedDuringRefresh=scroller.scrollTop<before;
+					}));
+				});
+				_updateDiffViewer('');'remove appended file'`)
+			b.waitFor(mode+" scrolled during refresh", `String(movedDuringRefresh)`, "true")
+			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('scroll settled'))))`)
+			if got := b.evaluate(`document.querySelector('[data-explorer-path][aria-current="page"]')?.dataset.explorerPath || ''`); got == "zextra348.txt" || got == "zextra349.txt" || got == "" {
+				t.Fatalf("%s scroll during refresh did not resume tracking: %q", mode, got)
+			}
 			b.evaluate(`scroller.scrollTop=scroller.scrollHeight;'return to bottom'`)
 			b.waitFor(mode+" returning to bottom follows the last file", `String(document.querySelector('[data-explorer-path="zextra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
 		}
