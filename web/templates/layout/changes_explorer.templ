@@ -285,7 +285,14 @@ templ ChangesExplorerScript() {
                 }
                 if (activeTree && host) {
                     if (target && offset !== null) {
-                        host.scrollTop += target.getBoundingClientRect().top - host.getBoundingClientRect().top - offset;
+                        var desiredTop = host.scrollTop + target.getBoundingClientRect().top - host.getBoundingClientRect().top - offset;
+                        // The browser clamps scrollTop to the mounted rows. Append
+                        // enough of the next pages before restoring the offset.
+                        while (!more.hidden && desiredTop > host.scrollHeight - host.clientHeight) {
+                            shownLimit += pageSize;
+                            render(true);
+                        }
+                        host.scrollTop = desiredTop;
                     } else host.scrollTop = top;
                 }
                 if (target) target.focus({preventScroll:true});

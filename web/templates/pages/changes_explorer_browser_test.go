@@ -54,8 +54,12 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 	}
 	renamedDiff := strings.ReplaceAll(largeDiff, "zextra010.txt", "zextra010a.txt")
 	removedDiff := strings.Replace(renamedDiff, fileBlock("zextra328.txt"), "", 1)
-	expandedDiff := renamedDiff
-	for i := 0; i < 125; i++ {
+	boundaryDiff := renamedDiff
+	for i := 0; i < 99; i++ {
+		boundaryDiff += fileBlock(fmt.Sprintf("inserted%03d.txt", i))
+	}
+	expandedDiff := boundaryDiff
+	for i := 99; i < 125; i++ {
 		expandedDiff += fileBlock(fmt.Sprintf("inserted%03d.txt", i))
 	}
 	currentDiff := func() string {
@@ -317,6 +321,17 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.evaluate(`_updateDiffViewer('');'many files'`)
 		b.waitFor("explorer first page", `String(document.querySelector('#diff-viewer').dataset.fileCount==='352' && document.querySelectorAll('[data-explorer-path]').length===100)`, "true")
 		b.waitFor("distant files remain lightweight", `String(document.querySelectorAll('#diff-viewer .diff-file-card').length<30 && document.querySelectorAll('#diff-viewer .diff-file-slot').length>300)`, "true")
+		b.evaluate(`var mobileHost=document.getElementById('changes-explorer-mobile');
+			var firstFile=()=>mobileHost.querySelector('[data-explorer-path="src/first.go"]');
+			var fileOffset=()=>firstFile().getBoundingClientRect().top-mobileHost.getBoundingClientRect().top;
+			firstFile().focus();mobileHost.scrollTop+=fileOffset();var initialOffset=fileOffset();'place focused file at top'`)
+		explorerDiff.Store(&boundaryDiff)
+		b.evaluate(`_updateDiffViewer('');'move focused file to the last slot on page one'`)
+		b.waitFor("page boundary keeps focused file at the same height", `String(document.querySelector('#diff-viewer').dataset.fileCount==='451' && document.activeElement===firstFile() && Math.abs(fileOffset()-initialOffset)<1)`, "true")
+		explorerDiff.Store(&largeDiff)
+		b.evaluate(`_updateDiffViewer('');'remove files before the page boundary'`)
+		b.waitFor("return from page boundary preserves focus", `String(document.querySelector('#diff-viewer').dataset.fileCount==='352' && document.activeElement===firstFile() && Math.abs(fileOffset()-initialOffset)<1)`, "true")
+		b.evaluate(`window.setChangesExplorerSearch('');mobileHost.scrollTop=0;'restore first page'`)
 		b.evaluate(`var folderRow=()=>document.querySelector('[data-folder="src/"] > summary');
 			var folderOffset=()=>folderRow().getBoundingClientRect().top-document.getElementById('changes-explorer-mobile').getBoundingClientRect().top;
 			folderRow().focus();var originalOffset=folderOffset();'focus first folder'`)
