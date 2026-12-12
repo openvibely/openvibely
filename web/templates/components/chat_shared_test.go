@@ -2292,7 +2292,7 @@ func TestChatSteeringInputRow_WithAttachmentsShowsIncludedAttachmentIndicator(t 
 
 func TestTaskQueuedInputRowOOB_TargetsOnlyMatchingTaskPendingContainer(t *testing.T) {
 	var buf bytes.Buffer
-	if err := ChatQueuedInputRowOOBForTask("queued-task-1", "queue this", "/tasks/task-a/thread/queued/queued-task-1/steer", false, "task-a").Render(context.Background(), &buf); err != nil {
+	if err := ChatQueuedInputRowOOBForTask("queued-task-1", "queue this", "/tasks/task-a/thread/queued/queued-task-1/steer", false, "task-a", "").Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render task ChatQueuedInputRowOOB: %v", err)
 	}
 
