@@ -240,7 +240,7 @@ func TestGPT63AstraBundledForBothOpenAIAuthMethods(t *testing.T) {
 			require.Equal(t, "GPT-6.3 Astra", m.Name)
 			require.Equal(t, 272000, m.ContextWindow)
 			require.Equal(t, 872000, m.MaxContextWindow)
-			require.Equal(t, 128000, m.MaxOutputTokens)
+			require.Zero(t, m.MaxOutputTokens, "use the same default output reservation as earlier Astra models")
 			require.Equal(t, []string{"low", "medium", "high", "xhigh", "max"}, m.ReasoningEfforts)
 			require.Equal(t, "medium", m.DefaultEffort)
 			require.Equal(t, "0.177.1", m.MinimumClientVersion)
