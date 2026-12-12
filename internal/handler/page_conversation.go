@@ -146,7 +146,7 @@ func (h *Handler) startPageChatTurnOnOwner(requestCtx context.Context, binding p
 		if !input.AllowQueue || h.threadInputRepo == nil {
 			return nil, nil, errPageChatBusy
 		}
-		queued := models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: ref.ProjectID, TaskID: task.ID, AgentConfigID: agent.ID, ReasoningEffort: agent.ReasoningEffort, ServiceTier: agent.EffectiveServiceTier(), InputMode: models.ThreadInputModeQueued, InputStatus: models.ThreadInputPending, Content: message, AttachmentSessionID: input.AttachmentSessionID, Source: models.TaskOriginWeb}
+		queued := models.ThreadInput{BindActiveTurn: true, Scope: models.ThreadInputScopeTask, ProjectID: ref.ProjectID, TaskID: task.ID, AgentConfigID: agent.ID, ReasoningEffort: agent.ReasoningEffort, ServiceTier: agent.EffectiveServiceTier(), InputMode: models.ThreadInputModeQueued, InputStatus: models.ThreadInputPending, Content: message, AttachmentSessionID: input.AttachmentSessionID, Source: models.TaskOriginWeb}
 		if active != nil {
 			queued.RunExecutionID = active.ID
 		}

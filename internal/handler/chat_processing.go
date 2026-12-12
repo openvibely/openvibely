@@ -4556,6 +4556,7 @@ func (h *Handler) admitTaskFollowup(ctx context.Context, req taskFollowupAdmissi
 
 func (h *Handler) buildTaskFollowupQueuedInput(task *models.Task, agentID, message, source, attachmentSessionID, runExecutionID string) *models.ThreadInput {
 	return &models.ThreadInput{
+		BindActiveTurn:      true,
 		Scope:               models.ThreadInputScopeTask,
 		ProjectID:           task.ProjectID,
 		TaskID:              task.ID,
@@ -4621,6 +4622,7 @@ func (h *Handler) enqueueTaskThreadInputConfigured(ctx context.Context, taskID, 
 	goalID, _ := ctx.Value(continuationGoalKey{}).(string)
 	reply := firstChannelReply(channelReply)
 	queued := &models.ThreadInput{
+		BindActiveTurn: true,
 		Scope:          models.ThreadInputScopeTask,
 		ProjectID:      task.ProjectID,
 		TaskID:         task.ID,

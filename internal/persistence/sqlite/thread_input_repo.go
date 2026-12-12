@@ -181,6 +181,26 @@ func (r *ThreadInputRepo) createQueuedWithExecutor(ctx context.Context, exec sql
 	if input.InputStatus == "" {
 		input.InputStatus = models.ThreadInputPending
 	}
+	if input.BindActiveTurn {
+		// Admission may have observed a different turn before this write transaction.
+		activeID, err := currentActiveExecutionIDForInput(ctx, exec, input)
+		if err != nil {
+			return err
+		}
+		if activeID != "" {
+			input.RunExecutionID = activeID
+		} else if input.Scope == models.ThreadInputScopeTask && input.RunExecutionID != "" {
+			// Keep a finished turn for idle send fallback, unless a new worker
+			// is waiting. MarkRunning binds unguarded messages at admission.
+			var waiting bool
+			if err := exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM executions WHERE task_id = ? AND status = 'queued')`, input.TaskID).Scan(&waiting); err != nil {
+				return fmt.Errorf("checking queued execution: %w", err)
+			}
+			if waiting {
+				input.RunExecutionID = ""
+			}
+		}
+	}
 	return r.createWithExecutor(ctx, exec, input)
 }
 
