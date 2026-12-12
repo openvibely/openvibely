@@ -128,6 +128,7 @@ templ ChangesExplorerScript() {
                 if (card.getBoundingClientRect().top <= top) { current = middle; low = middle + 1; }
                 else high = middle - 1;
             }
+            var atBottom = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
             if (clickedFile) {
                 var clickedIndex = clickedFile.viewer === viewer ? files.findIndex(function(file) { return file.path === clickedFile.path; }) : -1;
                 var clickedCard = clickedIndex >= 0 && document.getElementById(prefix + files[clickedIndex].index);
@@ -135,11 +136,14 @@ templ ChangesExplorerScript() {
                 // A short file near the end cannot reach the toolbar. Keep the
                 // explicit navigation selection while it is visible at the bottom;
                 // scrolling away resumes the normal top-of-viewport selection.
-                if (rect && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1 &&
-                    rect.top > top && rect.top < scroller.getBoundingClientRect().bottom && rect.bottom > top) {
+                if (rect && atBottom && (rect.top > top || clickedIndex === current) &&
+                    rect.top < scroller.getBoundingClientRect().bottom && rect.bottom > top) {
                     current = clickedIndex;
                 } else clickedFile = null;
             }
+            // The last card may stop below the toolbar even at maximum scroll.
+            // Leave a list that fits entirely in the viewport on its first file.
+            if (atBottom && scroller.scrollTop > 0 && !clickedFile) current = files.length - 1;
             if (selected === files[current].path && !treeNeedsReveal) return;
             treeNeedsReveal = false;
             selected = files[current].path; save();

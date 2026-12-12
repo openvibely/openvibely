@@ -403,6 +403,12 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			})())`, "true")
 			b.evaluate(`document.getElementById('tab-changes').scrollTop-=200;'scroll away from final file'`)
 			b.waitFor(mode+" scrolling away resumes tracking", `String(!!document.querySelector('[data-explorer-path][aria-current="page"]') && document.querySelector('[data-explorer-path][aria-current="page"]').dataset.explorerPath!=='zextra349.txt')`, "true")
+			b.evaluate(`scroller=document.getElementById('tab-changes');scroller.dispatchEvent(new WheelEvent('wheel',{deltaY:200}));scroller.scrollTop=scroller.scrollHeight;'scroll to bottom without clicking'`)
+			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('scroll settled'))))`)
+			b.waitFor(mode+" scrolling to bottom selects the short final file", `String(scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<=1 && document.querySelector('[data-explorer-path="zextra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
+			b.evaluate(`document.querySelector('[data-explorer-path="zextra348.txt"]').click();window.refreshChangesExplorerPosition();'select another visible file at bottom'`)
+			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('selection settled'))))`)
+			b.waitFor(mode+" explicit selection at bottom takes precedence", `String(document.querySelector('[data-explorer-path="zextra348.txt"]')?.getAttribute('aria-current')==='page')`, "true")
 		}
 		b.evaluate(`toggleAllDiffFiles(false);switchDiffView('inline',false);'collapse across layouts'`)
 		b.waitFor("unvisited files remain collapsed", `String(document.getElementById('diff-file-200').hasAttribute('data-collapsed') && !document.querySelector('#diff-file-200 .diff-line-content'))`, "true")
