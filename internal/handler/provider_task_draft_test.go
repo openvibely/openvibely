@@ -188,7 +188,9 @@ func TestTaskDraftRestoredDuringFailedModelRefreshInChrome(t *testing.T) {
  const form=document.getElementById('task-thread-form'), picker=document.getElementById('task-thread-form-agent-select');
  const input=form.querySelector('[name="agent_id"]'), send=form.querySelector('[id$="-primary-action"] button[type="submit"]');
  const details=document.querySelector('[data-detail-property="agent_id"]');
- await wait(()=>!picker.disabled && form.dataset.destinationModelsPending!=='true');
+ // Send also waits for the independently loaded destination catalog. Settle
+ // startup before isolating failure of the model refresh below.
+ await wait(()=>!picker.disabled && form.dataset.destinationModelsPending==='false' && form.dataset.destinationCatalogPending==='false');
  const original=window.fetch;
  for(const [model,available] of [['` + personal + `',true],['missing-model',false]]){
   let finishLookup;
