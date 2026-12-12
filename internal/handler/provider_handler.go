@@ -129,6 +129,10 @@ func (h *Handler) refreshProviderLater(ctx context.Context, p models.ProviderCon
 		defer cancel()
 		// Discovery may have exhausted its entire deadline before reporting failure.
 		recordFailure := func(message, fingerprint string) error {
+			// Server shutdown cancels discovery without a provider failure.
+			if errors.Is(work.Err(), context.Canceled) {
+				return nil
+			}
 			saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(work), 5*time.Second)
 			defer cancelSave()
 			return h.llmConfigRepo.SetProviderDiscoveryErrorIfCurrent(saveCtx, p.ID, message, fingerprint)
