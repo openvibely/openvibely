@@ -471,18 +471,20 @@ func (r *ThreadInputRepo) GetByID(ctx context.Context, id string) (*models.Threa
 	return &input, nil
 }
 
-func (r *ThreadInputRepo) BindPreExecutionQueuedTaskInputs(ctx context.Context, taskID, executionID string) error {
-	if taskID == "" || executionID == "" {
-		return nil
-	}
-	_, err := execBoundSQLite(ctx, r.db, `
+const bindPreExecutionQueuedTaskInputsSQL = `
 		UPDATE thread_inputs
 		SET run_execution_id = ?, updated_at = datetime('now')
 		WHERE scope = 'task_thread'
 		  AND task_id = ?
 		  AND input_mode = 'queued'
 		  AND input_status = 'pending'
-		  AND COALESCE(run_execution_id, '') = ''`, executionID, taskID)
+		  AND COALESCE(run_execution_id, '') = ''`
+
+func (r *ThreadInputRepo) BindPreExecutionQueuedTaskInputs(ctx context.Context, taskID, executionID string) error {
+	if taskID == "" || executionID == "" {
+		return nil
+	}
+	_, err := execBoundSQLite(ctx, r.db, bindPreExecutionQueuedTaskInputsSQL, executionID, taskID)
 	if err != nil {
 		return fmt.Errorf("binding pre-execution queued task inputs: %w", err)
 	}
