@@ -1,6 +1,7 @@
 package persistence
 
 import (
+	"context"
 	"errors"
 )
 
@@ -20,4 +21,23 @@ type LocalSteeringCommit struct {
 	// ResponsesHistory is the provider's native Responses API input items; each
 	// item must be JSON-serializable and is replayed verbatim on resume.
 	ResponsesHistory []any
+}
+
+// QueueClaimGuard binds a promotion to the state observed before the claim.
+// Automatic chat promotion may overlap the tail of the completing execution.
+// A manual fallback requires the displayed turn to have ended and still be latest.
+type QueueClaimGuard struct {
+	FinishingChatID string
+	ExpectedTurnID  string
+}
+
+type queueClaimKey struct{ inputID string }
+
+func WithQueueClaimGuard(ctx context.Context, inputID string, guard QueueClaimGuard) context.Context {
+	return context.WithValue(ctx, queueClaimKey{inputID}, guard)
+}
+
+func QueueClaimGuardFor(ctx context.Context, inputID string) (QueueClaimGuard, bool) {
+	guard, ok := ctx.Value(queueClaimKey{inputID}).(QueueClaimGuard)
+	return guard, ok
 }

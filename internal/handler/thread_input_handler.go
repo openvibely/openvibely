@@ -10,6 +10,7 @@ import (
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/pageintegration"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/service/authz"
@@ -72,18 +73,50 @@ func (h *Handler) publishThreadInputCancelledEvent(input *models.ThreadInput) {
 	}
 }
 
-// convertQueuedInputToSteering contains the shared logic for both steer handlers:
-// the supplied expected-turn-ID guard, ConvertQueuedToSteering call, all three
-// error-type branches, and nil-steering guard. Callers supply a findActiveExecution
-// callback that resolves the surface-specific active execution (chat vs. task thread).
-func (h *Handler) convertQueuedInputToSteering(
+// A click may race automatic promotion. Only the durable queue claim may
+// create a normal send. Never submit a copy of the queued message.
+func (h *Handler) sendIdleQueuedInput(ctx context.Context, input *models.ThreadInput, binding *pageintegration.Conversation) error {
+	switch {
+	case binding != nil:
+		integration, err := binding.Resolve(ctx)
+		if err != nil {
+			return err
+		}
+		if integration.Ref().Key() != binding.Page.Key() {
+			return persistence.ErrInputNotPending
+		}
+		return h.launchQueuedPageInput(ctx, *binding, input)
+	case input.Scope == models.ThreadInputScopeChat:
+		return h.startQueuedChatInput(ctx, *input)
+	default:
+		return h.startQueuedTaskThreadInput(h.workerSvc.TaskActivationContext(ctx), *input)
+	}
+}
+
+func (h *Handler) steerOrSendQueuedInput(
 	ctx context.Context,
 	input *models.ThreadInput,
 	expectedTurnID string,
 	findActiveExecution func() (*models.Execution, error),
 ) (*models.ThreadInput, error) {
+	if input.InputStatus == models.ThreadInputApplied {
+		return input, nil
+	}
+	if input.InputStatus != models.ThreadInputPending || input.InputMode != models.ThreadInputModeQueued {
+		return nil, echo.NewHTTPError(http.StatusConflict, "queued input is no longer pending")
+	}
+	expectedTurnID = strings.TrimSpace(expectedTurnID)
+	if expectedTurnID == "" {
+		return nil, echo.NewHTTPError(http.StatusBadRequest, "expected turn id is required")
+	}
+	if expectedTurnID != input.RunExecutionID {
+		return nil, echo.NewHTTPError(http.StatusConflict, "active turn changed")
+	}
+	var binding *pageintegration.Conversation
 	if input.Scope == models.ThreadInputScopeTask {
-		binding, done, err := h.beginPageSteering(ctx, input.TaskID)
+		var done func()
+		var err error
+		binding, done, err = h.beginPageSteering(ctx, input.TaskID)
 		if err != nil {
 			return nil, err
 		}
@@ -95,27 +128,36 @@ func (h *Handler) convertQueuedInputToSteering(
 	if err != nil {
 		return nil, echo.NewHTTPError(http.StatusInternalServerError, "failed to check active response")
 	}
-	if active == nil {
-		return nil, echo.NewHTTPError(http.StatusConflict, "no active response to steer")
-	}
-	expectedTurnID = strings.TrimSpace(expectedTurnID)
-	if expectedTurnID == "" {
-		return nil, echo.NewHTTPError(http.StatusBadRequest, "expected turn id is required")
-	}
-	steering, err := h.threadInputRepo.ConvertQueuedToSteering(ctx, input.ID, active.ID, expectedTurnID)
-	if err != nil {
-		if errors.Is(err, persistence.ErrInputNotPending) {
-			return nil, echo.NewHTTPError(http.StatusConflict, "queued input is no longer pending")
+	if active != nil {
+		if active.ID != expectedTurnID {
+			err = persistence.ErrActiveTurnChanged
+		} else {
+			var steering *models.ThreadInput
+			steering, err = h.threadInputRepo.ConvertQueuedToSteering(ctx, input.ID, active.ID, expectedTurnID)
+			if err == nil && steering != nil {
+				return steering, nil
+			}
 		}
-		if errors.Is(err, persistence.ErrNoActiveTurn) || errors.Is(err, persistence.ErrActiveTurnChanged) {
-			return nil, echo.NewHTTPError(http.StatusConflict, "active turn changed; refresh and queue the message instead")
-		}
-		return nil, echo.NewHTTPError(http.StatusInternalServerError, "failed to convert queued input")
 	}
-	if steering == nil {
+	if active == nil || errors.Is(err, persistence.ErrNoActiveTurn) {
+		claimCtx := persistence.WithQueueClaimGuard(ctx, input.ID, persistence.QueueClaimGuard{ExpectedTurnID: expectedTurnID})
+		err = h.sendIdleQueuedInput(claimCtx, input, binding)
+	}
+	// If another consumer won, acknowledge its send without starting another.
+	stored, readErr := h.threadInputRepo.GetByID(ctx, input.ID)
+	if readErr != nil {
+		return nil, readErr
+	}
+	if stored != nil && stored.InputStatus == models.ThreadInputApplied {
+		return stored, nil
+	}
+	if errors.Is(err, persistence.ErrActiveTurnChanged) {
+		return nil, echo.NewHTTPError(http.StatusConflict, "active turn changed; refresh and queue the message instead")
+	}
+	if err == nil || errors.Is(err, persistence.ErrInputNotPending) {
 		return nil, echo.NewHTTPError(http.StatusConflict, "queued input is no longer pending")
 	}
-	return steering, nil
+	return nil, err
 }
 
 func (h *Handler) ChatQueuedInputSteer(c echo.Context) error {
@@ -123,6 +165,9 @@ func (h *Handler) ChatQueuedInputSteer(c echo.Context) error {
 	steering, err := actQueuedChatSteer(h, h.actionCtx(c), a)
 	if err != nil {
 		return err
+	}
+	if steering.InputStatus == models.ThreadInputApplied {
+		return c.NoContent(http.StatusOK)
 	}
 	return render(c, http.StatusOK, components.ChatSteeringInputRow(steering.ID, steering.Content, steering.AttachmentSessionID != "", steering.AuthorName))
 }
@@ -132,6 +177,9 @@ func (h *Handler) TaskThreadQueuedInputSteer(c echo.Context) error {
 	steering, err := actQueuedTaskSteer(h, h.actionCtx(c), a)
 	if err != nil {
 		return err
+	}
+	if steering.InputStatus == models.ThreadInputApplied {
+		return c.NoContent(http.StatusOK)
 	}
 	return render(c, http.StatusOK, components.ChatSteeringInputRowForTask(steering.ID, steering.Content, steering.AttachmentSessionID != "", a.TaskID, steering.AuthorName))
 }
@@ -203,15 +251,19 @@ var actQueuedChatSteer = defineAction("chat.input.steer", ownQueuedSteer, func(h
 	if err != nil {
 		return nil, echo.NewHTTPError(http.StatusInternalServerError, "failed to load queued input")
 	}
-	if input == nil || input.InputStatus != models.ThreadInputPending || input.InputMode != models.ThreadInputModeQueued {
+	if input == nil || input.Scope != models.ThreadInputScopeChat {
 		return nil, echo.NewHTTPError(http.StatusConflict, "queued input is no longer pending")
 	}
 
-	steering, err := h.convertQueuedInputToSteering(ctx, input, input.RunExecutionID, func() (*models.Execution, error) {
+	expected := a.ExpectedTurnID
+	if expected == "" { // Older chat buttons did not include a turn ID.
+		expected = input.RunExecutionID
+	}
+	steering, err := h.steerOrSendQueuedInput(ctx, input, expected, func() (*models.Execution, error) {
 		return h.execRepo.FindLatestActiveChatExecution(ctx, input.ProjectID)
 	})
-	if err != nil {
-		return nil, err
+	if err != nil || steering.InputStatus == models.ThreadInputApplied {
+		return steering, err
 	}
 	if h.chatBroadcaster != nil {
 		h.publishChatEvent(events.ChatEvent{
@@ -239,16 +291,16 @@ var actQueuedTaskSteer = defineAction("thread.input.steer", ownQueuedSteer, func
 	if err != nil {
 		return nil, echo.NewHTTPError(http.StatusInternalServerError, "failed to load queued input")
 	}
-	if input == nil || input.TaskID != taskID || input.InputStatus != models.ThreadInputPending || input.InputMode != models.ThreadInputModeQueued {
+	if input == nil || input.TaskID != taskID || input.Scope != models.ThreadInputScopeTask {
 		return nil, echo.NewHTTPError(http.StatusConflict, "queued input is no longer pending")
 	}
 
 	expectedTurnID := a.ExpectedTurnID
-	steering, err := h.convertQueuedInputToSteering(ctx, input, expectedTurnID, func() (*models.Execution, error) {
+	steering, err := h.steerOrSendQueuedInput(ctx, input, expectedTurnID, func() (*models.Execution, error) {
 		return h.activeConversationTaskExecution(ctx, taskID)
 	})
-	if err != nil {
-		return nil, err
+	if err != nil || steering.InputStatus == models.ThreadInputApplied {
+		return steering, err
 	}
 	if h.broadcaster != nil {
 		h.broadcaster.Publish(events.TaskEvent{

@@ -253,7 +253,7 @@ func (h *Handler) ChatSend(c echo.Context) error {
 		return err
 	}
 	if q := out.Queued; q != nil {
-		return render(c, http.StatusOK, components.ChatQueuedInputRowOOB(q.ID, out.Message, "/chat/queued/"+q.ID+"/steer", q.AttachmentSessionID != "", q.AuthorName))
+		return render(c, http.StatusOK, components.ChatQueuedInputRowOOB(q.ID, out.Message, components.ChatQueuedSteerEndpoint(*q), q.AttachmentSessionID != "", q.AuthorName))
 	}
 	return render(c, http.StatusOK, templ.Join(components.ChatFollowupResponse(out.Message, out.Execution.ID, "chat-messages", "", false, out.Attachments, projectID, *out.Execution), components.ChatComposerActionButtonOOB("chat-form-primary-action", "/chat/stop?project_id="+projectID, true, out.Execution.ID)))
 }
@@ -633,9 +633,7 @@ func (h *Handler) ChatPendingInputs(c echo.Context) error {
 			pendingInputs = inputs
 		}
 	}
-	return render(c, http.StatusOK, components.ChatComposerQueuedInputRows(pendingInputs, func(input models.ThreadInput) string {
-		return "/chat/queued/" + input.ID + "/steer"
-	}))
+	return render(c, http.StatusOK, components.ChatComposerQueuedInputRows(pendingInputs, components.ChatQueuedSteerEndpoint))
 }
 
 // isImageFile checks if a filename has a common image extension supported by Anthropic's API
