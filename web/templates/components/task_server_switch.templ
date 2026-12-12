@@ -111,13 +111,15 @@ templ TaskServerSwitch(taskID, projectID string) {
      });
      const follow=(target)=>{
       const root=document.querySelector('[data-task-server-switch]');
+      // During a pending page change, the outgoing composer is still mounted.
+      if(window.openVibelyNavigationSelectionURL?.())return;
       if(!root||root._handoffInFlight||root._followingMove||target===root.dataset.taskId||localID(target)!==localID(root.dataset.taskId))return;
       if(!/^(?:r-[a-f0-9]{16}-)?[a-f0-9]{32}$/.test(target))return;
       preserveDraft(root,target);
       navigateMove(root,'/tasks/'+encodeURIComponent(target)+'?tab=chat','The task moved. Reopen its conversation to continue.');
      };
      window.addEventListener('sse-task-event',event=>{
-      if(!event.detail?.task_moved)return;
+      if(!event.detail?.task_moved||window.openVibelyNavigationSelectionURL?.())return;
       const root=document.querySelector('[data-task-server-switch]');
       if(root&&event.detail.task_id===root.dataset.taskId&&!root._handoffInFlight&&!root._followingMove){
        // Source-scoped subscribers see retirement, even when they do not
@@ -164,6 +166,7 @@ templ TaskServerSwitch(taskID, projectID string) {
      if(event.detail.elt!==form||destination===current)return;
      if(!modelsReady){event.preventDefault();return;}
      const input=form.querySelector('textarea[name="message"]');
+     event.detail.xhr._handoffGeneration=window.openVibelyNavigationGeneration?.();
      submittedText=input?.value||'';button.disabled=true;root._handoffInFlight=true;
      try{sessionStorage.setItem(pendingKey,JSON.stringify({destination,message:input?.value||''}));}catch(_){}
      notify('Moving task and code to '+(servers.find(s=>s.id===destination)?.name||currentName)+'…');
@@ -177,6 +180,8 @@ templ TaskServerSwitch(taskID, projectID string) {
      window._taskThreadDrafts=window._taskThreadDrafts||{};
      window._taskThreadDrafts['task-thread-draft-'+id]=accepted&&input?.value===submittedText?'':input?.value||'';
      if(accepted){try{sessionStorage.removeItem(pendingKey);}catch(_){} window._taskThreadDrafts['task-thread-draft-'+root.dataset.taskId]='';}
+     // Keep the acknowledgement and draft even if the user left during Send.
+     if(!root.isConnected|| (xhr._handoffGeneration!==undefined&&xhr._handoffGeneration!==window.openVibelyNavigationGeneration?.()))return;
      const transcript=document.getElementById('task-thread-messages'),tracker=window._taskThreadPageTracker;
      if(transcript){
       window._taskThreadScrollStates=window._taskThreadScrollStates||{};
