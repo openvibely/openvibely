@@ -249,7 +249,7 @@ func TestGPT63AstraBundledForBothOpenAIAuthMethods(t *testing.T) {
 	}
 	spec, ok := models.LookupModel(models.ProviderOpenAI, "gpt-6.3-astra")
 	require.True(t, ok)
-	require.Equal(t, models.PromptProfileCodexGPT62Astra, spec.PromptProfile)
+	require.Equal(t, models.PromptProfileCodexGPT63Astra, spec.PromptProfile)
 	require.True(t, spec.GPT6Workflow)
 	require.True(t, spec.SupportsNativeCompaction)
 	require.True(t, spec.SupportsResponsesWebSearch)
