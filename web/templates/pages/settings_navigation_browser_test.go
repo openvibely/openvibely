@@ -19,6 +19,7 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	var workspaceRequests atomic.Int32
 	var failWorkspace atomic.Bool
+	var failAppearance atomic.Bool
 	var serverAttempts atomic.Int32
 	var threadDeleted atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -44,6 +45,10 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		case "/shortcuts":
 			content = ShortcutsContent()
 		case "/themes":
+			if failAppearance.Swap(false) {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			content = ThemesContent(nil)
 		case "/providers", "/agents", "/skills", "/channels":
 			content = templ.Raw(`<div id="` + r.URL.Path[1:] + `-container">Configuration</div>`)
@@ -86,6 +91,50 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		}
 	}))
 	defer server.Close()
+	for _, section := range []string{"layout", "chat"} {
+		t.Run("retry-"+section, func(t *testing.T) {
+			runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=first", "settings-retry-"+section, func(b *composerFocusCDP) {
+				b.waitFor("workspace ready", `String(document.readyState==='complete' && !!window.workspaceNavigation)`, "true")
+				want := "/themes?project_id=first#" + section
+				failAppearance.Store(true)
+				block := func(urls ...string) {
+					b.call("Network.setBlockedURLs", map[string]any{"urls": append([]string{}, urls...)}, nil)
+				}
+				b.call("Network.enable", map[string]any{}, nil)
+				if section == "chat" {
+					block("*/themes?*")
+				}
+				b.evaluate(`localStorage.setItem('openvibely.lastSettingsSection','/themes#` + section + `');document.querySelector('[data-settings-entry]').click();'open'`)
+				retry := func(message string) {
+					b.waitFor("retry available", `String(!document.querySelector('.htmx-settling') && !!document.querySelector('[data-page-load-error] button:enabled'))`, "true")
+					b.waitFor("failure status", `document.querySelector('[data-page-load-error] span').textContent`, message)
+					if got := b.evaluate(`location.pathname+location.search+location.hash`); got != want {
+						t.Fatalf("%s destination = %q, want %q", message, got, want)
+					}
+					b.evaluate(`window.lastError=document.querySelector('[data-page-load-error]');lastError.querySelector('button').click();'retry'`)
+					b.waitFor("error replaced", `String(!lastError.isConnected)`, "true")
+				}
+				b.waitFor("first error", `String(!!document.querySelector('[data-page-load-error]'))`, "true")
+				depth := b.evaluate(`String(history.length)`)
+				if section == "chat" {
+					block()
+					retry("Connection failed")
+					retry("HTTP 503")
+				} else {
+					block("*/themes?*")
+					retry("HTTP 503")
+					block()
+					retry("Connection failed")
+				}
+				b.waitFor("settings settled", `String(!!document.getElementById('themes-container') && !document.querySelector('.htmx-settling'))`, "true")
+				if got := b.evaluate(`location.pathname+location.search+location.hash`); got != want {
+					t.Fatalf("retried destination = %q, want %q", got, want)
+				}
+				b.waitFor("selected section", `document.querySelector('[data-settings-section]:not([hidden])').dataset.settingsSection`, section)
+				b.waitFor("no duplicate history", `String(history.length)`, depth)
+			})
+		})
+	}
 	runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id=first", "settings-chat-autosave", func(b *composerFocusCDP) {
 		b.waitFor("chat ready", `String(document.readyState==='complete' && !!document.getElementById('message-input'))`, "true")
 		b.evaluate(`window.draftInput=document.getElementById('message-input');draftInput.value='First draft';draftInput.dispatchEvent(new Event('input',{bubbles:true}));'typed'`)
