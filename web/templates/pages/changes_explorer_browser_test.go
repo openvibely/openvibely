@@ -382,9 +382,19 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.waitFor("explorer loads final partial page", `String(document.querySelectorAll('[data-explorer-path]').length===352)`, "true")
 		b.evaluate(`var input=document.querySelector('.explorer-search');input.value='extra349';input.dispatchEvent(new Event('input'));'search unloaded file'`)
 		b.waitFor("search beyond old limit", `String(document.querySelectorAll('[data-explorer-path]').length===1 && !!document.querySelector('[data-explorer-path="zextra349.txt"]'))`, "true")
-		b.evaluate(`document.querySelector('[data-explorer-path="zextra349.txt"]').click();'open distant file'`)
-		b.waitFor("distant file loads", `String(!!document.querySelector('#diff-file-351 .diff-line-content, #diff-file-split-351 .diff-line-content'))`, "true")
-		b.waitFor("navigation leaves intervening files unloaded", `String(document.querySelectorAll('#diff-viewer .diff-file-card').length<40 && document.querySelectorAll('#diff-viewer .diff-file-slot').length>300)`, "true")
+		// Refreshes retain previously visited cards. Measure only the jump from
+		// index 330 to 351, including any prefetch around the destination.
+		b.waitFor("previous file loads settled", `String(!document.querySelector('#diff-viewer .diff-file-slot[aria-busy="true"]'))`, "true")
+		b.evaluate(`var loadedCards=()=>Array.from(document.querySelectorAll('#diff-viewer .diff-file-card'),card=>card.id);
+			var beforeJump=new Set(loadedCards());
+			document.querySelector('[data-explorer-path="zextra349.txt"]').click();'open distant file'`)
+		b.waitFor("distant file loads", `String(!!document.querySelector('#diff-file-351 .diff-line-content, #diff-file-split-351 .diff-line-content') && !document.querySelector('#diff-viewer .diff-file-slot[aria-busy="true"]'))`, "true")
+		if got := b.evaluate(`(()=>{
+			const added=loadedCards().filter(id=>!beforeJump.has(id));
+			return added.length<21 && added.every(id=>Number(id.split('-').pop())>=300) ? 'ok' : JSON.stringify(added);
+		})()`); got != "ok" {
+			t.Fatalf("unexpected cards loaded by jump to file 351: %s", got)
+		}
 		for _, mode := range []string{"split", "inline"} {
 			b.evaluate(fmt.Sprintf(`switchDiffView(%q,false);window.setChangesExplorerSearch('extra349');var result=document.querySelector('[data-explorer-path="zextra349.txt"]');result.focus();result.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));result.click();'navigate short final file'`, mode))
 			b.waitFor(mode+" final file loaded", `String(!!document.querySelector('#diff-content-`+mode+` [id$="-351"] .diff-line-content'))`, "true")
