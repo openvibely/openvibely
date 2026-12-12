@@ -317,6 +317,15 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.evaluate(`_updateDiffViewer('');'many files'`)
 		b.waitFor("explorer first page", `String(document.querySelector('#diff-viewer').dataset.fileCount==='352' && document.querySelectorAll('[data-explorer-path]').length===100)`, "true")
 		b.waitFor("distant files remain lightweight", `String(document.querySelectorAll('#diff-viewer .diff-file-card').length<30 && document.querySelectorAll('#diff-viewer .diff-file-slot').length>300)`, "true")
+		b.evaluate(`var folderRow=()=>document.querySelector('[data-folder="src/"] > summary');
+			var folderOffset=()=>folderRow().getBoundingClientRect().top-document.getElementById('changes-explorer-mobile').getBoundingClientRect().top;
+			folderRow().focus();var originalOffset=folderOffset();'focus first folder'`)
+		explorerDiff.Store(&expandedDiff)
+		b.evaluate(`_updateDiffViewer('');'insert 125 files before the focused folder'`)
+		b.waitFor("folder keeps focus and position beyond the first page", `String(document.querySelector('#diff-viewer').dataset.fileCount==='477' && document.activeElement===folderRow() && Math.abs(folderOffset()-originalOffset)<1)`, "true")
+		explorerDiff.Store(&largeDiff)
+		b.evaluate(`_updateDiffViewer('');'return folder to first page'`)
+		b.waitFor("folder keeps focus and position on return", `String(document.querySelector('#diff-viewer').dataset.fileCount==='352' && document.activeElement===folderRow() && Math.abs(folderOffset()-originalOffset)<1)`, "true")
 		// Rebuild and focus before the pending syncPosition frame can run.
 		b.evaluate(`window.setChangesExplorerSearch('');var explorerHost=document.querySelector('.changes-explorer').parentElement;var focusedFile=document.querySelectorAll('[data-explorer-path]')[99];var originalFolder=document.querySelector('.changes-explorer details');focusedFile.focus();'focus last file to scroll to next page'`)
 		b.waitFor("mobile explorer loads next page on scroll", `String(document.querySelectorAll('[data-explorer-path]').length===200 && explorerHost.scrollTop>0)`, "true")
