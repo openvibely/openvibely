@@ -30,9 +30,12 @@ func (c LLMConfig) DiscoveryEfforts() ([]string, bool) {
 	}
 	efforts := make([]string, 0, len(m.ReasoningEfforts))
 	for _, e := range m.ReasoningEfforts {
-		if c.Provider != ProviderOpenAI || e != "ultra" {
-			efforts = append(efforts, e)
+		// These Codex modes need orchestration beyond a fixed reasoning effort.
+		// Do not expose them until the corresponding execution modes are supported.
+		if c.Provider == ProviderOpenAI && (e == "ultra" || e == "persistent") {
+			continue
 		}
+		efforts = append(efforts, e)
 	}
 	return efforts, true
 }
