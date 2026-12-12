@@ -44,7 +44,7 @@ func WithServerDisplay(ctx context.Context, lookup func(string) ServerDisplay) c
 func projectServerDisplay(ctx context.Context, projectID string) ServerDisplay {
 	server, _, remote := remoteid.Split(projectID)
 	if !remote {
-		return ServerDisplay{Name: "This computer"}
+		return ServerDisplay{Name: "Local"}
 	}
 	if lookup, ok := ctx.Value(serverDisplayKey{}).(func(string) ServerDisplay); ok {
 		return lookup(server)

@@ -17,12 +17,12 @@ func TestTaskMachineRows(t *testing.T) {
 	tasks := []models.Task{{ID: "a", ProjectID: "local", Title: "Local task"}, {ID: "b", ProjectID: remote, Title: "Remote task"}}
 	for _, scope := range []string{"local", "__repo_group", models.AllProjectsID} {
 		var out strings.Builder
-		err := TaskListPanelContentWithProjects(scope, []TaskListGroup{{Label: "Active", Tasks: tasks}}, map[string]string{"local": "Foo · This computer", remote: "Foo · oldmac"}).Render(ctx, &out)
+		err := TaskListPanelContentWithProjects(scope, []TaskListGroup{{Label: "Active", Tasks: tasks}}, map[string]string{"local": "Foo · Local", remote: "Foo · oldmac"}).Render(ctx, &out)
 		if err != nil {
 			t.Fatal(err)
 		}
 		s := out.String()
-		if strings.Contains(s, `data-tip="This computer"`) || strings.Count(s, `class="task-machine-badge"`) != 1 {
+		if strings.Contains(s, `data-tip="Local"`) || strings.Count(s, `class="task-machine-badge"`) != 1 {
 			t.Fatal("only remote tasks should have machine badges")
 		}
 		for _, want := range []string{`data-tip="oldmac"`, `M3 19l18 0`, `tabindex="0"`} {
@@ -75,7 +75,7 @@ func TestTaskCardMachineBadges(t *testing.T) {
 	server := "0123456789abcdef"
 	remote := remoteid.ID(server, "project")
 	ctx := WithTaskMachines(context.Background(), map[string]TaskMachine{server: {Name: "oldmac", Kind: "laptop", Icon: "spider"}})
-	ctx = templateui.WithProjectNames(ctx, []models.Project{{ID: "local", Name: "Foo · This computer"}, {ID: remote, Name: "Foo · oldmac"}})
+	ctx = templateui.WithProjectNames(ctx, []models.Project{{ID: "local", Name: "Foo · Local"}, {ID: remote, Name: "Foo · oldmac"}})
 	var icon strings.Builder
 	if err := ServerIcon("spider", "server").Render(ctx, &icon); err != nil {
 		t.Fatal(err)
@@ -87,7 +87,7 @@ func TestTaskCardMachineBadges(t *testing.T) {
 				t.Fatal(err)
 			}
 			s := out.String()
-			if strings.Contains(s, "This computer") || strings.Contains(s, "Foo ·") {
+			if strings.Contains(s, "Local") || strings.Contains(s, "Foo ·") {
 				t.Fatal("redundant server label on card")
 			}
 			if strings.Contains(s, "data-project-label") != (scope == models.AllProjectsID) {

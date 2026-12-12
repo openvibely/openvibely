@@ -51,10 +51,10 @@ func TestTwoClonesOnOneMachineShareATab(t *testing.T) {
 	got := groupSharedProjects(local, nil)
 	require.Len(t, got, 1)
 	require.True(t, got[0].Combined())
-	require.Equal(t, "This computer", got[0].Machines())
+	require.Equal(t, "Local", got[0].Machines())
 	options := sharedMemberOptions(got[0])
-	require.Equal(t, "Foo · This computer ("+filepath.Join("~", "src", "foo")+")", options[0].Name)
-	require.Equal(t, "Foo · This computer ("+filepath.Join("~", "src", "foo2")+")", options[1].Name)
+	require.Equal(t, "Foo · Local ("+filepath.Join("~", "src", "foo")+")", options[0].Name)
+	require.Equal(t, "Foo · Local ("+filepath.Join("~", "src", "foo2")+")", options[1].Name)
 }
 
 func TestTabIDMapsCopiesToTheirRepositoryTab(t *testing.T) {

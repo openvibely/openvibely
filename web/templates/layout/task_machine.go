@@ -30,7 +30,7 @@ func WithTaskMachineLoader(ctx context.Context, load func() map[string]TaskMachi
 func taskMachine(ctx context.Context, projectID string) TaskMachine {
 	server, _, remote := remoteid.Split(projectID)
 	if !remote {
-		return TaskMachine{Name: "This computer", Kind: machinetype.Local()}
+		return TaskMachine{Name: "Local", Kind: machinetype.Local()}
 	}
 	if machines, ok := ctx.Value(taskMachinesKey{}).(func() map[string]TaskMachine); ok {
 		if m, found := machines()[server]; found {

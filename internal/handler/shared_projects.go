@@ -14,7 +14,7 @@ import (
 	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
-const thisComputer = "This computer"
+const localMachineName = "Local"
 
 // groupSharedProjects groups every project with a repository by repo key, so
 // one repository has one tab however many copies are reachable.
@@ -34,7 +34,7 @@ func groupSharedProjects(local []models.ProjectAPIItem, servers []layout.RemoteS
 		p.Members = append(p.Members, m)
 	}
 	for _, p := range local {
-		add(p.RepoKey, layout.SharedMember{ID: p.ID, Name: p.Name, Machine: thisComputer, Path: p.RepoPath})
+		add(p.RepoKey, layout.SharedMember{ID: p.ID, Name: p.Name, Machine: localMachineName, Path: p.RepoPath})
 	}
 	for _, server := range servers {
 		for _, p := range server.Projects {
@@ -112,7 +112,7 @@ func sharedMemberOptions(p layout.SharedProject) []models.Project {
 		name := m.Name + " · " + m.Machine
 		if perMachine[m.Machine] > 1 && m.Path != "" {
 			path := m.Path
-			if m.Machine == thisComputer && home != "" {
+			if m.Machine == localMachineName && home != "" {
 				if rest, ok := strings.CutPrefix(path, home); ok && (rest == "" || strings.HasPrefix(rest, string(filepath.Separator))) {
 					path = "~" + rest
 				}

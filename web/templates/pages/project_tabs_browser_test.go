@@ -772,7 +772,7 @@ func TestBrowserFunctional_CombinedTabMenuOpensEachCopysSettings(t *testing.T) {
 			return
 		}
 		ctx := layout.WithUIPreferences(layout.WithDesktopMode(context.Background(), true), layout.UIPreferences{PinnedProjectIDs: []string{"b", tab}})
-		ctx = layout.WithSharedProjects(ctx, []layout.SharedProject{{ID: tab, Name: "Foo", Members: []layout.SharedMember{{ID: "a", Name: "Foo", Machine: "This computer"}, {ID: remote, Name: "Foo", Machine: "Pi"}}}})
+		ctx = layout.WithSharedProjects(ctx, []layout.SharedProject{{ID: tab, Name: "Foo", Members: []layout.SharedMember{{ID: "a", Name: "Foo", Machine: "Local"}, {ID: remote, Name: "Foo", Machine: "Pi"}}}})
 		if err := layout.Base("Tasks", []models.Project{{ID: "a", Name: "Foo"}, {ID: "b", Name: "Bar"}}, "b").Render(ctx, w); err != nil {
 			t.Error(err)
 		}
@@ -785,7 +785,7 @@ func TestBrowserFunctional_CombinedTabMenuOpensEachCopysSettings(t *testing.T) {
 		}
 		visibleItems := `document.getElementById('project-tab-menu').matches(':popover-open') && Array.from(document.querySelectorAll('#project-tab-menu [role=menuitem]:not([hidden])')).map(i=>i.textContent).join('|')`
 		openMenu(tab)
-		b.waitFor("one item per copy", visibleItems, "Settings · This computer|Settings · Pi")
+		b.waitFor("one item per copy", visibleItems, "Settings · Local|Settings · Pi")
 		b.click(`[data-project-settings-copy="` + remote + `"]`)
 		b.waitFor("Pi copy settings", `document.getElementById('settings-project')?.textContent || ''`, "/projects/"+remote+"/edit")
 		openMenu("b")
