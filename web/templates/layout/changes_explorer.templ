@@ -108,6 +108,9 @@ templ ChangesExplorerScript() {
                 } else clickedFile = null;
             }
             if (selected === files[current].path && !treeNeedsReveal) return;
+            // A newly focused row has already scrolled the rebuilt tree. Moving
+            // it back now can hide the pagination marker before it is observed.
+            var keepFocusInView = treeNeedsReveal && tree.contains(document.activeElement);
             treeNeedsReveal = false;
             selected = files[current].path; save();
             var query = search.value.trim().toLowerCase();
@@ -120,7 +123,7 @@ templ ChangesExplorerScript() {
             for (var parent = row.parentElement; parent && parent !== tree; parent = parent.parentElement) {
                 if (parent.tagName === 'DETAILS') parent.open = true;
             }
-            if (scrollHost && scrollHost.clientHeight) {
+            if (!keepFocusInView && scrollHost && scrollHost.clientHeight) {
                 var bounds = scrollHost.getBoundingClientRect(), rect = row.getBoundingClientRect();
                 // Scroll only the tree, leaving the diff position and focus alone.
                 if (rect.top < bounds.top) scrollHost.scrollTop += rect.top - bounds.top;
