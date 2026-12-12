@@ -18,9 +18,11 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
 
@@ -324,7 +326,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.Equal(t, imported.WorktreePath, path)
 	// Existing transport-qualified URLs load the destination directly.
 	route := httptest.NewRecorder()
-	assertHandoffEvent(t, remoteEvents, events.TaskBoardUpdated, task.ID)
+	require.True(t, assertHandoffEvent(t, remoteEvents, events.TaskBoardUpdated, task.ID).TaskMoved)
 	e.ServeHTTP(route, serversRequest(http.MethodGet, "/tasks/"+result.TaskID+"/owner-check", nil))
 	require.Equal(t, 200, route.Code, route.Body.String())
 	require.Equal(t, result.TaskID, route.Body.String())
@@ -580,7 +582,16 @@ func moveRequest(t *testing.T, h *Handler, ctx context.Context, taskID, serverID
 }
 
 func TestTaskMoveSingleSendFromRemoteToLocal(t *testing.T) {
-	h, e := setupHubHandler(t)
+	hub := &remote.Hub{}
+	stores := remote.Wrap(teststores.New(t).Stores, &remote.Router{Hub: hub})
+	env := wireTestHandler(t, stores, testHandlerOptions{})
+	h, e := env.Handler, env.Echo
+	h.SetRemote(hub, nil)
+	t.Cleanup(hub.Shutdown)
+	request := serversRequest
+	serversRequest := func(method, target string, form url.Values) *http.Request {
+		return request(method, target, form).WithContext(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID}))
+	}
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	previous := uploadsDir
 	uploadsDir = t.TempDir()
@@ -657,6 +668,28 @@ func TestTaskMoveSingleSendFromRemoteToLocal(t *testing.T) {
 	turns, err := h.execRepo.ListByTaskChronological(ctx, task.ID)
 	require.NoError(t, err)
 	require.Len(t, turns, 2)
+	h.SetProjectAccessService(service.NewProjectAccessService(stores.ProjectAccess))
+	// Another window still has the old remote URL, including its polling URLs.
+	for _, suffix := range []string{"", "/detail-status", "/thread", "/thread/pending-inputs"} {
+		for _, htmx := range []bool{false, true} {
+			req := serversRequest(http.MethodGet, "/tasks/"+remoteid.ID(sid, task.ID)+suffix, nil)
+			if htmx {
+				req.Header.Set("HX-Request", "true")
+			} else {
+				req.Header.Del("HX-Request")
+			}
+			response := httptest.NewRecorder()
+			e.ServeHTTP(response, req)
+			if htmx {
+				require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+				require.Equal(t, "/tasks/"+task.ID+"?tab=chat", response.Header().Get("X-Task-Location"))
+				require.Equal(t, "none", response.Header().Get("HX-Reswap"))
+			} else {
+				require.Equal(t, http.StatusFound, response.Code, response.Body.String())
+				require.Equal(t, "/tasks/"+task.ID+"?tab=chat", response.Header().Get("Location"))
+			}
+		}
+	}
 	// Retrying the old transport address never admits the prompt twice.
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"message": {"Continue locally"}, "server_id": {"local"}, "agent_id": {agent.ID}}))
@@ -678,7 +711,7 @@ func TestTaskMoveCheckoutRejectsUnrelatedBranchLocation(t *testing.T) {
 	require.ErrorContains(t, err, "outside this task's worktrees")
 }
 
-func assertHandoffEvent(t *testing.T, sub events.Subscriber, kind events.TaskEventType, taskID string) {
+func assertHandoffEvent(t *testing.T, sub events.Subscriber, kind events.TaskEventType, taskID string) events.TaskEvent {
 	t.Helper()
 	timeout := time.NewTimer(3 * time.Second)
 	defer timeout.Stop()
@@ -690,7 +723,7 @@ func assertHandoffEvent(t *testing.T, sub events.Subscriber, kind events.TaskEve
 			}
 			if event.Type == kind && event.TaskID == taskID {
 				require.NotEmpty(t, event.ProjectID)
-				return
+				return event
 			}
 		case <-timeout.C:
 			t.Fatalf("missing %s event for task %s", kind, taskID)

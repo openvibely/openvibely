@@ -17,6 +17,31 @@ templ TaskServerSwitch(taskID, projectID string) {
       return before?.(oldNode,newNode);
      };
     }
+    // Moves made in another window arrive through the existing task event stream.
+    // Resolve elements at delivery time; full navigation replaces the composer.
+    if(!window._taskMoveLocationBound){
+     window._taskMoveLocationBound=true;
+     const localID=id=>String(id||'').replace(/^r-[a-f0-9]{16}-/,'');
+     const follow=(target)=>{
+      const root=document.querySelector('[data-task-server-switch]');
+      if(!root||root._handoffInFlight||root._followingMove||target===root.dataset.taskId||localID(target)!==localID(root.dataset.taskId))return;
+      if(!/^(?:r-[a-f0-9]{16}-)?[a-f0-9]{32}$/.test(target))return;
+      const input=root.closest('form')?.querySelector('textarea[name="message"]');
+      window._taskThreadDrafts=window._taskThreadDrafts||{};
+      window._taskThreadDrafts['task-thread-draft-'+target]=input?.value||'';
+      root._followingMove=true;
+      Promise.resolve(window.openVibelyNavigate?.('/tasks/'+encodeURIComponent(target)+'?tab=chat')).catch(()=>{
+       root._followingMove=false;
+       window.showToast?.('The task moved. Reopen its conversation to continue.','info');
+      });
+     };
+     window.addEventListener('sse-task-event',event=>{if(event.detail?.task_moved)follow(event.detail.task_id);});
+     document.body.addEventListener('htmx:afterRequest',event=>{
+      const location=event.detail?.xhr?.getResponseHeader?.('X-Task-Location');
+      const match=location?.match(/^\/tasks\/([^?]+)\?tab=chat$/);
+      if(match)follow(decodeURIComponent(match[1]));
+     });
+    }
     const root=document.querySelector('[data-task-server-switch]');if(!root||root._taskServerSwitchBound)return;root._taskServerSwitchBound=true;
     const form=root.closest('form'),button=form?.querySelector('[data-composer-server]');if(!button)return;
     const field=root.querySelector('[name="server_id"]'), options=button.parentElement.querySelector('.chat-custom-select-options');
@@ -50,12 +75,12 @@ templ TaskServerSwitch(taskID, projectID string) {
      if(event.detail.elt!==form||destination===current)return;
      if(!modelsReady){event.preventDefault();return;}
      const input=form.querySelector('textarea[name="message"]');
-     submittedText=input?.value||'';button.disabled=true;
+     submittedText=input?.value||'';button.disabled=true;root._handoffInFlight=true;
      try{sessionStorage.setItem(pendingKey,JSON.stringify({destination,message:input?.value||''}));}catch(_){}
      notify('Moving task and code to '+(servers.find(s=>s.id===destination)?.name||currentName)+'…');
     });
     form.addEventListener('htmx:afterRequest',event=>{
-     if(event.detail.elt!==form)return;button.disabled=false;
+     if(event.detail.elt!==form)return;button.disabled=false;root._handoffInFlight=false;
      const xhr=event.detail.xhr,url=xhr?.getResponseHeader('X-Task-Handoff-URL');if(!url)return;
      const accepted=xhr.getResponseHeader('X-Task-Handoff-Accepted')==='true';
      const id=decodeURIComponent(url.split('/tasks/')[1].split('?')[0]);

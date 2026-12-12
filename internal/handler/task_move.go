@@ -207,7 +207,7 @@ var actImportTaskMove = defineAction("task.move.import", func(h *Handler, ctx co
 		return result, statusErr(http.StatusBadRequest, err.Error())
 	}
 	if h.broadcaster != nil {
-		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: result.TaskID, ProjectID: a.ProjectID})
+		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: result.TaskID, ProjectID: a.ProjectID, TaskMoved: true})
 	}
 	applog.Infof("[task-handoff] stage=destination-import task=%s transfer=%s completed=true", result.TaskID, a.TransferID)
 	return result, nil
