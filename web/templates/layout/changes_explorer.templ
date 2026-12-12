@@ -250,21 +250,32 @@ templ ChangesExplorerScript() {
             if (!files.some(function(f) { return f.path === selected; })) selected = files.length ? files[0].path : '';
             if (signatureChanged || !tree.childElementCount) {
                 var focused = tree.contains(document.activeElement) ? document.activeElement : null;
+                var activeTree = treeIsActive();
                 var top = host && host.scrollTop;
+                // Only anchor a visible row. The user may have scrolled away
+                // from keyboard focus without moving it to another file.
+                var offset = null;
+                if (activeTree && host && focused) {
+                    var bounds = host.getBoundingClientRect(), rect = focused.getBoundingClientRect();
+                    if (rect.bottom > bounds.top && rect.top < bounds.bottom) offset = rect.top - bounds.top;
+                }
                 // Insertions can push the focused file onto the next page.
                 if (focused && focused.dataset.explorerPath) includePathPage(focused.dataset.explorerPath);
-                var activeTree = treeIsActive();
                 render();
                 var target = null;
                 if (focused) {
                     target = focused.matches('summary')
                         ? tree.querySelector('[data-folder="' + CSS.escape(focused.parentElement.dataset.folder) + '"] > summary')
                         : tree.querySelector('[data-explorer-path="' + CSS.escape(focused.dataset.explorerPath) + '"]');
-                    if (target) target.focus({preventScroll:true});
                 }
+                if (activeTree && host) {
+                    if (target && offset !== null) {
+                        host.scrollTop += target.getBoundingClientRect().top - host.getBoundingClientRect().top - offset;
+                    } else host.scrollTop = top;
+                }
+                if (target) target.focus({preventScroll:true});
                 navigatingTree = activeTree;
                 focusAtDiffInput = activeTree ? null : target;
-                if (activeTree && host) host.scrollTop = top;
             }
             applySelection(changed);
             document.dispatchEvent(new CustomEvent('changes-explorer-ready'));
