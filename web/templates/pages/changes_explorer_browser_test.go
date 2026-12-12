@@ -222,6 +222,17 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		edited.Store(true)
 		b.evaluate(`_updateDiffViewer('final');_updateDiffViewer('final');'final update during draft'`)
 		b.waitFor("final update retained without disturbing draft", `String(document.getElementById('changes-content')._diffRefreshState.dirty && !document.getElementById('changes-content')._diffRefreshState.pending && document.getElementById('diff-viewer').dataset.diffRevision===window.beforeDiffRevision && document.querySelector('.review-comment-form textarea').value==='Keep review draft')`, "true")
+		for _, back := range []string{"Settings Back", "browser Back"} {
+			b.evaluate(`localStorage.setItem('openvibely.lastSettingsSection','/themes#themes');document.querySelector('.sidebar-aside [data-settings-entry]').click();'settings during review'`)
+			b.waitFor("settings during review", `String(!!document.getElementById('themes-container') && !document.querySelector('.htmx-settling'))`, "true")
+			if back == "Settings Back" {
+				b.click(`#appearance-settings-nav [data-settings-back]`)
+			} else {
+				b.evaluate(`history.back();'return to review'`)
+			}
+			b.waitFor(back+" returns to review", `String(location.pathname==='/tasks/explorer-task' && !document.getElementById('settings-content') && !!document.querySelector('#diff-file-0 tr.diff-review-line') && !document.querySelector('.htmx-settling'))`, "true")
+			b.waitFor(back+" preserves inline comment", `document.querySelector('#diff-file-0 .review-comment-form textarea')?.value || ''`, "Keep review draft")
+		}
 		b.evaluate(`document.querySelector('.review-cancel-btn').click();'cancel draft'`)
 		b.waitFor("final update resumes after cancel", `String(document.getElementById('diff-viewer').dataset.diffRevision!==window.beforeDiffRevision && !document.getElementById('changes-content')._diffRefreshState.cleanup)`, "true")
 		b.waitFor("unchanged body preserved", `String(document.getElementById('diff-body-0')===window.retainedDiffBody)`, "true")
