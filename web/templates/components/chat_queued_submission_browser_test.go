@@ -217,6 +217,7 @@ window.addEventListener('load', async () => {
     await clickSteer('live');
     window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_input_queued', task_id:'task', pending_input_id:'waiting-live'}}));
     const replayRow = document.getElementById('thread-input-waiting').cloneNode(true);
+    const waitingHTML = replayRow.outerHTML;
     const original = new Map();
     function rememberDisabled(id) {
       const button = steer(id);
@@ -340,11 +341,22 @@ window.addEventListener('load', async () => {
     window.fetch = originalFetch;
     if (reconnectReads !== 2) throw Error('Expected one fresh queue request after live events, got ' + reconnectReads);
     await clickSteer('waiting');
-    // A worker becomes available after a follow-up and its queue are already displayed.
+    // Promotion changes the turn before the worker is ready. The queue still
+    // returns a disabled row until the running event triggers a fresh lookup.
     const waiting = steer('waiting');
-    waiting.setAttribute('hx-post', '/tasks/task/thread/queued/waiting/steer?expected_turn_id=');
-    waiting.disabled = true;
+    waiting.setAttribute('hx-post', '/tasks/task/thread/queued/waiting/steer?expected_turn_id=previous');
+    const lookupDone = new Promise(resolve => {
+      window.fetch = (url, options) => {
+        if (!String(url).includes('/thread/pending-inputs')) return originalFetch(url, options);
+        setTimeout(resolve, 0);
+        return Promise.resolve(new Response(waitingHTML));
+      };
+    });
+    start('current');
     rememberDisabled('waiting');
+    await lookupDone;
+    window.fetch = originalFetch;
+    if (!waiting.disabled) throw Error('Steer enabled before worker admission');
     window.dispatchEvent(new CustomEvent('sse-task-event', {detail:{type:'task_thread_execution_running', task_id:'task', exec_id:'current'}}));
     await verifyEnabled('waiting');
     document.body.dataset.testResult = 'pass';

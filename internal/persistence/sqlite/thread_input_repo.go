@@ -45,7 +45,9 @@ func defaultThreadTaskJSON(raw string) string {
 	return raw
 }
 
-const threadInputSelectColumns = `id, scope, project_id, COALESCE(task_id, ''), COALESCE(run_execution_id, ''), COALESCE(agent_config_id, ''), input_mode, input_status, COALESCE(turn_id, ''), COALESCE(expected_turn_id, ''), content, COALESCE(attachment_session_id, ''), queue_position, COALESCE(chat_mode, ''), reasoning_effort, service_tier, COALESCE(source, ''), COALESCE(origin_agent, ''), COALESCE(retry_source_execution_id, ''), COALESCE(telegram_chat_id, 0), COALESCE(slack_team_id, ''), COALESCE(slack_channel_id, ''), COALESCE(slack_thread_ts, ''), COALESCE(slack_user_id, ''), COALESCE(email_from, ''), COALESCE(email_message_id, ''), COALESCE(email_references, ''), COALESCE(email_subject, ''), COALESCE(email_session_key, ''), COALESCE(discord_channel_id, ''), COALESCE(discord_thread_id, ''), COALESCE(discord_message_id, ''), COALESCE(discord_user_id, ''), COALESCE(x_account_id, ''), COALESCE(x_conversation_id, ''), COALESCE(x_reply_to_tweet_id, ''), COALESCE(x_user_id, ''), COALESCE(x_username, ''), created_at, updated_at, applied_at, author_user_id, author_name, goal_id, telegram_user_id`
+const threadInputSelectColumns = threadInputIdentityColumns + `COALESCE(run_execution_id, '')` + threadInputDetailColumns
+const threadInputIdentityColumns = `id, scope, project_id, COALESCE(task_id, ''), `
+const threadInputDetailColumns = `, COALESCE(agent_config_id, ''), input_mode, input_status, COALESCE(turn_id, ''), COALESCE(expected_turn_id, ''), content, COALESCE(attachment_session_id, ''), queue_position, COALESCE(chat_mode, ''), reasoning_effort, service_tier, COALESCE(source, ''), COALESCE(origin_agent, ''), COALESCE(retry_source_execution_id, ''), COALESCE(telegram_chat_id, 0), COALESCE(slack_team_id, ''), COALESCE(slack_channel_id, ''), COALESCE(slack_thread_ts, ''), COALESCE(slack_user_id, ''), COALESCE(email_from, ''), COALESCE(email_message_id, ''), COALESCE(email_references, ''), COALESCE(email_subject, ''), COALESCE(email_session_key, ''), COALESCE(discord_channel_id, ''), COALESCE(discord_thread_id, ''), COALESCE(discord_message_id, ''), COALESCE(discord_user_id, ''), COALESCE(x_account_id, ''), COALESCE(x_conversation_id, ''), COALESCE(x_reply_to_tweet_id, ''), COALESCE(x_user_id, ''), COALESCE(x_username, ''), created_at, updated_at, applied_at, author_user_id, author_name, goal_id, telegram_user_id`
 
 func scanThreadInput(scanner interface {
 	Scan(dest ...interface{}) error
@@ -496,7 +498,12 @@ func (r *ThreadInputRepo) ListPendingForTask(ctx context.Context, taskID string)
 	// These rows have been sent to the provider but not yet committed; the SSE applied event already
 	// removed them from the composer UI at prepare time. Ambiguous deliveries become visible after
 	// their execution stops so the user can resolve them without risking an automatic replay.
-	inputs, err := r.list(ctx, `WHERE task_id = ? AND input_status = 'pending' AND NOT (
+	// Promotion retargets the stored guard immediately. Only expose it to the
+	// composer once the worker wait ends. Finished turns still allow send fallback.
+	const columns = threadInputIdentityColumns + `CASE WHEN input_mode = 'queued' AND EXISTS (
+		SELECT 1 FROM executions e WHERE e.id = thread_inputs.run_execution_id AND e.status = 'queued'
+	) THEN '' ELSE COALESCE(run_execution_id, '') END` + threadInputDetailColumns
+	inputs, err := listThreadInputs(ctx, r.db, columns, `WHERE task_id = ? AND input_status = 'pending' AND NOT (
 		input_mode = 'steering' AND COALESCE(expected_turn_id, '') = ''
 		AND NOT (
 			EXISTS (SELECT 1 FROM thread_input_provider_steering ps WHERE ps.thread_input_id = thread_inputs.id AND ps.delivery_state = 'accepted_ambiguous')
@@ -785,7 +792,11 @@ func (r *ThreadInputRepo) list(ctx context.Context, where string, args ...interf
 }
 
 func (r *ThreadInputRepo) listWithExecutor(ctx context.Context, exec queryExecutor, where string, args ...interface{}) ([]models.ThreadInput, error) {
-	rows, err := exec.QueryContext(ctx, `SELECT `+threadInputSelectColumns+` FROM thread_inputs `+where, args...)
+	return listThreadInputs(ctx, exec, threadInputSelectColumns, where, args...)
+}
+
+func listThreadInputs(ctx context.Context, exec queryExecutor, columns, where string, args ...interface{}) ([]models.ThreadInput, error) {
+	rows, err := exec.QueryContext(ctx, `SELECT `+columns+` FROM thread_inputs `+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("listing thread inputs: %w", err)
 	}

@@ -359,12 +359,22 @@ func TestThreadInputRepo_ClaimQueuedForTaskExecutionRetargetsRemainingQueuedGuar
 	if storedSecond == nil || storedSecond.RunExecutionID != promoted.ID {
 		t.Fatalf("remaining queued task input guard = %#v, want promoted exec %s", storedSecond, promoted.ID)
 	}
+	// The composer must not offer the new guard until a worker is running.
+	pending, err := repo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, second.ID, pending[0].ID)
+	require.Empty(t, pending[0].RunExecutionID)
 	if _, err := repo.ConvertQueuedToSteering(ctx, second.ID, promoted.ID, promoted.ID); err == nil {
 		t.Fatalf("remaining queued task input should not steer before promoted execution is running")
 	}
 	if err := execRepo.MarkRunning(ctx, promoted.ID); err != nil {
 		t.Fatalf("mark promoted execution running: %v", err)
 	}
+	pending, err = repo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, promoted.ID, pending[0].RunExecutionID)
 	if _, err := repo.ConvertQueuedToSteering(ctx, second.ID, promoted.ID, promoted.ID); err != nil {
 		t.Fatalf("remaining queued task input should steer against promoted turn: %v", err)
 	}
