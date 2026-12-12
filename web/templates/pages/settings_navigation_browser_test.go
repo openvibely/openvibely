@@ -19,6 +19,7 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	var workspaceRequests atomic.Int32
 	var failWorkspace atomic.Bool
+	var serverAttempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
@@ -27,6 +28,12 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		switch r.URL.Path {
 		case "/tasks/first-thread", "/tasks/second-thread":
 			content = templ.Raw(`<div id="task-thread-view" data-task-id="` + r.URL.Path[len("/tasks/"):] + `">Thread</div>`)
+		case "/servers":
+			if serverAttempts.Add(1) <= 2 {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			content = templ.Raw(`<div id="servers-container">Servers</div>`)
 		case "/shortcuts":
 			content = ShortcutsContent()
 		case "/themes":
@@ -104,6 +111,18 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/workers"]').click();'visit workers again'`)
 		b.waitFor("explicit visit remembers workers again", `localStorage.getItem('openvibely.lastSettingsSection')`, "/workers")
 
+	})
+	const taskURL = "/tasks/first-thread?project_id=first&tab=chat"
+	runComposerFocusCDP(t, chrome, server.URL+taskURL, "settings-back-after-retry", func(b *composerFocusCDP) {
+		b.waitFor("task ready", `String(document.readyState==='complete' && !!window.workspaceNavigation)`, "true")
+		b.evaluate(`document.querySelector('#appearance-settings-nav [data-nav-base="/servers"]').click();'open servers'`)
+		for range 2 {
+			b.waitFor("settings retry available", `String(!!document.querySelector('[data-page-load-error] button:not(:disabled)') && !document.querySelector('.htmx-settling,.htmx-swapping'))`, "true")
+			b.evaluate(`document.querySelector('[data-page-load-error] button').click();'retry'`)
+		}
+		b.waitFor("settings loaded", `String(!!document.querySelector('#servers-container') && document.documentElement.classList.contains('appearance-settings'))`, "true")
+		b.evaluate(`document.querySelector('[data-settings-back]').click();'back to task'`)
+		b.waitFor("Back restores the original task after retries", `String(!!document.querySelector('#task-thread-view[data-task-id="first-thread"]'))+'|'+location.pathname+location.search`, "true|"+taskURL)
 	})
 	workspaceRequests.Store(0)
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks", "settings-navigation", func(b *composerFocusCDP) {
