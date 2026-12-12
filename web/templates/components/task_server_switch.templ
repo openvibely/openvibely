@@ -17,6 +17,7 @@ templ TaskServerSwitch(taskID, projectID string) {
       return before?.(oldNode,newNode);
      };
     }
+    const localID=id=>String(id||'').replace(/^r-[a-f0-9]{16}-/,'');
     // Send, move events and polling can all report a move before the panel swaps.
     async function navigateMove(root,url,warning,restore){
      if(!root.isConnected||root._followingMove)return;
@@ -24,10 +25,21 @@ templ TaskServerSwitch(taskID, projectID string) {
      if(restore)document.body.addEventListener('htmx:afterSwap',restore,{once:true});
      let generation;
      try{
-      const navigation=window.openVibelyNavigate(url);
-      // HTMX increments the generation synchronously when the request starts.
-      generation=window.openVibelyNavigationGeneration?.();
-      await navigation;
+      const visited=new Set();
+      while(true){
+       if(visited.has(url))throw Error('Task redirect loop');
+       visited.add(url);
+       const navigation=window.openVibelyNavigate(url,undefined,undefined,false,{captureLocation:true});
+       // HTMX increments the generation synchronously when the request starts.
+       generation=window.openVibelyNavigationGeneration?.();
+       const result=await navigation;
+       if(!result?.redirectLocation)break;
+       if(generation!==window.openVibelyNavigationGeneration?.())return;
+       const path=JSON.parse(result.redirectLocation).path;
+       const match=path?.match(/^\/tasks\/((?:r-[a-f0-9]{16}-)?[a-f0-9]{32})\?tab=chat$/);
+       if(!match||localID(match[1])!==localID(root.dataset.taskId))throw Error('Invalid task redirect');
+       url=path;
+      }
       restore?.();
      }catch(error){
       // A newer navigation owns the page. Ignore late move events on this outgoing panel.
@@ -42,7 +54,6 @@ templ TaskServerSwitch(taskID, projectID string) {
     // Resolve elements at delivery time; full navigation replaces the composer.
     if(!window._taskMoveLocationBound){
      window._taskMoveLocationBound=true;
-     const localID=id=>String(id||'').replace(/^r-[a-f0-9]{16}-/,'');
      const preserveDraft=(root,target)=>{
       const form=root.closest('form');
       window._taskThreadDrafts=window._taskThreadDrafts||{};

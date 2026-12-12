@@ -4751,7 +4751,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                             event.preventDefault();
                         }
                     });
-					window.openVibelyNavigate = function(url, historyURL, signal, restoreWorkspace) {
+					window.openVibelyNavigate = function(url, historyURL, signal, restoreWorkspace, options) {
                         if (signal?.aborted) return Promise.reject(new DOMException('Navigation cancelled', 'AbortError'));
 						var source = document.createElement('a');
 						source.className = 'hidden';
@@ -4766,14 +4766,20 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                         let response = null;
                         let navigationXHR = null;
                         let navigationAborted = false;
+                        let redirectLocation = null;
                         source.addEventListener('htmx:sendAbort', function() { navigationAborted = true; });
                         let workspaceUnavailable = false;
                         // Restoring a tab must not strand the whole workspace on a
                         // sleeping/deleted server's last-opened item. Stop HTMX before
                         // it swaps a waiting page or follows the reconnect redirect.
                         source.addEventListener('htmx:beforeOnLoad', function(event) {
-                            if (!restoreWorkspace) return;
                             const xhr = event.detail.xhr;
+                            // HTMX otherwise follows HX-Location outside this request's promise.
+                            if (options?.captureLocation && xhr.status === 200) {
+                                redirectLocation = xhr.getResponseHeader('HX-Location');
+                                if (redirectLocation) event.preventDefault();
+                            }
+                            if (!restoreWorkspace) return;
                             const waiting = xhr.status === 200 && xhr.responseText.includes('data-server-waiting') &&
                                 new DOMParser().parseFromString(xhr.responseText, 'text/html').querySelector('[data-server-waiting]');
                             if (waiting || (xhr.status === 401 && xhr.getResponseHeader('HX-Redirect')?.startsWith('/servers?reconnect='))) {
@@ -4814,6 +4820,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                                 error.status = response ? response.status : 0;
                                 throw error;
                             }
+                            if (redirectLocation) return {redirectLocation};
                         }, function(error) {
                             if (navigationAborted || signal?.aborted) throw new DOMException('Navigation cancelled', 'AbortError');
                             throw error;
