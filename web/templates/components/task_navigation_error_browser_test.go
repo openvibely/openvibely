@@ -94,7 +94,9 @@ func TestBrowserFunctional_TaskNavigationFailure(t *testing.T) {
 window.addEventListener('load',async()=>{try{
  const wait=async(fn,label)=>{for(let i=0;i<150;i++){if(fn())return;await new Promise(r=>setTimeout(r,20))}throw Error(label)};
  const q=s=>document.querySelector(s),row=i=>document.querySelectorAll('[data-task-list-row]')[i],selected=i=>row(i).matches('[aria-current=page]');
- const retry=()=>!q('.htmx-settling')&&q('[data-task-load-error] button');
+ // An earlier swap can clear the settling class before the new button is wired.
+ const wired=new WeakSet();document.addEventListener('htmx:afterProcessNode',e=>wired.add(e.detail.elt));
+ const retry=()=>{const button=q('[data-task-load-error] button');return wired.has(button)&&button};
  await wait(()=>row(2)&&!q('.htmx-settling'),'sidebar');row(0).click();
  await wait(retry,'missing local error');
  if(!selected(0)||q('#old')||!q('main').textContent.includes('B <example>')||q('main').textContent.includes('raw server error')||location.pathname!==row(0).pathname)throw Error('wrong local selection, title or page');
@@ -105,9 +107,16 @@ window.addEventListener('load',async()=>{try{
  if(!selected(2)||retry())throw Error('retry displaced offline task');
  window.dispatchEvent(new Event('openvibely-servers-changed'));await wait(()=>q('#connected'),'automatic reconnect');
  row(0).click();await wait(retry,'cached task failure');if(q('#task-thread-view')||!selected(0))throw Error('stale cached task');
+ retry().click();await wait(()=>q('#task-thread-view')&&!q('.htmx-settling'),'local conversation');
+ const localURL=location.href, beforeDrop=history.length;
  row(1).click();await wait(()=>retry()&&selected(1)&&!q('main').hasAttribute('data-page-loading')&&!q('main').textContent.includes('503'),'network failure');
+ if(location.href!==row(1).href||history.length!==beforeDrop+1)throw Error('network error missing history entry');
+ const failedButton=retry();failedButton.click();await wait(()=>retry()&&retry()!==failedButton&&!retry().disabled&&!q('main').hasAttribute('data-page-loading'),'repeated network error');
+ if(history.length!==beforeDrop+1)throw Error('failed retry added history');
  await fetch('/recover');retry().click();await wait(()=>q('#remote-loaded'),'network retry');
- if(location.pathname!==row(1).pathname||!selected(1))throw Error('network retry lost destination');
+ if(location.href!==row(1).href||!selected(1)||history.length!==beforeDrop+1)throw Error('network retry lost destination or added history');
+ history.back();await wait(()=>location.href===localURL&&selected(0)&&q('#task-thread-view'),'Back did not restore local conversation');
+ history.forward();await wait(()=>location.href===row(1).href&&selected(1)&&q('#remote-loaded'),'Forward did not restore recovered task');
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
 </script>`, panel.String())

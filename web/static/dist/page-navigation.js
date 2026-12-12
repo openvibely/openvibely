@@ -72,16 +72,42 @@
         panel.dataset.openvibelyPageTitle = heading.textContent + ' - OpenVibely';
         const retry = panel.querySelector('button');
         retry.setAttribute('hx-get', url.pathname + url.search);
-        // HTTP errors commit the destination through HTMX. Transport failures
-        // never reached its history step, so the first successful retry pushes.
-        retry.setAttribute(xhr.status || location.href === url.href ? 'hx-replace-url' : 'hx-push-url', 'true');
+        retry.setAttribute('hx-replace-url', 'true');
         panel.querySelector('span').textContent = xhr.status ? `HTTP ${xhr.status}` : 'Connection failed';
-        return panel.outerHTML;
+        return {html: panel.outerHTML, url};
+    }
+    // HTMX 2.0.11 skips its history step on sendError/timeout. Keep its
+    // session cache and current path in sync before swapping in the error.
+    function commitTransportFailure(url) {
+        const path = url.pathname + url.search;
+        const previous = location.pathname + location.search;
+        if (path === previous || !htmx.config.historyEnabled) return;
+        const historyElt = document.querySelector('[hx-history-elt],[data-hx-history-elt]') || document.body;
+        if (htmx.config.historyCacheSize > 0 && !document.querySelector('[hx-history="false" i],[data-hx-history="false" i]')) {
+            htmx.trigger(document.body, 'htmx:beforeHistorySave', {path: previous, historyElt});
+            const clone = historyElt.cloneNode(true);
+            clone.querySelectorAll('.' + CSS.escape(htmx.config.requestClass)).forEach(el => el.classList.remove(htmx.config.requestClass));
+            clone.querySelectorAll('[data-disabled-by-htmx]').forEach(el => el.removeAttribute('disabled'));
+            const key = 'htmx-history-cache';
+            try {
+                const cache = JSON.parse(sessionStorage.getItem(key) || '[]').filter(item => item.url !== previous);
+                cache.push({url: previous, content: clone.innerHTML, title: document.title, scroll: window.scrollY});
+                sessionStorage.setItem(key, JSON.stringify(cache.slice(-htmx.config.historyCacheSize)));
+            } catch {
+                // On a quota failure let Back fetch the page instead of restoring stale content.
+                try { sessionStorage.removeItem(key); } catch {}
+            }
+        }
+        history.replaceState({htmx: true}, '', location.href);
+        history.pushState({htmx: true}, '', path);
+        try { sessionStorage.setItem('htmx-current-path-for-history', path); } catch {}
+        htmx.trigger(document.body, 'htmx:pushedIntoHistory', {path});
     }
     function showTransportFailure(event) {
-        const html = taskLoadError(event.detail);
-        if (!html) return;
-        htmx.swap(event.detail.target, html, {swapStyle: 'innerHTML'});
+        const failure = taskLoadError(event.detail);
+        if (!failure) return;
+        commitTransportFailure(failure.url);
+        htmx.swap(event.detail.target, failure.html, {swapStyle: 'innerHTML'});
     }
     document.addEventListener('htmx:sendError', showTransportFailure);
     document.addEventListener('htmx:timeout', showTransportFailure);
@@ -116,10 +142,10 @@
             return;
         }
         if (detail.xhr?.status >= 400 && !event.defaultPrevented) {
-            const html = taskLoadError(detail);
-            if (!html) return;
+            const failure = taskLoadError(detail);
+            if (!failure) return;
             detail.shouldSwap = true;
-            detail.serverResponse = html;
+            detail.serverResponse = failure.html;
             detail._ovTaskLoadError = true;
         }
     });
