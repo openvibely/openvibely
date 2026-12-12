@@ -1303,6 +1303,8 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 if (cache) cache.pages.forEach(function(page, key) {
                     if (page.threadKey === cache.threadKey(data.project_id, id)) cache.pages.delete(key);
                 });
+                // The outgoing task stays mounted until the selected page arrives.
+                if (window.openVibelyNavigationSelectionURL?.()) return;
                 var main = document.getElementById('main-content');
                 var detail = main && main.querySelector('#task-detail-content, #task-thread-view');
                 if (detail && detail.dataset.taskId === id && !detail.closest('#settings-retained-workspace')) {
