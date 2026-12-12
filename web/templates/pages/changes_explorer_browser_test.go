@@ -418,8 +418,20 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			b.waitFor(mode+" viewer replaced", `String(!!document.getElementById('diff-viewer') && oldViewer!==document.getElementById('diff-viewer'))`, "true")
 			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('refresh settled'))))`)
 			b.waitFor(mode+" refresh preserves explicit selection", `String(document.querySelector('[data-explorer-path="zextra348.txt"]')?.getAttribute('aria-current')==='page')`, "true")
-			b.evaluate(`scroller.scrollTop-=200;'scroll away from explicit selection'`)
+			original := explorerDiff.Load()
+			appended := *original + fileBlock("zextra350.txt")
+			explorerDiff.Store(&appended)
+			b.evaluate(`_updateDiffViewer('');'append file below selection'`)
+			b.waitFor(mode+" appended file increases scroll range", `String(!!document.querySelector('[data-explorer-path="zextra350.txt"]') && scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop>1)`, "true")
+			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('append settled'))))`)
+			if got := b.evaluate(`document.querySelector('[data-explorer-path][aria-current="page"]')?.dataset.explorerPath`); got != "zextra348.txt" {
+				t.Fatalf("%s append changed explicit selection to %q", mode, got)
+			}
+			b.evaluate(`scroller.dispatchEvent(new WheelEvent('wheel',{deltaY:-20}));scroller.scrollTop-=20;'scroll while clicked file remains visible'`)
 			b.waitFor(mode+" scrolling clears explicit selection", `String(document.querySelector('[data-explorer-path="zextra348.txt"]')?.getAttribute('aria-current')!=='page')`, "true")
+			explorerDiff.Store(original)
+			b.evaluate(`_updateDiffViewer('');'remove appended file'`)
+			b.waitFor(mode+" original files restored", `String(document.getElementById('diff-viewer').dataset.fileCount==='352')`, "true")
 			b.evaluate(`scroller.scrollTop=scroller.scrollHeight;'return to bottom'`)
 			b.waitFor(mode+" returning to bottom follows the last file", `String(document.querySelector('[data-explorer-path="zextra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
 		}
