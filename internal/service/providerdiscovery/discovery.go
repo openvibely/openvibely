@@ -21,7 +21,9 @@ import (
 
 // These protocol versions are maintained with the integration, not fetched
 // from releases at runtime: a new client version can advertise new protocols.
-const CodexClientVersion = "0.174.0"
+// GPT-6.3 Astra discovery requires Codex 0.177.1 or later:
+// https://help.openai.com/en/articles/11165333-chatgpt-enterprise-and-edu-models-and-limits
+const CodexClientVersion = "0.177.1"
 const AnthropicVersion = "2023-06-01"
 const maxResponseBytes = 16 << 20
 const maxPages = 50

@@ -37,6 +37,27 @@ func TestCodexOAuthVersionAndHiddenModels(t *testing.T) {
 	require.False(t, catalog[1].Visible)
 	require.Equal(t, 500000, catalog[0].ContextWindow)
 }
+func TestCodexGPT63DiscoveryRequiresCurrentClient(t *testing.T) {
+	c := Client{HTTP: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		require.Equal(t, "/backend-api/codex/models", r.URL.Path)
+		// Model availability is gated by the advertised client version. Keep
+		// this independent of the production constant to catch regressions.
+		if r.URL.Query().Get("client_version") != "0.177.1" {
+			return response(`{"models":[{"slug":"gpt-6.2-astra","visibility":"list"}]}`), nil
+		}
+		return response(`{"models":[{"slug":"gpt-6.3-astra","display_name":"GPT-6.3 Astra","visibility":"list","minimal_client_version":"0.177.1","default_reasoning_level":"low","supported_reasoning_levels":[{"effort":"low"},{"effort":"max"}]}]}`), nil
+	})}}
+	catalog, err := c.Fetch(t.Context(), models.LLMConfig{Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "token"})
+	require.NoError(t, err)
+	require.Len(t, catalog, 1)
+	require.Equal(t, "gpt-6.3-astra", catalog[0].ID)
+	require.Equal(t, "GPT-6.3 Astra", catalog[0].Name)
+	require.True(t, catalog[0].Visible)
+	require.Equal(t, "0.177.1", catalog[0].MinimumClientVersion)
+	require.Equal(t, "low", catalog[0].DefaultEffort)
+	require.Equal(t, []string{"low", "max"}, catalog[0].ReasoningEfforts)
+}
+
 func TestAnthropicAuthAndPagination(t *testing.T) {
 	for _, auth := range []models.AuthMethod{models.AuthMethodAPIKey, models.AuthMethodOAuth} {
 		t.Run(string(auth), func(t *testing.T) {
