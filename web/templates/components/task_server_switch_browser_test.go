@@ -304,8 +304,8 @@ window.addEventListener('load',async()=>{try{
 	}
 }
 
-func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
-	chrome := testChromePath(t)
+func taskMoveNavigationScript(t *testing.T) []byte {
+	t.Helper()
 	// Exercise the real page request owner, including the XHR abort and promise rejection.
 	base, err := os.ReadFile("../layout/base.templ")
 	if err != nil {
@@ -316,6 +316,12 @@ func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
 	if start < 0 || end <= start {
 		t.Fatal("cannot find page navigation script")
 	}
+	return base[start:end]
+}
+
+func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
+	chrome := testChromePath(t)
+	navigation := taskMoveNavigationScript(t)
 	const source = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const moved = "r-bbbbbbbbbbbbbbbb-" + source
 	const other = "cccccccccccccccccccccccccccccccc"
@@ -389,7 +395,7 @@ window.addEventListener('load',async()=>{try{
  if(warnings.length)throw Error('false warning: '+warnings.join(', '));
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
-</script>`, base[start:end], other, switcher.String(), moved, delayed, moved)
+</script>`, navigation, other, switcher.String(), moved, delayed, moved)
 				default:
 					http.NotFound(w, r)
 				}
@@ -402,5 +408,58 @@ window.addEventListener('load',async()=>{try{
 			}()
 			runHeadlessChromeCDPFixture(t, chrome, server.URL+"/tasks/"+source, "handoff interrupted by user navigation", 1200, 900, 10*time.Second)
 		})
+	}
+}
+
+func TestBrowserFunctional_TaskServerSwitchRedirectRetry(t *testing.T) {
+	chrome := testChromePath(t)
+	navigation := taskMoveNavigationScript(t)
+	const source = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const moved = "r-bbbbbbbbbbbbbbbb-" + source
+	const final = "r-cccccccccccccccc-" + source
+	var switcher bytes.Buffer
+	if err := TaskServerSwitch(source, "local-project").Render(context.Background(), &switcher); err != nil {
+		t.Fatal(err)
+	}
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/static/vendor/htmx.min.js", "/static/thread-navigation.js":
+			static.ServeAsset(w, r)
+		case "/tasks/" + moved:
+			w.Header().Set("HX-Reswap", "none")
+			w.Header().Set("HX-Location", `{"path":"/tasks/`+final+`?tab=chat","target":"#main-content","swap":"innerHTML"}`)
+		case "/tasks/" + final:
+			if attempts.Add(1) == 1 {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			fmt.Fprint(w, `<div id="loaded">Final conversation</div>`)
+		case "/tasks/" + source:
+			fmt.Fprintf(w, `<!doctype html><body data-test-result="pending">
+<script src="/static/vendor/htmx.min.js"></script><script src="/static/thread-navigation.js"></script>
+<script>%s</script><main id="main-content">%s</main><script>
+window.addEventListener('load',async()=>{try{
+ const root=document.querySelector('[data-task-server-switch]'),warnings=[];
+ window.showToast=message=>warnings.push(message);
+ const emit=()=>window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'%s'}}));
+ const wait=async fn=>{for(let i=0;i<150;i++){if(fn())return;await new Promise(r=>setTimeout(r,20))}throw Error('navigation timed out')};
+ let failed=false;
+ document.addEventListener('htmx:afterRequest',e=>{if(e.detail.xhr.status===503)failed=true});
+ emit();await wait(()=>failed);
+ if(!root.isConnected||root._followingMove||warnings.length!==1)throw Error('failed redirect must warn once and allow retry');
+ emit();await wait(()=>document.getElementById('loaded'));
+ if(warnings.length!==1||location.pathname!=='/tasks/%s')throw Error('retry failed to open final task');
+ document.body.dataset.testResult='pass';
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
+</script>`, navigation, switcher.String(), moved, final)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	runHeadlessChromeCDPFixture(t, chrome, server.URL+"/tasks/"+source, "redirect retry", 1200, 900, 10*time.Second)
+	if n := attempts.Load(); n != 2 {
+		t.Errorf("expected two final destination attempts, got %d", n)
 	}
 }
