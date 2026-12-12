@@ -358,8 +358,9 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.evaluate(`_updateDiffViewer('');'many files'`)
 		b.waitFor("explorer first page", `String(document.querySelector('#diff-viewer').dataset.fileCount==='352' && document.querySelectorAll('[data-explorer-path]').length===100)`, "true")
 		b.waitFor("distant files remain lightweight", `String(document.querySelectorAll('#diff-viewer .diff-file-card').length<30 && document.querySelectorAll('#diff-viewer .diff-file-slot').length>300)`, "true")
-		b.evaluate(`var explorerHost=document.querySelector('.changes-explorer').parentElement;var focusedFile=document.querySelectorAll('[data-explorer-path]')[99];var originalFolder=document.querySelector('.changes-explorer details');focusedFile.focus();'focus last file to scroll to next page'`)
-		b.waitFor("mobile explorer loads next page on scroll", `String(document.querySelectorAll('[data-explorer-path]').length===200 && explorerHost.scrollTop>0)`, "true")
+		// Focus the last row before the rebuilt tree's pending selection reveal runs.
+		b.evaluate(`window.setChangesExplorerSearch('');var explorerHost=document.querySelector('.changes-explorer').parentElement;var focusedFile=document.querySelectorAll('[data-explorer-path]')[99];var originalFolder=document.querySelector('.changes-explorer details');focusedFile.focus();'focus last file to scroll to next page'`)
+		b.waitFor("mobile explorer loads next page on scroll", `JSON.stringify([document.querySelectorAll('[data-explorer-path]').length,explorerHost.scrollTop>0,document.activeElement===focusedFile])`, `[200,true,true]`)
 		b.waitFor("pagination preserves keyboard focus and existing folders", `String(document.activeElement===focusedFile && focusedFile.isConnected && document.querySelector('.changes-explorer details')===originalFolder)`, "true")
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("desktop explorer after resize", `String(!!document.querySelector('#changes-explorer-host .changes-explorer'))`, "true")
