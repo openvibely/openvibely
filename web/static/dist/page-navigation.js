@@ -39,6 +39,52 @@
             detail.target.setAttribute('data-page-loading', '');
         }
     });
+    // Only explicit task page requests get a retry screen. Automatic moves and
+    // workspace restoration have their own recovery and draft handling.
+    function taskLoadError(detail) {
+        const {target, xhr, requestConfig} = detail;
+        if (target?.id !== 'main-content' || xhr !== currentPageRequest || requestConfig?.verb !== 'get' ||
+            xhr._ovOwnsRecovery || xhr.status === 401 || xhr.status === 403) return;
+        const url = new URL(detail.pathInfo?.finalRequestPath || requestConfig.path, location.href);
+        const id = url.pathname.match(/^\/tasks\/([^/]+)$/)?.[1];
+        if (url.origin !== location.origin || !id || id === 'new' || id === 'sidebar') return;
+
+        const row = document.querySelector('[data-task-list-row="' + CSS.escape(id) + '"]');
+        const title = row?.querySelector('.task-list-title')?.textContent.trim();
+        const panel = document.createElement('div');
+        panel.className = 'flex h-full flex-col items-center justify-center gap-3 text-center';
+        panel.setAttribute('role', 'alert');
+        panel.dataset.taskLoadError = url.href;
+        panel.innerHTML = `
+            <svg class="h-8 w-8 text-warning" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3ZM12 9v4m0 4h.01"/>
+            </svg>
+            <p class="font-medium"></p>
+            <p class="text-sm opacity-60">The task is temporarily unavailable. Try again in a moment.</p>
+            <button type="button" class="btn btn-ghost btn-sm" title="Retry loading this task" aria-label="Retry loading this task" hx-target="#main-content" hx-swap="innerHTML" hx-disabled-elt="this">
+                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                </svg>
+            </button>
+            <span class="text-xs opacity-50"></span>`;
+        const heading = panel.querySelector('p');
+        heading.textContent = title ? `Couldn’t load “${title}”` : 'Couldn’t load this task';
+        panel.dataset.openvibelyPageTitle = heading.textContent + ' - OpenVibely';
+        const retry = panel.querySelector('button');
+        retry.setAttribute('hx-get', url.pathname + url.search);
+        // HTTP errors commit the destination through HTMX. Transport failures
+        // never reached its history step, so the first successful retry pushes.
+        retry.setAttribute(xhr.status || location.href === url.href ? 'hx-replace-url' : 'hx-push-url', 'true');
+        panel.querySelector('span').textContent = xhr.status ? `HTTP ${xhr.status}` : 'Connection failed';
+        return panel.outerHTML;
+    }
+    function showTransportFailure(event) {
+        const html = taskLoadError(event.detail);
+        if (!html) return;
+        htmx.swap(event.detail.target, html, {swapStyle: 'innerHTML'});
+    }
+    document.addEventListener('htmx:sendError', showTransportFailure);
+    document.addEventListener('htmx:timeout', showTransportFailure);
     function clearPageLoading() {
         const main = document.getElementById('main-content');
         if (main) main.removeAttribute('data-page-loading');
@@ -67,6 +113,14 @@
         if (detail.target && detail.target.id === 'main-content' && detail.xhr !== currentPageRequest) {
             detail.shouldSwap = false;
             event.preventDefault();
+            return;
+        }
+        if (detail.xhr?.status >= 400 && !event.defaultPrevented) {
+            const html = taskLoadError(detail);
+            if (!html) return;
+            detail.shouldSwap = true;
+            detail.serverResponse = html;
+            detail._ovTaskLoadError = true;
         }
     });
     window.openVibelyNavigate = function(url, historyURL, signal, restoreWorkspace, options) {
@@ -114,6 +168,7 @@
         }
         source.addEventListener('htmx:beforeRequest', function(event) {
             navigationXHR = event.detail.xhr;
+            navigationXHR._ovOwnsRecovery = restoreWorkspace || options?.captureLocation;
             if (signal?.aborted) event.preventDefault();
         });
         signal?.addEventListener('abort', cancelNavigation, {once: true});

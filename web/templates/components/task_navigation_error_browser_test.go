@@ -1,0 +1,120 @@
+package components
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/web/static"
+	"github.com/openvibely/openvibely/web/templates/layout"
+)
+
+func TestBrowserFunctional_TaskNavigationFailure(t *testing.T) {
+	chrome := testChromePath(t)
+	const local = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	const remote = "r-1234567890abcdef-cccccccccccccccccccccccccccccccc"
+	const offline = "r-1234567890abcdef-dddddddddddddddddddddddddddddddd"
+	var panel, rows, waiting bytes.Buffer
+	ctx := context.Background()
+	if err := layout.TaskListHeaderControls("project").Render(ctx, &panel); err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.TaskListPanel("project").Render(ctx, &panel); err != nil {
+		t.Fatal(err)
+	}
+	tasks := []models.Task{
+		{ID: local, Title: "B <example>"},
+		{ID: remote, Title: "Remote"},
+		{ID: offline, Title: "Offline"},
+	}
+	if err := layout.TaskListPanelContent("project", []layout.TaskListGroup{{Label: "Active", Tasks: tasks}}).Render(ctx, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.ServerWaitingContent("Oldmac").Render(ctx, &waiting); err != nil {
+		t.Fatal(err)
+	}
+	var localAttempts, remoteAttempts, offlineAttempts atomic.Int32
+	var recovered atomic.Bool
+	retryStarted := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/static/vendor/htmx.min.js", "/static/thread-navigation.js", "/static/page-navigation.js":
+			static.ServeAsset(w, r)
+		case "/tasks/sidebar":
+			w.Write(rows.Bytes())
+		case "/tasks/" + local:
+			if r.URL.Query().Get("from") != "tasks" {
+				t.Error("lost task query")
+			}
+			switch localAttempts.Add(1) {
+			case 1, 3:
+				http.Error(w, "raw server error", 503)
+				return
+			}
+			fmt.Fprint(w, `<div id="task-thread-view" data-task-id="`+local+`">Loaded B</div>`)
+		case "/retry-started":
+			select {
+			case <-retryStarted:
+			case <-r.Context().Done():
+			}
+		case "/recover":
+			recovered.Store(true)
+		case "/tasks/" + remote:
+			switch remoteAttempts.Add(1) {
+			case 1:
+				http.Error(w, "unavailable", 502)
+			case 2:
+				close(retryStarted)
+				select {
+				case <-r.Context().Done():
+				case <-time.After(4 * time.Second):
+					fmt.Fprint(w, `<div id="late">Late</div>`)
+				}
+			default:
+				// Chrome can transparently repeat a dropped GET on a new connection.
+				if !recovered.Load() {
+					panic(http.ErrAbortHandler)
+				}
+				fmt.Fprint(w, `<div id="remote-loaded">Remote</div>`)
+			}
+		case "/tasks/" + offline:
+			if offlineAttempts.Add(1) == 1 {
+				w.Write(waiting.Bytes())
+				return
+			}
+			fmt.Fprint(w, `<div id="connected">Connected</div>`)
+		case "/tasks/a":
+			fmt.Fprintf(w, `<!doctype html><body data-test-result="pending"><script src="/static/vendor/htmx.min.js"></script><script src="/static/page-navigation.js"></script><script src="/static/thread-navigation.js"></script>%s<main id="main-content" hx-history-elt><div id="old" data-task-server-switch>Task A</div></main><script>
+window.addEventListener('load',async()=>{try{
+ const wait=async(fn,label)=>{for(let i=0;i<150;i++){if(fn())return;await new Promise(r=>setTimeout(r,20))}throw Error(label)};
+ const q=s=>document.querySelector(s),row=i=>document.querySelectorAll('[data-task-list-row]')[i],selected=i=>row(i).matches('[aria-current=page]');
+ const retry=()=>!q('.htmx-settling')&&q('[data-task-load-error] button');
+ await wait(()=>row(2)&&!q('.htmx-settling'),'sidebar');row(0).click();
+ await wait(retry,'missing local error');
+ if(!selected(0)||q('#old')||!q('main').textContent.includes('B <example>')||q('main').textContent.includes('raw server error')||location.pathname!==row(0).pathname)throw Error('wrong local selection, title or page');
+ const depth=history.length;retry().click();await wait(()=>q('#task-thread-view'),'retry failed');
+ if(history.length!==depth||!selected(0))throw Error('retry changed history or selection');
+ row(1).click();await wait(retry,'remote error');if(!selected(1))throw Error('remote selection');
+ retry().click();await fetch('/retry-started');row(2).click();await wait(()=>q('[data-server-waiting]'),'missing waiting page');
+ if(!selected(2)||retry())throw Error('retry displaced offline task');
+ window.dispatchEvent(new Event('openvibely-servers-changed'));await wait(()=>q('#connected'),'automatic reconnect');
+ row(0).click();await wait(retry,'cached task failure');if(q('#task-thread-view')||!selected(0))throw Error('stale cached task');
+ row(1).click();await wait(()=>retry()&&selected(1)&&!q('main').hasAttribute('data-page-loading')&&!q('main').textContent.includes('503'),'network failure');
+ await fetch('/recover');retry().click();await wait(()=>q('#remote-loaded'),'network retry');
+ if(location.pathname!==row(1).pathname||!selected(1))throw Error('network retry lost destination');
+ document.body.dataset.testResult='pass';
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
+</script>`, panel.String())
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	runHeadlessChromeCDPFixture(t, chrome, server.URL+"/tasks/a", "task navigation errors", 1200, 900, 15*time.Second)
+}
