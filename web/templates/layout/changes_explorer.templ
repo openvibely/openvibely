@@ -36,6 +36,27 @@ templ ChangesExplorerScript() {
         var more = document.createElement('div'); more.style.height = '1px'; more.setAttribute('aria-hidden', 'true');
         nav.append(more);
         var observer = null, scrollHost = null;
+        // A refresh can scroll the diff programmatically. Follow the pane the
+        // user last navigated, even if a position update is already queued.
+        var navigatingTree = false, focusAtDiffInput = null;
+        function treeIsActive() {
+            // A background window can update activeElement without firing focusin.
+            return navigatingTree || (document.activeElement !== focusAtDiffInput && tree.contains(document.activeElement));
+        }
+        function trackNavigation(event) {
+            if (!scrollHost || !viewer) return;
+            if (scrollHost.contains(event.target)) {
+                navigatingTree = true;
+            } else if (treeIsActive() && viewer.closest('#tab-changes')?.contains(event.target)) {
+                navigatingTree = false;
+                focusAtDiffInput = tree.contains(document.activeElement) ? document.activeElement : null;
+                treeNeedsReveal = true;
+                queuePosition();
+            }
+        }
+        ['focusin', 'keydown', 'pointerdown', 'wheel', 'touchmove'].forEach(function(type) {
+            document.addEventListener(type, trackNavigation, {capture:true, passive:true});
+        });
         function observeMore() {
             if (!observer) return;
             observer.disconnect();
@@ -45,6 +66,8 @@ templ ChangesExplorerScript() {
             if (host === scrollHost) return;
             if (observer) observer.disconnect();
             scrollHost = host;
+            focusAtDiffInput = null;
+            navigatingTree = false;
             observer = host ? new IntersectionObserver(function(entries) {
                 if (more.hidden || !entries.some(function(entry) { return entry.isIntersecting; })) return;
                 var scrollTop = host.scrollTop;
@@ -77,6 +100,16 @@ templ ChangesExplorerScript() {
         document.addEventListener('scroll', function(event) {
             if (viewer && event.target === viewer.closest('#tab-changes')) queuePosition();
         }, {capture:true, passive:true});
+        function includePathPage(path) {
+            var query = search.value.trim().toLowerCase();
+            var matching = query ? files.filter(function(file) { return file.path.toLowerCase().includes(query); }) : files;
+            // Folder paths end in '/' and appear with their first matching file.
+            var folder = path.endsWith('/');
+            var index = matching.findIndex(function(file) { return folder ? file.path.startsWith(path) : file.path === path; });
+            if (index < shownLimit) return false;
+            shownLimit = Math.ceil((index + 1) / pageSize) * pageSize;
+            return true;
+        }
         function syncPosition() {
             positionFrame = 0;
             if (!viewer || !nav.isConnected || !viewer.getClientRects().length || !files.length) return;
@@ -110,11 +143,9 @@ templ ChangesExplorerScript() {
             if (selected === files[current].path && !treeNeedsReveal) return;
             treeNeedsReveal = false;
             selected = files[current].path; save();
-            var query = search.value.trim().toLowerCase();
-            var matching = files.filter(function(file) { return !query || file.path.toLowerCase().includes(query); });
-            var index = matching.findIndex(function(file) { return file.path === selected; });
-            if (index >= shownLimit) { shownLimit = Math.ceil((index + 1) / pageSize) * pageSize; render(true); }
+            if (includePathPage(selected)) render(true);
             applySelection(false, true);
+            if (treeIsActive()) return;
             var row = tree.querySelector('[aria-current="page"]');
             if (!row) return; // Preserve an explicit search that excludes this file.
             for (var parent = row.parentElement; parent && parent !== tree; parent = parent.parentElement) {
@@ -193,8 +224,19 @@ templ ChangesExplorerScript() {
             applySelection(false);
             observeMore();
         }
-        search.oninput = function() { shownLimit = pageSize; save(); render(); };
-        window.setChangesExplorerSearch = function(query) { search.value = query; shownLimit = pageSize; save(); render(); };
+        function applySearch() {
+            // Clearing a filter returns to the selected file. Leave navigation
+            // alone for refreshes and repeated updates with an empty query.
+            if (!search.value.trim() && states.get(scope)?.query.trim()) {
+                navigatingTree = false;
+                focusAtDiffInput = null;
+            }
+            shownLimit = pageSize;
+            save();
+            render();
+        }
+        search.oninput = applySearch;
+        window.setChangesExplorerSearch = function(query) { search.value = query; applySearch(); };
         window.getChangesExplorerSearch = function() { return search.value; };
         window.syncChangesExplorer = function(active) {
             if (!active) { attachScrollHost(null); positionResize.disconnect(); nav.remove(); return; }
@@ -207,17 +249,56 @@ templ ChangesExplorerScript() {
             var nextFiles = nextViewer ? Array.from(nextViewer.querySelectorAll('[data-diff-index]')).map(function(el) { return {index: el.dataset.diffIndex, path: el.dataset.diffPath}; }) : [];
             var nextSignature = JSON.stringify(nextFiles);
             if (scope !== nextScope) {
+                navigatingTree = false;
                 save(); scope = nextScope; shownLimit = pageSize;
                 var state = states.get(scope) || {}; selected = state.selected || ''; search.value = state.query || '';
                 tree.replaceChildren();
             }
-            var changed = viewer !== nextViewer || signature !== nextSignature;
+            var signatureChanged = signature !== nextSignature;
+            var changed = viewer !== nextViewer || signatureChanged;
             viewer = nextViewer; signature = nextSignature; files = nextFiles;
             positionResize.disconnect();
             if (viewer) { positionResize.observe(viewer); positionResize.observe(viewer.closest('#tab-changes')); }
             queuePosition();
             if (!files.some(function(f) { return f.path === selected; })) selected = files.length ? files[0].path : '';
-            if (changed || !tree.childElementCount) render();
+            if (signatureChanged || !tree.childElementCount) {
+                var focused = tree.contains(document.activeElement) ? document.activeElement : null;
+                var activeTree = treeIsActive();
+                var top = host && host.scrollTop;
+                // Only anchor a visible row. The user may have scrolled away
+                // from keyboard focus without moving it to another file.
+                var offset = null;
+                if (activeTree && host && focused) {
+                    var bounds = host.getBoundingClientRect(), rect = focused.getBoundingClientRect();
+                    if (rect.bottom > bounds.top && rect.top < bounds.bottom) offset = rect.top - bounds.top;
+                }
+                // Include the focused row before rebuilding, even if it changed pages.
+                var folder = focused && focused.matches('summary');
+                var path = focused && (folder ? focused.parentElement.dataset.folder : focused.dataset.explorerPath);
+                if (path) includePathPage(path);
+                render();
+                var target = null;
+                if (path) {
+                    target = folder
+                        ? tree.querySelector('[data-folder="' + CSS.escape(path) + '"] > summary')
+                        : tree.querySelector('[data-explorer-path="' + CSS.escape(path) + '"]');
+                }
+                if (activeTree && host) {
+                    if (target && offset !== null) {
+                        var desiredTop = host.scrollTop + target.getBoundingClientRect().top - host.getBoundingClientRect().top - offset;
+                        // The browser clamps scrollTop to the mounted rows. Append
+                        // enough of the next pages before restoring the offset.
+                        while (!more.hidden && desiredTop > host.scrollHeight - host.clientHeight) {
+                            shownLimit += pageSize;
+                            render(true);
+                        }
+                        host.scrollTop = desiredTop;
+                    } else host.scrollTop = top;
+                }
+                if (target) target.focus({preventScroll:true});
+                navigatingTree = activeTree;
+                focusAtDiffInput = activeTree ? null : target;
+            }
             applySelection(changed);
             document.dispatchEvent(new CustomEvent('changes-explorer-ready'));
         };
