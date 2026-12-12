@@ -133,6 +133,11 @@ func TestBundledCatalogMatchesCapturedResponses(t *testing.T) {
 			live := fixtureCatalog(t, name, cfg)
 			bundled := Bundled(cfg)
 			count := 0
+			// The captured OpenAI response predates GPT-6.3 Astra. Its
+			// documented fallback is covered separately below.
+			if cfg.Provider == models.ProviderOpenAI {
+				count++
+			}
 			for _, want := range live {
 				if !want.Visible {
 					continue
@@ -224,6 +229,31 @@ func TestLegacyCompatibleReasoningDoesNotUseManagedSchema(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, list[0].ManagedCapabilities)
 	require.Nil(t, list[0].SupportsThinking)
+}
+
+func TestGPT63AstraBundledForBothOpenAIAuthMethods(t *testing.T) {
+	for _, auth := range []models.AuthMethod{models.AuthMethodAPIKey, models.AuthMethodOAuth} {
+		t.Run(string(auth), func(t *testing.T) {
+			cfg := models.LLMConfig{Provider: models.ProviderOpenAI, AuthMethod: auth, Model: "gpt-6.3-astra"}
+			m := catalogModel(t, Bundled(cfg), cfg.Model)
+			require.True(t, m.Visible)
+			require.Equal(t, "GPT-6.3 Astra", m.Name)
+			require.Equal(t, 272000, m.ContextWindow)
+			require.Equal(t, 872000, m.MaxContextWindow)
+			require.Equal(t, 128000, m.MaxOutputTokens)
+			require.Equal(t, []string{"low", "medium", "high", "xhigh", "max"}, m.ReasoningEfforts)
+			require.Equal(t, "low", m.DefaultEffort)
+			require.Equal(t, "0.177.1", m.MinimumClientVersion)
+			require.True(t, models.BuiltInModelSupportedForAuth(cfg.Provider, cfg.Model, auth))
+		})
+	}
+	spec, ok := models.LookupModel(models.ProviderOpenAI, "gpt-6.3-astra")
+	require.True(t, ok)
+	require.Equal(t, models.PromptProfileCodexGPT62Astra, spec.PromptProfile)
+	require.True(t, spec.GPT6Workflow)
+	require.True(t, spec.SupportsNativeCompaction)
+	require.True(t, spec.SupportsResponsesWebSearch)
+	require.False(t, spec.SupportsTemperature)
 }
 
 func TestCatalogFallbackPreservesAppPolicyAndProviderScope(t *testing.T) {
