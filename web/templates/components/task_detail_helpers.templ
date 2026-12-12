@@ -1266,7 +1266,8 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							var data = window._pendingTaskThreadLiveEvents && window._pendingTaskThreadLiveEvents[taskId];
 							if (!data) return;
 							delete window._pendingTaskThreadLiveEvents[taskId];
-							ensureStreamingFragment(data);
+							// Replay the full event so the remounted composer also sees the start.
+							handler({detail: data});
 						}
 						function ensureStreamingFragment(data, attempt) {
 							attempt = attempt || 0;
