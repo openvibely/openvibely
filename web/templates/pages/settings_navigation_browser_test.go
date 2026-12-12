@@ -27,6 +27,8 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		}
 		var content templ.Component
 		switch r.URL.Path {
+		case "/chat":
+			content = ChatContent(nil, nil, r.URL.Query().Get("project_id"), nil, nil, nil, false, false, 30)
 		case "/tasks/first-thread", "/tasks/second-thread":
 			if threadDeleted.Load() {
 				http.NotFound(w, r)
@@ -84,6 +86,19 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		}
 	}))
 	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/chat?project_id=first", "settings-chat-autosave", func(b *composerFocusCDP) {
+		b.waitFor("chat ready", `String(document.readyState==='complete' && !!document.getElementById('message-input'))`, "true")
+		b.evaluate(`window.draftInput=document.getElementById('message-input');draftInput.value='First draft';draftInput.dispatchEvent(new Event('input',{bubbles:true}));'typed'`)
+		b.waitFor("initial draft saved", `String(localStorage.getItem('chat-draft-first'))`, "First draft")
+		b.evaluate(`document.querySelector('[data-settings-entry]').click();'settings'`)
+		b.waitFor("chat retained in settings", `String(!!draftInput.closest('#settings-retained-workspace') && !!document.getElementById('agents-container') && !document.querySelector('.htmx-settling'))`, "true")
+		b.evaluate(`document.querySelector('[data-settings-back]').click();'back'`)
+		b.waitFor("same composer on refreshed chat", `String(!document.getElementById('settings-retained-workspace') && document.getElementById('message-input')===draftInput && draftInput.value==='First draft' && !document.querySelector('.htmx-settling'))`, "true")
+		b.evaluate(`draftInput.value='Revised draft';draftInput.dispatchEvent(new Event('input',{bubbles:true}));'edited'`)
+		b.waitFor("edited draft autosaved after Settings", `String(localStorage.getItem('chat-draft-first'))`, "Revised draft")
+		b.evaluate(`location.reload();'reload'`)
+		b.waitFor("latest draft restored after reload", `String(!window.draftInput && document.readyState==='complete' && document.getElementById('message-input')?.value==='Revised draft')`, "true")
+	})
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=first", "settings-entry", func(b *composerFocusCDP) {
 		b.waitFor("entry ready", `String(document.readyState === 'complete' && !!document.querySelector('[data-settings-entry]') && !!window.syncAppearanceSettings && !!window.htmx)`, "true")
 		b.evaluate(`history.replaceState(history.state,'','/tasks?project_id=first');localStorage.removeItem('openvibely.lastSettingsSection');window.syncAppearanceSettings();document.querySelector('[data-settings-entry]').click();'open default'`)
