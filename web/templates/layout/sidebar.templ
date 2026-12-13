@@ -626,7 +626,11 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         const name = remote && (projectSelector?.querySelector('option[value="'+CSS.escape(data.project_id)+'"]')?.dataset.serverName ||
                             document.querySelector('[data-remote-server-group="'+remote[1]+'"]')?.getAttribute('aria-label'));
                         const message = remote ? 'Merged into ' + merge.target_branch + ' on ' + (name || 'remote server') : 'Merged locally into ' + merge.target_branch;
-                        window.showToast?.(message, 'completed', data.task_id, {toastKey:'merge:'+key});
+                        // The merge token identifies this notification independently of task completion.
+                        window.showToast?.(message, 'completed', '', {
+                            toastKey: 'merge:' + key,
+                            clickURL: '/tasks/' + encodeURIComponent(data.task_id)
+                        });
                     }
 
                     function handleLiveEvent(event) {
