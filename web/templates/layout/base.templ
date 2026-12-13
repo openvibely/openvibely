@@ -520,7 +520,10 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						if (!response.ok) throw new Error(result.message || 'Failed to edit message');
 						var currentRow = document.getElementById('thread-input-' + inputID);
 						var currentPreview = currentRow && currentRow.querySelector('[data-pending-input-content]');
-						if (currentPreview) window.setPendingInputPreview(currentPreview, result.content);
+						if (currentPreview) {
+							window.setPendingInputPreview(currentPreview, result.content);
+							currentRow.dispatchEvent(new Event('pending-input-edited', {bubbles: true}));
+						}
                         released = true;
 						dialog.close();
 					} catch (err) {

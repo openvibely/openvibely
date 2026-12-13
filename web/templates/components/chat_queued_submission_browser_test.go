@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -147,6 +149,15 @@ func TestBrowserFunctional_ChatQueuedSubmissionSnapshots(t *testing.T) {
 
 func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 	chrome := testChromePath(t)
+	base, err := os.ReadFile("../layout/base.templ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, editor, found := strings.Cut(string(base), "window.setPendingInputPreview = function")
+	if !found {
+		t.Fatal("missing pending input editor")
+	}
+	editor, _, _ = strings.Cut(editor, "</script>")
 	var rows, live, refreshed, late, promoted, submitted bytes.Buffer
 	input := models.ThreadInput{ID: "initial", TaskID: "task", RunExecutionID: "current", InputMode: models.ThreadInputModeQueued}
 	waiting := models.ThreadInput{ID: "waiting", TaskID: "task", InputMode: models.ThreadInputModeQueued}
@@ -209,7 +220,7 @@ func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 			fmt.Fprint(w, `<!doctype html><script src="/htmx.js"></script><body data-test-result="pending">
 <div id="task-thread-view" data-task-id="task"><form id="task-thread-form">
 <input type="hidden" name="expected_turn_id" value="previous"><textarea name="message">draft</textarea>`+rows.String()+`</form></div>
-<script>window.setPendingInputPreview = () => {}; window.appendPendingThreadInputEditButton = () => {};</script>`+live.String()+`
+<script>window.appendPendingThreadInputEditButton = () => {}; window.setPendingInputPreview = function`+editor+`</script>`+live.String()+`
 <script>
 const liveScript = document.currentScript.previousElementSibling;
 window.addEventListener('load', async () => {
@@ -399,6 +410,37 @@ window.addEventListener('load', async () => {
       if (localReads !== 2) throw Error('Expected one fresh queue request after submission, got ' + localReads);
       await clickSteer('late');
     }
+    // Save through the editor while a status refresh still holds the old text.
+    const editQueue = document.getElementById('pending-thread-inputs');
+    const preview = () => document.querySelector('#thread-input-late [data-pending-input-content]');
+    let releaseEditSnapshot, editReads = 0, saved = 'original';
+    window.fetch = (url, options) => {
+      if (url === '/thread-inputs/late/edit-hold') return Promise.resolve(Response.json({content:saved}));
+      if (url === '/thread-inputs/late/edit') {
+        saved = options.body.get('content');
+        return Promise.resolve(Response.json({content:saved}));
+      }
+      if (String(url).includes('reconnect=1')) {
+        const copy = editQueue.cloneNode(true);
+        window.setPendingInputPreview(copy.querySelector('#thread-input-late [data-pending-input-content]'), saved);
+        const snapshot = new Response(copy.outerHTML, {headers:{'X-Active-Turn-ID':'current'}});
+        if (++editReads === 1) return new Promise(resolve => { releaseEditSnapshot = () => resolve(snapshot); });
+        return Promise.resolve(snapshot);
+      }
+      return originalFetch(url, options);
+    };
+    const editedRefresh = waitForQueue(editQueue);
+    window.dispatchEvent(new CustomEvent('sse-task-event', {detail:{type:'task_status_changed', task_id:'task'}}));
+    await window.editPendingThreadInput(document.querySelector('#thread-input-late [aria-label="Edit message"]'));
+    const dialog = document.getElementById('pending-input-editor');
+    dialog.querySelector('textarea').value = 'revised';
+    await dialog.querySelector('form').onsubmit({preventDefault(){}});
+    if (preview().textContent !== 'revised') throw Error('Edit was not saved');
+    releaseEditSnapshot();
+    await editedRefresh;
+    window.fetch = originalFetch;
+    if (preview().textContent !== 'revised' || editReads !== 2) throw Error('Stale refresh overwrote edit: ' + preview().textContent + ', reads=' + editReads);
+    await clickSteer('late');
     // Promotion changes the turn before the worker is ready. The queue still
     // returns a disabled row until the running event triggers a fresh lookup.
     const waiting = steer('waiting');
