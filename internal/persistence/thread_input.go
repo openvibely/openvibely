@@ -24,11 +24,10 @@ type LocalSteeringCommit struct {
 }
 
 // QueueClaimGuard binds a promotion to the state observed before the claim.
-// Automatic chat promotion may overlap the tail of the completing execution.
+// An empty guard requires an idle chat for automatic promotion.
 // A manual fallback requires the displayed turn to have ended and still be latest.
 type QueueClaimGuard struct {
-	FinishingChatID string
-	ExpectedTurnID  string
+	ExpectedTurnID string
 }
 
 type queueClaimKey struct{ inputID string }

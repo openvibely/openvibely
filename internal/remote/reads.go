@@ -50,7 +50,7 @@ var readMethods = map[string]map[string]bool{
 		"ReadPromptNavigation": true,
 		"ConversationRevision": true, "CountByTask": true, "FindActiveTaskExecution": true,
 		"FindActiveTaskThreadExecution": true, "FindLatestActiveChatExecution": true,
-		"FindLatestActiveEmailChatExecution": true, "GetAPIChatStatusByID": true, "GetAgentUsageByProject": true,
+		"GetAPIChatStatusByID": true, "GetAgentUsageByProject": true,
 		"GetAnalyticsDashboard": true, "GetAvgExecutionTimeByAgent": true, "GetAvgExecutionTimeByTask": true,
 		"GetByID": true, "GetByIDForProject": true, "GetChatCompactionCheckpoint": true,
 		"GetChatCompactionCheckpointIfChanged": true, "GetChatContextUsage": true, "GetDisplayExecution": true,

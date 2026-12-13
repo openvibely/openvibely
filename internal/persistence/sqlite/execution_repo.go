@@ -1085,26 +1085,6 @@ func (r *ExecutionRepo) FindLatestActiveChatExecution(ctx context.Context, proje
 	return &e, nil
 }
 
-const emailChatSessionFromSQL = ` FROM executions e
-	JOIN tasks t ON t.id = e.task_id
-	JOIN email_task_context etc ON etc.task_id = t.id
-	WHERE t.project_id = ? AND t.category = 'chat' AND etc.email_session_key = ?`
-
-const latestEmailChatOrderSQL = ` ORDER BY e.started_at DESC, e.rowid DESC LIMIT 1`
-const latestActiveEmailChatFromSQL = emailChatSessionFromSQL + ` AND e.status = 'running'` + latestEmailChatOrderSQL
-
-func (r *ExecutionRepo) FindLatestActiveEmailChatExecution(ctx context.Context, projectID, sessionKey string) (*models.Execution, error) {
-	e, err := scanExecutionRow(r.db.QueryRowContext(ctx,
-		`SELECT `+executionSelectColumnsAliasLight+latestActiveEmailChatFromSQL, projectID, sessionKey))
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("finding active email chat execution: %w", err)
-	}
-	return &e, nil
-}
-
 // ListChatHistory returns the latest chat executions (CategoryChat tasks) for a project,
 // ordered chronologically for prompt/UI consumption.
 func (r *ExecutionRepo) ListChatHistory(ctx context.Context, projectID string, limit int) ([]models.Execution, error) {
