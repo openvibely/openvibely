@@ -152,6 +152,7 @@ templ TaskListPanel(currentProjectID string) {
 		<nav id="appearance-settings-nav" aria-label="Settings">
 			@SettingsLinks(currentProjectID)
 		</nav>
+        <template id="completed-task-icon">@taskstate.Icon(models.Task{Status: models.StatusCompleted})</template>
 		<div
 			id="task-list-groups"
 			hx-get={ fmt.Sprintf("/tasks/sidebar?project_id=%s", currentProjectID) }
@@ -1383,30 +1384,38 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 list.innerHTML = html;
                 return list;
             }
-            function markListIconMerged(list, taskID) {
-                const icon = list.content.querySelector('[data-task-list-row="' + CSS.escape(taskID) + '"][data-task-status="completed"] [data-task-state-icon]');
-                if (!icon || icon.dataset.taskState === 'merged') return false;
-                icon.replaceWith(document.getElementById('merged-task-icon').content.cloneNode(true));
+            function setListIcon(container, taskID, state) {
+                const icon = container.querySelector('[data-task-list-row="' + CSS.escape(taskID) + '"][data-task-status="completed"] [data-task-state-icon]');
+                if (!icon || icon.dataset.taskState === state) return false;
+                if (state === 'completed' && icon.dataset.taskState !== 'merged') return false;
+                if (container === groups) delete icon.closest('[data-task-list-row]').dataset.taskMerge;
+                icon.replaceWith(document.getElementById(state + '-task-icon').content.cloneNode(true));
                 return true;
             }
             // Only protect responses already in flight. A later refresh can show new work.
-            const mergesDuringRefresh = new Map();
+            const iconsDuringRefresh = new Map();
             groups.addEventListener('htmx:beforeSend', function(event) {
                 if (event.detail.elt !== groups) return;
                 const xhr = event.detail.xhr;
-                mergesDuringRefresh.set(xhr, new Set());
-                xhr.addEventListener('loadend', () => mergesDuringRefresh.delete(xhr), {once:true});
+                iconsDuringRefresh.set(xhr, new Map());
+                xhr.addEventListener('loadend', () => iconsDuringRefresh.delete(xhr), {once:true});
             });
-            window.addEventListener('task-merged', function(event) {
-                const taskID = event.detail.task_id;
-                for (const ids of mergesDuringRefresh.values()) ids.add(taskID);
+            function rememberListIcon(taskID, state) {
+                for (const icons of iconsDuringRefresh.values()) icons.set(taskID, state);
                 if (!lastListHTML) return;
                 // Mirror the live icon change without caching local search, focus or browsing state.
                 const list = parseListHTML(lastListHTML);
-                if (!markListIconMerged(list, taskID)) return;
+                if (!setListIcon(list.content, taskID, state)) return;
                 lastListHTML = list.innerHTML;
                 listHTMLNormalized = true;
-            });
+            }
+            window.addEventListener('task-merged', event => rememberListIcon(event.detail.task_id, 'merged'));
+            window.restorePendingTaskIcon = function(taskID) {
+                // The row may still be arriving in the first sidebar response.
+                if (setListIcon(groups, taskID, 'completed') || iconsDuringRefresh.size) {
+                    rememberListIcon(taskID, 'completed');
+                }
+            };
 			groups.addEventListener('pointerdown', function() { pressing = true; });
             function flushDeferredRefresh() {
                 if (!deferredRefresh || pressing || rowDrag || rowMovePending || taskContextMenuOpen()) return;
@@ -1430,14 +1439,14 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				if (e.detail.target !== groups || e.detail.elt !== groups) return;
 				if (pressing || rowDrag || rowMovePending || taskContextMenuOpen()) { e.detail.shouldSwap = false; deferredRefresh = true; return; }
                 deferredRefresh = false;
-                const ids = mergesDuringRefresh.get(e.detail.xhr);
+                const icons = iconsDuringRefresh.get(e.detail.xhr);
                 const html = e.detail.serverResponse;
                 // Compare browser-serialized HTML whenever either side has a live icon update.
-                const list = (ids?.size || listHTMLNormalized) ? parseListHTML(html) : null;
+                const list = (icons?.size || listHTMLNormalized) ? parseListHTML(html) : null;
                 let patched = false;
-                if (ids?.size) {
-                    for (const id of ids) {
-                        if (markListIconMerged(list, id)) patched = true;
+                if (icons?.size) {
+                    for (const [id, state] of icons) {
+                        if (setListIcon(list.content, id, state)) patched = true;
                     }
                     if (patched) e.detail.serverResponse = list.innerHTML;
                 }

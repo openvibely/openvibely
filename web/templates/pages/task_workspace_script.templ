@@ -450,6 +450,9 @@ templ TaskWorkspaceScript() {
                 if ((requestedMerge === lastMerge || newerSummary) &&
                     window.acceptMergeRevision?.(taskID, value.merge_revision, value.merge_status === 'merged' ? value.merge_confirmation : '') !== false) {
                     if (value.merge_status === 'merged') confirmPendingMerge?.();
+                    if (newerSummary && value.status === 'completed' && value.merge_status === 'pending') {
+                        window.restorePendingTaskIcon?.(taskID);
+                    }
                     summary = value;
                     var revision = value.action_revision || value.status;
                     if (actionRevision === null || revision !== actionRevision) refreshComposerActions();
