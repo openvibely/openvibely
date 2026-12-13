@@ -163,7 +163,9 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					component = components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
 				case base + "/changes/summary":
 					gets.Add(1)
+					comments := 1
 					if holdSummary.Swap(false) {
+						task.Title, comments = "Renamed offline", 3
 						close(actionStarted)
 						select {
 						case <-release:
@@ -173,7 +175,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 							t.Error("summary never released")
 						}
 					}
-					fmt.Fprintf(w, `{"has_worktree":%t,"worktree_branch":%q,"worktree_path":%q,"worktree_summary":%q,"files":1,"insertions":1,"deletions":0,"status":"completed","merge_status":"%s","target_branch":%q,"action_revision":"completed:%s:%s:%s"}`, task.WorktreeBranch != "" || task.WorktreePath != "", task.WorktreeBranch, task.WorktreePath, WorktreeFileSummary(stats), task.MergeStatus, task.MergeTargetBranch, task.MergeStatus, task.WorktreeBranch, task.WorktreePath)
+					fmt.Fprintf(w, `{"title":%q,"review_comments":%d,"has_worktree":%t,"worktree_branch":%q,"worktree_path":%q,"worktree_summary":%q,"files":1,"insertions":1,"deletions":0,"status":"completed","merge_status":"%s","target_branch":%q,"action_revision":"completed:%s:%s:%s"}`, task.Title, comments, task.WorktreeBranch != "" || task.WorktreePath != "", task.WorktreeBranch, task.WorktreePath, WorktreeFileSummary(stats), task.MergeStatus, task.MergeTargetBranch, task.MergeStatus, task.WorktreeBranch, task.WorktreePath)
 					return
 				case base + "/changes":
 					gets.Add(1)
@@ -253,6 +255,8 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					const summaries = `performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname.endsWith('/changes/summary')).length`
 					b.waitFor("initial summary", `String(!!window._sidebarSSE && `+summaries+` > 0)`, "true")
 					b.evaluate(`window.taskWorkspace.openPanel('details');'ok'`)
+					const metadata = `document.querySelector('#task-breadcrumb-title').textContent+'|'+document.querySelector('[data-change-comments]')?.textContent`
+					b.waitFor("initial metadata", metadata, "Draft|1 comment")
 					b.waitFor("initial panel", `String(!!document.querySelector('#worktree-info-panel'))`, fmt.Sprint(scenario == "merge-during-replace"))
 					before := panelGets.Load()
 					worktreeChanged.Store(true)
@@ -265,8 +269,17 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					}
 					events <- event
 					b.waitFor("merge applied", `document.querySelector('[data-change-files]')?.textContent || ""`, "2 files")
+					wantMetadata := "Renamed offline|3 comments"
+					if scenario == "merge-during-replace" {
+						b.evaluate(`window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_id:'example',task_name:'Newer title'}}));'ok'`)
+						wantMetadata = "Newer title|3 comments"
+					}
 					close(release)
 					b.waitFor("late summary", `String(`+summaries+` >= 2)`, "true")
+					b.waitFor("reconnected metadata", metadata, wantMetadata)
+					if got := b.evaluate(`document.querySelector('[data-change-files]').textContent`); got != "2 files" {
+						t.Errorf("late summary overwrote merged file count: %s", got)
+					}
 					b.waitFor("merged worktree", `Array.from(document.querySelectorAll('#worktree-info-panel[data-merge-status=merged] code'),el=>el.textContent).join('|')`, "task/new|develop|/tmp/new")
 					b.waitFor("merge controls", `String(!!document.querySelector('#worktree-info-panel [data-worktree-cleanup]:not([hidden])') && !document.querySelector('#merge-dropdown'))`, "true")
 					if panelGets.Load() != before {

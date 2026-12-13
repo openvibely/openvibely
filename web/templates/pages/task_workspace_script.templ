@@ -20,7 +20,7 @@ templ TaskWorkspaceScript() {
         var tabNames = allTabNames.slice();
         var computerPermissionVersion = 0, computerPermissionStream = null, computerAllowed = null;
 		var selected = 'details', scrollState = null, returnFocus = null, composerFocus = null;
-		var summary = null, timer = null, pending = false, dirty = false, titleVersion = 0, actionRevision = null;
+		var summary = null, reviewComments = 0, timer = null, pending = false, dirty = false, titleVersion = 0, actionRevision = null;
 		function read(key) { try { return localStorage.getItem(key); } catch (_) { return null; } }
 		function store(key, value) { try { localStorage.setItem(key, value); } catch (_) {} }
 		var panelOpenKey = taskID ? 'task-inspector-open-' + taskID : null;
@@ -249,8 +249,8 @@ templ TaskWorkspaceScript() {
 			bar.querySelector('[data-change-additions]').hidden = summary.insertions === 0;
 			bar.querySelector('[data-change-deletions]').hidden = summary.deletions === 0;
 			var comments = bar.querySelector('[data-change-comments]');
-			comments.hidden = !summary.review_comments;
-			comments.textContent = summary.review_comments ? summary.review_comments.toLocaleString() + (summary.review_comments === 1 ? ' comment' : ' comments') : '';
+			comments.hidden = !reviewComments;
+			comments.textContent = reviewComments ? reviewComments.toLocaleString() + (reviewComments === 1 ? ' comment' : ' comments') : '';
 			var action = 'Review changes';
 			bar.querySelector('.task-change-summary').setAttribute('aria-label', action + ': ' + summary.files + ' files changed, ' + summary.insertions + ' lines added, ' + summary.deletions + ' lines removed');
 		}
@@ -384,7 +384,7 @@ templ TaskWorkspaceScript() {
             if (data.task_id !== taskID || !root.isConnected) return;
             lastMerge = data.merge.token;
             actionRevision = null;
-            summary = Object.assign({}, summary, {files:data.merge.files, insertions:data.merge.insertions, deletions:data.merge.deletions});
+            summary = data.merge;
             renderSummary();
             var panel = root.querySelector('#worktree-info-panel');
             if (data.merge.has_worktree) {
@@ -419,13 +419,17 @@ templ TaskWorkspaceScript() {
 				if (!response.ok) throw new Error('Summary unavailable');
 				return response.json();
 			}).then(function(value) {
-                if (signal.aborted || requestedMerge !== lastMerge) return;
-                summary = value;
-                var revision = value.action_revision || value.status;
-                if (actionRevision === null || revision !== actionRevision) refreshComposerActions();
-                actionRevision = revision;
-                syncWorktree(value);
+                if (signal.aborted) return;
                 if (requestedTitleVersion === titleVersion) applyTitle(value.title);
+                reviewComments = value.review_comments;
+                // A concurrent merge supersedes only the Git fields of this summary.
+                if (requestedMerge === lastMerge) {
+                    summary = value;
+                    var revision = value.action_revision || value.status;
+                    if (actionRevision === null || revision !== actionRevision) refreshComposerActions();
+                    actionRevision = revision;
+                    syncWorktree(value);
+                }
                 renderSummary();
             }).catch(function() {}).finally(function() {
 				pending = false;
