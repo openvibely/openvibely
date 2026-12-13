@@ -476,3 +476,25 @@ func TestAlertsContent_CardsConformToNarrowViewport(t *testing.T) {
 		t.Fatal("alerts should use Tailwind arbitrary overflow-wrap utility, not a non-existent class")
 	}
 }
+
+func TestPublicationReviewRetryAfterInvalidation(t *testing.T) {
+	now := time.Now()
+	attempt := models.PublicationAttempt{ID: "send", Finished: &now, Error: "Channel unavailable", Retryable: true}
+	a := models.Alert{ID: "draft", DecisionState: models.AlertDecisionApproved, ProcessingState: models.AlertProcessingFailed, Claimant: attempt.ID, ProcessingError: attempt.Error, Publication: &models.AlertPublication{Attempts: []models.PublicationAttempt{attempt}}}
+	render := func() string {
+		var buf bytes.Buffer
+		if err := publicationReview(a, *a.Publication, CardListState{}).Render(context.Background(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+	if html := render(); !strings.Contains(html, `value="retry"`) || strings.Count(html, attempt.Error) != 1 {
+		t.Fatalf("unexpected retryable failure: %s", html)
+	}
+	a.Claimant = ""
+	a.ProcessingError = "Review invalidated. Create a new proposal."
+	html := render()
+	if strings.Contains(html, `value="retry"`) || !strings.Contains(html, a.ProcessingError) || !strings.Contains(html, attempt.Error) {
+		t.Fatalf("unexpected invalidated review: %s", html)
+	}
+}

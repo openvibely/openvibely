@@ -157,7 +157,7 @@ func TestPublicationLifecycle(t *testing.T) {
 	require.NoError(t, review(a, "approve"))
 	router.SetEmailService(nil)
 	run()
-	require.True(t, get(a).Publication.CanRetry())
+	require.True(t, get(a).CanRetryPublication())
 	for _, tc := range []struct {
 		result SendMessageResult
 		retry  bool
@@ -173,7 +173,7 @@ func TestPublicationLifecycle(t *testing.T) {
 		run()
 		run()
 		require.Len(t, sender.calls, 1)
-		require.Equal(t, tc.retry, get(failed).Publication.CanRetry())
+		require.Equal(t, tc.retry, get(failed).CanRetryPublication())
 		if !tc.retry {
 			require.Error(t, review(failed, "retry"))
 		}
@@ -207,9 +207,19 @@ func TestPublicationLifecycle(t *testing.T) {
 	require.Len(t, mock.calls, 3)
 	a = draft()
 	require.NoError(t, review(a, "approve"))
+	router.SetEmailService(nil)
+	run()
+	require.True(t, get(a).CanRetryPublication())
+	require.NoError(t, review(a, "retry"))
+	require.False(t, get(a).CanRetryPublication())
+	router.SetEmailService(mock)
 	target.TargetID = "new@example.org"
 	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
 	run()
+	stale := get(a)
+	require.Contains(t, stale.ProcessingError, "Review invalidated")
+	require.False(t, stale.CanRetryPublication())
+	require.Error(t, review(stale, "retry"))
 	require.Len(t, mock.calls, 3)
 	a = draft()
 	require.NoError(t, review(a, "approve"))

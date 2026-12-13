@@ -245,7 +245,7 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 			return projectAudit(ctx, c, project, actor.UserID, "publication."+op, id, fmt.Sprintf(`{"revision":%q}`, p.Revision))
 		}
 		now := time.Now().UTC()
-		if op == "retry" && p.CanRetry() && a.ProcessingState == models.AlertProcessingFailed && a.DecisionState == models.AlertDecisionApproved && publicationCurrent(ctx, c, a) {
+		if op == "retry" && a.CanRetryPublication() && publicationCurrent(ctx, c, a) {
 			a.ProcessingState = models.AlertProcessingUnclaimed
 			a.ProcessingError = ""
 			a.Claimant = ""

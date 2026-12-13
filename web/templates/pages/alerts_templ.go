@@ -1770,7 +1770,7 @@ func publicationReview(alert models.Alert, p models.AlertPublication, state Card
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		if alert.ProcessingError != "" && len(p.Attempts) == 0 {
+		if alert.ProcessingError != "" && (len(p.Attempts) == 0 || alert.ProcessingError != p.Attempts[len(p.Attempts)-1].Error) {
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 133, "<p class=\"text-error\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
@@ -1894,7 +1894,7 @@ func publicationReview(alert models.Alert, p models.AlertPublication, state Card
 				return templ_7745c5c3_Err
 			}
 		}
-		if alert.DecisionState == models.AlertDecisionPending || alert.ProcessingState == models.AlertProcessingFailed && p.CanRetry() || alert.DecisionState == models.AlertDecisionApproved && alert.ProcessingState == models.AlertProcessingUnclaimed {
+		if alert.DecisionState == models.AlertDecisionPending || alert.CanRetryPublication() || alert.DecisionState == models.AlertDecisionApproved && alert.ProcessingState == models.AlertProcessingUnclaimed {
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 147, "<p>Approval queues this exact message for the next Approved Inbox run. A manual automation run also checks the inbox.</p><form method=\"post\" hx-post=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
@@ -1972,7 +1972,7 @@ func publicationReview(alert models.Alert, p models.AlertPublication, state Card
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-			} else if p.CanRetry() && alert.ProcessingState == models.AlertProcessingFailed {
+			} else if alert.CanRetryPublication() {
 				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 156, "<button name=\"publication_action\" value=\"retry\" class=\"max-w-full h-auto whitespace-normal break-words py-2 btn btn-primary btn-sm\">Retry on next inbox run</button>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
