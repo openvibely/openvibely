@@ -2387,3 +2387,52 @@ func TestQueuedSteerChatFallbackBlocksConcurrentAutomaticPromotion(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputPending, stored.InputStatus)
 }
+
+func TestThreadInputRepo_ChatPromotionPreservesEmailSessions(t *testing.T) {
+	const session = "email:alice@example.com:<first@example.com>"
+	for _, promotedSession := range []string{"", session} {
+		t.Run(fmt.Sprintf("email=%t", promotedSession != ""), func(t *testing.T) {
+			ctx := t.Context()
+			db := testutil.NewTestDB(t)
+			repo := NewThreadInputRepo(db)
+			project := createThreadInputProject(t, ctx, db)
+			agent := createThreadInputLLMConfig(t, ctx, db)
+			original := &models.Task{ProjectID: project.ID, Title: "Original", Category: models.CategoryChat, Status: models.StatusRunning, Prompt: "first"}
+			require.NoError(t, NewTaskRepo(db, nil).Create(ctx, original))
+			require.NoError(t, NewEmailTaskContextRepo(db).Upsert(ctx, &models.EmailTaskContext{TaskID: original.ID, EmailFrom: "alice@example.com", EmailSessionKey: session}))
+			turn := &models.Execution{TaskID: original.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: original.Prompt}
+			execs := NewExecutionRepo(db)
+			require.NoError(t, execs.Create(ctx, turn))
+			queue := func(key string) *models.ThreadInput {
+				input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID,
+					RunExecutionID: turn.ID, Content: "follow-up", Source: models.TaskOriginWeb, BindActiveTurn: true}
+				if key != "" {
+					input.Source, input.EmailFrom, input.EmailSessionKey = models.TaskOriginEmail, "alice@example.com", key
+				}
+				require.NoError(t, repo.CreateQueued(ctx, input))
+				return input
+			}
+			first := queue(promotedSession)
+			web, email := queue(""), queue(session)
+			require.NoError(t, execs.Complete(ctx, turn.ID, models.ExecCompleted, "done", "", 0, 0))
+			task := &models.Task{ProjectID: project.ID, Title: "Promoted", Category: models.CategoryChat, Status: models.StatusRunning, CreatedVia: first.Source}
+			next := &models.Execution{AgentConfigID: agent.ID, Status: models.ExecRunning}
+			var emailCtx *models.EmailTaskContext
+			if promotedSession != "" {
+				emailCtx = &models.EmailTaskContext{EmailFrom: first.EmailFrom, EmailSessionKey: first.EmailSessionKey}
+			}
+			require.NoError(t, repo.ClaimQueuedForChatExecution(ctx, first.ID, task, next, nil, emailCtx, nil))
+			for _, input := range []*models.ThreadInput{web, email} {
+				stored, err := repo.GetByID(ctx, input.ID)
+				require.NoError(t, err)
+				if input.EmailSessionKey != promotedSession {
+					require.Equal(t, turn.ID, stored.RunExecutionID)
+					continue
+				}
+				require.Equal(t, next.ID, stored.RunExecutionID)
+				_, err = repo.ConvertQueuedToSteering(ctx, input.ID, next.ID, next.ID)
+				require.NoError(t, err)
+			}
+		})
+	}
+}
