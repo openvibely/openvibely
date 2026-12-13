@@ -275,7 +275,11 @@ templ TaskWorkspaceScript() {
         }
         on(document,'htmx:afterRequest',function(event){
             var config=event.detail && event.detail.requestConfig;
-            if (event.detail?.xhr?.status === 204 && config?.path?.split('?')[0] === '/tasks/'+taskID+'/worktree/merge') return;
+            if (event.detail?.xhr?.status === 204 && config?.path?.split('?')[0] === '/tasks/'+taskID+'/worktree/merge') {
+                // The merge broadcast removes the menu, but the HTTP acknowledgement can arrive first.
+                root.querySelectorAll('#merge-dropdown [data-task-worktree-merge-action]').forEach(button => { button.disabled = true; });
+                return;
+            }
             if (config && config.verb === 'post' && config.path.indexOf('/tasks/'+taskID+'/worktree/')===0) refreshComposerActions();
         });
 		var lastMerge = null;
