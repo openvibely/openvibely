@@ -1256,3 +1256,51 @@ func TestBrowserFunctional_PublicationReview(t *testing.T) {
 		}
 	})
 }
+
+func TestBrowserFunctional_PublicationManualResponse(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	a := models.Alert{ProjectID: "project", ID: "manual", Title: "Finding", Body: "<b>Exact reply</b> ✓", DecisionState: models.AlertDecisionNotRequired, ProcessingState: models.AlertProcessingNotApplicable, Metadata: map[string]any{models.AlertManualResponseKey: true, "original_url": "javascript:alert(1)"}}
+	var buf bytes.Buffer
+	if err := AlertDetail(a).Render(context.Background(), &buf); err != nil || strings.Contains(buf.String(), "Open Original") {
+		t.Fatal("unsafe source link", err)
+	}
+	a.Metadata["original_url"] = "https://example.org/thread"
+	dismissed := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		switch r.URL.Path {
+		case "/alerts":
+			if err := Alerts(nil, "project", []models.AlertSummary{{ID: a.ID, ProjectID: a.ProjectID, Title: a.Title, DecisionState: a.DecisionState, ProcessingState: a.ProcessingState}}, 1).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+		case "/alerts/manual/details":
+			if err := AlertDetail(a).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+		case "/alerts/manual/dismiss":
+			dismissed <- struct{}{}
+			w.WriteHeader(204)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/alerts?project_id=project", "manual-response", func(b *composerFocusCDP) {
+		b.waitFor("finding", `String(!!document.querySelector('[data-alert-id=manual] details'))`, "true")
+		b.click(`[data-alert-id=manual] summary`)
+		b.waitFor("original", `document.querySelector('[data-alert-detail-loaded] a')?.href||''`, "https://example.org/thread")
+		b.waitFor("no approval", `String(!document.querySelector('[data-alert-id=manual] [hx-post*="/approve"]'))`, "true")
+		b.evaluate(`Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}}});'ready'`)
+		b.click(`[data-alert-copy]`)
+		b.waitFor("copied", `window.copied||''`, a.Body)
+		b.click(`[hx-post*="/dismiss"]`)
+		select {
+		case <-dismissed:
+		case <-time.After(4 * time.Second):
+			t.Fatal("missing dismiss")
+		}
+	})
+}

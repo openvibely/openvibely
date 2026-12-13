@@ -3,6 +3,7 @@ package pages
 import (
 	"encoding/base64"
 	"encoding/json"
+ "net/url"
 	"fmt"
 	"strings"
 
@@ -550,9 +551,31 @@ templ AlertDetailWithState(alert models.Alert,state CardListState) {
  }
 	if alert.Publication != nil {
  @publicationReview(alert, *alert.Publication,state)
+ } else if alert.ManualResponse() {
+    <div class="space-y-3 text-sm [overflow-wrap:anywhere]" data-alert-detail-loaded>
+        <p>No exact saved reply destination. Respond manually if appropriate.</p>
+        <strong>Suggested response</strong>
+        <pre class="whitespace-pre-wrap break-words font-sans" dir="auto">{ alert.Body }</pre>
+        <span hidden data-alert-copy-text data-alert-copy-base64={ alertBodyBase64(alert.Body) }></span>
+        <div class="flex flex-wrap gap-2">
+            <button type="button" class="btn btn-sm btn-outline" data-alert-copy data-default-label="Copy Response" onclick="copyAlertDetails(this)"><span data-alert-copy-feedback aria-live="polite">Copy Response</span></button>
+            @originalConversation(alert)
+            if alert.DecisionState == models.AlertDecisionNotRequired {
+                <button class="btn btn-sm btn-ghost" hx-post={ CardListActionURL("alerts",fmt.Sprintf("/alerts/%s/dismiss",alert.ID),state) } hx-target="#alerts-content" hx-select="#alerts-content" hx-swap="outerHTML show:none">Dismiss</button>
+            }
+        </div>
+    </div>
  } else {
  @alertDetailBody(alert)
  }
+}
+
+templ originalConversation(alert models.Alert) {
+    if raw,ok:=alert.Metadata["original_url"].(string); ok {
+        if u,err:=url.Parse(raw); err==nil && (u.Scheme=="https" || u.Scheme=="http") && u.Hostname()!="" && u.User==nil && !strings.Contains(raw, "\\") {
+            <a class="btn btn-sm btn-outline" href={ raw } target="_blank" rel="noopener noreferrer" title={ raw }>Open Original · { u.Hostname() }</a>
+        }
+    }
 }
 
 templ alertDetailBody(alert models.Alert) {
@@ -732,6 +755,7 @@ templ AlertBadge(count int) {
 templ publicationReview(alert models.Alert, p models.AlertPublication, state CardListState) {
 	<div class="min-w-0 max-w-full space-y-3 text-sm [overflow-wrap:anywhere]" data-alert-detail-loaded>
 		<p class="font-semibold">{ p.AutomationName } · Publish to Channel</p>
+        @originalConversation(alert)
 		if alert.SourceTaskID != nil {
 			<button type="button" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-link btn-xs px-0 break-all" data-task-id={ *alert.SourceTaskID } onclick="openAlertTaskDialog(this.dataset.taskId)">Source task { *alert.SourceTaskID }</button>
 		}

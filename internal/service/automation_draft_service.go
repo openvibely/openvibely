@@ -1251,11 +1251,11 @@ func validateCustomAutomationNodeConfig(node models.AutomationDraftNode) []model
 			allowed = map[string]bool{"prompt": true, "goal": true, "category": true, "priority": true, "agent_ref": true, "model_config_id": true}
 		}
 	case models.AutomationNodeTrigger:
-		allowed = map[string]bool{"alerts_only": true, "prompt": true, "goal": true, "category": true, "priority": true, "agent_ref": true, "model_config_id": true, "run_at": true, "repeat_type": true, "repeat_interval": true, "enabled": true, "clear_context_on_start": true}
+		allowed = map[string]bool{"prompt": true, "goal": true, "category": true, "priority": true, "agent_ref": true, "model_config_id": true, "run_at": true, "repeat_type": true, "repeat_interval": true, "enabled": true, "clear_context_on_start": true}
 	case models.AutomationNodeAction:
 		switch node.Role {
 		case "publish_to_channel":
-			allowed = map[string]bool{"destination": true}
+			allowed = map[string]bool{"destination": true, "destination_mode": true}
 		case "create_notification":
 			allowed = map[string]bool{"notification_type": true, "instructions": true}
 		case "create_github_issue":
@@ -1281,11 +1281,6 @@ func validateCustomAutomationNodeConfig(node models.AutomationDraftNode) []model
 		validRole = node.Role == "native_approval" || node.Role == "github_assignment" || node.Role == "pull_request_review"
 	case models.AutomationNodeOutcome:
 		validRole = node.Role == "completed"
-	}
-	if v, present := node.Config["alerts_only"]; present {
-		if _, ok := v.(bool); !ok || node.Role != "fixed_schedule" {
-			issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "alerts_only", Message: "Expected a schedule boolean."})
-		}
 	}
 	if !validRole {
 		issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "unsupported_capability", Message: "This node purpose is not an allowlisted custom Automation capability."})
@@ -1377,6 +1372,16 @@ func validateAutomationScheduleConfig(node models.AutomationDraftNode) []models.
 func validateAutomationActionConfig(node models.AutomationDraftNode, role string) []models.AutomationValidationIssue {
 	var issues []models.AutomationValidationIssue
 	if role == "publish_to_channel" {
+		mode, specified := node.Config["destination_mode"]
+		if specified && mode != "fixed" && mode != "matching" {
+			return []models.AutomationValidationIssue{{NodeKey: node.Key, Code: "destination_mode", Message: "Choose fixed or matching delivery."}}
+		}
+		if mode == "matching" {
+			if v, present := node.Config["destination"]; present && v != "" {
+				return []models.AutomationValidationIssue{{NodeKey: node.Key, Code: "destination_mode", Message: "Remove the fixed destination for matching delivery."}}
+			}
+			return nil
+		}
 		id, _ := node.Config["destination"].(string)
 		if strings.TrimSpace(id) == "" || len(id) > 128 {
 			return []models.AutomationValidationIssue{{NodeKey: node.Key, Code: "destination", Message: "Select a saved outbound destination."}}
@@ -1612,7 +1617,7 @@ func (s *AutomationDraftService) validateCandidateForProject(ctx context.Context
 		issues = s.ValidateCandidateWithCapabilities(candidate, snapshot)
 	}
 	for _, node := range candidate.Nodes {
-		if node.Role == "publish_to_channel" && node.Config["destination"] != "" {
+		if node.Role == "publish_to_channel" && node.Config["destination_mode"] != "matching" && node.Config["destination"] != "" {
 			if s.targets == nil {
 				issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "destination", Message: "Outbound targets unavailable."})
 				continue

@@ -263,7 +263,11 @@ func TestBrowserFunctional_AutomationPublicationDestination(t *testing.T) {
 		b.click(`[data-automation-node-detail="publish"] [data-inspector-property="destination"]`)
 		b.evaluate(`var search=document.querySelector('#automation-property-picker input');search.value='newsletter';search.dispatchEvent(new Event('input',{bubbles:true}));search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'chosen'`)
 		b.waitFor("saved outbound target", `document.querySelector('[name="node_publish_destination"]').value`, "saved-id")
+		b.waitFor("fixed target saved", `String(document.querySelector('[data-candidate-json]').value.includes('saved-id'))`, "true")
+		b.click(`[data-automation-node-detail="publish"] [data-inspector-property="destination_mode"]`)
+		b.click(`#automation-property-picker button[data-value="matching"]`)
+		b.waitFor("fixed picker hidden", `String(document.querySelector('[data-automation-node-detail="publish"] [data-inspector-property="destination"]').hidden)`, "true")
 		b.evaluate(`document.querySelector('[data-automation-view-yaml]').click();'yaml'`)
-		b.waitFor("target ID serialized", `String(document.querySelector('[data-automation-yaml-editor]').value.includes('saved-id'))`, "true")
+		b.waitFor("matching replaces fixed target in YAML", `String((v=>v.includes('matching')&&!v.includes('saved-id'))(document.querySelector('[data-automation-yaml-editor]').value))`, "true")
 	})
 }

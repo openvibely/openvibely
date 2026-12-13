@@ -18,6 +18,13 @@ const AlertScopeProject AlertScope = "project"
 // Runtime creation overwrites any model-supplied value at this key.
 const AlertAutomationProvenanceMetadataKey = "openvibely_automation_provenance"
 
+// AlertManualResponseKey is written by the server when no saved reply target matches.
+const AlertManualResponseKey = "openvibely_manual_response"
+
+func (a Alert) ManualResponse() bool {
+	return a.Publication == nil && a.Metadata[AlertManualResponseKey] == true && a.ProcessingState == AlertProcessingNotApplicable
+}
+
 type AlertDecisionState string
 
 const (

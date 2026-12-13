@@ -269,7 +269,7 @@ func TestPublicationWorkerDispatch(t *testing.T) {
 			drafts++
 			require.False(t, handled)
 			require.Contains(t, claim.Task.Prompt, "metadata.subject")
-			require.True(t, worker.llmSvc.alertsOnlyTask(runCtx, &claim.Task))
+			require.True(t, worker.llmSvc.publicationTask(runCtx, &claim.Task))
 			require.Contains(t, claim.Task.Prompt, "Destination platform for this draft: email")
 		} else {
 			require.True(t, handled)
@@ -311,7 +311,7 @@ func TestPublicationGenerationAndToolBoundaries(t *testing.T) {
 	for _, name := range []string{"send_message", "create_task", "decide_alert", "create_notification", "list_alerts", "web_search"} {
 		tools.Definitions = append(tools.Definitions, llmcontracts.RuntimeToolDefinition{Name: name})
 	}
-	restrictAlertTaskTools(tools)
+	restrictPublicationTools(tools)
 	for _, name := range []string{"send_message", "create_task", "decide_alert"} {
 		require.False(t, tools.HasDefinition(name))
 		_, _, _, err := tools.Executor(context.Background(), name, nil)
@@ -352,4 +352,84 @@ func TestPublicationScheduledSourceRegeneration(t *testing.T) {
 	current, err := h.taskRepo.GetByID(ctx, task)
 	require.NoError(t, err)
 	require.Equal(t, models.CategoryScheduled, current.Category)
+}
+
+func TestPublicationMatching(t *testing.T) {
+	h := newAutomationSaveStoreHarness(t, "Replies")
+	ctx := context.Background()
+	project := h.project.ID
+	c := scheduledPublication()
+	node := publicationTargetForTask(c, "schedule")
+	node.Config["destination_mode"] = "auto"
+	require.NotEmpty(t, h.drafts.ValidateCandidate(c))
+	node.Config["destination_mode"] = "matching"
+	node.Config["destination"] = "saved"
+	require.NotEmpty(t, h.drafts.ValidateCandidate(c))
+	delete(node.Config, "destination")
+	doc, err := EncodeAutomationDraftYAML(c)
+	require.NoError(t, err)
+	c, err = DecodeAutomationDraftYAML([]byte(doc))
+	require.NoError(t, err)
+	require.Empty(t, h.drafts.ValidateCandidate(c))
+	// Matching can be saved without a configured channel.
+	saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: project, Source: "manual", CreatedVia: "web", Candidate: c})
+	require.NoError(t, err)
+	d := saved.Definition
+	binding := func(key string) models.AutomationBinding {
+		return models.AutomationBinding{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: automationNodeByKey(t, d, key).ID}
+	}
+	source := WithAutomationContext(ctx, models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{binding("schedule")}})
+	task := automationResourceID(t, d, "schedule", "task")
+	svc := NewAlertService(h.stores.Alerts, nil)
+	human := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	propose := func(platform, kind, id, thread string) *models.Alert {
+		a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Finding", Message: "Context", Body: "Reply", Metadata: map[string]any{"platform": platform, "target_kind": kind, "target_id": id, "thread_id": thread, "original_url": "https://example.org/post"}})
+		require.NoError(t, err)
+		return a
+	}
+	before := propose("slack", "channel", "C123", "123.456")
+	targets := []models.ChannelTarget{
+		{ID: "thread", ProjectID: project, Platform: "slack", TargetKind: "channel", Name: "thread", TargetID: "C123", ThreadID: "123.456"},
+		{ID: "channel", ProjectID: project, Platform: "slack", TargetKind: "channel", Name: "broad", TargetID: "C123", Home: true},
+		{ID: "recipient", ProjectID: project, Platform: "email", TargetKind: "email", Name: "recipient", TargetID: "team@example.org"},
+	}
+	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, targets))
+	for _, a := range []*models.Alert{before, propose("slack", "channel", "C123", ""), propose("slack", "channel", "C123", "123.457"), propose("slack", "user", "C123", "123.456"), propose("other", "channel", "C123", "123.456"), propose("slack", "channel", "C124", "123.456"), propose("", "", "", "")} {
+		require.True(t, a.ManualResponse())
+		require.Equal(t, models.AlertDecisionNotRequired, a.DecisionState)
+		require.Error(t, svc.SetDecision(human, project, a.ID, models.AlertDecisionApproved))
+		require.NoError(t, svc.SetDecision(human, project, a.ID, models.AlertDecisionDismissed))
+		current, err := svc.GetByID(ctx, project, a.ID)
+		require.NoError(t, err)
+		require.Equal(t, models.AlertDecisionDismissed, current.DecisionState)
+	}
+	router := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
+	mock := &publicationMock{}
+	router.SetSlackService(mock)
+	router.SetEmailService(mock)
+	run := func() { require.NoError(t, svc.deliverPublications(ctx, router, project, binding("inbox"))) }
+	approve := func(a *models.Alert) {
+		require.NotNil(t, a.Publication)
+		require.NoError(t, svc.ReviewPublication(human, project, a.ID, a.Publication.Revision, "approve", "", ""))
+	}
+	thread := propose("slack", "channel", "C123", "123.456")
+	email := propose("email", "email", "team@example.org", "")
+	run()
+	require.Empty(t, mock.calls)
+	approve(thread)
+	run()
+	run()
+	require.Equal(t, []string{"C123|123.456|Reply"}, mock.calls)
+	approve(email)
+	run()
+	require.Equal(t, []string{"C123|123.456|Reply", "team@example.org|Finding|Reply"}, mock.calls)
+	stale := propose("slack", "channel", "C123", "123.456")
+	approve(stale)
+	targets[0].ThreadID = "123.457"
+	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, targets))
+	run()
+	require.Len(t, mock.calls, 2)
+	current, err := svc.GetByID(ctx, project, stale.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.AlertProcessingFailed, current.ProcessingState)
 }

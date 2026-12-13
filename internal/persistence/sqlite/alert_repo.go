@@ -123,6 +123,7 @@ func (r *AlertRepo) CreateIdempotent(ctx context.Context, a *models.Alert) (*mod
 	if err := normalizeAlert(a); err != nil {
 		return nil, err
 	}
+	delete(a.Metadata, models.AlertManualResponseKey)
 	hasAutomationContext := a.AutomationContext != nil && r.automationRepo != nil
 	var automationContext models.AutomationContext
 	if hasAutomationContext {
@@ -144,7 +145,7 @@ func (r *AlertRepo) CreateIdempotent(ctx context.Context, a *models.Alert) (*mod
 		if err != nil {
 			return err
 		}
-		if publication != nil && !hasBody {
+		if (publication != nil || a.ManualResponse()) && !hasBody {
 			return errors.New("public message body is required")
 		}
 		metadata, err := json.Marshal(a.Metadata)
@@ -660,6 +661,17 @@ func (r *AlertRepo) SetDecision(ctx context.Context, projectID, id string, state
 		return fmt.Errorf("invalid alert decision state %q", state)
 	}
 	return r.withImmediateAlertMutation(ctx, func(conn *sql.Conn) error {
+		if state == models.AlertDecisionDismissed {
+			result, err := conn.ExecContext(ctx, `UPDATE alerts SET decision_state='dismissed', is_read=1, decided_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP
+                WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND id=? AND publication_json IS NULL AND processing_state='not_applicable'
+                AND decision_state IN ('not_required','dismissed') AND json_extract(metadata_json, '$.openvibely_manual_response')=1`, projectID, id)
+			if err != nil {
+				return err
+			}
+			if count, err := result.RowsAffected(); err != nil || count > 0 {
+				return err
+			}
+		}
 		result, err := conn.ExecContext(ctx, `UPDATE alerts
 			SET decision_state = ?, decided_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
 			WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND publication_json IS NULL AND id = ? AND decision_state = 'pending'`, state, projectID, id)
