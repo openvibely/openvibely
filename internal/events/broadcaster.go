@@ -51,6 +51,9 @@ type MergeNotification struct {
 	Token           string `json:"token"`
 	Method          string `json:"method"`
 	TargetBranch    string `json:"target_branch"`
+	HasWorktree     bool   `json:"has_worktree,omitempty"`
+	WorktreeBranch  string `json:"worktree_branch"`
+	WorktreePath    string `json:"worktree_path"`
 	WorktreeSummary string `json:"worktree_summary"`
 	Files           int    `json:"files"`
 	Insertions      int    `json:"insertions"`

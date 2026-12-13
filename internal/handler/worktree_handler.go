@@ -688,6 +688,8 @@ var actMergeTaskBranch = defineAction("task.merge", ownBranchMutation, func(h *H
 			Type: events.TaskMerged, TaskID: fresh.ID, ProjectID: fresh.ProjectID, Status: string(fresh.Status),
 			Merge: &events.MergeNotification{
 				Token: persistence.NewID(), Method: a.MergeType, TargetBranch: targetBranch,
+				HasWorktree:    fresh.WorktreeBranch != "" || fresh.WorktreePath != "",
+				WorktreeBranch: fresh.WorktreeBranch, WorktreePath: fresh.WorktreePath,
 				Files: files, Insertions: added, Deletions: removed,
 			},
 		}
