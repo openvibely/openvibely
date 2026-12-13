@@ -2107,3 +2107,72 @@ func seedDiscordAuthUsers(tb testing.TB, env *teststores.Env, projectID string, 
 		tb.Fatal(err)
 	}
 }
+
+func TestDiscordService_MessageReplaySafety(t *testing.T) {
+	for _, tc := range []struct {
+		name, reply string
+		status      int
+		body        string
+		wantErr     bool
+		wantRefs    []string
+	}{
+		{"standalone", "", 200, `{"id":"123"}`, false, []string{""}},
+		{"standalone timeout", "", 0, "", true, []string{""}},
+		{"standalone gateway error", "", 502, "", true, []string{""}},
+		{"reply", "42", 200, `{"id":"123"}`, false, []string{"42"}},
+		{"reply timeout", "42", 0, "", true, []string{"42"}},
+		{"reply gateway error", "42", 502, "", true, []string{"42"}},
+		{"missing channel", "42", 404, `{"code":10003,"message":"Unknown Channel"}`, true, []string{"42"}},
+		{"missing reply", "42", 404, `{"code":10008,"message":"Unknown Message"}`, false, []string{"42", ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session, err := discordgo.New("Bot mock")
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			session.Client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if calls >= len(tc.wantRefs) {
+					t.Fatal("unexpected additional send")
+				}
+				if req.Method != "POST" || !strings.HasSuffix(req.URL.Path, "/channels/222/messages") {
+					t.Fatalf("unexpected destination %s", req.URL.Path)
+				}
+				var payload discordgo.MessageSend
+				if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+					t.Fatal(err)
+				}
+				ref := tc.wantRefs[calls]
+				if payload.Content != "hello" || (ref == "") != (payload.Reference == nil) || ref != "" && payload.Reference.MessageID != ref {
+					t.Fatalf("unexpected message %#v", payload)
+				}
+				calls++
+				status, body := tc.status, tc.body
+				if calls > 1 {
+					status, body = 200, `{"id":"123"}`
+				}
+				if status == 0 {
+					return nil, context.DeadlineExceeded
+				}
+				return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			svc := &DiscordService{session: session}
+			var id string
+			if tc.reply == "" {
+				result := svc.SendOutboundMessage(context.Background(), "111", "222", "hello")
+				if result.OK == tc.wantErr || result.SafeToRetry {
+					t.Fatalf("unexpected result %+v", result)
+				}
+				id = result.MessageID
+			} else {
+				id, err = svc.sendDiscordMessageWithID("222", tc.reply, "hello")
+				if (err != nil) != tc.wantErr {
+					t.Fatalf("unexpected reply result %v", err)
+				}
+			}
+			if calls != len(tc.wantRefs) || !tc.wantErr && id != "123" {
+				t.Fatalf("got %d requests, message id %q", calls, id)
+			}
+		})
+	}
+}

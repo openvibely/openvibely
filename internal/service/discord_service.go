@@ -1022,12 +1022,25 @@ func (s *DiscordService) sendDiscordMessageWithID(channelID, messageID, text str
 			return "", err
 		}
 	}
-	chunks := splitDiscordMessage(text)
+	// A timeout or gateway error can follow a successful POST. Disable the
+	// SDK's 502 replay and fall back only for an explicitly missing reference.
+	noReplay := discordgo.WithRestRetries(0)
+	messageID = strings.TrimSpace(messageID)
 	var firstID string
-	for _, chunk := range chunks {
-		msg, err := session.ChannelMessageSendReply(channelID, chunk, &discordgo.MessageReference{MessageID: messageID, ChannelID: channelID})
-		if err != nil {
-			msg, err = session.ChannelMessageSend(channelID, chunk)
+	for _, chunk := range splitDiscordMessage(text) {
+		var msg *discordgo.Message
+		var err error
+		if messageID != "" {
+			ref := &discordgo.MessageReference{MessageID: messageID, ChannelID: channelID}
+			msg, err = session.ChannelMessageSendReply(channelID, chunk, ref, noReplay)
+			var rejection *discordgo.RESTError
+			if errors.As(err, &rejection) && rejection.Response != nil && rejection.Response.StatusCode == http.StatusNotFound &&
+				rejection.Message != nil && rejection.Message.Code == discordgo.ErrCodeUnknownMessage {
+				messageID = ""
+			}
+		}
+		if messageID == "" {
+			msg, err = session.ChannelMessageSend(channelID, chunk, noReplay)
 		}
 		if err != nil {
 			return firstID, fmt.Errorf("send discord message: %w", err)
