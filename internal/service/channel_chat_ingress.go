@@ -444,6 +444,7 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 				queued.Source = opts.Source
 			}
 		}
+		queued.BindActiveTurn = true
 		if err := opts.ThreadInputRepo.CreateQueued(ctx, queued); err != nil {
 			if opts.QueueErrorResult != nil {
 				return opts.QueueErrorResult(task, err)
@@ -836,6 +837,7 @@ func runChannelChatQueuedInput(ctx context.Context, opts channelChatIngressQueue
 			queued.Source = opts.Source
 		}
 	}
+	queued.BindActiveTurn = true
 	createQueued := opts.CreateQueuedInput
 	if createQueued == nil {
 		createQueued = func(ctx context.Context, input *models.ThreadInput) (bool, error) {
