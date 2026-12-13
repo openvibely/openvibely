@@ -517,7 +517,7 @@
         if (!pending.cached) return;
         if (detail.xhr.status < 200 || detail.xhr.status >= 300) {
             entries.delete(key(pending.url));
-            if (detail._ovPageLoadError) return;
+            if (detail._ovPageLoadError || detail.xhr._ovOwnsRecovery) return;
             // A deleted/inaccessible thread must not stay visible from cache.
             detail.shouldSwap = true;
             detail.serverResponse = '<p role="alert">This thread could not be refreshed. Please reload or choose another thread.</p>';
@@ -649,7 +649,11 @@
         const xhr = pending.xhr;
         restoreSource(pending);
         pending = null;
-        if (xhr.status !== 0) { releaseHistorySnapshot(); return; }
+        // A failed picker switch must also undo any cached destination preview.
+        if (xhr.status !== 0 && !(xhr._ovOwnsRecovery && xhr.status >= 400)) {
+            releaseHistorySnapshot();
+            return;
+        }
         // Aborting A in favor of B must retain the original history owner until
         // B commits. A genuine network failure restores that outgoing page.
         setTimeout(function () {
