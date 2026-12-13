@@ -3933,3 +3933,167 @@ func TestBackgroundGoalToolsResolveCallerTask(t *testing.T) {
 	_, _, bad, err := runtime.Executor(ctx, "get_task_goal", raw)
 	require.True(t, bad || err != nil)
 }
+
+func TestChannelQueuedTurnFinishesBeforeInsert(t *testing.T) {
+	env := teststores.New(t)
+	ctx := t.Context()
+	project := &models.Project{Name: "Channel queue"}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	agent, err := env.LLMConfigs.GetDefault(ctx)
+	require.NoError(t, err)
+	for _, chat := range []bool{false, true} {
+		t.Run(fmt.Sprintf("chat=%t", chat), func(t *testing.T) {
+			task := &models.Task{ProjectID: project.ID, Title: t.Name(), Prompt: "first", Category: models.CategoryActive, Status: models.StatusRunning, AgentID: &agent.ID}
+			if chat {
+				task.Category = models.CategoryChat
+			}
+			require.NoError(t, env.Tasks.Create(ctx, task))
+			exec := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "first"}
+			require.NoError(t, env.Executions.Create(ctx, exec))
+			finish := func() *models.ThreadInput {
+				require.NoError(t, env.Executions.Complete(ctx, exec.ID, models.ExecCompleted, "done", "", 0, 0))
+				require.NoError(t, env.Tasks.UpdateStatus(ctx, task.ID, models.StatusCompleted))
+				return nil
+			}
+			promoted := make(chan string, 1)
+			promote := func(id string) { promoted <- id }
+			want := task.ID
+			if chat {
+				want = project.ID
+				require.True(t, runChannelChatIngress(ctx, channelChatIngressOptions{
+					ProjectID: project.ID, Message: "next", LLMConfigRepo: env.LLMConfigs, ThreadInputRepo: env.ThreadInputs,
+					FindActiveExecution: env.Executions.FindLatestActiveChatExecution, NewQueuedInput: finish, PromoteQueued: promote,
+				}))
+			} else {
+				result := runChannelTaskThreadSend(ctx, task, channelTaskThreadSendOptions{
+					ProjectID: project.ID, Message: "next", ExecRepo: env.Executions, ThreadInputRepo: env.ThreadInputs,
+					NewQueuedInput: func(*models.Task, string, string) *models.ThreadInput { return finish() }, QueuedTaskThreadPromoter: promote,
+				})
+				require.Contains(t, result, "Queued message")
+			}
+			select {
+			case got := <-promoted:
+				require.Equal(t, want, got)
+			case <-time.After(time.Second):
+				t.Fatal("queue was not checked after insertion")
+			}
+		})
+	}
+}
+
+func TestChannelQueuedTurnChangesBeforeInsert(t *testing.T) {
+	for _, kind := range []string{"task", "chat", "email"} {
+		t.Run(kind, func(t *testing.T) {
+			env := teststores.New(t)
+			ctx := t.Context()
+			project := &models.Project{Name: "Channel queue"}
+			require.NoError(t, env.Projects.Create(ctx, project))
+			agent, err := env.LLMConfigs.GetDefault(ctx)
+			require.NoError(t, err)
+			newTask := func(session string) *models.Task {
+				task := &models.Task{ProjectID: project.ID, Title: t.Name() + session, Prompt: "first", Category: models.CategoryChat, Status: models.StatusRunning, AgentID: &agent.ID}
+				if kind == "task" {
+					task.Category = models.CategoryActive
+				}
+				require.NoError(t, env.Tasks.Create(ctx, task))
+				if session != "" {
+					require.NoError(t, env.EmailTaskContexts.Upsert(ctx, &models.EmailTaskContext{TaskID: task.ID, EmailFrom: "alice@example.com", EmailSessionKey: session}))
+				}
+				return task
+			}
+			start := func(task *models.Task) string {
+				exec := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "turn"}
+				require.NoError(t, env.Executions.Create(ctx, exec))
+				return exec.ID
+			}
+			session := ""
+			if kind == "email" {
+				session = "email:alice@example.com:root"
+			}
+			task := newTask(session)
+			previous := start(task)
+			var current string
+			switchTurn := func() *models.ThreadInput {
+				require.NoError(t, env.Executions.Complete(ctx, previous, models.ExecCompleted, "done", "", 0, 0))
+				if kind == "email" {
+					task = newTask("email:alice@example.com:other")
+				}
+				current = start(task)
+				return &models.ThreadInput{EmailSessionKey: session}
+			}
+			var pending []models.ThreadInput
+			if kind == "task" {
+				result := runChannelTaskThreadSend(ctx, task, channelTaskThreadSendOptions{
+					ProjectID: project.ID, Message: "next", ExecRepo: env.Executions, ThreadInputRepo: env.ThreadInputs,
+					NewQueuedInput: func(*models.Task, string, string) *models.ThreadInput { return switchTurn() },
+				})
+				require.Contains(t, result, "Queued message")
+				pending, err = env.ThreadInputs.ListPendingForTask(ctx, task.ID)
+			} else {
+				require.True(t, runChannelChatQueuedInput(ctx, channelChatIngressQueueOptions{
+					ProjectID: project.ID, ActiveExecID: previous, AgentID: agent.ID, Message: "next",
+					ThreadInputRepo: env.ThreadInputs, NewThreadInput: switchTurn,
+				}))
+				pending, err = env.ThreadInputs.ListPendingForChat(ctx, project.ID)
+			}
+			require.NoError(t, err)
+			require.Len(t, pending, 1)
+			require.Equal(t, current, pending[0].RunExecutionID)
+		})
+	}
+}
+
+func TestConcurrentProjectChatAdmission(t *testing.T) {
+	env := teststores.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	project := &models.Project{Name: "Simultaneous sends"}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	ready := make(chan struct{}, 2)
+	start := make(chan struct{})
+	runs := make(chan ChannelChatRunRequest, 2)
+	done := make(chan bool, 2)
+	for _, source := range []string{models.TaskOriginEmail, models.TaskOriginTelegram} {
+		go func() {
+			done <- runChannelChatIngress(ctx, channelChatIngressOptions{
+				Source: source, ProjectID: project.ID, Message: source, LLMConfigRepo: env.LLMConfigs,
+				TaskRepo: env.Tasks, ExecRepo: env.Executions, ThreadInputRepo: env.ThreadInputs,
+				FindActiveExecution: env.Executions.FindLatestActiveChatExecution,
+				FirstTurn: channelChatIngressFirstTurnOptions{
+					Task: &models.Task{Title: source},
+					CreateExecution: func(ctx context.Context, e *models.Execution) (bool, error) {
+						ready <- struct{}{}
+						select {
+						case <-start:
+							return false, env.Executions.Create(ctx, e)
+						case <-ctx.Done():
+							return false, ctx.Err()
+						}
+					},
+					ChannelChatRunner: func(_ context.Context, req ChannelChatRunRequest) { runs <- req },
+				},
+			})
+		}()
+	}
+	for range 2 {
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			t.Fatal("both senders must reach execution creation")
+		}
+	}
+	close(start)
+	for range 2 {
+		require.True(t, <-done)
+	}
+	require.Len(t, runs, 1)
+	winner := <-runs
+	pending, err := env.ThreadInputs.ListPendingForChat(ctx, project.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, winner.ExecID, pending[0].RunExecutionID)
+	require.NotEqual(t, winner.Message, pending[0].Content)
+	tasks, err := env.Tasks.ListByProject(ctx, project.ID, "")
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+}

@@ -243,7 +243,7 @@ func (r *ExecutionRepo) Create(ctx context.Context, e *models.Execution) error {
 	_, identified := models.PrincipalFromContext(ctx)
 	_, slack := models.SlackIngressIdentityFromContext(ctx)
 	_, discord := models.DiscordIngressIdentityFromContext(ctx)
-	if e.IsFollowup || identified || slack || discord {
+	if e.IsFollowup || identified || slack || discord || persistence.ChatAdmissionProject(ctx) != "" {
 		return withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
 			return createIdentifiedExecution(ctx, exec, e)
 		})
@@ -337,6 +337,25 @@ func authorizeExecutionActor(ctx context.Context, exec sqlExecutor, taskID, user
 }
 
 func createExecutionWithExecutor(ctx context.Context, exec sqlExecutor, e *models.Execution) error {
+	if projectID := persistence.ChatAdmissionProject(ctx); projectID != "" {
+		active, err := currentActiveExecutionIDForInput(ctx, exec, &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: projectID})
+		if err != nil {
+			return err
+		}
+		if active != "" {
+			return &persistence.ChatBusyError{ActiveID: active}
+		}
+		// Include a queue head held for editing and the gap before promotion.
+		var pending bool
+		if err := exec.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM thread_inputs
+			WHERE project_id = ? AND scope = 'chat' AND input_mode = 'queued' AND input_status = 'pending'
+			AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")+`)`, projectID).Scan(&pending); err != nil {
+			return err
+		}
+		if pending {
+			return &persistence.ChatBusyError{}
+		}
+	}
 	if err := resolveExecutionAuthor(ctx, exec, e); err != nil {
 		return err
 	}
@@ -440,6 +459,11 @@ func (r *ExecutionRepo) MarkRunning(ctx context.Context, id string) error {
 		}
 		if changed == 0 {
 			return fmt.Errorf("execution is not queued/running: %s", id)
+		}
+		// Inputs submitted while this follow-up waited for capacity had no
+		// running turn to bind to. Make the transition and its queue visible together.
+		if _, err := tx.ExecContext(ctx, bindPreExecutionQueuedTaskInputsSQL, id, taskID); err != nil {
+			return fmt.Errorf("binding queued follow-up inputs: %w", err)
 		}
 		return nil
 	})
@@ -1057,23 +1081,6 @@ func (r *ExecutionRepo) FindLatestActiveChatExecution(ctx context.Context, proje
 	}
 	if err != nil {
 		return nil, fmt.Errorf("finding active chat execution: %w", err)
-	}
-	return &e, nil
-}
-
-func (r *ExecutionRepo) FindLatestActiveEmailChatExecution(ctx context.Context, projectID, sessionKey string) (*models.Execution, error) {
-	e, err := scanExecutionRow(r.db.QueryRowContext(ctx,
-		`SELECT `+executionSelectColumnsAliasLight+`
-		 FROM executions e
-		 JOIN tasks t ON t.id = e.task_id
-		 JOIN email_task_context etc ON etc.task_id = t.id
-		 WHERE t.project_id = ? AND t.category = 'chat' AND e.status = 'running' AND etc.email_session_key = ?
-		 ORDER BY e.started_at DESC, e.rowid DESC LIMIT 1`, projectID, sessionKey))
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("finding active email chat execution: %w", err)
 	}
 	return &e, nil
 }

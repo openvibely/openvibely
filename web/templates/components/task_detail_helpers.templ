@@ -1,6 +1,7 @@
 package components
 
 import (
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"fmt"
  "net/url"
 	"github.com/openvibely/openvibely/internal/models"
@@ -38,7 +39,7 @@ func taskThreadActiveTurnID(executions []models.Execution) string {
 	return queuedTurnID
 }
 
-func taskQueuedSteerEndpoint(input models.ThreadInput) string {
+func TaskQueuedSteerEndpoint(input models.ThreadInput) string {
 	return fmt.Sprintf("/tasks/%s/thread/queued/%s/steer?expected_turn_id=%s", input.TaskID, input.ID, input.RunExecutionID)
 }
 
@@ -933,6 +934,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 }
 
 templ TaskThreadLiveEventsScript(taskID string) {
+	@templ.Raw("<script>" + templateui.HTTPClientJS + "</script>")
  <script type="text/javascript">
  window.taskThreadURL = function(taskID, suffix, query) {
   var view = document.getElementById('task-thread-view');
@@ -998,6 +1000,8 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						window.removeEventListener('sse-task-event', window._taskThreadLiveHandlers[taskId]);
 					}
 					if (window._taskThreadQueuedSteerRequestHandlers[taskId]) {
+						window._taskThreadQueuedSteerRequestHandlers[taskId].cancel?.();
+						document.body.removeEventListener('htmx:afterProcessNode', window._taskThreadQueuedSteerRequestHandlers[taskId].mounted);
 						document.body.removeEventListener('htmx:beforeRequest', window._taskThreadQueuedSteerRequestHandlers[taskId].beforeRequest);
 						document.body.removeEventListener('htmx:afterRequest', window._taskThreadQueuedSteerRequestHandlers[taskId].afterRequest);
 						delete window._taskThreadQueuedSteerRequestHandlers[taskId];
@@ -1041,9 +1045,101 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								badge.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.586-6.586a4 4 0 00-5.657-5.657L5.757 10.757a6 6 0 108.486 8.486L21 12.486"></path></svg><span>' + label + '</span>';
 								return badge;
 							}
-							function refreshPendingInputsIfVisible() {							var pendingContainer = currentPendingContainer();
+						var queuedSteer = '[data-input-mode="queued"] button[hx-post*="/steer"]';
+						var steerTurnID = '';
+						var queueLookup;
+						var queueRevision = 0;
+						function refreshPendingInputsIfVisible() {
+							var pendingContainer = currentPendingContainer();
 							if (!pendingContainer || !pendingContainer.querySelector('[data-thread-input-id]') || typeof htmx === 'undefined') return;
-							htmx.ajax('GET', window.taskThreadURL(taskId, '/pending-inputs'), {target: scopedPendingContainerSelector(), swap: 'outerHTML'});
+							reconcilePendingInputs(pendingContainer);
+						}
+						// Batch mounts from one render and serialize later batches behind the active lookup.
+						var steerLookup;
+						function cancelPendingLookups() {
+							if (steerLookup) steerLookup.abort();
+							if (queueLookup) queueLookup.abort();
+						}
+						function loadPendingInputs(url, signal) {
+							return window.openVibelyHTTP(url, {
+								signal: signal,
+								headers: {'HX-Request': 'true'},
+								read: async function(response) {
+									return {html: await response.text(), turnID: response.headers.get('X-Active-Turn-ID') || ''};
+								}
+							});
+						}
+						var steerSyncScheduled = false;
+						var steerSyncRunning = false;
+						function scheduleSteerSync() {
+							if (steerSyncScheduled) return;
+							steerSyncScheduled = true;
+							if (steerSyncRunning) return;
+							setTimeout(async function() {
+								steerSyncRunning = true;
+								try {
+									while (steerSyncScheduled) {
+										steerSyncScheduled = false;
+										var container = currentPendingContainer();
+										if (!container || window._taskThreadLiveHandlers[taskId] !== handler) return;
+										await syncQueuedSteerButtons(container, steerTurnID);
+									}
+								} finally {
+									steerSyncRunning = false;
+								}
+							}, 0);
+						}
+						// Include enabled buttons because queued messages can move to a new turn.
+						// A late queue response may belong to a different turn than the last start event.
+						async function syncQueuedSteerButtons(container, requestedTurnID) {
+							var buttons = container.querySelectorAll(queuedSteer);
+							if (!buttons.length) return;
+							steerLookup = new AbortController();
+							try {
+								var snapshot = await loadPendingInputs(window.taskThreadURL(taskId, '/pending-inputs'), steerLookup.signal);
+								var template = document.createElement('template');
+								template.innerHTML = snapshot.html;
+								// A newer start queued another lookup. Leave the buttons disabled for it.
+								if (requestedTurnID !== steerTurnID || window._taskThreadLiveHandlers[taskId] !== handler || container !== currentPendingContainer()) return;
+								var queue = template.content.querySelector(scopedPendingContainerSelector());
+								if (!queue) return;
+								// Only reconcile rows present when this lookup began. A delayed send
+								// response can mount an already promoted message after its applied event.
+								buttons.forEach(function(button) {
+									if (!container.contains(button)) return;
+									var displayed = button.closest('[data-thread-input-id]');
+									var row = template.content.getElementById(displayed.id);
+									if (!row) {
+										displayed.remove();
+										return;
+									}
+									if (!queue.contains(row) || row.dataset.taskId !== taskId || row.dataset.inputMode !== 'queued') return;
+									var next = row.querySelector('button[hx-post*="/steer"]:enabled');
+									if (!next || !matchesSteerTurn(next)) return;
+									var endpoint = next.getAttribute('hx-post');
+									if (!button.disabled && button.getAttribute('hx-post') === endpoint) return;
+									button.setAttribute('hx-post', endpoint);
+									button.disabled = false;
+									htmx.process(button);
+								});
+							} catch (err) {
+								if (!steerLookup.signal.aborted) console.warn('[task-thread] Could not refresh queued steering', err);
+							} finally {
+								steerLookup = null;
+							}
+						}
+						function matchesSteerTurn(button) {
+							var url = new URL(button.getAttribute('hx-post'), document.baseURI);
+							return !steerTurnID || url.searchParams.get('expected_turn_id') === steerTurnID;
+						}
+						function queuedSteerMounted(event) {
+							var button = event.target;
+							if (!steerTurnID || !button.matches(queuedSteer)) return;
+							var container = currentPendingContainer();
+							if (!container || !container.contains(button)) return;
+							if (!button.disabled && matchesSteerTurn(button)) return;
+							button.disabled = true;
+							scheduleSteerSync();
 						}
 						function refreshThreadComposerAction() {
 							if (typeof htmx === 'undefined' || !document.getElementById('task-thread-form-primary-action')) return;
@@ -1153,8 +1249,10 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						actionWrap.className = 'ml-auto flex shrink-0 items-center gap-2';
 						var steerBtn = document.createElement('button');
 						steerBtn.type = 'button';
+						steerBtn.disabled = !data.exec_id;
 						steerBtn.className = 'btn btn-ghost btn-xs h-6 min-h-0 rounded-md px-2 text-sm font-normal';
 						steerBtn.setAttribute('hx-post', window.taskThreadURL(taskId, '/queued/' + encodeURIComponent(data.pending_input_id) + '/steer', 'expected_turn_id=' + encodeURIComponent(data.exec_id || '')));
+						steerBtn.setAttribute('hx-params', 'none');
 						steerBtn.setAttribute('hx-target', '#thread-input-' + data.pending_input_id);
 						steerBtn.setAttribute('hx-swap', 'outerHTML');
 						steerBtn.setAttribute('data-tooltip-disabled', '');
@@ -1230,7 +1328,8 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							var data = window._pendingTaskThreadLiveEvents && window._pendingTaskThreadLiveEvents[taskId];
 							if (!data) return;
 							delete window._pendingTaskThreadLiveEvents[taskId];
-							ensureStreamingFragment(data);
+							// Replay the full event so the remounted composer also sees the start.
+							handler({detail: data});
 						}
 						function ensureStreamingFragment(data, attempt) {
 							attempt = attempt || 0;
@@ -1299,51 +1398,102 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						refreshPendingInputsIfVisible();
 						return;
 					}
-					if (data.type === 'task_thread_execution_started') {
-						refreshPendingInputsIfVisible();
-						ensureStreamingFragment(data);
-						return;
-					}
-							if (data.type === 'task_thread_input_applied') {
-								removePendingRow(data.pending_input_id);
-								refreshPendingInputsIfVisible();
-								ensureStreamingFragment(data);
+							var workerReady = data.type === 'task_thread_execution_running';
+							if (workerReady || data.type === 'task_thread_execution_started' || data.type === 'task_thread_input_applied') {
+								if (data.type === 'task_thread_input_applied') removePendingRow(data.pending_input_id);
+								queueRevision++;
+								if (data.exec_id && data.exec_id !== steerTurnID) {
+									if (steerLookup) steerLookup.abort();
+									steerTurnID = data.exec_id;
+								}
+								var container = currentPendingContainer();
+								var buttons = container && container.querySelectorAll(queuedSteer);
+								if (buttons && buttons.length) {
+									// Block clicks targeting the previous turn until the server confirms each row.
+									buttons.forEach(function(button) {
+										if (!matchesSteerTurn(button)) button.disabled = true;
+									});
+									scheduleSteerSync();
+								} else if (!workerReady) refreshPendingInputsIfVisible();
+								if (!workerReady) ensureStreamingFragment(data);
 								return;
 							}
 								if (data.type === 'task_thread_input_cancelled') {
+									queueRevision++;
 									removePendingRow(data.pending_input_id);
 									return;
 								}
 								if (data.type === 'task_thread_input_steered') {
+									queueRevision++;
 									renderSteeringRow(data);
 									return;
 								}
 								if (data.type === 'task_thread_input_queued') {
+									queueRevision++;
 									renderQueuedRow(data);
 								}				};
 						window._taskThreadLiveHandlers[taskId] = handler;
 						window.addEventListener('sse-task-event', handler);
 						window.addEventListener('sse-chat-live-event', chatHandler);
+						document.body.addEventListener('htmx:afterProcessNode', queuedSteerMounted);
 						document.body.addEventListener('htmx:beforeRequest', queuedSteerBeforeRequestHandler);
 						document.body.addEventListener('htmx:afterRequest', queuedSteerAfterRequestHandler);
 						window._taskThreadQueuedSteerRequestHandlers[taskId] = {
+							cancel: cancelPendingLookups,
+							mounted: queuedSteerMounted,
 							beforeRequest: queuedSteerBeforeRequestHandler,
 							afterRequest: queuedSteerAfterRequestHandler,
 						};
 						consumePendingExecutionEvent();
-					// On SSE reconnect (e.g. after tab blur/refocus), refresh the pending-inputs
-				// container so any steering rows missed while the tab was hidden are reconciled.
-				// The server query excludes prepared/in-flight steering (expected_turn_id=NULL),
-				// so stale "Steering pending" rows are cleanly replaced with current state.
+					// Status changes and reconnects share one queue snapshot, including the active turn.
+					async function reconcilePendingInputs(container) {
+						if (queueLookup) queueLookup.abort();
+						var lookup = new AbortController();
+						queueLookup = lookup;
+						// Local sends append a row before HTMX processes its Steer button.
+						// Invalidate the snapshot immediately, even without a live event.
+						function queueAppended(event) {
+							if (event.detail.target === container) queueRevision++;
+						}
+						function queueEdited(event) {
+							if (container.contains(event.target)) queueRevision++;
+						}
+						document.body.addEventListener('pending-input-edited', queueEdited);
+						document.body.addEventListener('htmx:oobAfterSwap', queueAppended);
+						try {
+							var url = window.taskThreadURL(taskId, '/pending-inputs', 'reconnect=1');
+							// A newer refresh supersedes this request. Live changes share one fresh snapshot.
+							while (container) {
+								var revision = queueRevision;
+								var snapshot = await loadPendingInputs(url, lookup.signal);
+								if (lookup.signal.aborted || window._taskThreadLiveHandlers[taskId] !== handler) return;
+								if (revision !== queueRevision || container !== currentPendingContainer()) {
+									container = currentPendingContainer();
+									continue;
+								}
+								if (steerLookup) steerLookup.abort();
+								steerTurnID = snapshot.turnID;
+								htmx.swap(container, snapshot.html, {swapStyle: 'outerHTML'});
+								return;
+							}
+						} catch (err) {
+							if (!lookup.signal.aborted) console.warn('[task-thread] Could not reconcile pending inputs', err);
+						} finally {
+							document.body.removeEventListener('pending-input-edited', queueEdited);
+							document.body.removeEventListener('htmx:oobAfterSwap', queueAppended);
+							if (lookup === queueLookup) queueLookup = null;
+						}
+					}
 					var reconnectHandler = function(event) {
 						var detail = event.detail || {};
 						if (!detail.reconnected || !currentTaskThreadView()) return;
 						var pendingContainer = currentPendingContainer();
 						if (pendingContainer && typeof htmx !== 'undefined') {
-							htmx.ajax('GET', window.taskThreadURL(taskId, '/pending-inputs'), {target: scopedPendingContainerSelector(), swap: 'outerHTML'});
+							reconcilePendingInputs(pendingContainer);
 						}
 						if (window.reconcileTaskThreadState) window.reconcileTaskThreadState(taskId);
-					};				window._taskThreadReconnectHandlers = window._taskThreadReconnectHandlers || {};
+					};
+					window._taskThreadReconnectHandlers = window._taskThreadReconnectHandlers || {};
 				if (window._taskThreadReconnectHandlers[taskId]) {
 					window.removeEventListener('sse-live-connected', window._taskThreadReconnectHandlers[taskId]);
 				}
@@ -1355,11 +1505,13 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						var target = event.detail && event.detail.target;
 						if (target && (target.id === 'main-content' || target.id === 'task-detail-content' || target.id === 'thread-content')) {
 							disposed = true;
+							cancelPendingLookups();
 							window.removeEventListener('sse-task-event', handler);
 							window.removeEventListener('sse-chat-live-event', chatHandler);
 							delete window._taskThreadLiveHandlers[taskId];
 								window.removeEventListener('sse-live-connected', reconnectHandler);
 								delete window._taskThreadReconnectHandlers[taskId];
+								document.body.removeEventListener('htmx:afterProcessNode', queuedSteerMounted);
 								document.body.removeEventListener('htmx:beforeRequest', queuedSteerBeforeRequestHandler);
 								document.body.removeEventListener('htmx:afterRequest', queuedSteerAfterRequestHandler);
 								delete window._taskThreadQueuedSteerRequestHandlers[taskId];
