@@ -829,11 +829,6 @@ func (s *TaskService) UpdateStatus(ctx context.Context, id string, status models
 	return nil
 }
 
-func (s *TaskService) Delete(ctx context.Context, id string) error {
-	_, err := s.DeleteWithResult(ctx, id)
-	return err
-}
-
 // DeleteWithResult reports whether the task was committed as deleted even
 // when a subsequent file or desktop cleanup operation failed.
 func (s *TaskService) DeleteWithResult(ctx context.Context, id string) (bool, error) {
