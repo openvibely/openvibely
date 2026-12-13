@@ -406,7 +406,7 @@ templ TaskWorkspaceScript() {
             summary = data.merge;
             renderSummary();
             var panel = root.querySelector('#worktree-info-panel');
-            if (data.merge.has_worktree) {
+            if (typeof data.merge.has_worktree === 'boolean') {
                 // Apply the worktree identity immediately, even during reconnect.
                 syncWorktree({...data.merge, merge_status:'merged'});
             } else if (panel) {
