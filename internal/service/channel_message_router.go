@@ -421,7 +421,7 @@ func (r *ChannelMessageRouter) resolveTarget(ctx context.Context, projectID, raw
 		}
 		return resolvedMessageTarget{}, fmt.Errorf("Invalid %s target %q; call send_message with action=list", platform, ref)
 	}
-	if err := validateOutboundTelegramThreadID(platform, threadID); err != nil {
+	if err := models.ValidateChannelThreadID(platform, threadID); err != nil {
 		return resolvedMessageTarget{}, err
 	}
 	if platform == "discord" && ref == "channel" {
@@ -501,12 +501,10 @@ func (r *ChannelMessageRouter) dispatch(ctx context.Context, req SendMessageRequ
 		if err != nil {
 			return beforeSendError("telegram chat id must be an integer")
 		}
-		threadID := 0
-		if target.ThreadID != "" {
-			threadID, err = strconv.Atoi(target.ThreadID)
-			if err != nil {
-				return beforeSendError("telegram thread id must be an integer")
-			}
+		// Home and named targets may predate topic validation.
+		threadID, err := models.ParseTelegramThreadID(target.ThreadID)
+		if err != nil {
+			return beforeSendError(err.Error())
 		}
 		return r.telegram.SendOutboundMessage(ctx, chatID, threadID, req.Message)
 	case "email":
@@ -701,7 +699,7 @@ func NormalizeOutboundChannelTarget(target models.ChannelTarget) (models.Channel
 	if !isNativeTarget(target.Platform, target.TargetID) {
 		return target, fmt.Errorf("Invalid %s target %q", target.Platform, target.TargetID)
 	}
-	if err := validateOutboundTelegramThreadID(target.Platform, target.ThreadID); err != nil {
+	if err := models.ValidateChannelThreadID(target.Platform, target.ThreadID); err != nil {
 		return target, err
 	}
 	return target, nil
@@ -719,16 +717,6 @@ func validateOutboundUserDMTarget(platform, targetID string) error {
 		}
 	default:
 		return fmt.Errorf("Invalid target type for %s; expected channel or user", platform)
-	}
-	return nil
-}
-
-func validateOutboundTelegramThreadID(platform, threadID string) error {
-	if platform != "telegram" || strings.TrimSpace(threadID) == "" {
-		return nil
-	}
-	if _, err := strconv.Atoi(strings.TrimSpace(threadID)); err != nil {
-		return fmt.Errorf("telegram thread id must be an integer")
 	}
 	return nil
 }

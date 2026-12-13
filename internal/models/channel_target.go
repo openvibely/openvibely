@@ -1,6 +1,8 @@
 package models
 
 import (
+	"errors"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -17,6 +19,30 @@ func DefaultChannelTargetKind(platform string) string {
 	default:
 		return "channel"
 	}
+}
+
+func ValidateChannelThreadID(platform, threadID string) error {
+	if platform != "telegram" {
+		return nil
+	}
+	_, err := ParseTelegramThreadID(threadID)
+	return err
+}
+
+// ParseTelegramThreadID reserves zero for an omitted topic. An explicit
+// zero would silently turn a topic message into a chat-wide send.
+func ParseTelegramThreadID(threadID string) (int, error) {
+	if threadID == "" {
+		return 0, nil
+	}
+	id, err := strconv.Atoi(threadID)
+	if err != nil {
+		return 0, errors.New("telegram thread id must be an integer")
+	}
+	if id <= 0 {
+		return 0, errors.New("telegram thread id must be positive")
+	}
+	return id, nil
 }
 
 // ChannelTarget is a saved outbound destination an agent may use with send_message.
