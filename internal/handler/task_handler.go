@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -1398,7 +1399,39 @@ func nextMergeRevision() int64 {
 	}
 }
 
+// Keep only recent public confirmation IDs to correlate in-flight notifications
+// with summary reads. Missing IDs never authorize a stale notification.
+type mergeConfirmations struct {
+	mu      sync.Mutex
+	entries [128]struct{ taskID, key string }
+	next    int
+}
+
+// Reserve the ID and revision together so a later summary can identify the
+// merge even while its review counts are still being prepared.
+func (m *mergeConfirmations) begin(taskID, key string) int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	revision := nextMergeRevision()
+	m.entries[m.next].taskID, m.entries[m.next].key = taskID, key
+	m.next = (m.next + 1) % len(m.entries)
+	return revision
+}
+
+func (m *mergeConfirmations) latest(taskID string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := 1; i <= len(m.entries); i++ {
+		e := m.entries[(m.next+len(m.entries)-i)%len(m.entries)]
+		if e.taskID == taskID {
+			return e.key
+		}
+	}
+	return ""
+}
+
 type taskChangesWorktreeState struct {
+	MergeConfirmation string `remote:"raw"`
 	// Remote summaries use the owner's snapshot, including any Git reconciliation
 	// that happened after the caller's initial task lookup.
 	MergeRevision     int64
@@ -1531,6 +1564,9 @@ func (h *Handler) taskChangesState(ctx context.Context, task *models.Task, inclu
 		// The Worktree panel compares committed branches only. The review below
 		// may include uncommitted edits or a saved diff from before integration.
 		state.HasWorktreeSummary = true
+		if task.MergeStatus == models.MergeStatusMerged {
+			state.MergeConfirmation = h.recentMerges.latest(task.ID)
+		}
 		if task.WorktreeBranch != "" && project != nil && project.RepoPath != "" {
 			target := task.MergeTargetBranch
 			if target == "" {
@@ -1732,15 +1768,16 @@ func (h *Handler) GetTaskChangesSummary(c echo.Context) error {
 	}
 	summary := map[string]any{
 		"title": task.Title, "files": files, "insertions": insertions, "deletions": deletions,
-		"review_comments": len(h.loadTaskReviewComments(ctx, task.ID)),
-		"merge_revision":  revision,
-		"merge_status":    task.MergeStatus,
-		"target_branch":   task.MergeTargetBranch,
-		"has_worktree":    task.WorktreeBranch != "" || task.WorktreePath != "",
-		"worktree_branch": task.WorktreeBranch,
-		"worktree_path":   task.WorktreePath,
-		"action_revision": fmt.Sprintf("%s:%s:%s:%s", task.Status, task.MergeStatus, task.WorktreeBranch, task.WorktreePath),
-		"status":          task.Status, "duration": components.FormatDuration(metrics.LatestDurationMs),
+		"review_comments":    len(h.loadTaskReviewComments(ctx, task.ID)),
+		"merge_revision":     revision,
+		"merge_confirmation": state.MergeConfirmation,
+		"merge_status":       task.MergeStatus,
+		"target_branch":      task.MergeTargetBranch,
+		"has_worktree":       task.WorktreeBranch != "" || task.WorktreePath != "",
+		"worktree_branch":    task.WorktreeBranch,
+		"worktree_path":      task.WorktreePath,
+		"action_revision":    fmt.Sprintf("%s:%s:%s:%s", task.Status, task.MergeStatus, task.WorktreeBranch, task.WorktreePath),
+		"status":             task.Status, "duration": components.FormatDuration(metrics.LatestDurationMs),
 	}
 	if state.HasWorktreeSummary {
 		summary["worktree_summary"] = state.WorktreeSummary

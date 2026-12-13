@@ -29,6 +29,7 @@ import (
 )
 
 type Handler struct {
+	recentMerges               mergeConfirmations
 	providerCatalogFetch       func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error)
 	providerRefreshMu          sync.Mutex
 	providerCatalogChanged     chan struct{}

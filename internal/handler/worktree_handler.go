@@ -700,7 +700,8 @@ func (h *Handler) publishTaskMerge(ctx context.Context, taskID, repoPath, method
 	if h.broadcaster == nil {
 		return nil, nil
 	}
-	revision := nextMergeRevision()
+	confirmation := persistence.NewID()
+	revision := h.recentMerges.begin(taskID, confirmation)
 	fresh, err := h.taskRepo.GetByID(ctx, taskID)
 	if err != nil || fresh == nil || fresh.MergeStatus != models.MergeStatusMerged {
 		return nil, errors.New("Git merge succeeded but the task's merge status could not be confirmed. Refresh before retrying.")
@@ -712,7 +713,7 @@ func (h *Handler) publishTaskMerge(ctx context.Context, taskID, repoPath, method
 	published := &events.TaskEvent{
 		Type: events.TaskMerged, TaskID: fresh.ID, ProjectID: fresh.ProjectID, Status: string(fresh.Status),
 		Merge: &events.MergeNotification{
-			MergeRevision: revision, ConfirmationKey: persistence.NewID(), Method: method, TargetBranch: targetBranch,
+			MergeRevision: revision, ConfirmationKey: confirmation, Method: method, TargetBranch: targetBranch,
 			HasWorktree:    fresh.WorktreeBranch != "" || fresh.WorktreePath != "",
 			WorktreeBranch: fresh.WorktreeBranch, WorktreePath: fresh.WorktreePath,
 			Files: files, Insertions: added, Deletions: removed,

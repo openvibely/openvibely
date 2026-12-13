@@ -50,7 +50,7 @@ func testRemoteLiveMerge(t *testing.T, mode string) {
 	require.Eventually(t, func() bool { return owner.broadcaster.SubscriberCount() > 0 }, 5*time.Second, 20*time.Millisecond)
 	sid := savedServerID(t, caller)
 	taskID, projectID := remoteid.ID(sid, task.ID), remoteid.ID(sid, project.ID)
-	checkSummary := func(want string) int64 {
+	checkSummary := func(want, confirmation string) int64 {
 		t.Helper()
 		res := httptest.NewRecorder()
 		e.ServeHTTP(res, serversRequest(http.MethodGet, "/tasks/"+taskID+"/changes/summary?project_id="+projectID, nil))
@@ -61,10 +61,11 @@ func testRemoteLiveMerge(t *testing.T, mode string) {
 		require.Equal(t, true, summary["has_worktree"])
 		require.Equal(t, branch, summary["worktree_branch"])
 		require.Equal(t, dir, summary["worktree_path"])
+		require.Equal(t, confirmation, summary["merge_confirmation"])
 		require.Positive(t, summary["merge_revision"])
 		return int64(summary["merge_revision"].(float64))
 	}
-	before := checkSummary("1 file(s) changed (+1)")
+	before := checkSummary("1 file(s) changed (+1)", "")
 	peer, err := caller.broadcaster.SubscribeProject(projectID)
 	require.NoError(t, err)
 	defer caller.broadcaster.Unsubscribe(peer)
@@ -99,7 +100,7 @@ func testRemoteLiveMerge(t *testing.T, mode string) {
 	require.NotEmpty(t, forwarded.Merge.ConfirmationKey)
 	require.Equal(t, forwarded.Merge.ConfirmationKey, res.Header().Get("X-OpenVibely-Merge-Token"))
 	require.Greater(t, forwarded.Merge.MergeRevision, before)
-	require.Greater(t, checkSummary(""), forwarded.Merge.MergeRevision)
+	require.Greater(t, checkSummary("", forwarded.Merge.ConfirmationKey), forwarded.Merge.MergeRevision)
 	if mode == "0" {
 		header := res.Header().Get("HX-Trigger")
 		require.Regexp(t, `^[[:print:]]+$`, header)

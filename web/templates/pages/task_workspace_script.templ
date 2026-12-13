@@ -448,7 +448,7 @@ templ TaskWorkspaceScript() {
                 const lastMerge = changesContent._lastMerge;
                 const newerSummary = lastMerge?.merge_revision && value.merge_revision > lastMerge.merge_revision;
                 if ((requestedMerge === lastMerge || newerSummary) &&
-                    window.acceptMergeRevision?.(taskID, value.merge_revision) !== false) {
+                    window.acceptMergeRevision?.(taskID, value.merge_revision, value.merge_status === 'merged' ? value.merge_confirmation : '') !== false) {
                     if (value.merge_status === 'merged') confirmPendingMerge?.();
                     summary = value;
                     var revision = value.action_revision || value.status;
