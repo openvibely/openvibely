@@ -420,15 +420,6 @@ func (h *Handler) mergeTaskBranchOptions(taskID, projectID string, fromTaskCard 
 		projectID:    projectID,
 		fromTaskCard: fromTaskCard,
 		operationCheck: func(ctx context.Context, task *models.Task, project *models.Project, branchAlreadyMerged bool) (bool, string) {
-			if mergeType == "squash" && h.taskPullRequestRepo != nil {
-				pr, err := h.taskPullRequestRepo.GetByTaskID(ctx, task.ID)
-				if err != nil {
-					return false, "Unable to check whether the task branch was published."
-				}
-				if pr != nil {
-					return false, "Squash rewrites task history. This branch has a linked pull request. Use a merge commit instead."
-				}
-			}
 			if !fromTaskCard {
 				return true, ""
 			}
@@ -713,7 +704,8 @@ func (h *Handler) publishTaskMerge(ctx context.Context, taskID, repoPath, method
 	if err != nil || fresh == nil || fresh.MergeStatus != models.MergeStatusMerged {
 		return nil, errors.New("Git merge succeeded but the task's merge status could not be confirmed. Refresh before retrying.")
 	}
-	// Read the saved review without triggering live branch reconciliation.
+	// Read the saved review directly. Rechecking live branch ancestry here can
+	// reset a squash to pending because its task commits are not ancestors.
 	review, _ := h.execRepo.GetLatestNonEmptyDiffOutput(ctx, fresh.ID)
 	files, added, removed := diffCounts(review)
 	published := &events.TaskEvent{
@@ -725,7 +717,7 @@ func (h *Handler) publishTaskMerge(ctx context.Context, taskID, repoPath, method
 			Files: files, Insertions: added, Deletions: removed,
 		},
 	}
-	// Recovery of a legacy squash conflict can still leave a branch diff.
+	// Only squash can leave a branch diff: it does not integrate the task commits as ancestors.
 	if method == "squash" {
 		stats := service.GetWorktreeFileStats(repoPath, fresh.WorktreeBranch, targetBranch)
 		published.Merge.WorktreeSummary = pages.WorktreeFileSummary(stats)
