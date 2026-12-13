@@ -6979,16 +6979,30 @@ func TestHandler_TaskThreadSend_FollowupBeforeFirstWorkerClaimDoesNotBlockDispat
 		tk.AgentID = &agent.ID
 	})
 
-	form := url.Values{}
-	form.Set("message", "follow-up before worker claim")
-	rec := htmxPost(e, "/tasks/"+task.ID+"/thread", form)
+	h.startStreamingResponseOverride = func(p streamingResponseParams) error {
+		if p.updateWorkDone != nil {
+			p.updateWorkDone()
+		}
+		t.Errorf("follow-up %q started before the original worker claim", p.Message)
+		return nil
+	}
+	for _, message := range []string{"cancel me", "follow-up before worker claim"} {
+		rec := htmxPost(e, "/tasks/"+task.ID+"/thread", url.Values{"message": {message}})
+		assertCode(t, rec, http.StatusOK)
+		assertContains(t, rec, `data-input-mode="queued"`)
+	}
+	queued, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, queued, 2)
+	rec := htmxPost(e, "/thread-inputs/"+queued[0].ID+"/cancel", url.Values{})
 	assertCode(t, rec, http.StatusOK)
-	assertContains(t, rec, `data-input-mode="queued"`)
+	waitForHandlerBackgroundWork(t, h)
 
 	claim, claimed, err := h.taskRepo.ClaimTaskForDispatch(ctx, task.ID)
 	require.NoError(t, err)
 	require.True(t, claimed, "queued first-turn follow-up must not deadlock the original worker dispatch")
 	require.NotNil(t, claim)
+	require.Equal(t, "stored original prompt", claim.Task.Prompt)
 	require.Equal(t, models.StatusRunning, claim.Task.Status)
 
 	inputs, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
