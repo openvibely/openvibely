@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/openvibely/openvibely/internal/applog"
@@ -1342,7 +1343,7 @@ func telegramStreamingDisplay(cleaned string, terminal bool) string {
 		return cleaned
 	}
 	if len(cleaned) > maxMessageLength-50 {
-		return cleaned[:maxMessageLength-50] + "\n\n⏳ _Generating..._"
+		return messagePrefix(cleaned, maxMessageLength-50) + "\n\n⏳ _Generating..._"
 	}
 	return cleaned + "\n\n⏳ _Generating..._"
 }
@@ -2053,7 +2054,7 @@ func (s *TelegramService) editMessage(ctx context.Context, chatID int64, message
 
 	legacyText := text
 	if len(legacyText) > maxMessageLength {
-		legacyText = legacyText[:maxMessageLength-3] + "..."
+		legacyText = messagePrefix(legacyText, maxMessageLength-3) + "..."
 	}
 	edit := tgbotapi.NewEditMessageText(chatID, messageID, escapeTelegramMarkdownV2(legacyText))
 	edit.ParseMode = "MarkdownV2"
@@ -2067,7 +2068,18 @@ func (s *TelegramService) editMessage(ctx context.Context, chatID int64, message
 	}
 }
 
-// splitMessage splits a message into chunks that fit Telegram's limit
+// messagePrefix keeps the byte budget without cutting through a UTF-8 character.
+func messagePrefix(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+	return text[:limit]
+}
+
+// splitMessage prefers line breaks for Telegram and Discord.
 func splitMessage(text string, maxLen int) []string {
 	if len(text) <= maxLen {
 		return []string{text}
@@ -2086,12 +2098,15 @@ func splitMessage(text string, maxLen int) []string {
 
 			// If single line is too long, split it
 			if len(line) > maxLen {
-				for i := 0; i < len(line); i += maxLen {
-					end := i + maxLen
-					if end > len(line) {
-						end = len(line)
+				for len(line) > 0 {
+					chunk := messagePrefix(line, maxLen)
+					if chunk == "" {
+						// A synthetic limit smaller than one rune must still make progress.
+						_, size := utf8.DecodeRuneInString(line)
+						chunk = line[:size]
 					}
-					messages = append(messages, line[i:end])
+					messages = append(messages, chunk)
+					line = line[len(chunk):]
 				}
 				continue
 			}

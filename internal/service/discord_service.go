@@ -1063,7 +1063,7 @@ func (s *DiscordService) editOrSendDiscordMessage(channelID, editMessageID, repl
 		if session != nil {
 			chunk := text
 			if len(chunk) > discordMessageLimit {
-				chunk = chunk[:discordMessageLimit-3] + "..."
+				chunk = messagePrefix(chunk, discordMessageLimit-3) + "..."
 			}
 			if _, err := session.ChannelMessageEdit(channelID, editMessageID, chunk); err == nil {
 				return nil

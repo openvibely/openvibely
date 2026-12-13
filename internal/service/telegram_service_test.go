@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
@@ -172,6 +173,33 @@ func TestTelegramService_SplitMessage(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSplitMessageUnicodeBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		limit int
+		split func(string) []string
+	}{
+		{"Telegram", maxMessageLength, func(s string) []string { return splitMessage(s, maxMessageLength) }},
+		{"Discord", discordMessageLimit, splitDiscordMessage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, char := range []string{"é", "ش", "界", "🚀"} {
+				for offset := 0; offset <= len(char); offset++ {
+					text := strings.Repeat("a", tc.limit-offset) + char + strings.Repeat("東京🚀", tc.limit/3)
+					chunks := tc.split(text)
+					for _, chunk := range chunks {
+						require.NotEmpty(t, chunk)
+						require.LessOrEqual(t, len(chunk), tc.limit)
+						require.True(t, utf8.ValidString(chunk), "split %s at byte %d", char, offset)
+					}
+					require.Equal(t, text, strings.Join(chunks, ""))
+				}
+			}
+		})
+	}
+	require.Equal(t, []string{"🚀", "a"}, splitMessage("🚀a", 2))
 }
 
 func TestTelegramService_GetActiveProject(t *testing.T) {
