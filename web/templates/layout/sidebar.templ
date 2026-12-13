@@ -639,7 +639,11 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     document.addEventListener('htmx:afterRequest', function(event) {
                         if (event.detail.xhr?.status !== 204) return;
                         const id = mergeTaskID(event.detail.requestConfig);
-                        if (id) window.dispatchEvent(new CustomEvent('task-merge-acknowledged', {detail:{task_id:id}}));
+                        if (!id) return;
+                        // A later follow-up may already be mergeable by the time this POST returns.
+                        const token = event.detail.xhr.getResponseHeader('X-OpenVibely-Merge-Token');
+                        if (token && seenMerges.has(id + ':' + token)) return;
+                        window.dispatchEvent(new CustomEvent('task-merge-acknowledged', {detail:{task_id:id}}));
                     }, true);
 
                     // A merge is delivered to the subscribed project, including the

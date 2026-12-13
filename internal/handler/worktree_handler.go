@@ -544,6 +544,9 @@ func (h *Handler) MergeTaskBranch(c echo.Context) error {
 	// Both ends must support live merges. Older owners and clients still
 	// need the HTML fragment and HX-Trigger response.
 	mode := c.Request().Header.Get("X-OpenVibely-Live-Merge")
+	if (mode == "1" || mode == "0") && out.MergeEvent != nil && out.MergeEvent.Merge != nil {
+		c.Response().Header().Set("X-OpenVibely-Merge-Token", out.MergeEvent.Merge.ConfirmationKey)
+	}
 	if out.MergePublished && mode == "1" {
 		return c.NoContent(http.StatusNoContent)
 	}
@@ -687,7 +690,7 @@ var actMergeTaskBranch = defineAction("task.merge", ownBranchMutation, func(h *H
 		published = &events.TaskEvent{
 			Type: events.TaskMerged, TaskID: fresh.ID, ProjectID: fresh.ProjectID, Status: string(fresh.Status),
 			Merge: &events.MergeNotification{
-				Token: persistence.NewID(), Method: a.MergeType, TargetBranch: targetBranch,
+				ConfirmationKey: persistence.NewID(), Method: a.MergeType, TargetBranch: targetBranch,
 				HasWorktree:    fresh.WorktreeBranch != "" || fresh.WorktreePath != "",
 				WorktreeBranch: fresh.WorktreeBranch, WorktreePath: fresh.WorktreePath,
 				Files: files, Insertions: added, Deletions: removed,
