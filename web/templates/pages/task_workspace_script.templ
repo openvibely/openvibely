@@ -309,6 +309,12 @@ templ TaskWorkspaceScript() {
                 }, {once:true, signal:signal});
             }
         });
+        function updateWorktreeTarget(panel, branch) {
+            var target = panel?.querySelector('[data-worktree-target]');
+            if (!target || typeof branch !== 'string' || target.textContent === branch) return;
+            target.textContent = branch;
+            target.parentElement.hidden = !branch;
+        }
         on(window, 'task-merged', function(event) {
             var data = event.detail;
             if (data.task_id !== taskID || !root.isConnected) return;
@@ -319,11 +325,7 @@ templ TaskWorkspaceScript() {
             var panel = root.querySelector('#worktree-info-panel');
             if (panel) {
                 panel.querySelectorAll('#merge-dropdown, [data-worktree-conflict-action]').forEach(action => action.remove());
-                var target = panel.querySelector('[data-worktree-target]');
-                if (target && data.merge.target_branch) {
-                    target.textContent = data.merge.target_branch;
-                    target.parentElement.hidden = false;
-                }
+                updateWorktreeTarget(panel, data.merge.target_branch);
                 var badge = panel.querySelector('summary .badge');
                 if (badge) { panel.dataset.mergeStatus = 'merged'; badge.textContent = 'Merged'; badge.className = 'badge badge-sm badge-success'; }
             }
@@ -348,6 +350,7 @@ templ TaskWorkspaceScript() {
                 actionRevision = revision;
                 var wrapper = root.querySelector('#worktree-info-wrapper');
                 var info = wrapper?.querySelector('#worktree-info-panel');
+                updateWorktreeTarget(info, value.target_branch);
                 if (info && typeof value.merge_status === 'string' && info.dataset.mergeStatus !== value.merge_status) {
                     htmx.trigger(wrapper, 'worktree-info-refresh');
                 }
