@@ -24,7 +24,7 @@ func testVideo(t *testing.T, dir, name string) string {
 	return path
 }
 
-func TestVideoThumbnailsIndependentTasksAndCancellation(t *testing.T) {
+func TestVideoThumbnailsIndependentTasksAndNavigation(t *testing.T) {
 	dir := t.TempDir()
 	var buf bytes.Buffer
 	require.NoError(t, jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 12, 8)), nil))
@@ -67,36 +67,50 @@ func TestVideoThumbnailsIndependentTasksAndCancellation(t *testing.T) {
 	}
 	queued, stop := context.WithCancel(ctx)
 	defer stop()
-	fifth := run(queued, "first", testVideo(t, dir, "queued"))
+	queuedPath := testVideo(t, dir, "queued")
+	fifth := run(queued, "first", queuedPath)
 	require.Eventually(t, func() bool { v.mu.Lock(); defer v.mu.Unlock(); return v.tasks["first"].active == 5 }, time.Second, time.Millisecond)
 	p := testVideo(t, dir, "other")
-	results = append(results, run(ctx, "second", p))
+	view, leave := context.WithCancel(ctx)
+	defer leave()
+	firstView := run(view, "second", p)
 	select {
 	case got := <-started:
 		require.Equal(t, p, got)
 	case <-ctx.Done():
 		t.Fatal("other task blocked")
 	}
+	v.mu.Lock()
+	queuedJob := v.jobs[VideoThumbnailPath(queuedPath)]
+	runningJob := v.jobs[VideoThumbnailPath(p)]
+	v.mu.Unlock()
+	require.NotNil(t, queuedJob)
+	require.NotNil(t, runningJob)
+
+	// Leave both tasks with no remaining callers, then revisit the running one.
 	stop()
 	require.ErrorIs(t, <-fifth, context.Canceled)
-	duplicate, leave := context.WithCancel(ctx)
-	defer leave()
-	dup := run(duplicate, "second", p)
-	require.Eventually(t, func() bool {
-		v.mu.Lock()
-		defer v.mu.Unlock()
-		j := v.jobs[VideoThumbnailPath(p)]
-		return j != nil && j.users == 2
-	}, time.Second, time.Millisecond)
 	leave()
-	require.ErrorIs(t, <-dup, context.Canceled)
+	require.ErrorIs(t, <-firstView, context.Canceled)
+	v.mu.Lock()
+	retained := v.jobs[VideoThumbnailPath(p)]
+	v.mu.Unlock()
+	require.Same(t, runningJob, retained)
+	results = append(results, run(ctx, "second", p))
 	close(release)
 	for _, done := range results {
 		require.NoError(t, <-done)
 	}
+	// The fifth job must finish even though nobody revisited the first task.
+	select {
+	case <-queuedJob.done:
+		require.NoError(t, queuedJob.err)
+	case <-ctx.Done():
+		t.Fatal("abandoned queued thumbnail did not finish")
+	}
 	release = nil
-	require.EqualValues(t, 5, calls.Load())
-	require.NoFileExists(t, VideoThumbnailPath(filepath.Join(dir, "queued.mp4")))
+	require.EqualValues(t, 6, calls.Load())
+	require.FileExists(t, VideoThumbnailPath(queuedPath))
 	var reopened VideoThumbnails
 	data, err := reopened.Get(ctx, "second", p)
 	require.NoError(t, err)
