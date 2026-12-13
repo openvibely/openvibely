@@ -142,7 +142,7 @@ var actCancelTask = defineAction("task.cancel", func(h *Handler, ctx context.Con
 	return result, nil
 })
 
-// Explicit deletion may discard an interrupted outgoing transfer. Other edits remain frozen.
+// Explicit deletion may discard an interrupted transfer. Other edits remain frozen.
 var actDeleteTask = defineAction("task.delete", func(h *Handler, ctx context.Context, a TaskRef) (string, authz.Permission, error) {
 	return a.checkProject(h.taskActionOwner(ctx, a.TaskID, authz.Edit))
 }, func(h *Handler, ctx context.Context, a TaskRef) (string, error) {
@@ -158,19 +158,15 @@ var actDeleteTask = defineAction("task.delete", func(h *Handler, ctx context.Con
 	if err != nil {
 		return "", err
 	}
-	var transferID string
-	if move != nil {
-		if move.State != "preparing" || move.TargetTaskID != "" {
-			return "", statusErr(http.StatusConflict, "This task is being received or has moved. Open its destination to continue.")
-		}
-		transferID = move.ID
+	if move != nil && ((move.State != "preparing" && move.State != "receiving") || move.TargetTaskID != "") {
+		return "", statusErr(http.StatusConflict, "This task has moved. Open its destination to continue.")
 	}
-	err = h.taskSvc.Delete(persistence.WithTaskDeletionSelection(ctx, a.TaskID, transferID), a.TaskID)
+	deleted, err := h.taskSvc.DeleteWithResult(persistence.WithTaskDeletionSelection(ctx, a.TaskID, move), a.TaskID)
 	if errors.Is(err, persistence.ErrTaskMoveChanged) {
 		return "", statusErr(http.StatusConflict, "The transfer changed. Refresh the task before deleting it.")
 	}
-	if err == nil && transferID != "" {
-		removeTaskMoveArchive(transferID)
+	if deleted && move != nil && move.State == "preparing" {
+		removeTaskMoveArchive(move.ID)
 	}
 	return task.ProjectID, err
 })

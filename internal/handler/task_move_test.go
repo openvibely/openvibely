@@ -983,3 +983,64 @@ func TestTaskMoveLeaseExpiry(t *testing.T) {
 		require.False(t, busy)
 	})
 }
+
+func TestTaskMoveDeleteAbandonedImport(t *testing.T) {
+	env := newActionEnv(t)
+	snapshot := models.TaskMoveSnapshot{TransferID: generateSessionID(), Task: models.Task{ID: generateSessionID(), ProjectID: env.project.ID, Title: "Partial import"}}
+	imported, err := env.h.taskRepo.ImportTaskMove(env.ctx, snapshot)
+	require.NoError(t, err)
+	ref := TaskRef{TaskID: imported.TaskID, ProjectID: env.project.ID}
+	env.h.taskTransfers.Store(ref.TaskID, struct{}{})
+	_, res := runAction[string](t, env.h, env.ctx, "task.delete", ref)
+	require.Equal(t, "status:409", res.Code)
+	env.h.taskTransfers.Delete(ref.TaskID)
+	move, err := env.h.taskRepo.GetTaskMove(env.ctx, ref.TaskID)
+	require.NoError(t, err)
+	require.Equal(t, "receiving", move.State)
+	_, res = runAction[string](t, env.h, env.ctx, "task.delete", ref)
+	requireOK(t, res)
+	require.Nil(t, env.reload(t, ref.TaskID))
+	move, err = env.h.taskRepo.GetTaskMove(env.ctx, ref.TaskID)
+	require.NoError(t, err)
+	require.Nil(t, move)
+}
+
+func TestTaskMoveDeleteCleansArchiveAfterAttachmentFailure(t *testing.T) {
+	previous := uploadsDir
+	uploadsDir = t.TempDir()
+	t.Cleanup(func() { uploadsDir = previous })
+	env := newActionEnv(t)
+	task, ref := env.task(t, "Archive cleanup", func(task *models.Task) {
+		task.Status = models.StatusCompleted
+		task.Category = models.CategoryCompleted
+	})
+	// Nonempty directories fail os.Remove even when the test runs as root.
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "child"), nil, 0600))
+	require.NoError(t, env.h.attachmentRepo.Create(env.ctx, &models.Attachment{TaskID: task.ID, FileName: "bad.txt", FilePath: dir, MediaType: "text/plain"}))
+	move, err := env.h.taskRepo.BeginTaskMove(env.ctx, task.ID, "offline")
+	require.NoError(t, err)
+	path, err := taskMovePath(move.ID)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+	require.NoError(t, os.WriteFile(path, []byte("archive"), 0600))
+	_, err = actDeleteTask(env.h, env.ctx, ref)
+	require.ErrorContains(t, err, "task deleted but")
+	require.Nil(t, env.reload(t, task.ID))
+	require.NoFileExists(t, path)
+}
+
+func TestTaskMoveArchiveCleanupRetries(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "move.zip")
+	require.NoError(t, os.Mkdir(path, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(path, "child"), nil, 0600))
+	synctest.Test(t, func(t *testing.T) {
+		removeTransferZip(path, "test", 0)
+		require.NoError(t, os.RemoveAll(path))
+		require.NoError(t, os.WriteFile(path, nil, 0600))
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		require.NoFileExists(t, path)
+	})
+}

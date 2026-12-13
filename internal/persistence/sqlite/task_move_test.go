@@ -259,7 +259,7 @@ func TestTaskMoveDeleteRollbackAndConflict(t *testing.T) {
 	_, deleted, err := repo.DeleteWithCleanupManifestIfCategory(ctx, task.ID, task.ProjectID, task.Category, nil)
 	require.NoError(t, err)
 	require.False(t, deleted)
-	selected := persistence.WithTaskDeletionSelection(ctx, task.ID, move.ID)
+	selected := persistence.WithTaskDeletionSelection(ctx, task.ID, move)
 	_, deleted, err = repo.DeleteWithCleanupManifest(selected, task.ID, func(persistence.TaskDeletionManifest) error { return context.Canceled })
 	require.ErrorIs(t, err, context.Canceled)
 	require.False(t, deleted)
@@ -268,6 +268,31 @@ func TestTaskMoveDeleteRollbackAndConflict(t *testing.T) {
 	require.Equal(t, move, lock)
 	require.NoError(t, repo.FinishTaskMove(ctx, task.ID, move.ID, "target"))
 	_, deleted, err = repo.DeleteWithCleanupManifest(selected, task.ID, nil)
+	require.ErrorIs(t, err, persistence.ErrTaskMoveChanged)
+	require.False(t, deleted)
+}
+
+func TestTaskMoveDeleteImportRollbackAndCompletion(t *testing.T) {
+	repo := NewTaskRepo(testutil.NewTestDB(t), nil)
+	ctx := t.Context()
+	snapshot := models.TaskMoveSnapshot{TransferID: persistence.NewID(), Task: models.Task{ID: persistence.NewID(), ProjectID: "default", Title: "Receiving"}}
+	imported, err := repo.ImportTaskMove(ctx, snapshot)
+	require.NoError(t, err)
+	id := imported.TaskID
+	move, err := repo.GetTaskMove(ctx, id)
+	require.NoError(t, err)
+	selected := persistence.WithTaskDeletionSelection(ctx, id, move)
+	_, deleted, err := repo.DeleteWithCleanupManifest(ctx, id, nil)
+	require.NoError(t, err)
+	require.False(t, deleted)
+	_, deleted, err = repo.DeleteWithCleanupManifest(selected, id, func(persistence.TaskDeletionManifest) error { return context.Canceled })
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, deleted)
+	current, err := repo.GetTaskMove(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, move, current)
+	require.NoError(t, repo.FinishTaskMoveImport(ctx, id, move.ID, "/tmp/restored", "task/restored"))
+	_, deleted, err = repo.DeleteWithCleanupManifest(selected, id, nil)
 	require.ErrorIs(t, err, persistence.ErrTaskMoveChanged)
 	require.False(t, deleted)
 }
