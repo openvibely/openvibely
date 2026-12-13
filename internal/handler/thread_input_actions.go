@@ -61,6 +61,8 @@ var actInputMutation = defineAction("thread.input.mutate", func(h *Handler, ctx 
 			return inputMutationResult{}, statusErr(http.StatusInternalServerError, "failed to cancel queued input")
 		}
 		h.publishThreadInputCancelledEvent(input)
+		// Cancelling the head can unblock messages waiting behind an open editor.
+		h.resumeInputQueue(input)
 		return inputMutationResult{Status: "cancelled"}, nil
 	case "renew":
 		err = h.threadInputRepo.RenewEditHold(ctx, a.InputID, a.EditToken)
@@ -81,7 +83,7 @@ var actInputMutation = defineAction("thread.input.mutate", func(h *Handler, ctx 
 		return inputMutationResult{}, nil
 	}
 	if a.Op == "edit" && a.Resume || a.Op == "hold" && !a.Hold {
-		h.resumeEditedInput(input)
+		h.resumeInputQueue(input)
 	}
 	return inputMutationResult{Content: input.Content}, nil
 })

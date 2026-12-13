@@ -200,8 +200,8 @@ func (h *Handler) HoldThreadInputEdit(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]string{"content": out.Content})
 }
 
-func (h *Handler) resumeEditedInput(input *models.ThreadInput) {
-	if input.InputMode != models.ThreadInputModeQueued {
+func (h *Handler) resumeInputQueue(input *models.ThreadInput) {
+	if input == nil || input.InputMode != models.ThreadInputModeQueued {
 		return
 	}
 	h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: input.ProjectID, TaskID: input.TaskID, IsTaskFollowup: input.Scope == models.ThreadInputScopeTask}, "")
@@ -219,7 +219,7 @@ func (h *Handler) RecoverExpiredInputEdits(ctx context.Context) {
 	}
 	for _, input := range inputs {
 		if input.InputStatus == models.ThreadInputPending {
-			h.resumeEditedInput(&input)
+			h.resumeInputQueue(&input)
 		}
 	}
 }
