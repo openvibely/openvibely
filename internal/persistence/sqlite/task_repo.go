@@ -3276,6 +3276,7 @@ func (r *TaskRepo) UpdateAgentID(ctx context.Context, id, agentID string) error 
 	if err != nil {
 		return fmt.Errorf("updating task agent id: %w", err)
 	}
+	r.invalidateBoard(ctx, id)
 	return nil
 }
 

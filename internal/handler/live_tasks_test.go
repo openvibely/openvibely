@@ -3,7 +3,9 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/labstack/echo/v4"
@@ -74,4 +76,34 @@ func TestLiveTasksSnapshotAndMutations(t *testing.T) {
 	require.True(t, snapshot.Snapshot)
 	require.Len(t, snapshot.Tasks, 1)
 	require.Contains(t, snapshot.Tasks, other.ID)
+}
+
+func TestLiveTasksModelChangeUpdatesOnlyAffectedCard(t *testing.T) {
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: b}), stores)
+	original := createAgent(t, tc.llmConfigRepo, func(a *models.LLMConfig) { a.Model = "original_model" })
+	selected := createAgent(t, tc.llmConfigRepo, func(a *models.LLMConfig) {
+		a.Name = "Selected model"
+		a.Provider = models.ProviderOpenAI
+		a.Model = "gpt-6.1-sol"
+	})
+	task := createTask(t, tc.handler, "default", "Change model", func(task *models.Task) { task.AgentID = &original.ID })
+	createAutomationLiveBoardTask(t, context.Background(), tc.taskRepo, "default", "Unchanged", models.CategoryBacklog)
+	_, next := watchTaskState(t, tc.handler, "default")
+	initial := next()
+	require.Len(t, initial.Tasks, 2)
+	require.Contains(t, initial.Tasks[task.ID].Card, original.Model)
+
+	req := httptest.NewRequest(http.MethodPost, "/conversation/model-settings?project_id=default&task_id="+task.ID, strings.NewReader(`{"agent_id":"`+selected.ID+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	tc.echo.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+
+	patch := next()
+	require.False(t, patch.Snapshot)
+	require.Len(t, patch.Tasks, 1)
+	require.Contains(t, patch.Tasks[task.ID].Card, selected.Model)
+	require.NotContains(t, patch.Tasks[task.ID].Card, original.Model)
 }
