@@ -898,3 +898,36 @@ func TestTaskMovePrimaryFallbacks(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{base}, known)
 }
+
+func TestTaskMoveDeleteInterruptedSource(t *testing.T) {
+	previous := uploadsDir
+	uploadsDir = t.TempDir()
+	t.Cleanup(func() { uploadsDir = previous })
+	h, e, _ := setupTestHandler(t)
+	ctx := context.Background()
+	project := createProject(t, h, "Interrupted switch")
+	task := createTask(t, h, project.ID, "Delete interrupted source", func(task *models.Task) {
+		task.Status = models.StatusCompleted
+		task.Category = models.CategoryCompleted
+	})
+	move, err := h.taskRepo.BeginTaskMove(ctx, task.ID, "offline")
+	require.NoError(t, err)
+	path, err := taskMovePath(move.ID)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+	require.NoError(t, os.WriteFile(path, []byte("archive"), 0600))
+	h.taskTransfers.Store(task.ID, struct{}{})
+	assertCode(t, htmxDelete(e, "/tasks/"+task.ID), http.StatusConflict)
+	h.taskTransfers.Delete(task.ID)
+	require.FileExists(t, path)
+	rec := htmxDelete(e, "/tasks/"+task.ID)
+	assertCode(t, rec, http.StatusOK)
+	assertNotContains(t, rec, task.Title)
+	require.NoFileExists(t, path)
+	remaining, err := h.taskRepo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Nil(t, remaining)
+	lock, err := h.taskRepo.GetTaskMove(ctx, task.ID)
+	require.NoError(t, err)
+	require.Nil(t, lock)
+}

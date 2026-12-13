@@ -2059,6 +2059,14 @@ var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], func
 func (h *Handler) DeleteTask(c echo.Context) error {
 	taskID := c.Param("taskId")
 	applog.Infof("[handler] DeleteTask task=%s", taskID)
+	// A remote source uses a qualified ID on the coordinating desktop and an
+	// unqualified ID on the owner, where the delete action takes its own lock.
+	if _, remoteTask := remoteid.ServerOf(taskID); remoteTask {
+		if _, busy := h.taskTransfers.LoadOrStore(taskID, struct{}{}); busy {
+			return echo.NewHTTPError(http.StatusConflict, "A task transfer or deletion is in progress")
+		}
+		defer h.taskTransfers.Delete(taskID)
+	}
 	projectID, err := actDeleteTask(h, c.Request().Context(), TaskRef{TaskID: taskID})
 	if err != nil {
 		applog.Infof("[handler] DeleteTask error: %v", err)

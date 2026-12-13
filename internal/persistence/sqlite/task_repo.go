@@ -2163,6 +2163,22 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 	}
 	defer cleanup()
 
+	// Release the matching source lock inside the deletion transaction so any
+	// failure (including cleanup validation) restores the retryable transfer.
+	transferID, explicit := persistence.TaskDeletionTransfer(ctx, id)
+	if explicit && projectID == "" && category == "" && transferID != "" {
+		result, releaseErr := tx.ExecContext(ctx, `DELETE FROM task_moves WHERE task_id=? AND id=? AND state='preparing' AND target_task_id=''`, id, transferID)
+		if releaseErr != nil {
+			return manifest, false, releaseErr
+		}
+		n, releaseErr := result.RowsAffected()
+		if releaseErr != nil {
+			return manifest, false, releaseErr
+		}
+		if n != 1 {
+			return manifest, false, persistence.ErrTaskMoveChanged
+		}
+	}
 	where := `id = ? AND id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0)`
 	args := []any{id}
 	if projectID != "" || category != "" {
@@ -2180,6 +2196,9 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 		return manifest, false, fmt.Errorf("checking task for deletion: %w", err)
 	}
 	if exists == 0 {
+		if explicit {
+			return manifest, false, persistence.ErrTaskMoveChanged
+		}
 		if err = tx.Commit(); err != nil {
 			return manifest, false, fmt.Errorf("committing empty task deletion: %w", err)
 		}
@@ -2333,6 +2352,9 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 	rows, err := result.RowsAffected()
 	if err != nil {
 		return manifest, false, fmt.Errorf("getting deleted task count: %w", err)
+	}
+	if explicit && rows != 1 {
+		return manifest, false, persistence.ErrTaskMoveChanged
 	}
 	if err = tx.Commit(); err != nil {
 		return manifest, false, fmt.Errorf("committing task deletion: %w", err)

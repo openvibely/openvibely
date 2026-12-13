@@ -145,6 +145,7 @@ type Handler struct {
 	remoteSessions             remoteSessions
 	remoteProjectCopyMu        sync.Mutex
 	taskMoveMu                 sync.Mutex
+	taskTransfers              sync.Map // task ID -> active server switch or explicit deletion
 	savedServersMu             sync.Mutex
 	managedAccountClient       *http.Client
 	remoteExecutor             *remote.Executor

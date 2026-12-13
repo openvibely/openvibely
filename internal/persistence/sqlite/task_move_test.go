@@ -241,3 +241,26 @@ func TestTaskMoveDedicatedWriter(t *testing.T) {
 	require.NoError(t, connections.Reader.QueryRowContext(ctx, "SELECT COUNT(*) FROM task_move_imports WHERE transfer_id=?", snapshot.TransferID).Scan(&receipts))
 	require.Zero(t, receipts)
 }
+
+func TestTaskMoveDeleteRollbackAndConflict(t *testing.T) {
+	repo := NewTaskRepo(testutil.NewTestDB(t), nil)
+	ctx := context.Background()
+	task := &models.Task{ProjectID: "default", Title: "Frozen source", Category: models.CategoryCompleted, Status: models.StatusCompleted}
+	require.NoError(t, repo.Create(ctx, task))
+	move, err := repo.BeginTaskMove(ctx, task.ID, "cloud")
+	require.NoError(t, err)
+	_, deleted, err := repo.DeleteWithCleanupManifestIfCategory(ctx, task.ID, task.ProjectID, task.Category, nil)
+	require.NoError(t, err)
+	require.False(t, deleted)
+	selected := persistence.WithTaskDeletionSelection(ctx, task.ID, move.ID)
+	_, deleted, err = repo.DeleteWithCleanupManifest(selected, task.ID, func(persistence.TaskDeletionManifest) error { return context.Canceled })
+	require.ErrorIs(t, err, context.Canceled)
+	require.False(t, deleted)
+	lock, err := repo.GetTaskMove(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, move, lock)
+	require.NoError(t, repo.FinishTaskMove(ctx, task.ID, move.ID, "target"))
+	_, deleted, err = repo.DeleteWithCleanupManifest(selected, task.ID, nil)
+	require.ErrorIs(t, err, persistence.ErrTaskMoveChanged)
+	require.False(t, deleted)
+}
