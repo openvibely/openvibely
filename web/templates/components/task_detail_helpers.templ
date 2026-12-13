@@ -1455,6 +1455,10 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						function queueAppended(event) {
 							if (event.detail.target === container) queueRevision++;
 						}
+						function queueEdited(event) {
+							if (container.contains(event.target)) queueRevision++;
+						}
+						document.body.addEventListener('pending-input-edited', queueEdited);
 						document.body.addEventListener('htmx:oobAfterSwap', queueAppended);
 						try {
 							var url = window.taskThreadURL(taskId, '/pending-inputs', 'reconnect=1');
@@ -1475,6 +1479,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						} catch (err) {
 							if (!lookup.signal.aborted) console.warn('[task-thread] Could not reconcile pending inputs', err);
 						} finally {
+							document.body.removeEventListener('pending-input-edited', queueEdited);
 							document.body.removeEventListener('htmx:oobAfterSwap', queueAppended);
 							if (lookup === queueLookup) queueLookup = null;
 						}

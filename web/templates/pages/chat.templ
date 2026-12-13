@@ -1125,6 +1125,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						if (pendingInputMutations || !root || root.getAttribute('data-project-id') !== projectId || typeof htmx === 'undefined') return;
 						var request = new AbortController();
 						pendingRefresh = request;
+						root.addEventListener('pending-input-edited', refreshChatPendingInputs, {signal: request.signal});
 						return window.openVibelyHTTP('/chat/pending-inputs?project_id=' + encodeURIComponent(projectId), {
 							headers: {'HX-Request': 'true'},
 							signal: request.signal
@@ -1136,7 +1137,10 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						}).catch(function(err) {
 							if (!request.signal.aborted) console.error('[chat] pending-input reconciliation failed:', err);
 						}).finally(function() {
-							if (pendingRefresh === request) pendingRefresh = null;
+							if (pendingRefresh === request) {
+								root.removeEventListener('pending-input-edited', refreshChatPendingInputs);
+								pendingRefresh = null;
+							}
 						});
 					};
 

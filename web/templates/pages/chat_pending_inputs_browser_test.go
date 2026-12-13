@@ -118,6 +118,15 @@ func TestBrowserFunctional_ChatLivePendingInputsUseSharedFragment(t *testing.T) 
    __deferredPending.pop()(); await __wait(10);
    check(!document.querySelector('[data-thread-input-id]'), 'late response crossed projects');
    root.setAttribute('data-project-id', 'project-focus');
+   htmx.swap(document.getElementById('pending-thread-inputs'), __pendingSnapshots['queued-false'], {swapStyle:'outerHTML', settleDelay:0});
+   __pendingPhase = 'queued-false'; emit('before-edit', 'queued');
+   __pendingSnapshots.edited = __pendingSnapshots['queued-false'].replaceAll('Preview', 'Revised');
+   __pendingPhase = 'edited';
+   document.getElementById('thread-input-queued-false').dispatchEvent(new Event('pending-input-edited', {bubbles:true}));
+   check(__deferredPending.length === 2, 'edit did not invalidate pending refresh');
+   __deferredPending.pop()(); await __wait(10);
+   __deferredPending.pop()(); await __wait(10);
+   check(document.querySelector('[data-pending-input-content]').textContent.startsWith('Revised'), 'stale refresh overwrote edit');
    // A local send/steer suppresses its SSE and must supersede an older snapshot.
    for (var mutation of ['send', 'direct-steer', 'queued-steer']) {
     __pendingPhase = 'queued-false';
