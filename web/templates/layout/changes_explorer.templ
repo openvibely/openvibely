@@ -43,18 +43,49 @@ templ ChangesExplorerScript() {
             // A background window can update activeElement without firing focusin.
             return navigatingTree || (document.activeElement !== focusAtDiffInput && tree.contains(document.activeElement));
         }
+        var touchY = null;
+        function canScrollDiff(event, scroller) {
+            var delta = 0;
+            if (event.type === 'wheel') delta = event.deltaY;
+            else if (event.type === 'keydown') {
+                if (['ArrowUp','PageUp','Home'].includes(event.key)) delta = -1;
+                else if (['ArrowDown','PageDown','End'].includes(event.key)) delta = 1;
+                else if (event.key === ' ') delta = event.shiftKey ? -1 : 1;
+            } else if (event.type === 'touchmove') {
+                var y = event.touches?.[0]?.clientY;
+                if (touchY != null && y != null) delta = touchY - y;
+                touchY = y;
+            } else if (event.type === 'pointerdown') return event.target === scroller;
+            // An outward gesture at an edge cannot cause the next offset change.
+            return delta < 0 ? scroller.scrollTop > 0 :
+                delta > 0 && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop > 1;
+        }
         function trackNavigation(event) {
             if (!scrollHost || !viewer) return;
             if (scrollHost.contains(event.target)) {
                 navigatingTree = true;
-            } else if (treeIsActive() && viewer.closest('#tab-changes')?.contains(event.target)) {
+                return;
+            }
+            var scroller = viewer.closest('#tab-changes');
+            if (!scroller || !scroller.contains(event.target)) return;
+            if (event.type === 'touchstart') {
+                touchY = event.touches[0]?.clientY;
+                return;
+            }
+            // Sample before the browser scrolls, even while a refresh has
+            // invalidated the previous range. Input alone needn't move the pane.
+            if (clickSelection && clickSelection.inputTop == null && canScrollDiff(event, scroller)) {
+                clickSelection.inputTop = scroller.scrollTop;
+                queuePosition();
+            }
+            if (treeIsActive()) {
                 navigatingTree = false;
                 focusAtDiffInput = tree.contains(document.activeElement) ? document.activeElement : null;
                 treeNeedsReveal = true;
                 queuePosition();
             }
         }
-        ['focusin', 'keydown', 'pointerdown', 'wheel', 'touchmove'].forEach(function(type) {
+        ['focusin', 'keydown', 'pointerdown', 'wheel', 'touchstart', 'touchmove'].forEach(function(type) {
             document.addEventListener(type, trackNavigation, {capture:true, passive:true});
         });
         function observeMore() {
@@ -91,7 +122,8 @@ templ ChangesExplorerScript() {
             }
             if (!fromScroll && window._refreshDiffPerformance) window._refreshDiffPerformance();
         }
-        var clickedFile = null;
+        // A refresh replaces the viewer but keeps the task and file paths.
+        var clickSelection = null;
         var positionFrame = 0, treeNeedsReveal = false, positionResize = new ResizeObserver(queuePosition);
         function queuePosition() {
             if (!positionFrame) positionFrame = requestAnimationFrame(syncPosition);
@@ -128,18 +160,26 @@ templ ChangesExplorerScript() {
                 if (card.getBoundingClientRect().top <= top) { current = middle; low = middle + 1; }
                 else high = middle - 1;
             }
-            if (clickedFile) {
-                var clickedIndex = clickedFile.viewer === viewer ? files.findIndex(function(file) { return file.path === clickedFile.path; }) : -1;
+            var scrollRange = scroller.scrollHeight - scroller.clientHeight;
+            var atBottom = scrollRange - scroller.scrollTop <= 1;
+            if (clickSelection) {
+                // Refreshes restore the reading position in a new viewer. Lazy
+                // loading can also adjust scrollTop as the content changes size.
+                var moved = (clickSelection.inputTop != null && clickSelection.inputTop !== scroller.scrollTop) ||
+                    (clickSelection.range === scrollRange && clickSelection.top !== scroller.scrollTop);
+                clickSelection.inputTop = null;
+                var clickedIndex = files.findIndex(function(file) { return file.path === clickSelection.path; });
                 var clickedCard = clickedIndex >= 0 && document.getElementById(prefix + files[clickedIndex].index);
                 var rect = clickedCard && clickedCard.getBoundingClientRect();
-                // A short file near the end cannot reach the toolbar. Keep the
-                // explicit navigation selection while it is visible at the bottom;
-                // scrolling away resumes the normal top-of-viewport selection.
-                if (rect && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1 &&
-                    rect.top > top && rect.top < scroller.getBoundingClientRect().bottom && rect.bottom > top) {
+                if (!moved && rect && rect.top < scroller.getBoundingClientRect().bottom && rect.bottom > top) {
                     current = clickedIndex;
-                } else clickedFile = null;
+                    clickSelection.range = scrollRange;
+                    clickSelection.top = scroller.scrollTop;
+                } else clickSelection = null;
             }
+            // The last card may stop below the toolbar even at maximum scroll.
+            // Leave a list that fits entirely in the viewport on its first file.
+            if (atBottom && scroller.scrollTop > 0 && !clickSelection) current = files.length - 1;
             if (selected === files[current].path && !treeNeedsReveal) return;
             treeNeedsReveal = false;
             selected = files[current].path; save();
@@ -198,7 +238,7 @@ templ ChangesExplorerScript() {
                 var label = document.createElement('span'); label.className = 'task-list-title'; label.textContent = parts[parts.length - 1]; button.append(label);
                 button.onclick = function() {
                     if (viewer._diffPerformance) viewer._diffPerformance.cancelAnchor();
-                    clickedFile = {viewer:viewer, path:file.path};
+                    clickSelection = null;
                     selected = file.path; save(); applySelection(true);
                     var panel = viewer.querySelector('#diff-content-inline:not(.hidden), #diff-content-split:not(.hidden)');
                     var prefix = panel && panel.id === 'diff-content-split' ? 'diff-file-split-' : 'diff-file-';
@@ -209,6 +249,7 @@ templ ChangesExplorerScript() {
                         delete card._diffReadingAnchor;
                         var toolbarHeight = parseFloat(viewer.style.getPropertyValue('--diff-toolbar-height')) || 0;
                         scroller.scrollTop += card.getBoundingClientRect().top - scroller.getBoundingClientRect().top - toolbarHeight;
+                        clickSelection = {path:file.path, range:scroller.scrollHeight - scroller.clientHeight, top:scroller.scrollTop};
                         // A short unloaded slot may be too close to the bottom to
                         // reach the viewport top until its content arrives.
                         if (card.dataset.diffLazyUrl) card._diffScrollAnchor = {
@@ -249,6 +290,7 @@ templ ChangesExplorerScript() {
             var nextFiles = nextViewer ? Array.from(nextViewer.querySelectorAll('[data-diff-index]')).map(function(el) { return {index: el.dataset.diffIndex, path: el.dataset.diffPath}; }) : [];
             var nextSignature = JSON.stringify(nextFiles);
             if (scope !== nextScope) {
+                clickSelection = null;
                 navigatingTree = false;
                 save(); scope = nextScope; shownLimit = pageSize;
                 var state = states.get(scope) || {}; selected = state.selected || ''; search.value = state.query || '';
@@ -256,11 +298,21 @@ templ ChangesExplorerScript() {
             }
             var signatureChanged = signature !== nextSignature;
             var changed = viewer !== nextViewer || signatureChanged;
+            // A direct refresh restores layout and scroll in the next frame.
+            // Don't invalidate a click against the temporary inline layout.
+            if (clickSelection && viewer !== nextViewer) {
+                clickSelection.range = null;
+                cancelAnimationFrame(positionFrame);
+                positionFrame = requestAnimationFrame(function() { positionFrame = 0; queuePosition(); });
+            }
             viewer = nextViewer; signature = nextSignature; files = nextFiles;
             positionResize.disconnect();
             if (viewer) { positionResize.observe(viewer); positionResize.observe(viewer.closest('#tab-changes')); }
             queuePosition();
-            if (!files.some(function(f) { return f.path === selected; })) selected = files.length ? files[0].path : '';
+            if (!files.some(function(f) { return f.path === selected; })) {
+                clickSelection = null;
+                selected = files.length ? files[0].path : '';
+            }
             if (signatureChanged || !tree.childElementCount) {
                 var focused = tree.contains(document.activeElement) ? document.activeElement : null;
                 var activeTree = treeIsActive();
