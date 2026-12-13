@@ -195,7 +195,11 @@ templ changesSplitActionScript() {
     if(!transport)return;transport.setAttribute('hx-post',scopedURL(transport.getAttribute('hx-post')));transport.setAttribute('hx-vals',JSON.stringify(values));window.htmx.process(transport);controller.close(false);transport.click();
    });
    root.addEventListener('htmx:beforeRequest',()=>{busy=true;render();});
-   root.addEventListener('htmx:afterRequest',()=>{
+   root.addEventListener('htmx:afterRequest',event=>{
+    // A live merge can be acknowledged before its broadcast removes the action.
+    if(event.detail.xhr.status===204 && event.target.dataset.mergeEndpoint==='merge'){
+     root.dataset.taskMerged='true';
+    }
     busy=false;
     if(root.hidden && root.dataset.taskMerged==='true')root.remove();
     else render();
