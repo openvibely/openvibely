@@ -45,7 +45,13 @@ func TestGeneratedVideoThumbnailAndPlayback(t *testing.T) {
 	require.Equal(t, 200, response.Code)
 	require.Equal(t, "image/jpeg", response.Header().Get("Content-Type"))
 	require.Equal(t, data, response.Body.Bytes())
-	require.Equal(t, "original video", tc.HTTP().Get(base+"&raw=1").Execute().Body.String())
+	require.Equal(t, "private, max-age=3600", response.Header().Get("Cache-Control"))
+	require.Contains(t, response.Header().Values("Vary"), "Cookie, Authorization")
+	for _, mode := range []string{"&raw=1", "&download=1"} {
+		original := tc.HTTP().Get(base + mode).Execute()
+		require.Equal(t, "private, no-store", original.Header().Get("Cache-Control"))
+		require.Equal(t, "original video", original.Body.String())
+	}
 	require.Equal(t, 404, tc.HTTP().Get("/files/"+f.ID+"?thumbnail=1&project_id="+tc.CreateProject().Build().ID).Execute().Code)
 	require.NoError(t, tc.handler.taskSvc.Delete(t.Context(), task.ID))
 	require.NoFileExists(t, filecontent.VideoThumbnailPath(f.FilePath))
@@ -84,6 +90,7 @@ func TestRemoteVideoThumbnailTask(t *testing.T) {
 	r := get("&thumbnail=1")
 	require.Equal(t, 200, r.Code, r.Body.String())
 	require.Equal(t, "image/jpeg", r.Header().Get("Content-Type"))
+	require.Equal(t, "private, max-age=3600", r.Header().Get("Cache-Control"))
 	expected, err := os.ReadFile(filecontent.VideoThumbnailPath(selected.FilePath))
 	require.NoError(t, err)
 	require.Equal(t, expected, r.Body.Bytes())
@@ -95,7 +102,9 @@ func TestRemoteVideoThumbnailTask(t *testing.T) {
 	require.Equal(t, expected, get("&thumbnail=1").Body.Bytes())
 	original, err := os.ReadFile(selected.FilePath)
 	require.NoError(t, err)
-	require.Equal(t, original, get("&raw=1").Body.Bytes())
+	playback := get("&raw=1")
+	require.Equal(t, "private, no-store", playback.Header().Get("Cache-Control"))
+	require.Equal(t, original, playback.Body.Bytes())
 	_, res := runAction[thumbnailResult](t, owner, models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID}), "file.video_thumbnail", fileReadArgs{Kind: fileKindAttachment, ID: selected.ID, ProjectID: createProject(t, owner, "Other").ID})
 	require.Equal(t, "status:404", res.Code)
 }
