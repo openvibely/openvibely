@@ -265,6 +265,9 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 		}
 		now := time.Now().UTC()
 		if op == "retry" && a.CanRetryPublication() && publicationCurrent(ctx, c, a) {
+			if err := requeuePublication(ctx, c, a); err != nil {
+				return err
+			}
 			a.ProcessingState = models.AlertProcessingUnclaimed
 			a.ProcessingError = ""
 			a.Claimant = ""
@@ -555,6 +558,28 @@ func publicationProjection(ctx context.Context, c *sql.Conn, a *models.Alert, at
 		return nil
 	}
 	return errReviewChanged
+}
+
+func requeuePublication(ctx context.Context, c *sql.Conn, a *models.Alert) error {
+	p := a.Publication
+	items, err := alertAutomationWorkItems(ctx, c, a.ProjectID, a.ID)
+	if err != nil {
+		return err
+	}
+	if len(items) != 1 || items[0].automationID != p.AutomationID || items[0].versionID != p.VersionID || items[0].fromNodeID != p.NodeID {
+		return errReviewChanged
+	}
+	// Supersede the live failure on the publishing node without overwriting
+	// the failed attempt or counting the retry as a successful publication.
+	b := models.AutomationBinding{AutomationID: p.AutomationID, VersionID: p.VersionID, NodeID: p.NodeID, WorkItemID: items[0].workItemID}
+	key := "alert:" + a.ID + ":retry:" + a.Claimant
+	_, _, err = recordProjectionEventWithExecutor(ctx, c, persistence.AutomationProjectionEvent{
+		Context: models.AutomationContext{ProjectID: a.ProjectID, Bindings: []models.AutomationBinding{b}}, Binding: b,
+		ActivityKey: key, ActivityType: "publication_requeued", ActivityStatus: models.AutomationActivityCancelled,
+		EventKey: key, FromNodeID: p.NodeID, ToNodeID: p.InboxID, Transition: models.AutomationTransitionEntered,
+		Resources: alertAutomationResources(a.ID, nil, nil),
+	})
+	return err
 }
 
 func returnPublicationForReview(ctx context.Context, c *sql.Conn, a *models.Alert) error {
