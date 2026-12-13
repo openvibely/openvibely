@@ -1847,7 +1847,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						if (!resp.ok) throw new Error('HTTP ' + resp.status);
 						return resp.text();
 					}).then(function(html) {
-						if (!changesContent.isConnected || requestedMerge !== changesContent._lastMerge) return;
+						if (!changesContent.isConnected || requestedMerge !== changesContent._lastMerge || refresh === state.staleRefresh) return;
                         if (!_isChangesTabActive()) { state.dirty = true; return; }
 						// Parse the response in a detached element to compute fingerprint
 						// without touching the live DOM at all.
@@ -2034,6 +2034,13 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						if (!detail.reconnected) return;
 						var taskId = _currentTaskIdFromPath();
 						if (!taskId) return;
+                        // The old fetch can outlive the connection and undo conflict cleanup.
+                        // Only invalidate the in-flight request, leaving the reconnect refresh intact.
+                        var state = document.getElementById('changes-content')?._diffRefreshState;
+                        if (state?.pending) {
+                            state.staleRefresh = state.started;
+                            state.dirty = true;
+                        }
                         if (_isChangesTabActive()) { _updateDiffViewer(); return; }
                         if (!_isChatTabActive()) return;
 						var threadContent = document.getElementById('thread-content');
