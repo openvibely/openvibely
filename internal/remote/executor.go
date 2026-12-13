@@ -30,10 +30,18 @@ var readableStores = map[string]bool{
 }
 
 func (e *Executor) Run(ctx context.Context, read Read) Result {
+	return e.RunWithBoards(ctx, read, nil)
+}
+
+// RunWithBoards computes differences only after the normal access checks and scrubbing.
+func (e *Executor) RunWithBoards(ctx context.Context, read Read, boards *BoardSnapshots) Result {
 	values, err := e.run(ctx, read)
 	if err != nil {
 		code, msg := errorCode(err)
 		return Result{Code: code, Error: msg}
+	}
+	if boards != nil && read.BoardBase != nil && read.isBoard() {
+		return boards.reply(read, values[0].Interface().([]models.Task))
 	}
 	encoded, err := encodeValues(values)
 	if err != nil {

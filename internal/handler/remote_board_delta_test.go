@@ -1,0 +1,144 @@
+package handler
+
+import (
+	"bytes"
+	"context"
+	"encoding/gob"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remote"
+	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/service/authz"
+	"github.com/stretchr/testify/require"
+)
+
+// Inspect peer frames before the receiving store expands them back into a list.
+func TestRemoteBoardDeltaWire(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	e := echo.New()
+	e.GET("/events/ws", func(c echo.Context) error {
+		r := c.Request()
+		c.SetRequest(r.WithContext(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})))
+		return tc.handler.LiveWebSocket(c)
+	})
+	srv := httptest.NewServer(e)
+	t.Cleanup(srv.Close)
+	tc.handler.SetRemote(nil, &remote.Executor{Stores: tc.stores.Stores, Authorizer: &authz.Authorizer{Store: tc.stores.Stores.ProjectAccess}})
+	ctx := context.Background()
+	add := func(name string) *models.Task {
+		return createAutomationLiveBoardTask(t, ctx, tc.taskRepo, "default", name, models.CategoryBacklog)
+	}
+	add("unchanged")
+	task := add("original")
+	var args bytes.Buffer
+	enc := gob.NewEncoder(&args)
+	for _, v := range []string{models.AllProjectsID, "", "", ""} {
+		require.NoError(t, enc.Encode(false))
+		require.NoError(t, enc.Encode(v))
+	}
+	base := ""
+	read := remote.Read{Store: "Tasks", Method: "ListBoardByProjectWithCategorySorts", Args: args.Bytes(), Scope: []string{"default"}, BoardBase: &base}
+	client := dialLive(t, srv.URL)
+	fetch := func(count int, snapshot bool) *remote.BoardDelta {
+		t.Helper()
+		client.send(t, liveCommand{Op: "read", ID: "board", Read: &read})
+		data, err := json.Marshal(client.next(t, "board", "result").Data)
+		require.NoError(t, err)
+		var res remote.Result
+		require.NoError(t, json.Unmarshal(data, &res))
+		require.Empty(t, res.Error)
+		var rows []models.Task
+		if len(res.Values) > 0 {
+			require.NoError(t, remote.Decode(res.Values, &rows))
+		}
+		require.Len(t, rows, count)
+		if count == 0 {
+			require.Empty(t, res.Values)
+		}
+		if count == 1 {
+			require.Equal(t, task.ID, rows[0].ID)
+			require.Equal(t, task.Title, rows[0].Title)
+		}
+		if read.BoardBase == nil {
+			require.Nil(t, res.BoardDelta)
+			return nil
+		}
+		require.NotNil(t, res.BoardDelta)
+		if snapshot {
+			require.Empty(t, res.BoardDelta.Base)
+		} else {
+			require.Equal(t, base, res.BoardDelta.Base)
+		}
+		require.NotEmpty(t, res.BoardDelta.Version)
+		base = res.BoardDelta.Version
+		return res.BoardDelta
+	}
+	fetch(2, true)
+	fetch(0, false)
+	task.Title = "renamed"
+	require.NoError(t, tc.taskRepo.Update(ctx, task))
+	fetch(1, false)
+	task = add("created")
+	fetch(1, false)
+	require.NoError(t, tc.taskRepo.Delete(ctx, task.ID))
+	require.Equal(t, []string{task.ID}, fetch(0, false).Removed)
+	base = "missed-response"
+	fetch(2, true)
+	client = dialLive(t, srv.URL)
+	fetch(2, true)
+	read.BoardBase = nil
+	fetch(2, true)
+}
+
+func TestRemoteBoardDeltaSharedProject(t *testing.T) {
+	h, e := setupHubHandler(t)
+	srv, _, owner := fakeRemoteOV(t, "secret")
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+	local := createProject(t, h, "Local")
+	peer := createProject(t, owner, "Peer")
+	other := createProject(t, owner, "Unrelated")
+	localTask := createTask(t, h, local.ID, "local")
+	remoteTask := createTask(t, owner, peer.ID, "remote")
+	createTask(t, owner, other.ID, "never included")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Peer"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
+	require.Equal(t, http.StatusOK, rec.Code)
+	sid := savedServerID(t, h)
+	require.Eventually(t, func() bool {
+		conn := h.remoteHub().Get(models.BootstrapUserID, sid)
+		return conn != nil && conn.Connected()
+	}, 5*time.Second, 20*time.Millisecond)
+	ctx = models.WithScopeProjects(ctx, []string{local.ID, remoteid.ID(sid, peer.ID)})
+	list := func(t *testing.T) map[string]string {
+		t.Helper()
+		rows, err := h.taskRepo.ListBoardByProjectWithCategorySorts(ctx, models.SharedProjectID("example/repo"), "", "", "")
+		require.NoError(t, err)
+		got := map[string]string{}
+		for _, row := range rows {
+			got[row.ID] = row.Title
+		}
+		return got
+	}
+	want := map[string]string{localTask.ID: "local", remoteid.ID(sid, remoteTask.ID): "remote"}
+	require.Equal(t, want, list(t))
+	remoteTask.Title = "renamed"
+	require.NoError(t, owner.taskRepo.Update(ctx, remoteTask))
+	want[remoteid.ID(sid, remoteTask.ID)] = "renamed"
+	t.Run("concurrent windows", func(t *testing.T) {
+		for range 3 {
+			t.Run("read", func(t *testing.T) {
+				t.Parallel()
+				require.Equal(t, want, list(t))
+			})
+		}
+	})
+	require.NoError(t, owner.taskRepo.Delete(ctx, remoteTask.ID))
+	require.Equal(t, map[string]string{localTask.ID: "local"}, list(t))
+}

@@ -228,6 +228,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			return false
 		}
 	}
+	var boards remote.BoardSnapshots
 	reads := make(chan struct{}, 8)
 	commands := make(chan liveCommand, 16)
 	go func() {
@@ -262,7 +263,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					switch {
 					case cmd.ID == "" || len(cmd.ID) > 128 || !authorized():
 					case cmd.Read != nil && h.remoteExecutor != nil:
-						result = h.remoteExecutor.Run(ctx, *cmd.Read)
+						result = h.remoteExecutor.RunWithBoards(ctx, *cmd.Read, &boards)
 					case cmd.Action != nil:
 						result = h.runRemoteAction(ctx, *cmd.Action)
 					}

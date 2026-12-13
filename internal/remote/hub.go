@@ -185,6 +185,7 @@ type subscription struct {
 
 // Conn is one live socket to a remote server. It reconnects until closed.
 type Conn struct {
+	boards      BoardSnapshots
 	authorize   func(context.Context, http.Header) error
 	hub         *Hub
 	userID      string
@@ -451,6 +452,9 @@ func monitorSocket(ctx context.Context, ws *websocket.Conn, lastHeard *atomic.In
 }
 
 func (c *Conn) disconnected() {
+	c.boards.mu.Lock()
+	c.boards.entries = nil
+	c.boards.mu.Unlock()
 	c.mu.Lock()
 	c.ws = nil
 	c.ready = make(chan struct{})
@@ -637,7 +641,27 @@ func (c *Conn) waitReady(ctx context.Context) error {
 
 // Call runs one read on the remote server.
 func (c *Conn) Call(ctx context.Context, read Read) (Result, error) {
-	return c.request(ctx, map[string]any{"op": "read", "read": read}, 60*time.Second)
+	var prev *boardSnapshot
+	var key [32]byte
+	if read.isBoard() {
+		key = read.boardKey()
+		finish, err := c.boards.begin(ctx, key)
+		if err != nil {
+			return Result{}, err
+		}
+		defer finish()
+		prev = c.boards.get(key)
+		base := ""
+		if prev != nil {
+			base = prev.version
+		}
+		read.BoardBase = &base
+	}
+	result, err := c.request(ctx, map[string]any{"op": "read", "read": read}, 60*time.Second)
+	if err != nil || result.Error != "" || result.BoardDelta == nil || !read.isBoard() {
+		return result, err
+	}
+	return c.boards.restore(key, prev, result)
 }
 
 // Act runs one named action on the remote server.
