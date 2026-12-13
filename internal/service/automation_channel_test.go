@@ -596,3 +596,46 @@ func TestPublicationAndImplementationInboxIsolation(t *testing.T) {
 	require.Len(t, items, 1)
 	require.Equal(t, work.ID, items[0].ID)
 }
+
+func TestPublicationXAccountChanges(t *testing.T) {
+	ctx := t.Context()
+	h := newAutomationSaveStoreHarness(t, "X approvals")
+	project := h.project.ID
+	target := models.ChannelTarget{ID: "posts", ProjectID: project, Name: "posts", Platform: "x", TargetKind: "account", TargetID: "me"}
+	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
+	c := scheduledPublication()
+	publicationTargetForTask(c, "schedule").Config["destination"] = target.ID
+	saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: project, Source: "manual", CreatedVia: "web", Candidate: c})
+	require.NoError(t, err)
+	d := saved.Definition
+	binding := func(key string) models.AutomationBinding {
+		return models.AutomationBinding{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: automationNodeByKey(t, d, key).ID}
+	}
+	source := WithAutomationContext(ctx, models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{binding("schedule")}})
+	task := automationResourceID(t, d, "schedule", "task")
+	svc := NewAlertService(h.stores.Alerts, nil)
+	human := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	for _, key := range []string{XSettingConfigurationID, XSettingAccountID, XSettingAccessToken, XSettingAccessTokenSecret, XSettingConsumerKey, XSettingConsumerSecret} {
+		t.Run(key, func(t *testing.T) {
+			require.NoError(t, h.stores.Settings.SetMany(ctx, map[string]string{XSettingAccountID: "account", XSettingConfigurationID: "generation", XSettingAccessToken: "token", XSettingAccessTokenSecret: "secret", XSettingConsumerKey: "key", XSettingConsumerSecret: "consumer-secret"}))
+			a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Draft", Body: "Reviewed text"})
+			require.NoError(t, err)
+			require.NoError(t, svc.ReviewPublication(human, project, a.ID, a.Publication.Revision, "approve", "", ""))
+			require.NoError(t, h.stores.Settings.Set(ctx, key, "changed"))
+			router := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
+			mock := &publicationMock{}
+			router.SetXService(mock)
+			require.NoError(t, svc.deliverPublications(ctx, router, project, binding("inbox")))
+			current, err := svc.GetByID(ctx, project, a.ID)
+			require.NoError(t, err)
+			if key == XSettingConfigurationID {
+				require.Equal(t, []string{"me||Reviewed text"}, mock.calls)
+				require.Equal(t, models.AlertProcessingCompleted, current.ProcessingState)
+			} else {
+				require.Empty(t, mock.calls)
+				require.Contains(t, current.ProcessingError, "Review invalidated")
+			}
+		})
+	}
+}

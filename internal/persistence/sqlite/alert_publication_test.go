@@ -2,7 +2,9 @@ package sqlite
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -71,4 +73,25 @@ func TestPublicationRestartWithExpiredAttempt(t *testing.T) {
 	ids, err = repo.ReadyPublications(ctx, project.ID, b)
 	require.NoError(t, err)
 	require.Empty(t, ids)
+}
+
+func TestPublicationLegacyAccountFingerprint(t *testing.T) {
+	ctx := t.Context()
+	db, err := database.New(filepath.Join(t.TempDir(), "account.sqlite"))
+	require.NoError(t, err)
+	defer db.Close()
+	_, err = db.ExecContext(ctx, `INSERT INTO app_settings(key,value) VALUES ('x_access_token','token'),('x_account_id','account'),('x_configuration_id','old')`)
+	require.NoError(t, err)
+	digest := sha256.Sum256([]byte(`"x_access_token"="token"
+"x_account_id"="account"
+"x_configuration_id"="old"
+`))
+	original := fmt.Sprintf("account · %x", digest[:16])
+	p := models.AlertPublication{Target: models.ChannelTarget{Platform: "x"}, Account: original}
+	require.NoError(t, loadPublicationAccount(ctx, db, &p))
+	require.Equal(t, original, p.Account)
+	_, err = db.ExecContext(ctx, `UPDATE app_settings SET value='changed' WHERE key='x_access_token'`)
+	require.NoError(t, err)
+	require.NoError(t, loadPublicationAccount(ctx, db, &p))
+	require.NotEqual(t, original, p.Account)
 }

@@ -146,6 +146,11 @@ func loadPublicationTarget(ctx context.Context, c sqlExecutor, a *models.Alert, 
 		return err
 	}
 	p.Target = t
+	return loadPublicationAccount(ctx, c, p)
+}
+
+func loadPublicationAccount(ctx context.Context, c sqlExecutor, p *models.AlertPublication) error {
+	t := p.Target
 	rows, err := c.QueryContext(ctx, `SELECT key,value FROM app_settings
         WHERE substr(key,1,length(?)+1)=? || '_' AND (key GLOB '*token*' OR key GLOB '*secret*' OR key GLOB '*account*'
         OR key GLOB '*configuration_id' OR key GLOB '*address' OR key GLOB '*smtp*' OR key GLOB '*provider'
@@ -154,20 +159,30 @@ func loadPublicationTarget(ctx context.Context, c sqlExecutor, a *models.Alert, 
 		return err
 	}
 	defer rows.Close()
-	hash := sha256.New()
+	hash, legacy := sha256.New(), sha256.New()
 	label := "Configured account"
 	for rows.Next() {
 		var key, value string
 		if err := rows.Scan(&key, &value); err != nil {
 			return err
 		}
-		fmt.Fprintf(hash, "%q=%q\n", key, value)
+		// A configuration generation changes on every save, even for the same sender.
+		fmt.Fprintf(legacy, "%q=%q\n", key, value)
+		if key != t.Platform+"_configuration_id" {
+			fmt.Fprintf(hash, "%q=%q\n", key, value)
+		}
 		if value != "" && (key == t.Platform+"_bot_user_id" || key == t.Platform+"_account_id" || key == t.Platform+"_address" || key == t.Platform+"_team_id") {
 			label = value
 		}
 	}
-	p.Account = fmt.Sprintf("%s · %x", label, hash.Sum(nil)[:16])
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	// Keep an older review only if its complete original fingerprint still matches.
+	if p.Account != fmt.Sprintf("%s · %x", label, legacy.Sum(nil)[:16]) {
+		p.Account = fmt.Sprintf("%s · %x", label, hash.Sum(nil)[:16])
+	}
+	return nil
 }
 
 func publicationRevision(body string, p *models.AlertPublication, nonce string) string {
@@ -270,6 +285,7 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 			if err := validatePublicationText(body, subject); err != nil {
 				return err
 			}
+			p.Account = "" // A new review always uses the current fingerprint format.
 			if err := loadPublicationTarget(ctx, c, a, p); err != nil {
 				return err
 			}
