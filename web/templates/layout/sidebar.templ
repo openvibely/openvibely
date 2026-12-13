@@ -662,11 +662,11 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     // Compare only revisions issued by the same task owner. Older owners
                     // have no revision and continue to use the existing token checks.
                     const mergeRevisions = new Map();
-                    function acceptMergeRevision(id, revision) {
+                    function acceptMergeRevision(id, revision, confirmation) {
                         if (!revision) return true;
-                        if (revision < mergeRevisions.get(id)) return false;
+                        if (revision < mergeRevisions.get(id)?.revision) return false;
                         mergeRevisions.delete(id);
-                        mergeRevisions.set(id, revision);
+                        mergeRevisions.set(id, {revision, confirmation});
                         if (mergeRevisions.size > 128) mergeRevisions.delete(mergeRevisions.keys().next().value);
                         return true;
                     }
@@ -676,9 +676,17 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         const merge = data.merge;
                         if (!data.task_id || !data.project_id || !merge?.token || !merge.target_branch) return;
                         const key = data.task_id + ':' + merge.token;
-                        if (seenMerges.has(key) || !acceptMergeRevision(data.task_id, merge.merge_revision)) return;
+                        if (seenMerges.has(key)) return;
+                        // A newer summary can already show this exact merge. Deliver its toast
+                        // once without replaying older controls, counts or worktree details.
+                        const update = acceptMergeRevision(data.task_id, merge.merge_revision, merge.token);
+                        if (!update && mergeRevisions.get(data.task_id)?.confirmation !== merge.token) return;
                         seenMerges.add(key);
                         if (seenMerges.size > 128) seenMerges.delete(seenMerges.values().next().value);
+                        if (update) updateMergedTask(data);
+                        showMergeToast(data, key);
+                    }
+                    function updateMergedTask(data) {
                         const id = CSS.escape(data.task_id);
                         const card = document.getElementById('task-' + data.task_id);
                         const row = document.querySelector('[data-task-list-row="'+id+'"]');
@@ -692,6 +700,9 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         }
                         if (card) window.kanbanRefresh?.();
                         window.dispatchEvent(new CustomEvent('task-merged', {detail:data}));
+                    }
+                    function showMergeToast(data, key) {
+                        const merge = data.merge;
                         const remote = /^r-([0-9a-f]{16})-/.exec(data.project_id);
                         const name = remote && (projectSelector?.querySelector('option[value="'+CSS.escape(data.project_id)+'"]')?.dataset.serverName ||
                             document.querySelector('[data-remote-server-group="'+remote[1]+'"]')?.getAttribute('aria-label'));
