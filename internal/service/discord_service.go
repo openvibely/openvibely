@@ -451,6 +451,7 @@ func (s *DiscordService) processIncomingMessage(msg discordIncomingMessage) {
 	}
 	discordAckID := ""
 	runChannelChatIngress(ctx, channelChatIngressOptions{
+		PromoteQueued:   s.queuedTurnPromoter,
 		Platform:        "discord",
 		ProjectID:       projectID,
 		Message:         msg.Text,

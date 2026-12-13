@@ -1310,6 +1310,7 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 	handedOff := false
 	receiptRecorded := false
 	runChannelChatIngress(ctx, channelChatIngressOptions{
+		PromoteQueued:    s.queuedTurnPromoter,
 		Platform:         "email",
 		ProjectID:        projectID,
 		Message:          prompt,

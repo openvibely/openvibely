@@ -352,6 +352,7 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 				HasAttachments: queued.AttachmentSessionID != "",
 			})
 		}
+		h.promoteChatIfIdleAfterInsert(ctx, queued)
 		return ChatMessageAcceptedResponse{
 			MessageID: queued.ID,
 			Status:    "queued",

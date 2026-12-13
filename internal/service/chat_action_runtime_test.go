@@ -3933,3 +3933,50 @@ func TestBackgroundGoalToolsResolveCallerTask(t *testing.T) {
 	_, _, bad, err := runtime.Executor(ctx, "get_task_goal", raw)
 	require.True(t, bad || err != nil)
 }
+
+func TestChannelQueuedTurnFinishesBeforeInsert(t *testing.T) {
+	env := teststores.New(t)
+	ctx := t.Context()
+	project := &models.Project{Name: "Channel queue"}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	agent, err := env.LLMConfigs.GetDefault(ctx)
+	require.NoError(t, err)
+	for _, chat := range []bool{false, true} {
+		t.Run(fmt.Sprintf("chat=%t", chat), func(t *testing.T) {
+			task := &models.Task{ProjectID: project.ID, Title: t.Name(), Prompt: "first", Category: models.CategoryActive, Status: models.StatusRunning, AgentID: &agent.ID}
+			if chat {
+				task.Category = models.CategoryChat
+			}
+			require.NoError(t, env.Tasks.Create(ctx, task))
+			exec := &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "first"}
+			require.NoError(t, env.Executions.Create(ctx, exec))
+			finish := func() *models.ThreadInput {
+				require.NoError(t, env.Executions.Complete(ctx, exec.ID, models.ExecCompleted, "done", "", 0, 0))
+				require.NoError(t, env.Tasks.UpdateStatus(ctx, task.ID, models.StatusCompleted))
+				return nil
+			}
+			promoted := make(chan string, 1)
+			promote := func(id string) { promoted <- id }
+			want := task.ID
+			if chat {
+				want = project.ID
+				require.True(t, runChannelChatIngress(ctx, channelChatIngressOptions{
+					ProjectID: project.ID, Message: "next", LLMConfigRepo: env.LLMConfigs, ThreadInputRepo: env.ThreadInputs,
+					FindActiveExecution: env.Executions.FindLatestActiveChatExecution, NewQueuedInput: finish, PromoteQueued: promote,
+				}))
+			} else {
+				result := runChannelTaskThreadSend(ctx, task, channelTaskThreadSendOptions{
+					ProjectID: project.ID, Message: "next", ExecRepo: env.Executions, ThreadInputRepo: env.ThreadInputs,
+					NewQueuedInput: func(*models.Task, string, string) *models.ThreadInput { return finish() }, QueuedTaskThreadPromoter: promote,
+				})
+				require.Contains(t, result, "Queued message")
+			}
+			select {
+			case got := <-promoted:
+				require.Equal(t, want, got)
+			case <-time.After(time.Second):
+				t.Fatal("queue was not checked after insertion")
+			}
+		})
+	}
+}

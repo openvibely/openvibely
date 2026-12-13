@@ -4403,9 +4403,15 @@ func (h *Handler) bindQueuedTaskInputToActiveExecutionIfAvailable(ctx context.Co
 	return nil
 }
 
-func (h *Handler) shouldPromotePreExecutionQueuedInput(ctx context.Context, task *models.Task, input *models.ThreadInput) (bool, error) {
-	if task == nil || input == nil || input.RunExecutionID != "" {
+// The previous turn may have checked an empty queue before this insert committed.
+// Recheck after persistence, even when the input still carries that turn's ID.
+func (h *Handler) shouldPromoteQueuedInput(ctx context.Context, task *models.Task, input *models.ThreadInput) (bool, error) {
+	if task == nil || input == nil {
 		return false, nil
+	}
+	if input.RunExecutionID != "" {
+		active, err := h.execRepo.HasActiveTaskThreadExecution(ctx, task.ID, "")
+		return !active, err
 	}
 	starting, err := h.taskHasStartingFirstTurn(ctx, task)
 	if err != nil || starting {
@@ -4509,7 +4515,7 @@ func (h *Handler) admitTaskFollowup(ctx context.Context, req taskFollowupAdmissi
 			}
 			applog.Infof("[handler] %s task=%s input=%s active execution bind skipped: %v", logPrefix, task.ID, queued.ID, err)
 		}
-		if shouldPromote, promoteErr := h.shouldPromotePreExecutionQueuedInput(ctx, task, queued); promoteErr != nil {
+		if shouldPromote, promoteErr := h.shouldPromoteQueuedInput(ctx, task, queued); promoteErr != nil {
 			if req.FatalQueueCareError {
 				return nil, &taskFollowupAdmissionError{Op: taskFollowupAdmissionOpPromotionCheck, Err: promoteErr}
 			}
@@ -4687,9 +4693,9 @@ func (h *Handler) enqueueTaskThreadInputConfigured(ctx context.Context, taskID, 
 			})
 		}
 	}
-	if shouldPromote, promoteErr := h.shouldPromotePreExecutionQueuedInput(ctx, task, queued); promoteErr != nil {
+	if shouldPromote, promoteErr := h.shouldPromoteQueuedInput(ctx, task, queued); promoteErr != nil {
 		applog.Infof("[handler] enqueueTaskThreadInput task=%s input=%s promotion recheck skipped: %v", task.ID, queued.ID, promoteErr)
-	} else if shouldPromote || !queueBehindFirstTurn || queued.RunExecutionID != "" {
+	} else if shouldPromote || (!queueBehindFirstTurn && queued.RunExecutionID == "") {
 		go h.PromoteQueuedTaskThreadInput(task.ID)
 	}
 	return queued, nil

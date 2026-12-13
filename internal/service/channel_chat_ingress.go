@@ -149,6 +149,7 @@ type channelChatIngressDownloadResult struct {
 }
 
 type channelChatIngressOptions struct {
+	PromoteQueued  func(projectID string)
 	Platform       string
 	ProjectID      string
 	Message        string
@@ -454,7 +455,7 @@ func runChannelTaskThreadSend(ctx context.Context, task *models.Task, opts chann
 				opts.OnBindQueuedInputSkipped(ctx, task, queued, err)
 			}
 		}
-		if shouldPromote, promoteErr := shouldPromotePreExecutionChannelTaskInput(ctx, opts.ExecRepo, task, queued); promoteErr != nil {
+		if shouldPromote, promoteErr := shouldPromoteChannelTaskInput(ctx, opts.ExecRepo, task, queued); promoteErr != nil {
 			if opts.OnPromotionRecheckSkipped != nil {
 				opts.OnPromotionRecheckSkipped(ctx, task, queued, promoteErr)
 			}
@@ -591,9 +592,13 @@ func bindQueuedChannelTaskInputToActiveExecutionIfAvailable(ctx context.Context,
 	return nil
 }
 
-func shouldPromotePreExecutionChannelTaskInput(ctx context.Context, execRepo persistence.ExecutionStore, task *models.Task, input *models.ThreadInput) (bool, error) {
-	if task == nil || input == nil || input.RunExecutionID != "" {
+func shouldPromoteChannelTaskInput(ctx context.Context, execRepo persistence.ExecutionStore, task *models.Task, input *models.ThreadInput) (bool, error) {
+	if task == nil || input == nil {
 		return false, nil
+	}
+	if input.RunExecutionID != "" {
+		active, err := execRepo.HasActiveTaskThreadExecution(ctx, task.ID, "")
+		return !active, err
 	}
 	starting, err := channelTaskHasStartingFirstTurn(ctx, execRepo, task)
 	if err != nil || starting {
@@ -719,9 +724,23 @@ func runChannelChatIngress(ctx context.Context, opts channelChatIngressOptions) 
 			NewThreadInput:          opts.NewQueuedInput,
 			CreateQueuedInput:       opts.CreateQueuedInput,
 			OnQueueFailure:          opts.OnQueueFailure,
-			OnQueued:                opts.OnQueued,
-			OnDurableHandoff:        opts.OnDurableHandoff,
-			CleanupPendingSession:   opts.CleanupPendingSession,
+			OnQueued: func(ctx context.Context) {
+				// The active turn can finish during attachment staging or persistence.
+				// Use the channel's own lookup so email session scoping is preserved.
+				if opts.PromoteQueued != nil {
+					active, err := opts.FindActiveExecution(ctx, opts.ProjectID)
+					if err != nil {
+						applog.Infof("[%s] rechecking chat after queue insert: %v", platform, err)
+					} else if active == nil {
+						go opts.PromoteQueued(opts.ProjectID)
+					}
+				}
+				if opts.OnQueued != nil {
+					opts.OnQueued(ctx)
+				}
+			},
+			OnDurableHandoff:      opts.OnDurableHandoff,
+			CleanupPendingSession: opts.CleanupPendingSession,
 		})
 	}
 
