@@ -132,7 +132,16 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						}
 					}
 				case base + "/worktree":
-					panelGets.Add(1)
+					if panelGets.Add(1) == 2 && scenario == "reconnect-target" {
+						close(actionStarted)
+						select {
+						case <-release:
+						case <-ctx.Done():
+							return
+						case <-time.After(6 * time.Second):
+							t.Error("worktree response was never released")
+						}
+					}
 					component = WorktreeInfoPanel(task, nil)
 				case base + "/worktree/action-settings":
 					fmt.Fprintf(w, `{"preferences":{"mode":"local","method":"ff","local_branch":%q},"local_branches":[%q]}`, target, target)
@@ -179,13 +188,31 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					b.evaluate(`window.taskWorkspace.openPanel('details');document.querySelector('#worktree-info-panel details').open=true;'ok'`)
 					const state = `(() => {const panel=document.querySelector('#worktree-info-panel');return [panel.dataset.mergeStatus,panel.querySelector('[data-worktree-target]').textContent,panel.querySelector('details').open].join('|')})()`
 					b.waitFor("original target", state, "merged|main|true")
+					// Hold a panel response containing main until the summary has reported develop.
+					b.evaluate(`const wrapper=document.querySelector('#worktree-info-wrapper');
+                        const oldPanel=wrapper.querySelector('#worktree-info-panel');
+                        wrapper.addEventListener('htmx:afterRequest',()=>window.panelReturned=true,{once:true});
+                        htmx.trigger(wrapper,'worktree-info-refresh');'ok'`)
+					select {
+					case <-actionStarted:
+					case <-time.After(3 * time.Second):
+						t.Fatal("worktree request never started")
+					}
 					before := panelGets.Load()
 					merged.Store(true)
 					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
 					b.waitFor("updated target", state, "merged|develop|true")
+					close(release)
+					b.waitFor("old panel response finished", `String(window.panelReturned)`, "true")
+					if got := b.evaluate(state); got != "merged|develop|true" {
+						t.Fatalf("late panel response changed target: %s", got)
+					}
 					if extra := panelGets.Load() - before; extra != 0 {
 						t.Errorf("target-only change made %d extra panel requests", extra)
 					}
+					b.evaluate(`htmx.trigger(wrapper,'worktree-info-refresh');'ok'`)
+					b.waitFor("fresh panel accepted", `String(!oldPanel.isConnected)`, "true")
+					b.waitFor("fresh target", state, "merged|develop|true")
 					return
 				}
 				if scenario == "peer-conflict" {

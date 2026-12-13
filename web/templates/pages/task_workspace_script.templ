@@ -289,15 +289,21 @@ templ TaskWorkspaceScript() {
             root.querySelectorAll('#merge-dropdown [data-task-worktree-merge-action]').forEach(button => { button.disabled = true; });
         });
         // A merge can invalidate composer or worktree HTML while its request is in flight.
-        var actionMerges = new WeakMap();
+        var actionRequests = new WeakMap();
+        var worktreeTargetVersion = 0;
         on(root, 'htmx:beforeRequest', function(event) {
-            if (event.target.id === 'composer-changes-action' || event.target.id === 'worktree-info-wrapper') {
-                actionMerges.set(event.detail.xhr, lastMerge);
+            var worktree = event.target.id === 'worktree-info-wrapper';
+            if (worktree || event.target.id === 'composer-changes-action') {
+                actionRequests.set(event.detail.xhr, {
+                    merge: lastMerge,
+                    targetVersion: worktree ? worktreeTargetVersion : null
+                });
             }
         });
         on(root, 'htmx:beforeSwap', function(event) {
-            var xhr = event.detail.xhr;
-            if (actionMerges.has(xhr) && actionMerges.get(xhr) !== lastMerge) {
+            var request = actionRequests.get(event.detail.xhr);
+            if (request && (request.merge !== lastMerge ||
+                (request.targetVersion !== null && request.targetVersion !== worktreeTargetVersion))) {
                 event.detail.shouldSwap = false;
                 return;
             }
@@ -312,6 +318,8 @@ templ TaskWorkspaceScript() {
         function updateWorktreeTarget(panel, branch) {
             var target = panel?.querySelector('[data-worktree-target]');
             if (!target || typeof branch !== 'string' || target.textContent === branch) return;
+            // Reconnect can change the target without a merge event. Only invalidate older panel HTML.
+            worktreeTargetVersion++;
             target.textContent = branch;
             target.parentElement.hidden = !branch;
         }
