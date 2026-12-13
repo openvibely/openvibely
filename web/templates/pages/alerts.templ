@@ -541,16 +541,16 @@ func alertDetailInspectLabel(alert models.Alert) string {
 // It is the only alerts surface that renders the full body and structured
 // metadata, and it is fetched per-alert when a user opens the inspect panel.
 templ AlertDetail(alert models.Alert) {
- @AlertDetailWithState(alert,CardListState{ProjectID:alert.ProjectID})
+ @AlertDetailWithState(alert,CardListState{ProjectID:alert.ProjectID}, false)
 }
-templ AlertDetailWithState(alert models.Alert,state CardListState) {
+templ AlertDetailWithState(alert models.Alert,state CardListState, canRetry bool) {
  if alert.Source == "account_usage" {
  if link, ok := alert.Metadata["usage_url"].(string); ok && strings.HasPrefix(link, "/analytics?") {
  <a class="btn btn-sm btn-outline mb-3" href={ templ.SafeURL(link) }>View account usage</a>
  }
  }
 	if alert.Publication != nil {
- @publicationReview(alert, *alert.Publication,state)
+ @publicationReview(alert, *alert.Publication,state, canRetry)
  } else if alert.ManualResponse() {
     <div class="space-y-3 text-sm [overflow-wrap:anywhere]" data-alert-detail-loaded>
         <p>No exact saved reply destination. Respond manually if appropriate.</p>
@@ -752,7 +752,7 @@ templ AlertBadge(count int) {
 	}
 }
 
-templ publicationReview(alert models.Alert, p models.AlertPublication, state CardListState) {
+templ publicationReview(alert models.Alert, p models.AlertPublication, state CardListState, canRetry bool) {
 	<div class="min-w-0 max-w-full space-y-3 text-sm [overflow-wrap:anywhere]" data-alert-detail-loaded>
 		<p class="font-semibold">{ p.AutomationName } · Publish to Channel</p>
         @originalConversation(alert)
@@ -798,7 +798,7 @@ templ publicationReview(alert models.Alert, p models.AlertPublication, state Car
 				}
 			</div>
 		}
-		if alert.DecisionState == models.AlertDecisionPending || alert.CanRetryPublication() || alert.DecisionState == models.AlertDecisionApproved && alert.ProcessingState == models.AlertProcessingUnclaimed {
+		if alert.DecisionState == models.AlertDecisionPending || canRetry || alert.DecisionState == models.AlertDecisionApproved && alert.ProcessingState == models.AlertProcessingUnclaimed {
 			<p>Approval queues this exact message for the next Approved Inbox run. A manual automation run also checks the inbox.</p>
 			<form method="post" hx-post={ CardListActionURL("alerts", fmt.Sprintf("/alerts/%s/approve", alert.ID), state) } hx-target="#alerts-content" hx-select="#alerts-content" hx-swap="outerHTML show:none" class="flex flex-wrap gap-2" hx-on::response-error="this.querySelector('[role=alert]').hidden=false">
 				<input type="hidden" name="publication_revision" value={ p.Revision }/>
@@ -817,7 +817,7 @@ templ publicationReview(alert models.Alert, p models.AlertPublication, state Car
 						<label class="form-control">Message<textarea class="textarea textarea-bordered w-full" rows="6" maxlength="20000" name="body">{ alert.Body }</textarea></label>
 						<button name="publication_action" value="edit" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-primary btn-sm mt-2">Save for review</button>
 					</details>
-				} else if alert.CanRetryPublication() {
+				} else if canRetry {
 					<button name="publication_action" value="retry" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-primary btn-sm">Retry on next inbox run</button>
 				}
 				<p hidden role="alert" class="text-error">Could not complete the request. Refresh Alerts and check the draft, destination and source task.</p>
