@@ -3014,7 +3014,7 @@ func (h *Handler) TaskThreadSend(c echo.Context) error {
 		return render(c, http.StatusOK, templ.Join(components.TaskThreadQueuedFollowupResponse(out.Message, nil, out.Task.ProjectID, out.AuthorName), components.ChatComposerActionButtonOOB("task-thread-form-primary-action", fmt.Sprintf("/tasks/%s/cancel?composer_stop=1", taskID), false, "")))
 	}
 	if q := out.Queued; q != nil {
-		return render(c, http.StatusOK, components.ChatQueuedInputRowOOBForTask(q.ID, out.Message, fmt.Sprintf("/tasks/%s/thread/queued/%s/steer", taskID, q.ID), q.AttachmentSessionID != "", taskID, q.AuthorName))
+		return render(c, http.StatusOK, components.ChatQueuedInputRowOOBForTask(q.ID, out.Message, components.TaskQueuedSteerEndpoint(*q), q.AttachmentSessionID != "", taskID, q.RunExecutionID, q.AuthorName))
 	}
 	if c.Get("newTaskThread") == true {
 		c.Response().Header().Set("X-Created-Task-ID", taskID)
@@ -3563,18 +3563,28 @@ func (h *Handler) TaskThreadPendingInputs(c echo.Context) error {
 	if taskID == "" {
 		return echo.NewHTTPError(http.StatusBadRequest, "task id required")
 	}
-	pendingInputs := []models.ThreadInput{}
+	return h.renderThreadPendingInputs(c, taskID, components.TaskQueuedSteerEndpoint)
+}
+
+func (h *Handler) renderThreadPendingInputs(c echo.Context, taskID string, steerEndpoint func(models.ThreadInput) string) error {
 	if h.threadInputRepo == nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "thread input queue is unavailable")
 	}
-	inputs, inputErr := h.threadInputRepo.ListPendingForTask(c.Request().Context(), taskID)
-	if inputErr != nil {
+	ctx := c.Request().Context()
+	inputs, err := h.threadInputRepo.ListPendingForTask(ctx, taskID)
+	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "failed to load pending inputs")
 	}
-	pendingInputs = inputs
-	return render(c, http.StatusOK, components.ChatComposerQueuedInputRowsForTask(pendingInputs, func(input models.ThreadInput) string {
-		return fmt.Sprintf("/tasks/%s/thread/queued/%s/steer?expected_turn_id=%s", taskID, input.ID, input.RunExecutionID)
-	}, taskID))
+	if c.QueryParam("reconnect") == "1" {
+		active, err := h.activeConversationTaskExecution(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		if active != nil {
+			c.Response().Header().Set("X-Active-Turn-ID", active.ID)
+		}
+	}
+	return render(c, http.StatusOK, components.ChatComposerQueuedInputRowsForTask(inputs, steerEndpoint, taskID))
 }
 
 func (h *Handler) loadTaskExecutionWindow(ctx context.Context, taskID, beforeExecID string, limit int) ([]models.Execution, bool, error) {

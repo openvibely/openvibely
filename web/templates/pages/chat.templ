@@ -47,10 +47,6 @@ func chatActiveTurnID(history []models.Execution) string {
 	return ""
 }
 
-func chatQueuedSteerEndpoint(input models.ThreadInput) string {
-	return "/chat/queued/" + input.ID + "/steer"
-}
-
 // Chat renders the full chat page with sidebar
 templ Chat(projects []models.Project, currentProjectID string, agents []models.LLMConfig, chatHistory []models.Execution, chatAttachments map[string][]models.ChatAttachment, pendingInputs []models.ThreadInput, inputRequests []*events.ChatInputRequestEvent, latestPlanComplete bool, hasEarlier bool, windowLimit int, defaultAgentID ...string) {
 	@layout.Base("Chat", projects, currentProjectID) {
@@ -161,7 +157,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 					for _, req := range chatInputRequestsWithoutExec(inputRequests, chatHistory) {
 						@ChatInputRequestCard(req)
 					}
-					@components.PendingThreadInputRows(pendingInputs, chatQueuedSteerEndpoint)
+					@components.PendingThreadInputRows(pendingInputs, components.ChatQueuedSteerEndpoint)
 				}
 			</div>
 			@components.ChatLatestMessageButton("chat-messages", "scrollTracker_chat-messages")
@@ -201,7 +197,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 			StopEndpoint:           "/chat/stop?project_id=" + currentProjectID,
 			SteerEndpoint:          "/chat/steer?project_id=" + currentProjectID,
 			PendingInputs:          pendingInputs,
-			QueuedSteerEndpointFor: chatQueuedSteerEndpoint,
+			QueuedSteerEndpointFor: components.ChatQueuedSteerEndpoint,
 		})
 		<!-- Shared auto-scroll and transcript rendering/cleaning utilities -->
 		@components.ChatAutoScrollScript()
@@ -628,7 +624,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 					function chatQueuedSteerInputID(triggerEl) {
 						if (!triggerEl || !triggerEl.getAttribute) return '';
 						var hxPost = triggerEl.getAttribute('hx-post') || '';
-						var match = hxPost.match(/^\/chat\/queued\/([^\/]+)\/steer$/);
+						var match = hxPost.match(/^\/chat\/queued\/([^\/]+)\/steer(?:\?.*)?$/);
 						return match ? match[1] : '';
 					}
 					document.body.addEventListener('htmx:beforeRequest', function(event) {
@@ -1068,6 +1064,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 				}
 
 				if (window._chatLiveEventHandlers) {
+					window._chatLiveEventHandlers.cancelPendingRefresh?.();
 					if (window._chatLiveEventHandlers.chatEvent) {
 						window.removeEventListener('sse-chat-live-event', window._chatLiveEventHandlers.chatEvent);
 					}
@@ -1103,7 +1100,10 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						return pendingContainer;
 					};
 
-					var pendingInputsGeneration = 0;
+					var pendingRefresh;
+					function cancelPendingRefresh() {
+						if (pendingRefresh) pendingRefresh.abort();
+					}
 					var pendingInputMutations = 0;
 					var pendingInputsRoot = document.getElementById('chat-page-root');
 					if (pendingInputsRoot) pendingInputsRoot.addEventListener('htmx:beforeRequest', function(event) {
@@ -1112,7 +1112,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						if (!trigger || !detail.xhr || !trigger.closest || !(trigger.id === 'chat-form' || trigger.closest('#pending-thread-inputs'))) return;
 						// Local HTMX responses own their row changes until the request finishes.
 						// Invalidate older snapshots even when the corresponding SSE is suppressed.
-						pendingInputsGeneration++;
+						cancelPendingRefresh();
 						pendingInputMutations++;
 						detail.xhr.addEventListener('loadend', function() {
 							pendingInputMutations--;
@@ -1120,19 +1120,27 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						}, {once: true});
 					});
 					var refreshChatPendingInputs = function() {
-						var generation = ++pendingInputsGeneration;
+						cancelPendingRefresh();
 						var root = document.getElementById('chat-page-root');
 						if (pendingInputMutations || !root || root.getAttribute('data-project-id') !== projectId || typeof htmx === 'undefined') return;
-						return fetch('/chat/pending-inputs?project_id=' + encodeURIComponent(projectId), {headers: {'HX-Request': 'true'}}).then(function(response) {
-							if (!response.ok) throw new Error('HTTP ' + response.status);
-							return response.text();
+						var request = new AbortController();
+						pendingRefresh = request;
+						root.addEventListener('pending-input-edited', refreshChatPendingInputs, {signal: request.signal});
+						return window.openVibelyHTTP('/chat/pending-inputs?project_id=' + encodeURIComponent(projectId), {
+							headers: {'HX-Request': 'true'},
+							signal: request.signal
 						}).then(function(html) {
 							// Discard responses superseded by another event or page navigation.
-							if (generation !== pendingInputsGeneration || document.getElementById('chat-page-root') !== root || root.getAttribute('data-project-id') !== projectId) return;
+							if (request.signal.aborted || document.getElementById('chat-page-root') !== root || root.getAttribute('data-project-id') !== projectId) return;
 							var target = ensureComposerPendingContainer();
 							if (target) htmx.swap(target, html, {swapStyle: 'outerHTML', swapDelay: 0, settleDelay: 0});
 						}).catch(function(err) {
-							console.error('[chat] pending-input reconciliation failed:', err);
+							if (!request.signal.aborted) console.error('[chat] pending-input reconciliation failed:', err);
+						}).finally(function() {
+							if (pendingRefresh === request) {
+								root.removeEventListener('pending-input-edited', refreshChatPendingInputs);
+								pendingRefresh = null;
+							}
 						});
 					};
 
@@ -1538,6 +1546,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						currentRoot.querySelectorAll('[data-chat-input-request-id]').forEach(placeChatInputRequestCard);
 					}
 					if (swapTarget && swapTarget.id === 'main-content' && !swapTarget.querySelector('#chat-page-root')) {
+						cancelPendingRefresh();
 						window.removeEventListener('sse-chat-live-event', handleSharedChatLiveEvent);
 						window.removeEventListener('sse-live-connected', handleSharedLiveConnected);
 						document.body.removeEventListener('htmx:afterSwap', handleChatAfterSwap);
@@ -1597,6 +1606,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						window.addEventListener('sse-live-connected', handleSharedLiveConnected);				document.body.addEventListener('htmx:afterSwap', handleChatAfterSwap);
 				document.body.addEventListener('htmx:beforeSwap', handleChatBeforeSwap);
 					window._chatLiveEventHandlers = {
+					cancelPendingRefresh: cancelPendingRefresh,
 					chatEvent: handleSharedChatLiveEvent,
 					connected: handleSharedLiveConnected,
 					afterSwap: handleChatAfterSwap,

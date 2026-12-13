@@ -267,7 +267,21 @@ func TestBrowserFunctional_ExistingChatServerPicker(t *testing.T) {
 		b.evaluate(`document.querySelector('#chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'local-one'},bubbles:true}));'selected'`)
 		b.waitFor("local conversation", `document.querySelector('#chat-page-root')?.dataset.projectId || ''`, "local-one")
 		b.waitFor("local draft restored", `document.querySelector('#message-input').value`, "Keep this local draft")
+		b.waitFor("local switch committed", `String(location.search === '?project_id=local-one' && !document.getElementById('chat-form').inert)`, "true")
 
+		// Revisit a cached destination. A failed refresh must undo its preview.
+		failNext.Store(true)
+		b.evaluate(`document.addEventListener('htmx:afterSwap', e => {
+			if (e.detail._ovCachedPreview && document.querySelector('#chat-page-root')?.dataset.projectId === '` + remoteID + `') window.sawRemotePreview = true;
+		});
+		document.addEventListener('htmx:afterRequest', e => {
+			if (e.detail.xhr.status === 503) window.cachedSwitchFailed = true;
+		});
+		document.querySelector('#chat-form-project-select').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'` + remoteID + `'},bubbles:true}));'selected'`)
+		b.waitFor("remote preview displayed", `String(window.sawRemotePreview)`, "true")
+		b.waitFor("cached switch rolled back", `String(window.cachedSwitchFailed && location.search === '?project_id=local-one' &&
+			document.querySelector('#chat-page-root')?.dataset.projectId === 'local-one' &&
+			!document.querySelector('#chat-form')?.inert && document.querySelector('#message-input')?.value === 'Keep this local draft')`, "true")
 	})
 }
 

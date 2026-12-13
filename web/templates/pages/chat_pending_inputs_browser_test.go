@@ -20,9 +20,12 @@ func TestBrowserFunctional_ChatLivePendingInputsUseSharedFragment(t *testing.T) 
 			if attachments {
 				input.AttachmentSessionID = "attachments"
 			}
-			snapshots[id] = renderReconnectComponent(t, components.ChatComposerQueuedInputRows([]models.ThreadInput{input}, func(input models.ThreadInput) string { return "/chat/queued/" + input.ID + "/steer" }))
+			snapshots[id] = renderReconnectComponent(t, components.ChatComposerQueuedInputRows([]models.ThreadInput{input}, components.ChatQueuedSteerEndpoint))
 		}
 	}
+	snapshots["running"] = renderReconnectComponent(t, components.ChatComposerQueuedInputRows([]models.ThreadInput{
+		{ID: "queued-false", InputMode: models.ThreadInputModeQueued, RunExecutionID: "next-turn", Content: "waiting"},
+	}, components.ChatQueuedSteerEndpoint))
 	snapshots["empty"] = renderReconnectComponent(t, components.ChatComposerQueuedInputRows(nil, nil))
 	encoded, err := json.Marshal(snapshots)
 	if err != nil {
@@ -37,6 +40,10 @@ func TestBrowserFunctional_ChatLivePendingInputsUseSharedFragment(t *testing.T) 
  window.fetch = function(url, options) {
    if (url.indexOf('/chat/pending-inputs?') !== 0) return originalFetch(url, options);
    window.__pendingCalls.push(url);
+   if (window.__failPending) {
+     window.__failPending = false;
+     return Promise.resolve(new Response('', {status:503}));
+   }
    var html = window.__pendingSnapshots[window.__pendingPhase];
    var response = {ok:true, text:function() {return Promise.resolve(html);}};
    if (window.__deferPending) return new Promise(function(resolve) {window.__deferredPending.push(function(){resolve(response);});});
@@ -83,6 +90,24 @@ func TestBrowserFunctional_ChatLivePendingInputsUseSharedFragment(t *testing.T) 
    emit('foreign', 'steering', {project_id:'other-project'});
    await __wait(10);
    check(__pendingCalls.length === calls, 'foreign project refreshed');
+   // One live event must recover from a temporary failure on its own.
+   __pendingPhase = 'queued-false';
+   window.__failPending = true;
+   emit('queued-false', 'queued');
+   await __wait(1500);
+   check(__pendingCalls.length === calls + 2, 'expected one automatic queue retry');
+   check(document.getElementById('thread-input-queued-false'), 'retry did not restore queued row');
+   check(form === document.getElementById('chat-form') && transcript === document.getElementById('chat-messages'), 'retry remounted chat');
+   // A newer event should cancel the old request during retry backoff.
+   calls = __pendingCalls.length;
+   window.__failPending = true;
+   emit('superseded', 'queued');
+   await __wait(30);
+   __pendingPhase = 'empty';
+   emit('newer', 'queued');
+   await __wait(1500);
+   check(__pendingCalls.length === calls + 2, 'superseded refresh retried');
+   check(!document.querySelector('[data-thread-input-id]'), 'newer snapshot was not applied');
    __deferPending = true;
    __pendingPhase = 'queued-false'; emit('race', 'queued');
    __pendingPhase = 'empty';
@@ -96,6 +121,15 @@ func TestBrowserFunctional_ChatLivePendingInputsUseSharedFragment(t *testing.T) 
    __deferredPending.pop()(); await __wait(10);
    check(!document.querySelector('[data-thread-input-id]'), 'late response crossed projects');
    root.setAttribute('data-project-id', 'project-focus');
+   htmx.swap(document.getElementById('pending-thread-inputs'), __pendingSnapshots['queued-false'], {swapStyle:'outerHTML', settleDelay:0});
+   __pendingPhase = 'queued-false'; emit('before-edit', 'queued');
+   __pendingSnapshots.edited = __pendingSnapshots['queued-false'].replaceAll('Preview', 'Revised');
+   __pendingPhase = 'edited';
+   document.getElementById('thread-input-queued-false').dispatchEvent(new Event('pending-input-edited', {bubbles:true}));
+   check(__deferredPending.length === 2, 'edit did not invalidate pending refresh');
+   __deferredPending.pop()(); await __wait(10);
+   __deferredPending.pop()(); await __wait(10);
+   check(document.querySelector('[data-pending-input-content]').textContent.startsWith('Revised'), 'stale refresh overwrote edit');
    // A local send/steer suppresses its SSE and must supersede an older snapshot.
    for (var mutation of ['send', 'direct-steer', 'queued-steer']) {
     __pendingPhase = 'queued-false';
@@ -123,6 +157,16 @@ func TestBrowserFunctional_ChatLivePendingInputsUseSharedFragment(t *testing.T) 
     form.removeAttribute('data-submit-intent');
    }
    __deferPending = false;
+   __pendingPhase = 'queued-false';
+   emit('queued-false', 'queued');
+   await __wait(30);
+   var steer = '#thread-input-queued-false button[hx-post*="/steer"]';
+   check(document.querySelector(steer)?.disabled, 'Steer enabled between project turns');
+   __pendingPhase = 'running';
+   emit('next-turn', '', {queued:false, pending_input_id:'previous-row', message:'promoted prompt'});
+   await __wait(30);
+   var ready = document.querySelector(steer);
+   check(ready && !ready.disabled && ready.getAttribute('hx-post') === '/chat/queued/queued-false/steer?expected_turn_id=next-turn', 'Steer did not follow promoted project turn');
    calls = __pendingCalls.length;
    emit('ordinary-execution', '', {queued:false, message:'ordinary prompt'});
    emit('ordinary-execution', '', {queued:false, message:'ordinary prompt'});

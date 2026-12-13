@@ -1310,6 +1310,7 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 	handedOff := false
 	receiptRecorded := false
 	runChannelChatIngress(ctx, channelChatIngressOptions{
+		PromoteQueued:    s.queuedTurnPromoter,
 		Platform:         "email",
 		ProjectID:        projectID,
 		Message:          prompt,
@@ -1336,9 +1337,8 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 		},
 		IncomingAttachmentsNeedVision: func() bool { return emailIncomingAttachmentsRequireVision(msg.Attachments) },
 		SavePendingAttachments:        s.saveChatAttachmentsToPendingSession,
-		FindActiveExecution: func(ctx context.Context, projectID string) (*models.Execution, error) {
-			return s.execRepo.FindLatestActiveEmailChatExecution(ctx, projectID, sessionKey)
-		},
+		// The project owns the queue. The email session only scopes history and replies.
+		FindActiveExecution: s.execRepo.FindLatestActiveChatExecution,
 		NewQueuedInput: func() *models.ThreadInput {
 			return &models.ThreadInput{EmailFrom: msg.FromAddress, EmailMessageID: msg.MessageID, EmailReferences: msg.References, EmailSubject: msg.Subject, EmailSessionKey: sessionKey}
 		},

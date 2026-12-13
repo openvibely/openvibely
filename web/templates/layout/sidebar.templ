@@ -389,7 +389,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         if (window.openVibelyProjectTabsSync) window.openVibelyProjectTabsSync();
                         const fallback = (window.openVibelyIsAggregateProject(id) ? '/tasks' : '/chat') + '?project_id=' + encodeURIComponent(id);
                         try {
-                            try { await window.openVibelyNavigate(url, undefined, undefined, window.openVibelyIsAggregateProject(id) && url !== fallback); }
+                            try { await window.openVibelyNavigateProject(url, window.openVibelyIsAggregateProject(id) && url !== fallback); }
                             catch (error) {
                                 if (generation !== projectSwitchGeneration) return false;
                                 // A remembered remote item can fail while the aggregate
@@ -397,7 +397,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                                 // trapping the user on the previously selected tab.
                                 const unavailableAggregatePage = window.openVibelyIsAggregateProject(id) && (error.workspaceUnavailable || error.status >= 500 && error.status < 600);
                                 if ((!unavailableAggregatePage && ![404, 410].includes(error.status)) || url === fallback) throw error;
-                                await window.openVibelyNavigate(fallback);
+                                await window.openVibelyNavigateProject(fallback);
                             }
                             if (generation !== projectSwitchGeneration || new URLSearchParams(location.search).get('project_id') !== id) return false;
                             persistSelectedProject(id);
@@ -598,7 +598,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
  window.dispatchEvent(new CustomEvent('plugin-page-updated', {detail: data}));
                                     return;
                                 }
-                                if (eventType === 'task_files_changed' || eventType === 'skill_dependency_progress' || eventType === 'skill_dependency_approval' || eventType === 'task_deleted' || eventType === 'task_board_updated' || eventType === 'task_status_changed' || eventType === 'task_category_changed' || eventType === 'task_thread_execution_started' || eventType === 'task_lifecycle_execution_changed' || eventType === 'task_thread_input_applied' || eventType === 'task_thread_input_queued' || eventType === 'task_thread_input_steered' || eventType === 'task_thread_input_cancelled' || eventType === 'task_goal_updated' || eventType === 'task_goal_paused' || eventType === 'task_goal_resumed' || eventType === 'task_goal_cleared' || eventType === 'task_goal_evaluated' || eventType === 'task_goal_followup_queued' || eventType === 'alert_created' || eventType.indexOf('automation_') === 0) {
+                                if (eventType === 'task_files_changed' || eventType === 'skill_dependency_progress' || eventType === 'skill_dependency_approval' || eventType === 'task_deleted' || eventType === 'task_board_updated' || eventType === 'task_status_changed' || eventType === 'task_category_changed' || eventType === 'task_thread_execution_started' || eventType === 'task_thread_execution_running' || eventType === 'task_lifecycle_execution_changed' || eventType === 'task_thread_input_applied' || eventType === 'task_thread_input_queued' || eventType === 'task_thread_input_steered' || eventType === 'task_thread_input_cancelled' || eventType === 'task_goal_updated' || eventType === 'task_goal_paused' || eventType === 'task_goal_resumed' || eventType === 'task_goal_cleared' || eventType === 'task_goal_evaluated' || eventType === 'task_goal_followup_queued' || eventType === 'alert_created' || eventType.indexOf('automation_') === 0) {
 								window._tabVisibility.dispatchSSEEvent('sse-task-event', data);
 								if (eventType.indexOf('automation_') === 0) {
 									window._tabVisibility.dispatchSSEEvent('sse-automation-event', data);
@@ -690,6 +690,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 									'task_status_changed': handleLiveEvent,
 									'task_category_changed': handleLiveEvent,
 									'task_thread_execution_started': handleLiveEvent,
+									'task_thread_execution_running': handleLiveEvent,
 									'task_lifecycle_execution_changed': handleLiveEvent,
 									'task_thread_input_applied': handleLiveEvent,
 									'task_thread_input_queued': handleLiveEvent,
