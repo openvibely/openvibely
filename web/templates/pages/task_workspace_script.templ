@@ -435,6 +435,7 @@ templ TaskWorkspaceScript() {
 			if (pending) { dirty = true; return; }
 			pending = true;
 			var requestedTitleVersion = titleVersion, requestedMerge = changesContent._lastMerge;
+            const confirmPendingMerge = window.captureTaskMergeConfirmation?.(taskID);
 			fetch('/tasks/' + encodeURIComponent(taskID) + '/changes/summary?project_id=' + encodeURIComponent(root.dataset.projectId), {signal:signal}).then(function(response) {
 				if (!response.ok) throw new Error('Summary unavailable');
 				return response.json();
@@ -444,6 +445,7 @@ templ TaskWorkspaceScript() {
                 reviewComments = value.review_comments;
                 // A concurrent merge supersedes only the Git fields of this summary.
                 if (requestedMerge === changesContent._lastMerge) {
+                    if (value.merge_status === 'merged') confirmPendingMerge?.();
                     summary = value;
                     var revision = value.action_revision || value.status;
                     if (actionRevision === null || revision !== actionRevision) refreshComposerActions();
