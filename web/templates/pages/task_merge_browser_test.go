@@ -87,6 +87,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			var holdSidebar, runningFollowup atomic.Bool
 			var gets, posts, menuGets, panelGets atomic.Int32
 			var merged, holdSummary, holdAction, targetChanged, worktreeChanged atomic.Bool
+			var summaryTitle atomic.Value // string, set after the simulated offline edit
 			sidebarStarted, releaseSidebar := make(chan struct{}), make(chan struct{})
 			actionStarted := make(chan struct{})
 			release := make(chan struct{})
@@ -231,8 +232,15 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				case base + "/changes/summary":
 					gets.Add(1)
 					comments := 1
-					if holdSummary.Swap(false) {
-						task.Title, comments = "Renamed offline", 3
+					// Hold one response, but retain the edit for subsequent refreshes.
+					hold := holdSummary.Swap(false)
+					if hold {
+						summaryTitle.Store("Renamed offline")
+					}
+					if title, ok := summaryTitle.Load().(string); ok {
+						task.Title, comments = title, 3
+					}
+					if hold {
 						close(actionStarted)
 						select {
 						case <-releaseSummary:
@@ -487,6 +495,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					}
 					wantMetadata := "Renamed offline|3 comments"
 					if scenario == "merge-during-replace" {
+						summaryTitle.Store("Newer title")
 						b.evaluate(`window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_id:'example',task_name:'Newer title'}}));'ok'`)
 						wantMetadata = "Newer title|3 comments"
 					}
