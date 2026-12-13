@@ -30,12 +30,10 @@ templ WorktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat)
 						<span class="opacity-60">Branch:</span>
 						<code class="ml-1 bg-base-200 px-2 py-0.5 rounded text-xs">{ task.WorktreeBranch }</code>
 					</div>
-					if task.MergeTargetBranch != "" {
-						<div>
-							<span class="opacity-60">Target:</span>
-							<code class="ml-1 bg-base-200 px-2 py-0.5 rounded text-xs">{ task.MergeTargetBranch }</code>
-						</div>
-					}
+					<div hidden?={ task.MergeTargetBranch == "" }>
+						<span class="opacity-60">Target:</span>
+						<code data-worktree-target class="ml-1 bg-base-200 px-2 py-0.5 rounded text-xs">{ task.MergeTargetBranch }</code>
+					</div>
                     </div>
 
 					if task.WorktreePath != "" {

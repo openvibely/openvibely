@@ -24,6 +24,9 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			project := models.Project{ID: "project", Name: "Demo"}
 			id := "example"
 			target := "main"
+			if scenario == "peer" {
+				target = "develop"
+			}
 			connecting := strings.HasPrefix(scenario, "connecting-")
 			remote := connecting || scenario == "remote-event-first"
 			liveHeader := "1"
@@ -117,6 +120,9 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						}
 					}
 				case base + "/worktree":
+					if scenario == "peer" {
+						task.MergeTargetBranch = "main"
+					}
 					component = WorktreeInfoPanel(task, nil)
 				case base + "/worktree/action-settings":
 					fmt.Fprintf(w, `{"preferences":{"mode":"local","method":"ff","local_branch":%q},"local_branches":[%q]}`, target, target)
@@ -314,9 +320,11 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					b.evaluate(`originalToast('Draft', 'completed', 'example');'ok'`)
 					b.waitFor("completion toast", `String(!!document.querySelector('.toast-notification[data-task-id="example"]'))`, "true")
 				}
+				const displayedTarget = `Array.from(document.querySelectorAll("#worktree-info-panel code"),el=>el.textContent).join("|")`
 				var expectedPosts int32
 				if scenario == "peer" {
 					b.evaluate(`fetch('/card').then(r=>r.text()).then(html=>document.body.insertAdjacentHTML('beforeend',html));'ok'`)
+					b.waitFor("original worktree branches", displayedTarget, "task/example|main")
 					b.waitFor("mergeable card", `String(!!document.querySelector('#task-example [data-merge-endpoint="merge"]:enabled'))`, "true")
 					checkCardActions(4)
 				} else {
@@ -353,6 +361,9 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					t.Errorf("toast and draft: %s", got)
 				}
 				if scenario == "peer" {
+					if got := b.evaluate(displayedTarget); got != "task/example|develop" {
+						t.Errorf("worktree branches after peer merge = %q, want task/example|develop", got)
+					}
 					b.waitFor("merged card", `String(!!document.querySelector('#task-example[data-task-merge="merged"] [data-task-state="merged"]') && !document.querySelector('#task-example [data-merge-endpoint="merge"]:enabled'))`, "true")
 					checkCardActions(0)
 				}

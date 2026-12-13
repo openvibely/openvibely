@@ -314,6 +314,11 @@ templ TaskWorkspaceScript() {
             var panel = root.querySelector('#worktree-info-panel');
             if (panel) {
                 panel.querySelector('#merge-dropdown')?.remove();
+                var target = panel.querySelector('[data-worktree-target]');
+                if (target && data.merge.target_branch) {
+                    target.textContent = data.merge.target_branch;
+                    target.parentElement.hidden = false;
+                }
                 var badge = panel.querySelector('summary .badge');
                 if (badge) { panel.dataset.mergeStatus = 'merged'; badge.textContent = 'Merged'; badge.className = 'badge badge-sm badge-success'; }
             }
