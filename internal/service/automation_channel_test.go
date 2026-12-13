@@ -207,6 +207,17 @@ func TestPublicationLifecycle(t *testing.T) {
 	require.Len(t, mock.calls, 3)
 }
 
+func scheduledPublication() models.AutomationDraftCandidate {
+	c := automationfixture.Publication()
+	c.Nodes[0].Config["prompt"] = c.Nodes[1].Config["prompt"]
+
+	c.Nodes = append(c.Nodes[:1], c.Nodes[2:]...)
+	c.Edges = c.Edges[1:]
+	c.Edges[0].From = "schedule"
+	c.Edges[0].Key = "schedule_to_proposal"
+	return c
+}
+
 func TestPublicationWorkerDispatch(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Publish worker")
 	ctx := context.Background()
@@ -214,7 +225,7 @@ func TestPublicationWorkerDispatch(t *testing.T) {
 	target := models.ChannelTarget{ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
 	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
 	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
-	c := automationfixture.Publication()
+	c := scheduledPublication()
 	for i, n := range c.Nodes {
 		if n.Role == "publish_to_channel" {
 			c.Nodes[i].Config["destination"] = target.ID
@@ -231,8 +242,8 @@ func TestPublicationWorkerDispatch(t *testing.T) {
 	mock := &publicationMock{}
 	router.SetEmailService(mock)
 	worker.llmSvc = &LLMService{taskRepo: h.taskRepo, automationRepo: h.automationRepo, taskSvc: NewTaskService(h.taskRepo, h.stores.Attachments, worker), alertSvc: svc, channelMessageRouter: router}
-	src := WithAutomationContext(ctx, models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: automationNodeByKey(t, d, "draft").ID}}})
-	taskID := automationResourceID(t, d, "draft", "task")
+	src := WithAutomationContext(ctx, models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: automationNodeByKey(t, d, "schedule").ID}}})
+	taskID := automationResourceID(t, d, "schedule", "task")
 	proposal, err := svc.CreateActionable(src, &models.Alert{ProjectID: project, SourceTaskID: &taskID, Title: "Reviewed", Body: "Approved message"})
 	require.NoError(t, err)
 	human := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
@@ -241,6 +252,7 @@ func TestPublicationWorkerDispatch(t *testing.T) {
 	_, dispatches, err := h.lifecycle.RunNow(ctx, project, d.Automation.ID)
 	require.NoError(t, err)
 	require.Len(t, dispatches, 2)
+	var drafts int
 	for range dispatches {
 		leased, err := h.automationRepo.LeaseNextDispatch(ctx, "worker", time.Now().UTC(), time.Minute)
 		require.NoError(t, err)
@@ -253,19 +265,18 @@ func TestPublicationWorkerDispatch(t *testing.T) {
 		runCtx := withPreparedAutomationExecution(WithAutomationContext(ctx, envelope.Context), claim.Execution.ID)
 		handled, err := worker.runNativeSchedule(runCtx, claim.Task)
 		require.NoError(t, err)
-		require.True(t, handled)
+		if claim.Task.ID == taskID {
+			drafts++
+			require.False(t, handled)
+			require.Contains(t, claim.Task.Prompt, "metadata.subject")
+			require.True(t, worker.llmSvc.alertsOnlyTask(runCtx, &claim.Task))
+			require.Contains(t, claim.Task.Prompt, "Destination platform for this draft: email")
+		} else {
+			require.True(t, handled)
+		}
 		require.NoError(t, h.automationRepo.CompleteDispatch(ctx, leased.ID, claim.Execution.ID, models.ExecCompleted, ""))
 	}
-	select {
-	case draft := <-worker.Submitted():
-		require.Equal(t, automationResourceID(t, d, "draft", "task"), draft.ID)
-		require.Contains(t, draft.Prompt, "metadata.subject")
-
-		require.True(t, worker.llmSvc.alertsOnlyTask(src, &draft))
-		require.Contains(t, draft.Prompt, "Destination platform for this draft: email")
-	default:
-		t.Fatal("no draft task")
-	}
+	require.Equal(t, 1, drafts)
 	require.Equal(t, []string{"team@example.org|Reviewed|Approved message"}, mock.calls)
 	receipt, err := svc.GetByID(ctx, project, proposal.ID)
 	require.NoError(t, err)
@@ -318,12 +329,7 @@ func TestPublicationScheduledSourceRegeneration(t *testing.T) {
 	target := models.ChannelTarget{ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
 	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
 	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
-	c := automationfixture.Publication()
-	c.Nodes[0].Config["prompt"] = c.Nodes[1].Config["prompt"]
-	delete(c.Nodes[0].Config, "handoff_only")
-	c.Nodes = append(c.Nodes[:1], c.Nodes[2:]...)
-	c.Edges = c.Edges[1:]
-	c.Edges[0].From = "schedule"
+	c := scheduledPublication()
 	publicationTargetForTask(c, "schedule").Config["destination"] = "missing"
 	plan, _, err := h.compiler.PreviewSave(ctx, project, c)
 	require.NoError(t, err)

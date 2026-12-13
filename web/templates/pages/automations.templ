@@ -1050,8 +1050,8 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
                             <p class="mb-3 text-xs text-base-content/70" data-automation-vision-source={ node.Key }>{ notice }</p>
                         }
 						<label class="form-control"><span class="label-text">Display name</span><input class="input input-bordered" name={ "node_" + node.Key + "_name" } value={ node.Name } maxlength="200"/></label>
-						if nativeScheduleNode(page.Result.Candidate, node) {
- <p class="text-sm mt-3">This schedule runs in Go. Configure the drafting agent on the source task.</p>
+						if publicationInboxNode(page.Result.Candidate, node) {
+ <p class="text-sm mt-3">This inbox publishes approved messages without an agent.</p>
  } else if automationDraftHasConfig(node, "prompt") {
 							<label class="form-control mt-3"><span class="label-text">Task prompt</span><textarea class="textarea textarea-bordered h-28" name={ "node_" + node.Key + "_prompt" } maxlength="20000">{ automationDraftStringConfig(node, "prompt") }</textarea></label>
 							<div class="mt-3 grid grid-cols-1 gap-3">
@@ -1084,7 +1084,7 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 									@automationTaskModelSelector(node, page.Capabilities.Models)
 								</div>
 							}
-							if automationDraftSupportsGoal(node) && !nativeScheduleNode(page.Result.Candidate, node) {
+							if automationDraftSupportsGoal(node) && !publicationInboxNode(page.Result.Candidate, node) {
 								<label class="form-control mt-3"><span class="label-text">Task goal (optional)</span><textarea class="textarea textarea-bordered h-20" name={ "node_" + node.Key + "_goal" } maxlength="2000">{ automationDraftStringConfig(node, "goal") }</textarea></label>
 							}
 							if automationDraftHasConfig(node, "run_at") {
@@ -2754,7 +2754,7 @@ func automationConnectionPath(x1, y1, x2, y2 float64) string {
  return fmt.Sprintf("M%g %g L%g %g C%g %g %g %g %g %g L%g %g", x1,y1,exit,y1,exit+reach,y1,entry-reach,y2,entry,y2,x2,y2)
 }
 
-func nativeScheduleNode(candidate models.AutomationDraftCandidate, node models.AutomationDraftNode) bool {
+func publicationInboxNode(candidate models.AutomationDraftCandidate, node models.AutomationDraftNode) bool {
     if node.Role == "native_inbox" {
         for _, edge := range candidate.Edges {
             if edge.From == node.Key && automationDraftNodeRole(candidate.Nodes, edge.To) == "publish_to_channel" {
@@ -2762,5 +2762,5 @@ func nativeScheduleNode(candidate models.AutomationDraftCandidate, node models.A
             }
         }
     }
-    return node.Role=="fixed_schedule" && node.Config["handoff_only"]==true
+    return false
 }
