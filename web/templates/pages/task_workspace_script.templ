@@ -291,6 +291,7 @@ templ TaskWorkspaceScript() {
         // A merge can invalidate composer, worktree or Changes HTML while a GET is in flight.
         var actionRequests = new WeakMap();
         var worktreeVersion = 0;
+        var changesContent = changes.querySelector('#changes-content');
         on(root, 'htmx:beforeRequest', function(event) {
             var worktree = event.target.id === 'worktree-info-wrapper';
             // Changes loads from the tab itself or its initial loading card on a direct visit.
@@ -298,13 +299,16 @@ templ TaskWorkspaceScript() {
             if (worktree || changesLoad || event.target.id === 'composer-changes-action') {
                 actionRequests.set(event.detail.xhr, {
                     merge: lastMerge,
-                    panelVersion: worktree ? worktreeVersion : null
+                    panelVersion: worktree ? worktreeVersion : null,
+                    // Reconnect can refresh the diff without a task-merged event.
+                    refreshAtStart: changesLoad ? (changesContent._diffRefreshState?.started || 0) : null
                 });
             }
         });
         on(root, 'htmx:beforeSwap', function(event) {
             var request = actionRequests.get(event.detail.xhr);
             if (request && (request.merge !== lastMerge ||
+                (request.refreshAtStart !== null && changesContent._diffRefreshState?.applied > request.refreshAtStart) ||
                 (request.panelVersion !== null && request.panelVersion !== worktreeVersion))) {
                 event.detail.shouldSwap = false;
                 return;
