@@ -318,7 +318,7 @@ templ TaskWorkspaceScript() {
             renderSummary();
             var panel = root.querySelector('#worktree-info-panel');
             if (panel) {
-                panel.querySelector('#merge-dropdown')?.remove();
+                panel.querySelectorAll('#merge-dropdown, [data-worktree-conflict-action]').forEach(action => action.remove());
                 var target = panel.querySelector('[data-worktree-target]');
                 if (target && data.merge.target_branch) {
                     target.textContent = data.merge.target_branch;

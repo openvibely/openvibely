@@ -18,7 +18,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "reconnect", "reconnect-new-changes", "late-action"} {
+	for _, scenario := range []string{"late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "peer-conflict", "reconnect", "reconnect-new-changes", "late-action"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -59,6 +59,10 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					projects = nil
 				}
 				task := &models.Task{ID: id, ProjectID: project.ID, Title: "Draft", Status: models.StatusCompleted, Category: models.CategoryCompleted, WorktreeBranch: "task/example", MergeStatus: models.MergeStatusPending}
+				if scenario == "peer-conflict" {
+					task.MergeStatus = models.MergeStatusConflict
+					task.WorktreePath = "/tmp/task-example"
+				}
 				if merged.Load() {
 					task.MergeStatus = models.MergeStatusMerged
 				}
@@ -164,6 +168,19 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			}))
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+base, "live-merge", func(b *composerFocusCDP) {
+				if scenario == "peer-conflict" {
+					b.waitFor("live worktree ready", `String(!!window._sidebarSSE && !!window.taskWorkspace && !!document.querySelector('#worktree-info-panel details'))`, "true")
+					b.evaluate(`window.taskWorkspace.openPanel('details');document.querySelector('#worktree-info-panel details').open=true;'ok'`)
+					const actions = `Array.from(document.querySelectorAll('#worktree-info-panel button'), button=>button.textContent.trim()).join('|')`
+					b.waitFor("conflict actions", actions, "AI Resolve Conflicts|Abort Merge|Cleanup Worktree")
+					merged.Store(true)
+					events <- event
+					b.waitFor("merged badge", `document.querySelector('#worktree-info-panel summary .badge').textContent.trim()`, "Merged")
+					if got := b.evaluate(actions); got != "Cleanup Worktree" || b.evaluate(`String(!!document.querySelector('#worktree-info-panel button:enabled'))`) != "true" {
+						t.Errorf("actions after merge = %q, want only Cleanup Worktree", got)
+					}
+					return
+				}
 				b.waitFor("live action ready", `String(!!window._sidebarSSE && !!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
 				b.evaluate(`window.mergeToasts=[];const originalToast=window.showToast;window.showToast=(message,...args)=>{mergeToasts.push(message);originalToast(message,...args)};document.querySelector('#task-message-input').value='keep draft';document.addEventListener('htmx:afterRequest',e=>{if(e.detail.requestConfig.path.includes('/worktree/merge'))window.mergeHTTP=e.detail.xhr.status});'ok'`)
 				time.Sleep(650 * time.Millisecond)
