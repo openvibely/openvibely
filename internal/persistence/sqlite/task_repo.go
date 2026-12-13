@@ -189,6 +189,7 @@ var taskReferenceSelectColumns = fmt.Sprintf(`t.id, t.project_id, t.title, t.cat
 					WHERE d.task_id = t.id AND d.execution_id IS NULL AND d.status IN ('pending', 'processing', 'submitted')) AS automation_capacity_queued`, BoardPromptPreviewCodePoints)
 
 type TaskRepo struct {
+	thumbnailCleanup
 	db          *sql.DB
 	broadcaster *events.Broadcaster
 	executions  *ExecutionRepo
@@ -2263,6 +2264,9 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 			WHERE other_ca.file_path = ca.file_path AND other_e.task_id <> e.task_id
 		  )`, &manifest.ExecutionAttachmentPaths, id); err != nil {
 		return manifest, false, fmt.Errorf("listing execution attachment paths for deletion: %w", err)
+	}
+	if err = readPaths(`SELECT f.file_path FROM generated_files f JOIN executions e ON e.id=f.execution_id WHERE e.task_id=?`, &manifest.GeneratedPreviewSources, id); err != nil {
+		return manifest, false, fmt.Errorf("listing generated previews: %w", err)
 	}
 	if err = readPaths(`
 		WITH owned_sessions(attachment_session_id) AS (

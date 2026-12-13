@@ -66,6 +66,7 @@ RUN dnf -y upgrade --refresh --setopt=install_weak_deps=False \
       coreutils \
       curl \
       diffutils \
+      ffmpeg-free \
       file \
       findutils \
       gawk \
