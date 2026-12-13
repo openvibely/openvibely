@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -30,7 +31,7 @@ type liveCommand struct {
 	BacklogSort   string `json:"backlog_sort,omitempty"`
 	CompletedSort string `json:"completed_sort,omitempty"`
 	changed       chan struct{}
-	merges        chan events.TaskEvent
+	updates       chan events.TaskEvent
 	resync        chan taskSortPreferences
 	AccessToken   string `json:"access_token,omitempty"`
 	Mode          string `json:"mode,omitempty"`
@@ -514,7 +515,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			}
 			if cmd.Op == "live" && cmd.TaskState && !cmd.LocalOnly && h.taskSvc != nil {
 				cmd.changed = make(chan struct{}, 1)
-				cmd.merges = make(chan events.TaskEvent, 16)
+				cmd.updates = make(chan events.TaskEvent, 256)
 				cmd.resync = make(chan taskSortPreferences, 1)
 			}
 			subctx, stop := context.WithCancel(ctx)
@@ -834,16 +835,18 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				continue
 			}
 			if ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx) {
-				if ev.Type == events.TaskMerged && cmd.merges != nil {
+				if cmd.updates != nil && ev.TaskID != "" && ev.Type != events.TaskFilesChanged && strings.HasPrefix(string(ev.Type), "task_") {
 					select {
-					case cmd.merges <- ev:
-						continue
-					case <-ctx.Done():
-						return
+					case cmd.updates <- ev:
+						if ev.Type == events.TaskMerged {
+							continue
+						}
 					default:
-					} // On overflow keep the ordinary notification path.
+						cmd.invalidateTasks("task_loss")
+					}
+				} else {
+					cmd.invalidateTasks(string(ev.Type))
 				}
-				cmd.invalidateTasks(string(ev.Type))
 			}
 			if ev.Type == events.TaskProjectionChanged && !cmd.LocalOnly {
 				continue

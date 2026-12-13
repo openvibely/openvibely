@@ -6,14 +6,30 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
+
+type countingBoardStore struct {
+	persistence.TaskStore
+	lists, singles atomic.Int32
+}
+
+func (r *countingBoardStore) ListBoardByProjectWithCategorySorts(ctx context.Context, project, category, backlog, completed string) ([]models.Task, error) {
+	r.lists.Add(1)
+	return r.TaskStore.ListBoardByProjectWithCategorySorts(ctx, project, category, backlog, completed)
+}
+func (r *countingBoardStore) GetBoardTaskForProject(ctx context.Context, project, id string) (*models.Task, error) {
+	r.singles.Add(1)
+	return r.TaskStore.GetBoardTaskForProject(ctx, project, id)
+}
 
 func watchTaskState(t *testing.T, h *Handler, project string) (*liveTestClient, func() taskPatch) {
 	e := echo.New()
@@ -34,6 +50,14 @@ func watchTaskState(t *testing.T, h *Handler, project string) (*liveTestClient, 
 		f := client.next(t, "view", "task_state")
 		b, err := json.Marshal(f.Data)
 		require.NoError(t, err)
+		var wire struct {
+			Tasks map[string]map[string]json.RawMessage `json:"tasks"`
+		}
+		require.NoError(t, json.Unmarshal(b, &wire))
+		for _, fields := range wire.Tasks {
+			require.NotContains(t, fields, "row")
+			require.NotContains(t, fields, "card")
+		}
 		var patch taskPatch
 		require.NoError(t, json.Unmarshal(b, &patch))
 		seq++
@@ -46,6 +70,8 @@ func watchTaskState(t *testing.T, h *Handler, project string) (*liveTestClient, 
 func TestLiveTasksSnapshotAndMutations(t *testing.T) {
 	b := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+	stores.Stores.Tasks = reads
 	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: b}), stores)
 	ctx := context.Background()
 	repo := tc.taskRepo
@@ -54,23 +80,36 @@ func TestLiveTasksSnapshotAndMutations(t *testing.T) {
 	first := next()
 	require.True(t, first.Snapshot)
 	require.Len(t, first.Tasks, 1)
-	require.Contains(t, first.Tasks[other.ID].Row, "Unchanged")
-	require.Contains(t, first.Tasks[other.ID].Card, "Unchanged")
+	require.Contains(t, first.Tasks[other.ID].Title, "Unchanged")
+	require.Equal(t, models.CategoryBacklog, first.Tasks[other.ID].Category)
 	task := createAutomationLiveBoardTask(t, ctx, repo, "default", "Added", models.CategoryBacklog)
 	added := next()
 	require.False(t, added.Snapshot)
 	require.Len(t, added.Tasks, 1)
 	require.Equal(t, "Added", added.Tasks[task.ID].Title)
+	before := reads.singles.Load()
 	task.Title = "Renamed"
 	require.NoError(t, repo.Update(ctx, task))
 	edit := next()
+	require.Equal(t, before+1, reads.singles.Load())
+	require.Equal(t, int32(1), reads.lists.Load())
 	require.Len(t, edit.Tasks, 1)
 	require.Greater(t, edit.Tasks[task.ID].Revision, added.Tasks[task.ID].Revision)
-	require.Contains(t, edit.Tasks[task.ID].Row, "Renamed")
-	require.Contains(t, edit.Tasks[task.ID].Card, "Renamed")
+	require.Contains(t, edit.Tasks[task.ID].Title, "Renamed")
+	require.Equal(t, models.CategoryBacklog, edit.Tasks[task.ID].Category)
+	require.NoError(t, repo.ReorderTaskRelative(ctx, task.ID, other.ID, true, "default"))
+	moved := next()
+	require.Empty(t, moved.Tasks)
+	require.NotEmpty(t, moved.Positions)
+	require.NoError(t, repo.UpdateCategory(ctx, task.ID, models.CategoryActive))
+	active := next()
+	require.Empty(t, active.Tasks)
+	require.Equal(t, models.CategoryActive, active.Positions[task.ID].Category)
+	require.Equal(t, "Queued", active.Positions[task.ID].StatusLabel)
 	require.NoError(t, repo.Delete(ctx, task.ID))
 	removed := next()
 	require.Equal(t, []string{task.ID}, removed.Removed)
+	require.Equal(t, int32(1), reads.lists.Load())
 	client.send(t, liveCommand{ID: "view", Op: "refresh_tasks", ProjectID: "different"})
 	snapshot := next()
 	require.True(t, snapshot.Snapshot)
@@ -93,7 +132,7 @@ func TestLiveTasksModelChangeUpdatesOnlyAffectedCard(t *testing.T) {
 	_, next := watchTaskState(t, tc.handler, "default")
 	initial := next()
 	require.Len(t, initial.Tasks, 2)
-	require.Contains(t, initial.Tasks[task.ID].Card, original.Model)
+	require.Contains(t, initial.Tasks[task.ID].Model, original.Model)
 
 	req := httptest.NewRequest(http.MethodPost, "/conversation/model-settings?project_id=default&task_id="+task.ID, strings.NewReader(`{"agent_id":"`+selected.ID+`"}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -104,6 +143,6 @@ func TestLiveTasksModelChangeUpdatesOnlyAffectedCard(t *testing.T) {
 	patch := next()
 	require.False(t, patch.Snapshot)
 	require.Len(t, patch.Tasks, 1)
-	require.Contains(t, patch.Tasks[task.ID].Card, selected.Model)
-	require.NotContains(t, patch.Tasks[task.ID].Card, original.Model)
+	require.Contains(t, patch.Tasks[task.ID].Model, selected.Model)
+	require.NotContains(t, patch.Tasks[task.ID].Model, original.Model)
 }

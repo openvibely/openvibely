@@ -1,0 +1,47 @@
+package layout
+
+import (
+	"github.com/openvibely/openvibely/internal/models"
+
+	"github.com/openvibely/openvibely/web/templates/taskstate"
+)
+
+// Inert, task-independent controls shipped once with the shell. Live records
+// supply text and data attributes only, never markup or event handlers.
+templ liveTaskTemplates() {
+	{{ sample := models.Task{ID: "__task__", ProjectID: "__owner__", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "preview"} }}
+	<template id="live-task-row">
+		@taskListEntry("__scope__", sample, 0, nil, []map[string]templ.Component{{sample.ID: taskstate.ListMenu(sample)}})
+	</template>
+	<template id="live-task-group">
+		@taskListGroup("__scope__", TaskListGroup{}, nil, nil, true)
+	</template>
+	<template id="live-task-cancel-row">
+		@taskstate.CancelButton(sample.ID, "Cancel", "#task-list-groups", "none", "text-error")
+	</template>
+	<template id="live-task-icons">
+		for _, state := range []models.Task{
+			{Status: models.StatusPending,Category: models.CategoryBacklog},
+			{Status: models.StatusQueued},
+			{Status: models.StatusRunning},
+			{Status: models.StatusFailed},
+			{Status: models.StatusBlocked},
+			{Status: models.StatusCancelled},
+			{Status: models.StatusCompleted},
+			{Status: models.StatusCompleted,MergeStatus: models.MergeStatusMerged},
+			{Status: models.StatusCompleted, MergeStatus: models.MergeStatusConflict},
+			{Status: models.StatusCompleted, MergeStatus: models.MergeStatusFailed},
+			{Status: models.StatusCompleted,GoalMet: true},
+			{Status: models.StatusCompleted,HasOpenPullRequest: true},
+		} {
+			@taskstate.Icon(state)
+		}
+	</template>
+	<template id="live-machine-icons">
+		<span>@MachineIcon("server")</span>
+		for _, server := range RemoteServers(ctx) {
+			{{ m := taskMachine(ctx, "r-"+server.ID+"-project") }}
+			<span data-server={ server.ID }>@ServerIcon(m.Icon, m.Kind)</span>
+		}
+	</template>
+}

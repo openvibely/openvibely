@@ -40,6 +40,19 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
 
 		if project != nil {
 			<div id="tasks-page" data-project-id={ project.ID } class="flex-1 min-h-0 overflow-x-hidden overflow-y-auto lg:overflow-y-hidden">
+			{{ sample := models.Task{ID: "__task__", ProjectID: "__owner__", Category: models.CategoryBacklog, Status: models.StatusPending, Prompt: "preview"} }}
+			<template id="live-task-card">
+				@components.TaskCard(sample, "__scope__", "", nil, nil)
+			</template>
+			<template id="live-task-cancel-card">
+				@components.RunningTaskCancelButton(sample.ID, "Cancel", "#kanban-board", "outerHTML", "text-error")
+			</template>
+			<template id="live-active-menu">
+				@components.KanbanColumnMenu("__scope__", models.CategoryActive, "", "", true)
+			</template>
+			<template id="live-swarm">
+				@components.SwarmDetails(models.Task{SwarmChildren: []models.Task{{ID: "__task__", Status: models.StatusCompleted, WorktreeBranch: "preview"}, sample}})
+			</template>
 			<!-- Kanban Board -->
 			@components.KanbanBoard(tasks, project.ID, backlogSort, completedSort, agents, agentDefs, menuStates...)
 			</div>

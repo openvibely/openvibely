@@ -11,9 +11,12 @@ import (
 // Reorder within the editable task scope, not by numeric display_order.
 // Other projects' read-only tasks must never be normalized as a side effect.
 func (r *TaskRepo) reorderTaskInScope(ctx context.Context, taskID string, position int, allProjects bool, anchorID string, before bool) (result error) {
+	var changed []string
 	defer func() {
 		if result == nil {
-			r.invalidateBoard(ctx, taskID)
+			for _, id := range changed {
+				r.invalidateBoard(ctx, id)
+			}
 		}
 	}()
 	if position < 0 {
@@ -122,6 +125,7 @@ func (r *TaskRepo) reorderTaskInScope(ctx context.Context, taskID string, positi
 			if oldOrders[id] == order {
 				continue
 			}
+			changed = append(changed, id)
 			if _, err := exec.ExecContext(ctx, `UPDATE tasks SET display_order=?, updated_at=datetime('now') WHERE id=?`, order, id); err != nil {
 				return err
 			}

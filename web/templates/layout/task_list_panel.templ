@@ -80,6 +80,11 @@ templ TaskListPanelContentWithProjects(projectID string, groups []TaskListGroup,
 		<div class="task-list-empty">No tasks yet.</div>
 	}
 	for _, group := range groups {
+        @taskListGroup(projectID,group,names,menus,false)
+    }
+}
+
+templ taskListGroup(projectID string, group TaskListGroup, names map[string]string, menus []map[string]templ.Component, prototype bool) {
 		<details class="task-list-group" open?={ group.Label == "Active" || group.Label == "Completed" } data-task-list-group={ group.Label } data-task-list-project-scope={ projectID }>
 			<summary>
 				<span class="task-list-group-label">{ group.Label }</span>
@@ -89,19 +94,18 @@ templ TaskListPanelContentWithProjects(projectID string, groups []TaskListGroup,
 			<div class="task-list-scroll-wrap">
             <div class="task-list-rows">
 			for i, task := range group.Tasks {
-                @taskstate.Fragment(task.ID, taskListEntry(projectID, task, i, names, menus))
+                @taskListEntry(projectID, task, i, names, menus)
 			}
             </div>
             <div class="task-list-scroll-rail" aria-hidden="true"><div class="task-list-scroll-thumb"></div></div>
             </div>
-			if len(group.Tasks) > 3 {
+			if prototype || len(group.Tasks) > 3 {
 				<button type="button" class="task-list-more" data-task-list-more={ strconv.Itoa(len(group.Tasks)) }>Show more</button>
                 <button type="button" class="task-list-browse-controls task-list-done">
                     <span>Show less</span>
                 </button>
 			}
 		</details>
-	}
 }
 
 templ taskListEntry(projectID string, task models.Task, i int, names map[string]string, menus []map[string]templ.Component) {
@@ -144,6 +148,7 @@ templ taskListEntry(projectID string, task models.Task, i int, names map[string]
 }
 
 templ TaskListPanel(currentProjectID string) {
+    @liveTaskTemplates()
 	<aside id="task-list-panel" aria-label="Tasks">
         <div class="task-list-search-slot">
         <div class="task-list-search kanban-search" data-open="false">
@@ -1004,7 +1009,8 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				}
 				var meta = document.createElement('div'); meta.className = 'task-list-hovercard-meta';
 				var state = icon ? (icon.getAttribute('aria-label') || '').replace(/^Task state:\s*/, '') : '';
-				meta.textContent = (state ? state + ' · ' : '') + 'Updated ' + (row.getAttribute('data-task-list-age') || '') + (row.getAttribute('data-task-list-age') === 'now' ? '' : ' ago');
+				const age = row.dataset.taskUpdated ? window.openVibelyTasks.age(Number(row.dataset.taskUpdated)) : row.dataset.taskListAge;
+                meta.textContent = (state ? state + ' · ' : '') + 'Updated ' + (age || '') + (age === 'now' ? '' : ' ago');
 				hoverCard.appendChild(meta);
 				hoverCard.hidden = false;
 				var r = row.getBoundingClientRect(), panelRect = panel.getBoundingClientRect();

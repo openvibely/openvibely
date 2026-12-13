@@ -6,13 +6,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remoteid"
-	"github.com/openvibely/openvibely/internal/service"
-	templateui "github.com/openvibely/openvibely/web/templates"
+
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 	"github.com/openvibely/openvibely/web/templates/taskstate"
@@ -21,194 +20,312 @@ import (
 // IDs from remote stores already include the owning server's namespace. Never
 // serialize the underlying model (it also contains private execution fields).
 type liveTask struct {
-	Target      string              `json:"target_branch"`
-	Branch      string              `json:"worktree_branch"`
-	AutoMerge   bool                `json:"auto_merge"`
-	GoalMerge   bool                `json:"auto_merge_on_goal_achieved"`
-	StatusLabel string              `json:"status_label"`
-	StatusClass string              `json:"status_class"`
-	Project     string              `json:"project_id"`
-	Title       string              `json:"title"`
-	Status      models.TaskStatus   `json:"status"`
-	Category    models.TaskCategory `json:"category"`
-	Merge       models.MergeStatus  `json:"merge_status"`
-	Execution   string              `json:"exec_id"`
+	Target       string              `json:"target_branch"`
+	Branch       string              `json:"worktree_branch"`
+	AutoMerge    bool                `json:"auto_merge"`
+	GoalMerge    bool                `json:"auto_merge_on_goal_achieved"`
+	StatusLabel  string              `json:"status_label"`
+	StatusClass  string              `json:"status_class"`
+	Project      string              `json:"project_id"`
+	Title        string              `json:"title"`
+	Status       models.TaskStatus   `json:"status"`
+	Category     models.TaskCategory `json:"category"`
+	Merge        models.MergeStatus  `json:"merge_status"`
+	Execution    string              `json:"exec_id"`
+	Revision     uint64              `json:"revision"`
+	Prompt       string              `json:"prompt"`
+	Priority     int                 `json:"priority"`
+	Order        int                 `json:"order"`
+	Created      int64               `json:"created"`
+	Updated      int64               `json:"updated"`
+	Completed    int64               `json:"completed"`
+	Model        string              `json:"model,omitempty"`
+	Agent        string              `json:"agent,omitempty"`
+	Tag          string              `json:"tag,omitempty"`
+	Icon         string              `json:"icon"`
+	Parent       string              `json:"parent,omitempty"`
+	Chain        bool                `json:"chain,omitempty"`
+	Goal         bool                `json:"goal,omitempty"`
+	GoalMet      bool                `json:"goal_met,omitempty"`
+	Capacity     bool                `json:"capacity,omitempty"`
+	WorkerQueued bool                `json:"worker_queued,omitempty"`
+	Swarm        string              `json:"swarm,omitempty"`
+	SwarmIndex   int                 `json:"swarm_index,omitempty"`
+	Machine      string              `json:"machine,omitempty"`
+	ProjectName  string              `json:"project_name,omitempty"`
+}
+
+// Moves can also change the displayed status (e.g. Pending vs Queued).
+// The rest of the task is already held by the subscription and browser.
+type taskPosition struct {
+	Order       int                 `json:"order"`
+	Updated     int64               `json:"updated"`
 	Revision    uint64              `json:"revision"`
-	Row         string              `json:"row"`
-	Card        string              `json:"card"`
+	Category    models.TaskCategory `json:"category,omitempty"`
+	Completed   *int64              `json:"completed,omitempty"`
+	Icon        string              `json:"icon,omitempty"`
+	StatusLabel string              `json:"status_label,omitempty"`
 }
 
-type taskProjection struct {
-	tasks       map[string]liveTask
-	list, board string
+func (pos taskPosition) apply(v liveTask) liveTask {
+	v.Order, v.Updated, v.Revision = pos.Order, pos.Updated, pos.Revision
+	if pos.Category != "" {
+		v.Category, v.Completed, v.Icon, v.StatusLabel = pos.Category, *pos.Completed, pos.Icon, pos.StatusLabel
+	}
+	return v
 }
 
-// Sequence orders the whole subscription, including removals and cross-server
-// layout changes. Individual read revisions are comparable only within an owner.
 type taskPatch struct {
-	Merges   []events.TaskEvent  `json:"merges,omitempty"`
-	Scope    string              `json:"scope"`
-	Sequence uint64              `json:"sequence"`
-	Snapshot bool                `json:"snapshot"`
-	Tasks    map[string]liveTask `json:"tasks"`
-	Removed  []string            `json:"removed,omitempty"`
-	List     string              `json:"list,omitempty"`
-	Board    string              `json:"board,omitempty"`
+	Merges        []events.TaskEvent      `json:"merges,omitempty"`
+	Scope         string                  `json:"scope"`
+	Sequence      uint64                  `json:"sequence"`
+	Snapshot      bool                    `json:"snapshot"`
+	Tasks         map[string]liveTask     `json:"tasks"`
+	Positions     map[string]taskPosition `json:"positions,omitempty"`
+	Removed       []string                `json:"removed,omitempty"`
+	BacklogSort   string                  `json:"backlog_sort,omitempty"`
+	CompletedSort string                  `json:"completed_sort,omitempty"`
 }
 
-func (next taskProjection) diff(prev taskProjection, scope string, sequence uint64) taskPatch {
-	patch := taskPatch{Scope: scope, Sequence: sequence, Snapshot: prev.tasks == nil, Tasks: make(map[string]liveTask)}
-	if patch.Snapshot || prev.list != next.list {
-		patch.List = next.list
-	}
-	if patch.Snapshot || prev.board != next.board {
-		patch.Board = next.board
-	}
-	for id, t := range next.tasks {
-		old, ok := prev.tasks[id]
-		old.Revision = t.Revision
-		if !ok || old != t {
-			patch.Tasks[id] = t
-		}
-	}
-	for id := range prev.tasks {
-		if _, ok := next.tasks[id]; !ok {
-			patch.Removed = append(patch.Removed, id)
-		}
-	}
-	return patch
-}
-
-func (h *Handler) projectTasks(ctx context.Context, scope string, sorts taskSortPreferences) (taskProjection, error) {
-	var out taskProjection
+// A subscription keeps only public task fields. A nil dirty set requests a
+// baseline (initial subscription, membership change or missed events).
+func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskSortPreferences, dirty map[string]string, previous map[string]liveTask) (taskPatch, error) {
+	p := taskPatch{Scope: scope, Snapshot: previous == nil, Tasks: map[string]liveTask{}}
 	ctx = withProjectLookups(ctx)
-	if models.IsSharedProjectID(scope) {
-		shared := h.sharedProject(ctx, scope)
-		if shared == nil {
-			return out, errors.New("shared project unavailable")
-		}
-		ctx = models.WithScopeProjects(ctx, sharedMemberIDs(shared))
-	}
 	if !isValidBacklogSort(sorts.Backlog) {
 		sorts.Backlog = defaultBacklogSort
 	}
 	if !isValidCompletedSort(sorts.Completed) {
 		sorts.Completed = defaultCompletedSort
 	}
-	tasks, err := h.taskSvc.ListBoardByProjectWithCategorySorts(ctx, scope, "", sorts.Backlog, sorts.Completed)
-	if err != nil {
-		return out, err
+	if p.Snapshot {
+		p.BacklogSort = sorts.Backlog
+		p.CompletedSort = sorts.Completed
 	}
-	ctx = h.withTaskMachineContext(ctx)
+	var tasks []models.Task
+	if dirty == nil {
+		if models.IsSharedProjectID(scope) {
+			shared := h.sharedProject(ctx, scope)
+			if shared == nil {
+				return p, errors.New("shared project unavailable")
+			}
+			ctx = models.WithScopeProjects(ctx, sharedMemberIDs(shared))
+		}
+		var err error
+		tasks, err = h.taskSvc.ListBoardByProjectWithCategorySorts(ctx, scope, "", sorts.Backlog, sorts.Completed)
+		if err != nil {
+			return p, err
+		}
+	} else {
+		// The subscription filters shared-project membership before enqueueing.
+		for id, project := range dirty {
+			if !models.IsAggregateProject(scope) && project != scope {
+				continue
+			}
+			if owner, _ := remoteid.ServerOf(id); owner != "" {
+				if server, _ := remoteid.ServerOf(project); owner != server {
+					continue
+				}
+			}
+			t, err := h.taskSvc.BoardTask(ctx, project, id)
+			// Peer authorization also denies lookups of deleted tasks. A row
+			// that is no longer visible may only be removed from its own project.
+			if errors.Is(err, persistence.ErrProjectDenied) {
+				t = nil
+			} else if err != nil {
+				return p, err
+			}
+			if t != nil && t.ID == id && t.ProjectID == project {
+				tasks = append(tasks, *t)
+			} else if old, ok := previous[id]; ok && old.Project == project {
+				p.Removed = append(p.Removed, id)
+			}
+		}
+	}
 	names := map[string]string{}
-	if models.IsAggregateProject(scope) {
+	if len(tasks) > 0 && models.IsAggregateProject(scope) {
 		projects, err := h.workspaceProjectOptions(ctx, scope)
 		if err != nil {
-			return out, err
+			return p, err
 		}
-		for _, p := range projects {
-			names[p.ID] = p.Name
+		for _, project := range projects {
+			names[project.ID] = project.Name
 		}
-		ctx = templateui.WithProjectNames(ctx, projects)
 	}
-	menus := make(map[string]templ.Component, len(tasks))
-	out.tasks = make(map[string]liveTask, len(tasks))
-	visible := tasks[:0]
+	ctx = h.withTaskMachineContext(ctx)
+	var options components.TaskBadgeOptions
+	if len(tasks) > 0 {
+		ctx = h.boardBadgeContext(ctx, scope, tasks)
+		if h.llmConfigRepo != nil {
+			var err error
+			options.Models, err = h.llmConfigRepo.ListBadgeOptions(ctx)
+			if err != nil {
+				return p, err
+			}
+		}
+		options.Agents = h.listAgentDefinitions(ctx)
+	}
+	seen := map[string]bool{}
 	for _, t := range tasks {
 		if t.Category == "chat" || t.Category == "page_chat" {
 			continue
 		}
-		visible = append(visible, t)
-		menus[t.ID] = components.TaskListMenuItems(t)
-		out.tasks[t.ID] = liveTask{
-			Project: t.ProjectID, Title: t.Title, Status: t.Status, Category: t.Category,
-			StatusLabel: components.StatusLabelForTask(t.Status, t.Category),
-			StatusClass: components.StatusBadgeClass(t.Status),
-			Target:      t.MergeTargetBranch, Branch: t.WorktreeBranch, Merge: t.MergeStatus,
-			AutoMerge: t.AutoMerge, GoalMerge: t.AutoMergeOnGoalAchieved,
-			Revision: t.BoardRevision, Execution: t.BoardExecutionID,
+		seen[t.ID] = true
+		v := liveTask{
+			Project:      t.ProjectID,
+			Title:        t.Title,
+			Status:       t.Status,
+			Category:     t.Category,
+			StatusLabel:  components.StatusLabelForTask(t.Status, t.Category),
+			StatusClass:  components.StatusBadgeClass(t.Status),
+			Target:       t.MergeTargetBranch,
+			Branch:       t.WorktreeBranch,
+			Merge:        t.MergeStatus,
+			AutoMerge:    t.AutoMerge,
+			GoalMerge:    t.AutoMergeOnGoalAchieved,
+			Revision:     t.BoardRevision,
+			Execution:    t.BoardExecutionID,
+			Prompt:       t.Prompt,
+			Priority:     t.Priority,
+			Order:        t.DisplayOrder,
+			Created:      t.CreatedAt.UnixMicro(),
+			Updated:      t.UpdatedAt.UnixMicro(),
+			Tag:          components.TagLabel(t.Tag),
+			Icon:         taskstate.Display(t).Key,
+			Goal:         t.HasGoal,
+			GoalMet:      t.GoalMet,
+			Capacity:     t.AutomationCapacityQueued,
+			WorkerQueued: t.WorkerCapacityQueued,
+			Swarm:        string(t.SwarmRole),
+			SwarmIndex:   t.SwarmSequence,
+			ProjectName:  names[t.ProjectID],
+		}
+		if t.CompletedAt != nil {
+			v.Completed = t.CompletedAt.UnixMicro()
+		}
+		if t.ParentTaskID != nil {
+			v.Parent = *t.ParentTaskID
+		}
+		if t.ChainConfig != "" {
+			cfg, err := t.ParseChainConfig()
+			v.Chain = err == nil && cfg.Enabled
+		}
+		if _, remote := remoteid.ServerOf(t.ProjectID); remote {
+			v.Machine = layout.TaskServerName(ctx, t.ProjectID)
+		}
+		v.Model, v.Agent = components.TaskBadgeLabels(ctx, t, options)
+		if old, ok := previous[t.ID]; ok {
+			old.Revision = v.Revision
+			if old == v {
+				continue
+			}
+			if old.Order != v.Order || old.Category != v.Category {
+				pos := taskPosition{Order: v.Order, Updated: v.Updated, Revision: v.Revision}
+				if old.Category != v.Category {
+					pos.Category, pos.Completed, pos.Icon, pos.StatusLabel = v.Category, &v.Completed, v.Icon, v.StatusLabel
+				}
+				if pos.apply(old) == v {
+					if p.Positions == nil {
+						p.Positions = map[string]taskPosition{}
+					}
+					p.Positions[t.ID] = pos
+					continue
+				}
+			}
+		}
+		p.Tasks[t.ID] = v
+	}
+	if dirty == nil {
+		for id := range previous {
+			if !seen[id] {
+				p.Removed = append(p.Removed, id)
+			}
 		}
 	}
-	rows, cards := taskstate.Fragments{}, taskstate.Fragments{}
-	out.list, err = rows.Render(ctx, layout.TaskListPanelContentWithProjects(scope, layout.TaskListGroups(visible), names, menus))
-	if err != nil {
-		return out, err
-	}
-	ctx = h.boardBadgeContext(ctx, scope, visible)
-	var agents []models.LLMConfig
-	if h.llmConfigRepo != nil {
-		agents, err = h.llmConfigRepo.ListBadgeOptions(ctx)
-		if err != nil {
-			return out, err
-		}
-	}
-	out.board, err = cards.Render(ctx, components.KanbanBoard(service.AttachSwarmChildren(visible), scope, sorts.Backlog, sorts.Completed, agents, h.listAgentDefinitions(ctx)))
-	if err != nil {
-		return out, err
-	}
-	for id, t := range out.tasks {
-		t.Row = rows[id]
-		t.Card = cards[id]
-		out.tasks[id] = t
-	}
-	return out, nil
+	return p, nil
 }
 
-// One reader per authorized view. Events are invalidations, never writes to
-// the list. A change during a read schedules another pass, so a slow remote
-// cannot deliver an old snapshot after its replacement or block chat traffic.
 func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(liveFrame) bool) {
 	if server, remote := remoteid.ServerOf(cmd.ProjectID); remote || models.IsAggregateProject(cmd.ProjectID) {
 		if hub := h.remoteHub(); hub != nil && !cmd.LocalOnly {
-			unwatch := hub.WatchReconcile(principalUserID(ctx), server, cmd.changed)
-			defer unwatch()
+			defer hub.WatchReconcile(principalUserID(ctx), server, cmd.changed)()
 		}
 	}
-	var last taskProjection
+	var last map[string]liveTask
+	var dirty map[string]string
 	var seq uint64
 	pending := map[string]events.TaskEvent{}
 	sorts := taskSortPreferences{Backlog: cmd.BacklogSort, Completed: cmd.CompletedSort}
 	for {
 		readCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		next, err := h.projectTasks(readCtx, cmd.ProjectID, sorts)
+		p, err := h.readTaskChanges(readCtx, cmd.ProjectID, sorts, dirty, last)
 		cancel()
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil {
-			applog.Infof("[live] task projection unavailable project=%s: %v", cmd.ProjectID, err)
+			applog.Infof("[live] task read unavailable project=%s: %v", cmd.ProjectID, err)
+			// Peers predating targeted reads still support board snapshots.
+			if dirty != nil {
+				dirty = nil
+				continue
+			}
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(3 * time.Second):
 			case sorts = <-cmd.resync:
-				last = taskProjection{}
+				last = nil
 			}
 			continue
 		}
-		p := next.diff(last, cmd.ProjectID, seq+1)
+		if last == nil {
+			last = map[string]liveTask{}
+		}
+		for id, t := range p.Tasks {
+			last[id] = t
+		}
+		for _, id := range p.Removed {
+			delete(last, id)
+		}
+		for id, pos := range p.Positions {
+			last[id] = pos.apply(last[id])
+		}
 		for id, ev := range pending {
-			if task, ok := next.tasks[id]; ok && task.Project == ev.ProjectID && task.Merge == models.MergeStatusMerged {
+			if task, ok := last[id]; ok && task.Project == ev.ProjectID && task.Merge == models.MergeStatusMerged {
 				p.Merges = append(p.Merges, ev)
 				p.Tasks[id] = task
 			}
 			delete(pending, id)
 		}
-		if p.Snapshot || len(p.Tasks)+len(p.Removed) > 0 || p.List != "" || p.Board != "" {
+		if p.Snapshot || len(p.Tasks)+len(p.Removed)+len(p.Positions) > 0 {
+			seq++
+			p.Sequence = seq
 			if !send(liveFrame{Event: "task_state", Data: p}) {
 				return
 			}
-			seq++
 		}
-		last = next
+		dirty = map[string]string{}
+		record := func(ev events.TaskEvent) {
+			if ev.Type == events.TaskMerged {
+				pending[ev.TaskID] = ev
+			}
+			if ev.ProjectID == "" || models.IsAggregateProject(ev.ProjectID) {
+				dirty = nil
+			} else if dirty != nil {
+				dirty[ev.TaskID] = ev.ProjectID
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case sorts = <-cmd.resync:
-			last = taskProjection{}
-		case ev := <-cmd.merges:
-			pending[ev.TaskID] = ev
+			last = nil
+			dirty = nil
+		case ev := <-cmd.updates:
+			record(ev)
 		case <-cmd.changed:
+			dirty = nil
 		}
 		select {
 		case <-ctx.Done():
@@ -218,9 +335,10 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 	drain:
 		for {
 			select {
-			case ev := <-cmd.merges:
-				pending[ev.TaskID] = ev
+			case ev := <-cmd.updates:
+				record(ev)
 			case <-cmd.changed:
+				dirty = nil
 			default:
 				break drain
 			}
