@@ -2240,7 +2240,7 @@ templ TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, 
         <h3 class="text-sm font-semibold mt-4">Execution</h3>
         <div>
             <span class="text-sm opacity-60">Status:</span>
-            <span class={ "ml-2 badge badge-sm", components.StatusBadgeClass(task.Status) }>{ components.StatusLabelForTask(task.Status, task.Category) }</span>
+            <span data-live-execution-status class={ "ml-2 badge badge-sm", components.StatusBadgeClass(task.Status) }>{ components.StatusLabelForTask(task.Status, task.Category) }</span>
         </div>
 		if task.Status == models.StatusRunning && metrics.LatestStartedAt != nil {
 			<div>

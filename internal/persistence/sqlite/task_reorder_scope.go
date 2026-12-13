@@ -10,7 +10,12 @@ import (
 
 // Reorder within the editable task scope, not by numeric display_order.
 // Other projects' read-only tasks must never be normalized as a side effect.
-func (r *TaskRepo) reorderTaskInScope(ctx context.Context, taskID string, position int, allProjects bool, anchorID string, before bool) error {
+func (r *TaskRepo) reorderTaskInScope(ctx context.Context, taskID string, position int, allProjects bool, anchorID string, before bool) (result error) {
+	defer func() {
+		if result == nil {
+			r.invalidateBoard(ctx, taskID)
+		}
+	}()
 	if position < 0 {
 		return fmt.Errorf("invalid position")
 	}

@@ -85,6 +85,10 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 			}
 
 			var boardRefreshes atomic.Int32
+			muxSidebar := func(w http.ResponseWriter, r *http.Request) {
+				boardRefreshes.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+			}
 			browserResult := make(chan string, 4)
 			runner := automationLiveBoardBrowserRunner(automationTask.ID, decoy.ID, ordinary.ID, failed.ID, cancelled.ID)
 			e := echo.New()
@@ -95,6 +99,30 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 			mux.HandleFunc("/htmx-2.0.11.min.js", func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 				_, _ = w.Write(htmxJS)
+			})
+			mux.HandleFunc("/tasks/sidebar", muxSidebar)
+			mux.HandleFunc("/merge-view", func(w http.ResponseWriter, r *http.Request) {
+				if err := stores.Fixtures.SetTaskStatus(ctx, failed.ID, models.StatusCompleted); err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
+				if err := tc.taskRepo.UpdateMergeStatus(ctx, failed.ID, models.MergeStatusMerged); err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
+				broadcaster.Publish(events.TaskEvent{Type: events.TaskMerged, TaskID: failed.ID, ProjectID: project.ID, Status: "completed", Merge: &events.MergeNotification{ConfirmationKey: "once", Method: "ff", TargetBranch: "main", MergeRevision: 10}})
+				w.WriteHeader(204)
+			})
+			mux.HandleFunc("/follow-up-view", func(w http.ResponseWriter, r *http.Request) {
+				if err := stores.Fixtures.SetTaskStatus(ctx, failed.ID, models.StatusRunning); err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
+				if err := tc.taskRepo.UpdateMergeStatus(ctx, failed.ID, models.MergeStatusPending); err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
+				w.WriteHeader(204)
 			})
 			mux.HandleFunc("/foreign-event", func(w http.ResponseWriter, _ *http.Request) {
 				if err := stores.Fixtures.SetTaskCategory(ctx, decoy.ID, models.CategoryActive); err != nil {
@@ -180,8 +208,8 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 				stderr, _ := os.ReadFile(stderrPath)
 				t.Fatalf("%s live-board browser regression failed: %s\nChrome:\n%s", trigger, outcome, strings.TrimSpace(string(stderr)))
 			}
-			if boardRefreshes.Load() != 1 {
-				t.Fatalf("authoritative board refreshes = %d, want exactly one after the scoped claim event", boardRefreshes.Load())
+			if boardRefreshes.Load() != 0 {
+				t.Fatalf("authoritative board refreshes = %d, want no HTTP refresh with the task stream", boardRefreshes.Load())
 			}
 		})
 	}
@@ -435,6 +463,7 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
   window.WebSocket = class extends NativeWebSocket {
     constructor(url, protocols) {
       super(url, protocols);
+      window.boardSocket = this;
       this.addEventListener('message', function(event) { if (JSON.parse(event.data).event === 'task_board_updated') window._taskBoardNamedFrames++; });
     }
   };
@@ -455,6 +484,7 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
     }
     (async function() {
       await Promise.race([liveReady, new Promise(function(_, reject) { setTimeout(function() { reject(new Error('live WebSocket did not connect')); }, 5000); })]);
+      await waitFor(function() { return window.openVibelyTasks?.sequence > 0; }, 'initial task snapshot');
       if (document.getElementById('task-%s')) fail('capacity task was visible before repository claim');
       if (document.getElementById('task-%s')) fail('project-scoping decoy was initially visible');
       if (document.getElementById('task-%s')) fail('ordinary scheduled task was projected onto the board');
@@ -463,6 +493,11 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       if (!completed || !completed.contains(document.getElementById('task-%s'))) fail('terminal failed Automation is not visible in Completed');
       if (!backlog || !backlog.contains(document.getElementById('task-%s'))) fail('terminal cancelled Automation is not visible in Backlog');
 
+      const store = window.openVibelyTasks;
+      const originalCard = backlog.querySelector('[data-task-id]');
+      const originalRow = document.querySelector('[data-task-list-row]');
+      if (!originalRow || !originalCard) fail('missing sidebar or board snapshot');
+      const stale = {scope:store.scope, sequence:store.sequence, snapshot:true, tasks:{}};
       await fetch('/foreign-event', {method:'POST'});
       await new Promise(function(resolve) { setTimeout(resolve, 700); });
       if (document.getElementById('task-%s')) fail('foreign-project task_board_updated refreshed the selected project');
@@ -472,9 +507,34 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       await waitFor(function() { return document.getElementById('task-%s') && document.getElementById('task-%s'); }, 'repository claim board refresh');
       var pending = document.querySelector('.task-drop-zone[data-status="pending"][data-category="active"]');
       var queued = document.getElementById('task-%s');
+      store.accept(stale);
+      if (!store.tasks.has(queued.dataset.taskId)) fail('old snapshot erased newer task');
+      if (!originalRow.isConnected || !originalCard.isConnected) fail('unchanged task was remounted');
+      if (!document.querySelector('[data-task-list-row="' + queued.dataset.taskId + '"]')?.closest('.task-list-group')) fail('missing sidebar row');
       if (!pending || !pending.contains(queued)) fail('capacity-queued Automation is not in Active pending dropzone');
       if (queued.dataset.taskCategory !== 'scheduled' || queued.dataset.taskStatus !== 'pending') fail('capacity-queued card lost persisted category/status');
       if (window._taskBoardNamedFrames <= namedFramesBeforeClaim) fail('repository claim task_board_updated frame did not reach the production WebSocket');
+      const id = document.querySelector('.category-drop-zone[data-category="completed"] [data-task-id]').dataset.taskId;
+      const row = () => document.querySelector('[data-task-list-row="'+id+'"]');
+      const icon = () => row()?.querySelector('[data-task-state-icon]')?.dataset.taskState;
+      let mergeCount = 0;
+      window.addEventListener('task-merged', () => mergeCount++);
+      await fetch('/merge-view', {method:'POST'});
+      await waitFor(() => mergeCount === 1 && icon() === 'merged' && document.getElementById('task-'+id)?.dataset.taskMerge === 'merged', 'merged row and card');
+      row().dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:90, clientY:120}));
+      const menu = document.querySelector('[data-task-list-context-menu]');
+      await waitFor(() => menu?.dataset.kanbanMenuOpen === 'true' && menu.querySelector('a[hx-get*="tab=details"]'), 'merged task menu');
+      const mergedSequence = store.sequence;
+      await fetch('/follow-up-view', {method:'POST'});
+      await waitFor(() => icon() === 'running' && store.sequence > mergedSequence, 'follow-up after merge');
+      await waitFor(() => menu.dataset.kanbanMenuOpen === 'true' && menu.querySelector('[hx-post$="/cancel"]:enabled'), 'follow-up menu');
+      document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+      const reconnected = new Promise(resolve => window.addEventListener('live-task-state', event => {
+          if (event.detail.snapshot) resolve();
+      }));
+      window.boardSocket.close();
+      await reconnected;
+      if (mergeCount !== 1 || icon() !== 'running') fail('reconnect replayed stale merge');
       await report('pass', '');
     })().catch(function(error) { report('fail', String(error && error.stack || error)); });
   });

@@ -460,7 +460,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					holdSummary.Store(true)
 					const sidebarIcon = `document.querySelector('[data-task-list-row="example"] [data-task-state-icon]')`
 					if sidebarSummary {
-						b.waitFor("initial sidebar", sidebarIcon+`?.dataset.taskState`, "completed")
+						b.waitFor("initial sidebar", `String(`+sidebarIcon+`?.dataset.taskState)`, "completed")
 						holdSidebar.Store(overlap)
 						b.evaluate(`window.sidebarRequests=0;document.getElementById('task-list-groups').addEventListener('htmx:afterRequest',()=>window.sidebarRequests++);'ok'`)
 					}
@@ -494,7 +494,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					b.waitFor("late summary", `String(`+summaries+` >= 2)`, "true")
 					b.waitFor("reconnected metadata", metadata, wantMetadata)
 					if overlap {
-						b.waitFor("pending summary before sidebar", sidebarIcon+`?.dataset.taskState`, "completed")
+						b.waitFor("pending summary before sidebar", `String(`+sidebarIcon+`?.dataset.taskState)`, "completed")
 						close(releaseSidebar)
 						b.waitFor("delayed sidebar title", `document.querySelector('[data-task-list-row="example"] .task-list-title')?.textContent`, "Renamed")
 						const state = `(() => {
@@ -901,11 +901,11 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
                         return [menu.dataset.kanbanMenuOpen, !!menu.querySelector('[hx-post$="/cancel"]:enabled'), !!edit, !!menu.querySelector('[hx-delete="/tasks/example"]')].join('|');
                     })()`
 					if openRunning {
-						b.waitFor("initial running icon", icon+`?.dataset.taskState`, "running")
+						b.waitFor("initial running icon", `String(`+icon+`?.dataset.taskState)`, "running")
 						b.evaluate(openMenu)
 						b.waitFor("running menu", menuState, "true|true|false|true")
 					} else {
-						b.waitFor("initial sidebar icon", icon+`?.dataset.taskState`, "completed")
+						b.waitFor("initial sidebar icon", `String(`+icon+`?.dataset.taskState)`, "completed")
 					}
 					if lateSidebar {
 						holdSidebar.Store(true)

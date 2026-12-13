@@ -26,9 +26,15 @@ import (
 // A subscription ID belongs to one view generation, not to an execution. Late
 // frames from an unsubscribed view can therefore never modify its replacement.
 type liveCommand struct {
-	AccessToken string `json:"access_token,omitempty"`
-	Mode        string `json:"mode,omitempty"`
-	Anchor      string `json:"anchor,omitempty"`
+	TaskState     bool   `json:"task_state,omitempty"`
+	BacklogSort   string `json:"backlog_sort,omitempty"`
+	CompletedSort string `json:"completed_sort,omitempty"`
+	changed       chan struct{}
+	merges        chan events.TaskEvent
+	resync        chan taskSortPreferences
+	AccessToken   string `json:"access_token,omitempty"`
+	Mode          string `json:"mode,omitempty"`
+	Anchor        string `json:"anchor,omitempty"`
 	// LocalOnly keeps server-to-server subscriptions from exporting imported events.
 	LocalOnly  bool   `json:"local_only,omitempty"`
 	InstanceID string `json:"instance_id,omitempty"`
@@ -96,6 +102,8 @@ func (h *Handler) liveEventVisible(ctx context.Context, cache liveProjectVisibil
 	}
 	var projectID, remoteUser string
 	switch event := frame.Data.(type) {
+	case taskPatch:
+		return event.visible(cache)
 	case events.TaskEvent:
 		if event.Type == events.AccountUsageUpdated {
 			// Global delivery is authorized by subscription admission and revocation.
@@ -143,6 +151,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 	if err := h.consumeNativeLiveTicket(c); err != nil {
 		return err
 	}
+	sortPrefs := getSortPreferences(c)
 	r := c.Request()
 	native := c.Get(nativeLiveContextKey) == true
 	// Proxies such as Traefik report ws/wss for upgraded requests. Browser
@@ -340,6 +349,8 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				subscription.stop()
 				delete(subscriptions, id)
 				writeFrame(liveFrame{ID: id, Event: "error", Data: "access blocked"})
+			} else if cmd.changed != nil {
+				cmd.invalidateTasks("task_access")
 			}
 		}
 		updateWatchProjects()
@@ -421,6 +432,14 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			}
 			reauthorize([]service.AccessChange{{UserID: principal.UserID}})
 		case cmd := <-commands:
+			if cmd.Op == "live" || cmd.Op == "refresh_tasks" {
+				if !isValidBacklogSort(cmd.BacklogSort) {
+					cmd.BacklogSort = sortPrefs.Backlog
+				}
+				if !isValidCompletedSort(cmd.CompletedSort) {
+					cmd.CompletedSort = sortPrefs.Completed
+				}
+			}
 			if cmd.ID == "" || len(cmd.ID) > 128 {
 				return nil
 			}
@@ -429,6 +448,17 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					subscription.stop()
 					delete(subscriptions, cmd.ID)
 					updateWatchProjects()
+				}
+				continue
+			}
+			if cmd.Op == "refresh_tasks" {
+				if sub := subscriptions[cmd.ID]; sub != nil && sub.command.resync != nil {
+					ch := sub.command.resync
+					select {
+					case <-ch:
+					default:
+					}
+					ch <- taskSortPreferences{Backlog: cmd.BacklogSort, Completed: cmd.CompletedSort}
 				}
 				continue
 			}
@@ -480,6 +510,11 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				}
 			} else if cmd.Op != "account_usage" && cmd.Op != "prompt_navigation" {
 				visible[cmd.ProjectID] = true
+			}
+			if cmd.Op == "live" && cmd.TaskState && !cmd.LocalOnly && h.taskSvc != nil {
+				cmd.changed = make(chan struct{}, 1)
+				cmd.merges = make(chan events.TaskEvent, 16)
+				cmd.resync = make(chan taskSortPreferences, 1)
 			}
 			subctx, stop := context.WithCancel(ctx)
 			subscription := &liveSubscription{stop: stop, command: cmd}
@@ -699,6 +734,12 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 	if h.broadcaster != nil {
 		if cmd.Op == "account_usage" {
 			tasks, err = h.broadcaster.SubscribeAccountUsage()
+		} else if cmd.changed != nil || cmd.LocalOnly {
+			scope := cmd.ProjectID
+			if models.IsAggregateProject(scope) {
+				scope = ""
+			}
+			tasks, err = h.broadcaster.SubscribeTaskView(scope)
 		} else if models.IsAggregateProject(cmd.ProjectID) {
 			tasks, err = h.broadcaster.Subscribe()
 		} else {
@@ -736,8 +777,17 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 		defer h.fileChangeBroadcaster.Unsubscribe(files)
 		fileMissed = h.fileChangeBroadcaster.Missed(files)
 	}
-	if !send(liveFrame{Event: "subscribed"}) {
+	subscribed := liveFrame{Event: "subscribed"}
+	if cmd.changed != nil {
+		subscribed.Data = map[string]bool{"task_state": true}
+	}
+	if !send(subscribed) {
 		return
+	}
+	if cmd.changed != nil {
+		worker, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go h.streamTasks(worker, cmd, send)
 	}
 	for {
 		select {
@@ -750,6 +800,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				reload()
 			}
 		case members = <-reloaded:
+			cmd.invalidateTasks("task_scope")
 			reloading = false
 			if stale {
 				stale = false
@@ -757,6 +808,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			}
 		case <-taskMissed:
 			discardLiveBacklog(tasks)
+			cmd.invalidateTasks("task_loss")
 			if !send(liveFrame{Event: "reconcile"}) {
 				return
 			}
@@ -778,6 +830,21 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				continue
 			}
 			if (ev.Type == events.AccountUsageUpdated && cmd.Op != "account_usage") || (models.IsSharedProjectID(cmd.ProjectID) && !members[ev.ProjectID]) {
+				continue
+			}
+			if ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx) {
+				if ev.Type == events.TaskMerged && cmd.merges != nil {
+					select {
+					case cmd.merges <- ev:
+						continue
+					case <-ctx.Done():
+						return
+					default:
+					} // On overflow keep the ordinary notification path.
+				}
+				cmd.invalidateTasks(string(ev.Type))
+			}
+			if ev.Type == events.TaskProjectionChanged && !cmd.LocalOnly {
 				continue
 			}
 			if !send(liveFrame{Event: string(ev.Type), Data: ev}) {

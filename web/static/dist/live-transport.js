@@ -3,6 +3,108 @@
 (function () {
     'use strict';
     if (window.openVibelyLive) return;
+    // All task surfaces consume a single ordered projection. Remote task IDs
+    // already carry the server prefix used by navigation and mutations.
+    const views = new WeakMap();
+    const taskState = window.openVibelyTasks = {
+        enabled: false, scope: '', sequence: 0, tasks: new Map(),
+        begin(scope, enabled) {
+            if (scope !== this.scope || !enabled) this.tasks.clear();
+            this.enabled = enabled;
+            this.scope = scope;
+            this.sequence = 0;
+        },
+        accept(patch) {
+            if (!this.enabled || patch.scope !== this.scope || patch.sequence <= this.sequence) return;
+            if (!patch.snapshot && (!this.sequence || patch.sequence !== this.sequence + 1)) {
+                this.refresh();
+                return;
+            }
+            // A restarted owner can reset its read counter. Request a baseline
+            // before accepting its new epoch, including its layout and toasts.
+            if (!patch.snapshot && Object.entries(patch.tasks).some(([id, task]) =>
+                task.revision && this.tasks.get(id)?.revision > task.revision)) {
+                this.refresh();
+                return;
+            }
+            if (patch.snapshot) this.tasks.clear();
+            for (const id of patch.removed || []) this.tasks.delete(id);
+            for (const [id, task] of Object.entries(patch.tasks)) {
+                this.tasks.set(id, task);
+            }
+            if (patch.list) this.row = patch.list;
+            if (patch.board) this.card = patch.board;
+            this.sequence = patch.sequence;
+            window.dispatchEvent(new CustomEvent('live-task-state', {detail:patch}));
+        },
+        refresh() {
+            if (!this.enabled) return;
+            const entry = window._sidebarSSE;
+            if (entry) send({...entry.command, op:'refresh_tasks'});
+        },
+        // The server sends new slot order only when layout changes. For an
+        // ordinary edit, replace just the affected fragment (row + menu, or card).
+        render(root, field) {
+            if (!this.enabled || !this.sequence || !root) return false;
+            const html = this[field], prior = views.get(root);
+            const layoutChanged = prior?.html !== html || !root.children.length ||
+                Array.from(prior.slots.values()).some(slot => !root.contains(slot.nodes[0]));
+            const slots = layoutChanged ? new Map() : prior.slots;
+            const parse = text => {
+                const template = document.createElement('template');
+                template.innerHTML = text;
+                return template.content;
+            };
+            const inserted = [];
+            function create(id, text) {
+                const fragment = parse(text);
+                const nodes = Array.from(fragment.children);
+                slots.set(id, {text, nodes});
+                inserted.push(...nodes);
+                return nodes;
+            }
+            if (layoutChanged) {
+                const fragment = parse(html);
+                const body = field === 'card' ? fragment.firstElementChild : fragment;
+                const scroll = Array.from(root.querySelectorAll('.category-drop-zone, .kanban-column, .kanban-queue, [data-status]'), el => el.scrollTop);
+                for (const slot of body.querySelectorAll('template[data-task-slot]')) {
+                    const id = slot.dataset.taskSlot, text = this.tasks.get(id)?.[field];
+                    if (!text) { slot.remove(); continue; }
+                    const old = prior?.slots.get(id);
+                    if (old?.text === text && old.nodes.every(node => root.contains(node))) {
+                        slots.set(id, old);
+                        slot.replaceWith(...old.nodes);
+                    } else slot.replaceWith(...create(id, text));
+                }
+                root.replaceChildren(...Array.from(body.childNodes));
+                root.querySelectorAll('.category-drop-zone, .kanban-column, .kanban-queue, [data-status]').forEach((el,i) => { if (scroll[i]) el.scrollTop = scroll[i]; });
+                views.set(root, {html, slots});
+                window.htmx?.process(root);
+            } else {
+                for (const [id, old] of slots) {
+                    const text = this.tasks.get(id)?.[field];
+                    if (!text || old.text === text) continue;
+                    old.nodes[0].before(...create(id, text));
+                    old.nodes.forEach(node => node.remove());
+                }
+                inserted.forEach(el => window.htmx?.process(el));
+            }
+            return layoutChanged || inserted.length > 0;
+        }
+    };
+    const sortOptions = {};
+    document.addEventListener('htmx:afterRequest', event => {
+        const cfg = event.detail?.requestConfig;
+        if (!event.detail?.successful || !cfg || cfg.verb === 'get') return;
+        const url = new URL(cfg.path, location.href);
+        const sort = /^\/tasks\/(backlog|completed)\/sort$/.exec(url.pathname);
+        if (sort) {
+            const name = sort[1] + '_sort';
+            sortOptions[name] = url.searchParams.get('sort');
+            if (window._sidebarSSE) window._sidebarSSE.command[name] = sortOptions[name];
+            taskState.refresh();
+        }
+    });
     var socket = null, nextID = 0, connected = false;
     var connectionRetry = window.openVibelyRetry(connect, {initialDelay:250, jitter:250});
     var subscriptions = new Map();
@@ -95,6 +197,7 @@
             }
             if (frame.event === 'servers_changed') window.dispatchEvent(new CustomEvent('openvibely-servers-changed'));
             if (frame.event === 'reconcile' || frame.event === 'servers_changed') {
+                taskState.refresh();
                 // Only sent after notification loss. Renew computer subscriptions
                 // to receive authorized snapshots over this socket, not HTTP.
                 if (frame.event === 'reconcile') subscriptions.forEach(function (entry, id) {
@@ -114,7 +217,12 @@
                 entry.retry.fail();
                 return;
             }
+            if (frame.event === 'task_state') {
+                if (entry === window._sidebarSSE) taskState.accept(frame.data);
+                return;
+            }
             if (frame.event === 'subscribed') {
+                if (entry === window._sidebarSSE) taskState.begin(entry.command.project_id, !!frame.data?.task_state);
                 // Computer admission precedes its fallible status read. Wait for the snapshot.
                 if (entry.command.op !== 'computer') entry.retry.success();
                 notify(entry, 'open', ''); return;
@@ -138,6 +246,10 @@
                 return;
             }
             if (frame.event === 'done' || frame.event === 'error') {
+                if (entry === window._sidebarSSE && taskState.enabled) {
+                    taskState.begin('', false);
+                    document.querySelectorAll('#task-list-groups, #kanban-board').forEach(el => el.replaceChildren());
+                }
                 subscriptions.delete(frame.id);
                 entry.retry.dispose();
                 entry.readyState = 2;
@@ -228,7 +340,7 @@
         live: function (projectID, taskID, handlers) {
             // Notification scope is independent of execution subscriptions, which
             // may stay live in the thread snapshot owner after navigation.
-            return subscribe({op: 'live', project_id: projectID, task_id: taskID || ''}, handlers);
+            return subscribe({op: 'live', project_id: projectID, task_id: taskID || '', ...(handlers?.taskState ? {task_state:true, ...sortOptions} : {})}, handlers);
         }
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { connectionRetry.start(); }, {once: true});
