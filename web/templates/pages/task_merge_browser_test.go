@@ -18,7 +18,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"local-response-first", "remote-event-first", "peer", "reconnect"} {
+	for _, scenario := range []string{"local-response-first", "remote-event-first", "peer", "reconnect", "late-action"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -34,7 +34,8 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			events := make(chan string, 8)
 			event := fmt.Sprintf(`{"type":"task_merged","task_id":%q,"project_id":%q,"status":"completed","merge":{"method":"ff","target_branch":"main","files":2,"insertions":3,"deletions":0,"token":"one"}}`, id, project.ID)
 			var gets, posts atomic.Int32
-			var merged atomic.Bool
+			var merged, holdAction atomic.Bool
+			actionStarted := make(chan struct{})
 			release := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
@@ -69,6 +70,16 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				case base + "/changes":
 					gets.Add(1)
 					component = ComposerChangesAction(task, nil, false, false)
+					if holdAction.Swap(false) {
+						close(actionStarted)
+						select {
+						case <-release:
+						case <-ctx.Done():
+							return
+						case <-time.After(6 * time.Second):
+							t.Error("action response was never released")
+						}
+					}
 				case base + "/worktree/action-settings":
 					fmt.Fprint(w, `{"preferences":{"mode":"local","method":"ff","local_branch":"main"},"local_branches":["main"]}`)
 					return
@@ -105,6 +116,33 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				b.evaluate(`window.mergeToasts=[];const originalToast=window.showToast;window.showToast=(message,...args)=>{mergeToasts.push(message);originalToast(message,...args)};document.querySelector('#task-message-input').value='keep draft';document.addEventListener('htmx:afterRequest',e=>{if(e.detail.requestConfig.path.includes('/worktree/merge'))window.mergeHTTP=e.detail.xhr.status});'ok'`)
 				time.Sleep(650 * time.Millisecond)
 				before := gets.Load()
+				if scenario == "late-action" {
+					holdAction.Store(true)
+					b.evaluate(`const host=document.getElementById('composer-changes-action');
+                        host.addEventListener('htmx:afterRequest',()=>window.actionReturned=true,{once:true});
+                        htmx.trigger(host,'composer-actions-refresh');'ok'`)
+					select {
+					case <-actionStarted:
+					case <-time.After(3 * time.Second):
+						t.Fatal("action request never started")
+					}
+					merged.Store(true)
+					events <- event
+					b.waitFor("broadcast removed action", `String(!host.querySelector('[data-changes-primary]'))`, "true")
+					close(release)
+					b.waitFor("old response finished", `String(window.actionReturned)`, "true")
+					if b.evaluate(`String(!!host.querySelector('[data-changes-primary]'))`) != "false" {
+						t.Fatal("pre-merge response restored the action")
+					}
+					// New changes make the task mergeable again.
+					merged.Store(false)
+					b.evaluate(`htmx.trigger(host,'composer-actions-refresh');'ok'`)
+					b.waitFor("fresh action accepted", `String(!!host.querySelector('[data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
+					if gets.Load() != before+2 || posts.Load() != 0 {
+						t.Errorf("unexpected traffic: %d GETs, %d POSTs", gets.Load()-before, posts.Load())
+					}
+					return
+				}
 				if scenario == "reconnect" {
 					merged.Store(true)
 					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)

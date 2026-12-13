@@ -279,6 +279,19 @@ templ TaskWorkspaceScript() {
             if (config && config.verb === 'post' && config.path.indexOf('/tasks/'+taskID+'/worktree/')===0) refreshComposerActions();
         });
 		var lastMerge = null;
+        // A merge can invalidate composer HTML while its request is in flight.
+        var actionMerges = new WeakMap();
+        on(root, 'htmx:beforeRequest', function(event) {
+            if (event.target.id === 'composer-changes-action') {
+                actionMerges.set(event.detail.xhr, lastMerge);
+            }
+        });
+        on(root, 'htmx:beforeSwap', function(event) {
+            var xhr = event.detail.xhr;
+            if (actionMerges.has(xhr) && actionMerges.get(xhr) !== lastMerge) {
+                event.detail.shouldSwap = false;
+            }
+        });
         on(window, 'task-merged', function(event) {
             var data = event.detail;
             if (data.task_id !== taskID || !root.isConnected) return;
