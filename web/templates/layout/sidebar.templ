@@ -642,6 +642,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         // The source can disappear before HTMX finishes, including on a live merge.
                         xhr.addEventListener('loadend', () => completeMergeRequest(id, xhr), {once:true});
                     });
+                    window.addEventListener('live-task-state', () => pendingMerges.forEach((_, id) => lockMergeMenus(id)));
                     window.addEventListener('task-merged', event => finishMerge(event.detail.task_id, true));
                     document.addEventListener('htmx:afterRequest', function(event) {
                         if (event.detail.xhr?.status !== 204) return;
@@ -677,6 +678,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     }
                     window.acceptMergeRevision = acceptMergeRevision;
                     document.addEventListener('openvibelyMerge', event => applyMerge(event.detail));
+                    window.addEventListener('live-task-state', event => event.detail.merges?.forEach(applyMerge));
                     function applyMerge(data) {
                         const merge = data.merge;
                         if (!data.task_id || !data.project_id || !merge?.token || !merge.target_branch) return;
@@ -692,18 +694,20 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         showMergeToast(data, key);
                     }
                     function updateMergedTask(data) {
-                        const id = CSS.escape(data.task_id);
-                        const card = document.getElementById('task-' + data.task_id);
-                        const row = document.querySelector('[data-task-list-row="'+id+'"]');
-                        for (const item of [card, row]) {
-                            if (!item) continue;
-                            item.dataset.taskMerge = 'merged';
-                            const icon = item.querySelector('[data-task-state-icon]');
-                            if (icon && item.dataset.taskStatus === 'completed') {
-                                icon.replaceWith(document.getElementById('merged-task-icon').content.cloneNode(true));
+                        if (!window.openVibelyTasks?.enabled) {
+                            const id = CSS.escape(data.task_id);
+                            const card = document.getElementById('task-' + data.task_id);
+                            const row = document.querySelector('[data-task-list-row="'+id+'"]');
+                            for (const item of [card, row]) {
+                                if (!item) continue;
+                                item.dataset.taskMerge = 'merged';
+                                const icon = item.querySelector('[data-task-state-icon]');
+                                if (icon && item.dataset.taskStatus === 'completed') {
+                                    icon.replaceWith(document.getElementById('merged-task-icon').content.cloneNode(true));
+                                }
                             }
+                            if (card) window.kanbanRefresh?.();
                         }
-                        if (card) window.kanbanRefresh?.();
                         window.dispatchEvent(new CustomEvent('task-merged', {detail:data}));
                     }
                     function showMergeToast(data, key) {
@@ -801,6 +805,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						}
 
 						var liveSSEHandlers = {
+                                taskState: true,
 								onopen: function() {
 									mergeLive = true;
                                     console.log('[SSE-Live] Connected to shared live events');

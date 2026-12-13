@@ -89,6 +89,22 @@ templ TaskListPanelContentWithProjects(projectID string, groups []TaskListGroup,
 			<div class="task-list-scroll-wrap">
             <div class="task-list-rows">
 			for i, task := range group.Tasks {
+                @taskstate.Fragment(task.ID, taskListEntry(projectID, task, i, names, menus))
+			}
+            </div>
+            <div class="task-list-scroll-rail" aria-hidden="true"><div class="task-list-scroll-thumb"></div></div>
+            </div>
+			if len(group.Tasks) > 3 {
+				<button type="button" class="task-list-more" data-task-list-more={ strconv.Itoa(len(group.Tasks)) }>Show more</button>
+                <button type="button" class="task-list-browse-controls task-list-done">
+                    <span>Show less</span>
+                </button>
+			}
+		</details>
+	}
+}
+
+templ taskListEntry(projectID string, task models.Task, i int, names map[string]string, menus []map[string]templ.Component) {
 				<a
 					class="task-list-row"
 					data-task-list-row={ task.ID }
@@ -125,18 +141,6 @@ templ TaskListPanelContentWithProjects(projectID string, groups []TaskListGroup,
                         @menus[0][task.ID]
                     }
                 </template>
-			}
-            </div>
-            <div class="task-list-scroll-rail" aria-hidden="true"><div class="task-list-scroll-thumb"></div></div>
-            </div>
-			if len(group.Tasks) > 3 {
-				<button type="button" class="task-list-more" data-task-list-more={ strconv.Itoa(len(group.Tasks)) }>Show more</button>
-                <button type="button" class="task-list-browse-controls task-list-done">
-                    <span>Show less</span>
-                </button>
-			}
-		</details>
-	}
 }
 
 templ TaskListPanel(currentProjectID string) {
@@ -156,7 +160,7 @@ templ TaskListPanel(currentProjectID string) {
 		<div
 			id="task-list-groups"
 			hx-get={ fmt.Sprintf("/tasks/sidebar?project_id=%s", currentProjectID) }
-			hx-trigger="load, taskListRefresh from:body"
+			hx-trigger="taskListRefresh from:body"
 			hx-swap="innerHTML"
 			hx-sync="this:queue last"
 			hx-push-url="false"
@@ -1328,7 +1332,41 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
             });
 
 			var refreshTimer = null, refreshAt = 0;
-			function refreshSoon(delay) {
+			function renderLiveList() {
+                const state = window.openVibelyTasks;
+                if (!state?.enabled || !state.sequence || state.scope !== currentProjectID()) return;
+                if (pressing || rowDrag || rowMovePending) { deferredRefresh = true; return; }
+                const openID = taskContextMenuOpen() && contextRow?.dataset.taskListRow;
+                const focus = document.activeElement?.closest('[data-task-list-row]')?.dataset.taskListRow;
+                groups.querySelectorAll('.task-list-group[data-browsing] .task-list-rows').forEach(rows => {
+                    browseScroll[taskListGroupKey(rows.closest('.task-list-group'))] = rows.scrollTop;
+                });
+                if (!state.render(groups, 'row')) return;
+                hideHoverCard();
+                restoreGroups(); filter(); syncActiveRow();
+                const row = id => groups.querySelector('[data-task-list-row="'+CSS.escape(id)+'"]');
+                if (focus) row(focus)?.focus({preventScroll:true});
+                if (openID && !groups.contains(contextRow)) {
+                    contextRow = row(openID);
+                    if (!contextRow) { closeTaskContextMenu(false); return; }
+                    contextMenu.__openVibelyMenuReturnFocus = contextRow;
+                    const menu = contextMenu.querySelector('ul');
+                    menu.replaceChildren(contextRow.nextElementSibling.content.cloneNode(true));
+                    scopeTaskMenuLinks(menu);
+                    htmx.process(menu);
+                }
+            }
+            window.addEventListener('live-task-state', renderLiveList);
+            // An offline transport or a legacy server may never negotiate snapshots.
+            setTimeout(function() {
+                if (!window.openVibelyTasks?.enabled && !groups.children.length && groups.isConnected) refreshSoon(0);
+            }, window.openVibelyTasks ? 1200 : 0);
+            // A previous server version may not negotiate task_state.
+            groups.addEventListener('htmx:beforeRequest', event => {
+                if (event.detail.elt === groups && window.openVibelyTasks?.enabled) event.preventDefault();
+            });
+            function refreshSoon(delay) {
+                if (window.openVibelyTasks?.enabled) { renderLiveList(); return; }
 				var at = Date.now() + delay;
 				if (refreshTimer && refreshAt <= at) return;
 				clearTimeout(refreshTimer);
@@ -1343,6 +1381,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 if (!data || !data.task_id) return;
                 var id = data.task_id;
                 if (contextRow && contextRow.dataset.taskListRow === id) closeTaskContextMenu(false);
+                if (!window.openVibelyTasks?.enabled) {
                 groups.querySelectorAll('[data-task-list-row]').forEach(function(row) {
                     if (row.dataset.taskListRow !== id) return;
                     var template = row.nextElementSibling;
@@ -1355,6 +1394,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 if (card && card.closest('#kanban-board')) htmx.remove(card);
                 // Reconcile counts and empty groups without waiting for the live stream.
                 refreshSoon(0);
+                }
                 var cache = window.openVibelyThreadCache;
                 if (cache) cache.pages.forEach(function(page, key) {
                     if (page.threadKey === cache.threadKey(data.project_id, id)) cache.pages.delete(key);
@@ -1378,15 +1418,17 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 			window.addEventListener('sse-task-event', function(e) {
 				var data = e.detail || {};
                 if (data.type === 'task_deleted') { applyTaskDeletion(data); return; }
+                if (window.openVibelyTasks?.enabled) return;
 				if (listEvents.indexOf(data.type) === -1) return;
 				if (data.project_id && !window.openVibelyProjectInScope(data.project_id, currentProjectID())) return;
 				refreshSoon(data.task_moved ? 0 : 300);
 			});
-			window.addEventListener('sse-live-connected', function() { refreshSoon(300); });
+			window.addEventListener('sse-live-connected', function() { refreshSoon(groups.children.length ? 300 : 0); });
 
 			document.body.addEventListener('htmx:afterRequest', function(e) {
 				var cfg = e.detail && e.detail.requestConfig;
-				if (!cfg || !e.detail.successful || cfg.verb === 'get' || e.detail.target === groups) return;
+				if (window.openVibelyTasks?.enabled) return;
+                if (!cfg || !e.detail.successful || cfg.verb === 'get' || e.detail.target === groups) return;
 				if (!/^\/(tasks|thread-inputs|executions)\b/.test(cfg.path || '')) return;
 				refreshSoon(150);
 				setTimeout(function() { refreshSoon(0); }, 1500);
@@ -1437,6 +1479,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 listHTMLNormalized = true;
             }
             window.addEventListener('task-merged', function(event) {
+                if (window.openVibelyTasks?.enabled) return;
                 const {task_id: taskID, status} = event.detail;
                 const update = {state: 'merged', status};
                 setListIcon(groups, taskID, update);
@@ -1470,6 +1513,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 			document.body.addEventListener('htmx:beforeSwap', function(e) {
 				// Actions also target the list with swap:none; only list refreshes carry list HTML.
 				if (e.detail.target !== groups || e.detail.elt !== groups) return;
+                if (window.openVibelyTasks?.enabled) { e.detail.shouldSwap = false; return; }
 				if (pressing || rowDrag || rowMovePending || taskContextMenuOpen()) { e.detail.shouldSwap = false; deferredRefresh = true; return; }
                 deferredRefresh = false;
                 const icons = iconsDuringRefresh.get(e.detail.xhr);
@@ -1520,7 +1564,8 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				if (!pid || pid === currentProjectID()) return;
 				clearTimeout(refreshTimer); refreshTimer = null;
 				groups.setAttribute('hx-get', '/tasks/sidebar?project_id=' + encodeURIComponent(pid));
-				if (window.htmx) { htmx.process(groups); htmx.trigger(groups, 'taskListRefresh'); }
+				if (window.openVibelyTasks?.enabled) renderLiveList();
+                else if (window.htmx) { htmx.process(groups); htmx.trigger(groups, 'taskListRefresh'); }
 			}
 			document.addEventListener('change', function(e) { if (e.target && e.target.id === 'project-selector') syncProject(); });
 			document.body.addEventListener('htmx:pushedIntoHistory', syncProject);

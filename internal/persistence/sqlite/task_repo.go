@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -157,7 +158,7 @@ const taskSelectColumnsWithGoal = `t.id, t.project_id, t.title, t.category, t.pr
 				EXISTS(SELECT 1 FROM task_goals g WHERE g.task_id = t.id AND g.status = 'achieved') AS goal_met,
 				EXISTS(SELECT 1 FROM task_pull_requests pr WHERE pr.task_id = t.id AND lower(trim(pr.pr_state)) = 'open') AS has_open_pull_request,
 				0 AS automation_capacity_queued,
-				0 AS worker_capacity_queued,
+				0 AS worker_capacity_queued, '' AS board_execution_id,
 				t.created_at, t.updated_at, t.completed_at`
 
 const BoardPromptPreviewCodePoints = 300
@@ -171,6 +172,7 @@ var taskBoardSelectColumnsWithGoal = fmt.Sprintf(`t.id, t.project_id, t.title, t
 					WHERE d.task_id = t.id AND d.execution_id IS NULL AND d.status IN ('pending', 'processing', 'submitted')) AS automation_capacity_queued,
 					(t.status = 'running' AND EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.status = 'queued' AND e.is_followup = 0 AND e.dispatch_id IS NULL)
 						AND NOT EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.status = 'running')) AS worker_capacity_queued,
+                COALESCE((SELECT e.id FROM executions e WHERE e.task_id=t.id ORDER BY e.started_at DESC,e.rowid DESC LIMIT 1),'') AS board_execution_id,
 				t.created_at, t.updated_at, t.completed_at`, BoardPromptPreviewCodePoints)
 
 // taskReferenceSelectColumns contains only fields needed to resolve a terminal
@@ -569,10 +571,17 @@ func (r *TaskRepo) ListByProjectWithCategorySorts(ctx context.Context, projectID
 	return r.listByProjectWithCategorySorts(ctx, taskSelectColumnsWithGoal, projectID, category, backlogSort, completedSort)
 }
 
+var boardReads atomic.Uint64
+
 // ListBoardByProjectWithCategorySorts returns the complete task metadata needed by
 // Kanban cards while projecting Prompt to a bounded Unicode-safe preview.
 func (r *TaskRepo) ListBoardByProjectWithCategorySorts(ctx context.Context, projectID string, category string, backlogSort string, completedSort string) ([]models.Task, error) {
-	return r.listByProjectWithCategorySorts(ctx, taskBoardSelectColumnsWithGoal, projectID, category, backlogSort, completedSort)
+	revision := boardReads.Add(1)
+	tasks, err := r.listByProjectWithCategorySorts(ctx, taskBoardSelectColumnsWithGoal, projectID, category, backlogSort, completedSort)
+	for i := range tasks {
+		tasks[i].BoardRevision = revision
+	}
+	return tasks, err
 }
 
 // ListTaskReferences returns the complete compact task reference catalog for one
@@ -640,7 +649,7 @@ func (r *TaskRepo) listByProjectWithCategorySorts(ctx context.Context, selectCol
 	for rows.Next() {
 		var t models.Task
 		if err := rows.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Category,
-			&t.Priority, &t.Status, &t.Prompt, &t.AgentID, &t.AgentDefinitionID, &t.Tag, &t.DisplayOrder, &t.ParentTaskID, &t.ChainConfig, &t.SwarmRole, &t.SwarmStatus, &t.SwarmConfig, &t.SwarmSequence, &t.WorktreePath, &t.WorktreeBranch, &t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.MergeTargetBranch, &t.MergeStatus, &t.BaseBranch, &t.BaseCommitSHA, &t.LineageDepth, &t.CreatedVia, &t.TelegramChatID, &t.HasGoal, &t.GoalMet, &t.HasOpenPullRequest, &t.AutomationCapacityQueued, &t.WorkerCapacityQueued, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt); err != nil {
+			&t.Priority, &t.Status, &t.Prompt, &t.AgentID, &t.AgentDefinitionID, &t.Tag, &t.DisplayOrder, &t.ParentTaskID, &t.ChainConfig, &t.SwarmRole, &t.SwarmStatus, &t.SwarmConfig, &t.SwarmSequence, &t.WorktreePath, &t.WorktreeBranch, &t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.MergeTargetBranch, &t.MergeStatus, &t.BaseBranch, &t.BaseCommitSHA, &t.LineageDepth, &t.CreatedVia, &t.TelegramChatID, &t.HasGoal, &t.GoalMet, &t.HasOpenPullRequest, &t.AutomationCapacityQueued, &t.WorkerCapacityQueued, &t.BoardExecutionID, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt); err != nil {
 			return nil, fmt.Errorf("scanning task: %w", err)
 		}
 		tasks = append(tasks, t)
@@ -781,6 +790,7 @@ func (r *TaskRepo) Create(ctx context.Context, t *models.Task) error {
 	})
 	if err == nil {
 		r.publishFirstPlannerParent(ctx)
+		r.invalidateBoard(ctx, t.ID)
 	}
 	return err
 }
@@ -823,6 +833,7 @@ func (r *TaskRepo) CreateWithGoalAndCallback(ctx context.Context, t *models.Task
 	})
 	if err == nil {
 		r.publishFirstPlannerParent(ctx)
+		r.invalidateBoard(ctx, t.ID)
 	}
 	return err
 }
@@ -992,6 +1003,17 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 	return nil
 }
 
+// Resolve the project after commit rather than trusting caller-supplied project IDs.
+func (r *TaskRepo) invalidateBoard(ctx context.Context, id string) {
+	if r.broadcaster == nil {
+		return
+	}
+	var project string
+	if err := r.db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=? AND category NOT IN ('chat','page_chat')`, id).Scan(&project); err == nil {
+		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id})
+	}
+}
+
 // UpdateDetailProperty changes only the selected metadata column, never execution state.
 func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value string) error {
 	var query string
@@ -1014,6 +1036,9 @@ func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value st
 		return fmt.Errorf("unsupported task property %q", field)
 	}
 	_, err := execBoundSQLite(ctx, r.db, query, value, id)
+	if err == nil {
+		r.invalidateBoard(ctx, id)
+	}
 	return err
 }
 
@@ -1027,7 +1052,12 @@ func (r *TaskRepo) UpdatePreservingTitle(ctx context.Context, t *models.Task) er
 	return r.updateTask(ctx, t, false)
 }
 
-func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle bool) error {
+func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle bool) (result error) {
+	defer func() {
+		if result == nil {
+			r.invalidateBoard(ctx, t.ID)
+		}
+	}()
 	apply := func(exec func(context.Context, string, ...interface{}) (sql.Result, error)) error {
 		autoMerge := 0
 		if t.AutoMerge {
@@ -2393,7 +2423,15 @@ func isTaskDeletionUploadSessionID(sessionID string) bool {
 	return true
 }
 
-func (r *TaskRepo) Delete(ctx context.Context, id string) error {
+func (r *TaskRepo) Delete(ctx context.Context, id string) (result error) {
+	var project string
+	if r.broadcaster != nil {
+		defer func() {
+			if result == nil && project != "" {
+				r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project})
+			}
+		}()
+	}
 	if _, slack := models.SlackIngressIdentityFromContext(ctx); slack {
 		err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 			if err := authorizeSlackTaskMutation(ctx, tx, id); err != nil {
@@ -2402,6 +2440,9 @@ func (r *TaskRepo) Delete(ctx context.Context, id string) error {
 			if err := auditSlackTaskDeletion(ctx, tx, id); err != nil {
 				return err
 			}
+			if r.broadcaster != nil {
+				_ = tx.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, id).Scan(&project)
+			}
 			_, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE id=?`, id)
 			return err
 		})
@@ -2409,6 +2450,9 @@ func (r *TaskRepo) Delete(ctx context.Context, id string) error {
 			requestDeletionCleanup(r.db)
 		}
 		return err
+	}
+	if r.broadcaster != nil {
+		_ = r.db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, id).Scan(&project)
 	}
 	_, err := execTaskDeletion(ctx, r.db, `DELETE FROM tasks WHERE id = ?`, id)
 	if err != nil {
@@ -2840,6 +2884,9 @@ func (r *TaskRepo) MoveCompletedActiveToCompleted(ctx context.Context, projectID
 	if err != nil {
 		return 0, fmt.Errorf("getting rows affected: %w", err)
 	}
+	if rows > 0 && r.broadcaster != nil {
+		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: projectID})
+	}
 	return int(rows), nil
 }
 
@@ -2879,6 +2926,9 @@ func (r *TaskRepo) DeleteAllCompleted(ctx context.Context, projectID string) (in
 	if err != nil {
 		return 0, fmt.Errorf("getting rows affected: %w", err)
 	}
+	if rows > 0 && r.broadcaster != nil {
+		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: projectID})
+	}
 	return int(rows), nil
 }
 
@@ -2893,6 +2943,9 @@ func (r *TaskRepo) DeleteAllBacklog(ctx context.Context, projectID string) (int,
 	rows, err := result.RowsAffected()
 	if err != nil {
 		return 0, fmt.Errorf("getting rows affected: %w", err)
+	}
+	if rows > 0 && r.broadcaster != nil {
+		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: projectID})
 	}
 	return int(rows), nil
 }
@@ -3234,6 +3287,7 @@ func (r *TaskRepo) UpdateWorktreeInfo(ctx context.Context, id, worktreePath, bra
 	if err != nil {
 		return fmt.Errorf("updating worktree info: %w", err)
 	}
+	r.invalidateBoard(ctx, id)
 	return nil
 }
 
@@ -3245,6 +3299,7 @@ func (r *TaskRepo) UpdateMergeStatus(ctx context.Context, id string, status mode
 	if err != nil {
 		return fmt.Errorf("updating merge status: %w", err)
 	}
+	r.invalidateBoard(ctx, id)
 	return nil
 }
 
@@ -3292,6 +3347,9 @@ func (r *TaskRepo) ClearActiveMergeConflictOwner(ctx context.Context, taskID str
 // preserve independently configured automatic merge flags, including concurrent edits.
 func (r *TaskRepo) UpdateMergeTargetBranch(ctx context.Context, id, targetBranch string) error {
 	_, err := execBoundSQLite(ctx, r.db, `UPDATE tasks SET merge_target_branch = ?, updated_at = datetime('now') WHERE id = ?`, targetBranch, id)
+	if err == nil {
+		r.invalidateBoard(ctx, id)
+	}
 	return err
 }
 
@@ -3303,7 +3361,12 @@ func (r *TaskRepo) UpdateAutoMerge(ctx context.Context, id string, autoMerge boo
 
 // UpdateAutoMergeSettings updates both independent automatic merge settings.
 // A nil goal setting preserves its current value for backward-compatible callers.
-func (r *TaskRepo) UpdateAutoMergeSettings(ctx context.Context, id string, autoMerge bool, autoMergeOnGoalAchieved *bool, targetBranch string) error {
+func (r *TaskRepo) UpdateAutoMergeSettings(ctx context.Context, id string, autoMerge bool, autoMergeOnGoalAchieved *bool, targetBranch string) (result error) {
+	defer func() {
+		if result == nil {
+			r.invalidateBoard(ctx, id)
+		}
+	}()
 	apply := func(exec func(context.Context, string, ...interface{}) (sql.Result, error)) error {
 		am := 0
 		if autoMerge {
@@ -3362,6 +3425,7 @@ func (r *TaskRepo) ClearWorktreeInfo(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("clearing worktree info: %w", err)
 	}
+	r.invalidateBoard(ctx, id)
 	return nil
 }
 

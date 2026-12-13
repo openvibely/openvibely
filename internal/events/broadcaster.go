@@ -34,6 +34,7 @@ const (
 	TaskGoalEvaluated             TaskEventType = "task_goal_evaluated"
 	TaskGoalFollowupQueued        TaskEventType = "task_goal_followup_queued"
 	TaskMerged                    TaskEventType = "task_merged"
+	TaskProjectionChanged         TaskEventType = "task_projection_changed"
 	TaskBoardUpdated              TaskEventType = "task_board_updated"
 	TaskDeleted                   TaskEventType = "task_deleted"
 	MixtureProgress               TaskEventType = "mixture_progress"
@@ -129,12 +130,18 @@ func NewBroadcasterWithLimit(limit int) *Broadcaster {
 // Subscribe adds a new subscriber and returns a channel for receiving events.
 // Returns ErrMaxSubscribers if the subscriber limit has been reached.
 func (b *Broadcaster) Subscribe() (Subscriber, error) {
-	return b.core.Subscribe()
+	return b.SubscribeProject("")
 }
 
 // SubscribeProject adds a subscriber that receives events for one project.
 // Returns ErrMaxSubscribers if the subscriber limit has been reached.
 func (b *Broadcaster) SubscribeProject(projectID string) (Subscriber, error) {
+	return b.core.subscribeFiltered(projectID, func(ev TaskEvent) bool { return ev.Type != TaskProjectionChanged })
+}
+
+// SubscribeTaskView includes read invalidations for task-list subscribers and
+// peer relays. They are not lifecycle transitions for execution consumers.
+func (b *Broadcaster) SubscribeTaskView(projectID string) (Subscriber, error) {
 	return b.core.SubscribeScoped(projectID)
 }
 

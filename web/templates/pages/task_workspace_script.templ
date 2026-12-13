@@ -441,7 +441,7 @@ templ TaskWorkspaceScript() {
 				return response.json();
 			}).then(function(value) {
                 if (signal.aborted) return;
-                if (requestedTitleVersion === titleVersion) applyTitle(value.title);
+                if (requestedTitleVersion === titleVersion && !window.openVibelyTasks?.tasks.has(taskID)) applyTitle(value.title);
                 reviewComments = value.review_comments;
                 // A delayed merge can arrive during a newer follow-up summary. Keep the
                 // marker guard for events and HTTP acknowledgements from unversioned owners.
@@ -450,7 +450,7 @@ templ TaskWorkspaceScript() {
                 if ((requestedMerge === lastMerge || newerSummary) &&
                     window.acceptMergeRevision?.(taskID, value.merge_revision, value.merge_status === 'merged' ? value.merge_confirmation : '') !== false) {
                     if (value.merge_status === 'merged') confirmPendingMerge?.();
-                    if (newerSummary && value.status === 'completed' && value.merge_status === 'pending') {
+                    if (!window.openVibelyTasks?.enabled && newerSummary && value.status === 'completed' && value.merge_status === 'pending') {
                         window.restorePendingTaskIcon?.(taskID);
                     }
                     summary = value;
@@ -487,7 +487,37 @@ templ TaskWorkspaceScript() {
 			}
 		});
 		on(window, 'sse-file-change-event', invalidation);
-		on(window, 'sse-task-event', invalidation);
+		function syncExecutionStatus(task) {
+            const metrics = root.querySelector('#task-detail-metrics');
+            if (!metrics || !task) return;
+            metrics.dataset.taskStatus = task.status;
+            const badge = metrics.querySelector('[data-live-execution-status]');
+            if (badge) {
+                badge.className = 'ml-2 badge badge-sm ' + task.status_class;
+                badge.textContent = task.status_label;
+            }
+        }
+        // Metrics may refresh independently for elapsed time. Keep the execution
+        // label and the final-diff transition on the same accepted task state.
+        on(document, 'htmx:afterSwap', () => syncExecutionStatus(window.openVibelyTasks?.tasks.get(taskID)));
+        function applyLiveTask(task, merges) {
+            if (!task || !root.isConnected) return;
+            titleVersion++;
+            applyTitle(task.title);
+            // The board projection owns execution and merge state. Git-only
+            // data and eligibility still come from the detailed endpoints.
+            syncExecutionStatus(task);
+            if (task.merge_status === 'merged') {
+                window.ovChangesSplit?.syncMerged?.(changesContent);
+                clearChangesConflictControls();
+            }
+            if (!merges?.some(m => m.task_id === taskID)) scheduleSummary();
+        }
+        on(window, 'live-task-state', event => applyLiveTask(event.detail.tasks[taskID], event.detail.merges));
+        applyLiveTask(window.openVibelyTasks?.tasks.get(taskID));
+        on(window, 'sse-task-event', function(event) {
+            if (!window.openVibelyTasks?.enabled || event.detail?.type === 'task_files_changed') invalidation(event);
+        });
 		on(window, 'sse-live-connected', scheduleSummary);
 		on(document, 'htmx:afterSettle', function(event) {
 			var target = event.detail && event.detail.target;

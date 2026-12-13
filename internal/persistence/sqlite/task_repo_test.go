@@ -4107,6 +4107,10 @@ func TestTaskRepo_ListBoardByProjectWithCategorySorts_PreservesOrderingAndMetada
 			t.Fatalf("board task %d ID = %q, want ordered ID %q", i, boardTasks[i].ID, fullTasks[i].ID)
 		}
 		projected := boardTasks[i]
+		if projected.BoardRevision == 0 || projected.BoardRevision != boardTasks[0].BoardRevision {
+			t.Fatal("expected one owner revision per board read")
+		}
+		projected.BoardRevision = 0
 		projected.Prompt = fullTasks[i].Prompt
 		if !reflect.DeepEqual(projected, fullTasks[i]) {
 			t.Fatalf("board task %q metadata differs from full list\nboard: %#v\nfull: %#v", boardTasks[i].ID, projected, fullTasks[i])

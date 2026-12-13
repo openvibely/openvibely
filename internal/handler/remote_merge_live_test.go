@@ -66,6 +66,10 @@ func testRemoteLiveMerge(t *testing.T, mode string) {
 		require.Positive(t, summary["merge_revision"])
 		return int64(summary["merge_revision"].(float64))
 	}
+	_, nextState := watchTaskState(t, caller, projectID)
+	initial := nextState()
+	require.Equal(t, projectID, initial.Tasks[taskID].Project)
+	require.Positive(t, initial.Tasks[taskID].Revision)
 	before := checkSummary("1 file(s) changed (+1)", "")
 	peer, err := caller.broadcaster.SubscribeProject(projectID)
 	require.NoError(t, err)
@@ -98,6 +102,11 @@ func testRemoteLiveMerge(t *testing.T, mode string) {
 		}
 	}
 	own, forwarded := read(local), read(peer)
+	merged := nextState()
+	require.Equal(t, models.MergeStatusMerged, merged.Tasks[taskID].Merge)
+	require.Greater(t, merged.Tasks[taskID].Revision, initial.Tasks[taskID].Revision)
+	require.Len(t, merged.Merges, 1)
+	require.Equal(t, forwarded.Merge, merged.Merges[0].Merge)
 	require.NotEmpty(t, forwarded.Merge.ConfirmationKey)
 	require.Equal(t, forwarded.Merge.ConfirmationKey, res.Header().Get("X-OpenVibely-Merge-Token"))
 	require.Equal(t, strconv.FormatInt(forwarded.Merge.MergeRevision, 10), res.Header().Get("X-OpenVibely-Merge-Revision"))
@@ -127,4 +136,20 @@ func testRemoteLiveMerge(t *testing.T, mode string) {
 	require.NotEqual(t, 204, post().Code)
 	require.Empty(t, local)
 	require.Empty(t, peer)
+
+	// A remote-only invalidation must reach both views, without masquerading
+	// as a second merge or leaking an unprefixed task into All Projects.
+	_, nextAll := watchTaskState(t, caller, models.AllProjectsID)
+	all := nextAll()
+	require.Contains(t, all.Tasks, taskID)
+	require.NotContains(t, all.Tasks, task.ID)
+	updated, err := owner.taskRepo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	updated.Title = "Renamed on owner"
+	require.NoError(t, owner.taskRepo.Update(ctx, updated))
+	owner.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project.ID, TaskID: task.ID})
+	for _, patch := range []taskPatch{nextState(), nextAll()} {
+		require.Equal(t, updated.Title, patch.Tasks[taskID].Title)
+		require.Empty(t, patch.Merges)
+	}
 }
