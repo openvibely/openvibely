@@ -389,7 +389,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         if (window.openVibelyProjectTabsSync) window.openVibelyProjectTabsSync();
                         const fallback = (window.openVibelyIsAggregateProject(id) ? '/tasks' : '/chat') + '?project_id=' + encodeURIComponent(id);
                         try {
-                            try { await window.openVibelyNavigate(url, undefined, undefined, window.openVibelyIsAggregateProject(id) && url !== fallback); }
+                            try { await window.openVibelyNavigateProject(url, window.openVibelyIsAggregateProject(id) && url !== fallback); }
                             catch (error) {
                                 if (generation !== projectSwitchGeneration) return false;
                                 // A remembered remote item can fail while the aggregate
@@ -397,7 +397,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                                 // trapping the user on the previously selected tab.
                                 const unavailableAggregatePage = window.openVibelyIsAggregateProject(id) && (error.workspaceUnavailable || error.status >= 500 && error.status < 600);
                                 if ((!unavailableAggregatePage && ![404, 410].includes(error.status)) || url === fallback) throw error;
-                                await window.openVibelyNavigate(fallback);
+                                await window.openVibelyNavigateProject(fallback);
                             }
                             if (generation !== projectSwitchGeneration || new URLSearchParams(location.search).get('project_id') !== id) return false;
                             persistSelectedProject(id);
