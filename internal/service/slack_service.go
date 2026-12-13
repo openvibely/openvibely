@@ -1310,6 +1310,7 @@ func (s *SlackService) processIncomingMessageWithHandoff(parent context.Context,
 		}
 	}
 	runChannelChatIngress(ctx, channelChatIngressOptions{
+		PromoteQueued:   s.queuedTurnPromoter,
 		Platform:        "slack",
 		ProjectID:       projectID,
 		Message:         msg.Text,

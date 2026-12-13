@@ -19,13 +19,18 @@ func TestTaskThreadLiveEventsScript_PreservesStartBeforeTranscriptMount(t *testi
 	if err := TaskThreadLiveEventsScript("task-1").Render(context.Background(), &rendered); err != nil {
 		t.Fatal(err)
 	}
-	match := regexp.MustCompile(`(?s)<script[^>]*>(.*?)</script>`).FindStringSubmatch(rendered.String())
-	if len(match) != 2 {
+	matches := regexp.MustCompile(`(?s)<script[^>]*>(.*?)</script>`).FindAllStringSubmatch(rendered.String(), -1)
+	if len(matches) == 0 {
 		t.Fatal("missing live events script")
+	}
+	var source bytes.Buffer
+	for _, match := range matches {
+		source.WriteString(match[1])
+		source.WriteByte('\n')
 	}
 	script := `
 const assert = require('node:assert/strict');
-const source = ` + strconv.Quote(match[1]) + `;
+const source = ` + strconv.Quote(source.String()) + `;
 const listeners = () => ({addEventListener(){},removeEventListener(){}});
 global.window = listeners();
 const view = {getAttribute(name){return name==='data-task-id'?'task-1':''},setAttribute(){}};

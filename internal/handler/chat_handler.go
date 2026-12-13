@@ -253,7 +253,7 @@ func (h *Handler) ChatSend(c echo.Context) error {
 		return err
 	}
 	if q := out.Queued; q != nil {
-		return render(c, http.StatusOK, components.ChatQueuedInputRowOOB(q.ID, out.Message, "/chat/queued/"+q.ID+"/steer", q.AttachmentSessionID != "", q.AuthorName))
+		return render(c, http.StatusOK, components.ChatQueuedInputRowOOB(q.ID, out.Message, components.ChatQueuedSteerEndpoint(*q), q.AttachmentSessionID != "", q.RunExecutionID, q.AuthorName))
 	}
 	return render(c, http.StatusOK, templ.Join(components.ChatFollowupResponse(out.Message, out.Execution.ID, "chat-messages", "", false, out.Attachments, projectID, *out.Execution), components.ChatComposerActionButtonOOB("chat-form-primary-action", "/chat/stop?project_id="+projectID, true, out.Execution.ID)))
 }
@@ -310,14 +310,15 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 		return threadSendResult{}, echo.NewHTTPError(http.StatusInternalServerError, "failed to check chat queue")
 	}
 
-	if activeChatExec != nil {
+	queue := func(activeID string) (threadSendResult, error) {
 		if h.threadInputRepo == nil {
 			return threadSendResult{}, echo.NewHTTPError(http.StatusInternalServerError, "chat input queue is unavailable")
 		}
 		queued := &models.ThreadInput{
+			BindActiveTurn:      true,
 			Scope:               models.ThreadInputScopeChat,
 			ProjectID:           projectID,
-			RunExecutionID:      activeChatExec.ID,
+			RunExecutionID:      activeID,
 			AgentConfigID:       agent.ID,
 			ReasoningEffort:     agent.ReasoningEffort,
 			ServiceTier:         agent.EffectiveServiceTier(),
@@ -346,7 +347,11 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 				HasAttachments: queued.AttachmentSessionID != "",
 			})
 		}
+		h.promoteChatIfIdleAfterInsert(ctx, queued)
 		return threadSendResult{Queued: queued, Message: message}, nil
+	}
+	if activeChatExec != nil {
+		return queue(activeChatExec.ID)
 	}
 	// Create a task record for the chat message (required for execution tracking)
 	selectedAgentID := agent.ID
@@ -389,11 +394,15 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 		Status:        execStatus,
 		PromptSent:    message,
 	}
-	if err := h.execRepo.Create(ctx, exec); err != nil {
-		applog.Infof("[handler] ChatSend error creating execution: %v", err)
-		if delErr := h.taskRepo.Delete(ctx, task.ID); delErr != nil {
+	if err := h.execRepo.Create(persistence.WithChatAdmission(ctx, projectID), exec); err != nil {
+		if delErr := h.taskRepo.Delete(context.WithoutCancel(ctx), task.ID); delErr != nil {
 			applog.Infof("[handler] ChatSend error cleaning up chat task=%s after execution create failure: %v", task.ID, delErr)
 		}
+		var busy *persistence.ChatBusyError
+		if errors.As(err, &busy) {
+			return queue(busy.ActiveID)
+		}
+		applog.Infof("[handler] ChatSend error creating execution: %v", err)
 		if cleanupErr := h.cleanupUnpublishedPendingAttachmentSession(ctx, sessionID); cleanupErr != nil {
 			applog.Infof("[handler] ChatSend error cleaning unpublished attachment session %s after execution create failure: %v", sessionID, cleanupErr)
 		}
@@ -633,9 +642,7 @@ func (h *Handler) ChatPendingInputs(c echo.Context) error {
 			pendingInputs = inputs
 		}
 	}
-	return render(c, http.StatusOK, components.ChatComposerQueuedInputRows(pendingInputs, func(input models.ThreadInput) string {
-		return "/chat/queued/" + input.ID + "/steer"
-	}))
+	return render(c, http.StatusOK, components.ChatComposerQueuedInputRows(pendingInputs, components.ChatQueuedSteerEndpoint))
 }
 
 // isImageFile checks if a filename has a common image extension supported by Anthropic's API
