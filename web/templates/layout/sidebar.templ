@@ -588,19 +588,20 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         if(event.detail?.reconciliation)document.body.dispatchEvent(new CustomEvent('accountUsageUpdated'));
                     });
 
-					// Only opt into an empty merge response with a live subscription.
+					// Request the same merge confirmation over HTTP until subscribed.
                     let mergeLive = false;
                     window.addEventListener('live-transport-disconnected', () => { mergeLive = false; });
                     document.addEventListener('htmx:configRequest', function(event) {
                         const config = event.detail;
-                        if (mergeLive && config.verb === 'post' && /^\/tasks\/[^/]+\/worktree\/merge(?:\?|$)/.test(config.path)) {
-                            config.headers['X-OpenVibely-Live-Merge'] = '1';
+                        if (config.verb === 'post' && /^\/tasks\/[^/]+\/worktree\/merge(?:\?|$)/.test(config.path)) {
+                            config.headers['X-OpenVibely-Live-Merge'] = mergeLive ? '1' : '0';
                         }
                     });
 
                     // A merge is delivered to the subscribed project, including the
                     // window that requested it. Avoid generic task invalidation GETs.
                     const seenMerges = new Set();
+                    document.addEventListener('openvibelyMerge', event => applyMerge(event.detail));
                     function applyMerge(data) {
                         const merge = data.merge;
                         if (!data.task_id || !data.project_id || !merge?.token || !merge.target_branch) return;
