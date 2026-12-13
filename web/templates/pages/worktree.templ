@@ -185,8 +185,8 @@ templ changesToolbarActions(task *models.Task, taskPR *models.TaskPullRequest, l
 							</button>
 							<ul id="changes-actions-menu" popover="manual" class="ov-menu ov-menu-actions ov-menu-scroll menu w-52 max-w-[calc(100vw-2rem)]" style="position:fixed;inset:auto;margin:0;">
 
-									<li class="menu-title"><span>Conflict recovery</span></li>
-									<li>
+									<li data-changes-conflict class="menu-title"><span>Conflict recovery</span></li>
+									<li data-changes-conflict>
 										<button
 											type="button"
 											hx-post={ fmt.Sprintf("/tasks/%s/worktree/resolve", task.ID) }
@@ -198,7 +198,7 @@ templ changesToolbarActions(task *models.Task, taskPR *models.TaskPullRequest, l
 											AI Resolve Conflicts
 										</button>
 									</li>
-									<li>
+									<li data-changes-conflict>
 										<button
 											type="button"
 											hx-post={ fmt.Sprintf("/tasks/%s/worktree/abort", task.ID) }
