@@ -65,7 +65,7 @@ func TestPublicationRestartWithExpiredAttempt(t *testing.T) {
 	current, err := repo.GetByIDForProject(ctx, project.ID, a.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.AlertProcessingFailed, current.ProcessingState)
-	require.False(t, current.Publication.CanRetry())
+	require.False(t, current.CanRetryPublication())
 	require.Contains(t, current.ProcessingError, "unconfirmed")
 	require.Error(t, repo.ReleaseClaim(ctx, project.ID, a.ID, a.Claimant))
 	ids, err = repo.ReadyPublications(ctx, project.ID, b)

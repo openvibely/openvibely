@@ -164,6 +164,13 @@ type PublicationAttempt struct {
 	Retryable    bool       `json:"retryable,omitempty"`
 }
 
-func (p AlertPublication) CanRetry() bool {
-	return len(p.Attempts) > 0 && p.Attempts[len(p.Attempts)-1].Retryable
+// CanRetryPublication requires the current failure to belong to the last send.
+// Requeueing clears the claim, so a later invalid review cannot reuse it.
+func (a Alert) CanRetryPublication() bool {
+	if a.Publication == nil || a.DecisionState != AlertDecisionApproved || a.ProcessingState != AlertProcessingFailed || a.Claimant == "" || len(a.Publication.Attempts) == 0 {
+		return false
+	}
+	attempts := a.Publication.Attempts
+	last := attempts[len(attempts)-1]
+	return last.ID == a.Claimant && last.Finished != nil && last.Retryable && last.MessageID == "" && last.Error != "" && last.Error == a.ProcessingError
 }
