@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"merge-during-create", "merge-during-replace", "merge-during-newer-summary", "merge-during-older-summary", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "local-missed-event", "remote-event-first", "remote-late-ack", "remote-recovered-late-ack", "remote-stale-event", "connecting-stale-header", "connecting-current-header", "remote-current-event", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
+	for _, scenario := range []string{"merge-during-create", "merge-during-replace", "merge-during-newer-summary", "merge-during-older-summary", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "local-missed-event", "remote-event-first", "remote-late-ack", "remote-recovered-late-ack", "remote-stale-event", "connecting-stale-header", "remote-followup-before-ack", "connecting-followup-before-ack", "remote-ack-during-summary", "connecting-current-header", "remote-current-event", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -38,7 +38,9 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			connecting := strings.HasPrefix(scenario, "connecting-")
 			staleNotification := scenario == "remote-stale-event" || scenario == "connecting-stale-header"
 			currentNotification := scenario == "connecting-current-header" || scenario == "remote-current-event"
-			recoverBeforeAck := scenario == "remote-recovered-late-ack" || staleNotification || currentNotification
+			followupBeforeAck := strings.HasSuffix(scenario, "-followup-before-ack")
+			ackDuringSummary := scenario == "remote-ack-during-summary"
+			recoverBeforeAck := followupBeforeAck || ackDuringSummary || scenario == "remote-recovered-late-ack" || staleNotification || currentNotification
 			remote := connecting || scenario == "remote-event-first" || scenario == "remote-late-ack" || recoverBeforeAck
 			liveHeader := "1"
 			if connecting {
@@ -62,7 +64,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				branch, path = "task/new", "/tmp/new"
 			}
 			event := fmt.Sprintf(`{"type":"task_merged","task_id":%q,"project_id":%q,"status":"completed","merge":{"method":"ff","target_branch":%q,"files":2,"insertions":3,"deletions":0,"token":"one"}}`, id, project.ID, target)
-			if staleNotification || currentNotification || strings.HasSuffix(scenario, "-summary") {
+			if followupBeforeAck || staleNotification || currentNotification || strings.HasSuffix(scenario, "-summary") {
 				event = strings.Replace(event, `"token":"one"`, `"token":"one","merge_revision":1000001`, 1)
 			}
 			// Keep one legacy owner case without worktree identity.
@@ -73,6 +75,10 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			var merged, holdSummary, holdAction, targetChanged, worktreeChanged atomic.Bool
 			actionStarted := make(chan struct{})
 			release := make(chan struct{})
+			releaseSummary := release
+			if followupBeforeAck || ackDuringSummary {
+				releaseSummary = make(chan struct{})
+			}
 			mergeStarted, finishMerge := make(chan struct{}), make(chan struct{})
 			handshake := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -181,7 +187,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						task.Title, comments = "Renamed offline", 3
 						close(actionStarted)
 						select {
-						case <-release:
+						case <-releaseSummary:
 						case <-ctx.Done():
 							return
 						case <-time.After(6 * time.Second):
@@ -197,7 +203,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 							revision = 1000000
 						}
 					}
-					if (staleNotification || currentNotification) && posts.Load() > 0 {
+					if (staleNotification || currentNotification || followupBeforeAck || ackDuringSummary) && posts.Load() > 0 {
 						revision = 1000002
 						if task.MergeStatus == models.MergeStatusPending {
 							revision++
@@ -267,6 +273,9 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					}
 					merged.Store(true)
 					w.Header().Set("X-OpenVibely-Merge-Token", "one")
+					if followupBeforeAck || ackDuringSummary {
+						w.Header().Set("X-OpenVibely-Merge-Revision", "1000001")
+					}
 					if connecting {
 						close(handshake)
 						headerEvent := strings.Replace(event, target, `caf\u00e9/\u65e5\u672c\u8a9e-\ud83d\ude80`, 1)
@@ -806,6 +815,40 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					case <-mergeStarted:
 					case <-time.After(3 * time.Second):
 						t.Fatal("remote merge never started")
+					}
+					if followupBeforeAck || ackDuringSummary {
+						// The broadcast was missed. Reconnect sees either this merge or a later follow-up.
+						merged.Store(!followupBeforeAck)
+						holdSummary.Store(true)
+						b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
+						select {
+						case <-actionStarted:
+						case <-time.After(3 * time.Second):
+							t.Fatal("missing summary")
+						}
+						const actions = `document.querySelector('#worktree-info-panel').dataset.mergeStatus+'|'+document.querySelectorAll('#merge-dropdown button:enabled').length`
+						if ackDuringSummary {
+							close(release)
+							b.waitFor("ack before summary", `String(window.mergeHTTP)`, "204")
+						}
+						close(releaseSummary)
+						b.waitFor("summary delivered", `document.querySelector('[data-change-comments]').textContent`, "3 comments")
+						if ackDuringSummary {
+							if got := b.evaluate(actions); got != "merged|0" {
+								t.Fatalf("merged summary ignored: %s", got)
+							}
+							return
+						}
+						if got := b.evaluate(actions); got != "pending|0" {
+							t.Errorf("unlocked before response: %s", got)
+						}
+						close(release)
+						b.waitFor("ack after follow-up", `String(window.mergeHTTP)`, "204")
+						if got := b.evaluate(actions); got != "pending|3" {
+							t.Fatalf("follow-up actions after stale 204: %s", got)
+						}
+						b.waitFor("follow-up composer", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
+						return
 					}
 					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
 					b.waitFor("merged summary", `document.querySelector('#worktree-info-panel').dataset.mergeStatus`, "merged")
