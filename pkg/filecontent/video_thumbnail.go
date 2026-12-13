@@ -33,11 +33,9 @@ func RemoveVideoThumbnail(path string) {
 }
 
 type thumbnailJob struct {
-	done   chan struct{}
-	cancel context.CancelFunc
-	users  int
-	data   []byte
-	err    error
+	done chan struct{}
+	data []byte
+	err  error
 }
 
 type thumbnailTask struct {
@@ -46,8 +44,8 @@ type thumbnailTask struct {
 }
 
 // VideoThumbnails is shared by the HTTP and remote action paths on the owner.
-// Only misses compete for slots. A caller leaving a task releases its interest
-// without canceling a concurrent request from another window.
+// Only misses compete for slots. Once queued, a job belongs to the cache.
+// Navigation stops the caller waiting but leaves the job available for reuse.
 type VideoThumbnails struct {
 	mu     sync.Mutex
 	tasks  map[string]*thumbnailTask
@@ -80,18 +78,13 @@ func (v *VideoThumbnails) Get(ctx context.Context, task, path string) ([]byte, e
 			v.tasks[task] = group
 		}
 		group.active++
-		work, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		job = &thumbnailJob{done: make(chan struct{}), cancel: cancel}
+		job = &thumbnailJob{done: make(chan struct{})}
 		v.jobs[dest] = job
 		go func() {
-			defer cancel()
-			select {
-			case group.slots <- struct{}{}:
-				job.data, job.err = v.generate(work, path, dest, info)
-				<-group.slots
-			case <-work.Done():
-				job.err = work.Err()
-			}
+			group.slots <- struct{}{}
+			// generate applies the decoder timeout after a slot becomes available.
+			job.data, job.err = v.generate(context.Background(), path, dest, info)
+			<-group.slots
 			v.mu.Lock()
 			defer v.mu.Unlock()
 			group.active--
@@ -99,7 +92,7 @@ func (v *VideoThumbnails) Get(ctx context.Context, task, path string) ([]byte, e
 				delete(v.tasks, task)
 			}
 			close(job.done)
-			if job.err != nil && work.Err() == nil {
+			if job.err != nil {
 				// Back off malformed videos and unavailable decoders across repeated swaps.
 				time.AfterFunc(time.Minute, func() {
 					v.mu.Lock()
@@ -113,19 +106,11 @@ func (v *VideoThumbnails) Get(ctx context.Context, task, path string) ([]byte, e
 			}
 		}()
 	}
-	job.users++
 	v.mu.Unlock()
 	select {
 	case <-job.done:
 		return job.data, job.err
 	case <-ctx.Done():
-		v.mu.Lock()
-		defer v.mu.Unlock()
-		job.users--
-		if job.users == 0 && v.jobs[dest] == job {
-			delete(v.jobs, dest)
-			job.cancel()
-		}
 		return nil, ctx.Err()
 	}
 }
