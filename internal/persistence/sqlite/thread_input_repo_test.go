@@ -2428,6 +2428,14 @@ func TestThreadInputRepo_ChatPromotionPreservesEmailSessions(t *testing.T) {
 			require.NoError(t, execs.Create(ctx, secondTurn))
 			laterWeb, laterEmail := queue(""), queue(otherSession)
 			remaining := []*models.ThreadInput{web, email, other, laterWeb}
+			if promotedSession != "" {
+				// Another reply to the promoted thread arrived behind a different project turn.
+				reply := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID,
+					RunExecutionID: secondTurn.ID, Content: "later reply", Source: models.TaskOriginEmail,
+					EmailFrom: "alice@example.com", EmailSessionKey: promotedSession}
+				require.NoError(t, repo.CreateQueued(ctx, reply))
+				remaining = append(remaining, reply)
+			}
 			// ChatSend leaves Source unset for browser submissions.
 			for _, source := range []string{"", models.TaskOriginSlack, models.TaskOriginDiscord, models.TaskOriginTelegram, models.TaskOriginX} {
 				input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID,

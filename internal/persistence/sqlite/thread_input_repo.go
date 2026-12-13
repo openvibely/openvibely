@@ -796,9 +796,9 @@ func retargetRemainingQueuedInputGuards(ctx context.Context, exec sqlExecutor, p
 		// Match currentActiveExecutionIDForInput: only email sessions have a
 		// separate turn. All other chat inputs follow the latest project turn.
 		query += ` AND project_id = ? AND COALESCE(task_id, '') = ''
-			AND (COALESCE(email_session_key, '') = '' OR (email_session_key = ? AND run_execution_id = ?))
+			AND COALESCE(email_session_key, '') IN ('', ?)
 			AND ` + workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")
-		args = append(args, promoted.ProjectID, promoted.EmailSessionKey, promoted.RunExecutionID)
+		args = append(args, promoted.ProjectID, promoted.EmailSessionKey)
 	case models.ThreadInputScopeTask:
 		if promoted.RunExecutionID == "" {
 			return nil
@@ -1208,7 +1208,9 @@ func checkQueueClaimGuard(ctx context.Context, tx sqlExecutor, input models.Thre
 			query = scopeWorkspaceExecutions(ctx, `SELECT e.id, e.status`+emailChatSessionFromSQL+latestEmailChatOrderSQL)
 			args = append(args, input.EmailSessionKey)
 		}
-		active, err := currentActiveExecutionIDForInput(ctx, tx, &input)
+		// Starting a new turn requires an idle project, even for an email
+		// whose own conversation has finished.
+		active, err := currentActiveExecutionIDForInput(ctx, tx, &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: input.ProjectID})
 		if err != nil {
 			return err
 		}

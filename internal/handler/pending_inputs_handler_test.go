@@ -551,7 +551,7 @@ func TestQueuedSteerIdleFallback(t *testing.T) {
 }
 
 func TestQueuedSteerEmailSession(t *testing.T) {
-	for _, state := range []string{"running", "idle", "superseded"} {
+	for _, state := range []string{"running", "idle", "busy", "superseded"} {
 		t.Run(state, func(t *testing.T) {
 			h, e, configs := setupTestHandler(t)
 			ctx := t.Context()
@@ -578,10 +578,9 @@ func TestQueuedSteerEmailSession(t *testing.T) {
 			input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID,
 				RunExecutionID: first.ID, Content: "reply", Source: models.TaskOriginEmail, EmailSessionKey: session, EmailFrom: "alice@example.com"}
 			require.NoError(t, h.threadInputRepo.CreateQueued(ctx, input))
-			other := start("Other", "email:alice@example.com:<other@example.com>")
-			latest, err := h.execRepo.FindLatestActiveChatExecution(ctx, project.ID)
-			require.NoError(t, err)
-			require.Equal(t, other.ID, latest.ID)
+			if state == "busy" || state == "running" {
+				start("Other", "email:alice@example.com:<other@example.com>")
+			}
 			if state != "running" {
 				finish(first)
 			}
@@ -612,7 +611,7 @@ func TestQueuedSteerEmailSession(t *testing.T) {
 				active, err := h.execRepo.FindLatestActiveEmailChatExecution(ctx, project.ID, session)
 				require.NoError(t, err)
 				require.Equal(t, stored.RunExecutionID, active.ID)
-			case "superseded":
+			case "busy", "superseded":
 				require.Equal(t, http.StatusConflict, rec.Code)
 				require.Equal(t, models.ThreadInputPending, stored.InputStatus)
 				require.Empty(t, starts)
