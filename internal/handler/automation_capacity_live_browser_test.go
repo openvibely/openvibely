@@ -84,6 +84,9 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 				t.Fatalf("terminalize cancelled fixture: %v", err)
 			}
 
+			createAutomationLiveBoardTask(t, ctx, tc.taskRepo, project.ID, "First survivor", models.CategoryBacklog)
+			createAutomationLiveBoardTask(t, ctx, tc.taskRepo, project.ID, "Second survivor", models.CategoryBacklog)
+
 			var boardRefreshes atomic.Int32
 			muxSidebar := func(w http.ResponseWriter, r *http.Request) {
 				boardRefreshes.Add(1)
@@ -101,6 +104,15 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 				_, _ = w.Write(htmxJS)
 			})
 			mux.HandleFunc("/tasks/sidebar", muxSidebar)
+			e.PATCH("/tasks/batch-category", tc.handler.BatchUpdateTaskCategory)
+			mux.Handle("/tasks/batch-category", e)
+			mux.HandleFunc("/delete-selected", func(w http.ResponseWriter, r *http.Request) {
+				if err := tc.taskRepo.Delete(ctx, cancelled.ID); err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
 			mux.HandleFunc("/merge-view", func(w http.ResponseWriter, r *http.Request) {
 				if err := stores.Fixtures.SetTaskStatus(ctx, failed.ID, models.StatusCompleted); err != nil {
 					http.Error(w, err.Error(), 500)
@@ -535,9 +547,22 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       window.boardSocket.close();
       await reconnected;
       if (mergeCount !== 1 || icon() !== 'running') fail('reconnect replayed stale merge');
+
+      const cards = document.querySelectorAll('.category-drop-zone[data-category="backlog"] .card[data-task-id]');
+      for (const card of cards) card.dispatchEvent(new MouseEvent('click', {bubbles:true, cancelable:true, ctrlKey:true}));
+      const selection = window.kanbanSelection;
+      if (selection.size !== 3) fail('expected three selected backlog cards');
+      const removed = '%s';
+      const survivors = Array.from(selection).filter(id => id !== removed);
+      await fetch('/delete-selected', {method:'POST'});
+      await waitFor(() => !store.tasks.has(removed) && !document.getElementById('task-'+removed), 'selected task deletion');
+      if (selection.size !== 2 || !survivors.every(id => selection.has(id) && document.getElementById('task-'+id)?.classList.contains('task-selected'))) fail('selection after deletion: '+Array.from(selection));
+      const move = await fetch('/tasks/batch-category', {method:'PATCH', body:new URLSearchParams({task_ids:Array.from(selection).join(','), category:'completed', project_id:store.scope})});
+      if (!move.ok) fail('batch move: '+await move.text());
+      await waitFor(() => survivors.every(id => document.getElementById('task-'+id)?.dataset.taskCategory === 'completed'), 'remaining selected cards moved');
       await report('pass', '');
     })().catch(function(error) { report('fail', String(error && error.stack || error)); });
   });
 })();
-	</script>`, automationTaskID, decoyID, ordinaryID, failedID, cancelledID, decoyID, automationTaskID, decoyID, automationTaskID)
+	</script>`, automationTaskID, decoyID, ordinaryID, failedID, cancelledID, decoyID, automationTaskID, decoyID, automationTaskID, cancelledID)
 }
