@@ -1655,15 +1655,11 @@ func (ws *WorktreeService) fastForwardTaskWorktreeToTarget(ctx context.Context, 
 		ws.recordTaskCommitRange(ctx, task, task.WorktreePath, oldTarget, newTask)
 	}
 
-	return ws.advanceTarget(ctx, task, repoDir, targetBranch, oldTarget, newTask, "refs/heads/"+task.WorktreeBranch)
-}
-
-func (ws *WorktreeService) advanceTarget(ctx context.Context, task *models.Task, repoDir, targetBranch, oldTarget, newTask string, mergeSource ...string) (*MergeResult, error) {
 	if targetWorktree, err := findWorktreeForBranch(repoDir, targetBranch); err != nil {
 		_ = ws.taskRepo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusFailed)
 		return &MergeResult{ErrorMessage: err.Error()}, fmt.Errorf("finding target worktree: %w", err)
 	} else if targetWorktree != "" {
-		mergeOut, mergeErr := gitOutput(targetWorktree, append([]string{"merge", "--ff-only"}, mergeSource...)...)
+		mergeOut, mergeErr := gitOutput(targetWorktree, "merge", "--ff-only", "refs/heads/"+task.WorktreeBranch)
 		if mergeErr != nil {
 			mergeErrMsg := strings.TrimSpace(string(mergeOut))
 			if mergeErrMsg == "" {
@@ -1763,7 +1759,8 @@ func splitNULPaths(out []byte) []string {
 }
 
 func StagedPaths(repoDir string) (map[string]bool, error) {
-	out, err := gitOutput(repoDir, "diff", "--name-only", "-z", "--cached")
+	// A path-limited squash commit must include both sides of a rename.
+	out, err := gitOutput(repoDir, "diff", "--no-renames", "--name-only", "-z", "--cached")
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -1796,7 +1793,7 @@ func ResetSquashMergeChanges(repoDir string, squashPaths []string) error {
 		return nil
 	}
 
-	args := append([]string{"restore", "--staged", "--worktree", "--source=HEAD", "--"}, squashPaths...)
+	args := append([]string{"--literal-pathspecs", "restore", "--staged", "--worktree", "--source=HEAD", "--"}, squashPaths...)
 	if out, err := gitOutput(repoDir, args...); err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}

@@ -72,136 +72,157 @@ func (ws *WorktreeService) squashTaskBranch(ctx context.Context, task *models.Ta
 		}
 		result = &MergeResult{ErrorMessage: err.Error()}
 	}()
-	// A retained task branch may no longer have a checkout.
-	if task.WorktreePath == "" {
-		dir, e := os.MkdirTemp("", "openvibely-squash-*")
-		if e != nil {
-			return nil, e
-		}
-		if out, e := gitOutputContext(ctx, repo, "worktree", "add", "--", dir, task.WorktreeBranch); e != nil {
-			_ = os.Remove(dir)
-			return nil, fmt.Errorf("checking out task branch for squash: %s: %w", out, e)
-		}
-		defer func() {
-			if out, e := gitOutput(repo, "worktree", "remove", dir); e != nil {
-				applog.Infof("[worktree] retained temporary squash worktree %s: %s", dir, out)
-			}
-		}()
-		copyTask := *task
-		copyTask.WorktreePath = dir
-		task = &copyTask
-	}
 	dir := task.WorktreePath
-	if status, e := GitStatusPorcelain(ctx, dir); e != nil || status != "" {
-		return nil, errors.New("squash requires a clean task worktree after auto-commit")
+	if dir == "" {
+		var remove func()
+		dir, remove, err = temporarySquashCheckout(ctx, repo, task.WorktreeBranch)
+		if err != nil {
+			return nil, err
+		}
+		defer remove()
+	}
+	base, err := gitCommitSHA(repo, "refs/heads/"+target+"^{commit}")
+	if err != nil {
+		return nil, fmt.Errorf("resolving squash target %s: %w", target, err)
+	}
+	targetDir, err := findWorktreeForBranch(repo, target)
+	if err != nil {
+		return nil, err
+	}
+	if targetDir == "" {
+		var remove func()
+		targetDir, remove, err = temporarySquashCheckout(ctx, repo, target)
+		if err != nil {
+			return nil, err
+		}
+		defer remove()
+	}
+	targetUnchanged := func() bool {
+		head, e := gitCommitSHA(targetDir, "HEAD")
+		return e == nil && head == base && GetCurrentBranch(targetDir) == target
+	}
+	if !targetUnchanged() {
+		return nil, errors.New("squash target changed before merge")
+	}
+	if HasActiveMerge(targetDir) || len(ActiveConflictFiles(targetDir)) > 0 {
+		return nil, errors.New("cannot squash during an active target merge")
 	}
 	original, err := gitCommitSHA(dir, "HEAD")
 	if err != nil {
 		return nil, err
 	}
-	targetRef := "refs/heads/" + target
-	base, err := gitCommitSHA(repo, targetRef+"^{commit}")
-	if err != nil {
-		return nil, fmt.Errorf("resolving squash target %s: %w", target, err)
+	checkTask := func() error {
+		if head, e := gitCommitSHA(dir, "HEAD"); e != nil || head != original || GetCurrentBranch(dir) != task.WorktreeBranch {
+			return errors.New("task branch changed during squash")
+		}
+		if status, e := gitOutput(dir, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"); e != nil || len(status) != 0 {
+			return errors.New("squash requires a clean task worktree")
+		}
+		return nil
+	}
+	if err := checkTask(); err != nil {
+		return nil, err
 	}
 	backup := squashBackupRef(task)
 	if out, e := gitOutput(dir, "update-ref", backup, original, ""); e != nil {
 		return nil, fmt.Errorf("cannot create squash recovery ref %s: %s: %w", backup, out, e)
 	}
-	tip := original
-	softReset := false
+	// Once the target commit exists, never roll it back or discard a late task
+	// edit. Retain the recovery ref until both branches agree.
+	committed := false
 	defer func() {
-		if err != nil {
-			if restoreErr := restoreSquash(dir, task.WorktreeBranch, original, tip, base, softReset); restoreErr != nil {
-				err = fmt.Errorf("%w (recovery failed: %v, original task preserved at %s)", err, restoreErr, backup)
-				return
-			}
+		if err != nil && committed {
+			err = fmt.Errorf("target %s was committed but task synchronization failed (original task saved at %s): %w", target, backup, err)
+			return
 		}
 		if out, e := gitOutput(dir, "update-ref", "-d", backup, original); e != nil {
 			applog.Infof("[worktree] could not remove squash recovery ref %s: %s", backup, out)
 		}
 	}()
-	if _, e := gitOutput(dir, "merge-base", "--is-ancestor", base, original); e != nil {
-		// Pin the target and keep rebase.updateRefs from moving other task branches.
-		if out, e := gitOutputContext(ctx, dir, "rebase", "--no-update-refs", "--no-autostash", base); e != nil {
-			conflict = len(ActiveConflictFiles(dir)) > 0
-			// A hook or cancellation can interrupt rebase without conflict files.
-			// The preflight excluded an operation already in progress.
-			_ = AbortRebase(dir)
-			return nil, fmt.Errorf("squash rebase failed: %s: %w", strings.TrimSpace(string(out)), e)
-		}
-		tip, err = gitCommitSHA(dir, "HEAD")
-		if err != nil {
-			return nil, err
-		}
-	}
-	tree, err := gitCommitSHA(dir, tip+"^{tree}")
+	// Combine final trees, without replaying commits that Git might skip as
+	// previously cherry-picked even when the target later reverted them.
+	before, err := StagedPaths(targetDir)
 	if err != nil {
 		return nil, err
 	}
-	baseTree, err := gitCommitSHA(dir, base+"^{tree}")
+	out, mergeErr := gitOutputContext(ctx, targetDir, "merge", "--squash", "--no-autostash", "--no-overwrite-ignore", original)
+	after, err := StagedPaths(targetDir)
 	if err != nil {
 		return nil, err
 	}
-	if tree == baseTree {
+	var paths []string
+	for path := range after {
+		if !before[path] {
+			paths = append(paths, path)
+		}
+	}
+	if mergeErr != nil {
+		files := ActiveConflictFiles(targetDir)
+		conflict = len(files) > 0
+		paths = appendUniquePaths(paths, files...)
+	}
+	if !targetUnchanged() {
+		return nil, errors.New("squash target changed during merge. Check the target index before retrying")
+	}
+	if len(paths) > 0 {
+		defer func() {
+			if !committed && err != nil && targetUnchanged() {
+				err = errors.Join(err, ResetSquashMergeChanges(targetDir, paths))
+			}
+		}()
+	}
+	if mergeErr != nil {
+		return nil, fmt.Errorf("squash merge failed: %s: %w", out, mergeErr)
+	}
+	if len(paths) == 0 {
 		return nil, errors.New("no task changes to squash")
 	}
-	if status, e := GitStatusPorcelain(ctx, dir); e != nil || status != "" || GetCurrentBranch(dir) != task.WorktreeBranch {
-		return nil, errors.New("task worktree changed during squash")
+	if err := checkTask(); err != nil {
+		return nil, err
 	}
-	if out, e := gitOutputContext(ctx, dir, "reset", "--soft", base); e != nil {
-		return nil, fmt.Errorf("preparing squash: %s: %w", out, e)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	softReset = true
-	if out, e := gitOutputContext(ctx, dir, "commit", "-m", "Squash merge task: "+task.Title); e != nil {
+	args := append([]string{"--literal-pathspecs", "commit", "-m", "Squash merge task: " + task.Title, "--only", "--"}, paths...)
+	if out, e := gitOutputContext(cleanup, targetDir, args...); e != nil {
 		return nil, fmt.Errorf("squash commit failed: %s: %w", strings.TrimSpace(string(out)), e)
 	}
-	softReset = false
-	tip, err = gitCommitSHA(dir, "HEAD")
+	committed = true
+	tip, err := gitCommitSHA(targetDir, "HEAD")
 	if err != nil {
 		return nil, err
 	}
-	if committedTree, e := gitCommitSHA(dir, tip+"^{tree}"); e != nil || committedTree != tree {
-		return nil, errors.New("squash commit differs from the task contents")
+	if parent, e := gitCommitSHA(targetDir, tip+"^"); e != nil || parent != base || GetCurrentBranch(targetDir) != target {
+		return nil, errors.New("unexpected target history after squash")
 	}
-	if current, e := gitCommitSHA(repo, targetRef); e != nil || current != base {
-		return nil, errors.New("squash target moved during merge. Retry with the latest target")
+	if err := checkTask(); err != nil {
+		return nil, err
 	}
-	result, err = ws.advanceTarget(cleanup, task, repo, target, base, tip, "--no-overwrite-ignore", tip)
-	if err != nil {
-		return result, fmt.Errorf("%s: %w", result.ErrorMessage, err)
+	if out, e := gitOutput(dir, "reset", "--hard", tip); e != nil {
+		return nil, fmt.Errorf("resetting task to %s: %s: %w", tip, out, e)
 	}
 	if ws.llmSvc != nil {
-		if e := ws.llmSvc.RecordTaskCommitStat(cleanup, task, nil, dir, tip); e != nil {
+		if e := ws.llmSvc.RecordTaskCommitStat(cleanup, task, nil, targetDir, tip); e != nil {
 			applog.Infof("[task-commit-stats] recording squash %s: %v", tip, e)
 		}
 	}
-	return result, nil
+	_ = ws.taskRepo.UpdateMergeStatus(cleanup, task.ID, models.MergeStatusMerged)
+	return &MergeResult{Success: true, MergeCommit: tip}, nil
 }
 
-// Undo only our own ref moves. Never discard unrelated edits or a new commit.
-func restoreSquash(dir, branch, original, tip, base string, softReset bool) error {
-	if GetCurrentBranch(dir) != branch {
-		return errors.New("task branch changed during squash")
-	}
-	current, err := gitCommitSHA(dir, "HEAD")
+// Use a separate checkout for a retained branch without switching the user's repository.
+func temporarySquashCheckout(ctx context.Context, repo, branch string) (string, func(), error) {
+	dir, err := os.MkdirTemp("", "openvibely-squash-*")
 	if err != nil {
-		return err
+		return "", nil, err
 	}
-	if softReset && current == base {
-		if out, e := gitOutput(dir, "reset", "--soft", tip); e != nil {
-			return fmt.Errorf("restoring pre-commit state: %s: %w", out, e)
+	if out, e := gitOutputContext(ctx, repo, "worktree", "add", "--", dir, branch); e != nil {
+		_ = os.Remove(dir)
+		return "", nil, fmt.Errorf("checking out %s for squash: %s: %w", branch, out, e)
+	}
+	return dir, func() {
+		if out, e := gitOutput(repo, "worktree", "remove", dir); e != nil {
+			applog.Infof("[worktree] retained temporary squash worktree %s: %s", dir, out)
 		}
-		current = tip
-	}
-	if current == original {
-		return nil
-	}
-	if current != tip {
-		return errors.New("task HEAD changed during squash")
-	}
-	if out, e := gitOutput(dir, "reset", "--keep", original); e != nil {
-		return fmt.Errorf("restoring task branch: %s: %w", out, e)
-	}
-	return nil
+	}, nil
 }
