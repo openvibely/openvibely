@@ -50,7 +50,7 @@ func TestVideoThumbnailsIndependentTasksAndNavigation(t *testing.T) {
 	defer cancel()
 	run := func(ctx context.Context, task, path string) <-chan error {
 		done := make(chan error, 1)
-		go func() { _, err := v.Get(ctx, task, path); done <- err }()
+		go func() { _, err := v.Get(ctx, task, path, nil); done <- err }()
 		return done
 	}
 	var results []<-chan error
@@ -112,7 +112,7 @@ func TestVideoThumbnailsIndependentTasksAndNavigation(t *testing.T) {
 	require.EqualValues(t, 6, calls.Load())
 	require.FileExists(t, VideoThumbnailPath(queuedPath))
 	var reopened VideoThumbnails
-	data, err := reopened.Get(ctx, "second", p)
+	data, err := reopened.Get(ctx, "second", p, nil)
 	require.NoError(t, err)
 	require.Equal(t, buf.Bytes(), data)
 	RemoveVideoThumbnail(p)
@@ -124,7 +124,7 @@ func TestVideoThumbnailFailureBackoff(t *testing.T) {
 	v := VideoThumbnails{decode: func(context.Context, string) ([]byte, error) { calls++; return nil, errors.New("no decoder") }}
 	path := testVideo(t, t.TempDir(), "broken")
 	for range 5 {
-		data, err := v.Get(t.Context(), "task", path)
+		data, err := v.Get(t.Context(), "task", path, nil)
 		require.Error(t, err)
 		require.Empty(t, data)
 	}
@@ -144,4 +144,54 @@ func TestVideoThumbnailFFmpeg(t *testing.T) {
 	img, err := jpeg.Decode(bytes.NewReader(data))
 	require.NoError(t, err)
 	require.LessOrEqual(t, max(img.Bounds().Dx(), img.Bounds().Dy()), 480)
+}
+
+func TestVideoThumbnailsDeleteCancelsRunningAndQueued(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	other := testVideo(t, dir, "unrelated")
+	var buf bytes.Buffer
+	require.NoError(t, jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 12, 8)), nil))
+	release := make(chan struct{})
+	started := make(chan string, 6)
+	v := VideoThumbnails{decode: func(work context.Context, path string) ([]byte, error) {
+		started <- path
+		select {
+		case <-work.Done():
+			return nil, work.Err()
+		case <-release:
+			return buf.Bytes(), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}}
+	run := func(task, path string) <-chan error {
+		done := make(chan error, 1)
+		go func() { _, err := v.Get(ctx, task, path, nil); done <- err }()
+		return done
+	}
+	var paths []string
+	var results []<-chan error
+	for i := range 5 {
+		p := testVideo(t, dir, fmt.Sprint(i))
+		paths = append(paths, p)
+		results = append(results, run("deleted", p))
+	}
+	unaffected := run("other", other)
+	require.Eventually(t, func() bool {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		group := v.tasks["deleted"]
+		return group != nil && group.active == 5 && len(started) == 5
+	}, time.Second, time.Millisecond)
+	v.CancelTasks("deleted")
+	close(release)
+	require.NoError(t, <-unaffected)
+	require.FileExists(t, VideoThumbnailPath(other))
+	require.Len(t, started, 5, "queued video should never start decoding")
+	for i, result := range results {
+		require.ErrorIs(t, <-result, context.Canceled)
+		require.NoFileExists(t, VideoThumbnailPath(paths[i]))
+	}
 }
