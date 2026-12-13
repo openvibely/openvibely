@@ -142,14 +142,24 @@ var actCancelTask = defineAction("task.cancel", func(h *Handler, ctx context.Con
 	return result, nil
 })
 
+// Hold the same reservation as a transfer for the entire deletion, including
+// cleanup. Bulk actions skip busy tasks, while individual Delete returns 409.
+func (h *Handler) reserveTaskDeletion(id string) (func(), bool) {
+	if _, busy := h.taskTransfers.LoadOrStore(id, struct{}{}); busy {
+		return nil, false
+	}
+	return func() { h.taskTransfers.Delete(id) }, true
+}
+
 // Explicit deletion may discard an interrupted transfer. Other edits remain frozen.
 var actDeleteTask = defineAction("task.delete", func(h *Handler, ctx context.Context, a TaskRef) (string, authz.Permission, error) {
 	return a.checkProject(h.taskActionOwner(ctx, a.TaskID, authz.Edit))
 }, func(h *Handler, ctx context.Context, a TaskRef) (string, error) {
-	if _, busy := h.taskTransfers.LoadOrStore(a.TaskID, struct{}{}); busy {
+	release, ok := h.reserveTaskDeletion(a.TaskID)
+	if !ok {
 		return "", statusErr(http.StatusConflict, "A task transfer or deletion is in progress")
 	}
-	defer h.taskTransfers.Delete(a.TaskID)
+	defer release()
 	task, err := h.loadTask(ctx, a.TaskID)
 	if err != nil {
 		return "", err

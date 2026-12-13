@@ -1075,3 +1075,49 @@ func TestTaskMoveArchiveCleanupRetries(t *testing.T) {
 		require.NoFileExists(t, path)
 	})
 }
+
+func TestTaskMoveBulkDeleteSkipsReadyImport(t *testing.T) {
+	env := newActionEnv(t)
+	id := generateSessionID()
+	snapshot := models.TaskMoveSnapshot{TransferID: generateSessionID(), Task: models.Task{ID: id, ProjectID: env.project.ID, Title: "Incoming"}}
+	other, _ := env.task(t, "Unrelated", func(tk *models.Task) { tk.Status = models.StatusCompleted; tk.Category = models.CategoryCompleted })
+	func() {
+		ctx, _, release, err := env.h.reserveExpiringMove(env.ctx, taskMoveArgs{TaskID: id, ImportProjectID: env.project.ID})
+		require.NoError(t, err)
+		defer release()
+		_, err = env.h.taskRepo.ImportTaskMove(ctx, snapshot)
+		require.NoError(t, err)
+		require.NoError(t, env.h.taskRepo.FinishTaskMoveImport(ctx, id, snapshot.TransferID, t.TempDir(), "task/incoming"))
+		// The destination is already completed, but the source has not finalized.
+		n, res := runAction[int](t, env.h, env.ctx, "board.delete_completed", env.project.ID)
+		requireOK(t, res)
+		require.Equal(t, 1, n)
+		require.Nil(t, env.reload(t, other.ID))
+		require.NotNil(t, env.reload(t, id))
+	}()
+	n, res := runAction[int](t, env.h, env.ctx, "board.delete_completed", env.project.ID)
+	requireOK(t, res)
+	require.Equal(t, 1, n)
+	require.Nil(t, env.reload(t, id))
+}
+
+func TestTaskMoveBulkDeleteSkipsReservedSource(t *testing.T) {
+	for _, category := range []models.TaskCategory{models.CategoryBacklog, models.CategoryActive, models.CategoryCompleted} {
+		t.Run(string(category), func(t *testing.T) {
+			env := newActionEnv(t)
+			task, _ := env.task(t, "Source", func(tk *models.Task) {
+				tk.Category = category
+				tk.Status = models.StatusCompleted
+				if category == models.CategoryActive {
+					tk.Status = models.StatusPending
+				}
+			})
+			_, _, release, err := env.h.reserveMove(env.ctx, task.ID, false)
+			require.NoError(t, err)
+			defer release()
+			_, res := runAction[int](t, env.h, env.ctx, "board.delete_"+string(category), env.project.ID)
+			requireOK(t, res)
+			require.NotNil(t, env.reload(t, task.ID))
+		})
+	}
+}
