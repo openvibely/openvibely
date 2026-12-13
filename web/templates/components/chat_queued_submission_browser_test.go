@@ -372,26 +372,33 @@ window.addEventListener('load', async () => {
     if (reconnectReads !== 2) throw Error('Expected one fresh queue request after live events, got ' + reconnectReads);
     await clickSteer('waiting');
     // A local send appends its row through HTMX without a live queue event.
-    const localQueue = document.getElementById('pending-thread-inputs');
-    document.getElementById('thread-input-late').remove();
-    const staleHTML = localQueue.outerHTML;
-    let releaseSnapshot, localReads = 0;
-    window.fetch = (url, options) => {
-      if (String(url).includes('reconnect=1') && ++localReads === 1) {
-        return new Promise(resolve => { releaseSnapshot = () => resolve(new Response(staleHTML, {headers:{'X-Active-Turn-ID':'current'}})); });
+    for (const trigger of ['reconnect', 'task_status_changed', 'task_category_changed']) {
+      const localQueue = document.getElementById('pending-thread-inputs');
+      document.getElementById('thread-input-late').remove();
+      const staleHTML = localQueue.outerHTML;
+      let releaseSnapshot, localReads = 0;
+      window.fetch = (url, options) => {
+        if (String(url).includes('reconnect=1') && ++localReads === 1) {
+          return new Promise(resolve => { releaseSnapshot = () => resolve(new Response(staleHTML, {headers:{'X-Active-Turn-ID':'current'}})); });
+        }
+        return originalFetch(url, options);
+      };
+      const localRefresh = waitForQueue(localQueue);
+      if (trigger === 'reconnect') {
+        window.dispatchEvent(new CustomEvent('sse-live-connected', {detail:{reconnected:true}}));
+      } else {
+        window.dispatchEvent(new CustomEvent('sse-task-event', {detail:{type:trigger, task_id:'task'}}));
       }
-      return originalFetch(url, options);
-    };
-    const localRefresh = waitForQueue(localQueue);
-    window.dispatchEvent(new CustomEvent('sse-live-connected', {detail:{reconnected:true}}));
-    await htmx.ajax('POST', '/submit', {target:'#task-thread-form', swap:'none'});
-    if (!steer('late')) throw Error('Local submission did not display the queued message');
-    releaseSnapshot();
-    await localRefresh;
-    window.fetch = originalFetch;
-    if (!steer('late')) throw Error('Old reconnect response erased the newly queued message');
-    if (localReads !== 2) throw Error('Expected one fresh queue request after submission, got ' + localReads);
-    await clickSteer('late');
+      await htmx.ajax('POST', '/submit', {target:'#task-thread-form', swap:'none'});
+      if (!steer('late')) throw Error('Local submission did not display the queued message');
+      if (!releaseSnapshot) throw Error(trigger + ' bypassed the guarded queue refresh');
+      releaseSnapshot();
+      await localRefresh;
+      window.fetch = originalFetch;
+      if (!steer('late')) throw Error(trigger + ' response erased the newly queued message');
+      if (localReads !== 2) throw Error('Expected one fresh queue request after submission, got ' + localReads);
+      await clickSteer('late');
+    }
     // Promotion changes the turn before the worker is ready. The queue still
     // returns a disabled row until the running event triggers a fresh lookup.
     const waiting = steer('waiting');
