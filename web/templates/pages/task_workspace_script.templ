@@ -344,8 +344,15 @@ templ TaskWorkspaceScript() {
                 panel.querySelectorAll('#merge-dropdown, [data-worktree-conflict-action]').forEach(action => action.remove());
                 updateWorktreeTarget(panel, data.merge.target_branch);
                 updateWorktreeStats(panel, data.merge.worktree_summary ?? (data.merge.method === 'squash' ? null : ''));
+                panel.dataset.mergeStatus = 'merged';
                 var badge = panel.querySelector('summary .badge');
-                if (badge) { panel.dataset.mergeStatus = 'merged'; badge.textContent = 'Merged'; badge.className = 'badge badge-sm badge-success'; }
+                if (badge) {
+                    badge.textContent = 'Merged';
+                    badge.className = 'badge badge-sm badge-success';
+                    badge.hidden = false;
+                }
+                var cleanup = panel.querySelector('[data-worktree-cleanup]');
+                if (cleanup) cleanup.hidden = false;
             }
             // Merged tasks use the saved review diff. The viewer defers a
             // refresh while reviewing and hidden tabs revalidate when opened.

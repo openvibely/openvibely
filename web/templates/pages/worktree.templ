@@ -16,11 +16,9 @@ templ WorktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat)
 				<h4 class="text-sm font-semibold flex items-center gap-2">
 					Git Worktree
 				<span aria-hidden="true">›</span></h4>
-				if task.MergeStatus != "" {
-					<span class={ "badge badge-sm", mergeStatusBadgeClass(task.MergeStatus) }>
-						{ mergeStatusLabel(task.MergeStatus) }
-					</span>
-				}
+				<span hidden?={ task.MergeStatus == "" } class={ "badge badge-sm", mergeStatusBadgeClass(task.MergeStatus) }>
+					{ mergeStatusLabel(task.MergeStatus) }
+				</span>
 			</summary>
 			<div class="mt-3">
 
@@ -82,8 +80,10 @@ templ WorktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat)
 								</ul>
 							</div>
 						}
-					if task.WorktreePath != "" && task.MergeStatus != "" {
+					if task.WorktreePath != "" {
 						<button
+							data-worktree-cleanup
+							hidden?={ task.MergeStatus == "" }
 							type="button"
 							class="btn btn-ghost btn-xs"
 							hx-post={ fmt.Sprintf("/tasks/%s/worktree/cleanup", task.ID) }
