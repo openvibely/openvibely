@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -63,6 +64,20 @@ func TestGeneratedVideoThumbnailAndPlayback(t *testing.T) {
 }
 
 func TestRemoteVideoThumbnailTask(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		if _, err := exec.LookPath("ffmpeg"); err != nil {
+			t.Skip("remote video generation requires FFmpeg on this platform")
+		}
+	}
+	testRemoteVideoThumbnail(t, false)
+}
+
+func TestRemoteVideoThumbnailCached(t *testing.T) {
+	testRemoteVideoThumbnail(t, true)
+}
+
+func testRemoteVideoThumbnail(t *testing.T, cached bool) {
+	t.Helper()
 	h, e := setupHubHandler(t)
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	project := createProject(t, owner, "Video project")
@@ -83,8 +98,11 @@ func TestRemoteVideoThumbnailTask(t *testing.T) {
 		require.NoError(t, owner.attachmentRepo.Create(t.Context(), att))
 		selected = att
 	}
-	if runtime.GOOS != "darwin" {
+	poster := filecontent.VideoThumbnailPath(selected.FilePath)
+	if cached {
 		cachedVideoFixture(t, selected.FilePath)
+	} else {
+		require.NoFileExists(t, poster)
 	}
 	base := "/attachments/" + remoteid.ID(sid, selected.ID) + "/download?project_id=" + remoteid.ID(sid, project.ID)
 	get := func(query string) *httptest.ResponseRecorder {
@@ -96,7 +114,7 @@ func TestRemoteVideoThumbnailTask(t *testing.T) {
 	require.Equal(t, 200, r.Code, r.Body.String())
 	require.Equal(t, "image/jpeg", r.Header().Get("Content-Type"))
 	require.Equal(t, "private, max-age=3600", r.Header().Get("Cache-Control"))
-	expected, err := os.ReadFile(filecontent.VideoThumbnailPath(selected.FilePath))
+	expected, err := os.ReadFile(poster)
 	require.NoError(t, err)
 	require.Equal(t, expected, r.Body.Bytes())
 	_, err = jpeg.Decode(r.Body)
@@ -107,6 +125,9 @@ func TestRemoteVideoThumbnailTask(t *testing.T) {
 	require.Equal(t, expected, get("&thumbnail=1").Body.Bytes())
 	original, err := os.ReadFile(selected.FilePath)
 	require.NoError(t, err)
+	if !cached {
+		require.Equal(t, clip, original)
+	}
 	playback := get("&raw=1")
 	require.Equal(t, "private, no-store", playback.Header().Get("Cache-Control"))
 	require.Equal(t, original, playback.Body.Bytes())
