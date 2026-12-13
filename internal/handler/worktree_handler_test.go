@@ -1223,7 +1223,7 @@ func TestHandler_ConflictRecoveryPreflightRejectsMissingTaskAndProjectRepository
 }
 
 func TestHandler_ResolveTaskConflicts_ResponsePaths(t *testing.T) {
-	newFixture := func(t *testing.T) (*Handler, *echo.Echo, *models.Task, string, string, *testutil.MockLLMCaller) {
+	newFixture := func(t *testing.T, method string) (*Handler, *echo.Echo, *models.Task, string, string, *testutil.MockLLMCaller, events.Subscriber) {
 		t.Helper()
 		h, e, llmConfigRepo := setupTestHandler(t)
 		mock := testutil.NewMockLLMCaller()
@@ -1258,7 +1258,11 @@ func TestHandler_ResolveTaskConflicts_ResponsePaths(t *testing.T) {
 		}
 		runGit(t, repoDir, "add", conflictName)
 		runGit(t, repoDir, "commit", "-m", "resolve target change")
-		mergeCmd := exec.Command("git", "merge", "--no-ff", branchName)
+		flag := "--no-ff"
+		if method == "squash" {
+			flag = "--squash"
+		}
+		mergeCmd := exec.Command("git", "merge", flag, branchName)
 		mergeCmd.Dir = repoDir
 		if out, err := mergeCmd.CombinedOutput(); err == nil {
 			t.Fatalf("expected fixture merge conflict, got success: %s", out)
@@ -1275,47 +1279,77 @@ func TestHandler_ResolveTaskConflicts_ResponsePaths(t *testing.T) {
 		if err := h.taskRepo.Create(ctx, task); err != nil {
 			t.Fatal(err)
 		}
-		return h, e, task, repoDir, conflictPath, mock
-	}
-
-	t.Run("success", func(t *testing.T) {
-		h, e, task, repoDir, conflictPath, mock := newFixture(t)
-		mock.OnCall = func(_ context.Context, call testutil.MockLLMCall) {
-			if call.WorkDir != repoDir {
-				t.Fatalf("AI work directory = %q, want %q", call.WorkDir, repoDir)
-			}
-			if err := os.WriteFile(conflictPath, []byte("resolved\n"), 0o644); err != nil {
+		if method == "squash" {
+			if err := h.taskRepo.SetActiveMergeConflictOwner(ctx, project.ID, task.ID); err != nil {
 				t.Fatal(err)
 			}
-			runGit(t, repoDir, "add", filepath.Base(conflictPath))
 		}
-
-		rec := worktreeExecute(e, worktreeFormRequest(http.MethodPost, "/tasks/"+task.ID+"/worktree/resolve", nil))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("successful Resolve returned %d: %s", rec.Code, rec.Body.String())
-		}
-		if mock.CallCount() != 1 {
-			t.Fatalf("AI call count = %d, want 1", mock.CallCount())
-		}
-		if service.HasActiveMerge(repoDir) || len(service.ActiveConflictFiles(repoDir)) != 0 {
-			t.Fatal("successful Resolve left active Git conflict state")
-		}
-		updated, err := h.taskRepo.GetByID(context.Background(), task.ID)
+		h.broadcaster = events.NewBroadcaster()
+		peer, err := h.broadcaster.SubscribeProject(task.ProjectID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if updated.MergeStatus != models.MergeStatusMerged {
-			t.Fatalf("successful Resolve persisted status = %q, want merged", updated.MergeStatus)
-		}
-	})
+		t.Cleanup(func() { h.broadcaster.Unsubscribe(peer) })
+		return h, e, task, repoDir, conflictPath, mock, peer
+	}
 
+	for _, method := range []string{"merge", "squash"} {
+		t.Run("success/"+method, func(t *testing.T) {
+			h, e, task, repoDir, conflictPath, mock, peer := newFixture(t, method)
+			mock.OnCall = func(_ context.Context, call testutil.MockLLMCall) {
+				if call.WorkDir != repoDir {
+					t.Fatalf("AI work directory = %q, want %q", call.WorkDir, repoDir)
+				}
+				if err := os.WriteFile(conflictPath, []byte("resolved\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				runGit(t, repoDir, "add", filepath.Base(conflictPath))
+			}
+
+			if method == "squash" {
+				// Exercise the owner action before rendering the Worktree panel, which
+				// separately rechecks branch ancestry for non-ancestor squash commits.
+				if _, err := actResolveConflicts(h, context.Background(), conflictArgs{TaskID: task.ID}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				rec := worktreeExecute(e, worktreeFormRequest(http.MethodPost, "/tasks/"+task.ID+"/worktree/resolve", nil))
+				if rec.Code != http.StatusOK {
+					t.Fatalf("successful Resolve returned %d: %s", rec.Code, rec.Body.String())
+				}
+			}
+			if mock.CallCount() != 1 {
+				t.Fatalf("AI call count = %d, want 1", mock.CallCount())
+			}
+			if service.HasActiveMerge(repoDir) || len(service.ActiveConflictFiles(repoDir)) != 0 {
+				t.Fatal("successful Resolve left active Git conflict state")
+			}
+			updated, err := h.taskRepo.GetByID(context.Background(), task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if updated.MergeStatus != models.MergeStatusMerged {
+				t.Fatalf("successful Resolve persisted status = %q, want merged", updated.MergeStatus)
+			}
+			if len(peer) != 1 {
+				t.Fatalf("got %d events, want one merge notification", len(peer))
+			}
+			event := <-peer
+			if event.Type != events.TaskMerged || event.TaskID != task.ID || event.ProjectID != task.ProjectID || event.Merge == nil || event.Merge.Method != method || event.Merge.TargetBranch != task.MergeTargetBranch || event.Merge.ConfirmationKey == "" || event.Merge.WorktreeBranch != task.WorktreeBranch {
+				t.Fatalf("unexpected resolved merge event: %+v, merge: %+v", event, event.Merge)
+			}
+		})
+	}
 	t.Run("partial resolution", func(t *testing.T) {
-		_, e, task, repoDir, _, mock := newFixture(t)
+		_, e, task, repoDir, _, mock, peer := newFixture(t, "merge")
 		req := worktreeFormRequest(http.MethodPost, "/tasks/"+task.ID+"/worktree/resolve", url.Values{"merge_source": {"changes_tab"}})
 		req.Header.Set("HX-Request", "true")
 		rec := worktreeExecute(e, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("partial Resolve returned %d: %s", rec.Code, rec.Body.String())
+		}
+		if len(peer) != 0 {
+			t.Fatalf("unexpected event after unsuccessful resolution: %+v", <-peer)
 		}
 		if mock.CallCount() != 1 {
 			t.Fatalf("AI call count = %d, want 1", mock.CallCount())
@@ -1335,12 +1369,15 @@ func TestHandler_ResolveTaskConflicts_ResponsePaths(t *testing.T) {
 	})
 
 	t.Run("AI error", func(t *testing.T) {
-		h, e, task, repoDir, _, mock := newFixture(t)
+		h, e, task, repoDir, _, mock, peer := newFixture(t, "merge")
 		mock.Err = errors.New("resolution provider unavailable")
 
 		rec := worktreeExecute(e, worktreeFormRequest(http.MethodPost, "/tasks/"+task.ID+"/worktree/resolve", nil))
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("Resolve AI error returned %d, want 400: %s", rec.Code, rec.Body.String())
+		}
+		if len(peer) != 0 {
+			t.Fatalf("unexpected event after unsuccessful resolution: %+v", <-peer)
 		}
 		if mock.CallCount() != 1 {
 			t.Fatalf("AI call count = %d, want 1", mock.CallCount())
