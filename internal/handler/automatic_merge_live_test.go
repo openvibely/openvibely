@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -73,7 +74,11 @@ func TestAutomaticMergeBroadcast(t *testing.T) {
 			require.Positive(t, event.Merge.MergeRevision)
 			require.Equal(t, "merge", event.Merge.Method)
 			require.Equal(t, "main", event.Merge.TargetBranch)
-			require.Equal(t, goal, event.Merge.HasWorktree)
+			payload, err := json.Marshal(event.Merge)
+			require.NoError(t, err)
+			var fields map[string]any
+			require.NoError(t, json.Unmarshal(payload, &fields))
+			require.Equal(t, goal, fields["has_worktree"])
 			if goal {
 				require.Equal(t, branch, event.Merge.WorktreeBranch)
 			}

@@ -715,7 +715,7 @@ func (h *Handler) publishTaskMerge(ctx context.Context, taskID, repoPath, method
 		Type: events.TaskMerged, TaskID: fresh.ID, ProjectID: fresh.ProjectID, Status: string(fresh.Status),
 		Merge: &events.MergeNotification{
 			MergeRevision: revision, ConfirmationKey: confirmation, Method: method, TargetBranch: targetBranch,
-			HasWorktree:    fresh.WorktreeBranch != "" || fresh.WorktreePath != "",
+			HasWorktree:    new(fresh.WorktreeBranch != "" || fresh.WorktreePath != ""),
 			WorktreeBranch: fresh.WorktreeBranch, WorktreePath: fresh.WorktreePath,
 			Files: files, Insertions: added, Deletions: removed,
 		},

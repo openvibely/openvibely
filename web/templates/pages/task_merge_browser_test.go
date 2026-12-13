@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"merge-during-create", "merge-during-replace", "merge-during-newer-summary", "merge-during-older-summary", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "local-missed-event", "remote-event-first", "remote-late-ack", "remote-recovered-late-ack", "remote-stale-event", "connecting-stale-header", "remote-followup-before-ack", "connecting-followup-before-ack", "remote-ack-during-summary", "connecting-current-header", "remote-current-event", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
+	for _, scenario := range []string{"auto-cleanup", "merge-during-create", "merge-during-replace", "merge-during-newer-summary", "merge-during-older-summary", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "local-missed-event", "remote-event-first", "remote-late-ack", "remote-recovered-late-ack", "remote-stale-event", "connecting-stale-header", "remote-followup-before-ack", "connecting-followup-before-ack", "remote-ack-during-summary", "connecting-current-header", "remote-current-event", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -68,7 +68,9 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				event = strings.Replace(event, `"token":"one"`, `"token":"one","merge_revision":1000001`, 1)
 			}
 			// Keep one legacy owner case without worktree identity.
-			if scenario != "empty-status-no-path" {
+			if scenario == "auto-cleanup" {
+				event = strings.NewReplacer(`"method":"ff"`, `"method":"merge"`, `"token":"one"`, `"token":"one","has_worktree":false,"worktree_branch":"","worktree_path":"","worktree_summary":""`).Replace(event)
+			} else if scenario != "empty-status-no-path" {
 				event = strings.Replace(event, `"token":"one"`, fmt.Sprintf(`"token":"one","has_worktree":true,"worktree_branch":%q,"worktree_path":%q,"worktree_summary":""`, branch, path), 1)
 			}
 			var gets, posts, menuGets, panelGets atomic.Int32
@@ -92,6 +94,12 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					projects = nil
 				}
 				task := &models.Task{ID: id, ProjectID: project.ID, Title: "Draft", Status: models.StatusCompleted, Category: models.CategoryCompleted, WorktreeBranch: "task/example", MergeStatus: models.MergeStatusPending}
+				if scenario == "auto-cleanup" {
+					task.WorktreePath = "/tmp/task-example"
+					if merged.Load() {
+						task.WorktreeBranch, task.WorktreePath = "", ""
+					}
+				}
 				if mergeDuringReconnect {
 					task.WorktreePath = "/tmp/task-example"
 					if scenario == "merge-during-create" && !worktreeChanged.Load() {
@@ -527,6 +535,21 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				b.waitFor("live action ready", `String(!!window._sidebarSSE && !!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
 				b.evaluate(`window.mergeToasts=[];const originalToast=window.showToast;window.showToast=(message,...args)=>{mergeToasts.push(message);originalToast(message,...args)};document.querySelector('#task-message-input').value='keep draft';document.addEventListener('htmx:afterRequest',e=>{if(e.detail.requestConfig.path.includes('/worktree/merge'))window.mergeHTTP=e.detail.xhr.status});'ok'`)
 				time.Sleep(650 * time.Millisecond)
+				if scenario == "auto-cleanup" {
+					b.evaluate(`window.taskWorkspace.openPanel('details');document.querySelector('#worktree-info-panel details').open=true;'ok'`)
+					b.waitFor("cleanup available", `String(!!document.querySelector('#worktree-info-panel [data-worktree-cleanup]:enabled:not([hidden])'))`, "true")
+					before := panelGets.Load()
+					merged.Store(true)
+					events <- event
+					b.waitFor("automatic merge toast", `mergeToasts.join('|')`, want)
+					if got := b.evaluate(`String(!!document.querySelector('#worktree-info-panel'))`); got != "false" {
+						t.Error("deleted worktree panel still present after automatic merge")
+					}
+					if panelGets.Load() != before {
+						t.Error("automatic cleanup fetched Worktree HTML")
+					}
+					return
+				}
 				if strings.HasPrefix(scenario, "empty-status") {
 					b.evaluate(`window.taskWorkspace.openPanel('details');document.querySelector('#worktree-info-panel details').open=true;'ok'`)
 					const state = `(() => {

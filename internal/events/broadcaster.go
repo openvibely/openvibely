@@ -54,7 +54,8 @@ type MergeNotification struct {
 	ConfirmationKey string `json:"token" remote:"raw"`
 	Method          string `json:"method"`
 	TargetBranch    string `json:"target_branch"`
-	HasWorktree     bool   `json:"has_worktree,omitempty"`
+	// A nil value means the owner predates worktree identity. Explicit false means cleanup removed it.
+	HasWorktree     *bool  `json:"has_worktree,omitempty"`
 	WorktreeBranch  string `json:"worktree_branch"`
 	WorktreePath    string `json:"worktree_path"`
 	WorktreeSummary string `json:"worktree_summary"`

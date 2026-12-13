@@ -256,6 +256,13 @@ func TestMergeEventForwardedWithOwnerIDs(t *testing.T) {
 	if task.Type != events.TaskMerged || task.RemoteUserID != "alice" || task.TaskID != remoteid.ID(server, "t1") || task.ProjectID != remoteid.ID(server, "p1") || task.Merge == nil || task.Merge.TargetBranch != "main" || task.Merge.Files != 2 {
 		t.Fatalf("forwarded merge: %+v", task)
 	}
+	if task.Merge.HasWorktree != nil {
+		t.Fatal("legacy notification acquired a worktree state")
+	}
+	c.publish(Frame{Event: "task_merged", Data: []byte(`{"type":"task_merged","project_id":"p1","task_id":"t1","merge":{"token":"cleanup","method":"merge","target_branch":"main","has_worktree":false}}`)})
+	if task.Merge == nil || task.Merge.HasWorktree == nil || *task.Merge.HasWorktree {
+		t.Fatal("forwarding dropped explicit worktree cleanup")
+	}
 }
 
 func TestActionServerRoutesOnIDsOnly(t *testing.T) {

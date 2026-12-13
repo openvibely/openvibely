@@ -119,7 +119,7 @@ func testRemoteLiveMerge(t *testing.T, mode string) {
 	require.Equal(t, task.ID, own.TaskID)
 	require.Equal(t, taskID, forwarded.TaskID)
 	require.Equal(t, target, own.Merge.TargetBranch)
-	require.True(t, own.Merge.HasWorktree)
+	require.Equal(t, new(true), own.Merge.HasWorktree)
 	require.Equal(t, branch, own.Merge.WorktreeBranch)
 	require.Equal(t, dir, own.Merge.WorktreePath)
 	require.Equal(t, own.Merge, forwarded.Merge)
