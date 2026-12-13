@@ -23,21 +23,23 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
 			id := "example"
-			want := "Merged locally into main"
+			target := "main"
 			connecting := strings.HasPrefix(scenario, "connecting-")
 			remote := connecting || scenario == "remote-event-first"
 			liveHeader := "1"
 			if connecting {
 				liveHeader = "0"
+				target = "café/日本語-🚀"
 			}
+			want := "Merged locally into " + target
 			if remote {
 				id = "r-" + serverID + "-" + id
 				project.ID = "r-" + serverID + "-project"
-				want = "Merged into main on Oldmac"
+				want = "Merged into " + target + " on Oldmac"
 			}
 			base := "/tasks/" + id
 			events := make(chan string, 8)
-			event := fmt.Sprintf(`{"type":"task_merged","task_id":%q,"project_id":%q,"status":"completed","merge":{"method":"ff","target_branch":"main","files":2,"insertions":3,"deletions":0,"token":"one"}}`, id, project.ID)
+			event := fmt.Sprintf(`{"type":"task_merged","task_id":%q,"project_id":%q,"status":"completed","merge":{"method":"ff","target_branch":%q,"files":2,"insertions":3,"deletions":0,"token":"one"}}`, id, project.ID, target)
 			var gets, posts, menuGets atomic.Int32
 			var merged, holdAction atomic.Bool
 			actionStarted := make(chan struct{})
@@ -115,10 +117,10 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						}
 					}
 				case base + "/worktree/action-settings":
-					fmt.Fprint(w, `{"preferences":{"mode":"local","method":"ff","local_branch":"main"},"local_branches":["main"]}`)
+					fmt.Fprintf(w, `{"preferences":{"mode":"local","method":"ff","local_branch":%q},"local_branches":[%q]}`, target, target)
 					return
 				case base + "/worktree/action-local":
-					fmt.Fprint(w, `{"target":"main","merge_available":true}`)
+					fmt.Fprintf(w, `{"target":%q,"merge_available":true}`, target)
 					return
 				case base + "/worktree/merge":
 					if r.Method != "POST" || r.Header.Get("X-OpenVibely-Live-Merge") != liveHeader || r.FormValue("merge_type") != "ff" {
@@ -131,7 +133,8 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					merged.Store(true)
 					if connecting {
 						close(handshake)
-						w.Header().Set("HX-Trigger", `{"openvibelyMerge":`+event+`}`)
+						headerEvent := strings.Replace(event, target, `caf\u00e9/\u65e5\u672c\u8a9e-\ud83d\ude80`, 1)
+						w.Header().Set("HX-Trigger", `{"openvibelyMerge":`+headerEvent+`}`)
 					}
 					if remote && scenario != "connecting-response-first" {
 						events <- event

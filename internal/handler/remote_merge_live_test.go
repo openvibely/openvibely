@@ -33,7 +33,8 @@ func testRemoteLiveMerge(t *testing.T, mode string) {
 	owner.broadcaster = events.NewBroadcaster()
 	owner.SetWorktreeService(service.NewWorktreeService(owner.taskRepo, owner.projectRepo, owner.settingsRepo))
 	repo := createHandlerTestGitRepo(t)
-	target := service.GetCurrentBranch(repo)
+	target := "café/日本語-🚀"
+	runGit(t, repo, "checkout", "-b", target)
 	project := &models.Project{Name: "On owner", RepoPath: repo}
 	require.NoError(t, owner.projectSvc.Create(ctx, project))
 	task := &models.Task{ProjectID: project.ID, Title: "Remote live merge", Prompt: "test", Category: models.CategoryCompleted, Status: models.StatusCompleted, MergeTargetBranch: target, MergeStatus: models.MergeStatusPending}
@@ -81,8 +82,10 @@ func testRemoteLiveMerge(t *testing.T, mode string) {
 	}
 	own, forwarded := read(local), read(peer)
 	if mode == "0" {
+		header := res.Header().Get("HX-Trigger")
+		require.Regexp(t, `^[[:print:]]+$`, header)
 		var triggers map[string]events.TaskEvent
-		require.NoError(t, json.Unmarshal([]byte(res.Header().Get("HX-Trigger")), &triggers))
+		require.NoError(t, json.Unmarshal([]byte(header), &triggers))
 		require.Len(t, triggers, 1)
 		confirmation := triggers["openvibelyMerge"]
 		require.Equal(t, forwarded.TaskID, confirmation.TaskID)
@@ -93,6 +96,7 @@ func testRemoteLiveMerge(t *testing.T, mode string) {
 	}
 	require.Equal(t, task.ID, own.TaskID)
 	require.Equal(t, taskID, forwarded.TaskID)
+	require.Equal(t, target, own.Merge.TargetBranch)
 	require.Equal(t, own.Merge, forwarded.Merge)
 	require.Equal(t, models.BootstrapUserID, forwarded.RemoteUserID)
 	require.NotEqual(t, 204, post().Code)
