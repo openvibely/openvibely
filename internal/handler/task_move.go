@@ -35,6 +35,7 @@ var actStageTaskMove = defineAction("task.move.stage", func(h *Handler, ctx cont
 })
 
 type taskMoveArgs struct {
+	Lease              string `remote:"raw"`
 	TaskID             string
 	Destination        string   `remote:"raw"`
 	TransferID         string   `remote:"raw"`
@@ -113,6 +114,11 @@ var actTaskMoveCommonCommits = defineAction("task.move.common_commits", taskMove
 })
 
 var actPrepareTaskMove = defineAction("task.move.prepare", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (taskMoveExport, error) {
+	unpin, leaseErr := h.pinMove(a)
+	if leaseErr != nil {
+		return taskMoveExport{}, leaseErr
+	}
+	defer unpin()
 	h.taskMoveMu.Lock()
 	defer h.taskMoveMu.Unlock()
 	var result taskMoveExport
@@ -156,6 +162,11 @@ var actPrepareTaskMove = defineAction("task.move.prepare", taskMoveOwner, func(h
 	return result, err
 })
 var actReadTaskMove = defineAction("task.move.read", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) ([]byte, error) {
+	unpin, leaseErr := h.pinMove(a)
+	if leaseErr != nil {
+		return nil, leaseErr
+	}
+	defer unpin()
 	move, err := h.taskRepo.GetTaskMove(ctx, a.TaskID)
 	if err != nil {
 		return nil, err
@@ -180,6 +191,11 @@ var actReadTaskMove = defineAction("task.move.read", taskMoveOwner, func(h *Hand
 	return data[:n], err
 })
 var actFinishTaskMove = defineAction("task.move.finish", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (struct{}, error) {
+	unpin, leaseErr := h.pinMove(a)
+	if leaseErr != nil {
+		return struct{}{}, leaseErr
+	}
+	defer unpin()
 	err := h.taskRepo.FinishTaskMove(ctx, a.TaskID, a.TransferID, a.TargetTaskID)
 	if err == nil {
 		removeTaskMoveArchive(a.TransferID)
@@ -594,10 +610,6 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 
 // moveTask hands off an idle task before its follow-up is submitted.
 func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result taskMoveResult, moveErr error) {
-	if _, busy := h.taskTransfers.LoadOrStore(taskID, struct{}{}); busy {
-		return taskMoveResult{}, echo.NewHTTPError(http.StatusConflict, "A task transfer or deletion is in progress")
-	}
-	defer h.taskTransfers.Delete(taskID)
 	stage, transferID := "validate", ""
 	defer func() {
 		if moveErr != nil {
@@ -615,11 +627,16 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 	if err = h.requireActionProject(ctx, task.ProjectID, authz.Edit); err != nil {
 		return taskMoveResult{}, err
 	}
+	owner, _ := remoteid.ServerOf(taskID)
+	ctx, lease, release, err := h.reserveMove(ctx, taskID, owner != "")
+	if err != nil {
+		return taskMoveResult{}, actionHTTPError(err)
+	}
+	defer release()
 	move, err := h.taskRepo.GetTaskMove(ctx, taskID)
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
-	owner, _ := remoteid.ServerOf(taskID)
 	found := owner != "" && serverID == "local"
 	for _, server := range h.remoteServerGroups(ctx) {
 		if server.ID != owner && server.ID == serverID {
@@ -668,7 +685,7 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 		return taskMoveResult{}, actionHTTPError(err)
 	}
 	stage = "prepare"
-	exported, err := actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, Destination: serverID, DestinationCommits: known})
+	exported, err := actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, Lease: lease, Destination: serverID, DestinationCommits: known})
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
@@ -679,7 +696,7 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 	stage = "upload"
 	token := generateSessionID()
 	for offset := int64(0); offset < exported.Size; {
-		data, e := actReadTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, TransferID: exported.Move.ID, Offset: offset})
+		data, e := actReadTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, Lease: lease, TransferID: exported.Move.ID, Offset: offset})
 		if e != nil {
 			return taskMoveResult{}, actionHTTPError(e)
 		}
@@ -699,7 +716,7 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 	}
 	applog.Infof("[task-handoff] stage=import-acknowledgement task=%s transfer=%s target=%s completed=true", taskID, transferID, imported.TaskID)
 	stage = "source-finalization"
-	_, err = actFinishTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, TransferID: exported.Move.ID, TargetTaskID: imported.TaskID})
+	_, err = actFinishTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, Lease: lease, TransferID: exported.Move.ID, TargetTaskID: imported.TaskID})
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
