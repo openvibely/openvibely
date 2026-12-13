@@ -296,6 +296,7 @@ templ TaskWorkspaceScript() {
             var data = event.detail;
             if (data.task_id !== taskID || !root.isConnected) return;
             lastMerge = data.merge.token;
+            actionRevision = null;
             summary = Object.assign({}, summary, {files:data.merge.files, insertions:data.merge.insertions, deletions:data.merge.deletions});
             renderSummary();
             var panel = root.querySelector('#worktree-info-panel');

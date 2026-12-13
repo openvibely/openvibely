@@ -18,7 +18,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"local-response-first", "remote-event-first", "peer", "reconnect", "late-action"} {
+	for _, scenario := range []string{"local-response-first", "remote-event-first", "peer", "reconnect", "reconnect-new-changes", "late-action"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -140,6 +140,19 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					b.waitFor("fresh action accepted", `String(!!host.querySelector('[data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
 					if gets.Load() != before+2 || posts.Load() != 0 {
 						t.Errorf("unexpected traffic: %d GETs, %d POSTs", gets.Load()-before, posts.Load())
+					}
+					return
+				}
+				if scenario == "reconnect-new-changes" {
+					merged.Store(true)
+					events <- event
+					b.waitFor("broadcast removed action", `String(!document.querySelector('#composer-changes-action [data-changes-primary]'))`, "true")
+					// A follow-up finished while disconnected, returning the task to its pre-merge revision.
+					merged.Store(false)
+					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
+					b.waitFor("merge action restored after follow-up", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
+					if got := b.evaluate(`mergeToasts.length+'|'+document.querySelector('#task-message-input').value`); got != "1|keep draft" {
+						t.Errorf("unexpected reconnect: %s", got)
 					}
 					return
 				}
