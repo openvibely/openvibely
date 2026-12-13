@@ -94,7 +94,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						component = components.TaskCard(*task, project.ID, "completed", nil, nil)
 						break
 					}
-					component = components.TaskCard(*task, project.ID, "completed", nil, nil, map[string]components.TaskCardMergeMenuState{id: {LocalEligible: true, FastForwardEligible: true}})
+					component = components.TaskCard(*task, project.ID, "completed", nil, nil, map[string]components.TaskCardMergeMenuState{id: {LocalEligible: true, FastForwardEligible: true, RebaseEligible: true, PullEligible: true}})
 				case base + "/thread":
 					component = components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
 				case base + "/changes/summary":
@@ -157,6 +157,13 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				b.evaluate(`window.mergeToasts=[];const originalToast=window.showToast;window.showToast=(message,...args)=>{mergeToasts.push(message);originalToast(message,...args)};document.querySelector('#task-message-input').value='keep draft';document.addEventListener('htmx:afterRequest',e=>{if(e.detail.requestConfig.path.includes('/worktree/merge'))window.mergeHTTP=e.detail.xhr.status});'ok'`)
 				time.Sleep(650 * time.Millisecond)
 				before := gets.Load()
+				checkCardActions := func(wantEnabled int) {
+					t.Helper()
+					got := b.evaluate(`document.querySelectorAll('#task-example [data-task-card-merge-action]:enabled').length + '|' + !!document.querySelector('#task-example [data-task-card-pr-action]:enabled')`)
+					if got != fmt.Sprintf("%d|true", wantEnabled) {
+						t.Errorf("enabled local actions and Create PR = %s, want %d|true", got, wantEnabled)
+					}
+				}
 				if scenario == "late-card-menu" {
 					holdAction.Store(true)
 					b.evaluate(`fetch('/card').then(r=>r.text()).then(html=>document.body.insertAdjacentHTML('beforeend','<div id="kanban-board">'+html+'</div>'));'ok'`)
@@ -190,10 +197,12 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						b.waitFor("visible fast-forward", `String(!!document.querySelector('`+ff+`')?.offsetWidth)`, "true")
 					}
 					for _, status := range []string{"409", "204"} {
+						checkCardActions(4)
 						openMenu()
 						b.evaluate(`document.querySelector('` + ff + `').click();'ok'`)
 						b.waitFor("card merge response", `String(window.mergeHTTP)`, status)
 					}
+					checkCardActions(0)
 					// Reopen the menu before delivering the successful merge event.
 					openMenu()
 					if got := b.evaluate(`document.querySelector('` + ff + `').click();String(!document.querySelector('#task-example [data-merge-endpoint="merge"]:enabled'))`); got != "true" {
@@ -263,6 +272,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				if scenario == "peer" {
 					b.evaluate(`fetch('/card').then(r=>r.text()).then(html=>document.body.insertAdjacentHTML('beforeend',html));'ok'`)
 					b.waitFor("mergeable card", `String(!!document.querySelector('#task-example [data-merge-endpoint="merge"]:enabled'))`, "true")
+					checkCardActions(4)
 				} else {
 					expectedPosts = 1
 					b.click(`#composer-changes-action [data-changes-primary]`)
@@ -298,6 +308,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				}
 				if scenario == "peer" {
 					b.waitFor("merged card", `String(!!document.querySelector('#task-example[data-task-merge="merged"] [data-task-state="merged"]') && !document.querySelector('#task-example [data-merge-endpoint="merge"]:enabled'))`, "true")
+					checkCardActions(0)
 				}
 				if scenario == "local-response-first" {
 					if got := b.evaluate(`Array.from(document.querySelectorAll('.toast-notification .toast-message-container span:last-child'), el=>el.textContent).join('|')`); got != "Draft|"+want {
