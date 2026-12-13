@@ -230,6 +230,21 @@ func recordAlertCreatedProjection(ctx context.Context, exec sqlExecutor, alert *
 		} else {
 			continue
 		}
+		if alert.ManualResponse() {
+			binding := sourceBinding
+			binding.NodeID = notificationNode
+			key := "alert:" + alert.ID
+			_, _, err = recordProjectionEventWithExecutor(ctx, exec, persistence.AutomationProjectionEvent{
+				Context: models.AutomationContext{ProjectID: alert.ProjectID, Bindings: []models.AutomationBinding{binding}}, Binding: binding,
+				WorkItemKey: key, WorkItemKind: "suggestion", WorkItemTitle: alert.Title, WorkItemStatus: models.AutomationWorkItemCompleted,
+				ActivityKey: key + ":create", ActivityType: "create_notification", ActivityStatus: models.AutomationActivityCompleted,
+				Resources: alertAutomationResources(alert.ID, alert.SourceTaskID, alert.ExecutionID), EventKey: key + ":manual", FromNodeID: sourceBinding.NodeID, ToNodeID: notificationNode, Transition: models.AutomationTransitionCompleted,
+			})
+			if err != nil {
+				return err
+			}
+			continue
+		}
 		_, err = recordAlertCreatedWaitingProjection(ctx, exec, alert.ProjectID, alert.ID, alert.Title, sourceBinding, sourceBinding.NodeID, notificationNode, approvalNode, alertAutomationResources(alert.ID, alert.SourceTaskID, alert.ExecutionID))
 		if err != nil {
 			return err

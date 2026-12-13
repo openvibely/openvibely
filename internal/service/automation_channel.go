@@ -135,7 +135,7 @@ func (s *AlertService) deliverPublications(ctx context.Context, router *ChannelM
 
 // Restrict registry actions at the final merged executor too. Tool definitions
 // alone are not an authorization boundary for untrusted research results.
-func (s *LLMService) alertsOnlyTask(ctx context.Context, task *models.Task) bool {
+func (s *LLMService) publicationTask(ctx context.Context, task *models.Task) bool {
 	ac, ok := AutomationContextFromContext(ctx)
 	if !ok || ac.ProjectID != task.ProjectID || s.automationRepo == nil {
 		return false
@@ -160,9 +160,6 @@ func (s *LLMService) alertsOnlyTask(ctx context.Context, task *models.Task) bool
 		if !found {
 			continue
 		}
-		if source.Config["alerts_only"] == true {
-			return true
-		}
 		if source.Role == "native_inbox" {
 			return automationTargetByRole(candidate, key, "publish_to_channel") != nil
 		}
@@ -170,7 +167,7 @@ func (s *LLMService) alertsOnlyTask(ctx context.Context, task *models.Task) bool
 		if publisher == nil {
 			continue
 		}
-		if router := s.channelMessageRouter; router != nil && router.targets != nil {
+		if router := s.channelMessageRouter; publisher.Config["destination_mode"] != "matching" && router != nil && router.targets != nil {
 			targets, err := router.targets.ListByProject(ctx, task.ProjectID)
 			if err == nil {
 				for _, target := range targets {
@@ -198,7 +195,7 @@ func publicationTargetForTask(candidate models.AutomationDraftCandidate, key str
 	return next
 }
 
-func restrictAlertTaskTools(tools *llmcontracts.RuntimeTools) {
+func restrictPublicationTools(tools *llmcontracts.RuntimeTools) {
 	if tools == nil {
 		return
 	}

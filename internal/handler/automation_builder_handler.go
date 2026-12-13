@@ -454,7 +454,12 @@ func applyAutomationDraftFormValues(c echo.Context, candidate *models.Automation
 			}
 		}
 		if node.Role == "publish_to_channel" {
-			if v, ok := automationDraftFormValue(c, prefix+"destination"); ok {
+			if mode, ok := automationDraftFormValue(c, prefix+"destination_mode"); ok {
+				node.Config["destination_mode"] = mode
+			}
+			if node.Config["destination_mode"] == "matching" {
+				delete(node.Config, "destination")
+			} else if v, ok := automationDraftFormValue(c, prefix+"destination"); ok {
 				node.Config["destination"] = v
 			}
 		}

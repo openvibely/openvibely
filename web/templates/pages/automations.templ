@@ -1094,6 +1094,13 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 							</select></label><label class="form-control"><span class="label-text">Interval</span><input type="number" min="1" max="365" class="input input-bordered" name={ "node_" + node.Key + "_repeat_interval" } value={ fmt.Sprintf("%d", automationDraftIntConfig(node, "repeat_interval")) }/></label><label class="label cursor-pointer justify-start gap-3 col-span-2"><input type="checkbox" class="checkbox" name={ "node_" + node.Key + "_clear_context_on_start" } value="true" checked?={ !automationDraftHasConfig(node, "clear_context_on_start") || automationDraftBoolConfig(node, "clear_context_on_start") }/><span class="label-text">Clear context on start</span></label></div>
 						}
 							if node.Role == "publish_to_channel" {
+                                <label class="form-control mt-3">
+                                    <span class="label-text">Destination mode</span>
+                                    <select class="select select-bordered w-full" name={ "node_" + node.Key + "_destination_mode" }>
+                                        <option value="fixed" selected?={ node.Config["destination_mode"] != "matching" }>Fixed destination</option>
+                                        <option value="matching" selected?={ node.Config["destination_mode"] == "matching" }>Matching destination</option>
+                                    </select>
+                                </label>
 								<label class="form-control mt-3">
 									<span class="label-text">Outbound destination</span>
 									<select class="select select-bordered w-full" name={ "node_" + node.Key + "_destination" }>
@@ -1103,7 +1110,7 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 										}
 									</select>
 								</label>
-								<p class="mt-2 text-sm opacity-70">Manage saved targets in Channels. Reviewed messages are sent on the next Approved Inbox run.</p>
+								<p class="mt-2 text-sm opacity-70">Fixed uses one saved target. Matching requires an exact saved recipient or thread. Other findings stay in Alerts for manual replies.</p>
 							}
 							if automationDraftHasConfig(node, "notification_type") {
 								<div class="mt-3 grid grid-cols-1 gap-3"><label class="form-control"><span class="label-text">Notification type</span><input class="input input-bordered" name={ "node_" + node.Key + "_notification_type" } value={ automationDraftStringConfig(node, "notification_type") } maxlength="100"/></label><label class="form-control"><span class="label-text">What needs review</span><textarea class="textarea textarea-bordered h-24" name={ "node_" + node.Key + "_instructions" } maxlength="2000">{ automationDraftStringConfig(node, "instructions") }</textarea></label></div>
@@ -2227,6 +2234,14 @@ yamlViewport.scrollTop = 0;
 					builder.addEventListener('htmx:beforeCleanupElement', function(event) {
 						if (event.target === builder) { clearActiveConnection(); yamlThemeObserver.disconnect(); }
 					});
+                    function updateDestinationRow(section, node) {
+                        var row = section.querySelector('[data-inspector-property="destination"]');
+                        if (row) row.hidden = node.config.destination_mode === 'matching';
+                    }
+                    builder.querySelectorAll('[data-automation-node-detail]').forEach(function(section) {
+                        var node = nodeCandidate(section.dataset.automationNodeDetail);
+                        if (node && node.role === 'publish_to_channel') updateDestinationRow(section, node);
+                    });
                     function applyDetailField(event) {
                         var field = event.target, section = field.closest('[data-automation-node-detail], [data-automation-edge-detail]');
                         if (!section || !field.name) return;
@@ -2243,6 +2258,13 @@ yamlViewport.scrollTop = 0;
                                 if (property === 'priority' || property === 'repeat_interval') value = field.value !== '' && Number.isFinite(Number(value)) ? Number(value) : value;
                                 if (property === 'labels') value = value.split(/[,\n]/).map(function(label) { return label.trim(); }).filter(Boolean);
                                 node.config[property] = value;
+                                if (node.role === 'publish_to_channel' && property === 'destination_mode') {
+                                    if (value === 'matching') {
+                                        delete node.config.destination;
+                                        section.querySelector('[name="'+prefix+'destination"]').value = '';
+                                    }
+                                    updateDestinationRow(section, node);
+                                }
                             }
                         } else if (edge) {
                             if (property === 'label') edge.label = value;

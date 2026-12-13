@@ -16,6 +16,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
+var errNoReplyTarget = errors.New("no exact saved reply destination")
 var errReviewChanged = errors.New("publication changed or unavailable; review a fresh draft")
 
 // Only the persisted, authorized producer path can opt an alert into publishing.
@@ -45,7 +46,13 @@ func publicationForAlert(ctx context.Context, c *sql.Conn, a *models.Alert, ac m
 			a.ProjectID, b.AutomationID, b.VersionID, b.NodeID, a.SourceTaskID).Scan(&p.ScheduledSource); err != nil {
 			return nil, errReviewChanged
 		}
-		if err := loadPublicationTarget(ctx, c, a.ProjectID, p); err != nil {
+		if err := loadPublicationTarget(ctx, c, a, p); err != nil {
+			if errors.Is(err, errNoReplyTarget) {
+				a.DecisionState = models.AlertDecisionNotRequired
+				a.ProcessingState = models.AlertProcessingNotApplicable
+				a.Metadata[models.AlertManualResponseKey] = true
+				return nil, nil
+			}
 			return nil, err
 		}
 		p.Subject, _ = a.Metadata["subject"].(string)
@@ -74,15 +81,59 @@ func validatePublicationText(body, subject string) error {
 	return nil
 }
 
+// Match only saved direct recipients or a specific thread. A channel-wide
+// post is not a reply. Never infer identifiers from links or use a home target.
+func matchingReplyTarget(ctx context.Context, c sqlExecutor, a *models.Alert) (string, error) {
+	platform, _ := a.Metadata["platform"].(string)
+	kind, _ := a.Metadata["target_kind"].(string)
+	target, _ := a.Metadata["target_id"].(string)
+	thread, ok := a.Metadata["thread_id"].(string)
+	if !ok || platform == "" || strings.TrimSpace(target) == "" || thread != strings.TrimSpace(thread) {
+		return "", errNoReplyTarget
+	}
+	switch kind {
+	case "user", "email":
+		if thread != "" {
+			return "", errNoReplyTarget
+		}
+	case "channel", "chat":
+		if thread == "" {
+			return "", errNoReplyTarget
+		}
+	default:
+		return "", errNoReplyTarget
+	}
+	var id string
+	err := c.QueryRowContext(ctx, `SELECT MIN(id) FROM channel_targets WHERE project_id=? AND platform=? AND target_kind=? AND target_id=? AND thread_id=? HAVING COUNT(*)=1`, a.ProjectID, platform, kind, target, thread).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errNoReplyTarget
+	}
+	return id, err
+}
+
 // Read the saved target and account configuration in the same SQLite snapshot.
 // Ignore polling cursors and other volatile channel state. No credentials leave this function.
-func loadPublicationTarget(ctx context.Context, c sqlExecutor, project string, p *models.AlertPublication) error {
-	var id string
-	err := c.QueryRowContext(ctx, `SELECT a.name,json_extract(n.config_json,'$.destination')
+func loadPublicationTarget(ctx context.Context, c sqlExecutor, a *models.Alert, p *models.AlertPublication) error {
+	project := a.ProjectID
+	var id, mode string
+	err := c.QueryRowContext(ctx, `SELECT a.name,COALESCE(json_extract(n.config_json,'$.destination'),''),COALESCE(json_extract(n.config_json,'$.destination_mode'),'fixed')
         FROM automations a JOIN automation_nodes n ON n.automation_id=a.id AND n.version_id=a.published_version_id AND n.project_id=a.project_id
-        WHERE a.project_id=? AND a.id=? AND a.published_version_id=? AND a.lifecycle_state='active' AND n.id=? AND n.role='publish_to_channel'`, project, p.AutomationID, p.VersionID, p.NodeID).Scan(&p.AutomationName, &id)
+        WHERE a.project_id=? AND a.id=? AND a.published_version_id=? AND a.lifecycle_state='active' AND n.id=? AND n.role='publish_to_channel'`, project, p.AutomationID, p.VersionID, p.NodeID).Scan(&p.AutomationName, &id, &mode)
 	if err != nil {
 		return err
+	}
+	switch mode {
+	case "matching":
+		id, err = matchingReplyTarget(ctx, c, a)
+		if err != nil {
+			return err
+		}
+		if p.Target.ID != "" && p.Target.ID != id {
+			return errReviewChanged
+		}
+	case "fixed":
+	default:
+		return errReviewChanged
 	}
 	t, err := scanChannelTarget(c.QueryRowContext(ctx, `SELECT id,project_id,platform,target_kind,name,target_id,thread_id,is_home,default_subject,created_at,updated_at FROM channel_targets WHERE project_id=? AND id=?`, project, id))
 	if err != nil {
@@ -122,7 +173,7 @@ func publicationCurrent(ctx context.Context, c sqlExecutor, a *models.Alert) boo
 	p := a.Publication
 	fresh := *p
 	nonce, _, _ := strings.Cut(p.Revision, ".")
-	return loadPublicationTarget(ctx, c, a.ProjectID, &fresh) == nil && publicationRevision(a.Body, &fresh, nonce) == p.Revision && publicationRevision(a.Body, p, nonce) == p.Revision
+	return loadPublicationTarget(ctx, c, a, &fresh) == nil && publicationRevision(a.Body, &fresh, nonce) == p.Revision && publicationRevision(a.Body, p, nonce) == p.Revision
 }
 
 func (r *AlertRepo) publicationMutation(ctx context.Context, project, id string, fn func(*sql.Conn, *models.Alert) error) error {
@@ -193,7 +244,7 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 			if err := validatePublicationText(body, subject); err != nil {
 				return err
 			}
-			if err := loadPublicationTarget(ctx, c, project, p); err != nil {
+			if err := loadPublicationTarget(ctx, c, a, p); err != nil {
 				return err
 			}
 			a.Body = body
