@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/applog"
@@ -512,6 +513,21 @@ func (h *Handler) parseBranchMutation(c echo.Context) (branchMutationArgs, error
 	return a, nil
 }
 
+// XHR reads response headers as bytes, so keep JSON ASCII-only. Escaping
+// UTF-16 code units also produces the JSON surrogate pair for emoji.
+func asciiJSONHeader(data []byte) string {
+	var header strings.Builder
+	header.Grow(len(data))
+	for _, unit := range utf16.Encode([]rune(string(data))) {
+		if unit < 0x80 {
+			header.WriteByte(byte(unit))
+		} else {
+			fmt.Fprintf(&header, `\u%04x`, unit)
+		}
+	}
+	return header.String()
+}
+
 // MergeTaskBranch manually merges a task's worktree branch to target.
 func (h *Handler) MergeTaskBranch(c echo.Context) error {
 	args, err := h.parseBranchMutation(c)
@@ -543,7 +559,7 @@ func (h *Handler) MergeTaskBranch(c echo.Context) error {
 		if err != nil {
 			return err
 		}
-		c.Response().Header().Set("HX-Trigger", string(trigger))
+		c.Response().Header().Set("HX-Trigger", asciiJSONHeader(trigger))
 		return c.NoContent(http.StatusNoContent)
 	}
 	return h.respondMutation(c, args.TaskID, out)
