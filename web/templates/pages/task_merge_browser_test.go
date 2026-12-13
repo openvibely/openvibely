@@ -19,12 +19,13 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"merge-during-create", "merge-during-replace", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "remote-late-ack", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-conflict", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
+	for _, scenario := range []string{"merge-during-create", "merge-during-replace", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "remote-late-ack", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-conflict", "selected-conflict-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
 			id := "example"
 			target := "main"
+			selectedConflict := strings.HasPrefix(scenario, "selected-conflict")
 			lateChanges := strings.HasPrefix(scenario, "late-changes")
 			mergeDuringReconnect := strings.HasPrefix(scenario, "merge-during-")
 			if mergeDuringReconnect {
@@ -94,7 +95,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						task.WorktreePath = "/tmp/task-example"
 					}
 				}
-				if scenario == "peer-conflict" || scenario == "selected-conflict" {
+				if scenario == "peer-conflict" || selectedConflict {
 					task.MergeStatus = models.MergeStatusConflict
 					task.WorktreePath = "/tmp/task-example"
 				}
@@ -185,13 +186,13 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				case base + "/changes":
 					gets.Add(1)
 					component = ComposerChangesAction(task, nil, false, false)
-					if (lateChanges || scenario == "selected-conflict") && r.URL.Query().Get("composer_action") == "" {
+					if (lateChanges || selectedConflict) && r.URL.Query().Get("composer_action") == "" {
 						component = TaskChangesWorktreeContentWithView(diff, task, nil, nil, nil, task.MergeStatus == models.MergeStatusMerged, task.MergeStatus == models.MergeStatusConflict, false, "inline")
 						// Allow the live refresh to complete before this response body.
 						w.Header().Set("Cache-Control", "no-store")
 						w.(http.Flusher).Flush()
 					}
-					if (!lateChanges || r.URL.Query().Get("composer_action") == "") && holdAction.Swap(false) {
+					if ((!lateChanges && !selectedConflict) || r.URL.Query().Get("composer_action") == "") && holdAction.Swap(false) {
 						close(actionStarted)
 						select {
 						case <-release:
@@ -262,12 +263,21 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			}))
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+base, "live-merge", func(b *composerFocusCDP) {
-				if scenario == "selected-conflict" {
+				if selectedConflict {
 					b.waitFor("connected", `String(!!window._sidebarSSE)`, "true")
 					b.evaluate(`window.taskWorkspace.openChanges();'ok'`)
 					b.waitFor("loaded diff", `String(!!document.querySelector('#diff-file-0 .diff-line-content'))`, "true")
 					const recovery = `String(document.querySelectorAll('[data-merge-conflict-guidance], #changes-actions-menu [hx-post$="/resolve"], #changes-actions-menu [hx-post$="/abort"]').length)`
 					b.waitFor("conflict controls", recovery, "3")
+					if scenario == "selected-conflict-late" {
+						holdAction.Store(true)
+						b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
+						select {
+						case <-actionStarted:
+						case <-time.After(4 * time.Second):
+							t.Fatal("background diff refresh did not start")
+						}
+					}
 					selected := b.evaluate(`getSelection().selectAllChildren(document.querySelector('#diff-file-0 .diff-line-content'));getSelection().toString()`)
 					if selected == "" {
 						t.Fatal("no code selected")
@@ -275,6 +285,11 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					merged.Store(true)
 					events <- event
 					b.waitFor("merge applied", `document.querySelector('#worktree-info-panel')?.dataset.mergeStatus || ''`, "merged")
+					if scenario == "selected-conflict-late" {
+						b.waitFor("conflict controls removed", recovery, "0")
+						close(release)
+						b.waitFor("background diff settled", `String(document.querySelector('#changes-content')._diffRefreshState.pending)`, "false")
+					}
 					if got := b.evaluate(recovery); got != "0" {
 						t.Errorf("obsolete conflict controls remaining: %s", got)
 					}

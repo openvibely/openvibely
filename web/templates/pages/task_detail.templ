@@ -1836,6 +1836,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				var taskId = changesContent.dataset.taskId;
 				if (taskId) {
                     var refresh = ++state.started;
+                    var requestedMerge = changesContent._lastMerge;
 					// Fetch new HTML in the background WITHOUT touching the live DOM.
 					// Only swap if content actually changed — this prevents the viewport
 					// jumps caused by the old htmx.ajax() path which replaced innerHTML
@@ -1846,7 +1847,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						if (!resp.ok) throw new Error('HTTP ' + resp.status);
 						return resp.text();
 					}).then(function(html) {
-						if (!changesContent.isConnected) return;
+						if (!changesContent.isConnected || requestedMerge !== changesContent._lastMerge) return;
                         if (!_isChangesTabActive()) { state.dirty = true; return; }
 						// Parse the response in a detached element to compute fingerprint
 						// without touching the live DOM at all.
