@@ -79,7 +79,8 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				event = strings.Replace(event, `"token":"one"`, fmt.Sprintf(`"token":"one","has_worktree":true,"worktree_branch":%q,"worktree_path":%q,"worktree_summary":""`, branch, path), 1)
 			}
 			lateSidebar := scenario == "reconnect-sidebar-late"
-			showSidebar := lateSidebar || scenario == "reconnect-new-changes" || scenario == "reconnect-sidebar-merged"
+			sidebarSummary := scenario == "merge-during-newer-summary" || scenario == "merge-during-older-summary"
+			showSidebar := sidebarSummary || lateSidebar || scenario == "reconnect-new-changes" || scenario == "reconnect-sidebar-merged"
 			var holdSidebar atomic.Bool
 			var gets, posts, menuGets, panelGets atomic.Int32
 			var merged, holdSummary, holdAction, targetChanged, worktreeChanged atomic.Bool
@@ -448,14 +449,26 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					before := panelGets.Load()
 					worktreeChanged.Store(true)
 					holdSummary.Store(true)
+					const sidebarIcon = `document.querySelector('[data-task-list-row="example"] [data-task-state-icon]')`
+					if sidebarSummary {
+						b.waitFor("initial sidebar", sidebarIcon+`?.dataset.taskState`, "completed")
+						b.evaluate(`window.sidebarRequests=0;document.getElementById('task-list-groups').addEventListener('htmx:afterRequest',()=>window.sidebarRequests++);'ok'`)
+					}
 					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
 					select {
 					case <-actionStarted:
 					case <-time.After(4 * time.Second):
 						t.Fatal("reconnect summary not requested")
 					}
+					if sidebarSummary {
+						b.waitFor("sidebar before merge", `String(window.sidebarRequests)`, "1")
+						b.evaluate(`window.originalRow = document.querySelector('[data-task-list-row="example"]');'ok'`)
+					}
 					events <- event
 					b.waitFor("merge applied", `document.querySelector('[data-change-files]')?.textContent || ""`, "2 files")
+					if sidebarSummary {
+						b.waitFor("merge sidebar", sidebarIcon+`?.dataset.taskState`, "merged")
+					}
 					wantMetadata := "Renamed offline|3 comments"
 					if scenario == "merge-during-replace" {
 						b.evaluate(`window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_id:'example',task_name:'Newer title'}}));'ok'`)
@@ -464,6 +477,22 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					close(release)
 					b.waitFor("late summary", `String(`+summaries+` >= 2)`, "true")
 					b.waitFor("reconnected metadata", metadata, wantMetadata)
+					if sidebarSummary {
+						want := "merged"
+						if scenario == "merge-during-newer-summary" {
+							want = "completed"
+						}
+						if got := b.evaluate(sidebarIcon + `?.dataset.taskState`); got != want {
+							t.Fatalf("sidebar after summary = %s, want %s", got, want)
+						}
+						if want == "completed" {
+							b.evaluate(`window.updatedIcon = ` + sidebarIcon + `;htmx.trigger(document.body,'taskListRefresh');'ok'`)
+							b.waitFor("unchanged follow-up sidebar", `String(window.sidebarRequests)`, "2")
+							if b.evaluate(`String(originalRow.isConnected && updatedIcon.isConnected)`) != "true" {
+								t.Error("unchanged refresh replaced the follow-up row or icon")
+							}
+						}
+					}
 					if scenario == "merge-during-newer-summary" || changesSummary {
 						// The event arrived first, but the summary already reflects a follow-up.
 						if got := b.evaluate(`document.querySelector('#worktree-info-panel').dataset.mergeStatus+'|'+document.querySelectorAll('#merge-dropdown button:enabled').length`); got != "pending|3" {
