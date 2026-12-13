@@ -3500,14 +3500,14 @@ func TestTelegramService_SendMessageRichFallbackSendsMarkdownV2ThenPlain(t *test
 	svc := &TelegramService{
 		makeRequestFunc: func(endpoint string, params tgbotapi.Params) (*tgbotapi.APIResponse, error) {
 			require.Equal(t, "sendRichMessage", endpoint)
-			return nil, fmt.Errorf("Bad Request: method not found")
+			return nil, &tgbotapi.Error{Code: http.StatusBadRequest, Message: "Bad Request: method not found"}
 		},
 		sendConfigFunc: func(c tgbotapi.Chattable) (tgbotapi.Message, error) {
 			msg, ok := c.(tgbotapi.MessageConfig)
 			require.True(t, ok)
 			sent = append(sent, msg)
 			if len(sent) == 1 {
-				return tgbotapi.Message{}, fmt.Errorf("can't parse entities")
+				return tgbotapi.Message{}, &tgbotapi.Error{Code: http.StatusBadRequest, Message: "can't parse entities"}
 			}
 			return tgbotapi.Message{}, nil
 		},
@@ -3643,7 +3643,7 @@ func TestTelegramService_StreamRichDraftFallbackUsesEditLoop(t *testing.T) {
 		makeRequestFunc: func(endpoint string, params tgbotapi.Params) (*tgbotapi.APIResponse, error) {
 			require.Equal(t, "sendRichMessageDraft", endpoint)
 			richDraftCalled = true
-			return nil, fmt.Errorf("Bad Request: method not found")
+			return nil, &tgbotapi.Error{Code: http.StatusBadRequest, Message: "Bad Request: method not found"}
 		},
 		editMessageFunc: func(chatID int64, messageID int, text string) {
 			edited = append(edited, text)
@@ -3766,7 +3766,7 @@ func TestTelegramService_SendChatResponse_RichEditFailureSendsFinalRichMessageAn
 			require.Contains(t, params["rich_message"], "hello from initial telegram chat")
 			if endpoint == "editMessageText" {
 				require.Equal(t, "99", params["message_id"])
-				return nil, fmt.Errorf("Bad Request: rich_message unsupported")
+				return nil, &tgbotapi.Error{Code: http.StatusBadRequest, Message: "Bad Request: rich_message unsupported"}
 			}
 			require.Equal(t, "sendRichMessage", endpoint)
 			return &tgbotapi.APIResponse{Ok: true}, nil
@@ -3915,7 +3915,7 @@ func TestTelegramService_SendChatResponse_RichDraftFinalSendRejectionSendsLegacy
 			case "sendRichMessageDraft":
 				t.Fatal("final delivery must persist with sendRichMessage, not another draft update")
 			case "sendRichMessage":
-				return nil, fmt.Errorf("Bad Request: rich_message unsupported")
+				return nil, &tgbotapi.Error{Code: http.StatusBadRequest, Message: "Bad Request: rich_message unsupported"}
 			}
 			return nil, fmt.Errorf("unexpected endpoint %s", endpoint)
 		},
@@ -3967,7 +3967,7 @@ func TestTelegramService_SendChatResponse_RichDraftFinalSendRejectionCompleteMul
 			endpoints = append(endpoints, endpoint)
 			require.Equal(t, "sendRichMessage", endpoint)
 			require.Equal(t, "42", params["chat_id"])
-			return nil, fmt.Errorf("Bad Request: rich_message unsupported")
+			return nil, &tgbotapi.Error{Code: http.StatusBadRequest, Message: "Bad Request: rich_message unsupported"}
 		},
 		sendConfigFunc: func(c tgbotapi.Chattable) (tgbotapi.Message, error) {
 			switch msg := c.(type) {
@@ -3976,7 +3976,7 @@ func TestTelegramService_SendChatResponse_RichDraftFinalSendRejectionCompleteMul
 				if msg.ParseMode == "MarkdownV2" {
 					markdownChunks = append(markdownChunks, msg.Text)
 					if len(markdownChunks) == 1 {
-						return tgbotapi.Message{}, fmt.Errorf("Bad Request: can't parse entities")
+						return tgbotapi.Message{}, &tgbotapi.Error{Code: http.StatusBadRequest, Message: "Bad Request: can't parse entities"}
 					}
 					return tgbotapi.Message{}, nil
 				}
@@ -4029,7 +4029,7 @@ func TestTelegramService_SendChatResponse_RichDraftFinalSendRejectionPartialLega
 			endpoints = append(endpoints, endpoint)
 			require.Equal(t, "sendRichMessage", endpoint)
 			require.Equal(t, "42", params["chat_id"])
-			return nil, fmt.Errorf("Bad Request: rich_message unsupported")
+			return nil, &tgbotapi.Error{Code: http.StatusBadRequest, Message: "Bad Request: rich_message unsupported"}
 		},
 		sendConfigFunc: func(c tgbotapi.Chattable) (tgbotapi.Message, error) {
 			switch msg := c.(type) {
@@ -4038,7 +4038,7 @@ func TestTelegramService_SendChatResponse_RichDraftFinalSendRejectionPartialLega
 				if msg.ParseMode == "MarkdownV2" {
 					markdownChunks = append(markdownChunks, msg.Text)
 					if len(markdownChunks) == 1 {
-						return tgbotapi.Message{}, fmt.Errorf("Bad Request: can't parse entities")
+						return tgbotapi.Message{}, &tgbotapi.Error{Code: http.StatusBadRequest, Message: "Bad Request: can't parse entities"}
 					}
 					return tgbotapi.Message{}, nil
 				}
@@ -4109,7 +4109,7 @@ func TestTelegramService_SendChatResponse_AmbiguousFinalRichSendErrorDoesNotEdit
 		makeRequestFunc: func(endpoint string, params tgbotapi.Params) (*tgbotapi.APIResponse, error) {
 			endpoints = append(endpoints, endpoint)
 			if endpoint == "editMessageText" {
-				return nil, fmt.Errorf("Bad Request: rich_message unsupported")
+				return nil, &tgbotapi.Error{Code: http.StatusBadRequest, Message: "Bad Request: rich_message unsupported"}
 			}
 			return nil, fmt.Errorf("Post \"https://api.telegram.org\": EOF")
 		},
@@ -4577,4 +4577,70 @@ func TestTelegramService_EditMessageLegacyFallbackAndPlainRetry(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTelegramService_OutboundFormattingRetry(t *testing.T) {
+	env := teststores.New(t)
+	require.NoError(t, env.Settings.Set(t.Context(), TelegramSettingRichMessagesV2, "false"))
+	parseErr := &tgbotapi.Error{Code: 400, Message: "Bad Request: can't parse entities: character '!' is reserved"}
+	for _, thread := range []int{0, 42} {
+		for _, tc := range []struct {
+			name          string
+			first, second error
+			calls         int
+			wantErr       error
+		}{
+			{"timeout", context.DeadlineExceeded, nil, 1, context.DeadlineExceeded},
+			{"untyped parse error", fmt.Errorf("can't parse entities"), nil, 1, fmt.Errorf("can't parse entities")},
+			{"invalid chat", &tgbotapi.Error{Code: 400, Message: "Bad Request: chat not found"}, nil, 1, fmt.Errorf("Bad Request: chat not found")},
+			{"server error", &tgbotapi.Error{Code: 500, Message: "can't parse entities"}, nil, 1, fmt.Errorf("can't parse entities")},
+			{"formatting rejected", parseErr, nil, 2, nil},
+			{"fallback timed out", parseErr, context.DeadlineExceeded, 2, context.DeadlineExceeded},
+		} {
+			t.Run(fmt.Sprintf("thread=%d/%s", thread, tc.name), func(t *testing.T) {
+				var calls int
+				send := func(text, mode string) error {
+					calls++
+					if calls == 1 {
+						require.Equal(t, `hello\!`, text)
+						require.Equal(t, "MarkdownV2", mode)
+						return tc.first
+					}
+					require.Equal(t, "hello!", text)
+					require.Empty(t, mode)
+					return tc.second
+				}
+				svc := &TelegramService{settingsRepo: env.Settings,
+					makeRequestFunc: func(endpoint string, params tgbotapi.Params) (*tgbotapi.APIResponse, error) {
+						require.Equal(t, 42, thread)
+						require.Equal(t, "sendMessage", endpoint)
+						require.Equal(t, "42", params["message_thread_id"])
+						require.Equal(t, "-100123", params["chat_id"])
+						return nil, send(params["text"], params["parse_mode"])
+					},
+					sendConfigFunc: func(c tgbotapi.Chattable) (tgbotapi.Message, error) {
+						require.Zero(t, thread)
+						m := c.(tgbotapi.MessageConfig)
+						require.Equal(t, int64(-100123), m.ChatID)
+						return tgbotapi.Message{}, send(m.Text, m.ParseMode)
+					},
+				}
+				result := svc.SendOutboundMessage(t.Context(), -100123, thread, "hello!")
+				require.Equal(t, tc.calls, calls)
+				require.Equal(t, tc.wantErr == nil, result.OK)
+				require.False(t, result.SafeToRetry)
+				if tc.wantErr != nil {
+					require.Equal(t, tc.wantErr.Error(), result.Error)
+				} else {
+					require.Empty(t, result.Error)
+				}
+			})
+		}
+	}
+}
+
+func TestTelegramRichFallbackRequiresAPIRejection(t *testing.T) {
+	require.False(t, isTelegramRichFallbackError(fmt.Errorf("rich_message method: %w", context.DeadlineExceeded)))
+	require.False(t, isTelegramRichFallbackError(&tgbotapi.Error{Code: 400, Message: "Bad Request: chat not found"}))
+	require.True(t, isTelegramRichFallbackError(&tgbotapi.Error{Code: 404, Message: "Not Found"}))
 }
