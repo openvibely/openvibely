@@ -18,7 +18,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"card-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "reconnect", "reconnect-new-changes", "late-action"} {
+	for _, scenario := range []string{"late-card-menu", "card-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "reconnect", "reconnect-new-changes", "late-action"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -75,7 +75,25 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					return
 				case base:
 					component = TaskDetailPage(projects, task, nil, nil, nil, nil, nil, nil, "chat", nil)
+				case base + "/card/merge-options":
+					eligible := !merged.Load()
+					component = components.TaskCardMergeSubmenus(task, project.ID, components.TaskCardMergeMenuState{LocalEligible: eligible, FastForwardEligible: eligible})
+					if holdAction.Swap(false) {
+						close(actionStarted)
+						select {
+						case <-release:
+						case <-ctx.Done():
+							return
+						case <-time.After(6 * time.Second):
+							t.Error("menu response was never released")
+							return
+						}
+					}
 				case "/card":
+					if scenario == "late-card-menu" {
+						component = components.TaskCard(*task, project.ID, "completed", nil, nil)
+						break
+					}
 					component = components.TaskCard(*task, project.ID, "completed", nil, nil, map[string]components.TaskCardMergeMenuState{id: {LocalEligible: true, FastForwardEligible: true}})
 				case base + "/thread":
 					component = components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
@@ -139,6 +157,28 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				b.evaluate(`window.mergeToasts=[];const originalToast=window.showToast;window.showToast=(message,...args)=>{mergeToasts.push(message);originalToast(message,...args)};document.querySelector('#task-message-input').value='keep draft';document.addEventListener('htmx:afterRequest',e=>{if(e.detail.requestConfig.path.includes('/worktree/merge'))window.mergeHTTP=e.detail.xhr.status});'ok'`)
 				time.Sleep(650 * time.Millisecond)
 				before := gets.Load()
+				if scenario == "late-card-menu" {
+					holdAction.Store(true)
+					b.evaluate(`fetch('/card').then(r=>r.text()).then(html=>document.body.insertAdjacentHTML('beforeend','<div id="kanban-board">'+html+'</div>'));'ok'`)
+					b.waitFor("card ready", `String(!!document.querySelector('#task-example [data-task-card-menu-trigger]'))`, "true")
+					b.evaluate(`const menuTrigger=document.querySelector('#task-example [data-task-card-menu-trigger]');menuTrigger.click();'ok'`)
+					select {
+					case <-actionStarted:
+					case <-time.After(3 * time.Second):
+						t.Fatal("no menu request")
+					}
+					merged.Store(true)
+					events <- event
+					b.waitFor("merged card", `document.querySelector('#task-example').dataset.taskMerge`, "merged")
+					close(release)
+					b.waitFor("menu no longer loading", `String(!document.querySelector('#task-example [data-task-card-merge-options-loading]'))`, "true")
+					if b.evaluate(`String(!!document.querySelector('#task-example [data-merge-endpoint="merge"]:enabled'))`) == "true" {
+						t.Fatal("late menu response restored enabled merge actions")
+					}
+					b.evaluate(`window.closeKanbanMenu(null,false);menuTrigger.click();'ok'`)
+					b.waitFor("fresh options accepted", `String(!!document.querySelector('#task-example [data-merge-type="ff"]:disabled'))`, "true")
+					return
+				}
 				if scenario == "card-response-first" {
 					b.evaluate(`fetch('/card').then(r=>r.text()).then(html=>document.body.insertAdjacentHTML('beforeend','<div id="kanban-board">'+html+'</div>'));'ok'`)
 					b.waitFor("card ready", `String(!!document.querySelector('#task-example [data-task-card-menu-trigger]'))`, "true")
