@@ -4042,7 +4042,11 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					options.removeAttribute('data-task-card-merge-options-loading');
 					options.classList.remove('htmx-request');
 					if (request.controller.signal.aborted) {
-						setTaskCardMergeOptionsStatus(options, 'idle', dropdown, label);
+						if (dropdown.getAttribute('data-kanban-menu-open') === 'true') {
+							loadTaskCardMergeOptions(dropdown, label);
+						} else {
+							setTaskCardMergeOptionsStatus(options, 'idle', dropdown, label);
+						}
 						return;
 					}
 					setTaskCardMergeOptionsStatus(options, 'error', dropdown, label);
