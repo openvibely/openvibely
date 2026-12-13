@@ -515,6 +515,8 @@ func TestPublicationMatching(t *testing.T) {
 	run()
 	require.Empty(t, mock.calls)
 	approve(thread)
+	// Saving the same channel settings must preserve the pending approval.
+	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, targets))
 	run()
 	run()
 	require.Equal(t, []string{"C123|123.456|Reply"}, mock.calls)
