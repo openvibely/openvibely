@@ -48,6 +48,7 @@ const (
 )
 
 type Alert struct {
+	Publication          *AlertPublication    `json:"publication,omitempty"`
 	ID                   string               `json:"id"`
 	ProjectID            string               `json:"project_id"`
 	Scope                AlertScope           `json:"scope"`
@@ -80,6 +81,7 @@ type Alert struct {
 // Full body text and structured metadata are intentionally available only from
 // Alert detail lookups.
 type AlertSummary struct {
+	IsPublication        bool                 `json:"is_publication,omitempty"`
 	ID                   string               `json:"id"`
 	ProjectID            string               `json:"project_id"`
 	Scope                AlertScope           `json:"scope"`
@@ -127,4 +129,34 @@ type AlertImplementationTaskInput struct {
 	Priority int     `json:"priority"`
 	Tag      TaskTag `json:"tag"`
 	AgentID  string  `json:"agent_id,omitempty"`
+}
+
+// AlertPublication is server-owned. No tool-supplied metadata selects an action or destination.
+type AlertPublication struct {
+	ScheduledSource bool                 `json:"scheduled_source,omitempty"`
+	AutomationID    string               `json:"automation_id"`
+	AutomationName  string               `json:"automation_name"`
+	VersionID       string               `json:"version_id"`
+	InboxID         string               `json:"inbox_id"`
+	NodeID          string               `json:"node_id"`
+	Target          ChannelTarget        `json:"target"`
+	Account         string               `json:"account"`
+	Subject         string               `json:"subject"`
+	Revision        string               `json:"revision"`
+	ApprovedBy      string               `json:"approved_by,omitempty"`
+	Attempts        []PublicationAttempt `json:"attempts,omitempty"`
+}
+
+type PublicationAttempt struct {
+	InvocationID string     `json:"invocation_id,omitempty"`
+	ID           string     `json:"id"`
+	Started      time.Time  `json:"started"`
+	Finished     *time.Time `json:"finished,omitempty"`
+	MessageID    string     `json:"message_id,omitempty"`
+	Error        string     `json:"error,omitempty"`
+	Retryable    bool       `json:"retryable,omitempty"`
+}
+
+func (p AlertPublication) CanRetry() bool {
+	return len(p.Attempts) > 0 && p.Attempts[len(p.Attempts)-1].Retryable
 }

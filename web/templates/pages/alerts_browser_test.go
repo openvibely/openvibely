@@ -1207,3 +1207,52 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 		t.Fatalf("Alerts browser regression failed: %s\n%s", outcome, strings.TrimSpace(string(stderr)))
 	}
 }
+
+func TestBrowserFunctional_PublicationReview(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	draft := models.Alert{ProjectID: "project", ID: "review", Title: "Review", Message: "Private evidence", Body: "Public <strong>copy</strong>\nsecond line", DecisionState: models.AlertDecisionPending, ProcessingState: models.AlertProcessingUnclaimed, Publication: &models.AlertPublication{Target: models.ChannelTarget{Platform: "email", TargetID: "team@example.org"}, Subject: "Exact subject", Account: "test account", Revision: "original", AutomationName: "Creator"}}
+	posted := make(chan string, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		switch r.URL.Path {
+		case "/alerts":
+			if err := Alerts(nil, "project", []models.AlertSummary{{ID: "review", ProjectID: "project", Title: "Review", DecisionState: models.AlertDecisionPending, ProcessingState: models.AlertProcessingUnclaimed, IsPublication: true}}, 1).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+		case "/alerts/review/details":
+			if err := AlertDetail(draft).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+		case "/alerts/review/approve":
+			posted <- r.FormValue("publication_action") + "|" + r.FormValue("publication_revision") + "|" + r.FormValue("body")
+			w.WriteHeader(204)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/alerts?project_id=project", "publication-review", func(b *composerFocusCDP) {
+		b.waitFor("alerts", `String(!!document.querySelector('[data-alert-id=review] details'))`, "true")
+		b.click(`[data-alert-id=review] details summary`)
+		b.waitFor("review details", `document.querySelector('[data-alert-detail-loaded] pre')?.textContent || ''`, draft.Body)
+		for _, width := range []int{1280, 375} {
+			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 860, "mobile": width < 500, "deviceScaleFactor": 1}, nil)
+			b.waitFor("publication width", `String(document.querySelector('[data-alert-detail-loaded]').getBoundingClientRect().right<=window.innerWidth && document.querySelector('[data-alert-detail-loaded]').scrollWidth<=document.querySelector('[data-alert-detail-loaded]').clientWidth+1)`, "true")
+		}
+		b.click(`[data-alert-detail-loaded] details summary`)
+		b.waitFor("approval disabled while editing", `String(document.querySelector('[value=approve]').disabled)`, "true")
+		b.evaluate(`document.querySelector('[name=body]').value='replacement'`)
+		b.click(`[value=edit]`)
+		select {
+		case got := <-posted:
+			if got != "edit|original|replacement" {
+				t.Fatalf("wrong edit %q", got)
+			}
+		case <-time.After(4 * time.Second):
+			t.Fatal("missing edit request")
+		}
+	})
+}

@@ -9,10 +9,11 @@ import (
 )
 
 type alertMutationArgs struct {
-	ProjectID, AlertID string
-	AlertIDs           []string
-	Operation          string
-	State              models.AlertDecisionState
+	ProjectID, AlertID                         string
+	AlertIDs                                   []string
+	Operation                                  string
+	Revision, PublicationAction, Body, Subject string
+	State                                      models.AlertDecisionState
 }
 
 func (h *Handler) mutateAlert(ctx context.Context, a alertMutationArgs) error {
@@ -34,6 +35,22 @@ var actAlertMutation = defineAction("alert.mutate", func(h *Handler, ctx context
 	switch a.Operation {
 	case "check":
 		return struct{}{}, nil
+	case "publication":
+		ctx = h.projectRuntimePrincipalContext(ctx)
+		alert, getErr := h.alertSvc.GetByID(ctx, a.ProjectID, a.AlertID)
+		if getErr != nil || alert == nil || alert.Publication == nil {
+			return struct{}{}, statusErr(http.StatusNotFound, "publication unavailable")
+		}
+		if err = h.requireActionProject(ctx, alert.ProjectID, authz.Edit); err != nil {
+			return struct{}{}, err
+		}
+		if a.PublicationAction == "regenerate" && (alert.SourceTaskID == nil || h.taskSvc == nil) {
+			return struct{}{}, statusErr(http.StatusConflict, "source task unavailable")
+		}
+		err = h.alertSvc.ReviewPublication(ctx, alert.ProjectID, a.AlertID, a.Revision, a.PublicationAction, a.Body, a.Subject)
+		if err == nil && a.PublicationAction == "regenerate" && !alert.Publication.ScheduledSource {
+			err = h.taskSvc.RunTask(ctx, *alert.SourceTaskID)
+		}
 	case "decision":
 		err = h.alertSvc.SetDecision(ctx, a.ProjectID, a.AlertID, a.State)
 	case "read":

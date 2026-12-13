@@ -11,6 +11,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/testutil/automationfixture"
 	"github.com/openvibely/openvibely/web/static"
 )
 
@@ -229,5 +230,40 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.evaluate(`window.previousPreview = document.getElementById('automation-live'); window.openVibelyAutomationLiveRefresh('GET', '/preview?project_id=panel-project'); 'refreshing'`)
 		b.waitFor("preview refresh preserves selected node", `String(document.getElementById('automation-live') !== window.previousPreview && !document.getElementById('automation-node-panel').hidden && document.querySelector('[data-automation-live-node-detail="first"]').hidden === false)`, "true")
 
+	})
+}
+
+func TestBrowserFunctional_AutomationPublicationDestination(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "publish-project", Name: "Publish"}
+	candidate := automationfixture.Publication()
+	page := models.AutomationBuilderPage{Source: "blank", OutboundTargets: []models.ChannelTarget{{ID: "saved-id", ProjectID: project.ID, Platform: "email", Name: "newsletter", TargetID: "news@example.org"}}}
+	candidate, err := service.NewAutomationDraftService(nil, nil).NormalizeCandidate(candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page.Result.Candidate = candidate
+	page.YAML, _ = service.EncodeAutomationDraftYAML(candidate)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path != "/edit" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if err := AutomationBuilder([]models.Project{project}, project.ID, page).Render(r.Context(), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/edit?project_id="+project.ID, "publication-picker", func(b *composerFocusCDP) {
+		b.waitFor("builder ready", `String(document.readyState==='complete'&&typeof document.getElementById('automation-builder')?.hasUnsavedAutomationChanges==='function')`, "true")
+		b.evaluate(`document.querySelector('[data-node-key="publish"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
+		b.click(`[data-automation-node-detail="publish"] [data-inspector-property="destination"]`)
+		b.evaluate(`var search=document.querySelector('#automation-property-picker input');search.value='newsletter';search.dispatchEvent(new Event('input',{bubbles:true}));search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'chosen'`)
+		b.waitFor("saved outbound target", `document.querySelector('[name="node_publish_destination"]').value`, "saved-id")
+		b.evaluate(`document.querySelector('[data-automation-view-yaml]').click();'yaml'`)
+		b.waitFor("target ID serialized", `String(document.querySelector('[data-automation-yaml-editor]').value.includes('saved-id'))`, "true")
 	})
 }

@@ -831,6 +831,15 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 		task.Status = models.StatusRunning
 	}
 
+	if isPrepared {
+		if handled, err := w.runNativeSchedule(taskCtx, task); handled {
+			executionErr = err
+			if err == nil {
+				preparedTerminalStatus = models.ExecCompleted
+			}
+			return
+		}
+	}
 	turn := w.PrepareLifecycleTurn(taskCtx, task)
 	taskCtx = turn.Ctx
 

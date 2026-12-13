@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/openvibely/openvibely/internal/auth"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/openvibely/openvibely/internal/auth"
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/lifecycle"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
@@ -23,6 +23,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil"
+	"github.com/openvibely/openvibely/internal/testutil/automationfixture"
 	"github.com/openvibely/openvibely/internal/testutil/storefixture"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
@@ -4254,4 +4255,71 @@ func TestAllProjectsAutomationRunToastPreservesWorkspace(t *testing.T) {
 	invocations, err := repo.ListAutomationInvocations(t.Context(), project.ID, definition.Automation.ID, 10, "")
 	require.NoError(t, err)
 	require.Len(t, invocations.Items, 1)
+}
+
+func TestAutomationPublicationBuilderAndHumanReview(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	ctx := context.Background()
+	tc.handler.SetAuthMode(auth.AuthModeDisabled)
+	project := tc.CreateProject().WithName("Publication review").Build()
+	registry := service.NewAutomationAdapterRegistry()
+	drafts := service.NewAutomationDraftService(tc.stores.Automations, registry)
+	drafts.SetPublicationTargets(tc.stores.ChannelTargets)
+	tc.handler.SetChannelTargetRepo(tc.stores.ChannelTargets)
+	target := models.ChannelTarget{ID: "newsletter", ProjectID: project.ID, Name: "newsletter", Platform: "email", TargetKind: "email", TargetID: "newsletter@example.org"}
+	require.NoError(t, tc.stores.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, []models.ChannelTarget{target}))
+	validator := service.NewAutomationSaveValidator(registry, drafts)
+	compiler := service.NewAutomationCompiler(tc.stores.Automations, tc.handler.taskSvc, tc.taskRepo, tc.scheduleRepo, validator)
+	tc.handler.SetAutomationServices(service.NewAutomationGraphService(tc.stores.Automations), nil)
+	tc.handler.SetAutomationBuilderServices(drafts, nil, validator, compiler, nil, service.NewAutomationLifecycleService(tc.stores.Automations, tc.scheduleRepo))
+	candidate := automationfixture.Publication()
+	doc, err := service.EncodeAutomationDraftYAML(candidate)
+	require.NoError(t, err)
+	opened := tc.HTMX().Post("/automations/builder?project_id=" + project.ID).WithForm(url.Values{"project_id": {project.ID}, "source": {"blank"}, "automation_yaml": {doc}}).Execute()
+	require.Equal(t, http.StatusOK, opened.Code)
+	require.Contains(t, opened.Body.String(), target.TargetID)
+	for _, node := range candidate.Nodes {
+		if node.Role == "publish_to_channel" {
+			node.Config["destination"] = target.ID
+		}
+	}
+	saved, err := compiler.Save(ctx, service.AutomationSaveRequest{ProjectID: project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
+	require.NoError(t, err)
+	d := saved.Definition
+	var taskID, nodeID string
+	for _, n := range d.Nodes {
+		if n.NodeKey == "draft" {
+			nodeID = n.ID
+		}
+	}
+	for _, r := range d.Resources {
+		if r.NodeID == nodeID && r.ResourceType == "task" {
+			taskID = r.ResourceID
+		}
+	}
+	require.NotEmpty(t, taskID)
+	source := service.WithAutomationContext(ctx, models.AutomationContext{ProjectID: project.ID, Bindings: []models.AutomationBinding{{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: nodeID}}})
+	runtime := service.BuildAlertRuntimeActionHandlers(service.AlertRuntimeOptions{ProjectID: project.ID, CallerTaskID: taskID, AlertSvc: tc.handler.alertSvc})
+	result, err := runtime["create_notification"](source, json.RawMessage(`{"type":"publication","title":"Review","body":"Original","message":"Private context"}`))
+	require.NoError(t, err)
+	var created struct {
+		Notification models.Alert `json:"notification"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(result), &created))
+	a := created.Notification
+	require.NotNil(t, a.Publication)
+	endpoint := "/alerts/" + a.ID + "/approve?project_id=" + project.ID
+	post := func(action, revision string) int {
+		return tc.HTMX().Post(endpoint).WithForm(url.Values{"publication_action": {action}, "publication_revision": {revision}, "subject": {"Edited"}, "body": {"Reviewed"}}).Execute().Code
+	}
+	require.Equal(t, http.StatusOK, post("edit", a.Publication.Revision))
+	require.Equal(t, http.StatusConflict, post("approve", a.Publication.Revision))
+	current, err := tc.handler.alertSvc.GetByID(ctx, project.ID, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Reviewed", current.Body)
+	require.Equal(t, http.StatusOK, post("approve", current.Publication.Revision))
+	approved, err := tc.handler.alertSvc.GetByID(ctx, project.ID, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.AlertDecisionApproved, approved.DecisionState)
+	require.Empty(t, approved.Publication.Attempts)
 }

@@ -1852,7 +1852,7 @@ var registry = []ActionDef{
 	},
 	{
 		Name:         "create_notification",
-		Description:  "Create a project-scoped actionable notification for human review. Approval authorizes task creation only, not merge, release, or deployment.",
+		Description:  "Create a project-scoped actionable notification for human review. Approval authorizes task creation only unless a configured Publish to Channel workflow requires separate human review of the exact message and destination. Never authorizes merge, release, or deployment.",
 		Domain:       DomainAlerts,
 		Access:       AccessWrite,
 		Sensitivity:  SensitivityNormal,
