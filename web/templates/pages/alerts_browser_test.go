@@ -1218,6 +1218,11 @@ func testPublicationReview(t *testing.T, decision models.AlertDecisionState) {
 	t.Helper()
 	chrome := chatNavigationChromePath(t)
 	draft := models.Alert{ProjectID: "project", ID: "review", Title: "Review", Message: "Private evidence", Body: "Public <strong>copy</strong>\nsecond line", DecisionState: decision, ProcessingState: models.AlertProcessingUnclaimed, Publication: &models.AlertPublication{Target: models.ChannelTarget{Platform: "email", TargetID: "team@example.org"}, Subject: "Exact subject", Account: "test account", Revision: "original", AutomationName: "Creator"}}
+	renderList := func(w http.ResponseWriter, r *http.Request) {
+		if err := Alerts(nil, "project", []models.AlertSummary{{ID: "review", ProjectID: "project", Title: "Review", DecisionState: decision, ProcessingState: models.AlertProcessingUnclaimed, IsPublication: true}}, 1).Render(r.Context(), w); err != nil {
+			t.Error(err)
+		}
+	}
 	posted := make(chan string, 2)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -1226,16 +1231,14 @@ func testPublicationReview(t *testing.T, decision models.AlertDecisionState) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		switch r.URL.Path {
 		case "/alerts":
-			if err := Alerts(nil, "project", []models.AlertSummary{{ID: "review", ProjectID: "project", Title: "Review", DecisionState: decision, ProcessingState: models.AlertProcessingUnclaimed, IsPublication: true}}, 1).Render(r.Context(), w); err != nil {
-				t.Error(err)
-			}
+			renderList(w, r)
 		case "/alerts/review/details":
 			if err := AlertDetail(draft).Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
 		case "/alerts/review/approve":
 			posted <- r.FormValue("publication_action") + "|" + r.FormValue("publication_revision") + "|" + r.FormValue("body") + "|" + r.FormValue("subject")
-			w.WriteHeader(204)
+			renderList(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -1249,11 +1252,34 @@ func testPublicationReview(t *testing.T, decision models.AlertDecisionState) {
 			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 860, "mobile": width < 500, "deviceScaleFactor": 1}, nil)
 			b.waitFor("publication width", `String(document.querySelector('[data-alert-detail-loaded]').getBoundingClientRect().right<=window.innerWidth && document.querySelector('[data-alert-detail-loaded]').scrollWidth<=document.querySelector('[data-alert-detail-loaded]').clientWidth+1)`, "true")
 		}
-		b.click(`[data-alert-detail-loaded] details summary`)
-		b.evaluate(`document.querySelector('[name=body]').value='replacement'`)
-		b.evaluate(`document.querySelector('[name=subject]').value='Updated subject'`)
+		b.evaluate(`window.liveRequests=0;
+            document.body.addEventListener('htmx:beforeSend',e=>{if(e.detail.target.id==='alerts-live-results'){window.liveRequests++;window.liveTarget=e.detail.target}});'ready'`)
+		openEditor := func() {
+			if decision == models.AlertDecisionApproved {
+				// Open in the same JS turn as the refresh request, before its response can swap the list.
+				b.evaluate(`document.body.addEventListener('htmx:afterRequest',()=>window.refreshFinished=true,{once:true});
+                    htmx.trigger(document.body,'alertUpdate'); document.querySelector('[data-alert-detail-loaded] details summary').click();'opened'`)
+				b.waitFor("in-flight request completed", `String(window.refreshFinished && window.liveRequests===1 && window.liveTarget.isConnected)`, "true")
+				b.evaluate(`window.liveRequests=0;'reset'`)
+			} else {
+				b.click(`[data-alert-detail-loaded] details summary`)
+			}
+			b.evaluate(`document.querySelector('[name=body]').value='replacement'`)
+			b.evaluate(`document.querySelector('[name=subject]').value='Updated subject'`)
+			b.evaluate(`htmx.trigger(document.body,'alertUpdate');htmx.trigger(document.body,'alertUpdate');'sent'`)
+			if got := b.evaluate(`String(window.liveRequests)`); got != "0" {
+				t.Fatalf("live refresh during edit: %s", got)
+			}
+		}
+		openEditor()
 		if decision == models.AlertDecisionPending {
 			b.waitFor("approval disabled while editing", `String(document.querySelector('[value=approve]').disabled)`, "true")
+			b.click(`[data-alert-detail-loaded] details summary`)
+			b.waitFor("refresh after close", `String(window.liveRequests===1 && !window.liveTarget.isConnected && !document.querySelector('[data-alert-detail-loaded]'))`, "true")
+			b.click(`[data-alert-id=review] details summary`)
+			b.waitFor("reloaded details", `document.querySelector('[data-alert-detail-loaded] pre')?.textContent || ''`, draft.Body)
+			b.evaluate(`window.liveRequests=0;'reset'`)
+			openEditor()
 			b.click(`[data-alert-detail-loaded] details button[type=submit]`)
 		} else {
 			b.click(`[data-alert-detail-loaded] input[name=subject]`)
@@ -1269,6 +1295,7 @@ func testPublicationReview(t *testing.T, decision models.AlertDecisionState) {
 		case <-time.After(4 * time.Second):
 			t.Fatal("missing edit request")
 		}
+		b.waitFor("one deferred refresh after save", `String(window.liveRequests===1 && !window.liveTarget.isConnected)`, "true")
 	})
 }
 
