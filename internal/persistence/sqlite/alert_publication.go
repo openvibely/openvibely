@@ -16,6 +16,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
+var errPublicationMissing = fmt.Errorf("publication missing: %w", sql.ErrNoRows)
 var errNoReplyTarget = errors.New("no exact saved reply destination")
 var errReviewChanged = errors.New("publication changed or unavailable; review a fresh draft")
 
@@ -220,6 +221,9 @@ func publicationRevisionMatches(body string, p, fresh *models.AlertPublication) 
 func (r *AlertRepo) publicationMutation(ctx context.Context, project, id string, fn func(*sql.Conn, *models.Alert) error) error {
 	return r.withImmediateAlertMutation(ctx, func(c *sql.Conn) error {
 		a, err := scanAlert(c.QueryRowContext(ctx, `SELECT `+alertSelectColumns+` FROM alerts WHERE project_id=? AND id=? AND publication_json IS NOT NULL`, project, id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return errPublicationMissing
+		}
 		if err != nil {
 			return err
 		}
@@ -435,6 +439,10 @@ func (r *AlertRepo) BeginPublication(ctx context.Context, project, id string, b 
 		claimed = a
 		return publicationProjection(ctx, c, a, a.Claimant, models.AutomationTransitionEntered)
 	})
+	// A queued alert may be deleted between ReadyPublications and this claim.
+	if errors.Is(err, errPublicationMissing) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

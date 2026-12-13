@@ -44,15 +44,19 @@ func TestPublicationCustomYAML(t *testing.T) {
 }
 
 type publicationMock struct {
-	mu      sync.Mutex
-	calls   []string
-	failure *SendMessageResult
+	mu          sync.Mutex
+	calls       []string
+	failure     *SendMessageResult
+	onFirstSend func()
 }
 
 func (m *publicationMock) SendOutboundMessage(_ context.Context, to, subject, body string) SendMessageResult {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls = append(m.calls, to+"|"+subject+"|"+body)
+	if len(m.calls) == 1 && m.onFirstSend != nil {
+		m.onFirstSend()
+	}
 	if m.failure != nil {
 		return *m.failure
 	}
@@ -153,6 +157,28 @@ func TestPublicationLifecycle(t *testing.T) {
 	require.Contains(t, report[0].Message, "edited")
 	require.NotContains(t, report[0].Message, "evidence")
 	require.Equal(t, 1, nativeWorkCount(t, h.stores, storefixture.WorkItemMatch{AutomationID: d.Automation.ID, Key: "alert:" + a.ID, Status: "completed"}))
+	t.Run("deleted between scan and claim", func(t *testing.T) {
+		for range 3 {
+			require.NoError(t, review(draft(), "approve"))
+		}
+		store, err := svc.publications()
+		require.NoError(t, err)
+		ids, err := store.ReadyPublications(ctx, project, inbox)
+		require.NoError(t, err)
+		require.Len(t, ids, 3)
+		sender := &publicationMock{onFirstSend: func() {
+			require.NoError(t, svc.Delete(ctx, project, ids[1]))
+		}}
+		router.SetEmailService(sender)
+		defer router.SetEmailService(mock)
+		require.NoError(t, svc.deliverPublications(ctx, router, project, inbox))
+		require.Len(t, sender.calls, 2)
+		for _, id := range []string{ids[0], ids[2]} {
+			delivered, err := svc.GetByID(ctx, project, id)
+			require.NoError(t, err)
+			require.Equal(t, models.AlertProcessingCompleted, delivered.ProcessingState)
+		}
+	})
 	a = draft()
 	require.NoError(t, review(a, "approve"))
 	router.SetEmailService(nil)
