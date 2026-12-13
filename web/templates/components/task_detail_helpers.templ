@@ -1047,18 +1047,18 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							}
 						var queuedSteer = '[data-input-mode="queued"] button[hx-post*="/steer"]';
 						var steerTurnID = '';
-						var reconnectLookup;
+						var queueLookup;
 						var queueRevision = 0;
 						function refreshPendingInputsIfVisible() {
 							var pendingContainer = currentPendingContainer();
 							if (!pendingContainer || !pendingContainer.querySelector('[data-thread-input-id]') || typeof htmx === 'undefined') return;
-							htmx.ajax('GET', window.taskThreadURL(taskId, '/pending-inputs'), {target: scopedPendingContainerSelector(), swap: 'outerHTML'});
+							reconcilePendingInputs(pendingContainer);
 						}
 						// Batch mounts from one render and serialize later batches behind the active lookup.
 						var steerLookup;
 						function cancelPendingLookups() {
 							if (steerLookup) steerLookup.abort();
-							if (reconnectLookup) reconnectLookup.abort();
+							if (queueLookup) queueLookup.abort();
 						}
 						function loadPendingInputs(url, signal) {
 							return window.openVibelyHTTP(url, {
@@ -1445,11 +1445,11 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							afterRequest: queuedSteerAfterRequestHandler,
 						};
 						consumePendingExecutionEvent();
-					// Restore the turn missed during disconnect before HTMX validates the refreshed rows.
-					async function reconnectPendingInputs(container) {
-						if (reconnectLookup) reconnectLookup.abort();
+					// Status changes and reconnects share one queue snapshot, including the active turn.
+					async function reconcilePendingInputs(container) {
+						if (queueLookup) queueLookup.abort();
 						var lookup = new AbortController();
-						reconnectLookup = lookup;
+						queueLookup = lookup;
 						// Local sends append a row before HTMX processes its Steer button.
 						// Invalidate the snapshot immediately, even without a live event.
 						function queueAppended(event) {
@@ -1458,7 +1458,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						document.body.addEventListener('htmx:oobAfterSwap', queueAppended);
 						try {
 							var url = window.taskThreadURL(taskId, '/pending-inputs', 'reconnect=1');
-							// A newer reconnect owns its own request. Live changes share one fresh snapshot.
+							// A newer refresh supersedes this request. Live changes share one fresh snapshot.
 							while (container) {
 								var revision = queueRevision;
 								var snapshot = await loadPendingInputs(url, lookup.signal);
@@ -1476,7 +1476,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							if (!lookup.signal.aborted) console.warn('[task-thread] Could not reconcile pending inputs', err);
 						} finally {
 							document.body.removeEventListener('htmx:oobAfterSwap', queueAppended);
-							if (lookup === reconnectLookup) reconnectLookup = null;
+							if (lookup === queueLookup) queueLookup = null;
 						}
 					}
 					var reconnectHandler = function(event) {
@@ -1484,7 +1484,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						if (!detail.reconnected || !currentTaskThreadView()) return;
 						var pendingContainer = currentPendingContainer();
 						if (pendingContainer && typeof htmx !== 'undefined') {
-							reconnectPendingInputs(pendingContainer);
+							reconcilePendingInputs(pendingContainer);
 						}
 						if (window.reconcileTaskThreadState) window.reconcileTaskThreadState(taskId);
 					};
