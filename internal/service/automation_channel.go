@@ -21,6 +21,7 @@ type publicationStore interface {
 	ReviewPublication(context.Context, string, string, string, string, string, string, *persistence.ActiveLaneTaskAdmission) error
 	ReadyPublications(context.Context, string, models.AutomationBinding) ([]string, error)
 	BeginPublication(context.Context, string, string, models.AutomationBinding) (*models.Alert, error)
+	PublicationReviewCurrent(context.Context, *models.Alert) bool
 	PublicationStillCurrent(context.Context, *models.Alert) bool
 	FinishPublication(context.Context, string, string, string, string, string, bool) error
 }
@@ -35,6 +36,14 @@ func (s *AlertService) publications() (publicationStore, error) {
 		return nil, errors.New("publication storage unavailable")
 	}
 	return store, nil
+}
+
+func (s *AlertService) CanRetryPublication(ctx context.Context, a *models.Alert) bool {
+	if a == nil || !a.CanRetryPublication() {
+		return false
+	}
+	store, err := s.publications()
+	return err == nil && store.PublicationReviewCurrent(ctx, a)
 }
 
 func (s *AlertService) ReviewPublication(ctx context.Context, project, id, revision, op, body, subject string) error {
