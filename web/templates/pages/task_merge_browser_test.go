@@ -18,7 +18,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"late-card-menu", "late-card-menu-closed", "card-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "reconnect", "reconnect-new-changes", "late-action"} {
+	for _, scenario := range []string{"late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "reconnect", "reconnect-new-changes", "late-action"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -116,6 +116,8 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 							t.Error("action response was never released")
 						}
 					}
+				case base + "/worktree":
+					component = WorktreeInfoPanel(task, nil)
 				case base + "/worktree/action-settings":
 					fmt.Fprintf(w, `{"preferences":{"mode":"local","method":"ff","local_branch":%q},"local_branches":[%q]}`, target, target)
 					return
@@ -126,7 +128,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					if r.Method != "POST" || r.Header.Get("X-OpenVibely-Live-Merge") != liveHeader || r.FormValue("merge_type") != "ff" {
 						t.Errorf("unexpected request: %v", r.Header)
 					}
-					if posts.Add(1) == 1 && scenario == "card-response-first" {
+					if posts.Add(1) == 1 && (scenario == "card-response-first" || scenario == "details-response-first") {
 						http.Error(w, "merge unavailable", http.StatusConflict)
 						return
 					}
@@ -198,6 +200,26 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					checkCardActions(0)
 					if n := menuGets.Load(); n != 2 {
 						t.Fatalf("menu made %d requests, want 2", n)
+					}
+					return
+				}
+				if scenario == "details-response-first" {
+					b.evaluate(`window.taskWorkspace.openPanel('details');document.querySelector('#worktree-info-panel details').open=true;'ok'`)
+					const ff = `document.querySelector('#merge-dropdown [data-merge-type="ff"]')`
+					for _, status := range []string{"409", "204"} {
+						if got := b.evaluate(`String(document.querySelectorAll('#merge-dropdown button:enabled').length)`); got != "3" {
+							t.Fatalf("expected all three worktree merge actions before request, got %s", got)
+						}
+						b.evaluate(ff + `.click();'ok'`)
+						b.waitFor("worktree merge response", `String(window.mergeHTTP)`, status)
+					}
+					if got := b.evaluate(ff + `.click();String(document.querySelectorAll('#merge-dropdown button:disabled').length)`); got != "3" {
+						t.Errorf("disabled worktree merge actions after 204 = %s, want 3", got)
+					}
+					events <- event
+					b.waitFor("merged worktree menu removed", `String(!document.querySelector('#merge-dropdown'))`, "true")
+					if n := posts.Load(); n != 2 {
+						t.Errorf("expected one failure and one retry, got %d requests", n)
 					}
 					return
 				}
