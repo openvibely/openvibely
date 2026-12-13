@@ -188,3 +188,22 @@ func TestChangesActionTargetSurvivesConcurrentPreferenceChange(t *testing.T) {
 		})
 	}
 }
+
+func TestSquashRefusesLinkedPullRequest(t *testing.T) {
+	h, _, _, env := setupTestHandlerWithStores(t)
+	h.SetTaskPullRequestRepo(env.Stores.TaskPullRequests)
+	ctx := context.Background()
+	task := &models.Task{ProjectID: "default", Title: "published", Category: models.CategoryCompleted, Status: models.StatusCompleted}
+	if err := h.taskRepo.Create(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.taskPullRequestRepo.Upsert(ctx, &models.TaskPullRequest{TaskID: task.ID, PRNumber: 1, PRURL: "https://github.com/org/repo/pull/1", PRState: "open"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, card := range []bool{true, false} {
+		options := h.mergeTaskBranchOptions(task.ID, task.ProjectID, card, "squash")
+		if ok, reason := options.operationCheck(ctx, task, nil, false); ok || !strings.Contains(reason, "linked pull request") {
+			t.Fatalf("published branch allowed or wrong reason: %v %s", ok, reason)
+		}
+	}
+}
