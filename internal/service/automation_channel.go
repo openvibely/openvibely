@@ -58,33 +58,6 @@ func (w *WorkerService) runNativeSchedule(ctx context.Context, task models.Task)
 		return false, nil
 	}
 	for _, b := range ac.Bindings {
-		key, compiled := strings.CutPrefix(task.CreatedVia, "automation:"+b.AutomationID+":")
-		if compiled {
-			source, err := w.automationRepo.GetNodeByKey(ctx, task.ProjectID, b.AutomationID, b.VersionID, key)
-			if err != nil {
-				return true, err
-			}
-			if source != nil && source.ID == b.NodeID && source.Role == "fixed_schedule" {
-				var config struct {
-					HandoffOnly bool `json:"handoff_only"`
-				}
-				if err := json.Unmarshal([]byte(source.ConfigJSON), &config); err != nil {
-					return true, err
-				}
-				if config.HandoffOnly {
-					execID := preparedAutomationExecutionID(ctx)
-					if execID == "" || w.llmSvc == nil {
-						return true, errors.New("missing schedule execution")
-					}
-					handled, err := w.llmSvc.activatePublishedCustomAutomationChild(withAutomationExecution(ctx, task.ID, execID), task, "")
-					if !handled {
-						return true, errors.New("schedule handoff unavailable")
-					}
-					return true, err
-				}
-				return false, nil
-			}
-		}
 		node, err := w.automationRepo.GetConnectedNodeByRole(ctx, task.ProjectID, b.AutomationID, b.VersionID, b.NodeID, "publish_to_channel", true)
 		if err != nil {
 			return true, err

@@ -16,7 +16,6 @@ func Publication() models.AutomationDraftCandidate {
 		{Key: "publish", Name: "Send", Type: "action", Role: "publish_to_channel", Config: map[string]any{"destination": ""}},
 		{Key: "done", Name: "Done", Type: "outcome", Role: "completed", Config: map[string]any{}},
 	}}
-	c.Nodes[0].Config["handoff_only"] = true
 	for i, node := range c.Nodes[1:] {
 		from := c.Nodes[i].Key
 		edge := models.AutomationDraftEdge{Key: from + "_to_" + node.Key, From: from, To: node.Key, FromPort: "right", ToPort: "left", Condition: map[string]any{}}

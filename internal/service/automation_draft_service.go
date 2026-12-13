@@ -1039,9 +1039,6 @@ func validateCustomAutomationTopology(candidate models.AutomationDraftCandidate)
 		}
 		switch node.Type {
 		case models.AutomationNodeTrigger:
-			if node.Config["handoff_only"] == true && (len(outgoing[node.Key]) != 1 || nodes[outgoing[node.Key][0].To].Role != "task") {
-				issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "handoff_only", Message: "A handoff-only schedule needs exactly one Task."})
-			}
 			if node.Role == "native_inbox" {
 				approvals := 0
 				for _, edge := range incoming[node.Key] {
@@ -1254,7 +1251,7 @@ func validateCustomAutomationNodeConfig(node models.AutomationDraftNode) []model
 			allowed = map[string]bool{"prompt": true, "goal": true, "category": true, "priority": true, "agent_ref": true, "model_config_id": true}
 		}
 	case models.AutomationNodeTrigger:
-		allowed = map[string]bool{"alerts_only": true, "handoff_only": true, "prompt": true, "goal": true, "category": true, "priority": true, "agent_ref": true, "model_config_id": true, "run_at": true, "repeat_type": true, "repeat_interval": true, "enabled": true, "clear_context_on_start": true}
+		allowed = map[string]bool{"alerts_only": true, "prompt": true, "goal": true, "category": true, "priority": true, "agent_ref": true, "model_config_id": true, "run_at": true, "repeat_type": true, "repeat_interval": true, "enabled": true, "clear_context_on_start": true}
 	case models.AutomationNodeAction:
 		switch node.Role {
 		case "publish_to_channel":
@@ -1285,11 +1282,9 @@ func validateCustomAutomationNodeConfig(node models.AutomationDraftNode) []model
 	case models.AutomationNodeOutcome:
 		validRole = node.Role == "completed"
 	}
-	for _, key := range []string{"alerts_only", "handoff_only"} {
-		if v, present := node.Config[key]; present {
-			if _, ok := v.(bool); !ok || node.Role != "fixed_schedule" {
-				issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: key, Message: "Expected a schedule boolean."})
-			}
+	if v, present := node.Config["alerts_only"]; present {
+		if _, ok := v.(bool); !ok || node.Role != "fixed_schedule" {
+			issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "alerts_only", Message: "Expected a schedule boolean."})
 		}
 	}
 	if !validRole {

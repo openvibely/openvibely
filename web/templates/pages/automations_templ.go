@@ -3123,8 +3123,8 @@ func automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPro
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				if nativeScheduleNode(page.Result.Candidate, node) {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 222, "<p class=\"text-sm mt-3\">This schedule runs in Go. Configure the drafting agent on the source task.</p>")
+				if publicationInboxNode(page.Result.Candidate, node) {
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 222, "<p class=\"text-sm mt-3\">This inbox publishes approved messages without an agent.</p>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -3355,7 +3355,7 @@ func automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPro
 						return templ_7745c5c3_Err
 					}
 				}
-				if automationDraftSupportsGoal(node) && !nativeScheduleNode(page.Result.Candidate, node) {
+				if automationDraftSupportsGoal(node) && !publicationInboxNode(page.Result.Candidate, node) {
 					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 254, "<label class=\"form-control mt-3\"><span class=\"label-text\">Task goal (optional)</span><textarea class=\"textarea textarea-bordered h-20\" name=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
@@ -6837,7 +6837,7 @@ func automationConnectionPath(x1, y1, x2, y2 float64) string {
 	return fmt.Sprintf("M%g %g L%g %g C%g %g %g %g %g %g L%g %g", x1, y1, exit, y1, exit+reach, y1, entry-reach, y2, entry, y2, x2, y2)
 }
 
-func nativeScheduleNode(candidate models.AutomationDraftCandidate, node models.AutomationDraftNode) bool {
+func publicationInboxNode(candidate models.AutomationDraftCandidate, node models.AutomationDraftNode) bool {
 	if node.Role == "native_inbox" {
 		for _, edge := range candidate.Edges {
 			if edge.From == node.Key && automationDraftNodeRole(candidate.Nodes, edge.To) == "publish_to_channel" {
@@ -6845,7 +6845,7 @@ func nativeScheduleNode(candidate models.AutomationDraftCandidate, node models.A
 			}
 		}
 	}
-	return node.Role == "fixed_schedule" && node.Config["handoff_only"] == true
+	return false
 }
 
 var _ = templruntime.GeneratedTemplate
