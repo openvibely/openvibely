@@ -1,13 +1,36 @@
 package components
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/web/templates/taskstate"
 )
+
+// Keep defaults scoped to the task owner on boards spanning multiple servers.
+type TaskBadgeOptions struct {
+	Models []models.LLMConfig
+	Agents []persistence.AgentTaskUIOption
+}
+
+type remoteBadgesKey struct{}
+
+func WithRemoteBadges(ctx context.Context, options map[string]TaskBadgeOptions) context.Context {
+	return context.WithValue(ctx, remoteBadgesKey{}, options)
+}
+
+func cardBadgeOptions(ctx context.Context, id string, configs []models.LLMConfig, agents []persistence.AgentTaskUIOption) ([]models.LLMConfig, []persistence.AgentTaskUIOption) {
+	if server, ok := remoteid.ServerOf(id); ok {
+		if options, ok := ctx.Value(remoteBadgesKey{}).(map[string]TaskBadgeOptions); ok {
+			return options[server].Models, options[server].Agents
+		}
+	}
+	return configs, agents
+}
 
 func findModelByID(models []models.LLMConfig, agentID *string) *models.LLMConfig {
 	if agentID == nil {
@@ -325,6 +348,7 @@ templ TaskCardMergeOptions(task *models.Task, projectID string, eligible bool, r
 }
 
 templ TaskCard(task models.Task, projectID string, viewingCategory string, llmModels []models.LLMConfig, agentDefs []persistence.AgentTaskUIOption, menuStates ...map[string]TaskCardMergeMenuState) {
+	{{ llmModels, agentDefs := cardBadgeOptions(ctx, task.ID, llmModels, agentDefs) }}
 	<div
 		id={ fmt.Sprintf("task-%s", task.ID) }
 		class="card bg-base-100 shadow-sm border border-base-300 hover:border-primary/40 hover:shadow-md transition-all mb-2 cursor-grab active:cursor-grabbing drag-cursor-surface relative min-w-0 overflow-visible"
