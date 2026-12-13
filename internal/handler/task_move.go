@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/applog"
@@ -25,16 +26,18 @@ import (
 )
 
 // Transfer archives have a separate limit from ordinary attachments.
-var actStageTaskMove = defineAction("task.move.stage", func(h *Handler, ctx context.Context, a stageUploadArgs) (string, authz.Permission, error) {
-	return editProject(h, ctx, a.ProjectID)
-}, func(h *Handler, ctx context.Context, a stageUploadArgs) (struct{}, error) {
-	if a.TaskID != "" || a.Name != "move.zip" {
-		return struct{}{}, statusErr(http.StatusBadRequest, "invalid task transfer upload")
+var actStageTaskMove = defineAction("task.move.stage", importMoveOwner, func(h *Handler, ctx context.Context, a taskMoveImportArgs) (struct{}, error) {
+	unpin, err := h.pinMove(a.reservation())
+	if err != nil {
+		return struct{}{}, err
 	}
-	return stageUploadChunk(a, taskMoveLimit)
+	defer unpin()
+	return stageUploadChunk(stageUploadArgs{ProjectID: a.ProjectID, Token: a.Token, Name: "move.zip", Offset: a.Offset, Data: a.Data}, taskMoveLimit)
 })
 
 type taskMoveArgs struct {
+	ImportProjectID    string
+	Lease              string `remote:"raw"`
 	TaskID             string
 	Destination        string   `remote:"raw"`
 	TransferID         string   `remote:"raw"`
@@ -48,16 +51,32 @@ type taskMoveExport struct {
 	Size   int64
 }
 type taskMoveImportArgs struct {
+	TaskID     string `remote:"raw"`
+	Lease      string `remote:"raw"`
+	Offset     int64
+	Data       []byte `remote:"raw"`
 	ProjectID  string
 	Token      string
 	TransferID string `remote:"raw"`
 }
+
+func (a taskMoveImportArgs) reservation() taskMoveArgs {
+	return taskMoveArgs{TaskID: a.TaskID, ImportProjectID: a.ProjectID, Lease: a.Lease}
+}
+
+func importMoveOwner(h *Handler, ctx context.Context, a taskMoveImportArgs) (string, authz.Permission, error) {
+	return editProject(h, ctx, a.ProjectID)
+}
+
 type taskMoveResult struct {
 	TaskID     string `json:"task_id"`
 	TransferID string `json:"transfer_id" remote:"raw"`
 }
 
 func taskMoveOwner(h *Handler, ctx context.Context, a taskMoveArgs) (string, authz.Permission, error) {
+	if a.ImportProjectID != "" {
+		return "", "", statusErr(http.StatusBadRequest, "Expected a source reservation")
+	}
 	return h.taskActionOwner(ctx, a.TaskID, authz.Edit)
 }
 func taskMovePath(id string) (string, error) {
@@ -65,6 +84,28 @@ func taskMovePath(id string) (string, error) {
 		return "", fmt.Errorf("Invalid transfer ID")
 	}
 	return filepath.Join(uploadsDir, "task-moves", id, "move.zip"), nil
+}
+
+func removeTaskMoveArchive(id string) {
+	path, err := taskMovePath(id)
+	if err != nil {
+		return
+	}
+	removeTransferZip(path, id, 0)
+}
+
+// A temporary filesystem failure can outlive the task row. Retry using the
+// original validated path, independent of the request and other cleanup.
+func removeTransferZip(path, id string, attempt int) {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		applog.Infof("[task-handoff] archive cleanup failed transfer=%s error=%v", id, err)
+		delays := [...]time.Duration{time.Second, 10 * time.Second, time.Minute}
+		if attempt < len(delays) {
+			time.AfterFunc(delays[attempt], func() { removeTransferZip(path, id, attempt+1) })
+		}
+		return
+	}
+	_ = os.Remove(filepath.Dir(path))
 }
 
 type taskMoveHistoryArgs struct {
@@ -101,6 +142,11 @@ var actTaskMoveCommonCommits = defineAction("task.move.common_commits", taskMove
 })
 
 var actPrepareTaskMove = defineAction("task.move.prepare", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (taskMoveExport, error) {
+	unpin, leaseErr := h.pinMove(a)
+	if leaseErr != nil {
+		return taskMoveExport{}, leaseErr
+	}
+	defer unpin()
 	h.taskMoveMu.Lock()
 	defer h.taskMoveMu.Unlock()
 	var result taskMoveExport
@@ -144,6 +190,11 @@ var actPrepareTaskMove = defineAction("task.move.prepare", taskMoveOwner, func(h
 	return result, err
 })
 var actReadTaskMove = defineAction("task.move.read", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) ([]byte, error) {
+	unpin, leaseErr := h.pinMove(a)
+	if leaseErr != nil {
+		return nil, leaseErr
+	}
+	defer unpin()
 	move, err := h.taskRepo.GetTaskMove(ctx, a.TaskID)
 	if err != nil {
 		return nil, err
@@ -168,11 +219,14 @@ var actReadTaskMove = defineAction("task.move.read", taskMoveOwner, func(h *Hand
 	return data[:n], err
 })
 var actFinishTaskMove = defineAction("task.move.finish", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (struct{}, error) {
+	unpin, leaseErr := h.pinMove(a)
+	if leaseErr != nil {
+		return struct{}{}, leaseErr
+	}
+	defer unpin()
 	err := h.taskRepo.FinishTaskMove(ctx, a.TaskID, a.TransferID, a.TargetTaskID)
 	if err == nil {
-		if path, e := taskMovePath(a.TransferID); e == nil {
-			_ = os.Remove(path)
-		}
+		removeTaskMoveArchive(a.TransferID)
 	}
 	return struct{}{}, err
 })
@@ -196,9 +250,12 @@ var actAcknowledgeTaskMove = defineAction("task.move.acknowledge", taskMoveOwner
 	return struct{}{}, h.taskRepo.AcknowledgeTaskMoveImport(ctx, a.TaskID, a.TransferID)
 })
 
-var actImportTaskMove = defineAction("task.move.import", func(h *Handler, ctx context.Context, a taskMoveImportArgs) (string, authz.Permission, error) {
-	return editProject(h, ctx, a.ProjectID)
-}, func(h *Handler, ctx context.Context, a taskMoveImportArgs) (taskMoveResult, error) {
+var actImportTaskMove = defineAction("task.move.import", importMoveOwner, func(h *Handler, ctx context.Context, a taskMoveImportArgs) (taskMoveResult, error) {
+	unpin, err := h.pinMove(a.reservation())
+	if err != nil {
+		return taskMoveResult{}, err
+	}
+	defer unpin()
 	h.taskMoveMu.Lock()
 	defer h.taskMoveMu.Unlock()
 	result, err := h.importTaskMove(ctx, a)
@@ -447,7 +504,7 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	if err = json.Unmarshal(metadata, &s); err != nil {
 		return result, err
 	}
-	if !remoteid.IsEntityID(s.Task.ID) {
+	if !remoteid.IsEntityID(s.Task.ID) || s.Task.ID != a.TaskID {
 		return result, fmt.Errorf("Invalid task identity")
 	}
 	if s.TransferID != a.TransferID {
@@ -582,8 +639,17 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	return result, h.taskRepo.FinishTaskMoveImport(ctx, imported.TaskID, a.TransferID, worktree, branch)
 }
 
-// moveTask hands off an idle task before its follow-up is submitted.
-func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result taskMoveResult, moveErr error) {
+// moveTask keeps the destination reserved until follow-up submission returns.
+func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, submit func(context.Context, taskMoveSendArgs)) (result taskMoveResult, moveErr error) {
+	finish := func(run context.Context, moved taskMoveResult, projectID, lease string) (taskMoveResult, error) {
+		if submit != nil {
+			submit(run, taskMoveSendArgs{
+				Send:       threadSendArgs{TaskRef: TaskRef{TaskID: moved.TaskID, ProjectID: projectID}},
+				TransferID: moved.TransferID, Lease: lease,
+			})
+		}
+		return moved, nil
+	}
 	stage, transferID := "validate", ""
 	defer func() {
 		if moveErr != nil {
@@ -601,11 +667,16 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 	if err = h.requireActionProject(ctx, task.ProjectID, authz.Edit); err != nil {
 		return taskMoveResult{}, err
 	}
+	owner, _ := remoteid.ServerOf(taskID)
+	ctx, lease, release, err := h.reserveMove(ctx, taskID, owner != "")
+	if err != nil {
+		return taskMoveResult{}, actionHTTPError(err)
+	}
+	defer release()
 	move, err := h.taskRepo.GetTaskMove(ctx, taskID)
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
-	owner, _ := remoteid.ServerOf(taskID)
 	found := owner != "" && serverID == "local"
 	for _, server := range h.remoteServerGroups(ctx) {
 		if server.ID != owner && server.ID == serverID {
@@ -619,11 +690,37 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 		return taskMoveResult{}, echo.NewHTTPError(http.StatusConflict, "Resume the current server switch before selecting another server")
 	}
 	if move != nil && move.State == "moved" {
-		return taskMoveResult{TaskID: move.TargetTaskID, TransferID: move.ID}, nil
+		// A retry after source finalization skips import, so reserve the existing task.
+		run, targetLease, releaseTarget, err := h.reserveExpiringMove(ctx, taskMoveArgs{TaskID: move.TargetTaskID})
+		if err != nil {
+			return taskMoveResult{}, actionHTTPError(err)
+		}
+		defer releaseTarget()
+		return finish(run, taskMoveResult{TaskID: move.TargetTaskID, TransferID: move.ID}, "", targetLease)
 	}
 
 	if !models.IsTerminalStatus(task.Status) {
 		return taskMoveResult{}, echo.NewHTTPError(http.StatusConflict, "Wait for this task to finish or stop it before switching servers")
+	}
+	_, localID, _ := remoteid.Split(taskID)
+	incoming := taskMoveImportArgs{TaskID: localID, Token: generateSessionID()}
+	if move != nil && move.State == "preparing" {
+		stage = "retry-reservation"
+		targetID := localID
+		if serverID != "local" {
+			targetID = remoteid.ID(serverID, localID)
+		}
+		grant, reserveErr := actReserveMoveRetry(h, ctx, taskMoveArgs{TaskID: targetID})
+		var httpErr *echo.HTTPError
+		if reserveErr == nil {
+			incoming.ProjectID, incoming.Lease = grant.ProjectID, grant.LeaseID
+			var releaseRetry func()
+			ctx, releaseRetry = h.maintainMove(ctx, incoming.reservation())
+			defer releaseRetry()
+		} else if !errors.As(reserveErr, &httpErr) || httpErr.Code != http.StatusNotFound {
+			return taskMoveResult{}, reserveErr
+		}
+		// A failed upload may have left no destination row to reserve.
 	}
 	source, err := actRemoteProjectSource(h, ctx, task.ProjectID)
 	if err != nil {
@@ -644,6 +741,18 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
+	if incoming.Lease == "" {
+		stage = "destination-reservation"
+		incoming.ProjectID = copied.ProjectID
+		var releaseDestination func()
+		ctx, incoming.Lease, releaseDestination, err = h.reserveExpiringMove(ctx, incoming.reservation())
+		if err != nil {
+			return taskMoveResult{}, actionHTTPError(err)
+		}
+		defer releaseDestination()
+	} else if incoming.ProjectID != copied.ProjectID {
+		return taskMoveResult{}, echo.NewHTTPError(http.StatusConflict, "Destination project changed during retry")
+	}
 	stage = "destination-history"
 	known, err := negotiateTaskMoveHistory(ctx, func(offset int) ([]string, error) {
 		return actTaskMoveKnownCommits(h, ctx, taskMoveHistoryArgs{ProjectID: copied.ProjectID, Branch: task.WorktreeBranch, Offset: offset})
@@ -654,38 +763,40 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 		return taskMoveResult{}, actionHTTPError(err)
 	}
 	stage = "prepare"
-	exported, err := actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, Destination: serverID, DestinationCommits: known})
+	exported, err := actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, Lease: lease, Destination: serverID, DestinationCommits: known})
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
 	if exported.Move.State == "moved" {
-		return taskMoveResult{TaskID: exported.Move.TargetTaskID, TransferID: exported.Move.ID}, nil
+		return finish(ctx, taskMoveResult{TaskID: exported.Move.TargetTaskID, TransferID: exported.Move.ID}, copied.ProjectID, incoming.Lease)
 	}
 	transferID = exported.Move.ID
 	stage = "upload"
-	token := generateSessionID()
+	incoming.TransferID = transferID
 	for offset := int64(0); offset < exported.Size; {
-		data, e := actReadTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, TransferID: exported.Move.ID, Offset: offset})
+		data, e := actReadTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, Lease: lease, TransferID: exported.Move.ID, Offset: offset})
 		if e != nil {
 			return taskMoveResult{}, actionHTTPError(e)
 		}
 		if len(data) == 0 {
 			return taskMoveResult{}, echo.NewHTTPError(502, "Transfer interrupted; retry the server switch")
 		}
-		_, e = actStageTaskMove(h, ctx, stageUploadArgs{ProjectID: copied.ProjectID, Token: token, Name: "move.zip", Offset: offset, Data: data})
+		chunk := incoming
+		chunk.Offset, chunk.Data = offset, data
+		_, e = actStageTaskMove(h, ctx, chunk)
 		if e != nil {
 			return taskMoveResult{}, actionHTTPError(e)
 		}
 		offset += int64(len(data))
 	}
 	stage = "import-acknowledgement"
-	imported, err := actImportTaskMove(h, ctx, taskMoveImportArgs{ProjectID: copied.ProjectID, Token: token, TransferID: exported.Move.ID})
+	imported, err := actImportTaskMove(h, ctx, incoming)
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
 	applog.Infof("[task-handoff] stage=import-acknowledgement task=%s transfer=%s target=%s completed=true", taskID, transferID, imported.TaskID)
 	stage = "source-finalization"
-	_, err = actFinishTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, TransferID: exported.Move.ID, TargetTaskID: imported.TaskID})
+	_, err = actFinishTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, Lease: lease, TransferID: exported.Move.ID, TargetTaskID: imported.TaskID})
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
@@ -694,12 +805,16 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 		h.remoteSessions.serverChanged(principalUserID(ctx), serverID)
 	}
 	imported.TransferID = exported.Move.ID
-	return imported, nil
+	return finish(ctx, imported, copied.ProjectID, incoming.Lease)
 }
 
 func (h *Handler) taskMoveBoundary(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		method := c.Request().Method
+		// The delete action checks the transfer state on the owning server.
+		if method == http.MethodDelete && c.Path() == "/tasks/:taskId" {
+			return next(c)
+		}
 		if id := c.Param("taskId"); id != "" && method != http.MethodGet && method != http.MethodHead && !(c.Path() == "/tasks/:taskId/thread" && c.FormValue("server_id") != "") && c.Path() != "/tasks/:taskId/changes/live" {
 			move, err := h.taskRepo.GetTaskMove(c.Request().Context(), id)
 			if err != nil {
@@ -719,6 +834,7 @@ func (h *Handler) taskMoveBoundary(next echo.HandlerFunc) echo.HandlerFunc {
 // response must not turn a retry of the source Send into a second execution.
 type taskMoveSendArgs struct {
 	Send       threadSendArgs
+	Lease      string `remote:"raw"`
 	TransferID string `remote:"raw"`
 }
 type taskMoveSendResult struct{ Accepted bool }
@@ -726,6 +842,11 @@ type taskMoveSendResult struct{ Accepted bool }
 var actSendTaskMove = defineAction("task.move.send", func(h *Handler, ctx context.Context, a taskMoveSendArgs) (string, authz.Permission, error) {
 	return h.taskActionOwner(ctx, a.Send.TaskID, authz.Edit)
 }, func(h *Handler, ctx context.Context, a taskMoveSendArgs) (taskMoveSendResult, error) {
+	unpin, err := h.pinMove(taskMoveArgs{TaskID: a.Send.TaskID, ImportProjectID: a.Send.ProjectID, Lease: a.Lease})
+	if err != nil {
+		return taskMoveSendResult{}, err
+	}
+	defer unpin()
 	claimed, err := h.taskRepo.ClaimTaskMoveFollowup(ctx, a.Send.TaskID, a.TransferID)
 	if err != nil || !claimed {
 		return taskMoveSendResult{}, err
@@ -742,7 +863,14 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 		return echo.NewHTTPError(409, "Send or remove draft attachments before switching servers")
 	}
 	ctx := remote.WithServer(h.actionCtx(c), "")
-	moved, err := h.moveTask(ctx, c.Param("taskId"), c.FormValue("server_id"))
+	var result taskMoveSendResult
+	var sendErr error
+	moved, err := h.moveTask(ctx, c.Param("taskId"), c.FormValue("server_id"), func(run context.Context, a taskMoveSendArgs) {
+		a.Send.Message = c.FormValue("message")
+		a.Send.AgentID = c.FormValue("agent_id")
+		a.Send.Effort = parseEffortForm(c)
+		result, sendErr = actSendTaskMove(h, run, a)
+	})
 	if err != nil {
 		c.Response().Header().Set("HX-Reswap", "none")
 		setHTMXToast(c, "Task transfer failed. Your message is kept; retry Send. "+err.Error(), "failed")
@@ -752,10 +880,7 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 	// destination-qualified IDs, while the current conversation remains visible.
 	c.Response().Header().Set("HX-Reswap", "none")
 	c.Response().Header().Set("X-Task-Handoff-URL", "/tasks/"+url.PathEscape(moved.TaskID)+"?tab=chat")
-	result, err := actSendTaskMove(h, ctx, taskMoveSendArgs{Send: threadSendArgs{
-		TaskRef: TaskRef{TaskID: moved.TaskID}, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"), Effort: parseEffortForm(c),
-	}, TransferID: moved.TransferID})
-	applog.Infof("[task-handoff] stage=followup-submission task=%s transfer=%s accepted=%t error=%v context_error=%v", moved.TaskID, moved.TransferID, result.Accepted, err, ctx.Err())
+	applog.Infof("[task-handoff] stage=followup-submission task=%s transfer=%s accepted=%t error=%v context_error=%v", moved.TaskID, moved.TransferID, result.Accepted, sendErr, ctx.Err())
 	// Import completion was confirmed before submitting the prompt. Even if
 	// prompt admission fails, the destination owns the task and the source can
 	// relinquish it. A late retry at the old address cannot execute it again.
@@ -768,7 +893,7 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 		applog.Infof("[task-handoff] stage=source-retirement task=%s transfer=%s error=%v context_error=%v", c.Param("taskId"), moved.TransferID, retireErr, ctx.Err())
 		setHTMXToast(c, "The task reached its destination, but source cleanup failed. Check the destination conversation before sending again.", "failed")
 	}
-	if err != nil || !result.Accepted {
+	if sendErr != nil || !result.Accepted {
 		setHTMXToast(c, "The task has moved. Check its conversation before sending again; your draft is kept.", "failed")
 	} else {
 		c.Response().Header().Set("X-Task-Handoff-Accepted", "true")
