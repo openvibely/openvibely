@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action"} {
+	for _, scenario := range []string{"late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -63,6 +63,12 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				if scenario == "reconnect-target" || scenario == "reconnect-stats" {
 					task.MergeStatus = models.MergeStatusMerged
 					task.MergeTargetBranch = "main"
+				}
+				if strings.HasPrefix(scenario, "empty-status") {
+					task.MergeStatus = ""
+					if scenario == "empty-status" {
+						task.WorktreePath = "/tmp/task-example"
+					}
 				}
 				if scenario == "peer-conflict" {
 					task.MergeStatus = models.MergeStatusConflict
@@ -269,6 +275,32 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				b.waitFor("live action ready", `String(!!window._sidebarSSE && !!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
 				b.evaluate(`window.mergeToasts=[];const originalToast=window.showToast;window.showToast=(message,...args)=>{mergeToasts.push(message);originalToast(message,...args)};document.querySelector('#task-message-input').value='keep draft';document.addEventListener('htmx:afterRequest',e=>{if(e.detail.requestConfig.path.includes('/worktree/merge'))window.mergeHTTP=e.detail.xhr.status});'ok'`)
 				time.Sleep(650 * time.Millisecond)
+				if strings.HasPrefix(scenario, "empty-status") {
+					b.evaluate(`window.taskWorkspace.openPanel('details');document.querySelector('#worktree-info-panel details').open=true;'ok'`)
+					const state = `(() => {
+                        const panel=document.querySelector('#worktree-info-panel');
+                        const badge=panel.querySelector('summary .badge');
+                        const cleanup=panel.querySelector('button[hx-post$="/cleanup"]');
+                        return [panel.dataset.mergeStatus, badge?.getClientRects().length ? badge.textContent.trim() : '',
+                            cleanup?.getClientRects().length && !cleanup.disabled ? 'cleanup' : '', !!panel.querySelector('#merge-dropdown')].join('|');
+                    })()`
+					b.waitFor("initial controls", state, "|||true")
+					beforePanels := panelGets.Load()
+					merged.Store(true)
+					events <- event
+					b.waitFor("merge dropdown removed", `String(!document.querySelector('#merge-dropdown'))`, "true")
+					want := "merged|Merged||false"
+					if scenario == "empty-status" {
+						want = "merged|Merged|cleanup|false"
+					}
+					if got := b.evaluate(state); got != want {
+						t.Errorf("merged controls = %q, want %q", got, want)
+					}
+					if panelGets.Load() != beforePanels {
+						t.Error("merge reloaded worktree panel")
+					}
+					return
+				}
 				if scenario == "peer-squash" {
 					b.waitFor("empty worktree summary", `String(!!window._sidebarSSE && !!document.querySelector('[data-worktree-file-summary][hidden]'))`, "true")
 					merged.Store(true)
