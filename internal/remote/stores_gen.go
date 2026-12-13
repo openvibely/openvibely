@@ -374,7 +374,6 @@ var paramNames = map[string]map[string][]string{
 		"FindActiveTaskExecution":                           {"taskID", "excludeExecID"},
 		"FindActiveTaskThreadExecution":                     {"taskID", "excludeExecID"},
 		"FindLatestActiveChatExecution":                     {"projectID"},
-		"FindLatestActiveEmailChatExecution":                {"projectID", "sessionKey"},
 		"GetAPIChatStatusByID":                              {"id"},
 		"GetAgentUsageByProject":                            {"projectID", "bounds"},
 		"GetAnalyticsDashboard":                             {"filter"},
@@ -2965,13 +2964,6 @@ func (s *ExecutionStore) FindLatestActiveChatExecution(ctx context.Context, a1 s
 		return
 	}
 	return s.local.FindLatestActiveChatExecution(ctx, a1)
-}
-
-func (s *ExecutionStore) FindLatestActiveEmailChatExecution(ctx context.Context, a1 string, a2 string) (r0 *models.Execution, r1 error) {
-	if s.r.Remote(ctx, "Executions", "FindLatestActiveEmailChatExecution", []any{a1, a2}, func() []any { r0, r1 = s.local.FindLatestActiveEmailChatExecution(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
-		return
-	}
-	return s.local.FindLatestActiveEmailChatExecution(ctx, a1, a2)
 }
 
 func (s *ExecutionStore) GetAPIChatStatusByID(ctx context.Context, a1 string) (r0 *models.Execution, r1 error) {

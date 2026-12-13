@@ -1206,7 +1206,7 @@ func checkQueueClaimGuard(ctx context.Context, tx sqlExecutor, input models.Thre
 		if err != nil {
 			return err
 		}
-		if active != "" && active != guard.FinishingChatID {
+		if active != "" {
 			return persistence.ErrActiveTurnChanged
 		}
 	}

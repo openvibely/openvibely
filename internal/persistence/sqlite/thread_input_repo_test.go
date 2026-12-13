@@ -2382,7 +2382,7 @@ func TestQueuedSteerChatFallbackBlocksConcurrentAutomaticPromotion(t *testing.T)
 		return repo.ClaimQueuedForChatExecution(persistence.WithQueueClaimGuard(ctx, id, guard), id, next, exec, nil, nil, nil)
 	}
 	require.NoError(t, claim(selected, persistence.QueueClaimGuard{ExpectedTurnID: prior.ID}))
-	require.ErrorIs(t, claim(first, persistence.QueueClaimGuard{FinishingChatID: prior.ID}), persistence.ErrActiveTurnChanged)
+	require.ErrorIs(t, claim(first, persistence.QueueClaimGuard{}), persistence.ErrActiveTurnChanged)
 	stored, err := repo.GetByID(ctx, first)
 	require.NoError(t, err)
 	require.Equal(t, models.ThreadInputPending, stored.InputStatus)

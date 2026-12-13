@@ -1715,7 +1715,7 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 		applog.Infof("[handler] startNextQueuedTurn error checking active chat turn project=%s: %v", completed.ProjectID, activeErr)
 		return
 	}
-	if activeChat != nil && activeChat.ID != excludeExecID {
+	if activeChat != nil {
 		return
 	}
 	queued, err := h.threadInputRepo.FindOldestQueuedForChat(ctx, completed.ProjectID)
@@ -1726,7 +1726,7 @@ func (h *Handler) startNextQueuedTurnAfter(ctx context.Context, completed stream
 	if queued == nil {
 		return
 	}
-	ctx = persistence.WithQueueClaimGuard(ctx, queued.ID, persistence.QueueClaimGuard{FinishingChatID: excludeExecID})
+	ctx = persistence.WithQueueClaimGuard(ctx, queued.ID, persistence.QueueClaimGuard{})
 	h.startQueuedChatInput(ctx, *queued)
 }
 

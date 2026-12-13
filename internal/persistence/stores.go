@@ -306,7 +306,6 @@ type ExecutionStore interface {
 	FindActiveTaskExecution(ctx context.Context, taskID string, excludeExecID string) (*models.Execution, error)
 	FindActiveTaskThreadExecution(ctx context.Context, taskID string, excludeExecID string) (*models.Execution, error)
 	FindLatestActiveChatExecution(ctx context.Context, projectID string) (*models.Execution, error)
-	FindLatestActiveEmailChatExecution(ctx context.Context, projectID string, sessionKey string) (*models.Execution, error)
 	GetAPIChatStatusByID(ctx context.Context, id string) (*models.Execution, error)
 	GetAgentUsageByProject(ctx context.Context, projectID string, bounds ...string) ([]AgentUsage, error)
 	GetAnalyticsDashboard(ctx context.Context, filter AnalyticsDashboardFilter) (models.AnalyticsDashboard, error)
