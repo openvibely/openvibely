@@ -126,11 +126,11 @@ templ changesSplitActionScript() {
    const controller=window.ovMenuController.create({trigger:()=>toggle,panels:[panel],isOpen,open:()=>{if(toggle.disabled)return;panel.hidden=false;if(nativePopover)panel.showPopover();else panel.setAttribute('data-menu-open','true');toggle.setAttribute('aria-expanded','true');position();},close:()=>{if(nativePopover)panel.hidePopover();panel.hidden=true;panel.removeAttribute('data-menu-open');toggle.setAttribute('aria-expanded','false');}});
    toggle.addEventListener('click',event=>{event.preventDefault();if(!toggle.disabled)controller.toggle(event);});
    panel.addEventListener('toggle',position);
-   const state={position,close:()=>controller.close(false),merged:()=>{
+   const state={position,close:()=>controller.close(false),merged:confirmed=>{
     controller.close(false);
     root.dataset.taskMerged='true';root.dataset.localAvailable='false';
     // Keep the HTMX request source mounted until its completion event bubbles.
-    if(root.dataset.composerAction==='true'){
+    if(confirmed&&root.dataset.composerAction==='true'){
      if(busy)root.hidden=true;else root.remove();
     }else render();
    }};states.set(root,state);
@@ -195,11 +195,7 @@ templ changesSplitActionScript() {
     if(!transport)return;transport.setAttribute('hx-post',scopedURL(transport.getAttribute('hx-post')));transport.setAttribute('hx-vals',JSON.stringify(values));window.htmx.process(transport);controller.close(false);transport.click();
    });
    root.addEventListener('htmx:beforeRequest',()=>{busy=true;render();});
-   root.addEventListener('htmx:afterRequest',event=>{
-    // A live merge can be acknowledged before its broadcast removes the action.
-    if(event.detail.xhr.status===204 && event.target.dataset.mergeEndpoint==='merge'){
-     root.dataset.taskMerged='true';
-    }
+   root.addEventListener('htmx:afterRequest',()=>{
     busy=false;
     if(root.hidden && root.dataset.taskMerged==='true')root.remove();
     else render();
@@ -214,11 +210,13 @@ templ changesSplitActionScript() {
    }catch(err){settingsLoading=false;setGroupDisabled(false);primary.disabled=true;primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','false');showError(err.message);primary.textContent='Action unavailable';retry.hidden=false;}}
    retry.addEventListener('click',load);state.load=load;load();
   });}
-  window.addEventListener('task-merged',event=>{
+  function updateMergedActions(event){
    document.querySelectorAll('[data-changes-split]').forEach(root=>{
-    if(root.dataset.taskId===event.detail.task_id)states.get(root)?.merged();
+    if(root.dataset.taskId===event.detail.task_id)states.get(root)?.merged(event.type==='task-merged');
    });
-  });
+  }
+  window.addEventListener('task-merge-acknowledged',updateMergedActions);
+  window.addEventListener('task-merged',updateMergedActions);
   window.ovChangesSplit={init,refresh:container=>container.querySelectorAll('[data-changes-split]').forEach(root=>states.get(root)?.load())};
   document.addEventListener('htmx:afterSwap',init);
   document.addEventListener('htmx:beforeSwap',event=>{document.querySelectorAll('[data-changes-split]').forEach(root=>{if(event.detail?.target?.contains(root))states.get(root)?.close();});},true);

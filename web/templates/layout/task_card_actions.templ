@@ -76,6 +76,7 @@ templ TaskCardActionsScript() {
 			if (!window._taskCardActionHandlerAttached) {
 				window._taskCardActionHandlerAttached = true;
 				window.addEventListener('task-merged', event => disableTaskCardMergeActions(event.detail.task_id));
+				window.addEventListener('task-merge-acknowledged', event => disableTaskCardMergeActions(event.detail.task_id));
 				document.body.addEventListener('click', function(event) {
 					var button = event.target && event.target.closest ? event.target.closest('[data-task-card-merge-action], [data-task-card-pr-action]') : null;
 					if (!button || button.disabled) return;
@@ -87,7 +88,6 @@ templ TaskCardActionsScript() {
 					var config = event.detail && event.detail.requestConfig;
 					if (!request || !config || config.path !== request.path) return;
 					const liveMerge = event.detail.xhr?.status === 204 && request.path.split('?')[0].endsWith('/worktree/merge');
-					if (liveMerge) disableTaskCardMergeActions(request.taskID);
 					window._taskCardActionRequest = null;
 					setTaskCardActionBusy(request.taskID, false);
 					showTaskCardActionFallbackFailure(request, event.detail && event.detail.xhr);

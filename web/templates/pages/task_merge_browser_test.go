@@ -209,7 +209,20 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					}
 					return
 				}
+				checkComposerLocked := func() {
+					t.Helper()
+					if got := b.evaluate(`(() => {
+						const button = document.querySelector('#composer-changes-action [data-changes-primary]');
+						button.click();
+						return String(button.disabled && button.getAttribute('aria-disabled') === 'true');
+					})()`); got != "true" {
+						t.Error("composer allowed another merge before the broadcast")
+					}
+				}
 				if scenario == "details-response-first" {
+					holdAction.Store(true)
+					b.evaluate(`const host=document.getElementById('composer-changes-action');
+                        host.addEventListener('htmx:afterRequest',e=>{if(e.target===host)window.actionReturned=true});'ok'`)
 					b.evaluate(`window.taskWorkspace.openPanel('details');document.querySelector('#worktree-info-panel details').open=true;'ok'`)
 					const ff = `document.querySelector('#merge-dropdown [data-merge-type="ff"]')`
 					for _, status := range []string{"409", "204"} {
@@ -218,10 +231,22 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						}
 						b.evaluate(ff + `.click();'ok'`)
 						b.waitFor("worktree merge response", `String(window.mergeHTTP)`, status)
+						// The failure refreshes composer eligibility. Hold that response past the retry.
+						if status == "409" {
+							select {
+							case <-actionStarted:
+							case <-time.After(3 * time.Second):
+								t.Fatal("action request never started")
+							}
+						}
 					}
 					if got := b.evaluate(ff + `.click();String(document.querySelectorAll('#merge-dropdown button:disabled').length)`); got != "3" {
 						t.Errorf("disabled worktree merge actions after 204 = %s, want 3", got)
 					}
+					close(release)
+					b.waitFor("old response finished", `String(window.actionReturned)`, "true")
+					b.evaluate(`window.taskWorkspace.closePanel();'ok'`)
+					checkComposerLocked()
 					events <- event
 					b.waitFor("merged worktree menu removed", `String(!document.querySelector('#merge-dropdown'))`, "true")
 					if n := posts.Load(); n != 2 {
@@ -247,6 +272,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					}
 					checkCardActions(0)
 					// Reopen the menu before delivering the successful merge event.
+					checkComposerLocked()
 					openMenu()
 					if got := b.evaluate(`document.querySelector('` + ff + `').click();String(!document.querySelector('#task-example [data-merge-endpoint="merge"]:enabled'))`); got != "true" {
 						t.Error("card still allows a second merge after 204")
@@ -333,13 +359,9 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				}
 				if scenario == "local-response-first" {
 					b.waitFor("204 before event", `String(window.mergeHTTP)`, "204")
-					// Hold the broadcast until after a second click attempt.
-					if got := b.evaluate(`(() => {
-						const button = document.querySelector('#composer-changes-action [data-changes-primary]');
-						button.click();
-						return String(button.disabled && button.getAttribute('aria-disabled') === 'true');
-					})()`); got != "true" {
-						t.Error("merge button re-enabled before the broadcast")
+					checkComposerLocked()
+					if got := b.evaluate(`String(document.querySelectorAll('#merge-dropdown button:disabled').length)`); got != "3" {
+						t.Errorf("disabled worktree merge actions after composer success = %s, want 3", got)
 					}
 				}
 				if !remote {

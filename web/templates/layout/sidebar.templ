@@ -598,6 +598,16 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         }
                     });
 
+                    // Lock every local control for the task before HTMX releases the initiating button.
+                    document.addEventListener('htmx:afterRequest', function(event) {
+                        const config = event.detail.requestConfig;
+                        if (event.detail.xhr?.status !== 204 || config?.verb !== 'post') return;
+                        const match = /^\/tasks\/([^/]+)\/worktree\/merge(?:\?|$)/.exec(config.path);
+                        if (match) window.dispatchEvent(new CustomEvent('task-merge-acknowledged', {
+                            detail: {task_id: decodeURIComponent(match[1])}
+                        }));
+                    }, true);
+
                     // A merge is delivered to the subscribed project, including the
                     // window that requested it. Avoid generic task invalidation GETs.
                     const seenMerges = new Set();

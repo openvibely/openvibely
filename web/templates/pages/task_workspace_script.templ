@@ -276,13 +276,18 @@ templ TaskWorkspaceScript() {
         on(document,'htmx:afterRequest',function(event){
             var config=event.detail && event.detail.requestConfig;
             if (event.detail?.xhr?.status === 204 && config?.path?.split('?')[0] === '/tasks/'+taskID+'/worktree/merge') {
-                // The merge broadcast removes the menu, but the HTTP acknowledgement can arrive first.
-                root.querySelectorAll('#merge-dropdown [data-task-worktree-merge-action]').forEach(button => { button.disabled = true; });
                 return;
             }
             if (config && config.verb === 'post' && config.path.indexOf('/tasks/'+taskID+'/worktree/')===0) refreshComposerActions();
         });
 		var lastMerge = null;
+        on(window, 'task-merge-acknowledged', function(event) {
+            if (event.detail.task_id !== taskID) return;
+            // Invalidate older control responses even if the broadcast is still in flight.
+            lastMerge = event.detail;
+            actionRevision = null;
+            root.querySelectorAll('#merge-dropdown [data-task-worktree-merge-action]').forEach(button => { button.disabled = true; });
+        });
         // A merge can invalidate composer or worktree HTML while its request is in flight.
         var actionMerges = new WeakMap();
         on(root, 'htmx:beforeRequest', function(event) {
