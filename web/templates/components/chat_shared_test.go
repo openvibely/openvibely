@@ -2156,11 +2156,14 @@ func TestChatComposerQueuedInputRows_RenderInsideInputBoxStyle(t *testing.T) {
 
 func TestChatQueuedInputRowOOB_WithAttachmentsShowsQueuedAttachmentIndicator(t *testing.T) {
 	var buf bytes.Buffer
-	if err := ChatQueuedInputRowOOB("queued-1", "queue this", "/chat/queued/queued-1/steer", true).Render(context.Background(), &buf); err != nil {
+	if err := ChatQueuedInputRowOOB("queued-1", "queue this", "/chat/queued/queued-1/steer", true, "").Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render ChatQueuedInputRowOOB: %v", err)
 	}
 
 	content := buf.String()
+	if !strings.Contains(content, ` disabled hx-post="/chat/queued/queued-1/steer"`) {
+		t.Fatal("project Steer must wait for a turn ID")
+	}
 	if !strings.Contains(content, `onclick="window.editPendingThreadInput(this)"`) || !strings.Contains(content, `aria-label="Edit message"`) || strings.Contains(content, `>Edit</button>`) || !strings.Contains(content, `data-pending-input-content`) {
 		t.Fatal("pending message should expose an accessible pencil button and original content")
 	}
