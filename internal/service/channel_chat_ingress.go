@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -682,7 +683,32 @@ func runChannelChatIngress(ctx context.Context, opts channelChatIngressOptions) 
 		return true
 	}
 
-	if activeChatExec != nil {
+	// An email may arrive between completion and promotion, or while the
+	// first queued message is being edited. Keep its place behind that work.
+	var projectQueueBusy bool
+	if activeChatExec == nil && opts.Source == models.TaskOriginEmail && opts.ThreadInputRepo != nil && opts.FindActiveExecution != nil {
+		pending, lookupErr := opts.ThreadInputRepo.ListPendingForChat(ctx, opts.ProjectID)
+		projectQueueBusy = slices.ContainsFunc(pending, func(input models.ThreadInput) bool {
+			return input.InputMode == models.ThreadInputModeQueued
+		})
+		// A turn may have started during attachment processing or queue lookup.
+		if lookupErr == nil && !projectQueueBusy {
+			activeChatExec, lookupErr = opts.FindActiveExecution(ctx, opts.ProjectID)
+		}
+		if lookupErr != nil {
+			cleanupChannelChatAttachmentSources(ctx, opts.CleanupAttachmentSources, chatAttachments)
+			applog.Infof("[%s] checking project queue: %v", platform, lookupErr)
+			if opts.OnActiveLookupFailed != nil {
+				opts.OnActiveLookupFailed(ctx)
+			}
+			return true
+		}
+	}
+	if activeChatExec != nil || projectQueueBusy {
+		var activeID string
+		if activeChatExec != nil {
+			activeID = activeChatExec.ID
+		}
 		attachmentSessionID := ""
 		if len(chatAttachments) > 0 {
 			if opts.SavePendingAttachments == nil && opts.SavePendingAttachmentsWithContext == nil {
@@ -713,7 +739,7 @@ func runChannelChatIngress(ctx context.Context, opts channelChatIngressOptions) 
 		return runChannelChatQueuedInput(ctx, channelChatIngressQueueOptions{
 			Platform:                platform,
 			ProjectID:               opts.ProjectID,
-			ActiveExecID:            activeChatExec.ID,
+			ActiveExecID:            activeID,
 			AgentID:                 modelSelection.Agent.ID,
 			Message:                 opts.Message,
 			Source:                  opts.Source,
@@ -727,7 +753,7 @@ func runChannelChatIngress(ctx context.Context, opts channelChatIngressOptions) 
 			OnQueueFailure:          opts.OnQueueFailure,
 			OnQueued: func(ctx context.Context) {
 				// The active turn can finish during attachment staging or persistence.
-				// Use the channel's own lookup so email session scoping is preserved.
+				// Check the whole project again before requesting promotion.
 				if opts.PromoteQueued != nil {
 					active, err := opts.FindActiveExecution(ctx, opts.ProjectID)
 					if err != nil {
