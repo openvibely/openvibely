@@ -2311,6 +2311,7 @@ func TestSlackService_SendOutboundMessage_MissingTokenReturnsCleanError(t *testi
 	res := svc.SendOutboundMessage(context.Background(), "C123", "", "hello")
 	require.False(t, res.OK)
 	require.Contains(t, res.Error, "slack bot token is not configured")
+	require.True(t, res.SafeToRetry)
 }
 
 func TestSlackService_ConnectURLIncludesFilesReadScope(t *testing.T) {

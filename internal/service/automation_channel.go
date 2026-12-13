@@ -116,9 +116,8 @@ func (s *AlertService) deliverPublications(ctx context.Context, router *ChannelM
 			}
 			result = router.WithAuditContext("automation", p.ApprovedBy).SendDirectTarget(ctx, project, target, SendMessageRequest{Message: a.Body, Subject: p.Subject})
 			if !result.OK {
-				// Only the router's explicit pre-dispatch unavailability error confirms no send.
-				if result.MessageID == "" && strings.EqualFold(result.Error, t.Platform+" channel is not configured") {
-					problem = "Channel is not configured. Restore the reviewed account before retrying."
+				if result.SafeToRetry && result.MessageID == "" {
+					problem = "Nothing was sent. Check channel configuration and message requirements before retrying. Changes to the message or account require a fresh review."
 					retryable = true
 				} else {
 					problem = "Delivery unconfirmed. Inspect the provider before taking further action. Automatic retry is blocked."

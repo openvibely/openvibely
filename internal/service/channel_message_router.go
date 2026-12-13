@@ -129,11 +129,14 @@ type ChannelTargetListPage struct {
 }
 
 type SendMessageResult struct {
-	OK        bool   `json:"ok"`
-	Platform  string `json:"platform,omitempty"`
-	Target    string `json:"target,omitempty"`
-	MessageID string `json:"message_id,omitempty"`
-	Error     string `json:"error,omitempty"`
+	// SafeToRetry is set only when no part of the message could have been sent.
+	// Unknown failures and partial deliveries must keep the zero value.
+	SafeToRetry bool   `json:"-"`
+	OK          bool   `json:"ok"`
+	Platform    string `json:"platform,omitempty"`
+	Target      string `json:"target,omitempty"`
+	MessageID   string `json:"message_id,omitempty"`
+	Error       string `json:"error,omitempty"`
 }
 
 func NewChannelMessageRouter(targets channelTargetStore, settings persistence.SettingsStore) *ChannelMessageRouter {
@@ -241,11 +244,11 @@ func normalizeSendMessageListPagination(limit, offset int) (int, int) {
 
 func (r *ChannelMessageRouter) Send(ctx context.Context, projectID string, req SendMessageRequest) SendMessageResult {
 	if r == nil {
-		return sendMessageError("channel message router is not configured")
+		return beforeSendError("channel message router is not configured")
 	}
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
-		return sendMessageError("project id is required")
+		return beforeSendError("project id is required")
 	}
 	action := strings.ToLower(strings.TrimSpace(req.Action))
 	if action == "" {
@@ -254,26 +257,26 @@ func (r *ChannelMessageRouter) Send(ctx context.Context, projectID string, req S
 	if action == "list" {
 		page, err := r.ListTargets(ctx, projectID, req.Limit, req.Offset)
 		if err != nil {
-			return sendMessageError(err.Error())
+			return beforeSendError(err.Error())
 		}
 		b, _ := json.Marshal(page)
 		return SendMessageResult{OK: true, MessageID: string(b)}
 	}
 	if err := r.requireProject(ctx, projectID, authz.Edit); err != nil {
-		return sendMessageError("project not found")
+		return beforeSendError("project not found")
 	}
 	if action != "send" {
-		return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, sendMessageError("unsupported send_message action"))
+		return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, beforeSendError("unsupported send_message action"))
 	}
 	if strings.TrimSpace(req.Target) == "" {
-		return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, sendMessageError("send_message requires target; call send_message with action=list to see configured targets"))
+		return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, beforeSendError("send_message requires target; call send_message with action=list to see configured targets"))
 	}
 	if strings.TrimSpace(req.Message) == "" {
-		return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, sendMessageError("send_message requires message"))
+		return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, beforeSendError("send_message requires message"))
 	}
 	resolved, err := r.resolveTarget(ctx, projectID, req.Target)
 	if err != nil {
-		return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, sendMessageError(err.Error()))
+		return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, beforeSendError(err.Error()))
 	}
 	result := r.dispatch(ctx, req, resolved)
 	return r.auditAndReturn(ctx, projectID, resolved.Platform, resolved.TargetKind, resolved.TargetID, resolved.ThreadID, req.Message, result)
@@ -281,17 +284,17 @@ func (r *ChannelMessageRouter) Send(ctx context.Context, projectID string, req S
 
 func (r *ChannelMessageRouter) SendDirectTarget(ctx context.Context, projectID string, target ChannelTarget, req SendMessageRequest) SendMessageResult {
 	if r == nil {
-		return sendMessageError("channel message router is not configured")
+		return beforeSendError("channel message router is not configured")
 	}
 	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
-		return sendMessageError("project id is required")
+		return beforeSendError("project id is required")
 	}
 	if err := r.requireProject(ctx, projectID, authz.Edit); err != nil {
-		return sendMessageError("project not found")
+		return beforeSendError("project not found")
 	}
 	if strings.TrimSpace(req.Message) == "" {
-		return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, sendMessageError("send_message requires message"))
+		return r.auditAndReturn(ctx, projectID, "", "", "", "", req.Message, beforeSendError("send_message requires message"))
 	}
 	normalized, err := NormalizeOutboundChannelTarget(models.ChannelTarget{
 		ProjectID:      target.ProjectID,
@@ -306,7 +309,7 @@ func (r *ChannelMessageRouter) SendDirectTarget(ctx context.Context, projectID s
 	if err != nil {
 		platform := strings.ToLower(strings.TrimSpace(target.Platform))
 		targetKind := strings.ToLower(strings.TrimSpace(target.TargetKind))
-		return r.auditAndReturn(ctx, projectID, platform, targetKind, strings.TrimSpace(target.TargetID), strings.TrimSpace(target.ThreadID), req.Message, sendMessageError(err.Error()))
+		return r.auditAndReturn(ctx, projectID, platform, targetKind, strings.TrimSpace(target.TargetID), strings.TrimSpace(target.ThreadID), req.Message, beforeSendError(err.Error()))
 	}
 	resolved := fromStoredTarget(normalized)
 	result := r.dispatch(ctx, req, resolved)
@@ -480,35 +483,35 @@ func (r *ChannelMessageRouter) dispatch(ctx context.Context, req SendMessageRequ
 	switch target.Platform {
 	case "slack":
 		if r.slack == nil {
-			return sendMessageError("slack channel is not configured")
+			return beforeSendError("slack channel is not configured")
 		}
 		if target.DirectUser {
 			dmSender, ok := r.slack.(outboundSlackDMSender)
 			if !ok {
-				return sendMessageError("slack direct messages are not supported by this channel service")
+				return beforeSendError("slack direct messages are not supported by this channel service")
 			}
 			return dmSender.SendOutboundDirectMessage(ctx, target.TargetID, req.Message)
 		}
 		return r.slack.SendOutboundMessage(ctx, target.TargetID, target.ThreadID, req.Message)
 	case "telegram":
 		if r.telegram == nil {
-			return sendMessageError("telegram channel is not configured")
+			return beforeSendError("telegram channel is not configured")
 		}
 		chatID, err := strconv.ParseInt(target.TargetID, 10, 64)
 		if err != nil {
-			return sendMessageError("telegram chat id must be an integer")
+			return beforeSendError("telegram chat id must be an integer")
 		}
 		threadID := 0
 		if target.ThreadID != "" {
 			threadID, err = strconv.Atoi(target.ThreadID)
 			if err != nil {
-				return sendMessageError("telegram thread id must be an integer")
+				return beforeSendError("telegram thread id must be an integer")
 			}
 		}
 		return r.telegram.SendOutboundMessage(ctx, chatID, threadID, req.Message)
 	case "email":
 		if r.email == nil {
-			return sendMessageError("email channel is not configured")
+			return beforeSendError("email channel is not configured")
 		}
 		subject := strings.TrimSpace(req.Subject)
 		if subject == "" {
@@ -517,29 +520,29 @@ func (r *ChannelMessageRouter) dispatch(ctx context.Context, req SendMessageRequ
 		return r.email.SendOutboundMessage(ctx, target.TargetID, subject, req.Message)
 	case "discord":
 		if r.discord == nil {
-			return sendMessageError("discord channel is not configured")
+			return beforeSendError("discord channel is not configured")
 		}
 		if target.DirectUser {
 			dmSender, ok := r.discord.(outboundDiscordDMSender)
 			if !ok {
-				return sendMessageError("discord direct messages are not supported by this channel service")
+				return beforeSendError("discord direct messages are not supported by this channel service")
 			}
 			return dmSender.SendOutboundDirectMessage(ctx, target.TargetID, req.Message)
 		}
 		return r.discord.SendOutboundMessage(ctx, target.TargetID, target.ThreadID, req.Message)
 	case "x":
 		if r.xState == nil {
-			return sendMessageError("X channel is not configured")
+			return beforeSendError("X channel is not configured")
 		}
 		r.xState.mu.RLock()
 		xSender := r.xState.sender
 		r.xState.mu.RUnlock()
 		if xSender == nil {
-			return sendMessageError("X channel is not configured")
+			return beforeSendError("X channel is not configured")
 		}
 		return xSender.SendOutboundMessage(ctx, target.TargetID, target.ThreadID, req.Message)
 	default:
-		return sendMessageError("unknown platform")
+		return beforeSendError("unknown platform")
 	}
 }
 
@@ -834,8 +837,8 @@ func formatResolvedMessageTarget(platform, targetID, threadID string) string {
 	return platform + ":" + targetID
 }
 
-func sendMessageError(msg string) SendMessageResult {
-	return SendMessageResult{OK: false, Error: strings.TrimSpace(msg)}
+func beforeSendError(msg string) SendMessageResult {
+	return SendMessageResult{SafeToRetry: true, Error: strings.TrimSpace(msg)}
 }
 
 func truncateSendMessagePreview(value string, limit int) string {

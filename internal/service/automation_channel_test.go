@@ -44,17 +44,17 @@ func TestPublicationCustomYAML(t *testing.T) {
 }
 
 type publicationMock struct {
-	mu        sync.Mutex
-	calls     []string
-	ambiguous bool
+	mu      sync.Mutex
+	calls   []string
+	failure *SendMessageResult
 }
 
 func (m *publicationMock) SendOutboundMessage(_ context.Context, to, subject, body string) SendMessageResult {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.calls = append(m.calls, to+"|"+subject+"|"+body)
-	if m.ambiguous {
-		return SendMessageResult{Error: "timeout"}
+	if m.failure != nil {
+		return *m.failure
 	}
 	return SendMessageResult{OK: true, MessageID: "123"}
 }
@@ -161,12 +161,32 @@ func TestPublicationLifecycle(t *testing.T) {
 	router.SetEmailService(nil)
 	run()
 	require.True(t, get(a).Publication.CanRetry())
+	for _, tc := range []struct {
+		result SendMessageResult
+		retry  bool
+	}{
+		{SendMessageResult{Error: "email channel is not fully configured", SafeToRetry: true}, true},
+		{SendMessageResult{Error: "email channel is not configured"}, false},
+		{SendMessageResult{Error: "unknown", SafeToRetry: true, MessageID: "accepted"}, false},
+	} {
+		failed := draft()
+		require.NoError(t, review(failed, "approve"))
+		sender := &publicationMock{failure: &tc.result}
+		router.SetEmailService(sender)
+		run()
+		run()
+		require.Len(t, sender.calls, 1)
+		require.Equal(t, tc.retry, get(failed).Publication.CanRetry())
+		if !tc.retry {
+			require.Error(t, review(failed, "retry"))
+		}
+	}
 	router.SetEmailService(mock)
 	require.NoError(t, review(a, "retry"))
 	run()
 	require.Len(t, mock.calls, 2)
 	a = draft()
-	mock.ambiguous = true
+	mock.failure = &SendMessageResult{Error: "timeout"}
 	require.NoError(t, review(a, "approve"))
 	run()
 	require.Error(t, review(a, "retry"))
