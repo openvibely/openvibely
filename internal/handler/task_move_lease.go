@@ -66,11 +66,11 @@ func (l *taskMoveLease) close(h *Handler, id string) {
 func (h *Handler) lockMoveLease(a taskMoveArgs) (*taskMoveLease, error) {
 	v, _ := h.taskTransfers.Load(a.TaskID)
 	l, ok := v.(*taskMoveLease)
-	if !ok || l.token != a.Lease || l.importProject != a.ImportProjectID {
+	if !ok || l.token != a.Lease {
 		return nil, statusErr(http.StatusConflict, "Transfer expired. Retry the server switch.")
 	}
 	l.mu.Lock()
-	if l.closed {
+	if l.closed || l.importProject != a.ImportProjectID {
 		l.mu.Unlock()
 		return nil, statusErr(http.StatusConflict, "Transfer expired. Retry the server switch.")
 	}
@@ -97,8 +97,37 @@ func (h *Handler) pinMove(a taskMoveArgs) (func(), error) {
 }
 
 type moveGrant struct {
-	LeaseID string `remote:"raw"`
+	LeaseID   string `remote:"raw"`
+	ProjectID string `json:",omitempty"`
 }
+
+// On retry the destination task may already exist. Reserve it by task ID
+// before resolving the repository, then bind the lease to its stored project.
+var actReserveMoveRetry = defineAction("task.move.reserve_retry", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (moveGrant, error) {
+	token, err := h.acquireMove(a.TaskID, "", taskMoveTTL)
+	if err != nil {
+		return moveGrant{}, err
+	}
+	l, err := h.lockMoveLease(taskMoveArgs{TaskID: a.TaskID, Lease: token})
+	if err != nil {
+		return moveGrant{}, err
+	}
+	defer l.mu.Unlock()
+	task, err := h.taskRepo.GetThreadRenderMetadata(ctx, a.TaskID)
+	if err != nil || task == nil {
+		l.close(h, a.TaskID)
+		if err != nil {
+			return moveGrant{}, err
+		}
+		return moveGrant{}, statusErr(http.StatusConflict, "Destination task changed during retry")
+	}
+	if err := h.requireActionProject(ctx, task.ProjectID, authz.Edit); err != nil {
+		l.close(h, a.TaskID)
+		return moveGrant{}, err
+	}
+	l.importProject = task.ProjectID
+	return moveGrant{LeaseID: token, ProjectID: task.ProjectID}, nil
+})
 
 // An incoming task may not exist yet. Authorize its destination project and
 // reject a collision with a task belonging to a different project.
@@ -123,7 +152,7 @@ var actAcquireMove = defineAction("task.move.acquire", moveLeaseOwner, func(h *H
 		}
 	}
 	token, err := h.acquireMove(a.TaskID, a.ImportProjectID, taskMoveTTL)
-	return moveGrant{token}, err
+	return moveGrant{LeaseID: token}, err
 })
 var actRenewMove = defineAction("task.move.renew", moveLeaseOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (struct{}, error) {
 	l, err := h.lockMoveLease(a)
@@ -168,6 +197,11 @@ func (h *Handler) reserveExpiringMove(ctx context.Context, a taskMoveArgs) (cont
 		return ctx, "", nil, err
 	}
 	a.Lease = grant.LeaseID
+	run, release := h.maintainMove(ctx, a)
+	return run, a.Lease, release, nil
+}
+
+func (h *Handler) maintainMove(ctx context.Context, a taskMoveArgs) (context.Context, func()) {
 	run, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -189,11 +223,11 @@ func (h *Handler) reserveExpiringMove(ctx context.Context, a taskMoveArgs) (cont
 			}
 		}
 	}()
-	return run, a.Lease, func() {
+	return run, func() {
 		cancel()
 		<-done
 		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer stop()
 		_, _ = actReleaseMove(h, cleanup, a) // Unreachable owners expire the reservation.
-	}, nil
+	}
 }

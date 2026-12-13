@@ -176,6 +176,22 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 		task.WorktreePath = source
 		task.WorktreeBranch = "main"
 	})
+	// Probe Delete from the destination as cloneRemoteProject starts, before
+	// it looks up the repository. Reject that attempt to test release on error.
+	deleteArgs, err := remote.Encode(TaskRef{TaskID: task.ID})
+	require.NoError(t, err)
+	probeRetry := make(chan struct{}, 1)
+	deleteResult := make(chan string, 1)
+	owner.SetLocalServicesGate(func() bool {
+		select {
+		case <-probeRetry:
+			res := owner.runRemoteAction(ctx, remote.Action{Name: "task.delete", Args: deleteArgs})
+			deleteResult <- res.Code
+			return false
+		default:
+			return true
+		}
+	})
 	// Start in the same checkout and branch format as an ordinary local task.
 	initialPath := filepath.Join(source, ".worktrees", "task_"+task.ID+"_followup_12345")
 	initialBranch := "task/" + task.ID[:8] + "-followup-12345"
@@ -235,6 +251,9 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, untouched)
 	failClone = false
+	// A previous attempt may have stopped before creating any remote row.
+	_, err = h.taskRepo.BeginTaskMove(ctx, task.ID, sid)
+	require.NoError(t, err)
 	// Fail after the destination has imported history, then retry the same transfer.
 	moveTestGit(t, target, "update-ref", "refs/heads/task", "HEAD")
 	rec = httptest.NewRecorder()
@@ -256,6 +275,18 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+remoteid.ID(sid, receiving.ID)+"/thread", url.Values{"message": {"Not ready yet"}}))
 	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	probeRetry <- struct{}{}
+	rec = moveRequest(t, h, ctx, task.ID, sid)
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	select {
+	case code := <-deleteResult:
+		require.Equal(t, "status:409", code)
+	default:
+		t.Fatal("retry did not reach the destination project lookup")
+	}
+	releaseRetry, available := owner.reserveTaskDeletion(task.ID)
+	require.True(t, available, "failed project lookup must release the destination")
+	releaseRetry()
 	moveTestGit(t, target, "update-ref", "-d", "refs/heads/task")
 	var result taskMoveResult
 	for i := 0; i < 2; i++ {
