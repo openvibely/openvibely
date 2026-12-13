@@ -183,19 +183,24 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                         @TaskGoalPanel(task.ID, goal)
                         @TaskPromptPanel(task)
                         @TaskAutoMergePanel(task)
-						// Worktree information exists only after a worktree has been created.
-						if task.WorktreeBranch != "" || task.WorktreePath != "" {
-							<div
-								id="worktree-info-wrapper"
-								hx-get={ fmt.Sprintf("/tasks/%s/worktree", task.ID) }
+						{{ hasWorktree := task.WorktreeBranch != "" || task.WorktreePath != "" }}
+						<div
+							id="worktree-info-wrapper"
+							hx-get={ fmt.Sprintf("/tasks/%s/worktree", task.ID) }
+							if hasWorktree {
 								hx-trigger="load, worktree-info-refresh"
-								hx-target="#worktree-info-wrapper"
-								hx-swap="innerHTML"
-							>
+							} else {
+								hx-trigger="worktree-info-refresh"
+							}
+							hx-swap="innerHTML"
+						>
+							if hasWorktree {
 								@WorktreeInfoPanel(task, nil)
-							</div>
-
-						}
+							}
+						</div>
+						<template data-worktree-template>
+							@worktreeInfoPanel(&models.Task{ID: task.ID}, nil, true)
+						</template>
 						<!-- Delete Confirmation Modal -->
 						<dialog id="delete-task-modal" class="modal">
 							<div class="modal-box">
