@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/openvibely/openvibely/internal/chatcontrol"
+	"github.com/openvibely/openvibely/internal/events"
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -17,7 +18,7 @@ import (
 // External delivery and review must run on the project owner. These operations
 // intentionally aren't exposed as general-purpose remote store RPCs or tools.
 type publicationStore interface {
-	ReviewPublication(context.Context, string, string, string, string, string, string) error
+	ReviewPublication(context.Context, string, string, string, string, string, string, *persistence.ActiveLaneTaskAdmission) error
 	ReadyPublications(context.Context, string, models.AutomationBinding) ([]string, error)
 	BeginPublication(context.Context, string, string, models.AutomationBinding) (*models.Alert, error)
 	PublicationStillCurrent(context.Context, *models.Alert) bool
@@ -37,6 +38,10 @@ func (s *AlertService) publications() (publicationStore, error) {
 }
 
 func (s *AlertService) ReviewPublication(ctx context.Context, project, id, revision, op, body, subject string) error {
+	return s.reviewPublication(ctx, project, id, revision, op, body, subject, nil)
+}
+
+func (s *AlertService) reviewPublication(ctx context.Context, project, id, revision, op, body, subject string, reservation *persistence.ActiveLaneTaskAdmission) error {
 	if _, bound := AutomationContextFromContext(ctx); bound {
 		return authz.ErrDenied
 	}
@@ -44,10 +49,39 @@ func (s *AlertService) ReviewPublication(ctx context.Context, project, id, revis
 	if err != nil {
 		return err
 	}
-	if err = store.ReviewPublication(ctx, project, id, revision, op, body, subject); err == nil {
+	if err = store.ReviewPublication(ctx, project, id, revision, op, body, subject, reservation); err == nil {
 		s.publishProjectAlert(project, id)
 	}
 	return err
+}
+
+// RegeneratePublication reruns an ordinary source task. The queued execution
+// survives a restart even if the worker never receives the post-commit offer.
+func (s *TaskService) RegeneratePublication(ctx context.Context, alerts *AlertService, alert *models.Alert, revision string) error {
+	if s.workerSvc == nil || alert == nil || alert.SourceTaskID == nil {
+		return errors.New("source task unavailable")
+	}
+	id := *alert.SourceTaskID
+	unlock := persistence.LockTaskLifecycle(id)
+	defer unlock()
+	if s.workerSvc.IsTaskStopping(id) {
+		return ErrTaskStillStopping
+	}
+	if err := s.requireBoardTask(ctx, id); err != nil {
+		return err
+	}
+	reservation := persistence.ActiveLaneTaskAdmission{Task: models.Task{ID: id}}
+	if err := alerts.reviewPublication(ctx, alert.ProjectID, alert.ID, revision, "regenerate", "", "", &reservation); err != nil {
+		return err
+	}
+	if alerts.broadcaster != nil {
+		task := reservation.Task
+		alerts.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
+	}
+	s.workerSvc.ClearCancellationRequested(id)
+	s.resumeGoalStoppedByUser(context.WithoutCancel(ctx), id, "user")
+	s.workerSvc.SubmitReserved(reservation.Task, reservation.ExecutionID)
+	return nil
 }
 
 // Called after the existing worker's dispatch claim and run-as checks, before

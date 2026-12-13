@@ -245,6 +245,9 @@ func (h *Handler) setAlertDecision(c echo.Context, state models.AlertDecisionSta
 	}
 	if err := h.mutateAlert(ctx, args); err != nil {
 		if args.Operation == "publication" {
+			if args.PublicationAction == "regenerate" {
+				return echo.NewHTTPError(http.StatusConflict, "Could not queue regeneration. Any existing approval may still lead to delivery. Refresh Alerts to check the draft and retry.")
+			}
 			return echo.NewHTTPError(http.StatusConflict, "Publication unavailable or changed. Refresh Alerts and review the current version.")
 		}
 		applog.Infof("[handler] setAlertDecision project=%s alert=%s state=%s error=%v", projectID, c.Param("id"), state, err)

@@ -105,16 +105,13 @@ func TestPublicationLifecycle(t *testing.T) {
 		return svc.ReviewPublication(human, project, a.ID, a.Publication.Revision, op, "edited", "Edited subject")
 	}
 	run := func() { require.NoError(t, svc.deliverPublications(ctx, router, project, inbox)) }
-	a := draft()
-	require.NoError(t, review(a, "regenerate"))
-	require.Equal(t, models.AlertDecisionRejected, get(a).DecisionState)
 	task := automationResourceID(t, d, "draft", "task")
 	_, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, Title: "Missing body", SourceTaskID: &task, Message: "private"})
 	require.Error(t, err)
 	wrong := automationResourceID(t, other, "draft", "task")
 	_, err = svc.CreateActionable(source, &models.Alert{ProjectID: project, Title: "Wrong task", SourceTaskID: &wrong, Body: "copy"})
 	require.Error(t, err)
-	a = draft()
+	a := draft()
 	require.Error(t, svc.SetDecision(ctx, project, a.ID, models.AlertDecisionApproved))
 	require.Error(t, svc.ReviewPublication(source, project, a.ID, a.Publication.Revision, "approve", "", ""))
 	require.Error(t, svc.ReviewPublication(human, "other", a.ID, a.Publication.Revision, "approve", "", ""))
@@ -339,6 +336,75 @@ func TestPublicationGenerationAndToolBoundaries(t *testing.T) {
 	}
 	for _, name := range []string{"create_notification", "list_alerts", "web_search"} {
 		require.True(t, tools.HasDefinition(name))
+	}
+}
+
+func TestPublicationTaskRegeneration(t *testing.T) {
+	for _, scenario := range []string{"queue failure", "approved queue failure", "success"} {
+		t.Run(scenario, func(t *testing.T) {
+			h := newAutomationSaveStoreHarness(t, "Regenerate draft")
+			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+			project := h.project.ID
+			target := models.ChannelTarget{ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
+			require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+			h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
+			c := automationfixture.Publication()
+			publicationTargetForTask(c, "draft").Config["destination"] = target.ID
+			saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: project, Source: "manual", CreatedVia: "web", Candidate: c})
+			require.NoError(t, err)
+			d := saved.Definition
+			id := automationResourceID(t, d, "draft", "task")
+			src := WithAutomationContext(ctx, models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: automationNodeByKey(t, d, "draft").ID}}})
+			alerts := NewAlertService(h.stores.Alerts, nil)
+			worker := NewWorkerService(nil, 1, h.stores.Projects)
+			worker.SetTaskRepo(h.taskRepo)
+			tasks := NewTaskService(h.taskRepo, h.stores.Attachments, worker)
+			a, err := alerts.CreateActionable(src, &models.Alert{ProjectID: project, SourceTaskID: &id, Title: "Draft", Body: "original"})
+			require.NoError(t, err)
+			rev := a.Publication.Revision
+			if scenario == "approved queue failure" {
+				require.NoError(t, alerts.ReviewPublication(ctx, project, a.ID, rev, "approve", "", ""))
+			}
+			before, err := alerts.GetByID(ctx, project, a.ID)
+			require.NoError(t, err)
+			task, err := h.taskRepo.GetByID(ctx, id)
+			require.NoError(t, err)
+			if scenario != "success" {
+				require.NoError(t, h.stores.Fixtures.FailExecutionCreation(ctx))
+			}
+			regen := func() error { return tasks.RegeneratePublication(ctx, alerts, a, rev) }
+			require.Error(t, tasks.RegeneratePublication(ctx, alerts, a, "stale"))
+			err = regen()
+			if scenario == "success" {
+				require.NoError(t, err)
+				require.Error(t, regen())
+			} else {
+				require.ErrorContains(t, err, "forced execution create failure")
+			}
+			current, err := alerts.GetByID(ctx, project, a.ID)
+			require.NoError(t, err)
+			queue, err := h.taskRepo.ListReservedActiveLaneAdmissions(ctx)
+			require.NoError(t, err)
+			if scenario != "success" {
+				require.Equal(t, before.DecisionState, current.DecisionState)
+				require.Equal(t, before.Publication, current.Publication)
+				require.Equal(t, before.Body, current.Body)
+				after, err := h.taskRepo.GetByID(ctx, id)
+				require.NoError(t, err)
+				require.Equal(t, task.Status, after.Status)
+				require.Equal(t, task.Category, after.Category)
+				require.Empty(t, queue)
+				require.Empty(t, worker.Submitted())
+				return
+			}
+			require.Equal(t, models.AlertDecisionRejected, current.DecisionState)
+			require.Len(t, queue, 1)
+			require.Equal(t, id, queue[0].Task.ID)
+			require.NotEmpty(t, queue[0].ExecutionID)
+			require.Len(t, worker.Submitted(), 1)
+			require.Equal(t, id, (<-worker.Submitted()).ID)
+			require.Equal(t, queue[0].ExecutionID, worker.reserved[id])
+		})
 	}
 }
 
