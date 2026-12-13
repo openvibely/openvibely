@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -480,13 +481,19 @@ func TestTaskMoveRejectsRunningAndReleasesFailedSnapshot(t *testing.T) {
 	project := createProject(t, h, "Move validation")
 	setRepoURL(t, h, project.ID, "https://github.com/acme/validate.git")
 	task := createTask(t, h, project.ID, "Running transfer", func(task *models.Task) { task.Status = models.StatusRunning })
-	_, err := actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: task.ID, Destination: "remote"})
+	_, taskLease, taskRelease, err := h.reserveMove(ctx, task.ID, false)
+	require.NoError(t, err)
+	defer taskRelease()
+	_, err = actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: task.ID, Lease: taskLease, Destination: "remote"})
 	require.ErrorContains(t, err, "finish or stop")
 	move, err := h.taskRepo.GetTaskMove(ctx, task.ID)
 	require.NoError(t, err)
 	require.Nil(t, move)
 	finished := createTask(t, h, project.ID, "No checkout", func(task *models.Task) { task.Status = models.StatusCompleted })
-	_, err = actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: finished.ID, Destination: "remote"})
+	_, finishedLease, finishedRelease, err := h.reserveMove(ctx, finished.ID, false)
+	require.NoError(t, err)
+	defer finishedRelease()
+	_, err = actPrepareTaskMove(h, ctx, taskMoveArgs{TaskID: finished.ID, Lease: finishedLease, Destination: "remote"})
 	require.ErrorContains(t, err, "no checkout")
 	move, err = h.taskRepo.GetTaskMove(ctx, finished.ID)
 	require.NoError(t, err)
@@ -626,6 +633,18 @@ func TestTaskMoveSingleSendFromRemoteToLocal(t *testing.T) {
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	sid := savedServerID(t, h)
 	require.Eventually(t, func() bool { return len(h.remoteServerGroups(ctx)) == 1 }, 5*time.Second, 10*time.Millisecond)
+	// A second client reaches the source directly, without the desktop's map.
+	remoteTaskID := remoteid.ID(sid, task.ID)
+	_, lease, release, err := h.reserveMove(ctx, remoteTaskID, true)
+	require.NoError(t, err)
+	require.NotEmpty(t, lease)
+	_, err = actRenewMove(h, ctx, taskMoveArgs{TaskID: remoteTaskID, Lease: lease})
+	require.NoError(t, err)
+	_, err = owner.taskRepo.BeginTaskMove(ctx, task.ID, "local")
+	require.NoError(t, err)
+	_, denied := runAction[string](t, owner, ctx, "task.delete", TaskRef{TaskID: task.ID})
+	require.Equal(t, "status:409", denied.Code)
+	release()
 	h.workerSvc = nil
 	agent := createAgent(t, h.llmConfigRepo)
 	ws := service.NewWorktreeService(h.taskRepo, h.projectRepo, h.settingsRepo)
@@ -916,9 +935,10 @@ func TestTaskMoveDeleteInterruptedSource(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
 	require.NoError(t, os.WriteFile(path, []byte("archive"), 0600))
-	h.taskTransfers.Store(task.ID, struct{}{})
+	_, _, release, err := h.reserveMove(ctx, task.ID, false)
+	require.NoError(t, err)
 	assertCode(t, htmxDelete(e, "/tasks/"+task.ID), http.StatusConflict)
-	h.taskTransfers.Delete(task.ID)
+	release()
 	require.FileExists(t, path)
 	rec := htmxDelete(e, "/tasks/"+task.ID)
 	assertCode(t, rec, http.StatusOK)
@@ -930,4 +950,36 @@ func TestTaskMoveDeleteInterruptedSource(t *testing.T) {
 	lock, err := h.taskRepo.GetTaskMove(ctx, task.ID)
 	require.NoError(t, err)
 	require.Nil(t, lock)
+}
+
+func TestTaskMoveLeaseExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := &Handler{}
+		id := "source"
+		first, err := h.acquireMove(id, taskMoveTTL)
+		require.NoError(t, err)
+		a := taskMoveArgs{TaskID: id, Lease: first}
+		time.Sleep(taskMoveTTL * 2 / 3)
+		l, err := h.lockMoveLease(a)
+		require.NoError(t, err)
+		l.arm(h, id, taskMoveTTL)
+		l.mu.Unlock()
+		time.Sleep(taskMoveTTL * 2 / 3)
+		unpin, err := h.pinMove(a)
+		require.NoError(t, err)
+		time.Sleep(taskMoveTTL)
+		synctest.Wait()
+		_, err = h.acquireMove(id, taskMoveTTL)
+		require.Error(t, err, "in-flight source operation still owns the task")
+		unpin()
+		second, err := h.acquireMove(id, taskMoveTTL)
+		require.NoError(t, err)
+		require.NotEqual(t, first, second)
+		_, err = h.lockMoveLease(a)
+		require.Error(t, err, "expired attempt cannot release or renew its replacement")
+		time.Sleep(taskMoveTTL + time.Second)
+		synctest.Wait()
+		_, busy := h.taskTransfers.Load(id)
+		require.False(t, busy)
+	})
 }

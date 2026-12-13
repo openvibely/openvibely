@@ -1,0 +1,170 @@
+package handler
+
+import (
+	"context"
+	"net/http"
+	"sync"
+	"time"
+)
+
+const taskMoveTTL = 90 * time.Second
+
+// The source owns this reservation, in the same map used by explicit Delete.
+// A retry can reuse a transfer ID, so each attempt gets a separate token.
+type taskMoveLease struct {
+	token  string
+	mu     sync.Mutex
+	timer  *time.Timer
+	active int
+	closed bool
+}
+
+func (h *Handler) acquireMove(id string, ttl time.Duration) (string, error) {
+	l := &taskMoveLease{token: generateSessionID()}
+	if _, busy := h.taskTransfers.LoadOrStore(id, l); busy {
+		return "", statusErr(http.StatusConflict, "A task transfer or deletion is in progress")
+	}
+	if ttl > 0 {
+		l.mu.Lock()
+		l.arm(h, id, ttl)
+		l.mu.Unlock()
+	}
+	return l.token, nil
+}
+
+// A timer that was already firing when renewed cannot close its replacement.
+func (l *taskMoveLease) arm(h *Handler, id string, ttl time.Duration) {
+	if l.timer != nil {
+		l.timer.Stop()
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(ttl, func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if l.timer == timer {
+			l.close(h, id)
+		}
+	})
+	l.timer = timer
+}
+
+func (l *taskMoveLease) close(h *Handler, id string) {
+	l.closed = true
+	if l.timer != nil {
+		l.timer.Stop()
+		l.timer = nil
+	}
+	if l.active == 0 {
+		h.taskTransfers.CompareAndDelete(id, l)
+	}
+}
+
+func (h *Handler) lockMoveLease(a taskMoveArgs) (*taskMoveLease, error) {
+	v, _ := h.taskTransfers.Load(a.TaskID)
+	l, ok := v.(*taskMoveLease)
+	if !ok || l.token != a.Lease {
+		return nil, statusErr(http.StatusConflict, "Transfer expired. Retry the server switch.")
+	}
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return nil, statusErr(http.StatusConflict, "Transfer expired. Retry the server switch.")
+	}
+	return l, nil
+}
+
+// Keep the source reserved until an in-flight owner operation unwinds even
+// if its coordinator disconnects or cancels the request in the meantime.
+func (h *Handler) pinMove(a taskMoveArgs) (func(), error) {
+	l, err := h.lockMoveLease(a)
+	if err != nil {
+		return nil, err
+	}
+	l.active++
+	l.mu.Unlock()
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.active--
+		if l.closed && l.active == 0 {
+			h.taskTransfers.CompareAndDelete(a.TaskID, l)
+		}
+	}, nil
+}
+
+type moveGrant struct {
+	LeaseID string `remote:"raw"`
+}
+
+var actAcquireMove = defineAction("task.move.acquire", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (moveGrant, error) {
+	token, err := h.acquireMove(a.TaskID, taskMoveTTL)
+	return moveGrant{token}, err
+})
+var actRenewMove = defineAction("task.move.renew", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (struct{}, error) {
+	l, err := h.lockMoveLease(a)
+	if err != nil {
+		return struct{}{}, err
+	}
+	defer l.mu.Unlock()
+	l.arm(h, a.TaskID, taskMoveTTL)
+	return struct{}{}, nil
+})
+var actReleaseMove = defineAction("task.move.release", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (struct{}, error) {
+	l, err := h.lockMoveLease(a)
+	if err != nil {
+		return struct{}{}, err
+	}
+	defer l.mu.Unlock()
+	l.close(h, a.TaskID)
+	return struct{}{}, nil
+})
+
+func (h *Handler) reserveMove(ctx context.Context, id string, remoteSource bool) (context.Context, string, func(), error) {
+	a := taskMoveArgs{TaskID: id}
+	if !remoteSource {
+		token, err := h.acquireMove(id, 0)
+		if err != nil {
+			return ctx, "", nil, err
+		}
+		a.Lease = token
+		return ctx, token, func() {
+			if l, e := h.lockMoveLease(a); e == nil {
+				l.close(h, id)
+				l.mu.Unlock()
+			}
+		}, nil
+	}
+	grant, err := actAcquireMove(h, ctx, a)
+	if err != nil {
+		return ctx, "", nil, err
+	}
+	a.Lease = grant.LeaseID
+	run, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(taskMoveTTL / 3)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-run.Done():
+				return
+			case <-ticker.C:
+				check, stop := context.WithTimeout(run, taskMoveTTL/3)
+				_, err := actRenewMove(h, check, a)
+				stop()
+				if err != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return run, a.Lease, func() {
+		cancel()
+		<-done
+		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer stop()
+		_, _ = actReleaseMove(h, cleanup, a) // Unreachable owners expire the reservation.
+	}, nil
+}
