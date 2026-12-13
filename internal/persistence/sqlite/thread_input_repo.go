@@ -1428,6 +1428,12 @@ func (r *ThreadInputRepo) claimQueuedForTaskExecution(ctx context.Context, input
 		if changed == 0 {
 			return persistence.ErrInputNotPending
 		}
+		// Page turns start running here, without the worker's MarkRunning step.
+		if pageChat {
+			if _, err := dbexec.ExecContext(ctx, bindPreExecutionQueuedTaskInputsSQL, exec.ID, exec.TaskID); err != nil {
+				return fmt.Errorf("binding queued page inputs: %w", err)
+			}
+		}
 		return retargetRemainingQueuedInputGuards(ctx, dbexec, promoted, exec.ID)
 	})
 	if err == nil && claimedTier != "" {
