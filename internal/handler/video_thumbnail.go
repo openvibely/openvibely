@@ -72,7 +72,9 @@ func (h *Handler) serveStoredFile(c echo.Context, a fileReadArgs, f storedFile) 
 	if err != nil {
 		return actionHTTPError(err)
 	}
-	c.Response().Header().Set("Cache-Control", "private, no-store")
+	// Keep private previews separate across browser sessions.
+	c.Response().Header().Add("Vary", "Cookie, Authorization")
+	c.Response().Header().Set("Cache-Control", "private, max-age=3600")
 	c.Response().Header().Set("X-Content-Type-Options", "nosniff")
 	return c.Blob(http.StatusOK, "image/jpeg", result.JPEG)
 }
