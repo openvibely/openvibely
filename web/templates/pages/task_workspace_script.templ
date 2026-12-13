@@ -455,7 +455,11 @@ templ TaskWorkspaceScript() {
                     if (actionRevision === null || revision !== actionRevision) refreshComposerActions();
                     actionRevision = revision;
                     syncWorktree(value);
-                    if (value.merge_status === 'merged') clearChangesConflictControls();
+                    if (value.merge_status === 'merged') {
+                        // The diff refresh may be waiting for the user to finish selecting text.
+                        window.ovChangesSplit?.syncMerged?.(changesContent);
+                        clearChangesConflictControls();
+                    }
                 }
                 renderSummary();
             }).catch(function() {}).finally(function() {

@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"auto-cleanup", "merge-during-create", "merge-during-replace", "merge-during-newer-summary", "merge-during-older-summary", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "local-missed-event", "remote-event-first", "remote-late-ack", "remote-recovered-late-ack", "remote-stale-event", "connecting-stale-header", "remote-followup-before-ack", "connecting-followup-before-ack", "remote-ack-during-summary", "connecting-current-header", "remote-current-event", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
+	for _, scenario := range []string{"auto-cleanup", "merge-during-create", "merge-during-replace", "merge-during-newer-summary", "merge-during-older-summary", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "local-missed-event", "remote-event-first", "remote-late-ack", "remote-recovered-late-ack", "remote-stale-event", "connecting-stale-header", "remote-followup-before-ack", "connecting-followup-before-ack", "remote-ack-during-summary", "connecting-current-header", "remote-current-event", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-merge-reconnect", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -27,6 +27,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			target := "main"
 			localSuccess := scenario == "local-response-first" || scenario == "local-missed-event"
 			selectedConflict := strings.HasPrefix(scenario, "selected-conflict")
+			selectedDiff := selectedConflict || scenario == "selected-merge-reconnect"
 			lateChanges := strings.HasPrefix(scenario, "late-changes")
 			mergeDuringReconnect := strings.HasPrefix(scenario, "merge-during-")
 			if mergeDuringReconnect {
@@ -229,13 +230,13 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				case base + "/changes":
 					gets.Add(1)
 					component = ComposerChangesAction(task, nil, false, false)
-					if (lateChanges || selectedConflict) && r.URL.Query().Get("composer_action") == "" {
+					if (lateChanges || selectedDiff) && r.URL.Query().Get("composer_action") == "" {
 						component = TaskChangesWorktreeContentWithView(diff, task, nil, nil, nil, task.MergeStatus == models.MergeStatusMerged, task.MergeStatus == models.MergeStatusConflict, false, "inline")
 						// Allow the live refresh to complete before this response body.
 						w.Header().Set("Cache-Control", "no-store")
 						w.(http.Flusher).Flush()
 					}
-					if ((!lateChanges && !selectedConflict) || r.URL.Query().Get("composer_action") == "") && holdAction.Swap(false) {
+					if ((!lateChanges && !selectedDiff) || r.URL.Query().Get("composer_action") == "") && holdAction.Swap(false) {
 						close(actionStarted)
 						select {
 						case <-release:
@@ -313,12 +314,16 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			}))
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+base, "live-merge", func(b *composerFocusCDP) {
-				if selectedConflict {
+				if selectedDiff {
 					b.waitFor("connected", `String(!!window._sidebarSSE)`, "true")
 					b.evaluate(`window.taskWorkspace.openChanges();'ok'`)
 					b.waitFor("loaded diff", `String(!!document.querySelector('#diff-file-0 .diff-line-content'))`, "true")
 					const recovery = `String(document.querySelectorAll('[data-merge-conflict-guidance], #changes-actions-menu [hx-post$="/resolve"], #changes-actions-menu [hx-post$="/abort"]').length)`
-					b.waitFor("conflict controls", recovery, "3")
+					if selectedConflict {
+						b.waitFor("conflict controls", recovery, "3")
+					} else {
+						b.waitFor("merge ready", `String(!!document.querySelector('#changes-content [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
+					}
 					if strings.HasSuffix(scenario, "-late") {
 						holdAction.Store(true)
 						b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
@@ -328,12 +333,12 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 							t.Fatal("background diff refresh did not start")
 						}
 					}
-					selected := b.evaluate(`getSelection().selectAllChildren(document.querySelector('#diff-file-0 .diff-line-content'));getSelection().toString()`)
+					selected := b.evaluate(`window.selectedToolbar = document.querySelector('#changes-content [data-changes-split]');getSelection().selectAllChildren(document.querySelector('#diff-file-0 .diff-line-content'));getSelection().toString()`)
 					if selected == "" {
 						t.Fatal("no code selected")
 					}
 					merged.Store(true)
-					if strings.HasPrefix(scenario, "selected-conflict-reconnect") {
+					if strings.Contains(scenario, "-reconnect") {
 						// The merge happened offline. Only the reconnect summary reports it.
 						b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
 					} else {
@@ -351,9 +356,15 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					if got := b.evaluate(`getSelection().toString()`); got != selected {
 						t.Errorf("selection changed from %q to %q", selected, got)
 					}
-					b.waitFor("PR action preserved", `String(!!document.querySelector('#changes-actions-menu [hx-post$="/pull-request"]:enabled'))`, "true")
+					if selectedConflict {
+						b.waitFor("PR action preserved", `String(!!document.querySelector('#changes-actions-menu [hx-post$="/pull-request"]:enabled'))`, "true")
+					} else {
+						if got := b.evaluate(`String(!!document.querySelector('#changes-content [data-changes-primary]:disabled[aria-disabled="true"]'))`); got != "true" {
+							t.Fatal("Changes merge action still available after reconnect")
+						}
+					}
 					b.evaluate(`getSelection().removeAllRanges();'ok'`)
-					b.waitFor("deferred toolbar refresh", `document.querySelector('#changes-content [data-changes-split]')?.dataset.taskMerged || ''`, "true")
+					b.waitFor("deferred toolbar refresh", `String(!window.selectedToolbar?.isConnected && document.querySelector('#changes-content [data-changes-split]')?.dataset.taskMerged === "true")`, "true")
 					return
 				}
 				if lateChanges {
