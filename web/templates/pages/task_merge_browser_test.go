@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"merge-during-create", "merge-during-replace", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "local-missed-event", "remote-event-first", "remote-late-ack", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
+	for _, scenario := range []string{"merge-during-create", "merge-during-replace", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "local-missed-event", "remote-event-first", "remote-late-ack", "remote-recovered-late-ack", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -36,7 +36,8 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				target = "develop"
 			}
 			connecting := strings.HasPrefix(scenario, "connecting-")
-			remote := connecting || scenario == "remote-event-first" || scenario == "remote-late-ack"
+			recoverBeforeAck := scenario == "remote-recovered-late-ack"
+			remote := connecting || scenario == "remote-event-first" || scenario == "remote-late-ack" || recoverBeforeAck
 			liveHeader := "1"
 			if connecting {
 				liveHeader = "0"
@@ -248,7 +249,11 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						w.Header().Set("HX-Trigger", `{"openvibelyMerge":`+headerEvent+`}`)
 					}
 					if remote && scenario != "connecting-response-first" {
-						events <- event
+						if recoverBeforeAck {
+							close(mergeStarted)
+						} else {
+							events <- event
+						}
 						select {
 						case <-release:
 						case <-time.After(6 * time.Second):
@@ -763,8 +768,19 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					merged.Store(true)
 					events <- event
 				}
-				b.waitFor("merge toast", `document.querySelector('[data-toast-key^="merge:"] .toast-message-container span:last-child')?.textContent || ""`, want)
-				if scenario == "remote-late-ack" {
+				if recoverBeforeAck {
+					// The reconnect summary is the only confirmation before new work arrives.
+					select {
+					case <-mergeStarted:
+					case <-time.After(3 * time.Second):
+						t.Fatal("remote merge never started")
+					}
+					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
+					b.waitFor("merged summary", `document.querySelector('#worktree-info-panel').dataset.mergeStatus`, "merged")
+				} else {
+					b.waitFor("merge toast", `document.querySelector('[data-toast-key^="merge:"] .toast-message-container span:last-child')?.textContent || ""`, want)
+				}
+				if scenario == "remote-late-ack" || recoverBeforeAck {
 					// A follow-up can become mergeable before the original POST returns.
 					merged.Store(false)
 					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)

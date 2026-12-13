@@ -623,6 +623,15 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         });
                         window.ovChangesSplit?.renderTask(id);
                     }
+                    // A summary can recover a missed broadcast. Bind it to the POST already
+                    // in flight so an older summary cannot release a later merge's lock.
+                    window.captureTaskMergeConfirmation = id => {
+                        const xhr = pendingMerges.get(id);
+                        if (!xhr) return;
+                        return () => {
+                            if (pendingMerges.get(id) === xhr) finishMerge(id, true);
+                        };
+                    };
                     document.addEventListener('htmx:beforeSend', function(event) {
                         const {requestConfig, xhr} = event.detail;
                         const id = mergeTaskID(requestConfig);
@@ -639,7 +648,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     document.addEventListener('htmx:afterRequest', function(event) {
                         if (event.detail.xhr?.status !== 204) return;
                         const id = mergeTaskID(event.detail.requestConfig);
-                        if (!id) return;
+                        // A broadcast or summary may already have retired this exact request.
+                        if (!id || pendingMerges.get(id) !== event.detail.xhr) return;
                         // A later follow-up may already be mergeable by the time this POST returns.
                         const token = event.detail.xhr.getResponseHeader('X-OpenVibely-Merge-Token');
                         if (token && seenMerges.has(id + ':' + token)) return;
