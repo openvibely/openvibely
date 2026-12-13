@@ -174,7 +174,13 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
                         if (!state?.enabled || !state.sequence || state.scope !== projectID || !tasksPage.isConnected) return;
                         if (isRefreshBlocked()) { pendingRefresh = true; return; }
                         pendingRefresh = false;
-                        if (state.render(tasksPage.querySelector('#kanban-board'), 'card')) window.kanbanRefresh?.();
+                        const board = tasksPage.querySelector('#kanban-board');
+                        if (!state.render(board, 'card')) return;
+                        // Live renders bypass the selection reconciliation on HTMX swaps.
+                        window.kanbanSelection?.forEach((id, _, selection) => {
+                            if (!board.contains(document.getElementById('task-' + id))) selection.delete(id);
+                        });
+                        window.kanbanRefresh?.();
                     }
                     function scheduleRefresh(delay) {
                         if (window.openVibelyTasks?.enabled) { renderLiveBoard(); return; }
