@@ -124,6 +124,7 @@ type AlertListFilter struct {
 	Sort                     string
 	ImplementationTaskLinked *bool
 	AutomationInboxBindings  []AutomationBinding
+	ImplementationInboxOnly  bool
 	Search                   string
 	Limit                    int
 	Offset                   int
