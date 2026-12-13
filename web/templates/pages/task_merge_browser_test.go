@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "reconnect", "reconnect-target", "reconnect-new-changes", "late-action"} {
+	for _, scenario := range []string{"late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "reconnect", "reconnect-target", "reconnect-pending-target", "reconnect-new-changes", "late-action"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -45,7 +45,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			events := make(chan string, 8)
 			event := fmt.Sprintf(`{"type":"task_merged","task_id":%q,"project_id":%q,"status":"completed","merge":{"method":"ff","target_branch":%q,"files":2,"insertions":3,"deletions":0,"token":"one"}}`, id, project.ID, target)
 			var gets, posts, menuGets, panelGets atomic.Int32
-			var merged, holdAction atomic.Bool
+			var merged, holdAction, targetChanged atomic.Bool
 			actionStarted := make(chan struct{})
 			release := make(chan struct{})
 			handshake := make(chan struct{})
@@ -68,8 +68,11 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					task.MergeStatus = models.MergeStatusConflict
 					task.WorktreePath = "/tmp/task-example"
 				}
-				if scenario == "peer" {
+				if scenario == "peer" || scenario == "reconnect-pending-target" {
 					task.MergeTargetBranch = "main"
+					if targetChanged.Load() {
+						task.MergeTargetBranch = "develop"
+					}
 				}
 				if merged.Load() {
 					task.MergeTargetBranch = target
@@ -188,9 +191,24 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			}))
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+base, "live-merge", func(b *composerFocusCDP) {
-				if scenario == "reconnect-target" {
+				if scenario == "reconnect-target" || scenario == "reconnect-pending-target" {
 					b.waitFor("initial summary and worktree", `String(!!window._sidebarSSE && ['/changes/summary', '/worktree'].every(path => performance.getEntriesByType('resource').some(entry => new URL(entry.name).pathname.endsWith(path))))`, "true")
 					b.evaluate(`window.taskWorkspace.openPanel('details');document.querySelector('#worktree-info-panel details').open=true;'ok'`)
+					if scenario == "reconnect-pending-target" {
+						const label = `document.querySelector('#merge-dropdown [role="button"]').textContent.trim()`
+						b.waitFor("original merge dropdown", label, "Merge to main")
+						before := panelGets.Load()
+						targetChanged.Store(true)
+						b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
+						b.waitFor("updated target", `document.querySelector('[data-worktree-target]').textContent`, "develop")
+						if got := b.evaluate(label); got != "Merge to develop" {
+							t.Errorf("dropdown = %q, want Merge to develop", got)
+						}
+						if extra := panelGets.Load() - before; extra != 0 {
+							t.Errorf("target-only change made %d extra panel requests", extra)
+						}
+						return
+					}
 					const state = `(() => {const panel=document.querySelector('#worktree-info-panel');return [panel.dataset.mergeStatus,panel.querySelector('[data-worktree-target]').textContent,panel.querySelector('details').open].join('|')})()`
 					b.waitFor("original target", state, "merged|main|true")
 					// Hold a panel response containing main until the summary has reported develop.
