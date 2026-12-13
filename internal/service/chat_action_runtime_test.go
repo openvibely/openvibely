@@ -4045,3 +4045,58 @@ func TestChannelQueuedTurnChangesBeforeInsert(t *testing.T) {
 		})
 	}
 }
+
+func TestConcurrentProjectChatAdmission(t *testing.T) {
+	env := teststores.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	project := &models.Project{Name: "Simultaneous sends"}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	ready := make(chan struct{}, 2)
+	start := make(chan struct{})
+	runs := make(chan ChannelChatRunRequest, 2)
+	done := make(chan bool, 2)
+	for _, source := range []string{models.TaskOriginEmail, models.TaskOriginTelegram} {
+		go func() {
+			done <- runChannelChatIngress(ctx, channelChatIngressOptions{
+				Source: source, ProjectID: project.ID, Message: source, LLMConfigRepo: env.LLMConfigs,
+				TaskRepo: env.Tasks, ExecRepo: env.Executions, ThreadInputRepo: env.ThreadInputs,
+				FindActiveExecution: env.Executions.FindLatestActiveChatExecution,
+				FirstTurn: channelChatIngressFirstTurnOptions{
+					Task: &models.Task{Title: source},
+					CreateExecution: func(ctx context.Context, e *models.Execution) (bool, error) {
+						ready <- struct{}{}
+						select {
+						case <-start:
+							return false, env.Executions.Create(ctx, e)
+						case <-ctx.Done():
+							return false, ctx.Err()
+						}
+					},
+					ChannelChatRunner: func(_ context.Context, req ChannelChatRunRequest) { runs <- req },
+				},
+			})
+		}()
+	}
+	for range 2 {
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			t.Fatal("both senders must reach execution creation")
+		}
+	}
+	close(start)
+	for range 2 {
+		require.True(t, <-done)
+	}
+	require.Len(t, runs, 1)
+	winner := <-runs
+	pending, err := env.ThreadInputs.ListPendingForChat(ctx, project.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, winner.ExecID, pending[0].RunExecutionID)
+	require.NotEqual(t, winner.Message, pending[0].Content)
+	tasks, err := env.Tasks.ListByProject(ctx, project.ID, "")
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+}

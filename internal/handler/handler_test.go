@@ -9217,3 +9217,53 @@ func TestQueuedTurnFinishesBeforeInsert(t *testing.T) {
 		})
 	}
 }
+
+type beforeChatExecutionStore struct {
+	persistence.ExecutionStore
+	before func()
+}
+
+func (s beforeChatExecutionStore) Create(ctx context.Context, exec *models.Execution) error {
+	s.before()
+	return s.ExecutionStore.Create(ctx, exec)
+}
+
+func TestProjectChatAdmissionAfterEmailStarts(t *testing.T) {
+	for _, api := range []bool{false, true} {
+		t.Run(fmt.Sprintf("api=%t", api), func(t *testing.T) {
+			h, e, agents := setupTestHandler(t)
+			ctx := t.Context()
+			agent := createAgent(t, agents)
+			project := createProject(t, h, "Email wins admission")
+			store := h.execRepo
+			var email *models.Execution
+			h.execRepo = beforeChatExecutionStore{store, func() {
+				task := createTask(t, h, project.ID, "Email", func(task *models.Task) {
+					task.Category, task.Status, task.CreatedVia = models.CategoryChat, models.StatusRunning, models.TaskOriginEmail
+				})
+				email = &models.Execution{TaskID: task.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: "email"}
+				require.NoError(t, store.Create(ctx, email))
+			}}
+			form := url.Values{"message": {"second"}, "agent_id": {agent.ID}, "project_id": {project.ID}}
+			if api {
+				resp := postForm(e, "/api/chat/message", form)
+				assertCode(t, resp, http.StatusCreated)
+				var result ChatMessageAcceptedResponse
+				require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &result))
+				require.True(t, result.Queued)
+			} else {
+				resp := postForm(e, "/chat/send?project_id="+project.ID, form)
+				assertCode(t, resp, http.StatusOK)
+				require.Contains(t, resp.Body.String(), "expected_turn_id="+email.ID)
+			}
+			pending, err := h.threadInputRepo.ListPendingForChat(ctx, project.ID)
+			require.NoError(t, err)
+			require.Len(t, pending, 1)
+			require.Equal(t, email.ID, pending[0].RunExecutionID)
+			require.Equal(t, "second", pending[0].Content)
+			tasks, err := h.taskRepo.ListByProject(ctx, project.ID, "")
+			require.NoError(t, err)
+			require.Len(t, tasks, 1)
+		})
+	}
+}

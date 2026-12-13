@@ -692,9 +692,8 @@ func (s *XService) ingestMention(ctx context.Context, projectID string, tweet XT
 			}
 			return nil
 		})
-		if err != nil {
-			handoffErr = err
-		}
+		// A busy first turn can retry the handoff as a queued input.
+		handoffErr = err
 		return alreadyHandedOff, err
 	}
 	runChannelChatIngress(ctx, channelChatIngressOptions{
@@ -710,6 +709,7 @@ func (s *XService) ingestMention(ctx context.Context, projectID string, tweet XT
 			if s.threadInputRepo == nil {
 				return false, fmt.Errorf("thread input repository is not configured")
 			}
+			taskID = ""
 			return completeWithHandoff(ctx, nil, func(tx persistence.Tx) error {
 				return s.threadInputRepo.CreateQueuedInTx(ctx, tx, input)
 			})

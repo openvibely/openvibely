@@ -41,3 +41,22 @@ func QueueClaimGuardFor(ctx context.Context, inputID string) (QueueClaimGuard, b
 	guard, ok := ctx.Value(queueClaimKey{inputID}).(QueueClaimGuard)
 	return guard, ok
 }
+
+// ChatBusyError redirects a direct send to the queue. ActiveID is empty
+// when earlier messages are waiting between turns.
+type ChatBusyError struct{ ActiveID string }
+
+func (*ChatBusyError) Error() string { return "project chat already has running or queued work" }
+
+type chatAdmissionKey struct{}
+
+// WithChatAdmission requires a direct send to check the project queue in
+// the execution insert transaction. Queue promotion has its own claim guard.
+func WithChatAdmission(ctx context.Context, projectID string) context.Context {
+	return context.WithValue(ctx, chatAdmissionKey{}, projectID)
+}
+
+func ChatAdmissionProject(ctx context.Context) string {
+	id, _ := ctx.Value(chatAdmissionKey{}).(string)
+	return id
+}

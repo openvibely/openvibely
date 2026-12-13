@@ -308,7 +308,7 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 		return ChatMessageAcceptedResponse{}, statusErr(http.StatusInternalServerError, "failed to check chat queue")
 	}
 
-	if activeChatExec != nil {
+	queue := func(activeID string) (ChatMessageAcceptedResponse, error) {
 		if h.threadInputRepo == nil {
 			return ChatMessageAcceptedResponse{}, statusErr(http.StatusInternalServerError, "chat input queue is unavailable")
 		}
@@ -325,7 +325,7 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 			BindActiveTurn:      true,
 			Scope:               models.ThreadInputScopeChat,
 			ProjectID:           projectID,
-			RunExecutionID:      activeChatExec.ID,
+			RunExecutionID:      activeID,
 			AgentConfigID:       selectedModel.ID,
 			InputMode:           models.ThreadInputModeQueued,
 			InputStatus:         models.ThreadInputPending,
@@ -360,6 +360,9 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 			Queued:    true,
 		}, nil
 	}
+	if activeChatExec != nil {
+		return queue(activeChatExec.ID)
+	}
 
 	agent, err := h.llmConfigRepo.GetByID(ctx, selectedModel.ID)
 	if err != nil || agent == nil {
@@ -391,11 +394,15 @@ var actAPIChatSend = defineAction("chat.api.send", func(h *Handler, ctx context.
 		Status:        execStatus,
 		PromptSent:    message,
 	}
-	if err := h.execRepo.Create(ctx, exec); err != nil {
-		applog.Infof("[handler] APIChatMessage error creating execution: %v", err)
-		if delErr := h.taskRepo.Delete(ctx, task.ID); delErr != nil {
+	if err := h.execRepo.Create(persistence.WithChatAdmission(ctx, projectID), exec); err != nil {
+		if delErr := h.taskRepo.Delete(context.WithoutCancel(ctx), task.ID); delErr != nil {
 			applog.Infof("[handler] APIChatMessage error cleaning up chat task=%s after execution create failure: %v", task.ID, delErr)
 		}
+		var busy *persistence.ChatBusyError
+		if errors.As(err, &busy) {
+			return queue(busy.ActiveID)
+		}
+		applog.Infof("[handler] APIChatMessage error creating execution: %v", err)
 		return ChatMessageAcceptedResponse{}, statusErr(http.StatusInternalServerError, "failed to create execution")
 	}
 
