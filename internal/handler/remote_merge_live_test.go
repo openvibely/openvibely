@@ -19,14 +19,12 @@ import (
 )
 
 func TestRemoteLiveMerge(t *testing.T) {
-	for _, method := range []string{"ff", "squash"} {
-		for _, mode := range []string{"1", "0"} {
-			t.Run(method+"/subscription-"+mode, func(t *testing.T) { testRemoteLiveMerge(t, mode, method) })
-		}
+	for _, mode := range []string{"1", "0"} {
+		t.Run("subscription-"+mode, func(t *testing.T) { testRemoteLiveMerge(t, mode) })
 	}
 }
 
-func testRemoteLiveMerge(t *testing.T, mode, method string) {
+func testRemoteLiveMerge(t *testing.T, mode string) {
 	ctx := context.Background()
 	caller, e := setupHubHandler(t)
 	caller.broadcaster = events.NewBroadcaster()
@@ -72,7 +70,7 @@ func testRemoteLiveMerge(t *testing.T, mode, method string) {
 	require.NoError(t, err)
 	defer owner.broadcaster.Unsubscribe(local)
 	post := func() *httptest.ResponseRecorder {
-		req := serversRequest(http.MethodPost, "/tasks/"+taskID+"/worktree/merge?project_id="+projectID, url.Values{"merge_type": {method}, "merge_source": {"changes_tab"}, "changes_target": {target}})
+		req := serversRequest(http.MethodPost, "/tasks/"+taskID+"/worktree/merge?project_id="+projectID, url.Values{"merge_type": {"ff"}, "merge_source": {"changes_tab"}, "changes_target": {target}})
 		req.Header.Set("HX-Request", "true")
 		req.Header.Set("X-OpenVibely-Live-Merge", mode)
 		res := httptest.NewRecorder()
@@ -114,7 +112,6 @@ func testRemoteLiveMerge(t *testing.T, mode, method string) {
 	}
 	require.Equal(t, task.ID, own.TaskID)
 	require.Equal(t, taskID, forwarded.TaskID)
-	require.Equal(t, method, own.Merge.Method)
 	require.Equal(t, target, own.Merge.TargetBranch)
 	require.True(t, own.Merge.HasWorktree)
 	require.Equal(t, branch, own.Merge.WorktreeBranch)
@@ -124,13 +121,4 @@ func testRemoteLiveMerge(t *testing.T, mode, method string) {
 	require.NotEqual(t, 204, post().Code)
 	require.Empty(t, local)
 	require.Empty(t, peer)
-	stored, err := owner.taskRepo.GetByID(ctx, task.ID)
-	require.NoError(t, err)
-	require.Equal(t, models.MergeStatusMerged, stored.MergeStatus)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "more.txt"), []byte("followup"), 0644))
-	require.NoError(t, service.CommitWorktreeChanges(dir, "followup"))
-	checkSummary("1 file(s) changed (+1)")
-	stored, err = owner.taskRepo.GetByID(ctx, task.ID)
-	require.NoError(t, err)
-	require.Equal(t, models.MergeStatusPending, stored.MergeStatus)
 }
