@@ -524,7 +524,7 @@ func AlertDetail(alert models.Alert) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = AlertDetailWithState(alert, CardListState{ProjectID: alert.ProjectID}).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = AlertDetailWithState(alert, CardListState{ProjectID: alert.ProjectID}, false).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -532,7 +532,7 @@ func AlertDetail(alert models.Alert) templ.Component {
 	})
 }
 
-func AlertDetailWithState(alert models.Alert, state CardListState) templ.Component {
+func AlertDetailWithState(alert models.Alert, state CardListState, canRetry bool) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -571,7 +571,7 @@ func AlertDetailWithState(alert models.Alert, state CardListState) templ.Compone
 			}
 		}
 		if alert.Publication != nil {
-			templ_7745c5c3_Err = publicationReview(alert, *alert.Publication, state).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = publicationReview(alert, *alert.Publication, state, canRetry).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1533,7 +1533,7 @@ func AlertBadge(count int) templ.Component {
 	})
 }
 
-func publicationReview(alert models.Alert, p models.AlertPublication, state CardListState) templ.Component {
+func publicationReview(alert models.Alert, p models.AlertPublication, state CardListState, canRetry bool) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -1894,7 +1894,7 @@ func publicationReview(alert models.Alert, p models.AlertPublication, state Card
 				return templ_7745c5c3_Err
 			}
 		}
-		if alert.DecisionState == models.AlertDecisionPending || alert.CanRetryPublication() || alert.DecisionState == models.AlertDecisionApproved && alert.ProcessingState == models.AlertProcessingUnclaimed {
+		if alert.DecisionState == models.AlertDecisionPending || canRetry || alert.DecisionState == models.AlertDecisionApproved && alert.ProcessingState == models.AlertProcessingUnclaimed {
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 147, "<p>Approval queues this exact message for the next Approved Inbox run. A manual automation run also checks the inbox.</p><form method=\"post\" hx-post=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
@@ -1972,7 +1972,7 @@ func publicationReview(alert models.Alert, p models.AlertPublication, state Card
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-			} else if alert.CanRetryPublication() {
+			} else if canRetry {
 				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 156, "<button name=\"publication_action\" value=\"retry\" class=\"max-w-full h-auto whitespace-normal break-words py-2 btn btn-primary btn-sm\">Retry on next inbox run</button>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err

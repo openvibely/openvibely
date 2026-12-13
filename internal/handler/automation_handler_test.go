@@ -4258,6 +4258,12 @@ func TestAllProjectsAutomationRunToastPreservesWorkspace(t *testing.T) {
 }
 
 func TestAutomationPublicationBuilderAndHumanReview(t *testing.T) {
+	for _, change := range []string{"delete", "replace"} {
+		t.Run(change, func(t *testing.T) { testPublicationReviewLifecycle(t, change) })
+	}
+}
+
+func testPublicationReviewLifecycle(t *testing.T, change string) {
 	tc := NewStoreTestContext(t)
 	ctx := context.Background()
 	tc.handler.SetAuthMode(auth.AuthModeDisabled)
@@ -4322,4 +4328,29 @@ func TestAutomationPublicationBuilderAndHumanReview(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.AlertDecisionApproved, approved.DecisionState)
 	require.Empty(t, approved.Publication.Attempts)
+	store := tc.stores.Alerts.(interface {
+		BeginPublication(context.Context, string, string, models.AutomationBinding) (*models.Alert, error)
+		FinishPublication(context.Context, string, string, string, string, string, bool) error
+	})
+	pub := approved.Publication
+	claimed, err := store.BeginPublication(ctx, project.ID, a.ID, models.AutomationBinding{AutomationID: pub.AutomationID, VersionID: pub.VersionID, NodeID: pub.InboxID})
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	require.NoError(t, store.FinishPublication(ctx, project.ID, a.ID, claimed.Claimant, "", "Channel unavailable", true))
+	detail := func() string {
+		rec := tc.HTMX().Get("/alerts/" + a.ID + "/details?project_id=" + project.ID).Execute()
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Contains(t, rec.Body.String(), "Channel unavailable")
+		return rec.Body.String()
+	}
+	require.Contains(t, detail(), `value="retry"`)
+	if change == "delete" {
+		require.NoError(t, tc.handler.automationLifecycleSvc.Delete(ctx, project.ID, pub.AutomationID))
+	} else {
+		candidate.Description = "Replacement graph"
+		_, err = compiler.Save(ctx, service.AutomationSaveRequest{ProjectID: project.ID, AutomationID: pub.AutomationID, Source: "manual", CreatedVia: "web", Candidate: candidate})
+		require.NoError(t, err)
+	}
+	require.NotContains(t, detail(), `value="retry"`)
+	require.Equal(t, http.StatusConflict, post("retry", pub.Revision))
 }
