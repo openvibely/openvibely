@@ -318,6 +318,34 @@ func taskStatusMayMerge(status models.TaskStatus) bool {
 	}
 }
 
+// Badge reads take no resource ID, so explicitly route them to each owner.
+func (h *Handler) boardBadgeContext(ctx context.Context, scope string, tasks []models.Task) context.Context {
+	if server, ok := remoteid.ServerOf(scope); ok {
+		return remote.WithServer(ctx, server)
+	}
+	if !models.IsAggregateProject(scope) {
+		return ctx
+	}
+	options := make(map[string]components.TaskBadgeOptions)
+	for i := range tasks {
+		server, ok := remoteid.ServerOf(tasks[i].ID)
+		if !ok {
+			continue
+		}
+		if _, loaded := options[server]; loaded {
+			continue
+		}
+		owner := remote.WithServer(ctx, server)
+		var badges components.TaskBadgeOptions
+		if h.llmConfigRepo != nil {
+			badges.Models, _ = h.llmConfigRepo.ListBadgeOptions(owner)
+		}
+		badges.Agents = h.listAgentDefinitions(owner)
+		options[server] = badges
+	}
+	return components.WithRemoteBadges(ctx, options)
+}
+
 func (h *Handler) renderKanbanBoard(c echo.Context, tasks []models.Task, projectID string, sortPrefs taskSortPreferences, llmModels []models.LLMConfig) error {
 	tasks = service.AttachSwarmChildren(tasks)
 	agentDefs := h.listAgentDefinitions(c.Request().Context())
@@ -336,6 +364,7 @@ func (h *Handler) renderTaskBoardRefresh(c echo.Context, projectID string, adjus
 		applog.Infof("[handler] renderTaskBoardRefresh error listing tasks project=%s: %v", projectID, err)
 		return err
 	}
+	c.SetRequest(c.Request().WithContext(h.boardBadgeContext(c.Request().Context(), projectID, tasks)))
 	agents, err := h.llmConfigRepo.ListBadgeOptions(c.Request().Context())
 	if err != nil {
 		applog.Infof("[handler] renderTaskBoardRefresh error listing LLM configs project=%s: %v", projectID, err)
@@ -368,6 +397,7 @@ func (h *Handler) ListTasks(c echo.Context) error {
 		}
 		tasks = service.AttachSwarmChildren(tasks)
 		applog.Debugf("[handler] ListTasks found %d tasks", len(tasks))
+		c.SetRequest(c.Request().WithContext(h.boardBadgeContext(c.Request().Context(), projectID, tasks)))
 		agents, _ := h.llmConfigRepo.ListBadgeOptions(c.Request().Context())
 		return h.renderKanbanBoard(c, tasks, projectID, sortPrefs, agents)
 	}
@@ -393,6 +423,7 @@ func (h *Handler) ListTasks(c echo.Context) error {
 	if virtual := h.virtualProject(c.Request().Context(), projectID); virtual != nil {
 		project = virtual
 	}
+	c.SetRequest(c.Request().WithContext(h.boardBadgeContext(c.Request().Context(), projectID, tasks)))
 	agents, _ := h.llmConfigRepo.ListBadgeOptions(c.Request().Context())
 	agentDefs := h.listAgentDefinitions(c.Request().Context())
 

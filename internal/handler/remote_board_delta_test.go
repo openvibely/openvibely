@@ -17,6 +17,7 @@ import (
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
 
@@ -177,5 +178,65 @@ func TestRemoteBoardReconcileAfterMissedRename(t *testing.T) {
 		require.False(t, patch.Snapshot)
 		require.Len(t, patch.Tasks, 1)
 		require.Equal(t, "second title", patch.Tasks[id].Title)
+	}
+}
+
+func TestRemoteBoardOwnerBadges(t *testing.T) {
+	h, e := setupHubHandler(t)
+	h.broadcaster = events.NewBroadcaster()
+	h.remoteHub().OnTask = h.broadcaster.Publish
+	srv, _, owner := fakeRemoteOV(t, "secret")
+	owner.broadcaster = events.NewBroadcaster()
+	ctx := context.Background()
+	local := createProject(t, h, "Local")
+	peer := createProject(t, owner, "Peer")
+	for handler, project := range map[*Handler]*models.Project{h: local, owner: peer} {
+		setRepoURL(t, handler, project.ID, "https://github.com/acme/foo.git")
+	}
+	localModel := createAgent(t, h.llmConfigRepo, func(a *models.LLMConfig) { a.Model = "local_model" })
+	first := createAgent(t, owner.llmConfigRepo, func(a *models.LLMConfig) { a.Model = "owner_model" })
+	second := createAgent(t, owner.llmConfigRepo, func(a *models.LLMConfig) { a.Model = "updated_model"; a.Name = "Second"; a.IsDefault = false })
+	agent := &models.Agent{Name: "Peer agent", SystemPrompt: "test", Enabled: true, SelectableAsPrimary: true}
+	h.SetAgentRepo(remote.Wrap(teststores.New(t).Stores, &remote.Router{Hub: h.remoteHub()}).Agents)
+	require.NoError(t, owner.remoteExecutor.Stores.Agents.Create(ctx, agent))
+	localTask := createTask(t, h, local.ID, "Local default")
+	defaultTask := createTask(t, owner, peer.ID, "Peer default")
+	task := createTask(t, owner, peer.ID, "Peer explicit", func(task *models.Task) { task.AgentID = &first.ID; task.AgentDefinitionID = &agent.ID })
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Peer"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
+	require.Equal(t, http.StatusOK, rec.Code)
+	sid := savedServerID(t, h)
+	require.Eventually(t, func() bool {
+		return owner.broadcaster.SubscriberCount() > 0 && len(h.sharedProjects(ctx, h.remoteServerGroups(ctx))) == 1
+	}, 5*time.Second, 20*time.Millisecond)
+	id := remoteid.ID(sid, task.ID)
+	e.Use(h.remoteRouting)
+	var readers []func() taskPatch
+	for _, scope := range []string{remoteid.ID(sid, peer.ID), models.AllProjectsID, models.SharedProjectID("github.com/acme/foo")} {
+		req := serversRequest(http.MethodGet, "/tasks?project_id="+url.QueryEscape(scope), nil)
+		req.Header.Set("HX-Target", "kanban-board")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req.WithContext(models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})))
+		require.Equal(t, http.StatusOK, rec.Code, scope)
+		require.Contains(t, rec.Body.String(), first.Model, scope)
+		require.Contains(t, rec.Body.String(), agent.Name, scope)
+
+		_, read := watchTaskState(t, h, scope)
+		readers = append(readers, read)
+		snapshot := read()
+		require.Contains(t, snapshot.Tasks[id].Card, first.Model, scope)
+		require.Contains(t, snapshot.Tasks[id].Card, agent.Name, scope)
+		require.Contains(t, snapshot.Tasks[remoteid.ID(sid, defaultTask.ID)].Card, first.Model, scope)
+		if models.IsAggregateProject(scope) {
+			require.Contains(t, snapshot.Tasks[localTask.ID].Card, localModel.Model, scope)
+		}
+	}
+	require.NoError(t, owner.taskRepo.UpdateAgentID(ctx, task.ID, second.ID))
+	owner.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, TaskID: task.ID, ProjectID: peer.ID})
+	for _, read := range readers {
+		patch := read()
+		require.Len(t, patch.Tasks, 1)
+		require.Contains(t, patch.Tasks[id].Card, second.Model)
+		require.Contains(t, patch.Tasks[id].Card, agent.Name)
 	}
 }

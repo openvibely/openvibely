@@ -134,6 +134,7 @@ func (h *Handler) projectTasks(ctx context.Context, scope string, sorts taskSort
 	if err != nil {
 		return out, err
 	}
+	ctx = h.boardBadgeContext(ctx, scope, visible)
 	var agents []models.LLMConfig
 	if h.llmConfigRepo != nil {
 		agents, err = h.llmConfigRepo.ListBadgeOptions(ctx)
