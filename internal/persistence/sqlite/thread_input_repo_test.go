@@ -2427,11 +2427,15 @@ func TestThreadInputRepo_ChatPromotionPreservesEmailSessions(t *testing.T) {
 			secondTurn := &models.Execution{TaskID: second.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: second.Prompt}
 			require.NoError(t, execs.Create(ctx, secondTurn))
 			laterWeb, laterEmail := queue(""), queue(otherSession)
+			remaining := []*models.ThreadInput{web, email, other, laterWeb}
 			// ChatSend leaves Source unset for browser submissions.
-			browser := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID,
-				Content: "browser follow-up", BindActiveTurn: true}
-			require.NoError(t, repo.CreateQueued(ctx, browser))
-			require.Equal(t, secondTurn.ID, browser.RunExecutionID)
+			for _, source := range []string{"", models.TaskOriginSlack, models.TaskOriginDiscord, models.TaskOriginTelegram, models.TaskOriginX} {
+				input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID,
+					Content: "follow-up", Source: source, BindActiveTurn: true}
+				require.NoError(t, repo.CreateQueued(ctx, input))
+				require.Equal(t, secondTurn.ID, input.RunExecutionID)
+				remaining = append(remaining, input)
+			}
 			require.Equal(t, secondTurn.ID, laterWeb.RunExecutionID)
 			require.Equal(t, secondTurn.ID, laterEmail.RunExecutionID)
 			require.NoError(t, execs.Complete(ctx, secondTurn.ID, models.ExecCompleted, "done", "", 0, 0))
@@ -2446,14 +2450,14 @@ func TestThreadInputRepo_ChatPromotionPreservesEmailSessions(t *testing.T) {
 			storedOther, err := repo.GetByID(ctx, laterEmail.ID)
 			require.NoError(t, err)
 			require.Equal(t, secondTurn.ID, storedOther.RunExecutionID)
-			for _, input := range []*models.ThreadInput{web, email, other, laterWeb, browser} {
+			for _, input := range remaining {
 				stored, err := repo.GetByID(ctx, input.ID)
 				require.NoError(t, err)
 				if input == other || (input == email && promotedSession == "") {
 					require.Equal(t, turn.ID, stored.RunExecutionID)
 					continue
 				}
-				require.Equal(t, next.ID, stored.RunExecutionID)
+				require.Equal(t, next.ID, stored.RunExecutionID, "source=%s", input.Source)
 				_, err = repo.ConvertQueuedToSteering(ctx, input.ID, next.ID, next.ID)
 				require.NoError(t, err)
 			}
