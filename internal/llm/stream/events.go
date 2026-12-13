@@ -3,6 +3,7 @@ package stream
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/openvibely/openvibely/internal/llm/tooloutput"
 )
@@ -35,12 +36,15 @@ type Event struct {
 }
 
 // TruncateToolSecondary normalizes a tool activity detail and clips it to max
-// bytes, appending an ellipsis when clipping. A non-positive max disables
+// bytes at a UTF-8 boundary, appending an ellipsis when clipping. A non-positive max disables
 // clipping while retaining the normalization behavior.
 func TruncateToolSecondary(value string, max int) string {
 	value = strings.TrimSpace(strings.ReplaceAll(value, "\n", " "))
 	if max <= 0 || len(value) <= max {
 		return value
+	}
+	for max > 0 && !utf8.RuneStart(value[max]) {
+		max--
 	}
 	return value[:max] + "…"
 }
