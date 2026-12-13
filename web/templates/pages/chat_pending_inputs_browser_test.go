@@ -37,6 +37,10 @@ func TestBrowserFunctional_ChatLivePendingInputsUseSharedFragment(t *testing.T) 
  window.fetch = function(url, options) {
    if (url.indexOf('/chat/pending-inputs?') !== 0) return originalFetch(url, options);
    window.__pendingCalls.push(url);
+   if (window.__failPending) {
+     window.__failPending = false;
+     return Promise.resolve(new Response('', {status:503}));
+   }
    var html = window.__pendingSnapshots[window.__pendingPhase];
    var response = {ok:true, text:function() {return Promise.resolve(html);}};
    if (window.__deferPending) return new Promise(function(resolve) {window.__deferredPending.push(function(){resolve(response);});});
@@ -83,6 +87,24 @@ func TestBrowserFunctional_ChatLivePendingInputsUseSharedFragment(t *testing.T) 
    emit('foreign', 'steering', {project_id:'other-project'});
    await __wait(10);
    check(__pendingCalls.length === calls, 'foreign project refreshed');
+   // One live event must recover from a temporary failure on its own.
+   __pendingPhase = 'queued-false';
+   window.__failPending = true;
+   emit('queued-false', 'queued');
+   await __wait(1500);
+   check(__pendingCalls.length === calls + 2, 'expected one automatic queue retry');
+   check(document.getElementById('thread-input-queued-false'), 'retry did not restore queued row');
+   check(form === document.getElementById('chat-form') && transcript === document.getElementById('chat-messages'), 'retry remounted chat');
+   // A newer event should cancel the old request during retry backoff.
+   calls = __pendingCalls.length;
+   window.__failPending = true;
+   emit('superseded', 'queued');
+   await __wait(30);
+   __pendingPhase = 'empty';
+   emit('newer', 'queued');
+   await __wait(1500);
+   check(__pendingCalls.length === calls + 2, 'superseded refresh retried');
+   check(!document.querySelector('[data-thread-input-id]'), 'newer snapshot was not applied');
    __deferPending = true;
    __pendingPhase = 'queued-false'; emit('race', 'queued');
    __pendingPhase = 'empty';
