@@ -1,6 +1,7 @@
 package components
 
 import (
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"fmt"
  "net/url"
 	"github.com/openvibely/openvibely/internal/models"
@@ -933,6 +934,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 }
 
 templ TaskThreadLiveEventsScript(taskID string) {
+	@templ.Raw("<script>" + templateui.HTTPClientJS + "</script>")
  <script type="text/javascript">
  window.taskThreadURL = function(taskID, suffix, query) {
   var view = document.getElementById('task-thread-view');
@@ -998,6 +1000,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						window.removeEventListener('sse-task-event', window._taskThreadLiveHandlers[taskId]);
 					}
 					if (window._taskThreadQueuedSteerRequestHandlers[taskId]) {
+						window._taskThreadQueuedSteerRequestHandlers[taskId].cancel?.();
 						document.body.removeEventListener('htmx:afterProcessNode', window._taskThreadQueuedSteerRequestHandlers[taskId].mounted);
 						document.body.removeEventListener('htmx:beforeRequest', window._taskThreadQueuedSteerRequestHandlers[taskId].beforeRequest);
 						document.body.removeEventListener('htmx:afterRequest', window._taskThreadQueuedSteerRequestHandlers[taskId].afterRequest);
@@ -1044,7 +1047,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							}
 						var queuedSteer = '[data-input-mode="queued"] button[hx-post*="/steer"]';
 						var steerTurnID = '';
-						var reconnectVersion = 0;
+						var reconnectLookup;
 						var queueRevision = 0;
 						function refreshPendingInputsIfVisible() {
 							var pendingContainer = currentPendingContainer();
@@ -1052,6 +1055,20 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							htmx.ajax('GET', window.taskThreadURL(taskId, '/pending-inputs'), {target: scopedPendingContainerSelector(), swap: 'outerHTML'});
 						}
 						// Batch mounts from one render and serialize later batches behind the active lookup.
+						var steerLookup;
+						function cancelPendingLookups() {
+							if (steerLookup) steerLookup.abort();
+							if (reconnectLookup) reconnectLookup.abort();
+						}
+						function loadPendingInputs(url, signal) {
+							return window.openVibelyHTTP(url, {
+								signal: signal,
+								headers: {'HX-Request': 'true'},
+								read: async function(response) {
+									return {html: await response.text(), turnID: response.headers.get('X-Active-Turn-ID') || ''};
+								}
+							});
+						}
 						var steerSyncScheduled = false;
 						var steerSyncRunning = false;
 						function scheduleSteerSync() {
@@ -1077,11 +1094,11 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						async function syncQueuedSteerButtons(container, requestedTurnID) {
 							var buttons = container.querySelectorAll(queuedSteer);
 							if (!buttons.length) return;
+							steerLookup = new AbortController();
 							try {
-								var response = await fetch(window.taskThreadURL(taskId, '/pending-inputs'), {headers: {'HX-Request': 'true'}});
-								if (!response.ok) return;
+								var snapshot = await loadPendingInputs(window.taskThreadURL(taskId, '/pending-inputs'), steerLookup.signal);
 								var template = document.createElement('template');
-								template.innerHTML = await response.text();
+								template.innerHTML = snapshot.html;
 								// A newer start queued another lookup. Leave the buttons disabled for it.
 								if (requestedTurnID !== steerTurnID || window._taskThreadLiveHandlers[taskId] !== handler || container !== currentPendingContainer()) return;
 								buttons.forEach(function(button) {
@@ -1097,7 +1114,9 @@ templ TaskThreadLiveEventsScript(taskID string) {
 									htmx.process(button);
 								});
 							} catch (err) {
-								console.warn('[task-thread] Could not refresh queued steering', err);
+								if (!steerLookup.signal.aborted) console.warn('[task-thread] Could not refresh queued steering', err);
+							} finally {
+								steerLookup = null;
 							}
 						}
 						function matchesSteerTurn(button) {
@@ -1374,7 +1393,10 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							if (workerReady || data.type === 'task_thread_execution_started' || data.type === 'task_thread_input_applied') {
 								if (data.type === 'task_thread_input_applied') removePendingRow(data.pending_input_id);
 								queueRevision++;
-								if (data.exec_id) steerTurnID = data.exec_id;
+								if (data.exec_id && data.exec_id !== steerTurnID) {
+									if (steerLookup) steerLookup.abort();
+									steerTurnID = data.exec_id;
+								}
 								var container = currentPendingContainer();
 								var buttons = container && container.querySelectorAll(queuedSteer);
 								if (buttons && buttons.length) {
@@ -1408,32 +1430,37 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						document.body.addEventListener('htmx:beforeRequest', queuedSteerBeforeRequestHandler);
 						document.body.addEventListener('htmx:afterRequest', queuedSteerAfterRequestHandler);
 						window._taskThreadQueuedSteerRequestHandlers[taskId] = {
+							cancel: cancelPendingLookups,
 							mounted: queuedSteerMounted,
 							beforeRequest: queuedSteerBeforeRequestHandler,
 							afterRequest: queuedSteerAfterRequestHandler,
 						};
 						consumePendingExecutionEvent();
 					// Restore the turn missed during disconnect before HTMX validates the refreshed rows.
-					async function reconnectPendingInputs(container, version) {
+					async function reconnectPendingInputs(container) {
+						if (reconnectLookup) reconnectLookup.abort();
+						var lookup = new AbortController();
+						reconnectLookup = lookup;
 						try {
 							var url = window.taskThreadURL(taskId, '/pending-inputs', 'reconnect=1');
 							// A newer reconnect owns its own request. Live changes share one fresh snapshot.
 							while (container) {
 								var revision = queueRevision;
-								var response = await fetch(url, {headers: {'HX-Request': 'true'}});
-								if (!response.ok) return;
-								var html = await response.text();
-								if (version !== reconnectVersion || window._taskThreadLiveHandlers[taskId] !== handler) return;
+								var snapshot = await loadPendingInputs(url, lookup.signal);
+								if (lookup.signal.aborted || window._taskThreadLiveHandlers[taskId] !== handler) return;
 								if (revision !== queueRevision || container !== currentPendingContainer()) {
 									container = currentPendingContainer();
 									continue;
 								}
-								steerTurnID = response.headers.get('X-Active-Turn-ID') || '';
-								htmx.swap(container, html, {swapStyle: 'outerHTML'});
+								if (steerLookup) steerLookup.abort();
+								steerTurnID = snapshot.turnID;
+								htmx.swap(container, snapshot.html, {swapStyle: 'outerHTML'});
 								return;
 							}
 						} catch (err) {
-							console.warn('[task-thread] Could not reconcile pending inputs', err);
+							if (!lookup.signal.aborted) console.warn('[task-thread] Could not reconcile pending inputs', err);
+						} finally {
+							if (lookup === reconnectLookup) reconnectLookup = null;
 						}
 					}
 					var reconnectHandler = function(event) {
@@ -1441,7 +1468,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						if (!detail.reconnected || !currentTaskThreadView()) return;
 						var pendingContainer = currentPendingContainer();
 						if (pendingContainer && typeof htmx !== 'undefined') {
-							reconnectPendingInputs(pendingContainer, ++reconnectVersion);
+							reconnectPendingInputs(pendingContainer);
 						}
 						if (window.reconcileTaskThreadState) window.reconcileTaskThreadState(taskId);
 					};
@@ -1457,6 +1484,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						var target = event.detail && event.detail.target;
 						if (target && (target.id === 'main-content' || target.id === 'task-detail-content' || target.id === 'thread-content')) {
 							disposed = true;
+							cancelPendingLookups();
 							window.removeEventListener('sse-task-event', handler);
 							window.removeEventListener('sse-chat-live-event', chatHandler);
 							delete window._taskThreadLiveHandlers[taskId];

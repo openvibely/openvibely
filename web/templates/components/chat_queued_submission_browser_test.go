@@ -226,7 +226,7 @@ window.addEventListener('load', async () => {
     }
     async function verifyEnabled(id) {
       const [row, button] = original.get(id);
-      for (let i = 0; i < 100 && button.disabled; i++) await new Promise(resolve => setTimeout(resolve, 10));
+      for (let i = 0; i < 300 && button.disabled; i++) await new Promise(resolve => setTimeout(resolve, 10));
       if (!row.isConnected || steer(id) !== button) throw Error('Replaced queued row or button for ' + id);
       await clickSteer(id);
     }
@@ -313,9 +313,18 @@ window.addEventListener('load', async () => {
         resolve();
       });
     });
+    let reconnectAttempts = 0;
+    window.fetch = (url, options) => {
+      if (String(url).includes('reconnect=1') && ++reconnectAttempts === 1) {
+        return Promise.reject(new TypeError('Network unavailable'));
+      }
+      return originalFetch(url, options);
+    };
     const reconnected = waitForQueue(queue);
     window.dispatchEvent(new CustomEvent('sse-live-connected', {detail:{reconnected:true}}));
     await reconnected;
+    window.fetch = originalFetch;
+    if (reconnectAttempts !== 2) throw Error('Expected one network retry on reconnect');
     await clickSteer('waiting');
     // The recovered turn must also protect rows that arrive after reconnect.
     document.getElementById('thread-input-late-live').remove();
@@ -357,8 +366,18 @@ window.addEventListener('load', async () => {
     await lookupDone;
     window.fetch = originalFetch;
     if (!waiting.disabled) throw Error('Steer enabled before worker admission');
+    // A transient failure at worker admission must recover without another event.
+    let admissionReads = 0;
+    window.fetch = (url, options) => {
+      if (String(url).includes('/thread/pending-inputs') && ++admissionReads === 1) {
+        return Promise.resolve(new Response('', {status: 503}));
+      }
+      return originalFetch(url, options);
+    };
     window.dispatchEvent(new CustomEvent('sse-task-event', {detail:{type:'task_thread_execution_running', task_id:'task', exec_id:'current'}}));
     await verifyEnabled('waiting');
+    window.fetch = originalFetch;
+    if (admissionReads !== 2) throw Error('Expected one retry after 503, got ' + admissionReads);
     document.body.dataset.testResult = 'pass';
   } catch (e) {
     document.body.dataset.testError = e.stack;
