@@ -589,7 +589,8 @@ func TestOAuthModelLifecycleTriggersSharedAccountUsageSync(t *testing.T) {
 		t.Fatal("created model not found")
 	}
 
-	// 2. Disconnect OAuth evicts snapshot and broadcasts immediately.
+	// 2. Disconnect OAuth clears live usage and broadcasts immediately, while
+	// retaining the signed-out account so the rail can offer reconnect.
 	disconnectReq := httptest.NewRequest(http.MethodPost, "/models/"+created.ID+"/oauth/disconnect", nil)
 	disconnectRec := httptest.NewRecorder()
 	e.ServeHTTP(disconnectRec, disconnectReq)
@@ -597,9 +598,20 @@ func TestOAuthModelLifecycleTriggersSharedAccountUsageSync(t *testing.T) {
 		t.Fatalf("disconnect oauth: %d %s", disconnectRec.Code, disconnectRec.Body.String())
 	}
 	waitUsageUpdated("DisconnectModelOAuthConnection")
+	accounts, err = usageSvc.ListUsageAccounts(context.Background())
+	if err != nil || len(accounts) != 1 {
+		t.Fatalf("expected signed-out account to remain available, got %+v err=%v", accounts, err)
+	}
 	snapshots, err = usageSvc.SharedAccountUsage(context.Background(), "", false)
-	if err != nil || len(snapshots) != 0 {
-		t.Fatalf("expected empty snapshots after disconnect, got %+v err=%v", snapshots, err)
+	if err != nil || len(snapshots) != 1 {
+		t.Fatalf("expected one reconnect snapshot after disconnect, got %+v err=%v", snapshots, err)
+	}
+	disconnected, ok := snapshots[accounts[0].Key]
+	if !ok || !disconnected.NeedsReauth || disconnected.Refreshing || len(disconnected.AccountLimits) != 0 || len(disconnected.Resets) != 0 {
+		t.Fatalf("expected reconnect state without stale usage after disconnect, got %+v", snapshots)
+	}
+	if fetchCalls.Load() != 1 {
+		t.Fatalf("disconnect must not fetch usage with cleared credentials, got %d fetches", fetchCalls.Load())
 	}
 
 	// 3. Reconnect via existing-model OAuth flow fetches usage and broadcasts immediately.
@@ -617,6 +629,9 @@ func TestOAuthModelLifecycleTriggersSharedAccountUsageSync(t *testing.T) {
 		t.Fatalf("complete reconnect oauth: %v", result.Err)
 	}
 	waitUsageUpdated("completeOAuthFlow")
+	// Reconnecting first publishes the changed account state, then fetches usage.
+	waitFetchCount("completeOAuthFlow", 2)
+	waitUsageUpdated("completeOAuthFlow fetch")
 	if fetchCalls.Load() != 2 {
 		t.Fatalf("expected 2 usage fetches after reconnect, got %d", fetchCalls.Load())
 	}

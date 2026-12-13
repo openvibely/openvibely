@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/httpclient"
 	"github.com/openvibely/openvibely/internal/httpretry"
 	"golang.org/x/sync/singleflight"
@@ -61,15 +62,27 @@ type Config struct {
 	RefreshIncludeClient    bool              `json:"refresh_include_client"`
 }
 
+type Workspace struct {
+	ID     string `json:"id"`
+	URL    string `json:"url"`
+	Status string `json:"status"`
+}
+
 type State struct {
-	InstanceID string `json:"instance_id,omitempty"`
-	TeamID     string `json:"team_id,omitempty"`
+	Workspace      *Workspace `json:"workspace,omitempty"`
+	WorkspaceActor string     `json:"workspace_actor,omitempty"`
+	InstanceID     string     `json:"instance_id,omitempty"`
+	TeamID         string     `json:"team_id,omitempty"`
 }
 
 type TokenSet struct {
-	AccessToken  string
-	RefreshToken string
-	ExpiresAt    int64
+	Workspace        *Workspace
+	WorkspacePresent bool
+	AccountID        string
+	AccountEmail     string
+	AccessToken      string
+	RefreshToken     string
+	ExpiresAt        int64
 }
 
 type RefreshOptions struct {
@@ -403,7 +416,20 @@ func DecodeTokenResponse(body io.Reader, cfg Config, previousRefreshToken string
 	} else if exp := jwtExpiryMillis(accessToken); exp > 0 {
 		expiresAt = exp
 	}
-	return TokenSet{AccessToken: accessToken, RefreshToken: refreshToken, ExpiresAt: expiresAt}, nil
+	tokens := TokenSet{AccountID: stringValueAt(payload, "account_id"), AccessToken: accessToken, RefreshToken: refreshToken, ExpiresAt: expiresAt}
+	if fields, ok := payload.(map[string]any); ok && cfg.RefreshURL == "https://openvibely.ai/oauth/token" {
+		tokens.AccountEmail = strings.TrimSpace(stringValueAt(payload, "account_email"))
+		if workspace, present := fields["workspace"]; present {
+			tokens.WorkspacePresent = true
+			if workspace != nil {
+				raw, _ := json.Marshal(workspace)
+				if err := json.Unmarshal(raw, &tokens.Workspace); err != nil {
+					return TokenSet{}, fmt.Errorf("invalid workspace metadata")
+				}
+			}
+		}
+	}
+	return tokens, nil
 }
 
 func DecodeMetadataJSON(body io.Reader, target any, label string) error {
@@ -690,7 +716,14 @@ func Refresh(ctx context.Context, client *http.Client, cfg Config, refreshToken 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		applog.Infof("[provider-oauth] refresh HTTP rejection status=%d", resp.StatusCode)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		var failure struct {
+			Error string `json:"error"`
+		}
+		if (resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403) && json.Unmarshal(body, &failure) == nil && failure.Error == "invalid_grant" {
+			return TokenSet{}, fmt.Errorf("%w (HTTP %d)", ErrReauthenticationRequired, resp.StatusCode)
+		}
 		return TokenSet{}, fmt.Errorf("custom OAuth refresh returned %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
 	return DecodeTokenResponse(resp.Body, cfg, refreshToken)

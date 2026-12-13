@@ -36,6 +36,58 @@ templ ChangesExplorerScript() {
         var more = document.createElement('div'); more.style.height = '1px'; more.setAttribute('aria-hidden', 'true');
         nav.append(more);
         var observer = null, scrollHost = null;
+        // A refresh can scroll the diff programmatically. Follow the pane the
+        // user last navigated, even if a position update is already queued.
+        var navigatingTree = false, focusAtDiffInput = null;
+        function treeIsActive() {
+            // A background window can update activeElement without firing focusin.
+            return navigatingTree || (document.activeElement !== focusAtDiffInput && tree.contains(document.activeElement));
+        }
+        var touchY = null;
+        function canScrollDiff(event, scroller) {
+            var delta = 0;
+            if (event.type === 'wheel') delta = event.deltaY;
+            else if (event.type === 'keydown') {
+                if (['ArrowUp','PageUp','Home'].includes(event.key)) delta = -1;
+                else if (['ArrowDown','PageDown','End'].includes(event.key)) delta = 1;
+                else if (event.key === ' ') delta = event.shiftKey ? -1 : 1;
+            } else if (event.type === 'touchmove') {
+                var y = event.touches?.[0]?.clientY;
+                if (touchY != null && y != null) delta = touchY - y;
+                touchY = y;
+            } else if (event.type === 'pointerdown') return event.target === scroller;
+            // An outward gesture at an edge cannot cause the next offset change.
+            return delta < 0 ? scroller.scrollTop > 0 :
+                delta > 0 && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop > 1;
+        }
+        function trackNavigation(event) {
+            if (!scrollHost || !viewer) return;
+            if (scrollHost.contains(event.target)) {
+                navigatingTree = true;
+                return;
+            }
+            var scroller = viewer.closest('#tab-changes');
+            if (!scroller || !scroller.contains(event.target)) return;
+            if (event.type === 'touchstart') {
+                touchY = event.touches[0]?.clientY;
+                return;
+            }
+            // Sample before the browser scrolls, even while a refresh has
+            // invalidated the previous range. Input alone needn't move the pane.
+            if (clickSelection && clickSelection.inputTop == null && canScrollDiff(event, scroller)) {
+                clickSelection.inputTop = scroller.scrollTop;
+                queuePosition();
+            }
+            if (treeIsActive()) {
+                navigatingTree = false;
+                focusAtDiffInput = tree.contains(document.activeElement) ? document.activeElement : null;
+                treeNeedsReveal = true;
+                queuePosition();
+            }
+        }
+        ['focusin', 'keydown', 'pointerdown', 'wheel', 'touchstart', 'touchmove'].forEach(function(type) {
+            document.addEventListener(type, trackNavigation, {capture:true, passive:true});
+        });
         function observeMore() {
             if (!observer) return;
             observer.disconnect();
@@ -45,6 +97,8 @@ templ ChangesExplorerScript() {
             if (host === scrollHost) return;
             if (observer) observer.disconnect();
             scrollHost = host;
+            focusAtDiffInput = null;
+            navigatingTree = false;
             observer = host ? new IntersectionObserver(function(entries) {
                 if (more.hidden || !entries.some(function(entry) { return entry.isIntersecting; })) return;
                 var scrollTop = host.scrollTop;
@@ -55,7 +109,7 @@ templ ChangesExplorerScript() {
             observeMore();
         }
         function save() { if (scope) states.set(scope, {selected: selected, query: search.value}); }
-        function applySelection(expand) {
+        function applySelection(expand, fromScroll) {
             if (!viewer) return;
             var file = files.find(function(f) { return f.path === selected; });
             if (!file) return;
@@ -66,14 +120,96 @@ templ ChangesExplorerScript() {
             if (expand) {
                 if (window.diffFileStateBucket && window.diffFileStateBucket()[file.index] === false && window.toggleDiffFile) window.toggleDiffFile(Number(file.index));
             }
-            if (window._refreshDiffPerformance) window._refreshDiffPerformance();
+            if (!fromScroll && window._refreshDiffPerformance) window._refreshDiffPerformance();
+        }
+        // A refresh replaces the viewer but keeps the task and file paths.
+        var clickSelection = null;
+        var positionFrame = 0, treeNeedsReveal = false, positionResize = new ResizeObserver(queuePosition);
+        function queuePosition() {
+            if (!positionFrame) positionFrame = requestAnimationFrame(syncPosition);
+        }
+        window.refreshChangesExplorerPosition = queuePosition;
+        document.addEventListener('scroll', function(event) {
+            if (viewer && event.target === viewer.closest('#tab-changes')) queuePosition();
+        }, {capture:true, passive:true});
+        function includePathPage(path) {
+            var query = search.value.trim().toLowerCase();
+            var matching = query ? files.filter(function(file) { return file.path.toLowerCase().includes(query); }) : files;
+            // Folder paths end in '/' and appear with their first matching file.
+            var folder = path.endsWith('/');
+            var index = matching.findIndex(function(file) { return folder ? file.path.startsWith(path) : file.path === path; });
+            if (index < shownLimit) return false;
+            shownLimit = Math.ceil((index + 1) / pageSize) * pageSize;
+            return true;
+        }
+        function syncPosition() {
+            positionFrame = 0;
+            if (!viewer || !nav.isConnected || !viewer.getClientRects().length || !files.length) return;
+            var scroller = viewer.closest('#tab-changes');
+            var panel = viewer.querySelector('#diff-content-inline:not(.hidden), #diff-content-split:not(.hidden)');
+            if (!scroller || !panel) return;
+            var prefix = panel.id === 'diff-content-split' ? 'diff-file-split-' : 'diff-file-';
+            var top = scroller.getBoundingClientRect().top + (parseFloat(viewer.style.getPropertyValue('--diff-toolbar-height')) || 0) + 1;
+            // Cards remain ordered, including unloaded slots. Binary search keeps
+            // scrolling inexpensive even for changes with thousands of files.
+            var low = 0, high = files.length - 1, current = 0;
+            while (low <= high) {
+                var middle = Math.floor((low + high) / 2);
+                var card = document.getElementById(prefix + files[middle].index);
+                if (!card) return;
+                if (card.getBoundingClientRect().top <= top) { current = middle; low = middle + 1; }
+                else high = middle - 1;
+            }
+            var scrollRange = scroller.scrollHeight - scroller.clientHeight;
+            var atBottom = scrollRange - scroller.scrollTop <= 1;
+            if (clickSelection) {
+                // Refreshes restore the reading position in a new viewer. Lazy
+                // loading can also adjust scrollTop as the content changes size.
+                var moved = (clickSelection.inputTop != null && clickSelection.inputTop !== scroller.scrollTop) ||
+                    (clickSelection.range === scrollRange && clickSelection.top !== scroller.scrollTop);
+                clickSelection.inputTop = null;
+                var clickedIndex = files.findIndex(function(file) { return file.path === clickSelection.path; });
+                var clickedCard = clickedIndex >= 0 && document.getElementById(prefix + files[clickedIndex].index);
+                var rect = clickedCard && clickedCard.getBoundingClientRect();
+                if (!moved && rect && rect.top < scroller.getBoundingClientRect().bottom && rect.bottom > top) {
+                    current = clickedIndex;
+                    clickSelection.range = scrollRange;
+                    clickSelection.top = scroller.scrollTop;
+                } else clickSelection = null;
+            }
+            // The last card may stop below the toolbar even at maximum scroll.
+            // Leave a list that fits entirely in the viewport on its first file.
+            if (atBottom && scroller.scrollTop > 0 && !clickSelection) current = files.length - 1;
+            if (selected === files[current].path && !treeNeedsReveal) return;
+            treeNeedsReveal = false;
+            selected = files[current].path; save();
+            if (includePathPage(selected)) render(true);
+            applySelection(false, true);
+            if (treeIsActive()) return;
+            var row = tree.querySelector('[aria-current="page"]');
+            if (!row) return; // Preserve an explicit search that excludes this file.
+            for (var parent = row.parentElement; parent && parent !== tree; parent = parent.parentElement) {
+                if (parent.tagName === 'DETAILS') parent.open = true;
+            }
+            if (scrollHost && scrollHost.clientHeight) {
+                var bounds = scrollHost.getBoundingClientRect(), rect = row.getBoundingClientRect();
+                // Scroll only the tree, leaving the diff position and focus alone.
+                if (rect.top < bounds.top) scrollHost.scrollTop += rect.top - bounds.top;
+                else if (rect.bottom > bounds.bottom) scrollHost.scrollTop += rect.bottom - bounds.bottom;
+            }
         }
         function render(append) {
             var closed = new Set(Array.from(tree.querySelectorAll('details')).filter(function(d) { return !d.open; }).map(function(d) { return d.dataset.folder; }));
             // Keep existing rows and folders mounted during pagination so keyboard
             // focus and folder state survive loading the next batch.
             var retained = append ? tree.querySelectorAll('[data-explorer-path]').length : 0;
-            if (!append) tree.replaceChildren();
+            if (!append) {
+                tree.replaceChildren();
+                // Rebuilding can remove the current row even though the diff
+                // selection has not changed (for example, clearing a filter).
+                treeNeedsReveal = true;
+                queuePosition();
+            }
             var folders = new Map(), query = search.value.trim().toLowerCase(), shown = 0;
             if (append) tree.querySelectorAll('details').forEach(function(details) {
                 folders.set(details.dataset.folder, details.lastElementChild);
@@ -102,6 +238,7 @@ templ ChangesExplorerScript() {
                 var label = document.createElement('span'); label.className = 'task-list-title'; label.textContent = parts[parts.length - 1]; button.append(label);
                 button.onclick = function() {
                     if (viewer._diffPerformance) viewer._diffPerformance.cancelAnchor();
+                    clickSelection = null;
                     selected = file.path; save(); applySelection(true);
                     var panel = viewer.querySelector('#diff-content-inline:not(.hidden), #diff-content-split:not(.hidden)');
                     var prefix = panel && panel.id === 'diff-content-split' ? 'diff-file-split-' : 'diff-file-';
@@ -112,6 +249,7 @@ templ ChangesExplorerScript() {
                         delete card._diffReadingAnchor;
                         var toolbarHeight = parseFloat(viewer.style.getPropertyValue('--diff-toolbar-height')) || 0;
                         scroller.scrollTop += card.getBoundingClientRect().top - scroller.getBoundingClientRect().top - toolbarHeight;
+                        clickSelection = {path:file.path, range:scroller.scrollHeight - scroller.clientHeight, top:scroller.scrollTop};
                         // A short unloaded slot may be too close to the bottom to
                         // reach the viewport top until its content arrives.
                         if (card.dataset.diffLazyUrl) card._diffScrollAnchor = {
@@ -127,11 +265,22 @@ templ ChangesExplorerScript() {
             applySelection(false);
             observeMore();
         }
-        search.oninput = function() { shownLimit = pageSize; save(); render(); };
-        window.setChangesExplorerSearch = function(query) { search.value = query; shownLimit = pageSize; save(); render(); };
+        function applySearch() {
+            // Clearing a filter returns to the selected file. Leave navigation
+            // alone for refreshes and repeated updates with an empty query.
+            if (!search.value.trim() && states.get(scope)?.query.trim()) {
+                navigatingTree = false;
+                focusAtDiffInput = null;
+            }
+            shownLimit = pageSize;
+            save();
+            render();
+        }
+        search.oninput = applySearch;
+        window.setChangesExplorerSearch = function(query) { search.value = query; applySearch(); };
         window.getChangesExplorerSearch = function() { return search.value; };
         window.syncChangesExplorer = function(active) {
-            if (!active) { attachScrollHost(null); nav.remove(); return; }
+            if (!active) { attachScrollHost(null); positionResize.disconnect(); nav.remove(); return; }
             var host = document.getElementById(document.documentElement.hasAttribute('data-shell-frame') ? 'changes-explorer-host' : 'changes-explorer-mobile');
             if (host && nav.parentNode !== host) host.append(nav);
             attachScrollHost(host);
@@ -141,14 +290,67 @@ templ ChangesExplorerScript() {
             var nextFiles = nextViewer ? Array.from(nextViewer.querySelectorAll('[data-diff-index]')).map(function(el) { return {index: el.dataset.diffIndex, path: el.dataset.diffPath}; }) : [];
             var nextSignature = JSON.stringify(nextFiles);
             if (scope !== nextScope) {
+                clickSelection = null;
+                navigatingTree = false;
                 save(); scope = nextScope; shownLimit = pageSize;
                 var state = states.get(scope) || {}; selected = state.selected || ''; search.value = state.query || '';
                 tree.replaceChildren();
             }
-            var changed = viewer !== nextViewer || signature !== nextSignature;
+            var signatureChanged = signature !== nextSignature;
+            var changed = viewer !== nextViewer || signatureChanged;
+            // A direct refresh restores layout and scroll in the next frame.
+            // Don't invalidate a click against the temporary inline layout.
+            if (clickSelection && viewer !== nextViewer) {
+                clickSelection.range = null;
+                cancelAnimationFrame(positionFrame);
+                positionFrame = requestAnimationFrame(function() { positionFrame = 0; queuePosition(); });
+            }
             viewer = nextViewer; signature = nextSignature; files = nextFiles;
-            if (!files.some(function(f) { return f.path === selected; })) selected = files.length ? files[0].path : '';
-            if (changed || !tree.childElementCount) render();
+            positionResize.disconnect();
+            if (viewer) { positionResize.observe(viewer); positionResize.observe(viewer.closest('#tab-changes')); }
+            queuePosition();
+            if (!files.some(function(f) { return f.path === selected; })) {
+                clickSelection = null;
+                selected = files.length ? files[0].path : '';
+            }
+            if (signatureChanged || !tree.childElementCount) {
+                var focused = tree.contains(document.activeElement) ? document.activeElement : null;
+                var activeTree = treeIsActive();
+                var top = host && host.scrollTop;
+                // Only anchor a visible row. The user may have scrolled away
+                // from keyboard focus without moving it to another file.
+                var offset = null;
+                if (activeTree && host && focused) {
+                    var bounds = host.getBoundingClientRect(), rect = focused.getBoundingClientRect();
+                    if (rect.bottom > bounds.top && rect.top < bounds.bottom) offset = rect.top - bounds.top;
+                }
+                // Include the focused row before rebuilding, even if it changed pages.
+                var folder = focused && focused.matches('summary');
+                var path = focused && (folder ? focused.parentElement.dataset.folder : focused.dataset.explorerPath);
+                if (path) includePathPage(path);
+                render();
+                var target = null;
+                if (path) {
+                    target = folder
+                        ? tree.querySelector('[data-folder="' + CSS.escape(path) + '"] > summary')
+                        : tree.querySelector('[data-explorer-path="' + CSS.escape(path) + '"]');
+                }
+                if (activeTree && host) {
+                    if (target && offset !== null) {
+                        var desiredTop = host.scrollTop + target.getBoundingClientRect().top - host.getBoundingClientRect().top - offset;
+                        // The browser clamps scrollTop to the mounted rows. Append
+                        // enough of the next pages before restoring the offset.
+                        while (!more.hidden && desiredTop > host.scrollHeight - host.clientHeight) {
+                            shownLimit += pageSize;
+                            render(true);
+                        }
+                        host.scrollTop = desiredTop;
+                    } else host.scrollTop = top;
+                }
+                if (target) target.focus({preventScroll:true});
+                navigatingTree = activeTree;
+                focusAtDiffInput = activeTree ? null : target;
+            }
             applySelection(changed);
             document.dispatchEvent(new CustomEvent('changes-explorer-ready'));
         };

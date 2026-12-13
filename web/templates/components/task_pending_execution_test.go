@@ -1,0 +1,64 @@
+package components
+
+import (
+	"bytes"
+	"context"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"testing"
+	"time"
+)
+
+func TestTaskThreadLiveEventsScript_PreservesStartBeforeTranscriptMount(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is required")
+	}
+	var rendered bytes.Buffer
+	if err := TaskThreadLiveEventsScript("task-1").Render(context.Background(), &rendered); err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`(?s)<script[^>]*>(.*?)</script>`).FindStringSubmatch(rendered.String())
+	if len(match) != 2 {
+		t.Fatal("missing live events script")
+	}
+	script := `
+const assert = require('node:assert/strict');
+const source = ` + strconv.Quote(match[1]) + `;
+const listeners = () => ({addEventListener(){},removeEventListener(){}});
+global.window = listeners();
+const view = {getAttribute(name){return name==='data-task-id'?'task-1':''},setAttribute(){}};
+let transcript = null, mounted = false;
+global.document = {
+  body:listeners(),
+  getElementById(id){return id==='task-thread-view'?view:id==='task-thread-messages'?transcript:null},
+  querySelector(selector){return mounted && selector==='[data-exec-id="exec-1"]'?{}:null}
+};
+const requests = [];
+global.htmx = {
+  ajax(method,url,options){requests.push({url,options});mounted=true;return Promise.resolve()},
+  process(){}
+};
+(0,eval)(source);
+const started = {type:'task_thread_execution_started',task_id:'task-1',exec_id:'exec-1'};
+window._taskThreadLiveHandlers['task-1']({detail:{...started,task_id:'other-task'}});
+assert.equal(window._pendingTaskThreadLiveEvents['task-1'],undefined);
+window._taskThreadLiveHandlers['task-1']({detail:started});
+assert.equal(window._pendingTaskThreadLiveEvents['task-1'],started,'save the event while transcript is absent');
+assert.equal(requests.length,0,'do not request a fragment without its target');
+transcript={isConnected:true,hasAttribute(){return false}};
+(0,eval)(source);
+assert.equal(window._pendingTaskThreadLiveEvents['task-1'],undefined,'consume the saved event after mount');
+assert.equal(requests.length,1);
+assert.equal(requests[0].url,'/tasks/task-1/thread/executions/exec-1/fragment');
+assert.equal(requests[0].options.target,'#task-thread-messages');
+window._taskThreadLiveHandlers['task-1']({detail:started});
+assert.equal(requests.length,1,'duplicate start must not append another fragment');
+`
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if output, err := exec.CommandContext(ctx, node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("pending execution regression: %v\n%s", err, output)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/web/static"
 	templateui "github.com/openvibely/openvibely/web/templates"
+	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
 )
 
@@ -54,7 +55,13 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 					w.WriteHeader(204)
 					return
 				}
-				if r.URL.Query().Get("model_options") != "" || r.URL.Query().Get("agent_options") != "" {
+				if r.URL.Query().Get("model_options") != "" {
+					if err := components.ComposerModelOptions(nil, "").Render(ctx, w); err != nil {
+						t.Error(err)
+					}
+					return
+				}
+				if r.URL.Query().Get("agent_options") != "" {
 					w.WriteHeader(204)
 					return
 				}

@@ -100,88 +100,117 @@
         if (event.defaultPrevented) cancelled++;
     }, {passive: true});
     const bounds = m.getBoundingClientRect();
-    nativeInput.postMessage({dy: -2, count: 600, x: bounds.left + 6, y: bounds.top + 75});
-    let settledFrames = 0, previousLayout = '', signalledInputFinished = false;
-    for (let frame = 0; ; frame++) {
-        if (frame > 1000) throw Error('Native paging did not settle: '+debug());
-        if (expectDelayedHistory && window._nativeBurstDone && !signalledInputFinished) {
-            signalledInputFinished = true;
-            // Do not await the request here: text must stay monitored while
-            // releasing the response and throughout its insertion/rendering.
-            fetch('/native-input-finished', {method: 'POST'}).then(response => {
-                if (!response.ok) throw Error('Could not release delayed history: '+response.status);
-            }).catch(error => errors.push(String(error)));
+    // Record programmatic corrections separately from native input. Geometry
+    // alone cannot identify which scroll owner caused an intermittent jump.
+    const scrollWrites = [];
+    let recordingScrollWrites = true;
+    const scrollTopProperty = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+    Object.defineProperty(m, 'scrollTop', {
+        configurable: true,
+        get() { return scrollTopProperty.get.call(this); },
+        set(value) {
+            const before = scrollTopProperty.get.call(this);
+            scrollTopProperty.set.call(this, value);
+            const after = scrollTopProperty.get.call(this);
+            if (!recordingScrollWrites || after === before) return;
+            scrollWrites.push({ms:performance.now(),before,requested:value,after,input,events,
+                height:this.scrollHeight,stack:new Error().stack});
         }
-        const b = m.getBoundingClientRect(), ranges = [], before = m.scrollTop, startInput = input, startReachableInput = reachableInput;
-        // Whole-bubble bounds miss jumps within a bubble. Follow actual text at
-        // several viewport positions, including partially clipped paragraphs.
-        for (const y of [b.top + 24, b.top + 100, b.bottom - 30]) {
-            for (let x = b.left + 30; x < b.right - 20; x += 90) {
-                const range = (document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : (() => { const pos = document.caretPositionFromPoint(x,y); if (!pos) return null; const range = document.createRange(); range.setStart(pos.offsetNode,pos.offset); range.collapse(true); return range; })());
-                if (!range || range.startContainer.nodeType !== 3 || !range.startContainer.textContent.trim() ||
-                    !m.contains(range.startContainer) || !range.startContainer.parentElement.closest('[data-execution-pair]')) continue;
-                const rect = range.getBoundingClientRect();
-                if (rect.height && Math.abs(rect.top - y) < 40) ranges.push({range, top: rect.top});
+    });
+    try {
+        nativeInput.postMessage({dy: -2, count: 600, x: bounds.left + 6, y: bounds.top + 75});
+        let settledFrames = 0, previousLayout = '', signalledInputFinished = false;
+        for (let frame = 0; ; frame++) {
+            // Retain a short lead-in plus every write in the measured frame.
+            // Per-write trimming could discard several small corrections that
+            // together exceed the frame's displacement tolerance.
+            if (scrollWrites.length > 12) scrollWrites.splice(0, scrollWrites.length - 12);
+            if (frame > 1000) throw Error('Native paging did not settle: '+debug());
+            if (expectDelayedHistory && window._nativeBurstDone && !signalledInputFinished) {
+                signalledInputFinished = true;
+                // Do not await the request here: text must stay monitored while
+                // releasing the response and throughout its insertion/rendering.
+                fetch('/native-input-finished', {method: 'POST'}).then(response => {
+                    if (!response.ok) throw Error('Could not release delayed history: '+response.status);
+                }).catch(error => errors.push(String(error)));
             }
-        }
-        await new Promise(resolve => requestAnimationFrame(resolve));
-        const expected = reachableInput - startReachableInput;
-        for (const {range, top} of ranges) {
-            measured++;
-            if (!range.startContainer.isConnected) throw Error('Reading text detached during native scroll');
-            const shift = range.getBoundingClientRect().top - top - expected;
-            // Allow event/frame coalescing, but not a page-sized offset overwrite.
-            if (Math.abs(shift) > 10) {
-                const failure = {
-                    expected,actual:range.getBoundingClientRect().top-top,before,after:m.scrollTop,
-                    startInput,input,startReachableInput,reachableInput,events,loaded,burstDone:!!window._nativeBurstDone,
-                    restoring:m.dataset.earlierAnchorRestoring,hydrating:m.dataset.transcriptHydrating,
-                    height:m.scrollHeight,viewport:m.clientHeight,webkit,wheelScale
-                };
-                // Preserve the failure, but observe the SAME text in subsequent
-                // frames. WebView2 can deliver wheel events before the compositor
-                // applies their movement. This trace distinguishes catch-up from
-                // a persistent layout displacement without relaxing the assertion.
-                const followingFrames = [];
-                const failedAt = performance.now();
-                let stableSamples = 0, previousSample = '';
-                for (let sample=0;sample<1000;sample++) {
-                    await new Promise(resolve => requestAnimationFrame(resolve));
-                    const sampleState = {ms:performance.now()-failedAt,
-                        connected:range.startContainer.isConnected,
-                        actual:range.startContainer.isConnected ? range.getBoundingClientRect().top-top : null,
-                        input:input-startInput,reachableInput:reachableInput-startReachableInput,
-                        scrollTop:m.scrollTop,height:m.scrollHeight,events,
-                        restoring:m.dataset.earlierAnchorRestoring,burstDone:!!window._nativeBurstDone};
-                    followingFrames.push(sampleState);
-                    // Keep the first twelve frames and the final twelve without
-                    // flooding CI logs. Input is still arriving in early frames.
-                    if(followingFrames.length>24) followingFrames.splice(12,1);
-                    const signature=JSON.stringify([sampleState.actual,input,m.scrollTop,m.scrollHeight]);
-                    const busy=m.dataset.earlierAnchorRestoring==='true' || m.dataset.transcriptHydrating==='true' ||
-                        window._chatContentRenderActive || window._chatContentRenderQueue?.length;
-                    stableSamples=window._nativeBurstDone && !busy && signature===previousSample ? stableSamples+1 : 0;
-                    previousSample=signature;
-                    if(stableSamples>=6 || !range.startContainer.isConnected) break;
+            const b = m.getBoundingClientRect(), ranges = [], before = m.scrollTop, startInput = input, startReachableInput = reachableInput;
+            // Whole-bubble bounds miss jumps within a bubble. Follow actual text at
+            // several viewport positions, including partially clipped paragraphs.
+            for (const y of [b.top + 24, b.top + 100, b.bottom - 30]) {
+                for (let x = b.left + 30; x < b.right - 20; x += 90) {
+                    const range = (document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : (() => { const pos = document.caretPositionFromPoint(x,y); if (!pos) return null; const range = document.createRange(); range.setStart(pos.offsetNode,pos.offset); range.collapse(true); return range; })());
+                    if (!range || range.startContainer.nodeType !== 3 || !range.startContainer.textContent.trim() ||
+                        !m.contains(range.startContainer) || !range.startContainer.parentElement.closest('[data-execution-pair]')) continue;
+                    const rect = range.getBoundingClientRect();
+                    if (rect.height && Math.abs(rect.top - y) < 40) ranges.push({range, top: rect.top});
                 }
-                throw Error('Native scroll moved reading text by ' + shift + 'px at frame ' + frame + ' '+JSON.stringify({...failure,followingFrames}));
             }
+            await new Promise(resolve => requestAnimationFrame(resolve));
+            const expected = reachableInput - startReachableInput;
+            for (const {range, top} of ranges) {
+                measured++;
+                if (!range.startContainer.isConnected) throw Error('Reading text detached during native scroll');
+                const shift = range.getBoundingClientRect().top - top - expected;
+                // Allow event/frame coalescing, but not a page-sized offset overwrite.
+                if (Math.abs(shift) > 10) {
+                    recordingScrollWrites = false;
+                    const failure = {
+                        expected,actual:range.getBoundingClientRect().top-top,before,after:m.scrollTop,
+                        startInput,input,startReachableInput,reachableInput,events,loaded,burstDone:!!window._nativeBurstDone,
+                        restoring:m.dataset.earlierAnchorRestoring,hydrating:m.dataset.transcriptHydrating,
+                        height:m.scrollHeight,viewport:m.clientHeight,webkit,wheelScale,
+                        text:range.startContainer.textContent.slice(0,120),
+                        row:range.startContainer.parentElement.closest('[data-chat-lazy-row]')?.outerHTML.slice(0,400),
+                        scrollWrites:scrollWrites.slice()
+                    };
+                    // Preserve the failure, but observe the SAME text in subsequent
+                    // frames. WebView2 can deliver wheel events before the compositor
+                    // applies their movement. This trace distinguishes catch-up from
+                    // a persistent layout displacement without relaxing the assertion.
+                    const followingFrames = [];
+                    const failedAt = performance.now();
+                    let stableSamples = 0, previousSample = '';
+                    for (let sample=0;sample<1000;sample++) {
+                        await new Promise(resolve => requestAnimationFrame(resolve));
+                        const sampleState = {ms:performance.now()-failedAt,
+                            connected:range.startContainer.isConnected,
+                            actual:range.startContainer.isConnected ? range.getBoundingClientRect().top-top : null,
+                            input:input-startInput,reachableInput:reachableInput-startReachableInput,
+                            scrollTop:m.scrollTop,height:m.scrollHeight,events,
+                            restoring:m.dataset.earlierAnchorRestoring,burstDone:!!window._nativeBurstDone};
+                        followingFrames.push(sampleState);
+                        // Keep the first twelve frames and the final twelve without
+                        // flooding CI logs. Input is still arriving in early frames.
+                        if(followingFrames.length>24) followingFrames.splice(12,1);
+                        const signature=JSON.stringify([sampleState.actual,input,m.scrollTop,m.scrollHeight]);
+                        const busy=m.dataset.earlierAnchorRestoring==='true' || m.dataset.transcriptHydrating==='true' ||
+                            window._chatContentRenderActive || window._chatContentRenderQueue?.length;
+                        stableSamples=window._nativeBurstDone && !busy && signature===previousSample ? stableSamples+1 : 0;
+                        previousSample=signature;
+                        if(stableSamples>=6 || !range.startContainer.isConnected) break;
+                    }
+                    throw Error('Native scroll moved reading text by ' + shift + 'px at frame ' + frame + ' '+JSON.stringify({...failure,followingFrames}));
+                }
+            }
+            if (!loaded && m.querySelectorAll(':scope > [data-execution-pair]').length > 5) {
+                loaded = true;
+                if (!!window._nativeBurstDone !== expectDelayedHistory)
+                    throw Error('History arrived in wrong phase: expected '+(expectDelayedHistory ? 'after' : 'during')+' native wheel input');
+            }
+            // Keep measuring after input stops: the response and its asynchronous
+            // rendering can arrive later. Readiness must not create an unobserved
+            // interval in which a paging correction can move the reader's text.
+            const layout = [m.scrollTop,m.scrollHeight,m.clientHeight].join(',');
+            const busy = m.dataset.transcriptHydrating === 'true' || m.dataset.earlierAnchorRestoring === 'true' ||
+                window._chatContentRenderActive || window._chatContentRenderQueue?.length;
+            settledFrames = window._nativeBurstDone && loaded && !busy && layout === previousLayout && input === startInput
+                ? settledFrames + 1 : 0;
+            previousLayout = layout;
+            if (frame >= 40 && settledFrames >= 6) break;
         }
-        if (!loaded && m.querySelectorAll(':scope > [data-execution-pair]').length > 5) {
-            loaded = true;
-            if (!!window._nativeBurstDone !== expectDelayedHistory)
-                throw Error('History arrived in wrong phase: expected '+(expectDelayedHistory ? 'after' : 'during')+' native wheel input');
-        }
-        // Keep measuring after input stops: the response and its asynchronous
-        // rendering can arrive later. Readiness must not create an unobserved
-        // interval in which a paging correction can move the reader's text.
-        const layout = [m.scrollTop,m.scrollHeight,m.clientHeight].join(',');
-        const busy = m.dataset.transcriptHydrating === 'true' || m.dataset.earlierAnchorRestoring === 'true' ||
-            window._chatContentRenderActive || window._chatContentRenderQueue?.length;
-        settledFrames = window._nativeBurstDone && loaded && !busy && layout === previousLayout && input === startInput
-            ? settledFrames + 1 : 0;
-        previousLayout = layout;
-        if (frame >= 40 && settledFrames >= 6) break;
+    } finally {
+        delete m.scrollTop;
     }
     // Native events may be coalesced under CI load; require actual movement,
     // page insertion and measured text, not a particular event-delivery rate.

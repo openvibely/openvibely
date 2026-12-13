@@ -6,6 +6,17 @@
     var socket = null, nextID = 0, connected = false;
     var connectionRetry = window.openVibelyRetry(connect, {initialDelay:250, jitter:250});
     var subscriptions = new Map();
+    var catalogAnnounced = false, catalogTimer;
+    function providerCatalogChanged(revision, reconnect) {
+        // Replay on reconnect. Each composer knows which revision it applied.
+        if (!revision && !catalogAnnounced) return;
+        catalogAnnounced = true;
+        // Multiple providers can finish discovery together at startup.
+        clearTimeout(catalogTimer);
+        catalogTimer = setTimeout(function () {
+            document.dispatchEvent(new CustomEvent('openvibely:provider-models-updated', {detail: {background: true, revision: revision, reconnect: reconnect}}));
+        }, 100);
+    }
     // U+FEFF is output content, including at a replay/frame boundary.
     var encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', {ignoreBOM: true});
     function send(command) {
@@ -66,10 +77,16 @@
             var frame;
             try { frame = JSON.parse(event.data); } catch (_) { ws.close(); return; }
             if (frame.event === 'ready') {
+                // Catch changes between the initial render and connection, or while offline.
+                providerCatalogChanged(frame.data?.provider_catalog_revision || '', true);
                 attempt.success();
                 connected = true;
                 subscriptions.forEach(function (entry) { entry.retry.cancel(); entry.retry.start(); });
                 window.dispatchEvent(new CustomEvent('live-transport-connected'));
+                return;
+            }
+            if (frame.event === 'provider_models_updated') {
+                providerCatalogChanged(frame.data);
                 return;
             }
             if (frame.event === 'system_update') {
@@ -134,7 +151,12 @@
             window.dispatchEvent(new CustomEvent('live-transport-disconnected'));
             // Connection failures are not execution failures. Keep buffers and
             // offsets and replay only unapplied bytes after the new handshake.
-            subscriptions.forEach(function (entry) { entry.retry.cancel(); });
+            subscriptions.forEach(function (entry) {
+                if (entry.command.op === 'prompt_navigation') {
+                    entry.close();
+                    notify(entry, 'error', 'Live connection interrupted');
+                } else entry.retry.cancel();
+            });
             connectionRetry.fail();
         };
         ws.onerror = function () { ws.close(); };
@@ -165,7 +187,33 @@
         if (!socket) connectionRetry.start();
         return entry;
     }
+    function promptNavigation(scope, mode, anchor, signal) {
+        return new Promise(function (resolve, reject) {
+            if (signal?.aborted) { reject(new DOMException('Aborted', 'AbortError')); return; }
+            var entry, timer;
+            function finish(error, data) {
+                clearTimeout(timer);
+                signal?.removeEventListener('abort', abort);
+                entry?.close();
+                if (error) reject(error); else resolve(data);
+            }
+            function abort() { finish(new DOMException('Aborted', 'AbortError')); }
+            entry = subscribe(Object.assign({}, scope, {op:'prompt_navigation', mode:mode, anchor:anchor || ''}), {
+                listeners: {
+                    done: function (event) {
+                        try { finish(null, JSON.parse(event.data)); }
+                        catch (error) { finish(error); }
+                    },
+                    error: function () { finish(Error('Prompt request failed')); },
+                    retry: function () { finish(Error('Prompt request unavailable')); }
+                }
+            });
+            signal?.addEventListener('abort', abort, {once:true});
+            timer = setTimeout(function () { finish(Error('Prompt request timed out')); }, 35000);
+        });
+    }
     window.openVibelyLive = {
+        promptNavigation: promptNavigation,
         execution: function (execID, offset, projectID) {
             var selector = document.getElementById('project-selector');
             projectID = projectID || (selector && selector.value) || new URLSearchParams(location.search).get('project_id');

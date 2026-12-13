@@ -47,6 +47,7 @@ var readMethods = map[string]map[string]bool{
 		"LoadInstallationContinuation": true,
 	},
 	"Executions": {
+		"ReadPromptNavigation": true,
 		"ConversationRevision": true, "CountByTask": true, "FindActiveTaskExecution": true,
 		"FindActiveTaskThreadExecution": true, "FindLatestActiveChatExecution": true,
 		"FindLatestActiveEmailChatExecution": true, "GetAPIChatStatusByID": true, "GetAgentUsageByProject": true,
@@ -71,6 +72,7 @@ var readMethods = map[string]map[string]bool{
 		"ListByType":        true, "ListReports": true,
 	},
 	"LLMConfigs": {
+		"ListProviderConnections": true, "GetProviderConnection": true,
 		"ExistsByID": true, "GetByID": true, "GetByIDs": true, "GetDefault": true, "GetDefaultID": true,
 		"GetOAuthConnectionByID": true, "GetRuntimeSummary": true, "HasAny": true, "List": true, "ListBadgeOptions": true, "ListCardsPageFiltered": true, "ListChatSelectionOptions": true, "ListMixtureDefinitions": true,
 		"ListModelCardOptions": true, "ListOAuthConnections": true, "ListPickerOptions": true, "ListRefreshableOAuth": true, "ListRuntimeSummaries": true, "ListTaskCreationSelectionOptions": true, "ListUnrefreshableOpenAIOAuth": true, "ListVisionSelectionOptions": true, "ListWorkerCapacities": true, "OAuthProviderPresence": true,
@@ -100,6 +102,7 @@ var readMethods = map[string]map[string]bool{
 		"GetByTaskID": true, "ListOpenByProjectID": true,
 	},
 	"Tasks": {
+		"GetTaskMove":            true,
 		"ListCustomTags":         true,
 		"CountBacklogByPriority": true, "CountByProjectAndCategory": true, "CountPendingByProject": true,
 		"CountPendingForProject": true, "CountProjectStatus": true, "FilterNonChatTaskIDs": true,

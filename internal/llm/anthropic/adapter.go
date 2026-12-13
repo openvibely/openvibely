@@ -414,7 +414,7 @@ func (a *Adapter) Call(ctx context.Context, req llmcontracts.AgentRequest, workD
 		}
 	}
 
-	if spec, ok := models.LookupModel(models.ProviderAnthropic, agent.Model); ok {
+	if spec, ok := agent.ModelSpec(); ok {
 		agent.Model = spec.ID
 		req.Agent = agent
 	} else {
@@ -481,7 +481,8 @@ func (a *Adapter) Call(ctx context.Context, req llmcontracts.AgentRequest, workD
 
 // callDirect calls the Anthropic API using OAuth tokens.
 func (a *Adapter) callDirect(ctx context.Context, prompt string, attachments []models.Attachment, agent models.LLMConfig, workDir string, projectInstructions string, extraTools []anthropicclient.ToolDefinition, toolExecutor func(context.Context, string, json.RawMessage) (string, bool, error), toolFilter func(string) bool, disableTools bool, skipDefaultTools bool, rawDirectPrompt bool, lifecycleHookCall bool) (string, llmcontracts.Usage, error) {
-	maxTokens := claudeCodeMaxOutputTokens(agent.Model)
+	maxTokens := OutputTokenBudgetForConfig(agent)
+	spec, _ := agent.ModelSpec()
 	applog.Infof("[anthropic] callDirect model=%s max_tokens=%d workDir=%s attachments=%d disable_tools=%v", agent.Model, maxTokens, workDir, len(attachments), disableTools)
 
 	client, err := a.getClient(ctx, agent)
@@ -508,7 +509,7 @@ func (a *Adapter) callDirect(ctx context.Context, prompt string, attachments []m
 		systemPrompt = projectInstructions
 	default:
 		systemPrompt = llmprompt.BuildAnthropicAgentSystemPrompt(agent.Model, projectInstructions, workDir)
-		webSearchEnabled = anthropicModelSupportsWebSearch(agent.Model)
+		webSearchEnabled = anthropicConfigSupportsWebSearch(agent)
 	}
 	if preserved, ok := llmcontracts.SummarySystemPromptFromContext(ctx); ok {
 		systemPrompt = preserved
@@ -520,7 +521,8 @@ func (a *Adapter) callDirect(ctx context.Context, prompt string, attachments []m
 		Model:                     agent.Model,
 		ContextWindow:             agent.ContextWindow,
 		MaxTokens:                 maxTokens,
-		Effort:                    agent.ReasoningEffort,
+		Effort:                    agent.EffectiveEffort(),
+		ModelCapabilities:         &spec,
 		ServiceTier:               agent.EffectiveServiceTier(),
 		System:                    systemPrompt,
 		WorkDir:                   workDir,
@@ -528,7 +530,7 @@ func (a *Adapter) callDirect(ctx context.Context, prompt string, attachments []m
 		OmitExecutionEnvironment:  rawDirectPrompt || lifecycleHookCall,
 		DisableTools:              disableTools,
 		SkipDefaultTools:          skipDefaultTools,
-		AutoCompaction:            !agent.DisableNativeCompaction && anthropicclient.SupportsNativeCompaction(agent.Model),
+		AutoCompaction:            !agent.DisableNativeCompaction && spec.SupportsNativeCompaction,
 		ForceNativeCompaction:     agent.ForceNativeCompaction,
 		NativeCompactionStateJSON: llmcontracts.NativeCompactionStateFromContext(ctx).TranscriptJSON,
 		NativeCompactionStateRows: llmcontracts.NativeCompactionStateFromContext(ctx).Rows,
@@ -571,7 +573,8 @@ func (a *Adapter) callDirect(ctx context.Context, prompt string, attachments []m
 
 // callChatStreaming calls the Anthropic API with streaming for chat/followup.
 func (a *Adapter) callChatStreaming(ctx context.Context, message string, attachments []models.Attachment, agent models.LLMConfig, execID string, chatHistory []models.Execution, chatSystemContext string, isTaskFollowup bool, chatMode models.ChatMode, workDir string, extraTools []anthropicclient.ToolDefinition, toolExecutor func(context.Context, string, json.RawMessage) (string, bool, error), toolFilter func(string) bool, agentSkipDefaults bool) (string, string, llmcontracts.Usage, error) {
-	maxTokens := claudeCodeMaxOutputTokens(agent.Model)
+	maxTokens := OutputTokenBudgetForConfig(agent)
+	spec, _ := agent.ModelSpec()
 	applog.Infof("[anthropic] callChatStreaming model=%s max_tokens=%d history=%d exec=%s isTaskFollowup=%v workDir=%s attachments=%d", agent.Model, maxTokens, len(chatHistory), execID, isTaskFollowup, workDir, len(attachments))
 
 	client, err := a.getClient(ctx, agent)
@@ -603,20 +606,21 @@ func (a *Adapter) callChatStreaming(ctx context.Context, message string, attachm
 		Model:                     agent.Model,
 		ContextWindow:             agent.ContextWindow,
 		MaxTokens:                 maxTokens,
-		Effort:                    agent.ReasoningEffort,
+		Effort:                    agent.EffectiveEffort(),
+		ModelCapabilities:         &spec,
 		ServiceTier:               agent.EffectiveServiceTier(),
-		EnableThinking:            true,
+		EnableThinking:            agent.DiscoveryMetadata() == nil || agent.DiscoveryMetadata().SupportsThinking == nil || *agent.DiscoveryMetadata().SupportsThinking,
 		DisableTools:              disableTools,
 		SkipDefaultTools:          skipDefaultTools,
 		System:                    systemPromptStr,
 		WorkDir:                   workDir,
 		Attachments:               mcAttachments,
-		AutoCompaction:            !agent.DisableNativeCompaction && anthropicclient.SupportsNativeCompaction(agent.Model),
+		AutoCompaction:            !agent.DisableNativeCompaction && spec.SupportsNativeCompaction,
 		ForceNativeCompaction:     agent.ForceNativeCompaction,
 		NativeCompactionStateJSON: llmcontracts.NativeCompactionStateFromContext(ctx).TranscriptJSON,
 		NativeCompactionStateRows: llmcontracts.NativeCompactionStateFromContext(ctx).Rows,
 		CompactionTokenThreshold:  agent.CompactionThreshold,
-		WebSearchEnabled:          anthropicModelSupportsWebSearch(agent.Model),
+		WebSearchEnabled:          anthropicConfigSupportsWebSearch(agent),
 		ExtraTools:                extraTools, ToolExecutor: toolExecutor,
 		ToolFilter:             toolFilter,
 		OnToolBoundarySteering: llmcontracts.SteeringCallbackFromContext(ctx),
@@ -688,7 +692,8 @@ func (a *Adapter) callChatStreaming(ctx context.Context, message string, attachm
 
 // callStreaming calls the Anthropic API with streaming.
 func (a *Adapter) callStreaming(ctx context.Context, prompt string, attachments []models.Attachment, agent models.LLMConfig, execID string, workDir string, projectInstructions string, extraTools []anthropicclient.ToolDefinition, toolExecutor func(context.Context, string, json.RawMessage) (string, bool, error), toolFilter func(string) bool, agentSkipDefaults bool) (string, string, llmcontracts.Usage, error) {
-	maxTokens := claudeCodeMaxOutputTokens(agent.Model)
+	maxTokens := OutputTokenBudgetForConfig(agent)
+	spec, _ := agent.ModelSpec()
 	applog.Infof("[anthropic] callStreaming model=%s max_tokens=%d exec=%s workDir=%s attachments=%d", agent.Model, maxTokens, execID, workDir, len(attachments))
 
 	client, err := a.getClient(ctx, agent)
@@ -717,19 +722,20 @@ func (a *Adapter) callStreaming(ctx context.Context, prompt string, attachments 
 		Model:                     agent.Model,
 		ContextWindow:             agent.ContextWindow,
 		MaxTokens:                 maxTokens,
-		Effort:                    agent.ReasoningEffort,
+		Effort:                    agent.EffectiveEffort(),
+		ModelCapabilities:         &spec,
 		ServiceTier:               agent.EffectiveServiceTier(),
-		EnableThinking:            true,
+		EnableThinking:            agent.DiscoveryMetadata() == nil || agent.DiscoveryMetadata().SupportsThinking == nil || *agent.DiscoveryMetadata().SupportsThinking,
 		SkipDefaultTools:          skipDefaultTools,
 		System:                    llmprompt.BuildAnthropicAgentSystemPrompt(agent.Model, projectInstructions, workDir) + llmprompt.BuildTaskStatusInstructions(),
 		WorkDir:                   workDir,
 		Attachments:               mcAttachments,
-		AutoCompaction:            !agent.DisableNativeCompaction && anthropicclient.SupportsNativeCompaction(agent.Model),
+		AutoCompaction:            !agent.DisableNativeCompaction && spec.SupportsNativeCompaction,
 		ForceNativeCompaction:     agent.ForceNativeCompaction,
 		NativeCompactionStateJSON: llmcontracts.NativeCompactionStateFromContext(ctx).TranscriptJSON,
 		NativeCompactionStateRows: llmcontracts.NativeCompactionStateFromContext(ctx).Rows,
 		CompactionTokenThreshold:  agent.CompactionThreshold,
-		WebSearchEnabled:          anthropicModelSupportsWebSearch(agent.Model),
+		WebSearchEnabled:          anthropicConfigSupportsWebSearch(agent),
 		ExtraTools:                extraTools, ToolExecutor: toolExecutor,
 		ToolFilter:             toolFilter,
 		OnToolBoundarySteering: llmcontracts.SteeringCallbackFromContext(ctx),
@@ -1086,4 +1092,21 @@ func splitPath(p string) []string {
 
 func canMergeMessage(messages []anthropicclient.Message, role, content string) bool {
 	return len(messages) > 0 && messages[len(messages)-1].Role == role && len(messages[len(messages)-1].ContentBlocks) == 0 && !llmprompt.IsApplicationContext(messages[len(messages)-1].Content) && !llmprompt.IsApplicationContext(content) && !llmprompt.IsCompactionContext(content) && !llmprompt.IsCompactionContext(messages[len(messages)-1].Content)
+}
+
+func anthropicConfigSupportsWebSearch(agent models.LLMConfig) bool {
+	spec, _ := agent.ModelSpec()
+	return spec.SupportsWebSearch
+}
+
+// OutputTokenBudgetForConfig respects discovered limits and the existing output override.
+func OutputTokenBudgetForConfig(agent models.LLMConfig) int {
+	value := claudeCodeMaxOutputTokens(agent.Model)
+	if m := agent.DiscoveryMetadata(); m != nil && m.MaxOutputTokens > 0 {
+		if override, ok := parseClaudeCodeMaxOutputTokensEnv(os.Getenv(claudeCodeMaxOutputTokensEnv), m.MaxOutputTokens); ok && override > 0 {
+			value = override
+		}
+		value = min(value, m.MaxOutputTokens)
+	}
+	return value
 }

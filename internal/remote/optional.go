@@ -24,6 +24,7 @@ type replayStore interface {
 }
 
 func init() {
+	paramNames["Executions"]["ReadPromptNavigation"] = []string{"projectID", "taskID", "anchorID", "mode"}
 	paramNames["Executions"]["AppendEncodedReplayChanges"] = []string{"owner", "changes"}
 	paramNames["Lifecycle"]["AppendExecutionEvent"] = []string{"event"}
 	paramNames["Executions"]["StartStructuredOutput"] = []string{"id"}
@@ -174,4 +175,21 @@ func (s *ProjectStore) SubscribeRepositoryChanges() (<-chan struct{}, func()) {
 		return source.SubscribeRepositoryChanges()
 	}
 	return nil, func() {}
+}
+
+func (s *ExecutionStore) ReadPromptNavigation(ctx context.Context, projectID, taskID, anchorID, mode string) (page models.PromptNavigationPage, err error) {
+	if s.r.Remote(ctx, "Executions", "ReadPromptNavigation", []any{projectID, taskID, anchorID, mode}, nil, &page, &err) {
+		return
+	}
+	return s.local.(interface {
+		ReadPromptNavigation(context.Context, string, string, string, string) (models.PromptNavigationPage, error)
+	}).ReadPromptNavigation(ctx, projectID, taskID, anchorID, mode)
+}
+
+// Managed workspace metadata belongs to the local account connection. Never
+// forward its credential-conditional write to a selected remote server.
+func (s *LLMConfigStore) SaveManagedWorkspace(ctx context.Context, configID, connectionID, token, state string) error {
+	return s.local.(interface {
+		SaveManagedWorkspace(context.Context, string, string, string, string) error
+	}).SaveManagedWorkspace(ctx, configID, connectionID, token, state)
 }

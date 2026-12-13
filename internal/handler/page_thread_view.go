@@ -12,7 +12,7 @@ import (
 )
 
 func pluginThreadSurface(instanceID, projectID string) components.ThreadSurface {
-	return components.ThreadSurface{BaseURL: "/api/plugin-pages/" + url.PathEscape(instanceID) + "/chat/thread", ProjectID: projectID, SendURL: pluginAPI(instanceID, projectID, "/chat"), StopURL: pluginAPI(instanceID, projectID, "/chat/stop")}
+	return components.ThreadSurface{InstanceID: instanceID, BaseURL: "/api/plugin-pages/" + url.PathEscape(instanceID) + "/chat/thread", ProjectID: projectID, SendURL: pluginAPI(instanceID, projectID, "/chat"), StopURL: pluginAPI(instanceID, projectID, "/chat/stop")}
 }
 
 // pluginConversationTask resolves the authorized owning page and its persisted

@@ -399,7 +399,7 @@ templ boardColumnsCard(id, name, description string) {
 
 // Previews use the rail renderer so sizing and theme colors stay identical.
 templ usageMeterStyleCard(value, title, description string) {
-    <button type="button" class="card bg-base-100 border border-base-300 p-4 text-left gap-3" data-display-pref="meters" data-display-option={ value } aria-pressed="false" onclick="window.selectOpenVibelyDisplay('meters', this.getAttribute('data-display-option'))">
+    <button type="button" class="display-option card bg-base-100 border border-base-300 p-4 text-left gap-3 hover:border-primary/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary" data-display-pref="meters" data-display-option={ value } aria-pressed="false" onclick="window.selectOpenVibelyDisplay('meters', this.getAttribute('data-display-option'))">
         <span class="flex items-center justify-between gap-2"><span class="font-medium">{ title }</span><span data-display-active class="badge badge-primary badge-sm hidden">Active</span></span>
         <span class="flex gap-3" data-meter-preview={ value } aria-hidden="true"></span>
         <span class="text-xs opacity-60">{ description }</span>

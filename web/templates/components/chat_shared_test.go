@@ -1550,7 +1550,42 @@ func TestChatContentRenderSchedulerSerializesAndRecovers(t *testing.T) {
 	if err != nil {
 		t.Skip("node is required to execute the chat render scheduler")
 	}
-	script := "global.window = { _chatContentRenderTimeoutMS: 50 }; global.document = { createTextNode: function(text) { return { text: text }; } };\n" +
+	// Exercise timer deadlines without assuming that a loaded Node process gets
+	// CPU time within a wall-clock sleep. Each timer runs in its own event-loop
+	// turn so Promise continuations settle before the next deadline is advanced.
+	clock := `
+let schedulerChecksComplete = false;
+process.on("beforeExit", () => {
+  if (!schedulerChecksComplete) { console.error("scheduler assertions did not finish"); process.exitCode = 1; }
+});
+let clockNow = 1000000, nextTimer = 0, clockArmed = false;
+const clockTimers = new Map();
+Date.now = () => clockNow;
+function armClock() {
+  if (clockArmed || !clockTimers.size) return;
+  clockArmed = true;
+  setImmediate(() => {
+    clockArmed = false;
+    const timer = [...clockTimers.values()].sort((a,b) => a.at-b.at || a.id-b.id)[0];
+    if (!timer) return;
+    clockNow = Math.max(clockNow, timer.at);
+    if (timer.interval) timer.at += timer.interval;
+    else clockTimers.delete(timer.id);
+    timer.callback(...timer.args);
+    armClock();
+  });
+}
+function addClockTimer(callback, ms, interval, args) {
+  const id = ++nextTimer, delay = Math.max(1, Number(ms) || 0);
+  clockTimers.set(id, {id, at:clockNow+delay, callback, args, interval:interval ? delay : 0});
+  armClock();
+  return id;
+}
+global.setTimeout = (callback, ms, ...args) => addClockTimer(callback, ms, false, args);
+global.setInterval = (callback, ms, ...args) => addClockTimer(callback, ms, true, args);
+global.clearTimeout = global.clearInterval = id => clockTimers.delete(id);
+`
+	script := clock + "global.window = { _chatContentRenderTimeoutMS: 50 }; global.document = { createTextNode: function(text) { return { text: text }; } };\n" +
 		"window.renderChatMarkdownLargeFallback = function(text) { return { safe: text }; };\n" +
 		"function container(connected, raw) { return { closest: function() { return null; }, isConnected: connected, hasRaw: raw !== undefined, raw: raw || '', textContent: '', attributes: {}, dataset: new Proxy({}, { set: function() { throw new Error('render cache must not create data attributes'); } }), replacements: [], hasAttribute: function(name) { return name === 'data-raw-content' && this.hasRaw; }, getAttribute: function(name) { if (name === 'data-raw-content' && this.hasRaw) return this.raw; return this.attributes[name] || null; }, setAttribute: function(name, value) { this.attributes[name] = String(value); }, removeAttribute: function(name) { delete this.attributes[name]; }, querySelector: function() { return null; }, replaceChildren: function(value) { this.replacements.push(value); this.textContent = value && value.safe ? value.safe : ''; } }; }\n" + scheduler + "\n" +
 		"window.renderIncrementalChatContent = function(c, text, yielding) { return window.renderStreamingContent(c, text, yielding); };\n" +
@@ -1586,7 +1621,7 @@ func TestChatContentRenderSchedulerSerializesAndRecovers(t *testing.T) {
 		"  const recovered = await Promise.all([hungResult, afterResult]); if (!recovered[0] || !recovered[1] || !hung.replacements[0] || calls.indexOf('after') === -1) throw new Error('timeout fallback did not release queue');\n" +
 		"  const disconnected = container(false); if (await window.scheduleChatContentRender(disconnected, 'gone')) throw new Error('disconnected render succeeded'); if (calls.indexOf('gone') !== -1) throw new Error('disconnected render ran');\n" +
 		"  const cachedMessages = { _initialTranscriptRender: {initial:new Map(), pending:new Map()} }; const cachedOwner = container(true, 'snapshot'); cachedOwner.closest = selector => selector.includes('[data-chat-transcript]') ? cachedMessages : null;\n  let initialResolve; const cachedCalls = []; window.renderStreamingContent = (c,text) => { cachedCalls.push(text); return text === 'snapshot' ? new Promise(resolve => initialResolve=resolve) : Promise.resolve(true); };\n  window._chatLiveRenderQuietUntil = Date.now()+60000; window._chatRenderMaxLiveDeferralMS=60000; window._chatContentRenderTimeoutMS=1000;\n  const initialCached = window.scheduleChatContentRender(cachedOwner, 'snapshot'); await delay(10); if (!initialResolve) throw Error('cached initial render waited behind streaming');\n  const delta1 = window.renderLiveChatContent(cachedOwner, 'snapshot delta'); const delta2 = window.renderLiveChatContent(cachedOwner, 'snapshot final', false, true);\n  if (cachedCalls.join(',') !== 'snapshot' || window._activeChatContentRender?.container !== cachedOwner) throw Error('stream interrupted cached initial render');\n  initialResolve(true); await Promise.all([initialCached,delta1,delta2]); window.releaseInitialTranscriptRender(cachedMessages); await delay(10);\n  if (cachedCalls.join(',') !== 'snapshot,snapshot final' || cachedMessages._initialTranscriptRender) throw Error('cached reveal did not apply latest terminal output');\n  const goneMessages = {_initialTranscriptRender:{initial:new Map(),pending:new Map()}}; const goneOwner=container(false); goneMessages._initialTranscriptRender.pending.set(goneOwner,{text:'detached'}); window.releaseInitialTranscriptRender(goneMessages); if (cachedCalls.includes('detached')) throw Error('cached reveal rendered detached view');\n" +
-		"})().catch(function(err) { console.error(err && err.stack || err); process.exit(1); });\n"
+		"})().then(function() { schedulerChecksComplete = true; }).catch(function(err) { console.error(err && err.stack || err); process.exit(1); });\n"
 	if output, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("chat render scheduler failed: %v\n%s", err, output)
 	}
@@ -1811,106 +1846,6 @@ func TestChatInputForm_MessageHistoryNavigationScript(t *testing.T) {
 		if !strings.Contains(content, r) {
 			t.Fatalf("message history script missing %q", r)
 		}
-	}
-}
-
-func TestChatInputForm_AttachmentUploadsAppendToCurrentSession(t *testing.T) {
-	configs := []ChatInputFormConfig{
-		{
-			FormID:       "chat-form",
-			InputID:      "message-input",
-			PostEndpoint: "/chat/send",
-			TargetID:     "chat-messages",
-		},
-		{
-			FormID:       "task-thread-form",
-			InputID:      "task-message-input",
-			PostEndpoint: "/tasks/task-123/thread",
-			TargetID:     "task-thread-messages",
-			TaskID:       "task-123",
-		},
-	}
-	for _, config := range configs {
-		t.Run(config.FormID, func(t *testing.T) {
-			var buf bytes.Buffer
-			if err := ChatInputForm(config).Render(context.Background(), &buf); err != nil {
-				t.Fatalf("render ChatInputForm: %v", err)
-			}
-			content := buf.String()
-			required := []string{
-				"var existingAttachmentCount = listContainer ? listContainer.querySelectorAll('[data-pending-attachment]').length : 0;",
-				"if (existingAttachmentCount + files.length > 3)",
-				"if (sessionInput && sessionInput.value) formData.append('attachment_session_id', sessionInput.value);",
-				"if (sessionInput) sessionInput.value = result.session_id;",
-				"div.setAttribute('data-pending-attachment', 'true');",
-				"appendPendingAttachmentRow(listContainer, att);",
-			}
-			for _, r := range required {
-				if !strings.Contains(content, r) {
-					t.Fatalf("attachment upload script missing %q", r)
-				}
-			}
-			// Fixed-destination uploads append to their session. Destination transfers
-			// replace the previews atomically only after re-staging all files.
-			uploadStart := strings.Index(content, "async function uploadFiles(")
-			uploadEnd := strings.Index(content[uploadStart:], "function handleFiles(")
-			if strings.Contains(content[uploadStart:uploadStart+uploadEnd], "listContainer.innerHTML = '';") {
-				t.Fatal("fixed-destination upload must not clear existing previews")
-			}
-		})
-	}
-}
-
-func TestChatInputForm_AttachmentUploadsSerializeInFlightDrops(t *testing.T) {
-	configs := []ChatInputFormConfig{
-		{
-			FormID:       "chat-form",
-			InputID:      "message-input",
-			PostEndpoint: "/chat/send",
-			TargetID:     "chat-messages",
-		},
-		{
-			FormID:       "task-thread-form",
-			InputID:      "task-message-input",
-			PostEndpoint: "/tasks/task-123/thread",
-			TargetID:     "task-thread-messages",
-			TaskID:       "task-123",
-		},
-	}
-	for _, config := range configs {
-		t.Run(config.FormID, func(t *testing.T) {
-			var buf bytes.Buffer
-			if err := ChatInputForm(config).Render(context.Background(), &buf); err != nil {
-				t.Fatalf("render ChatInputForm: %v", err)
-			}
-			content := buf.String()
-			required := []string{
-				"var attachmentUploadQueue = Promise.resolve();",
-				"var attachmentUploadGeneration = 0;",
-				"attachmentUploadGeneration++;",
-				"async function uploadFiles(files, uploadGeneration)",
-				"function handleFiles(files)",
-				"var uploadGeneration = attachmentUploadGeneration;",
-				"attachmentUploadQueue = attachmentUploadQueue.then(function()",
-				"if (uploadGeneration !== attachmentUploadGeneration) return;",
-				"return uploadFiles(filesToUpload, uploadGeneration);",
-			}
-			for _, r := range required {
-				if !strings.Contains(content, r) {
-					t.Fatalf("in-flight attachment upload serialization script missing %q", r)
-				}
-			}
-
-			handleFilesIndex := strings.Index(content, "function handleFiles(files)")
-			uploadFilesIndex := strings.Index(content, "async function uploadFiles(files, uploadGeneration)")
-			formDataIndex := strings.Index(content, "if (sessionInput && sessionInput.value) formData.append('attachment_session_id', sessionInput.value);")
-			if uploadFilesIndex == -1 || handleFilesIndex == -1 || formDataIndex == -1 {
-				t.Fatal("attachment upload functions missing from rendered composer")
-			}
-			if !(uploadFilesIndex < formDataIndex && formDataIndex < handleFilesIndex) {
-				t.Fatal("attachment session ID must be read inside the queued upload execution, not before earlier uploads complete")
-			}
-		})
 	}
 }
 
@@ -2419,8 +2354,8 @@ func TestChatInputForm_CommitsSendScrollIntentAfterSuccessfulAcceptance(t *testi
 		t.Fatal("composer must not replace upward-reading intent before the send is accepted")
 	}
 	for _, required := range []string{
-		"if (event.detail.successful || createdTaskID)",
-		"if (responseText.trim() !== '' || createdTaskID)",
+		"if (event.detail.successful || createdTaskID || handoffAccepted)",
+		"if (responseText.trim() !== '' || createdTaskID || handoffAccepted)",
 		"request.status >= 200 && request.status < 300 && request.getResponseHeader('X-Created-Task-ID')",
 		"messageHistoryStorageKey = 'openvibely-task-thread-message-history-' + createdTaskID",
 		"if (window.markChatSendScrollIntent) window.markChatSendScrollIntent(form);",

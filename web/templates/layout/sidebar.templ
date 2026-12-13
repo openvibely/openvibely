@@ -341,8 +341,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 							newUrl = '/agents?project_id=' + encodeURIComponent(newProjectId);
 						} else if (currentPath.includes('/skills')) {
 							newUrl = '/skills?project_id=' + encodeURIComponent(newProjectId);
-						} else if (currentPath.includes('/models')) {
-							newUrl = '/models?project_id=' + encodeURIComponent(newProjectId);
+						} else if (currentPath.includes('/providers')) {
+							newUrl = '/providers?project_id=' + encodeURIComponent(newProjectId);
 						} else if (currentPath.includes('/chat')) {
 							newUrl = '/chat?project_id=' + encodeURIComponent(newProjectId);
 						} else if (currentPath.includes('/upcoming')) {
@@ -418,8 +418,12 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             }
                         }
                     }
-					function syncProjectSelectorFromURL() {
-						var url = new URL(window.location.href);
+					function syncProjectSelectorFromURL(cachedPreview) {
+                        // A cached page mounts before HTMX commits its URL. Keep
+                        // selection on that destination so pressing an inactive
+                        // tab does not look like a rejected switch to its drag handler.
+                        // History events and failure rollback still use the committed URL.
+						var url = new URL(cachedPreview === true && window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : window.location.href);
 						var projectID = url.searchParams.get('project_id');
 						if (!projectID && sel.value) {
 							projectID = sel.value;
@@ -486,7 +490,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     if (!restoreDesktopLocation) rememberProjectLocation();
 					document.addEventListener('htmx:afterSwap', function(event) {
 						var target = event.detail && event.detail.target;
-						if (target && target.id === 'main-content') syncProjectSelectorFromURL();
+						if (target && target.id === 'main-content') syncProjectSelectorFromURL(event.detail._ovCachedPreview === true);
 					});
 					document.addEventListener('htmx:historyRestore', function() {
                         syncProjectSelectorFromURL();
@@ -755,7 +759,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 							var currentPath = new URL(window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href).pathname;
 							document.querySelectorAll('[data-nav-base], [data-sidebar-path]').forEach(function(link) {
 								var base = link.getAttribute('data-nav-base') || link.getAttribute('data-sidebar-path');
-                                var active = base === currentPath || (base === '/workers' && currentPath === '/settings/workers') || (link.hasAttribute('data-settings-entry') && /^\/(themes|servers|shortcuts|models|agents|skills|channels|organization|workers|settings\/workers|settings\/computer|settings\/updates|settings\/plugin-pages)(\/|$)/.test(currentPath));
+                                var active = base === currentPath || (base === '/workers' && currentPath === '/settings/workers') || (link.hasAttribute('data-settings-entry') && /^\/(themes|servers|shortcuts|models|providers|agents|skills|channels|organization|workers|settings\/workers|settings\/computer|settings\/updates|settings\/plugin-pages)(\/|$)/.test(currentPath));
 								if (active) link.setAttribute('aria-current', 'page');
 								else link.removeAttribute('aria-current');
 							});
@@ -1480,6 +1484,11 @@ templ projectSelectorResults(projects []models.Project, currentProjectID string)
 
 // ProjectCatalog is the project picker's data, refetched when saved servers come or go.
 templ ProjectCatalog(projects []models.Project, currentProjectID string) {
+	<select data-project-catalog-servers>
+		for _, server := range RemoteServers(ctx) {
+			<option value={ server.ID }>{ server.Name }</option>
+		}
+	</select>
 	{{ projects = withAllProjectsOption(projects) }}
 	<select data-project-catalog-options>
 		@projectSelectorOptions(projects, currentProjectID)

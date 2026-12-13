@@ -38,7 +38,7 @@ func assertCompactAgentPickerQueries(t *testing.T, statements []string, minQueri
 	queries := 0
 	for _, statement := range statements {
 		stmt := strings.ToLower(strings.Join(strings.Fields(statement), " "))
-		if !strings.Contains(stmt, " from agent_configs order by is_default desc, name asc") {
+		if !strings.Contains(stmt, " from agent_configs where discovery_visible = 1 or is_default = 1 order by is_default desc, name asc") {
 			continue
 		}
 		queries++
@@ -46,6 +46,9 @@ func assertCompactAgentPickerQueries(t *testing.T, statements []string, minQueri
 		if !strings.Contains(projection, "select id, name, model, provider, preset_slug, reasoning_effort, service_tier, is_default") {
 			t.Fatalf("agent picker projection = %q, want model identity, grouping, effort, and service tier metadata in %s", projection, statement)
 		}
+		// The picker extracts only a fixed-size thinking boolean, never raw extras.
+		thinkingProjection := strings.ToLower(strings.Join(strings.Fields(managedThinkingProjection("")), " "))
+		projection = strings.Replace(projection, thinkingProjection, "", 1)
 		for _, forbidden := range []string{"api_key", "oauth_access_token", "oauth_refresh_token", "oauth_client_secret", "oauth_authorize_url", "oauth_token_url", "ollama_base_url", "base_url", "models_url", "auth_header_name", "auth_header_value_prefix", "extra_headers_json", "extra_body_json", "custom_auth_config_json", "custom_auth_state_json", "oauth_config_revision", "mixture_config_json", "created_at", "updated_at", "max_workers", "worker_timeout", "auto_start_tasks"} {
 			if strings.Contains(projection, forbidden) {
 				t.Fatalf("agent picker query selected forbidden column %q: %s", forbidden, statement)
@@ -115,7 +118,7 @@ func assertChatModelStatusStatementsCompact(t *testing.T, statements []string) {
 			targetedLookupQueries++
 			continue
 		}
-		if strings.Contains(projection, "select id, name, provider, model, is_default, auth_method, max_workers, worker_timeout") && strings.Contains(stmt, "order by is_default desc, name asc") && !strings.Contains(stmt, " where ") {
+		if strings.Contains(projection, "select id, name, provider, model, is_default, auth_method, max_workers, worker_timeout") && strings.Contains(stmt, "order by is_default desc, name asc") && !strings.Contains(stmt[strings.LastIndex(stmt, " from agent_configs"):], " where ") {
 			runtimeListQueries++
 			continue
 		}

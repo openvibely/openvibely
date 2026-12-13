@@ -10,7 +10,7 @@ import (
 
 // ThreadSurface supplies authorized endpoints to the existing task-thread view.
 // An absent surface retains the task-thread endpoints and behavior.
-type ThreadSurface struct{ BaseURL, ProjectID, SendURL, StopURL string }
+type ThreadSurface struct{ BaseURL, ProjectID, InstanceID, SendURL, StopURL string }
 type threadSurfaceKey struct{}
 
 func WithThreadSurface(ctx context.Context, surface ThreadSurface) context.Context {

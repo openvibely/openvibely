@@ -42,6 +42,15 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 			fmt.Fprint(w, `["From Another Task", "feat", "ΟΣ"]`)
 			return
 		case "/tasks/new":
+			if r.URL.Query().Get("model_options") == "1" {
+				component = components.ComposerModelOptions(agents, "")
+				break
+			}
+			if r.URL.Query().Get("agent_options") == "1" {
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, `[]`)
+				return
+			}
 			component = NewTask([]models.Project{project}, &project, agents, nil)
 		case "/tasks/details-task":
 			if r.Header.Get("HX-Request") == "true" {
@@ -214,7 +223,6 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		b.wheel(`#task-property-picker [data-options="agent_id"] [data-value="model-1"]`, 0)
 		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": 1, "y": 1}, nil)
 		b.waitFor("leaving picker clears hover but keeps selection", `String(getComputedStyle(document.querySelector('#task-property-picker [data-value="model-1"]')).backgroundColor===window.modelIdleBackground && document.querySelector('#task-property-picker [data-value="default"]').getAttribute('aria-pressed')==='true')`, "true")
-		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowDown"}, nil)
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "ArrowDown"}, nil)
 		b.waitFor("keyboard focuses model", `document.activeElement.dataset.value`, "model-1")
 		b.wheel(`#task-property-picker [data-options="agent_id"] [data-value="default"]`, 0)
@@ -457,6 +465,9 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		var view templ.Component
 		switch r.URL.Path {
+		case "/ui/project-catalog":
+			fmt.Fprint(w, `<select data-project-catalog-servers></select>`)
+			return
 		case "/ui/preferences":
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -494,6 +505,15 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 			_, _ = w.Write([]byte(`<div role="listbox"><a role="option" href="/tasks/existing">Existing task</a></div>`))
 			return
 		case "/tasks/new":
+			if r.URL.Query().Get("model_options") == "1" {
+				view = components.ComposerModelOptions(nil, "")
+				break
+			}
+			if r.URL.Query().Get("agent_options") == "1" {
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, `[]`)
+				return
+			}
 			if r.Header.Get("HX-Request") == "true" {
 				view = NewTaskContent(&project, nil, nil)
 			} else {
@@ -568,6 +588,8 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape"}, nil)
 		b.evaluate(`document.querySelector('input[name="title"]').value=''`)
 		b.click("#task-message-input")
+		// Catalog and model fetches settle independently of the HTMX page swap.
+		b.waitFor("composer destination ready", `(function(){var data=document.getElementById('task-thread-form').dataset;return String(data.destinationCatalogPending==='false' && data.destinationModelsPending==='false');})()`, "true")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
 		b.waitFor("first message navigation", `location.pathname`, "/tasks/created-1")
 		b.waitFor("app shell retained after first send", `String(Boolean(window.originalSidebar && window.originalSidebar.isConnected && document.getElementById('sidebar')===window.originalSidebar && window.originalSidebar.getClientRects().length && document.querySelector('#main-content #created-thread')))`, "true")
@@ -588,6 +610,8 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 			b.waitFor("new task never restores the previous message", `document.getElementById('task-message-input').value`, "")
 			b.click("#task-message-input")
 			b.typeText("Implement this feature")
+			// Catalog and model fetches settle independently of the HTMX page swap.
+			b.waitFor("composer destination ready", `(function(){var data=document.getElementById('task-thread-form').dataset;return String(data.destinationCatalogPending==='false' && data.destinationModelsPending==='false');})()`, "true")
 			b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}, nil)
 			b.waitFor("next message navigation", `location.pathname`, fmt.Sprintf("/tasks/created-%d", attempt+1))
 		}
@@ -633,6 +657,12 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		switch r.URL.Path {
+		case "/ui/project-catalog":
+			fmt.Fprint(w, `<select data-project-catalog-servers></select>`)
+		case "/chat/input-requests":
+			// Completed executions have no pending question cards.
+		case "/tasks/workspace-task/detail-status":
+			fmt.Fprint(w, render(TaskDetailMetrics(task, models.TaskExecutionMetrics{}, nil, "")))
 		case "/ui/preferences":
 			w.WriteHeader(http.StatusNoContent)
 		case "/events/ws":
@@ -717,18 +747,19 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 		b.click("#task-details-opener")
 		b.waitFor("panel opened", `document.getElementById('task-details-opener').getAttribute('aria-expanded')`, "true")
 		b.waitFor("shared tab to heading spacing", `String(Math.round(document.querySelector('#task-detail-metrics h3').getBoundingClientRect().top-document.querySelector('#task-details-panel [role="tablist"]').getBoundingClientRect().bottom))`, "28")
-		b.waitFor("inspector below project titlebar with shell inset", `(function(){var r=document.getElementById('task-details-panel').getBoundingClientRect();return [Math.round(r.top),Math.round(innerWidth-r.right),Math.round(innerHeight-r.bottom)].join(':')})()`, "46:10:10")
+		b.waitFor("inspector below project titlebar with shell inset", `(function(){var r=document.getElementById('task-details-panel').getBoundingClientRect();return [Math.round(r.top-document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom),Math.round(innerWidth-r.right),Math.round(innerHeight-r.bottom)].join(':')})()`, "0:10:10")
 		b.waitFor("task outer shell cannot rubber-band away from fixed inspector", `(function(){return String([document.documentElement,document.body,document.getElementById('main-content')].every(function(el){return getComputedStyle(el).overscrollBehaviorY==='none'}))})()`, "true")
 		b.waitFor("single toggle and no panel heading", `String(document.querySelector('#task-details-panel h2')===null && document.querySelector('#task-details-panel [aria-label="Collapse details panel"]')===null && document.querySelector('#task-details-opener line').getAttribute('x1')==='15')`, "true")
 		b.waitFor("symmetric thread gutters", `(function(){var chat=document.getElementById('tab-chat').getBoundingClientRect(),main=document.getElementById('main-content').getBoundingClientRect(),panel=document.getElementById('task-details-panel').getBoundingClientRect();return String(Math.abs((panel.left-chat.right)-(chat.left-main.left))<1)})()`, "true")
 		b.waitFor("reference tab vertical spacing", `(function(){var row=getComputedStyle(document.querySelector('#task-details-panel [role="tablist"]')),tab=getComputedStyle(document.getElementById('inspector-tab-details'));return [row.marginTop,row.marginBottom,tab.paddingTop,tab.paddingBottom,tab.lineHeight,tab.fontWeight].join(':')})()`, "8px:16px:6px:6px:20px:400")
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1100, "height": 760, "deviceScaleFactor": 1, "mobile": false}, nil)
-		b.waitFor("desktop windowed panel below titlebar and docked", `(function(){var p=document.getElementById('task-details-panel'),r=p.getBoundingClientRect(),chat=document.getElementById('tab-chat').getBoundingClientRect();return String(r.top===46 && r.bottom===innerHeight-10 && p.dataset.overlay==='false' && chat.right<r.left)})()`, "true")
-		b.evaluate(`document.getElementById('desktop-project-titlebar').style.height='54px'; 'resized'`)
-		b.waitFor("desktop titlebar height tracked", `String(document.getElementById('task-details-panel').getBoundingClientRect().top)`, "54")
+		b.waitFor("desktop windowed panel below titlebar and docked", `(function(){var p=document.getElementById('task-details-panel'),r=p.getBoundingClientRect(),chat=document.getElementById('tab-chat').getBoundingClientRect();return String(r.top===document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom && r.bottom===innerHeight-10 && p.dataset.overlay==='false' && chat.right<r.left)})()`, "true")
+		titlebarBottom := b.evaluate(`String(document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom)`)
+		resizedBottom := b.evaluate(`(function(){var bar=document.getElementById('desktop-project-titlebar'),rect=bar.getBoundingClientRect();bar.style.height=(rect.height+8)+'px';return String(rect.bottom+8)})()`)
+		b.waitFor("desktop titlebar height tracked", `String(document.getElementById('task-details-panel').getBoundingClientRect().top)`, resizedBottom)
 		b.evaluate(`document.getElementById('desktop-project-titlebar').style.height=''; 'restored'`)
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1500, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
-		b.waitFor("titlebar offset restored", `String(document.getElementById('task-details-panel').getBoundingClientRect().top)`, "46")
+		b.waitFor("titlebar offset restored", `String(document.getElementById('task-details-panel').getBoundingClientRect().top)`, titlebarBottom)
 		b.evaluate(`window.failedPanelRequestDone=false;htmx.ajax('GET','/missing',{target:'#task-detail-content'}).catch(function(){}).finally(function(){window.failedPanelRequestDone=true;});'requested'`)
 		b.waitFor("failed task request completed", `String(window.failedPanelRequestDone)`, "true")
 		b.click("#task-panel-divider")
@@ -795,7 +826,7 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 		b.click("#task-details-opener")
 		b.waitFor("diff inspector docked without covering changes", `(function(){var p=document.getElementById('task-details-panel'),diff=document.getElementById('tab-changes');return String(p.dataset.overlay==='false' && !diff.inert && diff.getBoundingClientRect().right<p.getBoundingClientRect().left)})()`, "true")
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1100, "height": 760, "deviceScaleFactor": 1, "mobile": false}, nil)
-		b.waitFor("windowed desktop diff inspector docked below titlebar", `(function(){var p=document.getElementById('task-details-panel'),r=p.getBoundingClientRect(),diff=document.getElementById('tab-changes');return String(r.top===46 && p.dataset.overlay==='false' && !diff.inert && diff.getBoundingClientRect().right<r.left)})()`, "true")
+		b.waitFor("windowed desktop diff inspector docked below titlebar", `(function(){var p=document.getElementById('task-details-panel'),r=p.getBoundingClientRect(),diff=document.getElementById('tab-changes');return String(r.top===document.getElementById('desktop-project-titlebar').getBoundingClientRect().bottom && p.dataset.overlay==='false' && !diff.inert && diff.getBoundingClientRect().right<r.left)})()`, "true")
 		b.click("#task-details-opener")
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1500, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("back control ready after resize", `String((()=>{const e=document.getElementById("task-workspace-back"),r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})())`, "true")

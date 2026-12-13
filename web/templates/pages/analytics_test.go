@@ -115,12 +115,14 @@ try {
  const target=document.getElementById('cards');
  renderAccountUsageCards([
   {provider:'openai',account_identity:'owner@example.com',limits:[]},
-  {provider:'anthropic',limits:[]},
+  {provider:'openvibely',limits:[],managed_credit:{included_micro_usd:1234567,purchased_micro_usd:5000000,use_extra_credit:true}},
   {provider:'anthropic',account_identity:'sibling@example.com',error:'usage unavailable',limits:[{label:'stale weekly limit',used_percent:85}],plan_type:'Stale plan',extra_usage_label:'stale credits',extra_usage_monthly_usd:200,extra_usage_used_usd:80}
  ],target);
  const cards=Array.from(target.querySelectorAll('.card-body'));
  if(cards.length!==3)throw new Error('expected all provider account cards');
  if(!cards[0].textContent.includes('Account: owner@example.com'))throw new Error('successful usage account email not shown');
+ if(!cards[1].textContent.includes('OpenVibely'))throw new Error('managed provider name missing');
+ if(!cards[1].textContent.includes('Included credit: $1.234567')||!cards[1].textContent.includes('Purchased/granted credit: $5.000000')||!cards[1].textContent.includes('Use extra credit: On')||!cards[1].querySelector('a[href="https://openvibely.ai/billing/inference"]'))throw new Error('managed credit details missing');
  if(cards[1].textContent.includes('Account:'))throw new Error('missing account identity should not show a generic label');
  if(cards[2].textContent.includes('Account:'))throw new Error('failed usage should not show a sibling account identity');
  if(cards[2].textContent.includes('stale weekly limit')||cards[2].textContent.includes('85.0%')||cards[2].textContent.includes('Stale plan')||cards[2].textContent.includes('stale credits')||cards[2].textContent.includes('$200.00')||cards[2].textContent.includes('$80.00'))throw new Error('failed usage should not display cached values');
@@ -259,6 +261,12 @@ window.addEventListener('load',async function(){
   assert(cards[0].textContent.includes('ChatGPT Pro')&&cards[1].getAttribute('aria-busy')==='true','OpenAI accounts must render independently');
   await update('b',{error:'unavailable'},'Usage unavailable');
   assert(cards[0].textContent.includes('ChatGPT Pro')&&cards[2].textContent.includes('Claude Max'),'failure erased sibling results');
+  await update('b',{needs_reauth:true,error:'unavailable'},'Reconnect required');
+  assert(cards[1].querySelector('a[href="/models"]')&&cards[1].textContent.includes('Reconnect required'),'missing reconnect action without cached usage');
+  await update('a',{needs_reauth:true,account_limits:[{provider:'openai',plan_type:'ChatGPT Pro',limits:[]}]},'Last known usage');
+  assert(cards[0].textContent.includes('Last known usage')&&cards[0].querySelector('a[href="/models"]'),'cached usage not labeled historical');
+  await update('a',{account_limits:[{provider:'openai',plan_type:'Fresh plan',limits:[]}]},'Fresh plan');
+  assert(!cards[0].textContent.includes('Reconnect required'),'reconnect warning did not clear');
   assert(refreshes===1,'notifications must read snapshots without fetching providers');
   assert(document.getElementById('usageSummary').textContent.includes('1,234'),'local usage disappeared');
   result.dataset.testResult='pass';

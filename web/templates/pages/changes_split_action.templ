@@ -97,7 +97,7 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
   [data-composer-action="true"] { --composer-action-hover:rgba(255,255,255,.12); }
   [data-theme="light"] [data-composer-action="true"] { --composer-action-hover:var(--ov-l-surface-hover); }
   [data-ov-theme-layer="custom"] [data-composer-action="true"] { --composer-action-hover:var(--ov-hover-bg); }
-  [data-composer-action="true"] .ov-changes-split:is(:hover,:has([aria-expanded="true"])) > .btn:not(:hover):not(:disabled) { background:color-mix(in srgb,var(--composer-action-hover) 45%,transparent) !important; }
+  [data-composer-action="true"] .ov-changes-split:is(:hover,:has([aria-expanded="true"])) > .btn:not(:hover):not(:disabled):not([aria-expanded="true"]) { background:color-mix(in srgb,var(--composer-action-hover) 45%,transparent) !important; }
   [data-composer-action="true"] .ov-changes-split > [aria-expanded="true"]:not(:disabled) { background:var(--composer-action-hover) !important; }
  </style>
  @changesSplitActionScript()
