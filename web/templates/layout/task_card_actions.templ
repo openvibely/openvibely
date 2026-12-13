@@ -13,7 +13,7 @@ templ TaskCardActionsScript() {
 				window.invalidateTaskCardMergeOptions?.(taskID);
 				// The visible submenu is a copy. Disable its source too so reopening stays safe.
 				const id = CSS.escape(taskID);
-				document.querySelectorAll('[data-task-card-merge-action][data-task-id="'+id+'"][data-merge-endpoint="merge"]').forEach(button => { button.disabled = true; });
+				document.querySelectorAll('[data-task-card-merge-action][data-task-id="'+id+'"]').forEach(button => { button.disabled = true; });
 			}
 
 			function taskCardActionResponseHasToast(xhr) {
