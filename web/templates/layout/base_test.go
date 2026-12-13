@@ -330,7 +330,7 @@ func TestBaseGlobalToastRendererPreservesDuplicateSuppressionAndLinks(t *testing
 		"now - timestamp > 5000",
 		"if (taskId && findVisibleTaskToast(taskId))",
 		"if (toastKey && findVisibleToastKey(toastKey))",
-		"if (shouldSuppressDuplicateToast(displayTitle, status, taskId))",
+		"if (shouldSuppressDuplicateToast(displayTitle, status, toastKey || taskId))",
 		"link.className = 'toast-action-link text-xs'",
 		"align-self: flex-start;",
 		".toast-notification .toast-action-link {",

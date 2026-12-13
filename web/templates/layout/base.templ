@@ -5444,7 +5444,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 
 					// Use full title - CSS will handle wrapping
 					const displayTitle = title;
-					if (shouldSuppressDuplicateToast(displayTitle, status, taskId)) {
+					if (shouldSuppressDuplicateToast(displayTitle, status, toastKey || taskId)) {
 						return;
 					}
 

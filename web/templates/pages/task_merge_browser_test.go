@@ -114,6 +114,10 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					}
 					return
 				}
+				if scenario == "local-response-first" {
+					b.evaluate(`originalToast('Draft', 'completed', 'example');'ok'`)
+					b.waitFor("completion toast", `String(!!document.querySelector('.toast-notification[data-task-id="example"]'))`, "true")
+				}
 				var expectedPosts int32
 				if scenario == "peer" {
 					b.evaluate(`fetch('/card').then(r=>r.text()).then(html=>document.body.insertAdjacentHTML('beforeend',html));'ok'`)
@@ -151,6 +155,16 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				}
 				if scenario == "peer" {
 					b.waitFor("merged card", `String(!!document.querySelector('#task-example[data-task-merge="merged"] [data-task-state="merged"]') && !document.querySelector('#task-example [data-merge-endpoint="merge"]:enabled'))`, "true")
+				}
+				if scenario == "local-response-first" {
+					if got := b.evaluate(`Array.from(document.querySelectorAll('.toast-notification .toast-message-container span:last-child'), el=>el.textContent).join('|')`); got != "Draft|"+want {
+						t.Errorf("visible toasts after duplicate event: %s", got)
+					}
+				}
+				if scenario == "peer" {
+					// A different merge with the same message must have its own toast.
+					events <- strings.Replace(event, `"token":"one"`, `"token":"two"`, 1)
+					b.waitFor("independent merge toast", `String(document.querySelectorAll('[data-toast-key^="merge:"]').length)`, "2")
 				}
 				if gets.Load() != before || posts.Load() != expectedPosts {
 					t.Errorf("extra GETs %d, merge POSTs %d", gets.Load()-before, posts.Load())
