@@ -147,7 +147,7 @@ func TestBrowserFunctional_ChatQueuedSubmissionSnapshots(t *testing.T) {
 
 func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 	chrome := testChromePath(t)
-	var rows, live, refreshed, late bytes.Buffer
+	var rows, live, refreshed, late, promoted bytes.Buffer
 	input := models.ThreadInput{ID: "initial", TaskID: "task", RunExecutionID: "current", InputMode: models.ThreadInputModeQueued}
 	waiting := models.ThreadInput{ID: "waiting", TaskID: "task", InputMode: models.ThreadInputModeQueued}
 	previous := input
@@ -165,6 +165,11 @@ func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 	if err := ChatQueuedInputRowOOBForTask(lateRow.ID, "late message", TaskQueuedSteerEndpoint(lateRow), false, "task", lateRow.RunExecutionID).Render(context.Background(), &late); err != nil {
 		t.Fatal(err)
 	}
+	applied := lateRow
+	applied.ID = "already-applied"
+	if err := ChatQueuedInputRowOOBForTask(applied.ID, "already running", TaskQueuedSteerEndpoint(applied), false, "task", applied.RunExecutionID).Render(context.Background(), &promoted); err != nil {
+		t.Fatal(err)
+	}
 	lateRow.RunExecutionID = "current"
 	lateLive := lateRow
 	lateLive.ID = "late-live"
@@ -180,6 +185,8 @@ func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 		case "/htmx.js":
 			w.Header().Set("Content-Type", "text/javascript")
 			_, _ = w.Write(htmx2011)
+		case "/promoted":
+			fmt.Fprint(w, promoted.String())
 		case "/late":
 			fmt.Fprint(w, late.String())
 		case "/tasks/task/thread/pending-inputs":
@@ -217,7 +224,7 @@ window.addEventListener('load', async () => {
     await clickSteer('live');
     window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type:'task_thread_input_queued', task_id:'task', pending_input_id:'waiting-live'}}));
     const replayRow = document.getElementById('thread-input-waiting').cloneNode(true);
-    const waitingHTML = replayRow.outerHTML;
+    const waitingHTML = '<div id="pending-thread-inputs" data-task-id="task">' + replayRow.outerHTML + '</div>';
     const original = new Map();
     function rememberDisabled(id) {
       const button = steer(id);
@@ -301,8 +308,17 @@ window.addEventListener('load', async () => {
     await verifyEnabled('late');
     if (lookups !== 2) throw Error('A later batch must request fresh turn IDs');
     if (!queue.isConnected || queue.children.length !== batch.length + 1) throw Error('Replaced or duplicated pending inputs');
-    // Miss a turn change while disconnected. Reconcile before HTMX processes the rows.
+    // The applied event can beat the original send response to the browser.
     window.fetch = originalFetch;
+    const kept = steer('waiting');
+    window.dispatchEvent(new CustomEvent('sse-task-event', {detail:{type:'task_thread_input_applied', task_id:'task', pending_input_id:'already-applied', exec_id:'current'}}));
+    const staleMounted = new Promise(resolve => document.body.addEventListener('htmx:oobAfterSwap', resolve, {once:true}));
+    await htmx.ajax('POST', '/promoted', {target:'#task-thread-form', swap:'none'});
+    await staleMounted;
+    for (let i = 0; i < 100 && steer('already-applied'); i++) await new Promise(resolve => setTimeout(resolve, 10));
+    if (document.getElementById('thread-input-already-applied')) throw Error('Promoted message still displayed as queued');
+    if (!queue.isConnected || steer('waiting') !== kept || queue.children.length !== batch.length + 1) throw Error('Changed unrelated queue rows');
+    // Miss a turn change while disconnected. Reconcile before HTMX processes the rows.
     queue.replaceChildren();
     document.querySelector('#task-thread-messages [data-exec-id]').dataset.execId = 'previous';
     start('previous');

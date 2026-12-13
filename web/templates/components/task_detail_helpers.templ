@@ -1101,10 +1101,19 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								template.innerHTML = snapshot.html;
 								// A newer start queued another lookup. Leave the buttons disabled for it.
 								if (requestedTurnID !== steerTurnID || window._taskThreadLiveHandlers[taskId] !== handler || container !== currentPendingContainer()) return;
+								var queue = template.content.querySelector(scopedPendingContainerSelector());
+								if (!queue) return;
+								// Only reconcile rows present when this lookup began. A delayed send
+								// response can mount an already promoted message after its applied event.
 								buttons.forEach(function(button) {
 									if (!container.contains(button)) return;
-									var row = template.content.getElementById(button.closest('[data-thread-input-id]').id);
-									if (!row || row.dataset.taskId !== taskId || row.dataset.inputMode !== 'queued') return;
+									var displayed = button.closest('[data-thread-input-id]');
+									var row = template.content.getElementById(displayed.id);
+									if (!row) {
+										displayed.remove();
+										return;
+									}
+									if (!queue.contains(row) || row.dataset.taskId !== taskId || row.dataset.inputMode !== 'queued') return;
 									var next = row.querySelector('button[hx-post*="/steer"]:enabled');
 									if (!next || !matchesSteerTurn(next)) return;
 									var endpoint = next.getAttribute('hx-post');
