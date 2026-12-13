@@ -385,6 +385,15 @@ templ TaskWorkspaceScript() {
                 htmx.trigger(wrapper, 'worktree-info-refresh');
             }
         }
+        function clearChangesConflictControls() {
+            // Selection or a draft can defer the diff refresh. Retire conflict UI immediately.
+            var conflicts = changesContent.querySelectorAll('[data-merge-conflict-guidance], [data-changes-conflict]');
+            if (conflicts.length) {
+                conflicts.forEach(item => item.remove());
+                // Force the next metadata comparison to account for the removed controls.
+                changesContent.querySelector('[data-changes-metadata]').dataset.changesMetadata = '';
+            }
+        }
         on(window, 'task-merged', function(event) {
             var data = event.detail;
             if (data.task_id !== taskID || !root.isConnected) return;
@@ -411,13 +420,7 @@ templ TaskWorkspaceScript() {
                 var cleanup = panel.querySelector('[data-worktree-cleanup]');
                 if (cleanup) cleanup.hidden = false;
             }
-            // Selection or a draft can defer the diff refresh. Retire conflict UI immediately.
-            var conflicts = changesContent.querySelectorAll('[data-merge-conflict-guidance], [data-changes-conflict]');
-            if (conflicts.length) {
-                conflicts.forEach(item => item.remove());
-                // Force the next metadata comparison to account for the removed controls.
-                changesContent.querySelector('[data-changes-metadata]').dataset.changesMetadata = '';
-            }
+            clearChangesConflictControls();
             // Merged tasks use the saved review diff. The viewer defers a
             // refresh while reviewing and hidden tabs revalidate when opened.
             if (!changes.classList.contains('hidden')) _updateDiffViewer();
@@ -442,6 +445,7 @@ templ TaskWorkspaceScript() {
                     if (actionRevision === null || revision !== actionRevision) refreshComposerActions();
                     actionRevision = revision;
                     syncWorktree(value);
+                    if (value.merge_status === 'merged') clearChangesConflictControls();
                 }
                 renderSummary();
             }).catch(function() {}).finally(function() {
