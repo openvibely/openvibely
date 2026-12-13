@@ -1209,8 +1209,15 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 }
 
 func TestBrowserFunctional_PublicationReview(t *testing.T) {
+	for _, decision := range []models.AlertDecisionState{models.AlertDecisionPending, models.AlertDecisionApproved} {
+		t.Run(string(decision), func(t *testing.T) { testPublicationReview(t, decision) })
+	}
+}
+
+func testPublicationReview(t *testing.T, decision models.AlertDecisionState) {
+	t.Helper()
 	chrome := chatNavigationChromePath(t)
-	draft := models.Alert{ProjectID: "project", ID: "review", Title: "Review", Message: "Private evidence", Body: "Public <strong>copy</strong>\nsecond line", DecisionState: models.AlertDecisionPending, ProcessingState: models.AlertProcessingUnclaimed, Publication: &models.AlertPublication{Target: models.ChannelTarget{Platform: "email", TargetID: "team@example.org"}, Subject: "Exact subject", Account: "test account", Revision: "original", AutomationName: "Creator"}}
+	draft := models.Alert{ProjectID: "project", ID: "review", Title: "Review", Message: "Private evidence", Body: "Public <strong>copy</strong>\nsecond line", DecisionState: decision, ProcessingState: models.AlertProcessingUnclaimed, Publication: &models.AlertPublication{Target: models.ChannelTarget{Platform: "email", TargetID: "team@example.org"}, Subject: "Exact subject", Account: "test account", Revision: "original", AutomationName: "Creator"}}
 	posted := make(chan string, 2)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -1219,7 +1226,7 @@ func TestBrowserFunctional_PublicationReview(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		switch r.URL.Path {
 		case "/alerts":
-			if err := Alerts(nil, "project", []models.AlertSummary{{ID: "review", ProjectID: "project", Title: "Review", DecisionState: models.AlertDecisionPending, ProcessingState: models.AlertProcessingUnclaimed, IsPublication: true}}, 1).Render(r.Context(), w); err != nil {
+			if err := Alerts(nil, "project", []models.AlertSummary{{ID: "review", ProjectID: "project", Title: "Review", DecisionState: decision, ProcessingState: models.AlertProcessingUnclaimed, IsPublication: true}}, 1).Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
 		case "/alerts/review/details":
@@ -1227,7 +1234,7 @@ func TestBrowserFunctional_PublicationReview(t *testing.T) {
 				t.Error(err)
 			}
 		case "/alerts/review/approve":
-			posted <- r.FormValue("publication_action") + "|" + r.FormValue("publication_revision") + "|" + r.FormValue("body")
+			posted <- r.FormValue("publication_action") + "|" + r.FormValue("publication_revision") + "|" + r.FormValue("body") + "|" + r.FormValue("subject")
 			w.WriteHeader(204)
 		default:
 			http.NotFound(w, r)
@@ -1243,12 +1250,20 @@ func TestBrowserFunctional_PublicationReview(t *testing.T) {
 			b.waitFor("publication width", `String(document.querySelector('[data-alert-detail-loaded]').getBoundingClientRect().right<=window.innerWidth && document.querySelector('[data-alert-detail-loaded]').scrollWidth<=document.querySelector('[data-alert-detail-loaded]').clientWidth+1)`, "true")
 		}
 		b.click(`[data-alert-detail-loaded] details summary`)
-		b.waitFor("approval disabled while editing", `String(document.querySelector('[value=approve]').disabled)`, "true")
 		b.evaluate(`document.querySelector('[name=body]').value='replacement'`)
-		b.click(`[value=edit]`)
+		b.evaluate(`document.querySelector('[name=subject]').value='Updated subject'`)
+		if decision == models.AlertDecisionPending {
+			b.waitFor("approval disabled while editing", `String(document.querySelector('[value=approve]').disabled)`, "true")
+			b.click(`[data-alert-detail-loaded] details button[type=submit]`)
+		} else {
+			b.click(`[data-alert-detail-loaded] input[name=subject]`)
+			for _, event := range []string{"keyDown", "keyUp"} {
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": event, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"}, nil)
+			}
+		}
 		select {
 		case got := <-posted:
-			if got != "edit|original|replacement" {
+			if got != "edit|original|replacement|Updated subject" {
 				t.Fatalf("wrong edit %q", got)
 			}
 		case <-time.After(4 * time.Second):
