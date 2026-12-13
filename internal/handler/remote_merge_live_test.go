@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -99,6 +100,7 @@ func testRemoteLiveMerge(t *testing.T, mode string) {
 	own, forwarded := read(local), read(peer)
 	require.NotEmpty(t, forwarded.Merge.ConfirmationKey)
 	require.Equal(t, forwarded.Merge.ConfirmationKey, res.Header().Get("X-OpenVibely-Merge-Token"))
+	require.Equal(t, strconv.FormatInt(forwarded.Merge.MergeRevision, 10), res.Header().Get("X-OpenVibely-Merge-Revision"))
 	require.Greater(t, forwarded.Merge.MergeRevision, before)
 	require.Greater(t, checkSummary("", forwarded.Merge.ConfirmationKey), forwarded.Merge.MergeRevision)
 	if mode == "0" {

@@ -546,6 +546,7 @@ func (h *Handler) MergeTaskBranch(c echo.Context) error {
 	mode := c.Request().Header.Get("X-OpenVibely-Live-Merge")
 	if (mode == "1" || mode == "0") && out.MergeEvent != nil && out.MergeEvent.Merge != nil {
 		c.Response().Header().Set("X-OpenVibely-Merge-Token", out.MergeEvent.Merge.ConfirmationKey)
+		c.Response().Header().Set("X-OpenVibely-Merge-Revision", fmt.Sprint(out.MergeEvent.Merge.MergeRevision))
 	}
 	if out.MergePublished && mode == "1" {
 		return c.NoContent(http.StatusNoContent)

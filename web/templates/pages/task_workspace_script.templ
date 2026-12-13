@@ -444,7 +444,7 @@ templ TaskWorkspaceScript() {
                 if (requestedTitleVersion === titleVersion) applyTitle(value.title);
                 reviewComments = value.review_comments;
                 // A delayed merge can arrive during a newer follow-up summary. Keep the
-                // marker guard for unversioned events and plain HTTP acknowledgements.
+                // marker guard for events and HTTP acknowledgements from unversioned owners.
                 const lastMerge = changesContent._lastMerge;
                 const newerSummary = lastMerge?.merge_revision && value.merge_revision > lastMerge.merge_revision;
                 if ((requestedMerge === lastMerge || newerSummary) &&

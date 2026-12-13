@@ -640,21 +640,26 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                         lockMergeMenus(id);
                         window.ovChangesSplit?.renderTask(id);
                         // The source can disappear before HTMX finishes, including on a live merge.
-                        xhr.addEventListener('loadend', () => {
-                            if (pendingMerges.get(id) === xhr) finishMerge(id, xhr.status === 204);
-                        }, {once:true});
+                        xhr.addEventListener('loadend', () => completeMergeRequest(id, xhr), {once:true});
                     });
                     window.addEventListener('task-merged', event => finishMerge(event.detail.task_id, true));
                     document.addEventListener('htmx:afterRequest', function(event) {
                         if (event.detail.xhr?.status !== 204) return;
-                        const id = mergeTaskID(event.detail.requestConfig);
-                        // A broadcast or summary may already have retired this exact request.
-                        if (!id || pendingMerges.get(id) !== event.detail.xhr) return;
-                        // A later follow-up may already be mergeable by the time this POST returns.
-                        const token = event.detail.xhr.getResponseHeader('X-OpenVibely-Merge-Token');
-                        if (token && seenMerges.has(id + ':' + token)) return;
-                        window.dispatchEvent(new CustomEvent('task-merge-acknowledged', {detail:{task_id:id}}));
+                        completeMergeRequest(mergeTaskID(event.detail.requestConfig), event.detail.xhr);
                     }, true);
+                    function completeMergeRequest(id, xhr) {
+                        // A broadcast or summary may already have retired this exact request.
+                        if (!id || pendingMerges.get(id) !== xhr) return;
+                        if (xhr.status !== 204) return finishMerge(id, false);
+                        const token = xhr.getResponseHeader('X-OpenVibely-Merge-Token');
+                        const revision = Number(xhr.getResponseHeader('X-OpenVibely-Merge-Revision')) || 0;
+                        // A newer Pending summary owns the controls. Release only this POST's lock.
+                        if (!acceptMergeRevision(id, revision, token)) return finishMerge(id, false);
+                        if (!token || !seenMerges.has(id + ':' + token)) {
+                            window.dispatchEvent(new CustomEvent('task-merge-acknowledged', {detail:{task_id:id, merge_revision:revision}}));
+                        }
+                        finishMerge(id, true);
+                    }
 
                     // A merge is delivered to the subscribed project, including the
                     // window that requested it. Avoid generic task invalidation GETs.
