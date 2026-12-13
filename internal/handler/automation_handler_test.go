@@ -4258,7 +4258,7 @@ func TestAllProjectsAutomationRunToastPreservesWorkspace(t *testing.T) {
 }
 
 func TestAutomationPublicationBuilderAndHumanReview(t *testing.T) {
-	for _, change := range []string{"delete", "replace"} {
+	for _, change := range []string{"delete", "replace", "recipient", "account", "unchanged"} {
 		t.Run(change, func(t *testing.T) { testPublicationReviewLifecycle(t, change) })
 	}
 }
@@ -4344,9 +4344,22 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 		return rec.Body.String()
 	}
 	require.Contains(t, detail(), `value="retry"`)
-	if change == "delete" {
+	switch change {
+	case "recipient", "unchanged":
+		if change == "recipient" {
+			target.TargetID = "other@example.org"
+		}
+		require.NoError(t, tc.stores.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, []models.ChannelTarget{target}))
+		if change == "unchanged" {
+			require.Contains(t, detail(), `value="retry"`)
+			require.Equal(t, http.StatusOK, post("retry", pub.Revision))
+			return
+		}
+	case "account":
+		require.NoError(t, tc.stores.Settings.Set(ctx, "email_address", "other-sender@example.org"))
+	case "delete":
 		require.NoError(t, tc.handler.automationLifecycleSvc.Delete(ctx, project.ID, pub.AutomationID))
-	} else {
+	case "replace":
 		candidate.Description = "Replacement graph"
 		_, err = compiler.Save(ctx, service.AutomationSaveRequest{ProjectID: project.ID, AutomationID: pub.AutomationID, Source: "manual", CreatedVia: "web", Candidate: candidate})
 		require.NoError(t, err)

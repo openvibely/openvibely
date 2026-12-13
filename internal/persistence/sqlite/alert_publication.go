@@ -425,6 +425,17 @@ func (r *AlertRepo) BeginPublication(ctx context.Context, project, id string, b 
 	return claimed, nil
 }
 
+// PublicationReviewCurrent checks the displayed review against a consistent
+// snapshot of the automation, destination and account. Retry rechecks on write.
+func (r *AlertRepo) PublicationReviewCurrent(ctx context.Context, a *models.Alert) bool {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false
+	}
+	defer tx.Rollback()
+	return publicationCurrent(ctx, tx, a)
+}
+
 // Recheck after claim commit and the router's access checks. Never hold a
 // database transaction open during provider I/O.
 func (r *AlertRepo) PublicationStillCurrent(ctx context.Context, claimed *models.Alert) bool {

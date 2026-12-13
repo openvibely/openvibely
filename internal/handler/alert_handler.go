@@ -165,12 +165,7 @@ func (h *Handler) GetAlertDetail(c echo.Context) error {
 	if alert == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "notification not found")
 	}
-	canRetry := false
-	if alert.CanRetryPublication() && h.automationGraphSvc != nil {
-		p := alert.Publication
-		definition, _, err := h.automationGraphSvc.GetDefinition(ctx, alert.ProjectID, p.AutomationID)
-		canRetry = err == nil && definition != nil && definition.Version.ID == p.VersionID && definition.Automation.LifecycleState == models.AutomationActive
-	}
+	canRetry := h.alertSvc.CanRetryPublication(ctx, alert)
 	state := alertCardListState(currentProjectID, alertListFilter(c, h.parseCardPageRequest(c)))
 	return render(c, http.StatusOK, pages.AlertDetailWithState(*alert, state, canRetry))
 }
