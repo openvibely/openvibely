@@ -19,12 +19,13 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"merge-during-create", "merge-during-replace", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "remote-late-ack", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
+	for _, scenario := range []string{"merge-during-create", "merge-during-replace", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "local-missed-event", "remote-event-first", "remote-late-ack", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
 			id := "example"
 			target := "main"
+			localSuccess := scenario == "local-response-first" || scenario == "local-missed-event"
 			selectedConflict := strings.HasPrefix(scenario, "selected-conflict")
 			lateChanges := strings.HasPrefix(scenario, "late-changes")
 			mergeDuringReconnect := strings.HasPrefix(scenario, "merge-during-")
@@ -98,6 +99,9 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				if scenario == "peer-conflict" || selectedConflict {
 					task.MergeStatus = models.MergeStatusConflict
 					task.WorktreePath = "/tmp/task-example"
+				}
+				if scenario == "local-missed-event" && posts.Load() > 0 {
+					task.MergeTargetBranch = "main"
 				}
 				if scenario == "peer" || scenario == "reconnect-pending-target" {
 					task.MergeTargetBranch = "main"
@@ -224,14 +228,14 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					if r.Method != "POST" || r.Header.Get("X-OpenVibely-Live-Merge") != liveHeader || r.FormValue("merge_type") != "ff" {
 						t.Errorf("unexpected request: %v", r.Header)
 					}
-					if posts.Add(1) == 1 && (scenario == "card-response-first" || scenario == "details-response-first" || scenario == "local-response-first") {
+					if posts.Add(1) == 1 && (scenario == "card-response-first" || scenario == "details-response-first" || localSuccess) {
 						close(mergeStarted)
 						select {
 						case <-finishMerge:
 						case <-time.After(5 * time.Second):
 							t.Error("merge request never released")
 						}
-						if scenario != "local-response-first" {
+						if !localSuccess {
 							http.Error(w, "merge unavailable", http.StatusConflict)
 							return
 						}
@@ -570,6 +574,16 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					case <-time.After(3 * time.Second):
 						t.Fatal("merge never started")
 					}
+					if scenario == "local-missed-event" {
+						// A reconnect while the POST is pending must not unlock or rebuild the menu.
+						b.evaluate(`window.lockedPanel=document.querySelector('#worktree-info-panel');
+                            window.lockedPanel.querySelector('details').open=true;
+                            window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
+						b.waitFor("summary applied during merge", `document.querySelector('[data-worktree-target]').textContent`, "main")
+						if b.evaluate(`String(window.lockedPanel.isConnected)`) != "true" {
+							t.Error("replaced panel during merge")
+						}
+					}
 					checkComposerLocked()
 					if got := b.evaluate(`String(document.querySelectorAll('#merge-dropdown button:enabled').length)`); got != "0" {
 						t.Errorf("%s worktree actions still enabled during merge", got)
@@ -724,13 +738,26 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					expectedPosts = 1
 					b.click(`#composer-changes-action [data-changes-primary]`)
 				}
-				if scenario == "local-response-first" {
+				if localSuccess {
 					checkPendingMerge()
 					b.waitFor("204 before event", `String(window.mergeHTTP)`, "204")
 					checkComposerLocked()
 					if got := b.evaluate(`String(document.querySelectorAll('#merge-dropdown button:disabled').length)`); got != "3" {
 						t.Errorf("disabled worktree merge actions after composer success = %s, want 3", got)
 					}
+				}
+				if scenario == "local-missed-event" {
+					// The 204 arrived but the broadcast was missed. A follow-up has already
+					// brought the task back to Pending on the same worktree.
+					beforePanels := panelGets.Load()
+					merged.Store(false)
+					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
+					b.waitFor("composer ready after missed merge", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
+					checkWorktree("true|Pending Merge|3")
+					if panelGets.Load() != beforePanels {
+						t.Error("recovery fetched Worktree HTML")
+					}
+					return
 				}
 				if !remote {
 					merged.Store(true)

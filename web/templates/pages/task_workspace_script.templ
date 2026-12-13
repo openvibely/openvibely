@@ -350,7 +350,11 @@ templ TaskWorkspaceScript() {
             }
             const branch = value.worktree_branch, path = value.worktree_path;
             const status = value.merge_status;
-            if (value.has_worktree === true && (info?.dataset.mergeStatus !== status ||
+            // A missed broadcast followed by new work can leave the panel pending
+            // across a reconnect, with its actions still disabled by the old 204.
+            const staleMergeLock = status === 'pending' && window.isTaskMergePending?.(taskID) === false &&
+                info?.querySelector('#merge-dropdown [data-task-worktree-merge-action]:disabled');
+            if (value.has_worktree === true && (staleMergeLock || info?.dataset.mergeStatus !== status ||
                 info?.querySelector('[data-worktree-branch]')?.textContent !== branch ||
                 (info?.querySelector('[data-worktree-path]')?.textContent || '') !== path)) {
                 worktreeVersion++;
