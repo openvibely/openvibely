@@ -19,12 +19,16 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action"} {
+	for _, scenario := range []string{"merge-during-create", "merge-during-replace", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
 			id := "example"
 			target := "main"
+			mergeDuringReconnect := strings.HasPrefix(scenario, "merge-during-")
+			if mergeDuringReconnect {
+				target = "develop"
+			}
 			if scenario == "peer" || scenario == "reconnect-target" {
 				target = "develop"
 			}
@@ -43,9 +47,20 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			}
 			base := "/tasks/" + id
 			events := make(chan string, 8)
+			branch, path := "task/example", ""
+			if scenario == "peer-conflict" || scenario == "empty-status" || scenario == "reconnect-worktree-create" {
+				path = "/tmp/task-example"
+			}
+			if mergeDuringReconnect {
+				branch, path = "task/new", "/tmp/new"
+			}
 			event := fmt.Sprintf(`{"type":"task_merged","task_id":%q,"project_id":%q,"status":"completed","merge":{"method":"ff","target_branch":%q,"files":2,"insertions":3,"deletions":0,"token":"one"}}`, id, project.ID, target)
+			// Keep one legacy owner case without worktree identity.
+			if scenario != "empty-status-no-path" {
+				event = strings.Replace(event, `"token":"one"`, fmt.Sprintf(`"token":"one","has_worktree":true,"worktree_branch":%q,"worktree_path":%q,"worktree_summary":""`, branch, path), 1)
+			}
 			var gets, posts, menuGets, panelGets atomic.Int32
-			var merged, holdAction, targetChanged, worktreeChanged atomic.Bool
+			var merged, holdSummary, holdAction, targetChanged, worktreeChanged atomic.Bool
 			actionStarted := make(chan struct{})
 			release := make(chan struct{})
 			mergeStarted, finishMerge := make(chan struct{}), make(chan struct{})
@@ -61,6 +76,12 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					projects = nil
 				}
 				task := &models.Task{ID: id, ProjectID: project.ID, Title: "Draft", Status: models.StatusCompleted, Category: models.CategoryCompleted, WorktreeBranch: "task/example", MergeStatus: models.MergeStatusPending}
+				if mergeDuringReconnect {
+					task.WorktreePath = "/tmp/task-example"
+					if scenario == "merge-during-create" && !worktreeChanged.Load() {
+						task.WorktreeBranch, task.WorktreePath = "", ""
+					}
+				}
 				if scenario == "reconnect-target" || scenario == "reconnect-stats" {
 					task.MergeStatus = models.MergeStatusMerged
 					task.MergeTargetBranch = "main"
@@ -142,6 +163,16 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					component = components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
 				case base + "/changes/summary":
 					gets.Add(1)
+					if holdSummary.Swap(false) {
+						close(actionStarted)
+						select {
+						case <-release:
+						case <-ctx.Done():
+							return
+						case <-time.After(6 * time.Second):
+							t.Error("summary never released")
+						}
+					}
 					fmt.Fprintf(w, `{"has_worktree":%t,"worktree_branch":%q,"worktree_path":%q,"worktree_summary":%q,"files":1,"insertions":1,"deletions":0,"status":"completed","merge_status":"%s","target_branch":%q,"action_revision":"completed:%s:%s:%s"}`, task.WorktreeBranch != "" || task.WorktreePath != "", task.WorktreeBranch, task.WorktreePath, WorktreeFileSummary(stats), task.MergeStatus, task.MergeTargetBranch, task.MergeStatus, task.WorktreeBranch, task.WorktreePath)
 					return
 				case base + "/changes":
@@ -217,6 +248,31 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			}))
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+base, "live-merge", func(b *composerFocusCDP) {
+				if mergeDuringReconnect {
+					const summaries = `performance.getEntriesByType('resource').filter(e=>new URL(e.name).pathname.endsWith('/changes/summary')).length`
+					b.waitFor("initial summary", `String(!!window._sidebarSSE && `+summaries+` > 0)`, "true")
+					b.evaluate(`window.taskWorkspace.openPanel('details');'ok'`)
+					b.waitFor("initial panel", `String(!!document.querySelector('#worktree-info-panel'))`, fmt.Sprint(scenario == "merge-during-replace"))
+					before := panelGets.Load()
+					worktreeChanged.Store(true)
+					holdSummary.Store(true)
+					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
+					select {
+					case <-actionStarted:
+					case <-time.After(4 * time.Second):
+						t.Fatal("reconnect summary not requested")
+					}
+					events <- event
+					b.waitFor("merge applied", `document.querySelector('[data-change-files]')?.textContent || ""`, "2 files")
+					close(release)
+					b.waitFor("late summary", `String(`+summaries+` >= 2)`, "true")
+					b.waitFor("merged worktree", `Array.from(document.querySelectorAll('#worktree-info-panel[data-merge-status=merged] code'),el=>el.textContent).join('|')`, "task/new|develop|/tmp/new")
+					b.waitFor("merge controls", `String(!!document.querySelector('#worktree-info-panel [data-worktree-cleanup]:not([hidden])') && !document.querySelector('#merge-dropdown'))`, "true")
+					if panelGets.Load() != before {
+						t.Error("merge fetched extra panel HTML")
+					}
+					return
+				}
 				if strings.HasPrefix(scenario, "reconnect-worktree-") {
 					create := scenario == "reconnect-worktree-create"
 					const present = `String(!!document.querySelector('#worktree-info-panel [data-worktree-cleanup]:not([hidden])'))`
@@ -354,7 +410,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				if scenario == "peer-squash" {
 					b.waitFor("empty worktree summary", `String(!!window._sidebarSSE && !!document.querySelector('[data-worktree-file-summary][hidden]'))`, "true")
 					merged.Store(true)
-					events <- strings.Replace(event, `"method":"ff"`, `"method":"squash","worktree_summary":"1 file(s) changed (+1)"`, 1)
+					events <- strings.NewReplacer(`"method":"ff"`, `"method":"squash"`, `"worktree_summary":""`, `"worktree_summary":"1 file(s) changed (+1)"`).Replace(event)
 					b.waitFor("live squash summary", `document.querySelector('[data-worktree-file-summary]:not([hidden])')?.textContent || ""`, "1 file(s) changed (+1)")
 					b.waitFor("saved review count", `document.querySelector('[data-change-files]')?.textContent || ""`, "2 files")
 					return

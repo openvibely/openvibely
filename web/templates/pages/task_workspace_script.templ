@@ -387,7 +387,11 @@ templ TaskWorkspaceScript() {
             summary = Object.assign({}, summary, {files:data.merge.files, insertions:data.merge.insertions, deletions:data.merge.deletions});
             renderSummary();
             var panel = root.querySelector('#worktree-info-panel');
-            if (panel) {
+            if (data.merge.has_worktree) {
+                // A live merge supersedes in-flight reconnect summaries, including worktree identity.
+                syncWorktree({...data.merge, merge_status:'merged'});
+            } else if (panel) {
+                // Older owners only send the merge result.
                 panel.querySelectorAll('#merge-dropdown, [data-worktree-conflict-action]').forEach(action => action.remove());
                 updateWorktreeTarget(panel, data.merge.target_branch);
                 updateWorktreeStats(panel, data.merge.worktree_summary ?? (data.merge.method === 'squash' ? null : ''));
