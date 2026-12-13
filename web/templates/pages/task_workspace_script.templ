@@ -401,13 +401,13 @@ templ TaskWorkspaceScript() {
         on(window, 'task-merged', function(event) {
             var data = event.detail;
             if (data.task_id !== taskID || !root.isConnected) return;
-            changesContent._lastMerge = data.merge.token;
+            changesContent._lastMerge = data.merge;
             actionRevision = null;
             summary = data.merge;
             renderSummary();
             var panel = root.querySelector('#worktree-info-panel');
             if (data.merge.has_worktree) {
-                // A live merge supersedes in-flight reconnect summaries, including worktree identity.
+                // Apply the worktree identity immediately, even during reconnect.
                 syncWorktree({...data.merge, merge_status:'merged'});
             } else if (panel) {
                 // Older owners only send the merge result.
@@ -443,8 +443,11 @@ templ TaskWorkspaceScript() {
                 if (signal.aborted) return;
                 if (requestedTitleVersion === titleVersion) applyTitle(value.title);
                 reviewComments = value.review_comments;
-                // A concurrent merge supersedes only the Git fields of this summary.
-                if (requestedMerge === changesContent._lastMerge &&
+                // A delayed merge can arrive during a newer follow-up summary. Keep the
+                // marker guard for unversioned events and plain HTTP acknowledgements.
+                const lastMerge = changesContent._lastMerge;
+                const newerSummary = lastMerge?.merge_revision && value.merge_revision > lastMerge.merge_revision;
+                if ((requestedMerge === lastMerge || newerSummary) &&
                     window.acceptMergeRevision?.(taskID, value.merge_revision) !== false) {
                     if (value.merge_status === 'merged') confirmPendingMerge?.();
                     summary = value;

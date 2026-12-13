@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"merge-during-create", "merge-during-replace", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "local-missed-event", "remote-event-first", "remote-late-ack", "remote-recovered-late-ack", "remote-stale-event", "connecting-stale-header", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
+	for _, scenario := range []string{"merge-during-create", "merge-during-replace", "merge-during-newer-summary", "merge-during-older-summary", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "local-missed-event", "remote-event-first", "remote-late-ack", "remote-recovered-late-ack", "remote-stale-event", "connecting-stale-header", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -61,7 +61,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				branch, path = "task/new", "/tmp/new"
 			}
 			event := fmt.Sprintf(`{"type":"task_merged","task_id":%q,"project_id":%q,"status":"completed","merge":{"method":"ff","target_branch":%q,"files":2,"insertions":3,"deletions":0,"token":"one"}}`, id, project.ID, target)
-			if staleNotification {
+			if staleNotification || strings.HasSuffix(scenario, "-summary") {
 				event = strings.Replace(event, `"token":"one"`, `"token":"one","merge_revision":1000001`, 1)
 			}
 			// Keep one legacy owner case without worktree identity.
@@ -188,6 +188,14 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						}
 					}
 					revision := 0
+					if worktreeChanged.Load() {
+						switch scenario {
+						case "merge-during-newer-summary":
+							revision = 1000002
+						case "merge-during-older-summary":
+							revision = 1000000
+						}
+					}
 					if staleNotification && posts.Load() > 0 {
 						revision = 1000002
 						if task.MergeStatus == models.MergeStatusPending {
@@ -359,7 +367,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					b.evaluate(`window.taskWorkspace.openPanel('details');'ok'`)
 					const metadata = `document.querySelector('#task-breadcrumb-title').textContent+'|'+document.querySelector('[data-change-comments]')?.textContent`
 					b.waitFor("initial metadata", metadata, "Draft|1 comment")
-					b.waitFor("initial panel", `String(!!document.querySelector('#worktree-info-panel'))`, fmt.Sprint(scenario == "merge-during-replace"))
+					b.waitFor("initial panel", `String(!!document.querySelector('#worktree-info-panel'))`, fmt.Sprint(scenario != "merge-during-create"))
 					before := panelGets.Load()
 					worktreeChanged.Store(true)
 					holdSummary.Store(true)
@@ -379,6 +387,14 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					close(release)
 					b.waitFor("late summary", `String(`+summaries+` >= 2)`, "true")
 					b.waitFor("reconnected metadata", metadata, wantMetadata)
+					if scenario == "merge-during-newer-summary" {
+						// The event arrived first, but the summary already reflects a follow-up.
+						if got := b.evaluate(`document.querySelector('#worktree-info-panel').dataset.mergeStatus+'|'+document.querySelectorAll('#merge-dropdown button:enabled').length`); got != "pending|3" {
+							t.Fatalf("newer summary did not restore pending actions: %s", got)
+						}
+						b.waitFor("follow-up composer action", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
+						return
+					}
 					if got := b.evaluate(`document.querySelector('[data-change-files]').textContent`); got != "2 files" {
 						t.Errorf("late summary overwrote merged file count: %s", got)
 					}
