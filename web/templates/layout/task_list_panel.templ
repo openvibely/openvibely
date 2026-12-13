@@ -1383,14 +1383,27 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 list.innerHTML = html;
                 return list;
             }
+            function markListIconMerged(list, taskID) {
+                const icon = list.content.querySelector('[data-task-list-row="' + CSS.escape(taskID) + '"][data-task-status="completed"] [data-task-state-icon]');
+                if (!icon || icon.dataset.taskState === 'merged') return false;
+                icon.replaceWith(document.getElementById('merged-task-icon').content.cloneNode(true));
+                return true;
+            }
+            // Only protect responses already in flight. A later refresh can show new work.
+            const mergesDuringRefresh = new Map();
+            groups.addEventListener('htmx:beforeSend', function(event) {
+                if (event.detail.elt !== groups) return;
+                const xhr = event.detail.xhr;
+                mergesDuringRefresh.set(xhr, new Set());
+                xhr.addEventListener('loadend', () => mergesDuringRefresh.delete(xhr), {once:true});
+            });
             window.addEventListener('task-merged', function(event) {
+                const taskID = event.detail.task_id;
+                for (const ids of mergesDuringRefresh.values()) ids.add(taskID);
                 if (!lastListHTML) return;
                 // Mirror the live icon change without caching local search, focus or browsing state.
                 const list = parseListHTML(lastListHTML);
-                const id = CSS.escape(event.detail.task_id);
-                const icon = list.content.querySelector('[data-task-list-row="' + id + '"][data-task-status="completed"] [data-task-state-icon]');
-                if (!icon || icon.dataset.taskState === 'merged') return;
-                icon.replaceWith(document.getElementById('merged-task-icon').content.cloneNode(true));
+                if (!markListIconMerged(list, taskID)) return;
                 lastListHTML = list.innerHTML;
                 listHTMLNormalized = true;
             });
@@ -1417,11 +1430,20 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				if (e.detail.target !== groups || e.detail.elt !== groups) return;
 				if (pressing || rowDrag || rowMovePending || taskContextMenuOpen()) { e.detail.shouldSwap = false; deferredRefresh = true; return; }
                 deferredRefresh = false;
-				// Compare like serializations once after a live update, then resume raw comparisons.
+                const ids = mergesDuringRefresh.get(e.detail.xhr);
                 const html = e.detail.serverResponse;
-                const unchanged = (listHTMLNormalized ? parseListHTML(html).innerHTML : html) === lastListHTML;
-                lastListHTML = html;
-                listHTMLNormalized = false;
+                // Compare browser-serialized HTML whenever either side has a live icon update.
+                const list = (ids?.size || listHTMLNormalized) ? parseListHTML(html) : null;
+                let patched = false;
+                if (ids?.size) {
+                    for (const id of ids) {
+                        if (markListIconMerged(list, id)) patched = true;
+                    }
+                    if (patched) e.detail.serverResponse = list.innerHTML;
+                }
+                const unchanged = (listHTMLNormalized ? list.innerHTML : e.detail.serverResponse) === lastListHTML;
+                lastListHTML = e.detail.serverResponse;
+                listHTMLNormalized = patched;
                 if (unchanged) { e.detail.shouldSwap = false; return; }
                 groups.querySelectorAll('.task-list-group[data-browsing] .task-list-rows').forEach(function(rows) {
                     browseScroll[taskListGroupKey(rows.closest('.task-list-group'))] = rows.scrollTop;
