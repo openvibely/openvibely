@@ -200,9 +200,26 @@ func (h *Handler) HoldThreadInputEdit(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]string{"content": out.Content})
 }
 
-func (h *Handler) resumeInputQueue(input *models.ThreadInput) {
+func (h *Handler) resumeInputQueue(ctx context.Context, input *models.ThreadInput) {
 	if input == nil || input.InputMode != models.ThreadInputModeQueued {
 		return
+	}
+	// An edit or cancellation can wake the queue before a worker claims the original prompt.
+	// Startup recovery handles abandoned worker claims separately.
+	if input.Scope == models.ThreadInputScopeTask && input.RunExecutionID == "" {
+		task, err := h.taskRepo.GetByID(ctx, input.TaskID)
+		if err != nil {
+			applog.Infof("[handler] resume queue task=%s: %v", input.TaskID, err)
+			return
+		}
+		promote, err := h.shouldPromoteQueuedInput(ctx, task, input)
+		if err != nil {
+			applog.Infof("[handler] resume queue task=%s: checking first turn: %v", input.TaskID, err)
+			return
+		}
+		if !promote {
+			return
+		}
 	}
 	h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: input.ProjectID, TaskID: input.TaskID, IsTaskFollowup: input.Scope == models.ThreadInputScopeTask}, "")
 }
@@ -219,7 +236,7 @@ func (h *Handler) RecoverExpiredInputEdits(ctx context.Context) {
 	}
 	for _, input := range inputs {
 		if input.InputStatus == models.ThreadInputPending {
-			h.resumeInputQueue(&input)
+			h.resumeInputQueue(ctx, &input)
 		}
 	}
 }
