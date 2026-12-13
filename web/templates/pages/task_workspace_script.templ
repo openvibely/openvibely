@@ -113,7 +113,7 @@ templ TaskWorkspaceScript() {
                     var content = changes.querySelector('#changes-content');
                     if (content.querySelector('#diff-viewer')) _updateDiffViewer();
                     else if (window.htmx) htmx.ajax('GET', content.getAttribute('hx-get'), {
-                        target: content, swap: 'innerHTML'
+                        source: content, target: content, swap: 'innerHTML'
                     }).catch(function() {});
                 }
 				if (push !== false) back.focus({preventScroll:true});
@@ -288,12 +288,14 @@ templ TaskWorkspaceScript() {
             actionRevision = null;
             root.querySelectorAll('#merge-dropdown [data-task-worktree-merge-action]').forEach(button => { button.disabled = true; });
         });
-        // A merge can invalidate composer or worktree HTML while its request is in flight.
+        // A merge can invalidate composer, worktree or Changes HTML while a GET is in flight.
         var actionRequests = new WeakMap();
         var worktreeVersion = 0;
         on(root, 'htmx:beforeRequest', function(event) {
             var worktree = event.target.id === 'worktree-info-wrapper';
-            if (worktree || event.target.id === 'composer-changes-action') {
+            // Changes loads from the tab itself or its initial loading card on a direct visit.
+            var changesLoad = event.target.matches('#changes-content, #changes-content > [hx-get]');
+            if (worktree || changesLoad || event.target.id === 'composer-changes-action') {
                 actionRequests.set(event.detail.xhr, {
                     merge: lastMerge,
                     panelVersion: worktree ? worktreeVersion : null
