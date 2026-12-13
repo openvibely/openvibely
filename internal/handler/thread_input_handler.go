@@ -260,9 +260,6 @@ var actQueuedChatSteer = defineAction("chat.input.steer", ownQueuedSteer, func(h
 		expected = input.RunExecutionID
 	}
 	steering, err := h.steerOrSendQueuedInput(ctx, input, expected, func() (*models.Execution, error) {
-		if input.EmailSessionKey != "" {
-			return h.execRepo.FindLatestActiveEmailChatExecution(ctx, input.ProjectID, input.EmailSessionKey)
-		}
 		return h.execRepo.FindLatestActiveChatExecution(ctx, input.ProjectID)
 	})
 	if err != nil || steering.InputStatus == models.ThreadInputApplied {

@@ -2414,7 +2414,7 @@ func TestThreadInputRepo_ChatPromotionPreservesEmailSessions(t *testing.T) {
 			}
 			first := queue(promotedSession)
 			web, email := queue(""), queue(session)
-			// Seed a different email session with the same prior turn to test isolation.
+			// Replies keep their email metadata while following the project turn.
 			other := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID,
 				RunExecutionID: turn.ID, Content: "other reply", Source: models.TaskOriginEmail,
 				EmailFrom: "alice@example.com", EmailSessionKey: "email:alice@example.com:<other@example.com>"}
@@ -2427,7 +2427,7 @@ func TestThreadInputRepo_ChatPromotionPreservesEmailSessions(t *testing.T) {
 			secondTurn := &models.Execution{TaskID: second.ID, AgentConfigID: agent.ID, Status: models.ExecRunning, PromptSent: second.Prompt}
 			require.NoError(t, execs.Create(ctx, secondTurn))
 			laterWeb, laterEmail := queue(""), queue(otherSession)
-			remaining := []*models.ThreadInput{web, email, other, laterWeb}
+			remaining := []*models.ThreadInput{web, email, other, laterWeb, laterEmail}
 			if promotedSession != "" {
 				// Another reply to the promoted thread arrived behind a different project turn.
 				reply := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID,
@@ -2455,16 +2455,10 @@ func TestThreadInputRepo_ChatPromotionPreservesEmailSessions(t *testing.T) {
 				emailCtx = &models.EmailTaskContext{EmailFrom: first.EmailFrom, EmailSessionKey: first.EmailSessionKey}
 			}
 			require.NoError(t, repo.ClaimQueuedForChatExecution(ctx, first.ID, task, next, nil, emailCtx, nil))
-			storedOther, err := repo.GetByID(ctx, laterEmail.ID)
-			require.NoError(t, err)
-			require.Equal(t, secondTurn.ID, storedOther.RunExecutionID)
 			for _, input := range remaining {
 				stored, err := repo.GetByID(ctx, input.ID)
 				require.NoError(t, err)
-				if input == other || (input == email && promotedSession == "") {
-					require.Equal(t, turn.ID, stored.RunExecutionID)
-					continue
-				}
+				require.Equal(t, input.EmailSessionKey, stored.EmailSessionKey)
 				require.Equal(t, next.ID, stored.RunExecutionID, "source=%s", input.Source)
 				_, err = repo.ConvertQueuedToSteering(ctx, input.ID, next.ID, next.ID)
 				require.NoError(t, err)

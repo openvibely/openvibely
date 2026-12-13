@@ -551,7 +551,7 @@ func TestQueuedSteerIdleFallback(t *testing.T) {
 }
 
 func TestQueuedSteerEmailSession(t *testing.T) {
-	for _, state := range []string{"running", "idle", "busy", "superseded"} {
+	for _, state := range []string{"running", "web", "other-email", "idle", "busy", "superseded"} {
 		t.Run(state, func(t *testing.T) {
 			h, e, configs := setupTestHandler(t)
 			ctx := t.Context()
@@ -561,12 +561,16 @@ func TestQueuedSteerEmailSession(t *testing.T) {
 				task := createTask(t, h, project.ID, title, func(task *models.Task) {
 					task.Category = models.CategoryChat
 					task.Status = models.StatusRunning
-					task.CreatedVia = models.TaskOriginEmail
+					if session != "" {
+						task.CreatedVia = models.TaskOriginEmail
+					}
 					task.AgentID = &agent.ID
 				})
-				require.NoError(t, h.emailTaskContextRepo.Upsert(ctx, &models.EmailTaskContext{
-					TaskID: task.ID, EmailFrom: "alice@example.com", EmailSessionKey: session,
-				}))
+				if session != "" {
+					require.NoError(t, h.emailTaskContextRepo.Upsert(ctx, &models.EmailTaskContext{
+						TaskID: task.ID, EmailFrom: "alice@example.com", EmailSessionKey: session,
+					}))
+				}
 				return createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
 			}
 			finish := func(exec *models.Execution) {
@@ -574,18 +578,26 @@ func TestQueuedSteerEmailSession(t *testing.T) {
 				require.NoError(t, h.taskRepo.UpdateStatus(ctx, exec.TaskID, models.StatusCompleted))
 			}
 			const session = "email:alice@example.com:<first@example.com>"
-			first := start("First", session)
+			const other = "email:alice@example.com:<other@example.com>"
+			activeSession := session
+			switch state {
+			case "web", "idle":
+				activeSession = ""
+			case "other-email":
+				activeSession = other
+			}
+			first := start("First", activeSession)
 			input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID,
 				RunExecutionID: first.ID, Content: "reply", Source: models.TaskOriginEmail, EmailSessionKey: session, EmailFrom: "alice@example.com"}
 			require.NoError(t, h.threadInputRepo.CreateQueued(ctx, input))
-			if state == "busy" || state == "running" {
-				start("Other", "email:alice@example.com:<other@example.com>")
-			}
-			if state != "running" {
+			if state == "idle" || state == "busy" || state == "superseded" {
 				finish(first)
 			}
+			if state == "busy" {
+				start("Other", other)
+			}
 			if state == "superseded" {
-				finish(start("Newer", session))
+				finish(start("Newer", other))
 			}
 			var starts []string
 			h.startStreamingResponseOverride = func(p streamingResponseParams) error {
@@ -599,7 +611,7 @@ func TestQueuedSteerEmailSession(t *testing.T) {
 			stored, err := h.threadInputRepo.GetByID(ctx, input.ID)
 			require.NoError(t, err)
 			switch state {
-			case "running":
+			case "running", "web", "other-email":
 				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 				require.Equal(t, models.ThreadInputModeSteering, stored.InputMode)
 				require.Equal(t, first.ID, stored.TurnID)

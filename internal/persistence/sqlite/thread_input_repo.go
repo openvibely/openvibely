@@ -793,12 +793,10 @@ func retargetRemainingQueuedInputGuards(ctx context.Context, exec sqlExecutor, p
 	args := []interface{}{newExecutionID, promoted.Scope}
 	switch promoted.Scope {
 	case models.ThreadInputScopeChat:
-		// Match currentActiveExecutionIDForInput: only email sessions have a
-		// separate turn. All other chat inputs follow the latest project turn.
+		// Steering follows the project turn. Keep each message's reply metadata intact.
 		query += ` AND project_id = ? AND COALESCE(task_id, '') = ''
-			AND COALESCE(email_session_key, '') IN ('', ?)
 			AND ` + workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")
-		args = append(args, promoted.ProjectID, promoted.EmailSessionKey)
+		args = append(args, promoted.ProjectID)
 	case models.ThreadInputScopeTask:
 		if promoted.RunExecutionID == "" {
 			return nil
@@ -1204,13 +1202,7 @@ func checkQueueClaimGuard(ctx context.Context, tx sqlExecutor, input models.Thre
 	if input.Scope == models.ThreadInputScopeChat {
 		query = scopeWorkspaceExecutions(ctx, `SELECT e.id, e.status FROM executions e WHERE e.task_project_id = ? AND e.task_category = 'chat' ORDER BY e.started_at DESC, e.history_order DESC LIMIT 1`)
 		args = []any{input.ProjectID}
-		if input.EmailSessionKey != "" {
-			query = scopeWorkspaceExecutions(ctx, `SELECT e.id, e.status`+emailChatSessionFromSQL+latestEmailChatOrderSQL)
-			args = append(args, input.EmailSessionKey)
-		}
-		// Starting a new turn requires an idle project, even for an email
-		// whose own conversation has finished.
-		active, err := currentActiveExecutionIDForInput(ctx, tx, &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: input.ProjectID})
+		active, err := currentActiveExecutionIDForInput(ctx, tx, &input)
 		if err != nil {
 			return err
 		}
@@ -1698,11 +1690,6 @@ func currentActiveExecutionIDForInput(ctx context.Context, exec sqlExecutor, inp
 	case models.ThreadInputScopeChat:
 		if input.ProjectID == "" {
 			return "", nil
-		}
-		if input.EmailSessionKey != "" {
-			query = scopeWorkspaceExecutions(ctx, `SELECT e.id`+latestActiveEmailChatFromSQL)
-			args = []interface{}{input.ProjectID, input.EmailSessionKey}
-			break
 		}
 		query = `SELECT e.id
 			FROM executions e
