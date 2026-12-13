@@ -449,6 +449,9 @@ func (r *ProjectRepo) DeleteWithCleanupManifest(ctx context.Context, id string, 
 		  )`, &manifest.ExecutionAttachmentPaths, id); err != nil {
 		return manifest, false, fmt.Errorf("listing project execution attachments for deletion: %w", err)
 	}
+	if err = readStrings(`SELECT f.file_path FROM generated_files f WHERE f.project_id=?`, &manifest.GeneratedPreviewSources, id); err != nil {
+		return manifest, false, fmt.Errorf("listing generated previews: %w", err)
+	}
 	if err = readStrings(`
 		SELECT DISTINCT attachment_session_id
 		FROM thread_inputs owned

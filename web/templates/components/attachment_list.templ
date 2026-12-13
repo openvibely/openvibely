@@ -53,14 +53,11 @@ templ AttachmentList(attachments []models.Attachment, projectID string, taskID s
  </div>
 }
 
-// VideoAttachmentThumbnail reserves its size before metadata arrives. Seeking a
-// small distance into the clip makes WebKit decode a frame without autoplay.
-// The play icon remains usable when the browser cannot decode the video.
+// Keep the play affordance even when a server cannot decode this clip.
 templ VideoAttachmentThumbnail(downloadURL string) {
  <span class="attachment-video-thumbnail" aria-hidden="true">
-  <video muted playsinline preload="metadata" src={ templ.SafeURL(FileURLMode(downloadURL, "raw") + "#t=0.1") }
-   onloadedmetadata="if(Number.isFinite(this.duration) && this.duration > 0) this.currentTime = Math.min(0.1, this.duration / 2)"
-   onloadeddata="this.style.opacity='1'" onerror="this.style.opacity='0'"></video>
+  <img loading="lazy" decoding="async" alt="" src={ templ.SafeURL(FileURLMode(downloadURL, "thumbnail")) }
+   onerror="this.style.visibility='hidden'"/>
   <span class="attachment-video-play">▶</span>
  </span>
 }
