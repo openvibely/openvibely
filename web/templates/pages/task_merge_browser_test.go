@@ -18,7 +18,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "reconnect", "reconnect-new-changes", "late-action"} {
+	for _, scenario := range []string{"card-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "reconnect", "reconnect-new-changes", "late-action"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -106,7 +106,10 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					if r.Method != "POST" || r.Header.Get("X-OpenVibely-Live-Merge") != liveHeader || r.FormValue("merge_type") != "ff" {
 						t.Errorf("unexpected request: %v", r.Header)
 					}
-					posts.Add(1)
+					if posts.Add(1) == 1 && scenario == "card-response-first" {
+						http.Error(w, "merge unavailable", http.StatusConflict)
+						return
+					}
 					merged.Store(true)
 					if connecting {
 						close(handshake)
@@ -136,6 +139,33 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				b.evaluate(`window.mergeToasts=[];const originalToast=window.showToast;window.showToast=(message,...args)=>{mergeToasts.push(message);originalToast(message,...args)};document.querySelector('#task-message-input').value='keep draft';document.addEventListener('htmx:afterRequest',e=>{if(e.detail.requestConfig.path.includes('/worktree/merge'))window.mergeHTTP=e.detail.xhr.status});'ok'`)
 				time.Sleep(650 * time.Millisecond)
 				before := gets.Load()
+				if scenario == "card-response-first" {
+					b.evaluate(`fetch('/card').then(r=>r.text()).then(html=>document.body.insertAdjacentHTML('beforeend','<div id="kanban-board">'+html+'</div>'));'ok'`)
+					b.waitFor("card ready", `String(!!document.querySelector('#task-example [data-task-card-menu-trigger]'))`, "true")
+					const ff = `[data-menu-submenu-portaled] [data-task-id="example"][data-merge-type="ff"]`
+					openMenu := func() {
+						b.evaluate(`document.querySelector('#task-example [data-task-card-menu-trigger]').click();'ok'`)
+						b.waitFor("card menu open", `String(!!document.querySelector('[data-kanban-menu-open="true"]'))`, "true")
+						b.evaluate(`positionMenuSubmenu(document.querySelector('[data-task-card-local-submenu]'));'ok'`)
+						b.waitFor("visible fast-forward", `String(!!document.querySelector('`+ff+`')?.offsetWidth)`, "true")
+					}
+					for _, status := range []string{"409", "204"} {
+						openMenu()
+						b.evaluate(`document.querySelector('` + ff + `').click();'ok'`)
+						b.waitFor("card merge response", `String(window.mergeHTTP)`, status)
+					}
+					// Reopen the menu before delivering the successful merge event.
+					openMenu()
+					if got := b.evaluate(`document.querySelector('` + ff + `').click();String(!document.querySelector('#task-example [data-merge-endpoint="merge"]:enabled'))`); got != "true" {
+						t.Error("card still allows a second merge after 204")
+					}
+					events <- event
+					b.waitFor("merged card", `document.querySelector('#task-example').dataset.taskMerge`, "merged")
+					if posts.Load() != 2 {
+						t.Errorf("expected one failure and one retry, got %d requests", posts.Load())
+					}
+					return
+				}
 				if scenario == "late-action" {
 					holdAction.Store(true)
 					b.evaluate(`const host=document.getElementById('composer-changes-action');

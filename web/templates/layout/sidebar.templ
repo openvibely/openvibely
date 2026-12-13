@@ -620,7 +620,6 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                                 icon.replaceWith(document.getElementById('merged-task-icon').content.cloneNode(true));
                             }
                         }
-                        document.querySelectorAll('[data-task-card-merge-action][data-task-id="'+id+'"][data-merge-endpoint="merge"]').forEach(button => { button.disabled = true; });
                         if (card) window.kanbanRefresh?.();
                         window.dispatchEvent(new CustomEvent('task-merged', {detail:data}));
                         const remote = /^r-([0-9a-f]{16})-/.exec(data.project_id);
