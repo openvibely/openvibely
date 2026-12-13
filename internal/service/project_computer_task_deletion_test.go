@@ -61,8 +61,11 @@ func TestComputerTaskDeletionDoesNotBlockOtherTask(t *testing.T) {
 	defer worker.DeregisterCancelOwned(other.ID, registration)
 	tasks := NewTaskService(db.Tasks, nil, worker)
 	tasks.SetProjectComputerService(root)
-	finished := make(chan error, 1)
-	go func() { finished <- tasks.Delete(ctx, deleting.ID) }()
+	finished := make(chan bool, 1)
+	go func() {
+		deleted, _ := tasks.DeleteWithResult(ctx, deleting.ID)
+		finished <- deleted
+	}()
 	select {
 	case <-entered:
 	case <-ctx.Done():
@@ -87,7 +90,8 @@ func TestComputerTaskDeletionDoesNotBlockOtherTask(t *testing.T) {
 	// Cancel the cleanup request rather than letting it wait for the desktop.
 	cancel()
 	select {
-	case <-finished:
+	case deleted := <-finished:
+		require.True(t, deleted, "deletion committed before desktop cleanup was canceled")
 	case <-time.After(time.Second):
 		t.Fatal("cancelled deletion did not finish")
 	}
