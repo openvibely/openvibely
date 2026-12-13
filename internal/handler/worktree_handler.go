@@ -691,6 +691,11 @@ var actMergeTaskBranch = defineAction("task.merge", ownBranchMutation, func(h *H
 				Files: files, Insertions: added, Deletions: removed,
 			},
 		}
+		// Only squash can leave a branch diff: it does not integrate the task commits as ancestors.
+		if a.MergeType == "squash" {
+			stats := service.GetWorktreeFileStats(project.RepoPath, fresh.WorktreeBranch, targetBranch)
+			published.Merge.WorktreeSummary = pages.WorktreeFileSummary(stats)
+		}
 		h.broadcaster.Publish(*published)
 	}
 	return mutationOutcome{

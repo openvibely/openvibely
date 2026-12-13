@@ -11,6 +11,7 @@ import (
 
 	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
@@ -18,7 +19,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "peer-conflict", "reconnect", "reconnect-target", "reconnect-new-changes", "late-action"} {
+	for _, scenario := range []string{"late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "reconnect", "reconnect-target", "reconnect-new-changes", "late-action"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -142,7 +143,11 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 							t.Error("worktree response was never released")
 						}
 					}
-					component = WorktreeInfoPanel(task, nil)
+					var stats []service.WorktreeFileStat
+					if scenario == "peer" {
+						stats = []service.WorktreeFileStat{{Path: "example.txt", Status: "added"}}
+					}
+					component = WorktreeInfoPanel(task, stats)
 				case base + "/worktree/action-settings":
 					fmt.Fprintf(w, `{"preferences":{"mode":"local","method":"ff","local_branch":%q},"local_branches":[%q]}`, target, target)
 					return
@@ -231,6 +236,14 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				b.waitFor("live action ready", `String(!!window._sidebarSSE && !!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
 				b.evaluate(`window.mergeToasts=[];const originalToast=window.showToast;window.showToast=(message,...args)=>{mergeToasts.push(message);originalToast(message,...args)};document.querySelector('#task-message-input').value='keep draft';document.addEventListener('htmx:afterRequest',e=>{if(e.detail.requestConfig.path.includes('/worktree/merge'))window.mergeHTTP=e.detail.xhr.status});'ok'`)
 				time.Sleep(650 * time.Millisecond)
+				if scenario == "peer-squash" {
+					b.waitFor("empty worktree summary", `String(!!window._sidebarSSE && !!document.querySelector('[data-worktree-file-summary][hidden]'))`, "true")
+					merged.Store(true)
+					events <- strings.Replace(event, `"method":"ff"`, `"method":"squash","worktree_summary":"1 file(s) changed (+1)"`, 1)
+					b.waitFor("live squash summary", `document.querySelector('[data-worktree-file-summary]:not([hidden])')?.textContent || ""`, "1 file(s) changed (+1)")
+					b.waitFor("saved review count", `document.querySelector('[data-change-files]')?.textContent || ""`, "2 files")
+					return
+				}
 				before := gets.Load()
 				checkCardActions := func(wantEnabled int) {
 					t.Helper()
@@ -415,6 +428,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				if scenario == "peer" {
 					b.evaluate(`fetch('/card').then(r=>r.text()).then(html=>document.body.insertAdjacentHTML('beforeend',html));'ok'`)
 					b.waitFor("original worktree branches", displayedTarget, "task/example|main")
+					b.waitFor("initial file stats", `String(document.querySelector('#worktree-info-panel').textContent.includes('1 file(s) changed'))`, "true")
 					b.waitFor("mergeable card", `String(!!document.querySelector('#task-example [data-merge-endpoint="merge"]:enabled'))`, "true")
 					checkCardActions(4)
 				} else {
@@ -447,6 +461,9 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					t.Errorf("toast and draft: %s", got)
 				}
 				if scenario == "peer" {
+					if b.evaluate(`String(document.querySelector('#worktree-info-panel').textContent.includes('file(s) changed'))`) != "false" {
+						t.Error("worktree still displays pre-merge file stats")
+					}
 					if got := b.evaluate(displayedTarget); got != "task/example|develop" {
 						t.Errorf("worktree branches after peer merge = %q, want task/example|develop", got)
 					}
