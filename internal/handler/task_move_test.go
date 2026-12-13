@@ -305,11 +305,17 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	packageData, err := os.ReadFile(archive)
 	require.NoError(t, err)
 	token := generateSessionID()
-	_, err = actStageTaskMove(owner, ctx, stageUploadArgs{ProjectID: imported.ProjectID, Token: token, Name: "move.zip", Data: packageData})
+	incoming := taskMoveImportArgs{ProjectID: imported.ProjectID, TaskID: imported.ID, Token: token, TransferID: result.TransferID, Data: packageData}
+	_, importLease, releaseImport, err := owner.reserveExpiringMove(ctx, incoming.reservation())
+	require.NoError(t, err)
+	incoming.Lease = importLease
+	_, err = actStageTaskMove(owner, ctx, incoming)
 	require.NoError(t, err)
 	newWork := filepath.Join(imported.WorktreePath, "after-import.txt")
 	require.NoError(t, os.WriteFile(newWork, []byte("keep this work"), 0600))
-	ack, err := actImportTaskMove(owner, ctx, taskMoveImportArgs{ProjectID: imported.ProjectID, Token: token, TransferID: result.TransferID})
+	incoming.Data = nil
+	ack, err := actImportTaskMove(owner, ctx, incoming)
+	releaseImport()
 	require.NoError(t, err)
 	require.Equal(t, imported.ID, ack.TaskID)
 	preservedImportWork, err := os.ReadFile(newWork)
@@ -545,17 +551,21 @@ func TestTaskMoveUploadLimit(t *testing.T) {
 	t.Cleanup(func() { uploadsDir = previousUploads })
 	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
 	project := createProject(t, h, "Transfer upload limit")
-	args := stageUploadArgs{ProjectID: project.ID, Token: generateSessionID(), Name: "move.zip", Data: []byte("x")}
-	_, err := actStageTaskMove(h, ctx, args)
+	args := taskMoveImportArgs{ProjectID: project.ID, TaskID: generateSessionID(), Token: generateSessionID(), Data: []byte("x")}
+	_, lease, release, err := h.reserveExpiringMove(ctx, args.reservation())
 	require.NoError(t, err)
-	path, err := stagedUploadPath(project.ID, args.Token, args.Name)
+	defer release()
+	args.Lease = lease
+	_, err = actStageTaskMove(h, ctx, args)
+	require.NoError(t, err)
+	path, err := stagedUploadPath(project.ID, args.Token, "move.zip")
 	require.NoError(t, err)
 	// Sparse files exercise chunk offsets at both limits without a 100 MB fixture.
 	require.NoError(t, os.Truncate(path, 25<<20))
 	args.Offset = 25 << 20
 	_, err = actStageTaskMove(h, ctx, args)
 	require.NoError(t, err, "task transfers must cross the ordinary attachment limit")
-	_, err = actStageUpload(h, ctx, args)
+	_, err = actStageUpload(h, ctx, stageUploadArgs{ProjectID: args.ProjectID, Token: args.Token, Name: "move.zip", Data: args.Data, Offset: args.Offset})
 	require.ErrorContains(t, err, "request body too large", "ordinary uploads retain their 25 MB limit, even for move.zip")
 	require.NoError(t, os.Truncate(path, taskMoveLimit-1))
 	args.Offset = taskMoveLimit - 1
@@ -956,7 +966,7 @@ func TestTaskMoveLeaseExpiry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := &Handler{}
 		id := "source"
-		first, err := h.acquireMove(id, taskMoveTTL)
+		first, err := h.acquireMove(id, "", taskMoveTTL)
 		require.NoError(t, err)
 		a := taskMoveArgs{TaskID: id, Lease: first}
 		time.Sleep(taskMoveTTL * 2 / 3)
@@ -969,10 +979,10 @@ func TestTaskMoveLeaseExpiry(t *testing.T) {
 		require.NoError(t, err)
 		time.Sleep(taskMoveTTL)
 		synctest.Wait()
-		_, err = h.acquireMove(id, taskMoveTTL)
+		_, err = h.acquireMove(id, "", taskMoveTTL)
 		require.Error(t, err, "in-flight source operation still owns the task")
 		unpin()
-		second, err := h.acquireMove(id, taskMoveTTL)
+		second, err := h.acquireMove(id, "", taskMoveTTL)
 		require.NoError(t, err)
 		require.NotEqual(t, first, second)
 		_, err = h.lockMoveLease(a)
@@ -990,19 +1000,40 @@ func TestTaskMoveDeleteAbandonedImport(t *testing.T) {
 	imported, err := env.h.taskRepo.ImportTaskMove(env.ctx, snapshot)
 	require.NoError(t, err)
 	ref := TaskRef{TaskID: imported.TaskID, ProjectID: env.project.ID}
-	env.h.taskTransfers.Store(ref.TaskID, struct{}{})
-	_, res := runAction[string](t, env.h, env.ctx, "task.delete", ref)
-	require.Equal(t, "status:409", res.Code)
-	env.h.taskTransfers.Delete(ref.TaskID)
+	// A retry has reserved the destination but has not started the import yet.
+	retry := taskMoveImportArgs{ProjectID: ref.ProjectID, TaskID: ref.TaskID, TransferID: snapshot.TransferID, Token: generateSessionID()}
+	previous := uploadsDir
+	uploadsDir = t.TempDir()
+	t.Cleanup(func() { uploadsDir = previous })
+	func() {
+		ctx, lease, release, err := env.h.reserveExpiringMove(env.ctx, retry.reservation())
+		require.NoError(t, err)
+		defer release()
+		retry.Lease = lease
+		_, res := runAction[string](t, env.h, env.ctx, "task.delete", ref)
+		require.Equal(t, "status:409", res.Code, "delete before first chunk")
+		retry.Data = []byte("partial archive")
+		_, err = actStageTaskMove(env.h, ctx, retry)
+		require.NoError(t, err)
+		_, res = runAction[string](t, env.h, env.ctx, "task.delete", ref)
+		require.Equal(t, "status:409", res.Code, "delete between chunks")
+	}()
 	move, err := env.h.taskRepo.GetTaskMove(env.ctx, ref.TaskID)
 	require.NoError(t, err)
 	require.Equal(t, "receiving", move.State)
-	_, res = runAction[string](t, env.h, env.ctx, "task.delete", ref)
+	_, res := runAction[string](t, env.h, env.ctx, "task.delete", ref)
 	requireOK(t, res)
 	require.Nil(t, env.reload(t, ref.TaskID))
 	move, err = env.h.taskRepo.GetTaskMove(env.ctx, ref.TaskID)
 	require.NoError(t, err)
 	require.Nil(t, move)
+	// Late traffic from the released attempt cannot restore the deleted task.
+	retry.Offset = int64(len(retry.Data))
+	_, err = actStageTaskMove(env.h, env.ctx, retry)
+	require.ErrorContains(t, err, "Transfer expired")
+	_, err = actImportTaskMove(env.h, env.ctx, retry)
+	require.ErrorContains(t, err, "Transfer expired")
+	require.Nil(t, env.reload(t, ref.TaskID))
 }
 
 func TestTaskMoveDeleteCleansArchiveAfterAttachmentFailure(t *testing.T) {

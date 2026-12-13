@@ -26,16 +26,17 @@ import (
 )
 
 // Transfer archives have a separate limit from ordinary attachments.
-var actStageTaskMove = defineAction("task.move.stage", func(h *Handler, ctx context.Context, a stageUploadArgs) (string, authz.Permission, error) {
-	return editProject(h, ctx, a.ProjectID)
-}, func(h *Handler, ctx context.Context, a stageUploadArgs) (struct{}, error) {
-	if a.TaskID != "" || a.Name != "move.zip" {
-		return struct{}{}, statusErr(http.StatusBadRequest, "invalid task transfer upload")
+var actStageTaskMove = defineAction("task.move.stage", importMoveOwner, func(h *Handler, ctx context.Context, a taskMoveImportArgs) (struct{}, error) {
+	unpin, err := h.pinMove(a.reservation())
+	if err != nil {
+		return struct{}{}, err
 	}
-	return stageUploadChunk(a, taskMoveLimit)
+	defer unpin()
+	return stageUploadChunk(stageUploadArgs{ProjectID: a.ProjectID, Token: a.Token, Name: "move.zip", Offset: a.Offset, Data: a.Data}, taskMoveLimit)
 })
 
 type taskMoveArgs struct {
+	ImportProjectID    string
 	Lease              string `remote:"raw"`
 	TaskID             string
 	Destination        string   `remote:"raw"`
@@ -50,16 +51,32 @@ type taskMoveExport struct {
 	Size   int64
 }
 type taskMoveImportArgs struct {
+	TaskID     string `remote:"raw"`
+	Lease      string `remote:"raw"`
+	Offset     int64
+	Data       []byte `remote:"raw"`
 	ProjectID  string
 	Token      string
 	TransferID string `remote:"raw"`
 }
+
+func (a taskMoveImportArgs) reservation() taskMoveArgs {
+	return taskMoveArgs{TaskID: a.TaskID, ImportProjectID: a.ProjectID, Lease: a.Lease}
+}
+
+func importMoveOwner(h *Handler, ctx context.Context, a taskMoveImportArgs) (string, authz.Permission, error) {
+	return editProject(h, ctx, a.ProjectID)
+}
+
 type taskMoveResult struct {
 	TaskID     string `json:"task_id"`
 	TransferID string `json:"transfer_id" remote:"raw"`
 }
 
 func taskMoveOwner(h *Handler, ctx context.Context, a taskMoveArgs) (string, authz.Permission, error) {
+	if a.ImportProjectID != "" {
+		return "", "", statusErr(http.StatusBadRequest, "Expected a source reservation")
+	}
 	return h.taskActionOwner(ctx, a.TaskID, authz.Edit)
 }
 func taskMovePath(id string) (string, error) {
@@ -233,9 +250,12 @@ var actAcknowledgeTaskMove = defineAction("task.move.acknowledge", taskMoveOwner
 	return struct{}{}, h.taskRepo.AcknowledgeTaskMoveImport(ctx, a.TaskID, a.TransferID)
 })
 
-var actImportTaskMove = defineAction("task.move.import", func(h *Handler, ctx context.Context, a taskMoveImportArgs) (string, authz.Permission, error) {
-	return editProject(h, ctx, a.ProjectID)
-}, func(h *Handler, ctx context.Context, a taskMoveImportArgs) (taskMoveResult, error) {
+var actImportTaskMove = defineAction("task.move.import", importMoveOwner, func(h *Handler, ctx context.Context, a taskMoveImportArgs) (taskMoveResult, error) {
+	unpin, err := h.pinMove(a.reservation())
+	if err != nil {
+		return taskMoveResult{}, err
+	}
+	defer unpin()
 	h.taskMoveMu.Lock()
 	defer h.taskMoveMu.Unlock()
 	result, err := h.importTaskMove(ctx, a)
@@ -484,7 +504,7 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	if err = json.Unmarshal(metadata, &s); err != nil {
 		return result, err
 	}
-	if !remoteid.IsEntityID(s.Task.ID) {
+	if !remoteid.IsEntityID(s.Task.ID) || s.Task.ID != a.TaskID {
 		return result, fmt.Errorf("Invalid task identity")
 	}
 	if s.TransferID != a.TransferID {
@@ -500,12 +520,6 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	if repokey.Normalize(s.RepoURL) == "" || repokey.Normalize(s.RepoURL) != repokey.For(project.RepoURL, project.RepoPath) {
 		return result, fmt.Errorf("Transfer repository does not match the destination project")
 	}
-	// Reserve the destination until both the database import and checkout
-	// restoration finish. On failure, explicit Delete can discard the receipt.
-	if _, busy := h.taskTransfers.LoadOrStore(s.Task.ID, struct{}{}); busy {
-		return result, statusErr(http.StatusConflict, "A task transfer or deletion is in progress")
-	}
-	defer h.taskTransfers.Delete(s.Task.ID)
 	s.Task.ProjectID = a.ProjectID
 	destDir, err := filepath.Abs(filepath.Join(uploadsDir, "task-move-files", s.TransferID))
 	if err != nil {
@@ -692,6 +706,16 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
+	// Protect any incomplete copy throughout the retry, including staging.
+	stage = "destination-reservation"
+	_, localID, _ := remoteid.Split(taskID)
+	incoming := taskMoveImportArgs{ProjectID: copied.ProjectID, TaskID: localID, Token: generateSessionID()}
+	ctx, destinationLease, releaseDestination, err := h.reserveExpiringMove(ctx, incoming.reservation())
+	if err != nil {
+		return taskMoveResult{}, actionHTTPError(err)
+	}
+	defer releaseDestination()
+	incoming.Lease = destinationLease
 	stage = "destination-history"
 	known, err := negotiateTaskMoveHistory(ctx, func(offset int) ([]string, error) {
 		return actTaskMoveKnownCommits(h, ctx, taskMoveHistoryArgs{ProjectID: copied.ProjectID, Branch: task.WorktreeBranch, Offset: offset})
@@ -711,7 +735,7 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 	}
 	transferID = exported.Move.ID
 	stage = "upload"
-	token := generateSessionID()
+	incoming.TransferID = transferID
 	for offset := int64(0); offset < exported.Size; {
 		data, e := actReadTaskMove(h, ctx, taskMoveArgs{TaskID: taskID, Lease: lease, TransferID: exported.Move.ID, Offset: offset})
 		if e != nil {
@@ -720,14 +744,16 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 		if len(data) == 0 {
 			return taskMoveResult{}, echo.NewHTTPError(502, "Transfer interrupted; retry the server switch")
 		}
-		_, e = actStageTaskMove(h, ctx, stageUploadArgs{ProjectID: copied.ProjectID, Token: token, Name: "move.zip", Offset: offset, Data: data})
+		chunk := incoming
+		chunk.Offset, chunk.Data = offset, data
+		_, e = actStageTaskMove(h, ctx, chunk)
 		if e != nil {
 			return taskMoveResult{}, actionHTTPError(e)
 		}
 		offset += int64(len(data))
 	}
 	stage = "import-acknowledgement"
-	imported, err := actImportTaskMove(h, ctx, taskMoveImportArgs{ProjectID: copied.ProjectID, Token: token, TransferID: exported.Move.ID})
+	imported, err := actImportTaskMove(h, ctx, incoming)
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
