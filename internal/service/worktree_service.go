@@ -1374,6 +1374,12 @@ func (ws *WorktreeService) mergeBranchLocked(ctx context.Context, task *models.T
 		targetBranch = GetDefaultBranch(repoDir)
 	}
 
+	if mergeType == "squash" {
+		if err := validateSquashBranch(ctx, task, repoDir, targetBranch); err != nil {
+			return &MergeResult{ErrorMessage: err.Error()}, err
+		}
+	}
+
 	// First, commit any uncommitted changes in the worktree for merge modes
 	// that create a merge/squash commit. Fast-forward task-worktree merges must
 	// reject dirty worktrees so the rebase and ref update operate on committed
@@ -1407,14 +1413,8 @@ func (ws *WorktreeService) mergeBranchLocked(ctx context.Context, task *models.T
 		return ws.fastForwardTaskWorktreeToTarget(ctx, task, repoDir, targetBranch)
 	}
 
-	var stagedBeforeSquash map[string]bool
 	if mergeType == "squash" {
-		var err error
-		stagedBeforeSquash, err = StagedPaths(repoDir)
-		if err != nil {
-			_ = ws.taskRepo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusFailed)
-			return &MergeResult{ErrorMessage: fmt.Sprintf("checking staged files before squash: %s", err.Error())}, fmt.Errorf("checking staged files before squash: %w", err)
-		}
+		return ws.squashTaskBranch(ctx, task, repoDir, targetBranch)
 	}
 
 	// Checkout target branch in the main repo
@@ -1431,8 +1431,6 @@ func (ws *WorktreeService) mergeBranchLocked(ctx context.Context, task *models.T
 	switch mergeType {
 	case "ff":
 		mergeArgs = []string{"merge", "--ff-only", task.WorktreeBranch}
-	case "squash":
-		mergeArgs = []string{"merge", "--squash", task.WorktreeBranch}
 	default:
 		mergeArgs = []string{"merge", "--no-ff", "-m", fmt.Sprintf("Merge task: %s", task.Title), task.WorktreeBranch}
 	}
@@ -1445,23 +1443,6 @@ func (ws *WorktreeService) mergeBranchLocked(ctx context.Context, task *models.T
 		// Check if it's a conflict
 		conflictFiles := detectConflicts(repoDir)
 		if len(conflictFiles) > 0 {
-			if mergeType == "squash" {
-				// A squash conflict has no MERGE_HEAD, so advertising `git merge
-				// --abort` would strand the recovery UI. Restore only paths added by
-				// this squash attempt, preserving unrelated pre-existing staged work,
-				// and return a retryable conflict state instead.
-				squashPaths, pathErr := SquashMergePaths(repoDir, stagedBeforeSquash)
-				if pathErr == nil {
-					squashPaths = appendUniquePaths(squashPaths, conflictFiles...)
-					pathErr = ResetSquashMergeChanges(repoDir, squashPaths)
-				}
-				if pathErr == nil {
-					mergeErrMsg := strings.TrimSpace(string(mergeOut))
-					ws.recordMergeConflict(ctx, task, false)
-					return &MergeResult{ErrorMessage: mergeErrMsg}, fmt.Errorf("squash merge conflicted and was restored: %w", mergeErr)
-				}
-				applog.Infof("[worktree] failed to restore squash conflict for task %s: %v", task.ID, pathErr)
-			}
 			ws.recordMergeConflict(ctx, task, true)
 			return &MergeResult{
 				ConflictFiles: conflictFiles,
@@ -1474,31 +1455,6 @@ func (ws *WorktreeService) mergeBranchLocked(ctx context.Context, task *models.T
 		}
 		_ = ws.taskRepo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusFailed)
 		return &MergeResult{ErrorMessage: mergeErrMsg}, fmt.Errorf("merge failed: %w", mergeErr)
-	}
-
-	// For squash merge, commit only the paths introduced by the squash result.
-	// This allows unrelated user-staged changes to remain staged without being
-	// accidentally included in the app-created squash commit.
-	if mergeType == "squash" {
-		squashPaths, pathErr := SquashMergePaths(repoDir, stagedBeforeSquash)
-		if pathErr != nil {
-			_ = ws.taskRepo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusFailed)
-			return &MergeResult{ErrorMessage: fmt.Sprintf("checking squash merge paths: %s", pathErr.Error())}, fmt.Errorf("checking squash merge paths: %w", pathErr)
-		}
-		commitArgs := append([]string{"commit", "-m", fmt.Sprintf("Squash merge task: %s", task.Title), "--only", "--"}, squashPaths...)
-		commitCmd := gitidentity.Command(ctx, commitArgs...)
-		commitCmd.Dir = repoDir
-		if out, err := commitCmd.CombinedOutput(); err != nil {
-			commitErrMsg := strings.TrimSpace(string(out))
-			if commitErrMsg == "" {
-				commitErrMsg = err.Error()
-			}
-			if resetErr := ResetSquashMergeChanges(repoDir, squashPaths); resetErr != nil {
-				commitErrMsg = fmt.Sprintf("%s; additionally failed to restore squash merge changes: %v", commitErrMsg, resetErr)
-			}
-			_ = ws.taskRepo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusFailed)
-			return &MergeResult{ErrorMessage: fmt.Sprintf("squash commit failed: %s", commitErrMsg)}, fmt.Errorf("squash commit failed: %w", err)
-		}
 	}
 
 	// Get merge commit hash
@@ -1699,11 +1655,15 @@ func (ws *WorktreeService) fastForwardTaskWorktreeToTarget(ctx context.Context, 
 		ws.recordTaskCommitRange(ctx, task, task.WorktreePath, oldTarget, newTask)
 	}
 
+	return ws.advanceTarget(ctx, task, repoDir, targetBranch, oldTarget, newTask, "refs/heads/"+task.WorktreeBranch)
+}
+
+func (ws *WorktreeService) advanceTarget(ctx context.Context, task *models.Task, repoDir, targetBranch, oldTarget, newTask string, mergeSource ...string) (*MergeResult, error) {
 	if targetWorktree, err := findWorktreeForBranch(repoDir, targetBranch); err != nil {
 		_ = ws.taskRepo.UpdateMergeStatus(ctx, task.ID, models.MergeStatusFailed)
 		return &MergeResult{ErrorMessage: err.Error()}, fmt.Errorf("finding target worktree: %w", err)
 	} else if targetWorktree != "" {
-		mergeOut, mergeErr := gitOutput(targetWorktree, "merge", "--ff-only", "refs/heads/"+task.WorktreeBranch)
+		mergeOut, mergeErr := gitOutput(targetWorktree, append([]string{"merge", "--ff-only"}, mergeSource...)...)
 		if mergeErr != nil {
 			mergeErrMsg := strings.TrimSpace(string(mergeOut))
 			if mergeErrMsg == "" {
@@ -1812,24 +1772,6 @@ func StagedPaths(repoDir string) (map[string]bool, error) {
 		paths[path] = true
 	}
 	return paths, nil
-}
-
-func SquashMergePaths(repoDir string, stagedBefore map[string]bool) ([]string, error) {
-	stagedAfter, err := StagedPaths(repoDir)
-	if err != nil {
-		return nil, err
-	}
-	var changed []string
-	for path := range stagedAfter {
-		if stagedBefore[path] {
-			continue
-		}
-		changed = append(changed, path)
-	}
-	if len(changed) == 0 {
-		return nil, fmt.Errorf("squash merge produced no staged changes")
-	}
-	return changed, nil
 }
 
 func appendUniquePaths(paths []string, additions ...string) []string {
