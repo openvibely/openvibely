@@ -470,16 +470,13 @@
  const video=file.media_type.startsWith('video/');
  link.removeAttribute('data-file-preview');link.dataset.imageGalleryItem='';link.dataset.imageName=file.file_name;link.dataset.mediaKind=video?'video':'image';
  (link.closest('.chat-markdown')||link.parentElement).dataset.imageGalleryGroup='';
- const preview=document.createElement(video?'video':'img');
+ const preview=document.createElement('img');
  preview.style.cssText='max-width:100%;max-height:400px;object-fit:contain';
  if(video){
-  // As in VideoAttachmentThumbnail, seek to decode a still on WebKit.
-  // Keep the gallery URL unchanged so playback starts at the beginning.
-  preview.muted=true;preview.playsInline=true;preview.preload='metadata';
-  preview.onloadedmetadata=()=>{
-   if(Number.isFinite(preview.duration)&&preview.duration>0)preview.currentTime=Math.min(0.1,preview.duration/2);
-  };
-  const source=new URL(mode(url,'raw'));source.hash='t=0.1';preview.src=source.href;
+  preview.alt='';preview.loading='lazy';preview.decoding='async';
+  preview.style.display='block';preview.style.minWidth='48px';preview.style.minHeight='48px';
+  preview.onerror=()=>{preview.style.visibility='hidden'};
+  preview.src=mode(url,'thumbnail');
   const frame=document.createElement('span'),play=document.createElement('span');
   frame.setAttribute('aria-hidden','true');frame.style.cssText='display:block;position:relative;width:fit-content;max-width:100%';
   // Keep the link text stable for prepareStream's identity check.
