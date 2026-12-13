@@ -69,3 +69,17 @@ func TestPageDeletionThumbnailCleanupAfterCommit(t *testing.T) {
 	require.NoFileExists(t, poster)
 	require.FileExists(t, sharedPoster)
 }
+
+func TestThumbnailCleanupIndexedLookups(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	capture := explainAttachmentCleanupQueryPlan(t, db, captureTaskPreviewPathsSQL, `["task"]`)
+	references := explainAttachmentCleanupQueryPlan(t, db, unreferencedPreviewPathsSQL, `["clip.mp4"]`)
+	for table, owner := range map[string]string{
+		"task_attachments": "task_id",
+		"chat_attachments": "execution_id",
+		"generated_files":  "execution_id",
+	} {
+		require.Regexp(t, `SEARCH `+table+` USING .*INDEX .*\(`+owner+`=\?`, capture)
+		require.Regexp(t, `SEARCH `+table+` USING .*INDEX .*\(file_path=\?`, references)
+	}
+}

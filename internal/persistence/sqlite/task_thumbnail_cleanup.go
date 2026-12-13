@@ -18,6 +18,12 @@ type deletedTaskPreviews struct {
 	paths []string
 }
 
+const captureTaskPreviewPathsSQL = `WITH removed AS (SELECT value AS id FROM json_each(?)),
+ removed_executions AS (SELECT id FROM executions WHERE task_id IN removed)
+ SELECT file_path FROM task_attachments WHERE task_id IN removed
+ UNION SELECT file_path FROM chat_attachments WHERE execution_id IN removed_executions
+ UNION SELECT file_path FROM generated_files WHERE execution_id IN removed_executions`
+
 // Capture paths before the foreign-key cascades run in the same transaction.
 func (p *deletedTaskPreviews) capture(ctx context.Context, tx sqlExecutor, ids []string) error {
 	if len(ids) == 0 {
@@ -27,13 +33,15 @@ func (p *deletedTaskPreviews) capture(ctx context.Context, tx sqlExecutor, ids [
 	if err != nil {
 		return err
 	}
-	p.paths, err = queryPreviewStrings(ctx, tx, `WITH removed AS (SELECT value AS id FROM json_each(?)),
- removed_executions AS (SELECT id FROM executions WHERE task_id IN removed)
- SELECT file_path FROM task_attachments WHERE task_id IN removed
- UNION SELECT file_path FROM chat_attachments WHERE execution_id IN removed_executions
- UNION SELECT file_path FROM generated_files WHERE execution_id IN removed_executions`, string(encoded))
+	p.paths, err = queryPreviewStrings(ctx, tx, captureTaskPreviewPathsSQL, string(encoded))
 	return err
 }
+
+const unreferencedPreviewPathsSQL = `
+ SELECT candidate.value FROM json_each(?) AS candidate
+ WHERE NOT EXISTS (SELECT 1 FROM task_attachments WHERE file_path = candidate.value)
+   AND NOT EXISTS (SELECT 1 FROM chat_attachments WHERE file_path = candidate.value)
+   AND NOT EXISTS (SELECT 1 FROM generated_files WHERE file_path = candidate.value)`
 
 // Check references after the delete, including tasks retained by an automation.
 func (p *deletedTaskPreviews) keepUnreferenced(ctx context.Context, tx sqlExecutor) error {
@@ -44,10 +52,7 @@ func (p *deletedTaskPreviews) keepUnreferenced(ctx context.Context, tx sqlExecut
 	if err != nil {
 		return err
 	}
-	p.paths, err = queryPreviewStrings(ctx, tx, `SELECT value FROM json_each(?)
- EXCEPT SELECT file_path FROM task_attachments
- EXCEPT SELECT file_path FROM chat_attachments
- EXCEPT SELECT file_path FROM generated_files`, string(paths))
+	p.paths, err = queryPreviewStrings(ctx, tx, unreferencedPreviewPathsSQL, string(paths))
 	return err
 }
 
