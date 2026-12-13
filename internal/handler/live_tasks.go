@@ -157,6 +157,12 @@ func (h *Handler) projectTasks(ctx context.Context, scope string, sorts taskSort
 // the list. A change during a read schedules another pass, so a slow remote
 // cannot deliver an old snapshot after its replacement or block chat traffic.
 func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(liveFrame) bool) {
+	if server, remote := remoteid.ServerOf(cmd.ProjectID); remote || models.IsAggregateProject(cmd.ProjectID) {
+		if hub := h.remoteHub(); hub != nil && !cmd.LocalOnly {
+			unwatch := hub.WatchReconcile(principalUserID(ctx), server, cmd.changed)
+			defer unwatch()
+		}
+	}
 	var last taskProjection
 	var seq uint64
 	pending := map[string]events.TaskEvent{}

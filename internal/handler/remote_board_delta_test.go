@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
@@ -141,4 +142,40 @@ func TestRemoteBoardDeltaSharedProject(t *testing.T) {
 	})
 	require.NoError(t, owner.taskRepo.Delete(ctx, remoteTask.ID))
 	require.Equal(t, map[string]string{localTask.ID: "local"}, list(t))
+}
+
+func TestRemoteBoardReconcileAfterMissedRename(t *testing.T) {
+	h, e := setupHubHandler(t)
+	h.broadcaster = events.NewBroadcaster()
+	h.remoteHub().OnTask = h.broadcaster.Publish
+	srv, _, owner := fakeRemoteOV(t, "secret")
+	// Separate the live feed from the store so the rename has no ordinary event.
+	owner.broadcaster = events.NewBroadcaster()
+	project := createProject(t, owner, "Target")
+	other := createProject(t, owner, "Other")
+	task := createTask(t, owner, project.ID, "first title")
+	createTask(t, owner, project.ID, "unchanged")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Peer"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
+	require.Equal(t, http.StatusOK, rec.Code)
+	sid := savedServerID(t, h)
+	require.Eventually(t, func() bool { return owner.broadcaster.SubscriberCount() > 0 }, 5*time.Second, 20*time.Millisecond)
+	_, next := watchTaskState(t, h, remoteid.ID(sid, project.ID))
+	_, all := watchTaskState(t, h, models.AllProjectsID)
+	id := remoteid.ID(sid, task.ID)
+	require.Equal(t, "first title", next().Tasks[id].Title)
+	require.Equal(t, "first title", all().Tasks[id].Title)
+	task.Title = "second title"
+	require.NoError(t, owner.taskRepo.Update(context.Background(), task))
+	// File events cannot invalidate a task view. Overflowing the peer queue
+	// must recover the missed rename through the socket-wide reconcile frame.
+	for range 5000 {
+		owner.broadcaster.Publish(events.TaskEvent{Type: events.TaskFilesChanged, ProjectID: other.ID})
+	}
+	for _, read := range []func() taskPatch{next, all} {
+		patch := read()
+		require.False(t, patch.Snapshot)
+		require.Len(t, patch.Tasks, 1)
+		require.Equal(t, "second title", patch.Tasks[id].Title)
+	}
 }

@@ -57,10 +57,11 @@ type Hub struct {
 	OnChange           func(userID, serverID string)
 	OnProjectionChange func(userID, serverID string)
 
-	mu     sync.Mutex
-	conns  map[connKey]*Conn
-	closed bool
-	wg     sync.WaitGroup
+	mu             sync.Mutex
+	conns          map[connKey]*Conn
+	reconcileViews map[chan<- struct{}]connKey
+	closed         bool
+	wg             sync.WaitGroup
 }
 
 // Connect replaces any socket for the user and server. onExpired runs when the
@@ -469,7 +470,39 @@ func (c *Conn) disconnected() {
 	}
 }
 
+// WatchReconcile registers a task reader's buffered invalidation channel. An
+// empty serverID covers aggregate views that can include multiple peers.
+func (h *Hub) WatchReconcile(userID, serverID string, changed chan<- struct{}) func() {
+	h.mu.Lock()
+	if h.reconcileViews == nil {
+		h.reconcileViews = make(map[chan<- struct{}]connKey)
+	}
+	h.reconcileViews[changed] = connKey{userID, serverID}
+	h.mu.Unlock()
+	return func() {
+		h.mu.Lock()
+		delete(h.reconcileViews, changed)
+		h.mu.Unlock()
+	}
+}
+
 func (c *Conn) dispatch(f Frame) {
+	if f.ID == "" && f.Event == "reconcile" {
+		// Loss is socket-wide. Wake local readers without relaying the signal
+		// to peers or discarding the versions used for incremental board reads.
+		c.hub.mu.Lock()
+		defer c.hub.mu.Unlock()
+		for changed, scope := range c.hub.reconcileViews {
+			if scope.userID != c.userID || (scope.serverID != "" && scope.serverID != c.serverID) {
+				continue
+			}
+			select {
+			case changed <- struct{}{}:
+			default:
+			}
+		}
+		return
+	}
 	if f.ID == "" && (f.Event == "repository_projects" || f.Event == "repository_project_changes") {
 		c.projectUpdates.Lock()
 		defer c.projectUpdates.Unlock()
