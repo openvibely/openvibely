@@ -324,6 +324,38 @@ func TestPublicationDeletionCancelsOutstandingWork(t *testing.T) {
 	require.Zero(t, counts[binding("review").NodeID].Waiting)
 	require.Zero(t, counts[binding("publish").NodeID].Failed)
 
+	t.Run("retry then edit and delete", func(t *testing.T) {
+		id := draft(true)
+		checkLive := func(failed, waiting int) {
+			t.Helper()
+			counts, _, _, err := h.stores.Automations.LiveNodeCounts(ctx, project, d.Automation.ID, d.Version.ID, time.Now().Add(-time.Hour))
+			require.NoError(t, err)
+			require.EqualValues(t, failed, counts[binding("publish").NodeID].Failed)
+			require.EqualValues(t, waiting, counts[binding("review").NodeID].Waiting)
+		}
+		for attempt := 1; attempt <= 2; attempt++ {
+			require.NoError(t, svc.deliverPublications(ctx, nil, project, inbox))
+			checkLive(1, 0)
+			a, err := svc.GetByID(ctx, project, id)
+			require.NoError(t, err)
+			require.NoError(t, svc.ReviewPublication(ctx, project, id, a.Publication.Revision, "retry", "", ""))
+			checkLive(0, 0)
+			positions, err := h.stores.Fixtures.CountMatchingPositions(ctx, storefixture.PositionMatch{WorkItemKey: "alert:" + id, NodeID: inbox.NodeID, State: "active"})
+			require.NoError(t, err)
+			require.Equal(t, 1, positions)
+			queued, err := svc.GetByID(ctx, project, id)
+			require.NoError(t, err)
+			require.Equal(t, a.Publication.Attempts, queued.Publication.Attempts)
+		}
+		a, err := svc.GetByID(ctx, project, id)
+		require.NoError(t, err)
+		require.NoError(t, svc.ReviewPublication(ctx, project, id, a.Publication.Revision, "edit", "updated", "subject"))
+		checkLive(0, 1)
+		require.NoError(t, svc.Delete(ctx, project, id))
+		checkLive(0, 0)
+		check(id, "cancelled")
+	})
+
 	inFlight := draft(true)
 	store, err := svc.publications()
 	require.NoError(t, err)
