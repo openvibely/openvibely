@@ -452,6 +452,9 @@ func appendAlertListPredicates(query string, args []any, filter models.AlertList
 		}
 		return alias + "." + name
 	}
+	if filter.ImplementationInboxOnly {
+		query += ` AND ` + column("publication_json") + ` IS NULL`
+	}
 	if filter.DecisionState != "" {
 		query += ` AND ` + column("decision_state") + ` = ?`
 		args = append(args, filter.DecisionState)

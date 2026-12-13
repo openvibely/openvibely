@@ -144,6 +144,7 @@ func (s *AlertService) ListFilteredSummariesForRuntime(ctx context.Context, proj
 		return items, err
 	}
 	filter.AutomationInboxBindings = bindings
+	filter.ImplementationInboxOnly = true
 	return s.alertRepo.ListFilteredSummaries(ctx, projectID, filter)
 }
 

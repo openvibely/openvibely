@@ -543,3 +543,56 @@ func TestPublicationMatching(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, models.AlertProcessingFailed, current.ProcessingState)
 }
+
+func TestPublicationAndImplementationInboxIsolation(t *testing.T) {
+	ctx := t.Context()
+	h := newAutomationSaveStoreHarness(t, "Mixed approvals")
+	project := h.project.ID
+	target := models.ChannelTarget{ID: "news", ProjectID: project, Platform: "email", Name: "news", TargetKind: "email", TargetID: "team@example.org"}
+	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
+	c := scheduledPublication()
+	publicationTargetForTask(c, "schedule").Config["destination"] = target.ID
+	impl := customNativeMailboxCandidate("Implementation")
+	c.Nodes = append(c.Nodes, impl.Nodes...)
+	c.Edges = append(c.Edges, impl.Edges...)
+	saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: project, Source: "manual", CreatedVia: "web", Candidate: c})
+	require.NoError(t, err)
+	d := saved.Definition
+	binding := func(key string) models.AutomationBinding {
+		return models.AutomationBinding{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: automationNodeByKey(t, d, key).ID}
+	}
+	bound := func(key string) context.Context {
+		return WithAutomationContext(ctx, models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{binding(key)}})
+	}
+	svc := NewAlertService(h.stores.Alerts, nil)
+	propose := func(key string) *models.Alert {
+		task := automationResourceID(t, d, key, "task")
+		a, err := svc.CreateActionable(bound(key), &models.Alert{ProjectID: project, SourceTaskID: &task, Title: key, Body: "Proposal"})
+		require.NoError(t, err)
+		return a
+	}
+	human := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	work := propose("custom_producer")
+	require.NoError(t, svc.SetDecision(human, project, work.ID, models.AlertDecisionApproved))
+	post := propose("schedule")
+	require.NotNil(t, post.Publication)
+	require.NoError(t, svc.ReviewPublication(human, project, post.ID, post.Publication.Revision, "approve", "", ""))
+	linked := false
+	filter := models.AlertListFilter{DecisionState: models.AlertDecisionApproved, ProcessingState: models.AlertProcessingUnclaimed, ImplementationTaskLinked: &linked}
+	all, err := svc.ListSummariesPage(ctx, project, filter)
+	require.NoError(t, err)
+	require.Len(t, all, 2)
+	history, err := svc.ListExistingAutomationNotificationSummariesForRuntime(bound("schedule"), project, filter)
+	require.NoError(t, err)
+	require.Len(t, history, 2)
+	store, err := svc.publications()
+	require.NoError(t, err)
+	ids, err := store.ReadyPublications(ctx, project, binding("inbox"))
+	require.NoError(t, err)
+	require.Equal(t, []string{post.ID}, ids)
+	items, err := svc.ListFilteredSummariesForRuntime(bound("custom_approved_inbox"), project, filter)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	require.Equal(t, work.ID, items[0].ID)
+}
