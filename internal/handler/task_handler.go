@@ -1383,6 +1383,9 @@ func (h *Handler) resolveTaskMergeActionState(ctx context.Context, task *models.
 }
 
 type taskChangesWorktreeState struct {
+	// Gob omits empty strings. Distinguish a cleared count from an older owner.
+	HasWorktreeSummary    bool
+	WorktreeSummary       string
 	UseWorktreeContent    bool
 	DiffOutput            string
 	FileStats             []service.WorktreeFileStat
@@ -1472,6 +1475,10 @@ func (h *Handler) resolveTaskMergeEligibility(ctx context.Context, task *models.
 // execution diffs. Endpoint handlers remain responsible only for request
 // parsing, review/PR loading, and rendering their specific fragments.
 func (h *Handler) resolveTaskChangesWorktreeState(ctx context.Context, task *models.Task) taskChangesWorktreeState {
+	return h.taskChangesState(ctx, task, false)
+}
+
+func (h *Handler) taskChangesState(ctx context.Context, task *models.Task, includeWorktreeSummary bool) taskChangesWorktreeState {
 	var state taskChangesWorktreeState
 	if task == nil {
 		return state
@@ -1497,6 +1504,18 @@ func (h *Handler) resolveTaskChangesWorktreeState(ctx context.Context, task *mod
 	}
 
 	mergeState := h.resolveTaskMergeActionState(ctx, task)
+	if includeWorktreeSummary {
+		// The Worktree panel compares committed branches only. The review below
+		// may include uncommitted edits or a saved diff from before integration.
+		state.HasWorktreeSummary = true
+		if task.WorktreeBranch != "" && project != nil && project.RepoPath != "" {
+			target := task.MergeTargetBranch
+			if target == "" {
+				target = service.GetDefaultBranchContext(ctx, project.RepoPath)
+			}
+			state.WorktreeSummary = pages.WorktreeFileSummary(service.GetWorktreeFileStats(project.RepoPath, task.WorktreeBranch, target))
+		}
+	}
 	if !mergeState.UseWorktreeContent {
 		state.DiffOutput = preservedDiff()
 		return state
@@ -1674,19 +1693,24 @@ func (h *Handler) GetTaskChangesSummary(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	files, insertions, deletions := diffCounts(h.resolveTaskChangesDiffOutput(ctx, task))
+	state := h.taskChangesState(ctx, task, true)
+	files, insertions, deletions := diffCounts(state.DiffOutput)
 	metrics, err := h.execRepo.GetTaskExecutionMetrics(ctx, task.ID)
 	if err != nil {
 		return err
 	}
-	return c.JSON(http.StatusOK, map[string]any{
+	summary := map[string]any{
 		"title": task.Title, "files": files, "insertions": insertions, "deletions": deletions,
 		"review_comments": len(h.loadTaskReviewComments(ctx, task.ID)),
 		"merge_status":    task.MergeStatus,
 		"target_branch":   task.MergeTargetBranch,
 		"action_revision": fmt.Sprintf("%s:%s:%s:%s", task.Status, task.MergeStatus, task.WorktreeBranch, task.WorktreePath),
 		"status":          task.Status, "duration": components.FormatDuration(metrics.LatestDurationMs),
-	})
+	}
+	if state.HasWorktreeSummary {
+		summary["worktree_summary"] = state.WorktreeSummary
+	}
+	return c.JSON(http.StatusOK, summary)
 }
 
 // GetTaskChanges returns just the changes tab content for fresh updates when switching tabs.
