@@ -139,6 +139,12 @@ func loadPublicationTarget(ctx context.Context, c sqlExecutor, a *models.Alert, 
 	if err != nil {
 		return err
 	}
+	if err := models.ValidateChannelThreadID(t.Platform, t.ThreadID); err != nil {
+		if mode == "matching" {
+			return errNoReplyTarget
+		}
+		return err
+	}
 	p.Target = t
 	rows, err := c.QueryContext(ctx, `SELECT key,value FROM app_settings
         WHERE substr(key,1,length(?)+1)=? || '_' AND (key GLOB '*token*' OR key GLOB '*secret*' OR key GLOB '*account*'

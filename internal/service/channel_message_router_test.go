@@ -288,6 +288,24 @@ func TestChannelMessageRouter_SendDirectTargetDoesNotRequireSavedOrExplicitPolic
 	require.True(t, sawDiscord)
 }
 
+func TestChannelMessageRouter_RejectsNonpositiveTelegramTopics(t *testing.T) {
+	for _, topic := range []string{"0", "-1", "00"} {
+		t.Run(topic, func(t *testing.T) {
+			ctx, env, _, _, _, _, _, project, router, _, telegram, _, _ := setupChannelMessageRouterTest(t)
+			dest := models.ChannelTarget{ID: "legacy", ProjectID: project.ID, Platform: "telegram", TargetID: "-100123", Name: "topic", ThreadID: topic, Home: true}
+			_, err := NormalizeOutboundChannelTarget(dest)
+			require.ErrorContains(t, err, "must be positive")
+			require.NoError(t, env.Fixtures.SeedChannelTarget(ctx, dest))
+			for _, target := range []string{"telegram", "telegram:#topic", "telegram:-100123:" + topic} {
+				result := router.Send(ctx, project.ID, SendMessageRequest{Target: target, Message: "test"})
+				require.False(t, result.OK)
+				require.Contains(t, result.Error, "must be positive")
+			}
+			require.Zero(t, telegram.chatID)
+		})
+	}
+}
+
 func TestNormalizeOutboundChannelTargetDefaultsAndSharedValidation(t *testing.T) {
 	tests := []struct {
 		name       string

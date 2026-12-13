@@ -478,9 +478,21 @@ func TestPublicationMatching(t *testing.T) {
 		{ID: "thread", ProjectID: project, Platform: "slack", TargetKind: "channel", Name: "thread", TargetID: "C123", ThreadID: "123.456"},
 		{ID: "channel", ProjectID: project, Platform: "slack", TargetKind: "channel", Name: "broad", TargetID: "C123", Home: true},
 		{ID: "recipient", ProjectID: project, Platform: "email", TargetKind: "email", Name: "recipient", TargetID: "team@example.org"},
+		{ID: "zero", ProjectID: project, Platform: "telegram", TargetKind: "chat", Name: "zero", TargetID: "-100123", ThreadID: "0"},
+		{ID: "negative", ProjectID: project, Platform: "telegram", TargetKind: "chat", Name: "negative", TargetID: "-100123", ThreadID: "-1"},
 	}
 	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, targets))
-	for _, a := range []*models.Alert{before, propose("slack", "channel", "C123", ""), propose("slack", "channel", "C123", "123.457"), propose("slack", "user", "C123", "123.456"), propose("other", "channel", "C123", "123.456"), propose("slack", "channel", "C124", "123.456"), propose("", "", "", "")} {
+	for _, a := range []*models.Alert{
+		before,
+		propose("telegram", "chat", "-100123", "0"),
+		propose("telegram", "chat", "-100123", "-1"),
+		propose("slack", "channel", "C123", ""),
+		propose("slack", "channel", "C123", "123.457"),
+		propose("slack", "user", "C123", "123.456"),
+		propose("other", "channel", "C123", "123.456"),
+		propose("slack", "channel", "C124", "123.456"),
+		propose("", "", "", ""),
+	} {
 		require.True(t, a.ManualResponse())
 		require.Equal(t, models.AlertDecisionNotRequired, a.DecisionState)
 		require.Error(t, svc.SetDecision(human, project, a.ID, models.AlertDecisionApproved))
