@@ -535,6 +535,13 @@ func (h *Handler) SetLifecycleRepo(repo persistence.LifecycleStore) {
 // SetWorktreeService sets the worktree service for git worktree management.
 func (h *Handler) SetWorktreeService(svc *service.WorktreeService) {
 	h.worktreeSvc = svc
+	if svc != nil {
+		svc.SetAutoMergeHandler(func(ctx context.Context, taskID, repoDir, target string) {
+			if _, err := h.publishTaskMerge(ctx, taskID, repoDir, "merge", target); err != nil {
+				applog.Infof("[worktree] failed to publish automatic merge for task %s: %v", taskID, err)
+			}
+		})
+	}
 }
 
 // SetTaskPullRequestRepo sets the task pull request repo for task PR records.

@@ -72,6 +72,7 @@ type WorktreeService struct {
 	settingsRepo persistence.SettingsStore
 	llmSvc       *LLMService
 	taskGoalSvc  *TaskGoalService
+	onAutoMerge  func(ctx context.Context, taskID, repoDir, targetBranch string)
 }
 
 // repositoryMutationLeases is process-wide because handler, worker, and
@@ -95,6 +96,11 @@ func (ws *WorktreeService) SetLLMService(llmSvc *LLMService) {
 // SetTaskGoalService enables lease-held goal-state validation for goal-triggered merges.
 func (ws *WorktreeService) SetTaskGoalService(taskGoalSvc *TaskGoalService) {
 	ws.taskGoalSvc = taskGoalSvc
+}
+
+// SetAutoMergeHandler registers the owner notification for verified automatic merges.
+func (ws *WorktreeService) SetAutoMergeHandler(handler func(ctx context.Context, taskID, repoDir, targetBranch string)) {
+	ws.onAutoMerge = handler
 }
 
 // slugify creates a branch-name-safe slug from a string.
@@ -3165,11 +3171,19 @@ func (ws *WorktreeService) reconcileVerifiedMergedTask(ctx context.Context, task
 		if err != nil || project == nil || project.RepoPath != repoDir {
 			return fmt.Errorf("%w: project repository changed", ErrMergeEligibilityChanged)
 		}
-		if !ws.isBranchTipMergedIntoTarget(repoDir, fresh.WorktreeBranch, fresh.MergeTargetBranch) {
+		target := fresh.MergeTargetBranch
+		if target == "" {
+			target = GetDefaultBranch(repoDir)
+		}
+		if !ws.isBranchTipMergedIntoTarget(repoDir, fresh.WorktreeBranch, target) {
 			return fmt.Errorf("%w: task branch is not merged", ErrMergeEligibilityChanged)
 		}
 		if err := ws.taskRepo.UpdateMergeStatus(ctx, taskID, models.MergeStatusMerged); err != nil {
 			return err
+		}
+		// Publish the final worktree state even when optional cleanup fails.
+		if ws.onAutoMerge != nil {
+			defer ws.onAutoMerge(ctx, taskID, repoDir, target)
 		}
 		if ws.GetCleanupPolicy(ctx) != "after_merge" {
 			return nil
