@@ -125,6 +125,9 @@ func TestTaskMoveRetirementRequiresConfirmedTransfer(t *testing.T) {
 	repo := NewTaskRepo(db, nil)
 	task := &models.Task{ProjectID: "default", Title: "Retirement", Category: models.CategoryCompleted, Status: models.StatusCompleted}
 	require.NoError(t, repo.Create(ctx, task))
+	poster := generatedPoster(t, db, task)
+	var canceled []string
+	repo.SetThumbnailCanceler(func(ids ...string) { canceled = append(canceled, ids...) })
 	move, err := repo.BeginTaskMove(ctx, task.ID, "cloud")
 	require.NoError(t, err)
 	require.Error(t, repo.RetireTaskMove(ctx, task.ID, move.ID))
@@ -132,7 +135,11 @@ func TestTaskMoveRetirementRequiresConfirmedTransfer(t *testing.T) {
 	require.ErrorContains(t, err, "transfer is not finished")
 	require.NoError(t, repo.FinishTaskMove(ctx, task.ID, move.ID, task.ID))
 	require.Error(t, repo.RetireTaskMove(ctx, task.ID, persistence.NewID()))
+	require.Empty(t, canceled)
+	require.FileExists(t, poster)
 	require.NoError(t, repo.RetireTaskMove(ctx, task.ID, move.ID))
+	require.Equal(t, []string{task.ID}, canceled)
+	require.NoFileExists(t, poster)
 	gone, err := repo.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Nil(t, gone)
