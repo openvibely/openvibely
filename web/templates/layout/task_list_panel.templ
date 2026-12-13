@@ -1384,11 +1384,18 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 list.innerHTML = html;
                 return list;
             }
-            function setListIcon(container, taskID, state) {
-                const icon = container.querySelector('[data-task-list-row="' + CSS.escape(taskID) + '"][data-task-status="completed"] [data-task-state-icon]');
-                if (!icon || icon.dataset.taskState === state) return false;
+            function setListIcon(container, taskID, {state, status}) {
+                const row = container.querySelector('[data-task-list-row="' + CSS.escape(taskID) + '"]');
+                if (!row) return false;
+                // A merge alone does not imply execution finished. Only correct a stale
+                // Running row when the owner explicitly confirmed completion.
+                const completed = status === 'completed' && row.dataset.taskStatus === 'running';
+                if (completed) row.dataset.taskStatus = status;
+                if (row.dataset.taskStatus !== 'completed') return false;
+                const icon = row.querySelector('[data-task-state-icon]');
+                if (!icon || icon.dataset.taskState === state) return completed;
                 if (state === 'completed' && icon.dataset.taskState !== 'merged') return false;
-                if (container === groups) delete icon.closest('[data-task-list-row]').dataset.taskMerge;
+                if (container === groups && state === 'completed') delete row.dataset.taskMerge;
                 icon.replaceWith(document.getElementById(state + '-task-icon').content.cloneNode(true));
                 return true;
             }
@@ -1400,20 +1407,26 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 iconsDuringRefresh.set(xhr, new Map());
                 xhr.addEventListener('loadend', () => iconsDuringRefresh.delete(xhr), {once:true});
             });
-            function rememberListIcon(taskID, state) {
-                for (const icons of iconsDuringRefresh.values()) icons.set(taskID, state);
+            function rememberListIcon(taskID, update) {
+                for (const icons of iconsDuringRefresh.values()) icons.set(taskID, update);
                 if (!lastListHTML) return;
                 // Mirror the live icon change without caching local search, focus or browsing state.
                 const list = parseListHTML(lastListHTML);
-                if (!setListIcon(list.content, taskID, state)) return;
+                if (!setListIcon(list.content, taskID, update)) return;
                 lastListHTML = list.innerHTML;
                 listHTMLNormalized = true;
             }
-            window.addEventListener('task-merged', event => rememberListIcon(event.detail.task_id, 'merged'));
+            window.addEventListener('task-merged', function(event) {
+                const {task_id: taskID, status} = event.detail;
+                const update = {state: 'merged', status};
+                setListIcon(groups, taskID, update);
+                rememberListIcon(taskID, update);
+            });
             window.restorePendingTaskIcon = function(taskID) {
                 // The row may still be arriving in the first sidebar response.
-                if (setListIcon(groups, taskID, 'completed') || iconsDuringRefresh.size) {
-                    rememberListIcon(taskID, 'completed');
+                const update = {state: 'completed'};
+                if (setListIcon(groups, taskID, update) || iconsDuringRefresh.size) {
+                    rememberListIcon(taskID, update);
                 }
             };
 			groups.addEventListener('pointerdown', function() { pressing = true; });
@@ -1445,8 +1458,8 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 const list = (icons?.size || listHTMLNormalized) ? parseListHTML(html) : null;
                 let patched = false;
                 if (icons?.size) {
-                    for (const [id, state] of icons) {
-                        if (setListIcon(list.content, id, state)) patched = true;
+                    for (const [id, update] of icons) {
+                        if (setListIcon(list.content, id, update)) patched = true;
                     }
                     if (patched) e.detail.serverResponse = list.innerHTML;
                 }
