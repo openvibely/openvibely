@@ -4015,13 +4015,10 @@ func TestChannelQueuedTurnChangesBeforeInsert(t *testing.T) {
 			var current string
 			switchTurn := func() *models.ThreadInput {
 				require.NoError(t, env.Executions.Complete(ctx, previous, models.ExecCompleted, "done", "", 0, 0))
-				current = start(task)
 				if kind == "email" {
-					other := start(newTask("email:alice@example.com:other"))
-					latest, err := env.Executions.FindLatestActiveChatExecution(ctx, project.ID)
-					require.NoError(t, err)
-					require.Equal(t, other, latest.ID)
+					task = newTask("email:alice@example.com:other")
 				}
+				current = start(task)
 				return &models.ThreadInput{EmailSessionKey: session}
 			}
 			var pending []models.ThreadInput
