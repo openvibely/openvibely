@@ -347,6 +347,7 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 				HasAttachments: queued.AttachmentSessionID != "",
 			})
 		}
+		h.promoteChatIfIdleAfterInsert(ctx, queued)
 		return threadSendResult{Queued: queued, Message: message}, nil
 	}
 	// Create a task record for the chat message (required for execution tracking)

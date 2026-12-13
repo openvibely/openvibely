@@ -9167,3 +9167,53 @@ func TestQueuedSteerChatTurnChangesBeforeInsert(t *testing.T) {
 	require.Len(t, rows, 1)
 	require.Equal(t, next.ID, rows[0].RunExecutionID)
 }
+
+func TestQueuedTurnFinishesBeforeInsert(t *testing.T) {
+	for _, chat := range []bool{false, true} {
+		t.Run(fmt.Sprintf("chat=%t", chat), func(t *testing.T) {
+			h, e, agents := setupTestHandler(t)
+			ctx := t.Context()
+			agent := createAgent(t, agents)
+			project := createProject(t, h, "Turn finishes")
+			task := createTask(t, h, project.ID, "First turn", func(task *models.Task) {
+				task.Status = models.StatusRunning
+				task.AgentID = &agent.ID
+				if chat {
+					task.Category = models.CategoryChat
+				}
+			})
+			first := createExec(t, h, task.ID, agent.ID)
+			starts := make(chan streamingResponseParams, 2)
+			h.startStreamingResponseOverride = func(p streamingResponseParams) error {
+				if p.updateWorkDone != nil {
+					p.updateWorkDone()
+				}
+				starts <- p
+				return nil
+			}
+			completed := streamingResponseParams{ProjectID: project.ID, TaskID: task.ID, IsTaskFollowup: !chat}
+			h.threadInputRepo = beforeQueueInsertStore{h.threadInputRepo, func(input *models.ThreadInput) {
+				require.Equal(t, first.ID, input.RunExecutionID)
+				require.NoError(t, h.execRepo.Complete(ctx, first.ID, models.ExecCompleted, "done", "", 0, 0))
+				require.NoError(t, h.taskRepo.UpdateStatus(ctx, task.ID, models.StatusCompleted))
+				// Finish the normal promotion check while the queue is still empty.
+				h.startNextQueuedTurnAfter(ctx, completed, "")
+			}}
+			endpoint := "/tasks/" + task.ID + "/thread"
+			if chat {
+				endpoint = "/chat/send?project_id=" + project.ID
+			}
+			response := postForm(e, endpoint, url.Values{"message": {"start me once"}, "agent_id": {agent.ID}})
+			assertCode(t, response, http.StatusOK)
+			select {
+			case started := <-starts:
+				require.Equal(t, "start me once", started.Message)
+				require.NotEqual(t, first.ID, started.ExecID)
+				h.startNextQueuedTurnAfter(ctx, completed, "")
+				require.Empty(t, starts)
+			case <-time.After(2 * time.Second):
+				t.Fatal("message was left queued after the turn finished")
+			}
+		})
+	}
+}
