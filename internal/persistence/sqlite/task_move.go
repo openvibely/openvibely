@@ -301,7 +301,8 @@ func (r *TaskRepo) ClaimTaskMoveFollowup(ctx context.Context, taskID, transferID
 // RetireTaskMove removes the source only after the destination has confirmed
 // receipt. Keep its worktree on disk; ordinary cleanup may remove it later.
 func (r *TaskRepo) RetireTaskMove(ctx context.Context, taskID, transferID string) error {
-	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+	var previews deletedTaskPreviews
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		var project string
 		if err := tx.QueryRowContext(ctx, `SELECT t.project_id FROM tasks t JOIN task_moves m ON m.task_id=t.id WHERE t.id=? AND m.id=? AND m.state='moved'`, taskID, transferID).Scan(&project); err != nil {
 			return err
@@ -312,9 +313,12 @@ func (r *TaskRepo) RetireTaskMove(ctx context.Context, taskID, transferID string
 		if _, err := tx.ExecContext(ctx, `DELETE FROM task_moves WHERE task_id=? AND id=?`, taskID, transferID); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE id=?`, taskID)
-		return err
+		return previews.deleteTasks(ctx, tx, []string{taskID})
 	})
+	if err == nil {
+		r.afterCommit(previews)
+	}
+	return err
 }
 
 // AcknowledgeTaskMoveImport discards the retry receipt once the source confirms

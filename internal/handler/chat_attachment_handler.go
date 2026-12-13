@@ -339,7 +339,7 @@ func (h *Handler) DownloadChatAttachment(c echo.Context) error {
 	}
 
 	applog.Infof("[handler] DownloadChatAttachment serving file=%s", attachment.FileName)
-	return serveFile(c, h.sourceFor(fileKindChatAttachment, attachment.ID, currentProjectID, attachment.FilePath), attachment.FileName)
+	return h.serveStoredFile(c, fileReadArgs{Kind: fileKindChatAttachment, ID: attachment.ID, ProjectID: currentProjectID}, storedFile{path: attachment.FilePath, name: attachment.FileName, media: attachment.MediaType, execution: attachment.ExecutionID})
 }
 
 // DeleteChatAttachment handles deleting a chat attachment
@@ -388,6 +388,8 @@ var actDeleteChatAttachment = defineAction("chat.attachment.delete", func(h *Han
 	// Delete file from disk
 	if err := os.Remove(attachment.FilePath); err != nil {
 		applog.Infof("[handler] DeleteChatAttachment error deleting file: %v (continuing)", err)
+	} else {
+		filecontent.RemoveVideoThumbnail(attachment.FilePath)
 	}
 
 	applog.Infof("[handler] DeleteChatAttachment success id=%s", attachmentID)

@@ -152,6 +152,10 @@ The full environment-variable reference now lives in [`docs/environment.md`](./d
 
 For broader operator guidance, see <a href="https://docs.openvibely.ai/configuration" target="_blank" rel="noopener noreferrer">Configuration</a>, <a href="https://docs.openvibely.ai/authentication" target="_blank" rel="noopener noreferrer">Authentication</a>, and <a href="https://docs.openvibely.ai/deployment" target="_blank" rel="noopener noreferrer">Deployment</a>.
 
+### Video thumbnails
+
+The server that stores a video saves a JPEG in `.ov-thumbnails` beside the original on the first preview request. Remote previews require an updated server. Install FFmpeg on the server for the video formats you use. The Docker image includes `ffmpeg-free`. macOS and Windows can also use their native thumbnail tools. If a decoder is unavailable, the play button still works for browser-supported videos.
+
 ## UI User Guides
 
 The published documentation at <a href="https://docs.openvibely.ai" target="_blank" rel="noopener noreferrer">docs.openvibely.ai</a> is the canonical user guide.

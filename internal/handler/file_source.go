@@ -136,35 +136,35 @@ func (r *remoteFileReader) Seek(offset int64, whence int) (int64, error) {
 
 func (r *remoteFileReader) Close() error { return nil }
 
-// storedFilePath resolves a file row on this server, scoped to its project.
-func (h *Handler) storedFilePath(ctx context.Context, a fileReadArgs) (string, error) {
+// storedFile resolves a file row on this server, scoped to its project.
+func (h *Handler) storedFile(ctx context.Context, a fileReadArgs) (storedFile, error) {
 	notFound := statusErr(http.StatusNotFound, "file not found")
 	switch a.Kind {
 	case fileKindPending:
 		session, name, ok := strings.Cut(a.ID, "/")
 		if !ok || !isValidPendingAttachmentSessionID(session) || name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") {
-			return "", notFound
+			return storedFile{}, notFound
 		}
-		return filepath.Join(uploadsDir, "chat", "pending", session, name), nil
+		return storedFile{path: filepath.Join(uploadsDir, "chat", "pending", session, name)}, nil
 	case fileKindAttachment:
 		if row, err := h.attachmentRepo.GetByIDForProject(ctx, a.ID, a.ProjectID); err == nil && row != nil {
-			return row.FilePath, nil
+			return storedFile{path: row.FilePath, name: row.FileName, media: row.MediaType, task: row.TaskID}, nil
 		}
 	case fileKindChatAttachment:
 		if row, err := h.chatAttachmentRepo.GetByIDForProject(ctx, a.ID, a.ProjectID); err == nil && row != nil {
-			return row.FilePath, nil
+			return storedFile{path: row.FilePath, name: row.FileName, media: row.MediaType, execution: row.ExecutionID}, nil
 		}
 	case fileKindGenerated:
 		if row, err := h.attachmentRepo.GeneratedFile(ctx, a.ID, a.ProjectID); err == nil && row != nil {
-			return row.FilePath, nil
+			return storedFile{path: row.FilePath, name: row.FileName, media: row.MediaType, execution: row.ExecutionID}, nil
 		}
 	}
-	return "", notFound
+	return storedFile{}, notFound
 }
 
 func init() {
 	registerAction("file.read", func(h *Handler, ctx context.Context, a fileReadArgs) (string, authz.Permission, error) {
-		if _, err := h.storedFilePath(ctx, a); err != nil {
+		if _, err := h.storedFile(ctx, a); err != nil {
 			return "", "", err
 		}
 		if a.Kind == fileKindPending {
@@ -177,11 +177,11 @@ func init() {
 		}
 		return a.ProjectID, authz.View, nil
 	}, func(h *Handler, ctx context.Context, a fileReadArgs) (fileChunk, error) {
-		path, err := h.storedFilePath(ctx, a)
+		file, err := h.storedFile(ctx, a)
 		if err != nil {
 			return fileChunk{}, err
 		}
-		f, err := localFile(path)(ctx)
+		f, err := localFile(file.path)(ctx)
 		if err != nil {
 			return fileChunk{}, statusErr(http.StatusNotFound, "file not found")
 		}
