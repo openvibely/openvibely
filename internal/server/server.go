@@ -736,6 +736,11 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	taskGoalSvc := service.NewTaskGoalService(taskGoalRepo, taskRepo, broadcaster)
 	taskGoalSvc.SetProjectAuthorization(projectAccessSvc, cfg.AuthMode == auth.AuthModeDisabled)
 	taskSvc := service.NewTaskService(taskRepo, attachmentRepo, workerSvc)
+	for _, store := range []any{localStores.Tasks, localStores.Automations, localStores.PagePlugins} {
+		if owner, ok := store.(interface{ SetThumbnailCanceler(func(...string)) }); ok {
+			owner.SetThumbnailCanceler(taskSvc.CancelVideoThumbnails)
+		}
+	}
 	projectSvc.SetTaskService(taskSvc)
 	taskSvc.SetDeletionUploadsDir(filepath.Join(cfg.AppDataDir, "uploads"))
 	taskSvc.SetAgentRepo(agentRepo)

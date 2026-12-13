@@ -189,6 +189,7 @@ var taskReferenceSelectColumns = fmt.Sprintf(`t.id, t.project_id, t.title, t.cat
 					WHERE d.task_id = t.id AND d.execution_id IS NULL AND d.status IN ('pending', 'processing', 'submitted')) AS automation_capacity_queued`, BoardPromptPreviewCodePoints)
 
 type TaskRepo struct {
+	thumbnailCleanup
 	db          *sql.DB
 	broadcaster *events.Broadcaster
 	executions  *ExecutionRepo
