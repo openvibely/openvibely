@@ -456,9 +456,27 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.waitFor("explorer loads final partial page", `String(document.querySelectorAll('[data-explorer-path]').length===352)`, "true")
 		b.evaluate(`var input=document.querySelector('.explorer-search');input.value='extra349';input.dispatchEvent(new Event('input'));'search unloaded file'`)
 		b.waitFor("search beyond old limit", `String(document.querySelectorAll('[data-explorer-path]').length===1 && !!document.querySelector('[data-explorer-path="zextra349.txt"]'))`, "true")
-		b.evaluate(`document.querySelector('[data-explorer-path="zextra349.txt"]').click();'open distant file'`)
-		b.waitFor("distant file loads", `String(!!document.querySelector('#diff-file-351 .diff-line-content, #diff-file-split-351 .diff-line-content'))`, "true")
-		b.waitFor("navigation leaves intervening files unloaded", `String(document.querySelectorAll('#diff-viewer .diff-file-card').length<40 && document.querySelectorAll('#diff-viewer .diff-file-slot').length>300)`, "true")
+		// Refreshes retain previously visited cards. Measure only the jump from
+		// index 330 to 351, including any prefetch around the destination.
+		b.waitFor("previous file loads settled", `String(!document.querySelector('#diff-viewer .diff-file-slot[aria-busy="true"]'))`, "true")
+		if got := b.evaluate(`var loadedCards=()=>Array.from(document.querySelectorAll('#diff-viewer .diff-file-card'),card=>card.id);
+			var beforeJump=new Set(loadedCards());
+			var destinationID=document.querySelector('#diff-content-split:not(.hidden)')?'diff-file-split-351':'diff-file-351';
+			(()=>{
+				const target=document.getElementById(destinationID);
+				if (!target?.matches('.diff-file-slot[data-diff-lazy-url]:not([aria-busy="true"])')) return target?.className || 'missing';
+				document.querySelector('[data-explorer-path="zextra349.txt"]').click();
+				return 'clicked';
+			})()`); got != "clicked" {
+			t.Fatalf("expected unloaded file 351 before navigation, got %q", got)
+		}
+		b.waitFor("distant file loads", `String(!!document.querySelector('#'+destinationID+'.diff-file-card .diff-line-content') && !document.querySelector('#diff-viewer .diff-file-slot[aria-busy="true"]'))`, "true")
+		if got := b.evaluate(`(()=>{
+			const added=loadedCards().filter(id=>!beforeJump.has(id));
+			return added.length<21 && added.every(id=>Number(id.split('-').pop())>=300) ? 'ok' : JSON.stringify(added);
+		})()`); got != "ok" {
+			t.Fatalf("unexpected cards loaded by jump to file 351: %s", got)
+		}
 		for _, mode := range []string{"split", "inline"} {
 			b.evaluate(fmt.Sprintf(`switchDiffView(%q,false);window.setChangesExplorerSearch('extra349');var result=document.querySelector('[data-explorer-path="zextra349.txt"]');result.focus();result.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));result.click();'navigate short final file'`, mode))
 			b.waitFor(mode+" final file loaded", `String(!!document.querySelector('#diff-content-`+mode+` [id$="-351"] .diff-line-content'))`, "true")
@@ -477,7 +495,102 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			})())`, "true")
 			b.evaluate(`document.getElementById('tab-changes').scrollTop-=200;'scroll away from final file'`)
 			b.waitFor(mode+" scrolling away resumes tracking", `String(!!document.querySelector('[data-explorer-path][aria-current="page"]') && document.querySelector('[data-explorer-path][aria-current="page"]').dataset.explorerPath!=='zextra349.txt')`, "true")
+			b.evaluate(`scroller=document.getElementById('tab-changes');scroller.dispatchEvent(new WheelEvent('wheel',{deltaY:200}));scroller.scrollTop=scroller.scrollHeight;'scroll to bottom without clicking'`)
+			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('scroll settled'))))`)
+			b.waitFor(mode+" scrolling to bottom selects the short final file", `String(scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<=1 && document.querySelector('[data-explorer-path="zextra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
+			b.evaluate(`document.querySelector('[data-explorer-path="zextra348.txt"]').click();scroller.dispatchEvent(new WheelEvent('wheel',{deltaY:20}));window.refreshChangesExplorerPosition();'wheel at bottom without moving the diff'`)
+			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('selection settled'))))`)
+			b.waitFor(mode+" explicit selection at bottom takes precedence", `String(document.querySelector('[data-explorer-path="zextra348.txt"]')?.getAttribute('aria-current')==='page')`, "true")
+			// Deliver blocked input just before the refresh adjusts scrollTop for a new file above.
+			above := *explorerDiff.Load() + fileBlock("inserted.txt")
+			explorerDiff.Store(&above)
+			blocked := `new WheelEvent('wheel',{deltaY:20})`
+			if saved {
+				blocked = `new KeyboardEvent('keydown',{key:'PageDown'})`
+			}
+			b.evaluate(`var captureBeforeInsert=window._captureDiffScroll, bottomBeforeInsert=null;
+				window._captureDiffScroll=function(){
+					window._captureDiffScroll=captureBeforeInsert;
+					bottomBeforeInsert=scroller.scrollTop;
+					scroller.dispatchEvent(` + blocked + `);
+					return captureBeforeInsert();
+				};
+				_updateDiffViewer('');'insert above at bottom'`)
+			b.waitFor(mode+" refresh adjusts bottom offset", `String(bottomBeforeInsert!==null && scroller.scrollTop>bottomBeforeInsert && document.querySelector('#diff-viewer').dataset.fileCount==='353')`, "true")
+			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('insert settled'))))`)
+			if got := b.evaluate(`document.querySelector('[data-explorer-path][aria-current="page"]')?.dataset.explorerPath`); got != "zextra348.txt" {
+				t.Fatalf("%s blocked input during refresh changed selection to %q", mode, got)
+			}
+			if mode == "split" {
+				explorerDiff.Store(&largeDiff)
+			} else {
+				explorerDiff.Store(&renamedDiff)
+			}
+			b.evaluate(`var oldViewer=document.getElementById('diff-viewer');_updateDiffViewer('');'refresh an unrelated file'`)
+			b.waitFor(mode+" viewer replaced", `String(!!document.getElementById('diff-viewer') && oldViewer!==document.getElementById('diff-viewer'))`, "true")
+			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('refresh settled'))))`)
+			b.waitFor(mode+" refresh preserves explicit selection", `String(document.querySelector('[data-explorer-path="zextra348.txt"]')?.getAttribute('aria-current')==='page')`, "true")
+			original := explorerDiff.Load()
+			appended := *original + fileBlock("zextra350.txt")
+			explorerDiff.Store(&appended)
+			b.evaluate(`_updateDiffViewer('');'append file below selection'`)
+			b.waitFor(mode+" appended file increases scroll range", `String(!!document.querySelector('[data-explorer-path="zextra350.txt"]') && scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop>1)`, "true")
+			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('append settled'))))`)
+			if got := b.evaluate(`document.querySelector('[data-explorer-path][aria-current="page"]')?.dataset.explorerPath`); got != "zextra348.txt" {
+				t.Fatalf("%s append changed explicit selection to %q", mode, got)
+			}
+			b.evaluate(`scroller.dispatchEvent(new WheelEvent('wheel',{deltaY:-20}));scroller.scrollTop-=20;'scroll while clicked file remains visible'`)
+			b.waitFor(mode+" scrolling clears explicit selection", `String(document.querySelector('[data-explorer-path="zextra348.txt"]')?.getAttribute('aria-current')!=='page')`, "true")
+			// Scroll after layout restoration but before the explorer measures the new range.
+			b.evaluate(`document.querySelector('[data-explorer-path="zextra348.txt"]').click();'select again'`)
+			b.waitFor(mode+" selected before overlapping scroll", `String(document.querySelector('[data-explorer-path="zextra348.txt"]')?.getAttribute('aria-current')==='page' && scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<=1)`, "true")
+			explorerDiff.Store(original)
+			// Exercise each input type across the four task/layout combinations.
+			inputEvent := `new WheelEvent('wheel',{deltaY:-20})`
+			switch {
+			case saved && mode == "split":
+				inputEvent = `new PointerEvent('pointerdown')`
+			case saved:
+				inputEvent = `new TouchEvent('touchmove',{touches:[new Touch({identifier:1,target:scroller,clientY:120})]})`
+			case mode == "inline":
+				inputEvent = `new KeyboardEvent('keydown',{key:'ArrowUp'})`
+			}
+			b.evaluate(`var movedDuringRefresh=false;
+				document.addEventListener('changes-explorer-ready',function onRefresh(){
+					if(document.getElementById('diff-viewer')?.dataset.fileCount!=='352') return;
+					document.removeEventListener('changes-explorer-ready',onRefresh);
+					queueMicrotask(()=>requestAnimationFrame(()=>{
+						const before=scroller.scrollTop;
+						const input=` + inputEvent + `;
+						if (input.type==='touchmove') {
+							scroller.dispatchEvent(new TouchEvent('touchstart',{touches:[new Touch({identifier:1,target:scroller,clientY:100})]}));
+						}
+						scroller.dispatchEvent(input);
+						scroller.scrollTop-=20;
+						movedDuringRefresh=scroller.scrollTop<before;
+					}));
+				});
+				_updateDiffViewer('');'remove appended file'`)
+			b.waitFor(mode+" scrolled during refresh", `String(movedDuringRefresh)`, "true")
+			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('scroll settled'))))`)
+			if got := b.evaluate(`document.querySelector('[data-explorer-path][aria-current="page"]')?.dataset.explorerPath || ''`); got == "zextra348.txt" || got == "zextra349.txt" || got == "" {
+				t.Fatalf("%s scroll during refresh did not resume tracking: %q", mode, got)
+			}
+			b.evaluate(`scroller.scrollTop=scroller.scrollHeight;'return to bottom'`)
+			b.waitFor(mode+" returning to bottom follows the last file", `String(document.querySelector('[data-explorer-path="zextra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
 		}
+		// Reuse identical paths to check that the click belongs only to the original task.
+		b.evaluate(`document.querySelector('[data-explorer-path="zextra348.txt"]').click();
+			var content=document.getElementById('changes-content'),originalTask=content.dataset.taskId;
+			content.dataset.taskId='other-task';window.syncChangesExplorer(true);'change explorer task'`)
+		b.waitFor("task change clears explicit selection", `String(document.querySelector('[data-explorer-path="zextra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
+		b.evaluate(`content.dataset.taskId=originalTask;window.syncChangesExplorer(true);'restore task'`)
+		b.waitFor("original task follows bottom", `String(document.querySelector('[data-explorer-path="zextra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
+		b.evaluate(`document.querySelector('[data-explorer-path="zextra348.txt"]').click();'select file before removal'`)
+		withoutClicked := strings.Replace(renamedDiff, fileBlock("zextra348.txt"), "", 1)
+		explorerDiff.Store(&withoutClicked)
+		b.evaluate(`_updateDiffViewer('');'remove explicitly selected file'`)
+		b.waitFor("deleted selection falls back to last file", `String(!document.querySelector('[data-explorer-path="zextra348.txt"]') && document.querySelector('[data-explorer-path="zextra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
 		b.evaluate(`toggleAllDiffFiles(false);switchDiffView('inline',false);'collapse across layouts'`)
 		b.waitFor("unvisited files remain collapsed", `String(document.getElementById('diff-file-200').hasAttribute('data-collapsed') && !document.querySelector('#diff-file-200 .diff-line-content'))`, "true")
 
