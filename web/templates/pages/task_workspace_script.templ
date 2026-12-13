@@ -444,7 +444,8 @@ templ TaskWorkspaceScript() {
                 if (requestedTitleVersion === titleVersion) applyTitle(value.title);
                 reviewComments = value.review_comments;
                 // A concurrent merge supersedes only the Git fields of this summary.
-                if (requestedMerge === changesContent._lastMerge) {
+                if (requestedMerge === changesContent._lastMerge &&
+                    window.acceptMergeRevision?.(taskID, value.merge_revision) !== false) {
                     if (value.merge_status === 'merged') confirmPendingMerge?.();
                     summary = value;
                     var revision = value.action_revision || value.status;
