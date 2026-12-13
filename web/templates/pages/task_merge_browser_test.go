@@ -124,6 +124,14 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				}
 				if scenario == "local-response-first" {
 					b.waitFor("204 before event", `String(window.mergeHTTP)`, "204")
+					// Hold the broadcast until after a second click attempt.
+					if got := b.evaluate(`(() => {
+						const button = document.querySelector('#composer-changes-action [data-changes-primary]');
+						button.click();
+						return String(button.disabled && button.getAttribute('aria-disabled') === 'true');
+					})()`); got != "true" {
+						t.Error("merge button re-enabled before the broadcast")
+					}
 				}
 				if !remote {
 					merged.Store(true)
