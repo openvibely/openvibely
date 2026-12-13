@@ -2167,7 +2167,7 @@ func TestHandler_MergeTaskBranch_RefreshesOwningSurfaceOnce(t *testing.T) {
 						t.Fatalf("got %d notifications, response %d", len(peer), rec.Code)
 					}
 					event := <-peer
-					if event.Type != events.TaskMerged || event.TaskID != task.ID || event.ProjectID != project.ID || event.Merge == nil || event.Merge.Method != mergeType || event.Merge.TargetBranch != targetBranch || event.Merge.Token == "" || token != "" && token != event.Merge.Token {
+					if event.Type != events.TaskMerged || event.TaskID != task.ID || event.ProjectID != project.ID || event.Merge == nil || event.Merge.Method != mergeType || event.Merge.TargetBranch != targetBranch || event.Merge.ConfirmationKey == "" || token != "" && token != event.Merge.ConfirmationKey {
 						t.Fatalf("unexpected merge notification %+v", event)
 					}
 					wantSummary := ""
@@ -2177,9 +2177,12 @@ func TestHandler_MergeTaskBranch_RefreshesOwningSurfaceOnce(t *testing.T) {
 					if event.Merge.WorktreeSummary != wantSummary {
 						t.Fatalf("live worktree summary = %q, want %q", event.Merge.WorktreeSummary, wantSummary)
 					}
-					token = event.Merge.Token
+					token = event.Merge.ConfirmationKey
 				}
 				if source == "live" {
+					if got := rec.Header().Get("X-OpenVibely-Merge-Token"); got != token {
+						t.Fatalf("merge confirmation token = %q, want %q", got, token)
+					}
 					if rec.Code != 204 || rec.Body.Len() != 0 || rec.Header().Get("HX-Trigger") != "" {
 						t.Fatalf("unexpected live response %d, %v", rec.Code, rec.Header())
 					}

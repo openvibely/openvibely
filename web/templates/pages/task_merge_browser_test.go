@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"merge-during-create", "merge-during-replace", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action"} {
+	for _, scenario := range []string{"merge-during-create", "merge-during-replace", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "remote-late-ack", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -33,7 +33,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				target = "develop"
 			}
 			connecting := strings.HasPrefix(scenario, "connecting-")
-			remote := connecting || scenario == "remote-event-first"
+			remote := connecting || scenario == "remote-event-first" || scenario == "remote-late-ack"
 			liveHeader := "1"
 			if connecting {
 				liveHeader = "0"
@@ -223,6 +223,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						}
 					}
 					merged.Store(true)
+					w.Header().Set("X-OpenVibely-Merge-Token", "one")
 					if connecting {
 						close(handshake)
 						headerEvent := strings.Replace(event, target, `caf\u00e9/\u65e5\u672c\u8a9e-\ud83d\ude80`, 1)
@@ -641,6 +642,20 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					events <- event
 				}
 				b.waitFor("merge toast", `document.querySelector('[data-toast-key^="merge:"] .toast-message-container span:last-child')?.textContent || ""`, want)
+				if scenario == "remote-late-ack" {
+					// A follow-up can become mergeable before the original POST returns.
+					merged.Store(false)
+					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
+					const actions = `document.querySelector('#worktree-info-panel').dataset.mergeStatus+'|'+document.querySelectorAll('#merge-dropdown button:enabled').length`
+					b.waitFor("new merge available", actions, "pending|3")
+					close(release)
+					b.waitFor("delayed confirmation", `String(window.mergeHTTP)`, "204")
+					b.waitFor("composer ready", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
+					if got := b.evaluate(actions); got != "pending|3" {
+						t.Errorf("late confirmation changed worktree actions to %s", got)
+					}
+					return
+				}
 				if scenario == "connecting-response-first" {
 					b.waitFor("HTTP confirmation before broadcast", `String(window.mergeHTTP)`, "204")
 				} else if remote {

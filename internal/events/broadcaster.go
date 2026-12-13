@@ -48,7 +48,8 @@ const (
 // MergeNotification identifies one manual merge. Counts describe the saved
 // review diff, which can differ from the live diff before integration.
 type MergeNotification struct {
-	Token           string `json:"token"`
+	// Public correlation key. Remote forwarding strips fields named *Token as credentials.
+	ConfirmationKey string `json:"token" remote:"raw"`
 	Method          string `json:"method"`
 	TargetBranch    string `json:"target_branch"`
 	HasWorktree     bool   `json:"has_worktree,omitempty"`

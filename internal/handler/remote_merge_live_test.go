@@ -94,6 +94,8 @@ func testRemoteLiveMerge(t *testing.T, mode string) {
 		}
 	}
 	own, forwarded := read(local), read(peer)
+	require.NotEmpty(t, forwarded.Merge.ConfirmationKey)
+	require.Equal(t, forwarded.Merge.ConfirmationKey, res.Header().Get("X-OpenVibely-Merge-Token"))
 	checkSummary("")
 	if mode == "0" {
 		header := res.Header().Get("HX-Trigger")
