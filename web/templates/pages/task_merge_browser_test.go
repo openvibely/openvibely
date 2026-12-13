@@ -18,7 +18,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"late-card-menu", "card-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "reconnect", "reconnect-new-changes", "late-action"} {
+	for _, scenario := range []string{"late-card-menu", "late-card-menu-closed", "card-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "reconnect", "reconnect-new-changes", "late-action"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -38,7 +38,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			base := "/tasks/" + id
 			events := make(chan string, 8)
 			event := fmt.Sprintf(`{"type":"task_merged","task_id":%q,"project_id":%q,"status":"completed","merge":{"method":"ff","target_branch":"main","files":2,"insertions":3,"deletions":0,"token":"one"}}`, id, project.ID)
-			var gets, posts atomic.Int32
+			var gets, posts, menuGets atomic.Int32
 			var merged, holdAction atomic.Bool
 			actionStarted := make(chan struct{})
 			release := make(chan struct{})
@@ -76,21 +76,21 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				case base:
 					component = TaskDetailPage(projects, task, nil, nil, nil, nil, nil, nil, "chat", nil)
 				case base + "/card/merge-options":
+					menuGets.Add(1)
 					eligible := !merged.Load()
-					component = components.TaskCardMergeSubmenus(task, project.ID, components.TaskCardMergeMenuState{LocalEligible: eligible, FastForwardEligible: eligible})
+					component = components.TaskCardMergeSubmenus(task, project.ID, components.TaskCardMergeMenuState{LocalEligible: eligible, FastForwardEligible: eligible, PullEligible: true})
 					if holdAction.Swap(false) {
 						close(actionStarted)
 						select {
-						case <-release:
 						case <-ctx.Done():
 							return
 						case <-time.After(6 * time.Second):
-							t.Error("menu response was never released")
+							t.Error("stale menu request was never canceled")
 							return
 						}
 					}
 				case "/card":
-					if scenario == "late-card-menu" {
+					if strings.HasPrefix(scenario, "late-card-menu") {
 						component = components.TaskCard(*task, project.ID, "completed", nil, nil)
 						break
 					}
@@ -164,7 +164,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						t.Errorf("enabled local actions and Create PR = %s, want %d|true", got, wantEnabled)
 					}
 				}
-				if scenario == "late-card-menu" {
+				if strings.HasPrefix(scenario, "late-card-menu") {
 					holdAction.Store(true)
 					b.evaluate(`fetch('/card').then(r=>r.text()).then(html=>document.body.insertAdjacentHTML('beforeend','<div id="kanban-board">'+html+'</div>'));'ok'`)
 					b.waitFor("card ready", `String(!!document.querySelector('#task-example [data-task-card-menu-trigger]'))`, "true")
@@ -174,16 +174,28 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					case <-time.After(3 * time.Second):
 						t.Fatal("no menu request")
 					}
+					closed := scenario == "late-card-menu-closed"
+					if closed {
+						b.evaluate(`window.closeKanbanMenu(null,false);'ok'`)
+					}
 					merged.Store(true)
 					events <- event
 					b.waitFor("merged card", `document.querySelector('#task-example').dataset.taskMerge`, "merged")
-					close(release)
 					b.waitFor("menu no longer loading", `String(!document.querySelector('#task-example [data-task-card-merge-options-loading]'))`, "true")
 					if b.evaluate(`String(!!document.querySelector('#task-example [data-merge-endpoint="merge"]:enabled'))`) == "true" {
 						t.Fatal("late menu response restored enabled merge actions")
 					}
-					b.evaluate(`window.closeKanbanMenu(null,false);menuTrigger.click();'ok'`)
-					b.waitFor("fresh options accepted", `String(!!document.querySelector('#task-example [data-merge-type="ff"]:disabled'))`, "true")
+					if closed {
+						if n := menuGets.Load(); n != 1 {
+							t.Fatalf("closed menu made %d requests, want 1", n)
+						}
+						b.evaluate(`menuTrigger.click();'ok'`)
+					}
+					b.waitFor("fresh options accepted", `String(!!document.querySelector('#task-example [data-kanban-menu-open="true"] [data-merge-type="ff"]:disabled'))`, "true")
+					checkCardActions(0)
+					if n := menuGets.Load(); n != 2 {
+						t.Fatalf("menu made %d requests, want 2", n)
+					}
 					return
 				}
 				if scenario == "card-response-first" {
