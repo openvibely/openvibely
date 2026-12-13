@@ -459,10 +459,18 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		// Refreshes retain previously visited cards. Measure only the jump from
 		// index 330 to 351, including any prefetch around the destination.
 		b.waitFor("previous file loads settled", `String(!document.querySelector('#diff-viewer .diff-file-slot[aria-busy="true"]'))`, "true")
-		b.evaluate(`var loadedCards=()=>Array.from(document.querySelectorAll('#diff-viewer .diff-file-card'),card=>card.id);
+		if got := b.evaluate(`var loadedCards=()=>Array.from(document.querySelectorAll('#diff-viewer .diff-file-card'),card=>card.id);
 			var beforeJump=new Set(loadedCards());
-			document.querySelector('[data-explorer-path="zextra349.txt"]').click();'open distant file'`)
-		b.waitFor("distant file loads", `String(!!document.querySelector('#diff-file-351 .diff-line-content, #diff-file-split-351 .diff-line-content') && !document.querySelector('#diff-viewer .diff-file-slot[aria-busy="true"]'))`, "true")
+			var destinationID=document.querySelector('#diff-content-split:not(.hidden)')?'diff-file-split-351':'diff-file-351';
+			(()=>{
+				const target=document.getElementById(destinationID);
+				if (!target?.matches('.diff-file-slot[data-diff-lazy-url]:not([aria-busy="true"])')) return target?.className || 'missing';
+				document.querySelector('[data-explorer-path="zextra349.txt"]').click();
+				return 'clicked';
+			})()`); got != "clicked" {
+			t.Fatalf("expected unloaded file 351 before navigation, got %q", got)
+		}
+		b.waitFor("distant file loads", `String(!!document.querySelector('#'+destinationID+'.diff-file-card .diff-line-content') && !document.querySelector('#diff-viewer .diff-file-slot[aria-busy="true"]'))`, "true")
 		if got := b.evaluate(`(()=>{
 			const added=loadedCards().filter(id=>!beforeJump.has(id));
 			return added.length<21 && added.every(id=>Number(id.split('-').pop())>=300) ? 'ok' : JSON.stringify(added);
