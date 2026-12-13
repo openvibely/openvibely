@@ -268,6 +268,9 @@ func (s *ProjectService) Delete(ctx context.Context, id string) error {
 			return deleteErr
 		}
 		s.invalidateProjectSelectionCaches(id)
+		if s.taskSvc != nil {
+			s.taskSvc.videoThumbnails.CancelTasks(manifest.TaskIDs...)
+		}
 		for _, paths := range [][]string{manifest.GeneratedPreviewSources, manifest.TaskAttachmentPaths, manifest.ExecutionAttachmentPaths} {
 			for _, path := range paths {
 				filecontent.RemoveVideoThumbnail(path)

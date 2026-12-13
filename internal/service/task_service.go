@@ -29,6 +29,7 @@ var ErrActiveLaneLifecycleRouted = errors.New("task activation was routed to its
 var ErrTaskCancellationSuperseded = errors.New("task cancellation was superseded by a newer run")
 
 type TaskService struct {
+	videoThumbnails                   filecontent.VideoThumbnails
 	computerSvc                       *ProjectComputerService
 	repo                              persistence.TaskStore
 	uploadsDir                        string
@@ -48,6 +49,19 @@ func NewTaskService(repo persistence.TaskStore, _ persistence.AttachmentStore, w
 		repo:      repo,
 		workerSvc: workerSvc,
 	}
+}
+
+func (s *TaskService) VideoThumbnail(ctx context.Context, taskID, path string) ([]byte, error) {
+	return s.videoThumbnails.Get(ctx, taskID, path, func(work context.Context) error {
+		task, err := s.repo.GetThreadRenderMetadata(work, taskID)
+		if err != nil {
+			return err
+		}
+		if task == nil {
+			return ErrTaskNotFoundInProject
+		}
+		return nil
+	})
 }
 
 func (s *TaskService) SetDeletionUploadsDir(uploadsDir string) {
@@ -919,6 +933,7 @@ func (s *TaskService) deleteTask(ctx context.Context, id, projectID string, cate
 		return deleted, err
 	}
 
+	s.videoThumbnails.CancelTasks(id)
 	var computerCleanupErrors []error
 	if computerProjectID != "" {
 		for _, taskID := range append([]string{id}, manifest.SwarmChildTaskIDs...) {

@@ -35,7 +35,7 @@ func (h *Handler) videoThumbnail(ctx context.Context, f storedFile) (thumbnailRe
 		}
 		f.task = task
 	}
-	data, err := h.videoThumbnails.Get(ctx, f.task, f.path)
+	data, err := h.taskSvc.VideoThumbnail(ctx, f.task, f.path)
 	if err != nil {
 		return thumbnailResult{}, statusErr(http.StatusUnsupportedMediaType, "video preview unavailable")
 	}

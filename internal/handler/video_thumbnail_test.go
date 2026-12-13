@@ -16,6 +16,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/pkg/filecontent"
 	"github.com/stretchr/testify/require"
 )
@@ -54,6 +55,10 @@ func TestGeneratedVideoThumbnailAndPlayback(t *testing.T) {
 	}
 	require.Equal(t, 404, tc.HTTP().Get("/files/"+f.ID+"?thumbnail=1&project_id="+tc.CreateProject().Build().ID).Execute().Code)
 	require.NoError(t, tc.handler.taskSvc.Delete(t.Context(), task.ID))
+	require.NoFileExists(t, filecontent.VideoThumbnailPath(f.FilePath))
+	// A request that resolved the file just before deletion must not recreate its JPEG.
+	_, err := tc.handler.taskSvc.VideoThumbnail(t.Context(), task.ID, f.FilePath)
+	require.ErrorIs(t, err, service.ErrTaskNotFoundInProject)
 	require.NoFileExists(t, filecontent.VideoThumbnailPath(f.FilePath))
 }
 

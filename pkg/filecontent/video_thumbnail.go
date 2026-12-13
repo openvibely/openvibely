@@ -33,9 +33,11 @@ func RemoveVideoThumbnail(path string) {
 }
 
 type thumbnailJob struct {
-	done chan struct{}
-	data []byte
-	err  error
+	task   string
+	cancel context.CancelFunc
+	done   chan struct{}
+	data   []byte
+	err    error
 }
 
 type thumbnailTask struct {
@@ -53,7 +55,28 @@ type VideoThumbnails struct {
 	decode func(context.Context, string) ([]byte, error)
 }
 
-func (v *VideoThumbnails) Get(ctx context.Context, task, path string) ([]byte, error) {
+// CancelTasks stops queued and active decoders after deletion commits. Wait for
+// any final rename before the caller removes saved thumbnails.
+func (v *VideoThumbnails) CancelTasks(ids ...string) {
+	deleted := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		deleted[id] = true
+	}
+	var pending []<-chan struct{}
+	v.mu.Lock()
+	for _, job := range v.jobs {
+		if deleted[job.task] && job.cancel != nil {
+			job.cancel()
+			pending = append(pending, job.done)
+		}
+	}
+	v.mu.Unlock()
+	for _, done := range pending {
+		<-done
+	}
+}
+
+func (v *VideoThumbnails) Get(ctx context.Context, task, path string, checkTask func(context.Context) error) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -78,21 +101,35 @@ func (v *VideoThumbnails) Get(ctx context.Context, task, path string) ([]byte, e
 			v.tasks[task] = group
 		}
 		group.active++
-		job = &thumbnailJob{done: make(chan struct{})}
+		work, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		job = &thumbnailJob{done: make(chan struct{}), task: task, cancel: cancel}
 		v.jobs[dest] = job
 		go func() {
-			group.slots <- struct{}{}
-			// generate applies the decoder timeout after a slot becomes available.
-			job.data, job.err = v.generate(context.Background(), path, dest, info)
-			<-group.slots
+			defer cancel()
+			select {
+			case group.slots <- struct{}{}:
+				defer func() { <-group.slots }()
+				// An authorized request can reach the queue after deletion committed.
+				// Recheck ownership once registered, before starting the decoder.
+				job.err = work.Err()
+				if job.err == nil && checkTask != nil {
+					job.err = checkTask(work)
+				}
+				if job.err == nil {
+					job.data, job.err = v.generate(work, path, dest, info)
+				}
+			case <-work.Done():
+				job.err = work.Err()
+			}
 			v.mu.Lock()
 			defer v.mu.Unlock()
 			group.active--
 			if group.active == 0 {
 				delete(v.tasks, task)
 			}
+			job.cancel = nil
 			close(job.done)
-			if job.err != nil {
+			if job.err != nil && work.Err() == nil {
 				// Back off malformed videos and unavailable decoders across repeated swaps.
 				time.AfterFunc(time.Minute, func() {
 					v.mu.Lock()

@@ -24,13 +24,11 @@ import (
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/update"
-	"github.com/openvibely/openvibely/pkg/filecontent"
 	"github.com/openvibely/openvibely/web/static"
 	echoSwagger "github.com/swaggo/echo-swagger"
 )
 
 type Handler struct {
-	videoThumbnails            filecontent.VideoThumbnails
 	providerCatalogFetch       func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error)
 	providerRefreshMu          sync.Mutex
 	providerCatalogChanged     chan struct{}
