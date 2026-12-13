@@ -33,7 +33,7 @@ func TestBrowserFunctional_ComposerPastedText(t *testing.T) {
 			fmt.Fprint(w, markup.String())
 		case "/controls":
 			w.Header().Set("Content-Type", "text/html")
-			if err := ChatQueuedInputRow("audit", "Queued message", "/queue-steer", false).Render(r.Context(), w); err != nil {
+			if err := ChatQueuedInputRow("audit", "Queued message", "/queue-steer", false, "active").Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
 		case "/thread-inputs/audit/cancel", "/queue-steer":
