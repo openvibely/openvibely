@@ -71,7 +71,7 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 		<div id="alerts-container" class="max-w-full min-w-0" data-search-container data-card-pagination-root data-card-pagination-replacement-managed="true" data-card-pagination-url={ CardListURL("alerts", state) } data-card-pagination-preserve-params="read,severity,decision_state,processing_state,implementation_task_linked,type,source,sort,search" data-card-pagination-list="#alerts-card-list" data-card-pagination-card-selector="[data-alert-id]" data-card-pagination-key="data-alert-id" data-card-pagination-page-size="20" data-card-pagination-has-more={ cardPaginationHasMoreAttribute(hasMore) }>
 		<div id="alerts-content"
 			hx-get={ CardListURL("alerts", state) }
-			hx-trigger="alertUpdate from:body"
+			hx-trigger="alertUpdate from:body, deferredAlertRefresh"
 			hx-target="#alerts-live-results"
 			hx-select="#alerts-live-results"
 			hx-select-oob="#alerts-page-header"
@@ -370,10 +370,38 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 				return candidates;
 			}
 
+			function editingPublication(root) {
+				return root.querySelector('details[data-alert-detail-url][open] details[data-publication-editor][open]');
+			}
+
+			// Also guard responses that were already in flight when editing began.
+			function deferLiveRefresh(event) {
+				var target = event.detail.target;
+				if (target.id !== 'alerts-live-results') return false;
+				var root = target.closest('#alerts-container');
+				if (!root || !editingPublication(root)) return false;
+				root.pendingAlertRefresh = true;
+				event.preventDefault();
+				return true;
+			}
+
+			function flushLiveRefresh(root) {
+				if (!root || !root.pendingAlertRefresh || editingPublication(root)) return;
+				root.pendingAlertRefresh = false;
+				htmx.trigger(root.querySelector('#alerts-content'), 'deferredAlertRefresh');
+			}
+
+			document.body.addEventListener('toggle', function(event) {
+				if (!event.target.open && event.target.matches('details[data-publication-editor], details[data-alert-detail-url]')) {
+					flushLiveRefresh(event.target.closest('#alerts-container'));
+				}
+			}, true);
+
 			document.body.addEventListener('htmx:beforeRequest', function(event) {
 				var detail = event.detail || {};
 				var target = detail.target;
 				if (!target || (target.id !== 'alerts-content' && target.id !== 'alerts-live-results')) return;
+				if (deferLiveRefresh(event)) return;
 				state.requestFocus = {xhr: detail.xhr, control: document.activeElement};
 			});
 
@@ -381,6 +409,7 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 				var target = event.detail && event.detail.target;
 				var root = document.getElementById('alerts-container');
 				if (!target || (target.id !== 'alerts-content' && target.id !== 'alerts-live-results') || !root) return;
+				if (deferLiveRefresh(event)) return;
 				var requestFocus = state.requestFocus;
 				var activeControl = requestFocus && requestFocus.xhr === event.detail.xhr ? requestFocus.control : document.activeElement;
 				state.requestFocus = null;
@@ -482,6 +511,8 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 				var saved = state.settlingSwap;
 				if (!root || !saved || !event.detail || event.detail.xhr !== saved.xhr) return;
 				state.settlingSwap = null;
+				// Saving replaces the editor without firing a close toggle.
+				if (!saved.liveRefresh) flushLiveRefresh(root);
 				// A user may focus another control while a live refresh is settling.
 				// Preserve that newer choice. Full-content delete swaps still need
 				// their explicit next-row focus after HTMX restores the search input.
@@ -816,7 +847,7 @@ templ publicationReview(alert models.Alert, p models.AlertPublication, state Car
 				<p hidden role="alert" class="text-error">Could not complete the request. Refresh Alerts and check the draft, destination and source task.</p>
 			</form>
 			if alert.ProcessingState == models.AlertProcessingUnclaimed {
-				<details class="w-full min-w-0" ontoggle="const approve=this.closest('[data-alert-detail-loaded]').querySelector('[value=approve]'); if(approve) approve.disabled=this.open">
+				<details data-publication-editor class="w-full min-w-0" ontoggle="const approve=this.closest('[data-alert-detail-loaded]').querySelector('[value=approve]'); if(approve) approve.disabled=this.open">
 					<summary class="cursor-pointer font-medium">Edit draft</summary>
 					<form method="post" hx-post={ CardListActionURL("alerts", fmt.Sprintf("/alerts/%s/approve", alert.ID), state) } hx-target="#alerts-content" hx-select="#alerts-content" hx-swap="outerHTML show:none" hx-on::response-error="this.querySelector('[role=alert]').hidden=false">
 						<input type="hidden" name="publication_revision" value={ p.Revision }/>
