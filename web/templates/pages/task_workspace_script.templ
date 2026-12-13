@@ -283,10 +283,10 @@ templ TaskWorkspaceScript() {
             if (config && config.verb === 'post' && config.path.indexOf('/tasks/'+taskID+'/worktree/')===0) refreshComposerActions();
         });
 		var lastMerge = null;
-        // A merge can invalidate composer HTML while its request is in flight.
+        // A merge can invalidate composer or worktree HTML while its request is in flight.
         var actionMerges = new WeakMap();
         on(root, 'htmx:beforeRequest', function(event) {
-            if (event.target.id === 'composer-changes-action') {
+            if (event.target.id === 'composer-changes-action' || event.target.id === 'worktree-info-wrapper') {
                 actionMerges.set(event.detail.xhr, lastMerge);
             }
         });
@@ -294,6 +294,14 @@ templ TaskWorkspaceScript() {
             var xhr = event.detail.xhr;
             if (actionMerges.has(xhr) && actionMerges.get(xhr) !== lastMerge) {
                 event.detail.shouldSwap = false;
+                return;
+            }
+            var wrapper = event.detail.target;
+            if (wrapper.id === 'worktree-info-wrapper' && event.detail.shouldSwap && wrapper.querySelector('details[open]')) {
+                wrapper.addEventListener('htmx:afterSwap', function() {
+                    var details = wrapper.querySelector('details');
+                    if (details) details.open = true;
+                }, {once:true, signal:signal});
             }
         });
         on(window, 'task-merged', function(event) {
@@ -307,7 +315,7 @@ templ TaskWorkspaceScript() {
             if (panel) {
                 panel.querySelector('#merge-dropdown')?.remove();
                 var badge = panel.querySelector('summary .badge');
-                if (badge) { badge.textContent = 'Merged'; badge.className = 'badge badge-sm badge-success'; }
+                if (badge) { panel.dataset.mergeStatus = 'merged'; badge.textContent = 'Merged'; badge.className = 'badge badge-sm badge-success'; }
             }
             // Merged tasks use the saved review diff. The viewer defers a
             // refresh while reviewing and hidden tabs revalidate when opened.
@@ -322,7 +330,20 @@ templ TaskWorkspaceScript() {
 			fetch('/tasks/' + encodeURIComponent(taskID) + '/changes/summary?project_id=' + encodeURIComponent(root.dataset.projectId), {signal:signal}).then(function(response) {
 				if (!response.ok) throw new Error('Summary unavailable');
 				return response.json();
-			}).then(function(value) { if (!signal.aborted && requestedMerge === lastMerge) { summary = value; var revision=value.action_revision || value.status; if(actionRevision===null || revision!==actionRevision) refreshComposerActions(); actionRevision=revision; if (requestedTitleVersion === titleVersion) applyTitle(value.title); renderSummary(); } }).catch(function() {}).finally(function() {
+			}).then(function(value) {
+                if (signal.aborted || requestedMerge !== lastMerge) return;
+                summary = value;
+                var revision = value.action_revision || value.status;
+                if (actionRevision === null || revision !== actionRevision) refreshComposerActions();
+                actionRevision = revision;
+                var wrapper = root.querySelector('#worktree-info-wrapper');
+                var info = wrapper?.querySelector('#worktree-info-panel');
+                if (info && typeof value.merge_status === 'string' && info.dataset.mergeStatus !== value.merge_status) {
+                    htmx.trigger(wrapper, 'worktree-info-refresh');
+                }
+                if (requestedTitleVersion === titleVersion) applyTitle(value.title);
+                renderSummary();
+            }).catch(function() {}).finally(function() {
 				pending = false;
 				if (dirty && !signal.aborted) { dirty = false; scheduleSummary(); }
 			});

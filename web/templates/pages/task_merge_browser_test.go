@@ -55,7 +55,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					ctx = layout.WithRemoteServers(ctx, []layout.RemoteServer{{Name: "Oldmac", ID: serverID, Projects: []layout.RemoteProject{{ID: project.ID, Name: project.Name, ServerID: serverID}}}})
 					projects = nil
 				}
-				task := &models.Task{ID: id, ProjectID: project.ID, Title: "Draft", Status: models.StatusCompleted, Category: models.CategoryCompleted, WorktreeBranch: "task/example"}
+				task := &models.Task{ID: id, ProjectID: project.ID, Title: "Draft", Status: models.StatusCompleted, Category: models.CategoryCompleted, WorktreeBranch: "task/example", MergeStatus: models.MergeStatusPending}
 				if merged.Load() {
 					task.MergeStatus = models.MergeStatusMerged
 				}
@@ -101,7 +101,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					component = components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
 				case base + "/changes/summary":
 					gets.Add(1)
-					fmt.Fprintf(w, `{"files":1,"insertions":1,"deletions":0,"status":"completed","action_revision":"completed:%s"}`, task.MergeStatus)
+					fmt.Fprintf(w, `{"files":1,"insertions":1,"deletions":0,"status":"completed","merge_status":"%s","action_revision":"completed:%s"}`, task.MergeStatus, task.MergeStatus)
 					return
 				case base + "/changes":
 					gets.Add(1)
@@ -279,6 +279,13 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					}
 					return
 				}
+				if strings.HasPrefix(scenario, "reconnect") {
+					b.evaluate(`window.taskWorkspace.openPanel('details');document.querySelector('#worktree-info-panel details').open=true;'ok'`)
+				}
+				checkWorktree := func(want string) {
+					t.Helper()
+					b.waitFor("worktree status and available actions", `(() => {const panel=document.querySelector('#worktree-info-panel');return [panel.querySelector('details').open,panel.querySelector('summary .badge')?.textContent.trim(),panel.querySelectorAll('#merge-dropdown button:enabled').length].join('|')})()`, want)
+				}
 				if scenario == "reconnect-new-changes" {
 					merged.Store(true)
 					events <- event
@@ -287,6 +294,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					merged.Store(false)
 					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
 					b.waitFor("merge action restored after follow-up", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
+					checkWorktree("true|Pending Merge|3")
 					if got := b.evaluate(`mergeToasts.length+'|'+document.querySelector('#task-message-input').value`); got != "1|keep draft" {
 						t.Errorf("unexpected reconnect: %s", got)
 					}
@@ -296,6 +304,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					merged.Store(true)
 					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
 					b.waitFor("missed merge reconciled", `String(!document.querySelector('#composer-changes-action [data-changes-primary]'))`, "true")
+					checkWorktree("true|Merged|0")
 					if got := b.evaluate(`mergeToasts.length+'|'+document.querySelector('#task-message-input').value`); got != "0|keep draft" {
 						t.Errorf("unexpected reconnect: %s", got)
 					}
