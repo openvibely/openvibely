@@ -702,6 +702,26 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, submit 
 	if !models.IsTerminalStatus(task.Status) {
 		return taskMoveResult{}, echo.NewHTTPError(http.StatusConflict, "Wait for this task to finish or stop it before switching servers")
 	}
+	_, localID, _ := remoteid.Split(taskID)
+	incoming := taskMoveImportArgs{TaskID: localID, Token: generateSessionID()}
+	if move != nil && move.State == "preparing" {
+		stage = "retry-reservation"
+		targetID := localID
+		if serverID != "local" {
+			targetID = remoteid.ID(serverID, localID)
+		}
+		grant, reserveErr := actReserveMoveRetry(h, ctx, taskMoveArgs{TaskID: targetID})
+		var httpErr *echo.HTTPError
+		if reserveErr == nil {
+			incoming.ProjectID, incoming.Lease = grant.ProjectID, grant.LeaseID
+			var releaseRetry func()
+			ctx, releaseRetry = h.maintainMove(ctx, incoming.reservation())
+			defer releaseRetry()
+		} else if !errors.As(reserveErr, &httpErr) || httpErr.Code != http.StatusNotFound {
+			return taskMoveResult{}, reserveErr
+		}
+		// A failed upload may have left no destination row to reserve.
+	}
 	source, err := actRemoteProjectSource(h, ctx, task.ProjectID)
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
@@ -721,16 +741,18 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, submit 
 	if err != nil {
 		return taskMoveResult{}, actionHTTPError(err)
 	}
-	// Protect any incomplete copy throughout the retry, including staging.
-	stage = "destination-reservation"
-	_, localID, _ := remoteid.Split(taskID)
-	incoming := taskMoveImportArgs{ProjectID: copied.ProjectID, TaskID: localID, Token: generateSessionID()}
-	ctx, destinationLease, releaseDestination, err := h.reserveExpiringMove(ctx, incoming.reservation())
-	if err != nil {
-		return taskMoveResult{}, actionHTTPError(err)
+	if incoming.Lease == "" {
+		stage = "destination-reservation"
+		incoming.ProjectID = copied.ProjectID
+		var releaseDestination func()
+		ctx, incoming.Lease, releaseDestination, err = h.reserveExpiringMove(ctx, incoming.reservation())
+		if err != nil {
+			return taskMoveResult{}, actionHTTPError(err)
+		}
+		defer releaseDestination()
+	} else if incoming.ProjectID != copied.ProjectID {
+		return taskMoveResult{}, echo.NewHTTPError(http.StatusConflict, "Destination project changed during retry")
 	}
-	defer releaseDestination()
-	incoming.Lease = destinationLease
 	stage = "destination-history"
 	known, err := negotiateTaskMoveHistory(ctx, func(offset int) ([]string, error) {
 		return actTaskMoveKnownCommits(h, ctx, taskMoveHistoryArgs{ProjectID: copied.ProjectID, Branch: task.WorktreeBranch, Offset: offset})
@@ -746,7 +768,7 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, submit 
 		return taskMoveResult{}, actionHTTPError(err)
 	}
 	if exported.Move.State == "moved" {
-		return finish(ctx, taskMoveResult{TaskID: exported.Move.TargetTaskID, TransferID: exported.Move.ID}, copied.ProjectID, destinationLease)
+		return finish(ctx, taskMoveResult{TaskID: exported.Move.TargetTaskID, TransferID: exported.Move.ID}, copied.ProjectID, incoming.Lease)
 	}
 	transferID = exported.Move.ID
 	stage = "upload"
@@ -783,7 +805,7 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, submit 
 		h.remoteSessions.serverChanged(principalUserID(ctx), serverID)
 	}
 	imported.TransferID = exported.Move.ID
-	return finish(ctx, imported, copied.ProjectID, destinationLease)
+	return finish(ctx, imported, copied.ProjectID, incoming.Lease)
 }
 
 func (h *Handler) taskMoveBoundary(next echo.HandlerFunc) echo.HandlerFunc {
