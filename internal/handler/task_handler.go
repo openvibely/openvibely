@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/a-h/templ"
@@ -1382,7 +1383,29 @@ func (h *Handler) resolveTaskMergeActionState(ctx context.Context, task *models.
 	return h.resolveTaskMergeActionStateForProject(ctx, task, project)
 }
 
+// Order snapshots on the task owner before reading Git state. SQLite updated_at
+// has second precision, and a merge and follow-up can happen in the same second.
+// Unix microseconds fit exactly in JS numbers. Keep consecutive reads monotonic.
+var lastMergeRevision atomic.Int64
+
+func nextMergeRevision() int64 {
+	for {
+		prev := lastMergeRevision.Load()
+		next := max(time.Now().UnixMicro(), prev+1)
+		if lastMergeRevision.CompareAndSwap(prev, next) {
+			return next
+		}
+	}
+}
+
 type taskChangesWorktreeState struct {
+	// Remote summaries use the owner's snapshot, including any Git reconciliation
+	// that happened after the caller's initial task lookup.
+	MergeRevision     int64
+	MergeStatus       models.MergeStatus
+	MergeTargetBranch string
+	WorktreeBranch    string
+	WorktreePath      string
 	// Gob omits empty strings. Distinguish a cleared count from an older owner.
 	HasWorktreeSummary    bool
 	WorktreeSummary       string
@@ -1689,11 +1712,19 @@ func (h *Handler) GetTaskChangesSummary(c echo.Context) error {
 	if projectID == "" {
 		return echo.NewHTTPError(http.StatusBadRequest, "project context is required")
 	}
+	revision := nextMergeRevision()
 	task, err := h.requireTaskInRequestProject(ctx, c.Param("taskId"), projectID)
 	if err != nil {
 		return err
 	}
 	state := h.taskChangesState(ctx, task, true)
+	if _, remoteTask := remoteid.ServerOf(task.ID); remoteTask {
+		revision = state.MergeRevision
+		if revision != 0 {
+			task.MergeStatus, task.MergeTargetBranch = state.MergeStatus, state.MergeTargetBranch
+			task.WorktreeBranch, task.WorktreePath = state.WorktreeBranch, state.WorktreePath
+		}
+	}
 	files, insertions, deletions := diffCounts(state.DiffOutput)
 	metrics, err := h.execRepo.GetTaskExecutionMetrics(ctx, task.ID)
 	if err != nil {
@@ -1702,6 +1733,7 @@ func (h *Handler) GetTaskChangesSummary(c echo.Context) error {
 	summary := map[string]any{
 		"title": task.Title, "files": files, "insertions": insertions, "deletions": deletions,
 		"review_comments": len(h.loadTaskReviewComments(ctx, task.ID)),
+		"merge_revision":  revision,
 		"merge_status":    task.MergeStatus,
 		"target_branch":   task.MergeTargetBranch,
 		"has_worktree":    task.WorktreeBranch != "" || task.WorktreePath != "",

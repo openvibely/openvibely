@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"merge-during-create", "merge-during-replace", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "local-missed-event", "remote-event-first", "remote-late-ack", "remote-recovered-late-ack", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
+	for _, scenario := range []string{"merge-during-create", "merge-during-replace", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "local-missed-event", "remote-event-first", "remote-late-ack", "remote-recovered-late-ack", "remote-stale-event", "connecting-stale-header", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -36,7 +36,8 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				target = "develop"
 			}
 			connecting := strings.HasPrefix(scenario, "connecting-")
-			recoverBeforeAck := scenario == "remote-recovered-late-ack"
+			staleNotification := scenario == "remote-stale-event" || scenario == "connecting-stale-header"
+			recoverBeforeAck := scenario == "remote-recovered-late-ack" || staleNotification
 			remote := connecting || scenario == "remote-event-first" || scenario == "remote-late-ack" || recoverBeforeAck
 			liveHeader := "1"
 			if connecting {
@@ -60,6 +61,9 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				branch, path = "task/new", "/tmp/new"
 			}
 			event := fmt.Sprintf(`{"type":"task_merged","task_id":%q,"project_id":%q,"status":"completed","merge":{"method":"ff","target_branch":%q,"files":2,"insertions":3,"deletions":0,"token":"one"}}`, id, project.ID, target)
+			if staleNotification {
+				event = strings.Replace(event, `"token":"one"`, `"token":"one","merge_revision":1000001`, 1)
+			}
 			// Keep one legacy owner case without worktree identity.
 			if scenario != "empty-status-no-path" {
 				event = strings.Replace(event, `"token":"one"`, fmt.Sprintf(`"token":"one","has_worktree":true,"worktree_branch":%q,"worktree_path":%q,"worktree_summary":""`, branch, path), 1)
@@ -183,7 +187,14 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 							t.Error("summary never released")
 						}
 					}
-					fmt.Fprintf(w, `{"title":%q,"review_comments":%d,"has_worktree":%t,"worktree_branch":%q,"worktree_path":%q,"worktree_summary":%q,"files":1,"insertions":1,"deletions":0,"status":"completed","merge_status":"%s","target_branch":%q,"action_revision":"completed:%s:%s:%s"}`, task.Title, comments, task.WorktreeBranch != "" || task.WorktreePath != "", task.WorktreeBranch, task.WorktreePath, WorktreeFileSummary(stats), task.MergeStatus, task.MergeTargetBranch, task.MergeStatus, task.WorktreeBranch, task.WorktreePath)
+					revision := 0
+					if staleNotification && posts.Load() > 0 {
+						revision = 1000002
+						if task.MergeStatus == models.MergeStatusPending {
+							revision++
+						}
+					}
+					fmt.Fprintf(w, `{"merge_revision":%d,"title":%q,"review_comments":%d,"has_worktree":%t,"worktree_branch":%q,"worktree_path":%q,"worktree_summary":%q,"files":1,"insertions":1,"deletions":0,"status":"completed","merge_status":"%s","target_branch":%q,"action_revision":"completed:%s:%s:%s"}`, revision, task.Title, comments, task.WorktreeBranch != "" || task.WorktreePath != "", task.WorktreeBranch, task.WorktreePath, WorktreeFileSummary(stats), task.MergeStatus, task.MergeTargetBranch, task.MergeStatus, task.WorktreeBranch, task.WorktreePath)
 					return
 				case base + "/changes/file":
 					file := components.ParseDiffOutput(diff)[0]
@@ -788,9 +799,25 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					b.waitFor("new merge available", actions, "pending|3")
 					close(release)
 					b.waitFor("delayed confirmation", `String(window.mergeHTTP)`, "204")
+					if staleNotification {
+						if !connecting {
+							events <- event
+						}
+						// A later event on the same socket proves the delayed notification has been processed.
+						events <- strings.ReplaceAll(strings.Replace(event, `"token":"one"`, `"token":"other"`, 1), id, "other-task")
+						b.waitFor("other task delivered", `String(!!document.querySelector('[data-toast-key="merge:other-task:other"]'))`, "true")
+						if got := b.evaluate(actions + `+'|'+mergeToasts.length`); got != "pending|3|1" {
+							t.Fatalf("stale notification changed actions or showed a toast: %s", got)
+						}
+					}
 					b.waitFor("composer ready", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
 					if got := b.evaluate(actions); got != "pending|3" {
 						t.Errorf("late confirmation changed worktree actions to %s", got)
+					}
+					if staleNotification {
+						merged.Store(true)
+						events <- strings.NewReplacer(`"token":"one"`, `"token":"next"`, `"merge_revision":1000001`, `"merge_revision":1000004`).Replace(event)
+						b.waitFor("newer merge delivered", actions+`+'|'+mergeToasts.length`, "merged|0|2")
 					}
 					return
 				}

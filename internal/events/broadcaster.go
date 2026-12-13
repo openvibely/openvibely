@@ -49,6 +49,7 @@ const (
 // MergeNotification identifies one completed merge. Counts describe the saved
 // review diff, which can differ from the live diff before integration.
 type MergeNotification struct {
+	MergeRevision int64 `json:"merge_revision,omitempty"`
 	// Public correlation key. Remote forwarding strips fields named *Token as credentials.
 	ConfirmationKey string `json:"token" remote:"raw"`
 	Method          string `json:"method"`

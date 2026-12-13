@@ -216,11 +216,16 @@ func editProject(h *Handler, ctx context.Context, projectID string) (string, aut
 
 func init() {
 	registerAction("changes.state", viewTask, func(h *Handler, ctx context.Context, taskID string) (taskChangesWorktreeState, error) {
+		revision := nextMergeRevision()
 		task, err := h.taskSvc.GetByID(ctx, taskID)
 		if err != nil || task == nil {
 			return taskChangesWorktreeState{}, err
 		}
-		return h.taskChangesState(ctx, task, true), nil
+		state := h.taskChangesState(ctx, task, true)
+		state.MergeRevision = revision
+		state.MergeStatus, state.MergeTargetBranch = task.MergeStatus, task.MergeTargetBranch
+		state.WorktreeBranch, state.WorktreePath = task.WorktreeBranch, task.WorktreePath
+		return state, nil
 	})
 	registerAction("changes.file", func(h *Handler, ctx context.Context, a changesFileArgs) (string, authz.Permission, error) {
 		return viewTask(h, ctx, a.TaskID)

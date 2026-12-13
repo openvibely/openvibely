@@ -659,12 +659,24 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     // A merge is delivered to the subscribed project, including the
                     // window that requested it. Avoid generic task invalidation GETs.
                     const seenMerges = new Set();
+                    // Compare only revisions issued by the same task owner. Older owners
+                    // have no revision and continue to use the existing token checks.
+                    const mergeRevisions = new Map();
+                    function acceptMergeRevision(id, revision) {
+                        if (!revision) return true;
+                        if (revision < mergeRevisions.get(id)) return false;
+                        mergeRevisions.delete(id);
+                        mergeRevisions.set(id, revision);
+                        if (mergeRevisions.size > 128) mergeRevisions.delete(mergeRevisions.keys().next().value);
+                        return true;
+                    }
+                    window.acceptMergeRevision = acceptMergeRevision;
                     document.addEventListener('openvibelyMerge', event => applyMerge(event.detail));
                     function applyMerge(data) {
                         const merge = data.merge;
                         if (!data.task_id || !data.project_id || !merge?.token || !merge.target_branch) return;
                         const key = data.task_id + ':' + merge.token;
-                        if (seenMerges.has(key)) return;
+                        if (seenMerges.has(key) || !acceptMergeRevision(data.task_id, merge.merge_revision)) return;
                         seenMerges.add(key);
                         if (seenMerges.size > 128) seenMerges.delete(seenMerges.values().next().value);
                         const id = CSS.escape(data.task_id);
