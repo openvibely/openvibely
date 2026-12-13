@@ -198,7 +198,7 @@ func (r *AlertRepo) publicationMutation(ctx context.Context, project, id string,
 }
 
 // ReviewPublication is called only by the human Alerts action, never by decide_alert.
-func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision, op, body, subject string) error {
+func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision, op, body, subject string, reservation *persistence.ActiveLaneTaskAdmission) error {
 	actor, ok := models.PrincipalFromContext(ctx)
 	if !ok || actor.UserID == "" {
 		return persistence.ErrProjectDenied
@@ -258,7 +258,7 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 			a.DecisionState = models.AlertDecisionApproved
 			p.ApprovedBy = actor.UserID
 		case "regenerate":
-			if err := regeneratePublication(ctx, c, a); err != nil {
+			if err := regeneratePublication(ctx, c, a, reservation); err != nil {
 				return err
 			}
 			a.DecisionState = models.AlertDecisionRejected
@@ -277,7 +277,7 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 
 // A source may itself be a schedule. Admit only that trigger, preserving its
 // next run and leaving other triggers (especially the inbox) untouched.
-func regeneratePublication(ctx context.Context, c *sql.Conn, a *models.Alert) error {
+func regeneratePublication(ctx context.Context, c *sql.Conn, a *models.Alert, reservation *persistence.ActiveLaneTaskAdmission) error {
 	p := a.Publication
 	var input automationTaskAdmissionInput
 	err := c.QueryRowContext(ctx, `SELECT r.node_id,t.id,t.status,t.category,v.adapter_key
@@ -293,8 +293,24 @@ func regeneratePublication(ctx context.Context, c *sql.Conn, a *models.Alert) er
 		return persistence.ErrAutomationTaskBusy
 	}
 	if !p.ScheduledSource {
+		// The service holds this task's lifecycle lock through worker submission.
+		if reservation == nil || reservation.Task.ID != input.taskID || input.taskCategory == models.CategoryChat || input.taskCategory == models.CategoryScheduled {
+			return errReviewChanged
+		}
+		move := persistence.ActiveLaneTaskMove{ID: input.taskID, ExpectedStatus: input.taskStatus, ExpectedCategory: input.taskCategory}
+		admissions, err := moveTasksToActiveLaneTx(ctx, c, a.ProjectID, []persistence.ActiveLaneTaskMove{move}, models.StatusRunning)
+		if err != nil {
+			return err
+		}
+		if len(admissions) != 1 || admissions[0].ExecutionID == "" {
+			return persistence.ErrAutomationTaskBusy
+		}
+		*reservation = admissions[0]
 		return nil
-	} // Handler reruns the existing ordinary Task.
+	}
+	if reservation != nil {
+		return errReviewChanged
+	}
 	input.projectID, input.automationID, input.versionID = a.ProjectID, p.AutomationID, p.VersionID
 	err = c.QueryRowContext(ctx, `SELECT o.schedule_id FROM automation_trigger_owners o JOIN schedules s ON o.schedule_id=s.id
         WHERE o.project_id=? AND o.automation_id=? AND o.version_id=? AND o.node_id=? AND o.ownership_state='active' AND s.enabled=1 AND s.task_id=?`,
