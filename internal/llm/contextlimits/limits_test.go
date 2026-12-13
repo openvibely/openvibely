@@ -120,17 +120,23 @@ func TestResolveCompatiblePreservesOutputForLargerWindows(t *testing.T) {
 	}
 }
 
-func TestOllamaBudgetsAreNotDetectedCapacity(t *testing.T) {
-	agent := models.LLMConfig{Provider: models.ProviderOllama, ContextWindow: 65536, DefaultMaxTokens: 10000, ProviderContextWindow: 8192, ProviderMaxOutputTokens: 4096}
-	got := Resolve(agent)
-	if got.EffectiveInputWindow != 65536 || got.EffectiveOutputCap != 10000 {
-		t.Fatalf("saved budgets silently reduced: %+v", got)
-	}
-	agent.ContextWindow = 0
-	agent.DefaultMaxTokens = 0
-	got = Resolve(agent)
-	if got.EffectiveInputWindow != DefaultOllamaContextWindow || got.EffectiveOutputCap != 2048 {
-		t.Fatalf("fallback budget: %+v", got)
+func TestOllamaUsesDiscoveredAllocation(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		discovered, manual, want int
+	}{
+		{"discovered", 65536, 0, 65536},
+		{"manual cap", 65536, 32768, 32768},
+		{"allocation ceiling", 8192, 65536, 8192},
+		{"manual without discovery", 0, 65536, 65536},
+		{"unknown", 0, 0, DefaultOllamaContextWindow},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Resolve(models.LLMConfig{Provider: models.ProviderOllama, ProviderContextWindow: tc.discovered, ContextWindow: tc.manual})
+			if got.EffectiveInputWindow != tc.want {
+				t.Fatalf("input window = %d, want %d", got.EffectiveInputWindow, tc.want)
+			}
+		})
 	}
 }
 
@@ -175,6 +181,37 @@ func TestQwen4MaxLimits(t *testing.T) {
 	got := Resolve(agent)
 	if got.EffectiveInputWindow != 32000 || got.EffectiveOutputCap >= 32000 {
 		t.Fatalf("manual lower cap: %+v", got)
+	}
+}
+
+func TestManagedQwen4MaxUsesReportedLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		input, output int
+	}{
+		{"above native limits", 1500000, 300000},
+		{"current hosted limits", 1000000, 8192},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			agent := models.LLMConfig{
+				Provider:                models.ProviderOpenAICompatible,
+				PresetSlug:              "openvibely",
+				Model:                   "qwen4-max",
+				ProviderContextWindow:   tc.input,
+				ProviderMaxOutputTokens: tc.output,
+				DefaultMaxTokens:        tc.output,
+			}
+			got := Resolve(agent)
+			if got.ProviderInputWindow != tc.input || got.EffectiveInputWindow != tc.input || got.ProviderOutputWindow != tc.output || got.EffectiveOutputCap != tc.output {
+				t.Fatalf("reported limits overridden: %+v", got)
+			}
+			agent.ContextWindow = 64000
+			agent.DefaultMaxTokens = 4096
+			got = Resolve(agent)
+			if got.EffectiveInputWindow != 64000 || got.EffectiveOutputCap != 4096 {
+				t.Fatalf("manual lower limits ignored: %+v", got)
+			}
+		})
 	}
 }
 

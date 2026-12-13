@@ -54,11 +54,12 @@ var writeMethods = map[string][]string{
 		"DeleteInsight", "DeleteKnowledge", "ExistingInsight", "UpdateStatus",
 	},
 	"LLMConfigs": {
+		"CreateProviderConnection", "SaveProviderCatalog", "SaveProviderCatalogIfCurrent", "RenameProviderConnection", "SaveProviderSettings", "SetProviderDiscoveryError", "SetProviderDiscoveryErrorIfCurrent", "DeleteProviderConnection",
 		"AdoptUnrefreshableOpenAIConnectionIfPrincipalMatches", "AdvanceCustomOAuthRevision", "Create", "Delete",
 		"DeleteBulk", "DeleteOAuthConnection", "DisconnectLinkedOAuthConnection",
-		"MarkLinkedOAuthConnectionNeedsReauthIfRevision", "MarkOAuthNeedsReauthIfRevision",
+		"MarkManagedGuestRevoked", "MarkLinkedOAuthConnectionNeedsReauthIfRevision", "MarkOAuthNeedsReauthIfRevision",
 		"MoveModelsToOAuthConnection", "OAuthConnectionSnapshots", "ReleaseOAuthRefreshLease",
-		"RenameOAuthConnection", "ReplaceLinkedOAuthConnectionWithProfileIfRevision", "TransferDefaultAndDelete",
+		"RenameOAuthConnection", "ReplaceLinkedOAuthConnectionWithProfileIfRevision", "SetDefault", "TransferDefaultAndDelete",
 		"TryAcquireOAuthRefreshLease", "Update", "UpdateCustomOAuthConnectionIfRevision",
 		"UpdateCustomOAuthTokensIfRevision", "UpdateLinkedOAuthConnectionAccountIDIfRevision",
 		"UpdateLinkedOAuthConnectionProfileIfRevision", "UpdateLinkedOAuthConnectionTokensIfRevision",
@@ -101,6 +102,7 @@ var writeMethods = map[string][]string{
 		"SetNeedsRepublish", "Upsert",
 	},
 	"Tasks": {
+		"RetireTaskMove", "AcknowledgeTaskMoveImport", "ClaimTaskMoveFollowup", "BeginTaskMove", "FinishTaskMove", "AbortTaskMove", "ImportTaskMove", "FinishTaskMoveImport",
 		"ActivateAllBacklog", "ActivateAutomationChainedTask", "ActiveMergeConflictOwner",
 		"AdmitScheduledCalendarOccurrence", "ApplyModelEffort", "ApplySwarmPlan", "ClaimAutomationDispatch",
 		"ClaimQueuedAutomationDispatch", "ClaimReservedTaskForDispatch", "ClaimTask", "ClaimTaskForDispatch",

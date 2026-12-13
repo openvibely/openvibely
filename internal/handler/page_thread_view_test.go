@@ -20,6 +20,7 @@ func TestPageUsesTaskThreadViewAndAuthorizedReaders(t *testing.T) {
 	require.Contains(t, first.Body.String(), `id="task-thread-view"`)
 	require.Contains(t, first.Body.String(), `id="task-thread-runtime-`)
 	require.Contains(t, first.Body.String(), `data-thread-api-base="/api/plugin-pages/`+env.inA.ID+`/chat/thread"`)
+	require.Contains(t, first.Body.String(), `data-prompt-instance-id="`+env.inA.ID+`"`)
 	require.Contains(t, first.Body.String(), `data-thread-project-id="`+env.projA.ID+`"`)
 	require.Contains(t, first.Body.String(), `window.reconcileTaskThreadState`)
 	require.NotContains(t, first.Body.String(), `controller.mount`)
@@ -33,6 +34,27 @@ func TestPageUsesTaskThreadViewAndAuthorizedReaders(t *testing.T) {
 	}
 	other := env.do(t, http.MethodGet, pluginAPI(env.inB.ID, env.projB.ID, "/chat/thread/executions/"+exec.ExecID+"/fragment"), "", nil)
 	require.Equal(t, http.StatusNotFound, other.Code)
+	for _, mode := range []string{"index", "window", "preview"} {
+		prompts := promptNavigationResponse(t, env.h, t.Context(), liveCommand{ProjectID: env.projA.ID, InstanceID: env.inA.ID, Mode: mode, Anchor: func() string {
+			if mode == "index" {
+				return ""
+			}
+			return exec.ExecID
+		}()})
+		require.Equal(t, http.StatusOK, prompts.Code, prompts.Body.String())
+		if mode != "preview" {
+			require.Contains(t, prompts.Body.String(), exec.ExecID)
+		}
+		if mode != "index" {
+			foreign := promptNavigationResponse(t, env.h, t.Context(), liveCommand{ProjectID: env.projB.ID, InstanceID: env.inB.ID, Mode: mode, Anchor: func() string {
+				if mode == "index" {
+					return ""
+				}
+				return exec.ExecID
+			}()})
+			require.Equal(t, http.StatusNotFound, foreign.Code)
+		}
+	}
 	poll := env.do(t, http.MethodGet, base+"&poll=1&preserved_exec_ids="+exec.ExecID, "", nil)
 	require.Equal(t, http.StatusOK, poll.Code)
 	require.Contains(t, poll.Body.String(), `hx-preserve="true"`)
@@ -40,6 +62,8 @@ func TestPageUsesTaskThreadViewAndAuthorizedReaders(t *testing.T) {
 	require.NoError(t, env.h.pagePlugins.Disable(t.Context(), env.inA.ID))
 	denied := env.do(t, http.MethodGet, base, "", nil)
 	require.Equal(t, http.StatusNotFound, denied.Code)
+	deniedPrompts := promptNavigationResponse(t, env.h, t.Context(), liveCommand{ProjectID: env.projA.ID, InstanceID: env.inA.ID, Mode: "index"})
+	require.NotEqual(t, http.StatusOK, deniedPrompts.Code, deniedPrompts.Body.String())
 }
 
 func TestTaskThreadSendRejectsPageConversations(t *testing.T) {

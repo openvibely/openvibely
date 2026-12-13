@@ -15,36 +15,48 @@ import (
 )
 
 func TestBrowserFunctional_TaskThreadReturnPaintsAtBottom(t *testing.T) {
-	testThreadReturn(t, false, false)
+	testThreadReturn(t, false, false, false)
 }
 
 func TestBrowserFunctional_ChatReturnPaintsAtBottom(t *testing.T) {
-	testThreadReturn(t, true, false)
+	testThreadReturn(t, true, false, false)
 }
 
 func TestBrowserFunctional_RunningTaskReturnPaintsAtBottom(t *testing.T) {
-	testThreadReturn(t, false, true)
+	testThreadReturn(t, false, true, false)
 }
 
 func TestBrowserFunctional_RunningChatReturnPaintsAtBottom(t *testing.T) {
-	testThreadReturn(t, true, true)
+	testThreadReturn(t, true, true, false)
 }
 
-func testThreadReturn(t *testing.T, chat, running bool) {
+// The earlier-messages loader carries runtime state that must not defeat transcript preservation.
+func TestBrowserFunctional_TaskThreadWithEarlierReturnPaintsAtBottom(t *testing.T) {
+	testThreadReturn(t, false, false, true)
+}
+
+func TestBrowserFunctional_ChatWithEarlierReturnPaintsAtBottom(t *testing.T) {
+	testThreadReturn(t, true, false, true)
+}
+
+func testThreadReturn(t *testing.T, chat, running, earlier bool) {
 	t.Helper()
 	for _, mode := range []string{"full", "compact"} {
-		t.Run(mode, func(t *testing.T) { testThreadReturnMode(t, chat, running, mode) })
+		t.Run(mode, func(t *testing.T) { testThreadReturnMode(t, chat, running, earlier, mode) })
 	}
 }
 
-func testThreadReturnMode(t *testing.T, chat, running bool, mode string) {
+func testThreadReturnMode(t *testing.T, chat, running, earlier bool, mode string) {
 	t.Helper()
 	chrome := chatNavigationChromePath(t)
 	projects := []models.Project{{ID: "one", Name: "One"}, {ID: "two", Name: "Two"}}
-	var updated atomic.Int32
+	var updated, earlierRequests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
+		}
+		if r.URL.Query().Get("before") != "" {
+			earlierRequests.Add(1)
 		}
 		if r.URL.Path == "/advance" {
 			updated.Add(1)
@@ -62,6 +74,10 @@ func testThreadReturnMode(t *testing.T, chat, running bool, mode string) {
 		}
 		task := &models.Task{ID: id, ProjectID: id, Title: id, Status: models.StatusCompleted, Category: models.CategoryCompleted}
 		executions := []models.Execution{{ID: "exec-" + id, TaskID: id, Status: models.ExecCompleted, PromptSent: "Read the project", Output: strings.Repeat("A formatted **response**.\n\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\n", 60) + "Final answer", StartedAt: time.Unix(1, 0)}}
+		if earlier {
+			// A transcript shorter than the viewport must not page older messages by itself.
+			executions[0].Output = "A formatted **response**.\n\n[Using tool: shell | echo example]\n[Tool shell done]\nresult\n[/Tool]\nFinal answer"
+		}
 		if updated.Load() > 0 && id == "one" {
 			executions[0].Output += "\n\nUpdated server answer" + strings.Repeat(".", int(updated.Load()))
 		}
@@ -75,13 +91,13 @@ func testThreadReturnMode(t *testing.T, chat, running bool, mode string) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			if r.Header.Get("HX-Request") == "true" {
 				time.Sleep(200 * time.Millisecond)
-				_ = ChatContent(nil, executions, id, nil, nil, nil, false, false, 30).Render(ctx, w)
+				_ = ChatContent(nil, executions, id, nil, nil, nil, false, earlier, 30).Render(ctx, w)
 			} else {
-				_ = Chat(projects, id, nil, executions, nil, nil, nil, false, false, 30).Render(ctx, w)
+				_ = Chat(projects, id, nil, executions, nil, nil, nil, false, earlier, 30).Render(ctx, w)
 			}
 			return
 		}
-		thread := components.TaskThreadView(task, executions, nil, nil, nil, nil, false, 30)
+		thread := components.TaskThreadView(task, executions, nil, nil, nil, nil, earlier, 30)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if strings.HasSuffix(r.URL.Path, "/thread") {
 			_ = thread.Render(r.Context(), w)
@@ -104,6 +120,7 @@ func testThreadReturnMode(t *testing.T, chat, running bool, mode string) {
 		entry = "/chat?project_id=one"
 	}
 	runComposerFocusCDP(t, chrome, server.URL+entry, "thread-return", func(b *composerFocusCDP) {
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1600, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
 		b.waitFor("display preferences", `String(document.readyState==='complete' && !!window.openVibelyDisplay)`, "true")
 		b.evaluate(`window.openVibelyDisplay.set('output', '` + mode + `'); 'ok'`)
 		marker := ".stream-tool"
@@ -111,24 +128,47 @@ func testThreadReturnMode(t *testing.T, chat, running bool, mode string) {
 			marker = ".stream-activity-summary"
 		}
 		b.waitFor("rendered transcript", `String(!!document.querySelector('#task-thread-messages `+marker+`, #chat-messages `+marker+`') && !document.querySelector('#task-thread-messages, #chat-messages').hasAttribute('data-transcript-hydrating'))`, "true")
+		runningJS := "false"
+		if running {
+			runningJS = "true"
+		}
+		earlierJS := "false"
+		if earlier {
+			earlierJS = "true"
+		}
 		result := b.evaluateAwait(`(async()=>{
  const paint=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
  const messages=()=>document.querySelector('#task-thread-messages, #chat-messages');
  const trace=[];
+ // Supply a complete retained index while exercising the real page replacement.
+ window.createPromptHistory=messages=>({ready:true,items:Array.from({length:80},(_,i)=>({label:'Prompt',id:i===79?'exec-'+(messages.closest('#task-thread-view')?.dataset.taskId||messages.closest('#chat-page-root')?.dataset.projectId):'older-'+i})),destroy(){}});
+ let railSeen=false,railBlink=false;
+
  // Exercise asynchronous hydration while the server refresh is on screen.
  const renderVisible=window.renderVisibleChatRows;
  window.renderVisibleChatRows=async function(...args){
   if(document.querySelector('[data-thread-refresh-preview]'))await new Promise(resolve=>setTimeout(resolve,60));
   return renderVisible.apply(this,args);
  };
- let recording=false,seenVisible=false,blink=false,stopped=false,unsafePreview=false;
+ let recording=false,seenVisible=false,blink=false,stopped=false,unsafePreview=false,overlap=false,missingFade=false;
+ const transcripts=new Set();
  function frame(){
   if(stopped)return;
   const m=messages();
   if(recording&&m&&m.clientHeight&&(document.getElementById('task-thread-view')?.dataset.taskId||document.getElementById('chat-page-root')?.dataset.projectId)==='one'){
    const preview=document.querySelector('[data-thread-refresh-preview]');
+   if(preview && getComputedStyle(m).opacity !== '0' && m.checkVisibility({visibilityProperty:true}))overlap=true;
+   if(preview){
+    const fade=document.querySelector('[data-thread-refresh-fade]');
+    const expected=getComputedStyle(m.parentElement,'::after');
+    if(!fade || getComputedStyle(fade).backgroundImage!==expected.backgroundImage || getComputedStyle(fade).height!==expected.height)missingFade=true;
+   }
    if(preview && (preview.querySelector('[id], [data-exec-id], [data-raw-content], script, iframe') || !preview.inert))unsafePreview=true;
-   const visible=m.checkVisibility({visibilityProperty:true})||!!preview;
+   const liveRail=m.parentElement.querySelector('[data-prompt-navigation]');
+   const railVisible=!!document.querySelector('[data-thread-rail-preview]')||!!(liveRail?.checkVisibility({visibilityProperty:true})&&liveRail.dataset.rail==='true');
+   if(railVisible)railSeen=true;else if(railSeen)railBlink=true;
+   const visible=(m.checkVisibility({visibilityProperty:true})&&getComputedStyle(m).opacity!=='0')||!!preview;
+   if(visible&&!preview)transcripts.add(m);
    if(visible)seenVisible=true;else if(seenVisible)blink=true;
    trace.push({visible,distance:preview ? preview.scrollHeight-preview.clientHeight-preview.scrollTop : m.scrollHeight-m.clientHeight-m.scrollTop});
   }
@@ -151,20 +191,26 @@ func testThreadReturnMode(t *testing.T, chat, running bool, mode string) {
  try {
   for(let i=0;i<3;i++){
    await switchTo('two');
-   seenVisible=false;recording=true;
+   seenVisible=false;railSeen=false;recording=true;transcripts.clear();
    await switchTo('one');recording=false;
    if(!messages().textContent.includes('Final answer'))throw Error('Lost preserved output');
+   if(` + earlierJS + ` && !messages().querySelector('[data-earlier-loader]'))throw Error('Missing earlier-messages loader');
+   if(!` + runningJS + ` && transcripts.size>1)throw Error('Unchanged server refresh replaced the visible transcript');
   }
   if(blink)throw Error('Visible cached transcript was hidden again during server refresh');
   const bad=trace.filter(x=>x.visible&&Math.abs(x.distance)>3);
   if(bad.length)throw Error('Visible return frames away from bottom: '+JSON.stringify(bad));
   if(!trace.some(x=>x.visible))throw Error('No visible return frames');
   // A changed server transcript must still replace the cached snapshot.
-  await switchTo('two');await fetch('/advance');seenVisible=false;recording=true;await switchTo('one');recording=false;
+  await switchTo('two');await fetch('/advance');seenVisible=false;railSeen=false;recording=true;await switchTo('one');recording=false;
   if(blink)throw Error('Changed refresh flickered');
+  if(overlap)throw Error('Live transcript overlapped refresh preview');
+  if(missingFade)throw Error('Refresh preview lost header fade');
+  if(railBlink)throw Error('Cached rail disappeared during authoritative refresh');
+  if(!` + earlierJS + `&&!railSeen)throw Error('Rail never appeared');
   if(unsafePreview)throw Error('Preview retained active transcript identity');
   if(trace.some(x=>x.visible&&Math.abs(x.distance)>3))throw Error('Refresh moved the visible transcript');
-  if(document.querySelector('[data-thread-refresh-preview]'))throw Error('Refresh preview was not released');
+  if(document.querySelector('[data-thread-refresh-preview], [data-thread-rail-preview], [data-thread-rail-handoff], [data-thread-transcript-handoff], [data-thread-refresh-fade]'))throw Error('Refresh preview was not released');
   if(!messages().textContent.includes('Updated server answer'))throw Error('Kept stale transcript');
   // Leave while a replacement is still rendering: no static preview or
   // renderer waiter may survive the next project navigation.
@@ -183,12 +229,14 @@ func testThreadReturnMode(t *testing.T, chat, running bool, mode string) {
     await paint();
    }
    const departingPreview=document.querySelector('[data-thread-refresh-preview]');
+   const departingRail=document.querySelector('[data-thread-rail-preview]');
+   if(!` + earlierJS + `&&!departingRail)throw Error('Missing rail during blocked hydration');
    document.querySelector('[data-project-tab="two"]').click();
    while(new URLSearchParams(location.search).get('project_id')!=='two'||window.openVibelyProtectedProjectID){
     if(performance.now()>deadline)throw Error('Could not leave hydrating thread');
     await paint();
    }
-   if(departingPreview.isConnected)throw Error('Navigation retained stale preview');
+   if(departingPreview.isConnected||departingRail?.isConnected)throw Error('Navigation retained stale preview');
   } finally {release();}
   while(document.querySelector('[data-thread-refresh-preview]')){
    if(performance.now()>deadline)throw Error('Destination preview did not finish');
@@ -199,6 +247,9 @@ func testThreadReturnMode(t *testing.T, chat, running bool, mode string) {
 })()`)
 		if result != "pass" {
 			t.Fatal(result)
+		}
+		if n := earlierRequests.Load(); n != 0 {
+			t.Fatalf("opening a short thread requested earlier messages %d times without user scrolling", n)
 		}
 	})
 }

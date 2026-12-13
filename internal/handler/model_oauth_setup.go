@@ -13,6 +13,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	geminiclient "github.com/openvibely/openvibely/pkg/gemini_client"
 )
 
 // Setup sessions hold credentials in memory until the user creates a complete
@@ -78,8 +79,40 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 	}
 
 	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 1<<20)
+	var providerConfig *models.LLMConfig
+	if id := strings.TrimSpace(c.FormValue("provider_connection_id")); id != "" {
+		p, err := h.llmConfigRepo.GetProviderConnection(c.Request().Context(), id)
+		if err != nil {
+			return err
+		}
+		if p == nil {
+			return echo.NewHTTPError(http.StatusNotFound, "Provider not found")
+		}
+		providerConfig, err = h.llmConfigRepo.GetByID(c.Request().Context(), p.ConfigID)
+		if err != nil {
+			return err
+		}
+		if providerConfig == nil {
+			return echo.NewHTTPError(http.StatusNotFound, "Provider not found")
+		}
+		// Direct reconnect has no account-type selector. Recover the saved type
+		// before the temporary setup clears credentials; explicit choices win.
+		if providerConfig.Provider == models.ProviderGemini && c.FormValue("gemini_account_type") == "" {
+			accountType, err := h.savedGeminiAccountType(c.Request().Context(), providerConfig)
+			if err != nil {
+				return err
+			}
+			c.Request().Form.Set("gemini_account_type", accountType)
+		}
+	}
 	provider, auth := resolveFormProviderAndAuth(c)
-	if provider == models.ProviderOpenAICompatible && c.FormValue("preset_slug") != "openvibely" {
+	if providerConfig != nil {
+		provider, auth = providerConfig.Provider, providerConfig.AuthMethod
+		if c.FormValue("auth_method") == "oauth" && (provider == models.ProviderOpenAI || provider == models.ProviderAnthropic || provider == models.ProviderGemini) {
+			auth = models.AuthMethodOAuth
+		}
+	}
+	if providerConfig == nil && provider == models.ProviderOpenAICompatible && c.FormValue("preset_slug") != "openvibely" {
 		auth = models.AuthMethod(c.FormValue("custom_auth_method"))
 	}
 	if auth != models.AuthMethodOAuth || (provider != models.ProviderOpenAI && provider != models.ProviderAnthropic && provider != models.ProviderGemini && provider != models.ProviderOpenAICompatible) {
@@ -88,7 +121,15 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 	config := &models.LLMConfig{Provider: provider, AuthMethod: auth}
 	mode := modelFormCreate
 	targetID := strings.TrimSpace(c.FormValue("model_config_id"))
-	if targetID != "" {
+	if providerConfig != nil {
+		targetID = providerConfig.ID
+		*config = *providerConfig
+		config.AuthMethod = auth
+		clearOAuthCredentials(config)
+		config.ID = ""
+		config.OAuthConnectionID = ""
+		mode = modelFormUpdate
+	} else if targetID != "" {
 		saved, err := h.llmConfigRepo.GetByID(c.Request().Context(), targetID)
 		if err != nil {
 			return err
@@ -104,8 +145,10 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 			mode = modelFormUpdate
 		}
 	}
-	applyModelOAuthForm(c, config, mode)
-	if provider == models.ProviderOpenAICompatible {
+	if providerConfig == nil {
+		applyModelOAuthForm(c, config, mode)
+	}
+	if providerConfig == nil && provider == models.ProviderOpenAICompatible {
 		if err := applyOpenAICompatibleForm(c, config); err != nil {
 			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 		}
@@ -113,13 +156,19 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 			return echo.NewHTTPError(http.StatusBadRequest, "This sign-in is for custom OAuth endpoints.")
 		}
 	}
-	if provider == models.ProviderOpenAI || provider == models.ProviderAnthropic || provider == models.ProviderGemini {
+	if config.IsManagedGuest() {
+		configureManagedInference(config)
+	}
+	if config.SupportsSharedOAuth() {
 		revisions, err := h.llmConfigRepo.OAuthConnectionSnapshots(c.Request().Context(), provider)
 		if err != nil {
 			return err
 		}
 		draft := &models.PendingModelOAuth{OAuthConnection: models.OAuthConnection{Provider: provider}, ObservedCredentials: revisions}
 		selected := strings.TrimSpace(c.FormValue("oauth_connection_id"))
+		if providerConfig != nil {
+			selected = providerConfig.OAuthConnectionID
+		}
 		if selected != "" && selected != "new" {
 			connection, err := h.llmConfigRepo.GetOAuthConnectionByID(c.Request().Context(), selected)
 			if err != nil {
@@ -131,6 +180,9 @@ func (h *Handler) BeginModelOAuthSetup(c echo.Context) error {
 			draft.ID, draft.Revision = connection.ID, connection.Revision
 		}
 		config.PendingOAuthConnection = draft
+		if providerConfig != nil {
+			config.OAuthConnectionID = draft.ID
+		}
 	}
 	keyBytes := make([]byte, 32)
 	if _, err := rand.Read(keyBytes); err != nil {
@@ -198,7 +250,7 @@ func (h *Handler) attachModelOAuthSetupOnOwner(ctx context.Context, c ownerForm,
 		oauthSecurityConfigChanged(*signedIn, *config) || signedIn.ExtraHeadersJSON != config.ExtraHeadersJSON {
 		return "", echo.NewHTTPError(http.StatusConflict, "Connection settings changed. Connect OAuth again before saving the model.")
 	}
-	if config.Provider == models.ProviderOpenAI || config.Provider == models.ProviderAnthropic || config.Provider == models.ProviderGemini {
+	if config.SupportsSharedOAuth() {
 		draft := signedIn.PendingOAuthConnection
 		if draft == nil || draft.ID != config.OAuthConnectionID {
 			return "", echo.NewHTTPError(http.StatusConflict, "Account selection changed. Connect OAuth again.")
@@ -274,4 +326,23 @@ func setModelOAuthSetupProgress(key, message string) {
 	if session := modelOAuthSetups.sessions[key]; session != nil {
 		session.progress = message
 	}
+}
+
+func (h *Handler) savedGeminiAccountType(ctx context.Context, cfg *models.LLMConfig) (string, error) {
+	switch geminiclient.OAuthAuthMethod(cfg.OAuthRefreshToken) {
+	case "gcp":
+		return "business", nil
+	case "consumer":
+		return "personal", nil
+	}
+	if cfg.OAuthConnectionID != "" {
+		connection, err := h.llmConfigRepo.GetOAuthConnectionByID(ctx, cfg.OAuthConnectionID)
+		if err != nil {
+			return "", err
+		}
+		if connection != nil && connection.AccountType == "business" {
+			return "business", nil
+		}
+	}
+	return "personal", nil
 }

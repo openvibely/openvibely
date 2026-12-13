@@ -3,9 +3,7 @@ package openaiclient
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,12 +30,10 @@ import (
 
 // CompletionsOptions configures a /v1/chat/completions call with tool use.
 type CompletionsOptions struct {
-	ManagedInference  bool
-	OnCreditWait      func()
-	managedRequestKey string
-	preparedMessages  *requestjson.Field
-	preparedTools     *requestjson.Field
-	responseText      *strings.Builder
+	ManagedInference bool
+	preparedMessages *requestjson.Field
+	preparedTools    *requestjson.Field
+	responseText     *strings.Builder
 	// OnReplay durably saves each assistant response before executing its tools.
 	OnReplay func(context.Context, []CompletionsHistoryMessage) error
 	// OnReplayChanged synchronously saves a read-only snapshot and its changed suffix.
@@ -106,6 +102,7 @@ type completionsMessage struct {
 	Role             string                `json:"role"`
 	Content          interface{}           `json:"content"` // string or array of content blocks
 	ReasoningContent string                `json:"reasoning_content,omitempty"`
+	ReasoningDetails []json.RawMessage     `json:"reasoning_details,omitempty"`
 	ToolCalls        []CompletionsToolCall `json:"tool_calls,omitempty"`
 	ToolCallID       string                `json:"tool_call_id,omitempty"`
 }
@@ -214,6 +211,7 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 				Role:             msg.Role,
 				Content:          content,
 				ReasoningContent: msg.ReasoningContent,
+				ReasoningDetails: cloneReasoningDetails(msg.ReasoningDetails),
 				ToolCalls:        append([]CompletionsToolCall(nil), msg.ToolCalls...),
 				ToolCallID:       msg.ToolCallID,
 			})
@@ -347,7 +345,7 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 				return nil, prepareErr
 			}
 		}
-		if err := ensureCompletionsRequestFits(messages, tools, &preparedOpts); err != nil && (!summarizing || IsQwen4Max(opts.Model)) {
+		if err := ensureCompletionsRequestFits(messages, tools, &preparedOpts); err != nil && (!summarizing || (!opts.ManagedInference && IsQwen4Max(opts.Model))) {
 			return nil, err
 		}
 		// Keep text actually delivered to the caller if this sampling attempt
@@ -355,13 +353,6 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 		var partialText strings.Builder
 		streamOpts := preparedOpts
 		streamOpts.responseText = &partialText
-		if opts.ManagedInference {
-			var key [24]byte
-			if _, err := rand.Read(key[:]); err != nil {
-				return nil, err
-			}
-			streamOpts.managedRequestKey = hex.EncodeToString(key[:])
-		}
 
 		turnResult, err := httpretry.DoStreamTurn(ctx, httpretry.StreamTurnPolicy{
 			OnRetry: func(event httpretry.RetryEvent) {
@@ -409,6 +400,7 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 			Role:             "assistant",
 			Content:          turnResult.text,
 			ReasoningContent: turnResult.reasoningContent,
+			ReasoningDetails: cloneReasoningDetails(turnResult.reasoningDetails),
 			ToolCalls:        append([]CompletionsToolCall(nil), turnResult.toolCalls...),
 		})
 
@@ -424,12 +416,14 @@ func (c *Client) SendCompletions(ctx context.Context, prompt string, opts *Compl
 				Role:             "assistant",
 				Content:          turnResult.text,
 				ReasoningContent: turnResult.reasoningContent,
+				ReasoningDetails: cloneReasoningDetails(turnResult.reasoningDetails),
 				ToolCalls:        turnResult.toolCalls,
 			})
 		} else {
 			messages = append(messages, completionsMessage{
-				Role:    "assistant",
-				Content: turnResult.text,
+				Role:             "assistant",
+				Content:          turnResult.text,
+				ReasoningDetails: cloneReasoningDetails(turnResult.reasoningDetails),
 			})
 		}
 
@@ -583,6 +577,7 @@ func isProtectedCompletionsBodyField(key string) bool {
 type completionsTurnResult struct {
 	text              string
 	reasoningContent  string
+	reasoningDetails  []json.RawMessage
 	toolCalls         []CompletionsToolCall
 	stopReason        string
 	model             string
@@ -745,7 +740,7 @@ func (c *Client) sendCompletionsTurnOnce(ctx context.Context, messages []complet
 		payload["tool_choice"] = "auto"
 	}
 	mergeCompletionsExtraBody(payload, opts.ExtraBody)
-	if IsQwen4Max(opts.Model) {
+	if !opts.ManagedInference && IsQwen4Max(opts.Model) {
 		delete(payload, "max_tokens")
 		delete(payload, "thinking_budget")
 		payload["max_completion_tokens"] = opts.MaxOutputTokens
@@ -790,9 +785,6 @@ func (c *Client) sendCompletionsTurnOnce(ctx context.Context, messages []complet
 			return nil, err
 		}
 		c.applyAuthHeaders(httpReq, false)
-		if opts.ManagedInference {
-			httpReq.Header.Set("Idempotency-Key", opts.managedRequestKey)
-		}
 		for k, v := range opts.ExtraHeaders {
 			k = strings.TrimSpace(k)
 			if k == "" {
@@ -825,7 +817,12 @@ func (c *Client) sendCompletionsTurnOnce(ctx context.Context, messages []complet
 		if trimmed == "" {
 			return nil, httpretry.NewResponseError(resp, fmt.Errorf("POST %q: %d %s", endpoint, resp.StatusCode, http.StatusText(resp.StatusCode)))
 		}
-		return nil, httpretry.NewResponseError(resp, fmt.Errorf("POST %q: %d %s %s", endpoint, resp.StatusCode, http.StatusText(resp.StatusCode), trimmed))
+		return nil, &httpretry.ResponseError{
+			StatusCode:   resp.StatusCode,
+			Header:       resp.Header.Clone(),
+			Err:          fmt.Errorf("POST %q: %d %s %s", endpoint, resp.StatusCode, http.StatusText(resp.StatusCode), trimmed),
+			NonRetryable: opts.ManagedInference && managedInferenceRetryRefused(errBody),
+		}
 	}
 
 	result, err := c.parseCompletionsStreamWithMode(resp.Body, opts.OnText, opts.responseText, !opts.FirstPartyOpenAI)
@@ -871,11 +868,37 @@ func (c *Client) parseCompletionsStreamWithMode(body io.Reader, onText func(stri
 		if result.model == "" {
 			result.model = chunk.Model
 		}
+		// Usage may arrive in a separate chunk with no choices or delta.
+		if u := chunk.Usage; u != nil {
+			if u.PromptTokens != nil {
+				result.inputTokens = int(*u.PromptTokens)
+			}
+			if u.CompletionTokens != nil {
+				result.outputTokens = int(*u.CompletionTokens)
+			}
+			if u.TotalTokens != nil {
+				result.totalTokens = int(*u.TotalTokens)
+			}
+			if u.PromptDetails.CachedTokens != nil {
+				result.cachedInputTokens = int(*u.PromptDetails.CachedTokens)
+			}
+			if u.CompletionDetails.ReasoningTokens != nil {
+				result.reasoningTokens = int(*u.CompletionDetails.ReasoningTokens)
+			}
+			if u.ReasoningTokens != nil {
+				result.reasoningTokens = int(*u.ReasoningTokens)
+			}
+		}
 		if len(chunk.Choices) == 0 || chunk.Choices[0].Delta == nil {
 			continue
 		}
 		choice := chunk.Choices[0]
 		delta := choice.Delta
+		if compatible {
+			// The provider replay contract preserves the streamed sequence, including
+			// signature fragments and unknown fields. Do not flatten it into text.
+			result.reasoningDetails = append(result.reasoningDetails, delta.ReasoningDetails...)
+		}
 		if delta.Content.Text != "" {
 			textBuilder.WriteString(delta.Content.Text)
 			if onText != nil {
@@ -913,26 +936,7 @@ func (c *Client) parseCompletionsStreamWithMode(body io.Reader, onText func(stri
 			result.stopReason = choice.FinishReason
 			terminal = true
 		}
-		if u := chunk.Usage; u != nil {
-			if u.PromptTokens != nil {
-				result.inputTokens = int(*u.PromptTokens)
-			}
-			if u.CompletionTokens != nil {
-				result.outputTokens = int(*u.CompletionTokens)
-			}
-			if u.TotalTokens != nil {
-				result.totalTokens = int(*u.TotalTokens)
-			}
-			if u.PromptDetails.CachedTokens != nil {
-				result.cachedInputTokens = int(*u.PromptDetails.CachedTokens)
-			}
-			if u.CompletionDetails.ReasoningTokens != nil {
-				result.reasoningTokens = int(*u.CompletionDetails.ReasoningTokens)
-			}
-			if u.ReasoningTokens != nil {
-				result.reasoningTokens = int(*u.ReasoningTokens)
-			}
-		}
+
 	}
 
 	if err := scanner.Err(); err != nil {
@@ -1008,6 +1012,7 @@ type completionsStreamChunk struct {
 		Delta *struct {
 			Content          completionsStreamContent `json:"content"`
 			ReasoningContent string                   `json:"reasoning_content"`
+			ReasoningDetails []json.RawMessage        `json:"reasoning_details"`
 			Reasoning        string                   `json:"reasoning"`
 			ToolCalls        []struct {
 				Index    *float64 `json:"index"`
@@ -1041,7 +1046,7 @@ func prepareCompletionsMessages(messages []completionsMessage) (*requestjson.Fie
 	for i, m := range messages {
 		var raw json.RawMessage
 		if text, ok := m.Content.(string); ok && m.rawReplay != nil {
-			raw = (CompletionsHistoryMessage{Role: m.Role, Content: text, ReasoningContent: m.ReasoningContent, ToolCalls: m.ToolCalls, ToolCallID: m.ToolCallID, rawReplay: m.rawReplay}).wireReplay()
+			raw = (CompletionsHistoryMessage{Role: m.Role, Content: text, ReasoningContent: m.ReasoningContent, ReasoningDetails: m.ReasoningDetails, ToolCalls: m.ToolCalls, ToolCallID: m.ToolCallID, rawReplay: m.rawReplay}).wireReplay()
 		}
 		if len(raw) > 0 {
 			items[i] = raw
@@ -1051,6 +1056,9 @@ func prepareCompletionsMessages(messages []completionsMessage) (*requestjson.Fie
 			fields := map[string]any{"role": m.Role, "content": m.Content}
 			if m.ReasoningContent != "" {
 				fields["reasoning_content"] = m.ReasoningContent
+			}
+			if len(m.ReasoningDetails) > 0 {
+				fields["reasoning_details"] = m.ReasoningDetails
 			}
 			if len(m.ToolCalls) > 0 {
 				fields["tool_calls"] = m.ToolCalls
@@ -1076,7 +1084,7 @@ func IsQwen4Max(model string) bool {
 }
 
 func normalizeQwen4MaxBudget(opts *CompletionsOptions) {
-	if !IsQwen4Max(opts.Model) {
+	if opts.ManagedInference || !IsQwen4Max(opts.Model) {
 		return
 	}
 	if opts.ContextWindow <= 0 || opts.ContextWindow > Qwen4MaxContextWindow {

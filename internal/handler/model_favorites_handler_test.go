@@ -2,13 +2,15 @@ package handler
 
 import (
 	"context"
-	"github.com/openvibely/openvibely/internal/remoteid"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,6 +54,10 @@ func TestModelFavoritesRemoteOwner(t *testing.T) {
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	project := createProject(t, owner, "Remote")
 	id, _ := signInTwoUsers(t, h, e, srv.URL)
+	// Login creates the socket asynchronously; actions require an open connection.
+	require.Eventually(t, func() bool {
+		return h.remoteHub().Get(models.BootstrapUserID, id).Connected()
+	}, 5*time.Second, 20*time.Millisecond)
 	remoteProject := remoteid.ID(id, project.ID)
 	require.NoError(t, h.settingsRepo.Set(context.Background(), modelFavoritesSettingKey, `{"local":true}`))
 	require.NoError(t, owner.settingsRepo.Set(context.Background(), modelFavoritesSettingKey, `{"remote-model":true}`))

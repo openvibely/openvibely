@@ -14,6 +14,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/pkg/filecontent"
 )
 
 var ErrDuplicateTask = errors.New("task with this name already exists in this project")
@@ -28,6 +29,7 @@ var ErrActiveLaneLifecycleRouted = errors.New("task activation was routed to its
 var ErrTaskCancellationSuperseded = errors.New("task cancellation was superseded by a newer run")
 
 type TaskService struct {
+	videoThumbnails                   filecontent.VideoThumbnails
 	computerSvc                       *ProjectComputerService
 	repo                              persistence.TaskStore
 	uploadsDir                        string
@@ -47,6 +49,23 @@ func NewTaskService(repo persistence.TaskStore, _ persistence.AttachmentStore, w
 		repo:      repo,
 		workerSvc: workerSvc,
 	}
+}
+
+func (s *TaskService) CancelVideoThumbnails(ids ...string) {
+	s.videoThumbnails.CancelTasks(ids...)
+}
+
+func (s *TaskService) VideoThumbnail(ctx context.Context, taskID, path string) ([]byte, error) {
+	return s.videoThumbnails.Get(ctx, taskID, path, func(work context.Context) error {
+		task, err := s.repo.GetThreadRenderMetadata(work, taskID)
+		if err != nil {
+			return err
+		}
+		if task == nil {
+			return ErrTaskNotFoundInProject
+		}
+		return nil
+	})
 }
 
 func (s *TaskService) SetDeletionUploadsDir(uploadsDir string) {
@@ -862,7 +881,12 @@ func (s *TaskService) cleanupDeletionFiles(manifest persistence.TaskDeletionMani
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			applog.Infof("[task-svc] deletion cleanup error removing %s %s: %v", kind, path, err)
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("removing %s %s: %w", kind, path, err))
+		} else {
+			filecontent.RemoveVideoThumbnail(path)
 		}
+	}
+	for _, path := range manifest.GeneratedPreviewSources {
+		filecontent.RemoveVideoThumbnail(path)
 	}
 	for _, path := range manifest.TaskAttachmentPaths {
 		removeFile("attachment", path)
@@ -913,6 +937,7 @@ func (s *TaskService) deleteTask(ctx context.Context, id, projectID string, cate
 		return deleted, err
 	}
 
+	s.videoThumbnails.CancelTasks(id)
 	var computerCleanupErrors []error
 	if computerProjectID != "" {
 		for _, taskID := range append([]string{id}, manifest.SwarmChildTaskIDs...) {

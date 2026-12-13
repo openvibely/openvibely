@@ -151,6 +151,7 @@ type TaskWorktreeCleanup struct {
 type TaskDeletionManifest struct {
 	TaskIDs                  []string
 	TaskWorktrees            []TaskWorktreeCleanup
+	GeneratedPreviewSources  []string
 	TaskAttachmentPaths      []string
 	ExecutionAttachmentPaths []string
 	PendingUploadSessionIDs  []string

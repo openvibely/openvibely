@@ -1,8 +1,6 @@
 package service
 
 import (
-	"strings"
-
 	"github.com/openvibely/openvibely/internal/models"
 )
 
@@ -24,13 +22,7 @@ func (c *accountUsageCredentials) next() (models.LLMConfig, bool) {
 	for len(c.configs) > 0 {
 		cfg := c.configs[0]
 		c.configs = c.configs[1:]
-		if cfg.AuthMethod != models.AuthMethodOAuth || strings.TrimSpace(cfg.OAuthAccessToken) == "" {
-			continue
-		}
-		if cfg.Provider != models.ProviderOpenAI && cfg.Provider != models.ProviderAnthropic && cfg.Provider != models.ProviderGemini {
-			continue
-		}
-		if c.provider != "" && string(cfg.Provider) != c.provider {
+		if !accountUsageEligible(cfg) || (c.provider != "" && accountUsageProvider(cfg) != c.provider) {
 			continue
 		}
 		if c.failedOwners[accountUsageCredentialOwnerKeyForConfig(cfg)] || c.servedAccounts[accountUsageKeyForConfig(cfg)] {

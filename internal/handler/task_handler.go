@@ -483,13 +483,28 @@ func (h *Handler) renderNewTask(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	defaultID := ""
+	if project.DefaultAgentConfigID != nil {
+		defaultID = *project.DefaultAgentConfigID
+	}
+	agents, err = h.retainProviderModelOption(ctx, agents, defaultID)
+	if err != nil {
+		return err
+	}
 	if c.QueryParam("model_options") == "1" {
 		if models.IsAggregateProject(project.ID) {
 			return echo.NewHTTPError(http.StatusBadRequest, "Choose a destination project.")
 		}
-		defaultID := ""
-		if project.DefaultAgentConfigID != nil {
-			defaultID = *project.DefaultAgentConfigID
+		if currentID := c.QueryParam("current_id"); currentID != "" && currentID != "default" && currentID != "auto" {
+			owner, _ := remoteid.ServerOf(currentID)
+			server, _ := remoteid.ServerOf(project.ID)
+			if owner != server {
+				return echo.NewHTTPError(http.StatusBadRequest, "model belongs to a different server")
+			}
+			agents, err = h.retainProviderModelOption(ctx, agents, currentID)
+			if err != nil {
+				return err
+			}
 		}
 		return render(c, http.StatusOK, components.ComposerModelOptions(agents, defaultID))
 	}
@@ -983,6 +998,13 @@ func (h *Handler) loadTaskDetailContentData(ctx context.Context, taskID string) 
 	executionMetrics, _ := h.execRepo.GetTaskExecutionMetrics(ctx, taskID)
 	schedules, _ := h.scheduleRepo.ListByTask(ctx, taskID)
 	agents, _ := h.llmConfigRepo.ListPickerOptions(ctx)
+	if task.AgentID != nil {
+		var retainErr error
+		agents, retainErr = h.retainProviderModelOption(ctx, agents, *task.AgentID)
+		if retainErr != nil {
+			applog.Infof("[handler] unable to load saved provider model: %v", retainErr)
+		}
+	}
 	attachments, _ := h.attachmentRepo.ListByTask(ctx, taskID)
 	generated, err := h.attachmentRepo.ListGeneratedFiles(ctx, task.ProjectID, taskID)
 	if err != nil {
@@ -2952,6 +2974,15 @@ func (h *Handler) processTaskThreadAttachments(ctx context.Context, sessionID, e
 func (h *Handler) TaskThreadSend(c echo.Context) error {
 	taskID := c.Param("taskId")
 	ctx := h.actionCtx(c)
+	if c.Get("newTaskThread") != true && c.FormValue("server_id") != "" {
+		server, _ := remoteid.ServerOf(taskID)
+		if server == "" {
+			server = "local"
+		}
+		if c.FormValue("server_id") != server {
+			return h.sendTaskOnServer(c)
+		}
+	}
 	if c.Get("newTaskThread") == true && c.Get(newTaskThreadForceReselectionContextKey) != true {
 		if agent, ok := c.Get(newTaskThreadSelectedAgentContextKey).(*models.LLMConfig); ok {
 			ctx = context.WithValue(ctx, selectedThreadAgentKey{}, agent)
@@ -3397,6 +3428,13 @@ func (h *Handler) getTaskThread(c echo.Context, detail *taskDetailContentData, s
 		hasEarlier = false
 	}
 	agents, _ := h.llmConfigRepo.ListPickerOptions(ctx)
+	if task.AgentID != nil {
+		var retainErr error
+		agents, retainErr = h.retainProviderModelOption(ctx, agents, *task.AgentID)
+		if retainErr != nil {
+			applog.Infof("[handler] unable to load saved provider model: %v", retainErr)
+		}
+	}
 
 	chatAttachmentsByExec := h.loadMessageAttachmentsForTask(ctx, task, executions, "GetTaskThread")
 

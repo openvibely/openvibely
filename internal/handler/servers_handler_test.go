@@ -62,7 +62,7 @@ func fakeRemoteOV(t *testing.T, password string) (*httptest.Server, *atomic.Bool
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		e.ServeHTTP(w, r.WithContext(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID})))
+		e.ServeHTTP(w, r.WithContext(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})))
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -542,4 +542,22 @@ func TestWebLocalServicesDisabledComposerAndSubmission(t *testing.T) {
 	after, err := stores.Tasks.CountByProjectAndCategory(t.Context(), project.ID)
 	require.NoError(t, err)
 	require.Equal(t, before, after, "rejected draft must not create a failed task")
+}
+
+func TestServerConnectionStatusResponse(t *testing.T) {
+	h, e := setupHubHandler(t)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Private"}, "url": {"https://example.org"}, "username": {"alice"}, "password": {"private-password"}, "enabled": {"false"}}))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	id := savedServerID(t, h)
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodGet, "/servers?connection-status=1", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+	require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+	require.Contains(t, rec.Body.String(), id)
+	require.Contains(t, rec.Body.String(), `"label":"Disabled"`)
+	require.NotContains(t, rec.Body.String(), "private-password")
+	require.NotContains(t, rec.Body.String(), "alice")
+	require.NotContains(t, rec.Body.String(), "example.org")
 }

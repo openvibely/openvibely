@@ -1245,6 +1245,20 @@ func TestHandler_OAuthInitiate(t *testing.T) {
 		location := rec.Header().Get("Location")
 		require.Contains(t, location, "redirect_uri=http%3A%2F%2Flocalhost%3A53692%2Fcallback")
 		require.NotContains(t, location, "redirect_uri=https%3A%2F%2Fdubee.org%2Fcallback")
+
+		req = httptest.NewRequest(http.MethodGet, "/models/"+model.ID+"/oauth/initiate", nil)
+		req.Header.Set("Accept", "application/json")
+		rec = httptest.NewRecorder()
+		c = e.NewContext(req, rec)
+		c.SetParamNames("id")
+		c.SetParamValues(model.ID)
+		require.NoError(t, h.OAuthInitiate(c))
+		require.Equal(t, http.StatusOK, rec.Code)
+		var flow struct {
+			Manual bool `json:"manual_callback"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &flow))
+		require.True(t, flow.Manual, "direct reconnect must expose manual callback mode")
 	})
 
 	t.Run("uses explicit anthropic hosted oauth client in APP_BASE_URL mode", func(t *testing.T) {
@@ -2840,5 +2854,50 @@ func TestDesktopOAuthErrorsReturnToApp(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestOpenVibelyOAuthCompletionRefreshesSharedUsage(t *testing.T) {
+	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
+	t.Setenv("OPENVIBELY_HOSTED_SSO_ENABLED", "false")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"managed-access"}`))
+	}))
+	defer server.Close()
+	h, _, repo, env := setupTestHandlerWithStores(t)
+	cfg := llmcustomauth.Config{Enabled: true, AccessTokenField: "access_token", AllowPrivateEndpoints: true}
+	model := &models.LLMConfig{
+		Name: "OpenVibely", Provider: models.ProviderOpenAICompatible,
+		PresetSlug: "openvibely", AuthMethod: models.AuthMethodOAuth,
+		Model: "test", BaseURL: "https://openvibely.ai/inference/v1",
+		CustomAuthConfigJSON: llmcustomauth.MarshalConfig(cfg),
+	}
+	require.NoError(t, repo.Create(context.Background(), model))
+	svc := service.NewUsageAnalyticsService(env.Usage, repo)
+	h.SetUsageAnalyticsService(svc)
+	fetched := make(chan string, 1)
+	svc.SetManagedAccountUsageFetcher(func(_ context.Context, c models.LLMConfig) (*models.AccountUsageResult, error) {
+		fetched <- c.OAuthAccessToken
+		return &models.AccountUsageResult{Provider: "openvibely"}, nil
+	})
+	updated := make(chan struct{}, 10)
+	shared := svc.EnableSharedAccountUsage(context.Background(), func() { updated <- struct{}{} }, nil)
+	defer shared.Stop()
+	_, err := h.exchangeCustomOAuthCodeAndSaveTokens(&oauthPendingFlow{
+		ConfigID: model.ID, ConfigRevision: model.OAuthConfigRevision, ConnectionID: model.OAuthConnectionID,
+		Provider: model.Provider, TokenURL: server.URL + "/token", CustomConfig: model.CustomAuthConfigJSON,
+	}, "code")
+	require.NoError(t, err)
+	select {
+	case token := <-fetched:
+		require.Equal(t, "managed-access", token)
+	case <-time.After(5 * time.Second):
+		t.Fatal("OAuth completion did not fetch OpenVibely usage")
+	}
+	select {
+	case <-updated:
+	case <-time.After(5 * time.Second):
+		t.Fatal("OAuth completion did not notify usage subscribers")
 	}
 }
