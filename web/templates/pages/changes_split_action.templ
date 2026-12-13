@@ -126,7 +126,7 @@ templ changesSplitActionScript() {
    const controller=window.ovMenuController.create({trigger:()=>toggle,panels:[panel],isOpen,open:()=>{if(toggle.disabled)return;panel.hidden=false;if(nativePopover)panel.showPopover();else panel.setAttribute('data-menu-open','true');toggle.setAttribute('aria-expanded','true');position();},close:()=>{if(nativePopover)panel.hidePopover();panel.hidden=true;panel.removeAttribute('data-menu-open');toggle.setAttribute('aria-expanded','false');}});
    toggle.addEventListener('click',event=>{event.preventDefault();if(!toggle.disabled)controller.toggle(event);});
    panel.addEventListener('toggle',position);
-   const state={position,close:()=>controller.close(false),merged:confirmed=>{
+   const state={position,render,close:()=>controller.close(false),merged:confirmed=>{
     controller.close(false);
     root.dataset.taskMerged='true';root.dataset.localAvailable='false';
     // Keep the HTMX request source mounted until its completion event bubbles.
@@ -138,7 +138,8 @@ templ changesSplitActionScript() {
    if(linkedAction)linkedAction.addEventListener('click',event=>{if(linkedAction.getAttribute('aria-disabled')==='true')event.preventDefault();});
    function setGroupDisabled(disabled){toggle.disabled=disabled||(root.dataset.taskMerged==='true'&&prefs?.mode==='local');if(linkedAction){linkedAction.classList.toggle('btn-disabled',disabled);linkedAction.setAttribute('aria-disabled',String(disabled));if(disabled)linkedAction.setAttribute('tabindex','-1');else linkedAction.removeAttribute('tabindex');}if(toggle.disabled&&isOpen())controller.close(false);}
    function render(){
-    setGroupDisabled(settingsLoading||busy);
+    const merging=prefs?.mode==='local'&&window.isTaskMergePending?.(root.dataset.taskId)===true;
+    setGroupDisabled(settingsLoading||busy||merging);
     if(settingsLoading||!prefs)return;
     const rebaseOption=method.querySelector('[value="rebase"]');if(rebaseOption){rebaseOption.disabled=localChecked!==prefs.local_branch||!rebaseAllowed;rebaseOption.hidden=rebaseOption.disabled;}
     const pr=prefs.mode==='pr',choice=choices.find(c=>c.url===prefs.repository),localValid=Array.from(localBranch.options).some(o=>o.value===prefs.local_branch),methodValid=Array.from(method.options).some(o=>o.value===prefs.method&&!o.disabled);
@@ -154,8 +155,8 @@ templ changesSplitActionScript() {
     primary.setAttribute('aria-label',pr?primary.textContent+' ('+primary.title+')':primary.title);
     if(root.dataset.taskRunning==='true')primary.title='Wait for the task to finish before '+(pr?'creating a pull request.':'merging or rebasing.');
     const checkingLocal=!pr&&localLoading,waiting=saveCount>0||checkingLocal;
-    primary.disabled=root.dataset.taskRunning==='true'||busy||saveFailed||(pr?(!choice||!prefs.branch):(root.dataset.taskMerged==='true'||!canLocal||!localValid||(!checkingLocal&&(!methodValid||localChecked!==prefs.local_branch||!mergeAllowed))));
-    primary.setAttribute('aria-busy',String(waiting||busy));
+    primary.disabled=root.dataset.taskRunning==='true'||busy||merging||saveFailed||(pr?(!choice||!prefs.branch):(root.dataset.taskMerged==='true'||!canLocal||!localValid||(!checkingLocal&&(!methodValid||localChecked!==prefs.local_branch||!mergeAllowed))));
+    primary.setAttribute('aria-busy',String(waiting||busy||merging));
     primary.setAttribute('aria-disabled',String(primary.disabled||waiting));
     const descriptions={merge:'Combine the task branch with the target using a merge commit.',ff:'Move the target forward only if its history has not diverged.',squash:'Combine the task changes into one commit on the target branch.',rebase:'Replay task commits onto the target. This does not merge them into the target branch.'};
     find('[data-changes-method-help]').textContent=descriptions[prefs.method]||'This method is unavailable for this task.';
@@ -217,7 +218,10 @@ templ changesSplitActionScript() {
   }
   window.addEventListener('task-merge-acknowledged',updateMergedActions);
   window.addEventListener('task-merged',updateMergedActions);
-  window.ovChangesSplit={init,refresh:container=>container.querySelectorAll('[data-changes-split]').forEach(root=>states.get(root)?.load())};
+  function renderTask(id){document.querySelectorAll('[data-changes-split]').forEach(root=>{
+   if(root.dataset.taskId===id)states.get(root)?.render();
+  });}
+  window.ovChangesSplit={init,renderTask,refresh:container=>container.querySelectorAll('[data-changes-split]').forEach(root=>states.get(root)?.load())};
   document.addEventListener('htmx:afterSwap',init);
   document.addEventListener('htmx:beforeSwap',event=>{document.querySelectorAll('[data-changes-split]').forEach(root=>{if(event.detail?.target?.contains(root))states.get(root)?.close();});},true);
   window.addEventListener('resize',()=>document.querySelectorAll('[data-changes-split]').forEach(root=>states.get(root)?.position()));

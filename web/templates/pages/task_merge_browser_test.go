@@ -48,6 +48,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			var merged, holdAction, targetChanged atomic.Bool
 			actionStarted := make(chan struct{})
 			release := make(chan struct{})
+			mergeStarted, finishMerge := make(chan struct{}), make(chan struct{})
 			handshake := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
@@ -167,9 +168,17 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					if r.Method != "POST" || r.Header.Get("X-OpenVibely-Live-Merge") != liveHeader || r.FormValue("merge_type") != "ff" {
 						t.Errorf("unexpected request: %v", r.Header)
 					}
-					if posts.Add(1) == 1 && (scenario == "card-response-first" || scenario == "details-response-first") {
-						http.Error(w, "merge unavailable", http.StatusConflict)
-						return
+					if posts.Add(1) == 1 && (scenario == "card-response-first" || scenario == "details-response-first" || scenario == "local-response-first") {
+						close(mergeStarted)
+						select {
+						case <-finishMerge:
+						case <-time.After(5 * time.Second):
+							t.Error("merge request never released")
+						}
+						if scenario != "local-response-first" {
+							http.Error(w, "merge unavailable", http.StatusConflict)
+							return
+						}
 					}
 					merged.Store(true)
 					if connecting {
@@ -361,6 +370,22 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						t.Error("composer allowed another merge before the broadcast")
 					}
 				}
+				checkPendingMerge := func() {
+					t.Helper()
+					select {
+					case <-mergeStarted:
+					case <-time.After(3 * time.Second):
+						t.Fatal("merge never started")
+					}
+					checkComposerLocked()
+					if got := b.evaluate(`String(document.querySelectorAll('#merge-dropdown button:enabled').length)`); got != "0" {
+						t.Errorf("%s worktree actions still enabled during merge", got)
+					}
+					if scenario == "card-response-first" {
+						checkCardActions(0)
+					}
+					close(finishMerge)
+				}
 				if scenario == "details-response-first" {
 					holdAction.Store(true)
 					b.evaluate(`const host=document.getElementById('composer-changes-action');
@@ -372,6 +397,9 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 							t.Fatalf("expected all three worktree merge actions before request, got %s", got)
 						}
 						b.evaluate(ff + `.click();'ok'`)
+						if status == "409" {
+							checkPendingMerge()
+						}
 						b.waitFor("worktree merge response", `String(window.mergeHTTP)`, status)
 						// The failure refreshes composer eligibility. Hold that response past the retry.
 						if status == "409" {
@@ -410,6 +438,9 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						checkCardActions(4)
 						openMenu()
 						b.evaluate(`document.querySelector('` + ff + `').click();'ok'`)
+						if status == "409" {
+							checkPendingMerge()
+						}
 						b.waitFor("card merge response", `String(window.mergeHTTP)`, status)
 					}
 					checkCardActions(0)
@@ -501,6 +532,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					b.click(`#composer-changes-action [data-changes-primary]`)
 				}
 				if scenario == "local-response-first" {
+					checkPendingMerge()
 					b.waitFor("204 before event", `String(window.mergeHTTP)`, "204")
 					checkComposerLocked()
 					if got := b.evaluate(`String(document.querySelectorAll('#merge-dropdown button:disabled').length)`); got != "3" {

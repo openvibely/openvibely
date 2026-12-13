@@ -591,21 +591,55 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 					// Request the same merge confirmation over HTTP until subscribed.
                     let mergeLive = false;
                     window.addEventListener('live-transport-disconnected', () => { mergeLive = false; });
+                    const pendingMerges = new Map();
+                    window.isTaskMergePending = id => pendingMerges.has(id);
+                    function mergeTaskID(config) {
+                        if (config?.verb !== 'post') return;
+                        const match = /^\/tasks\/([^/]+)\/worktree\/merge(?:\?|$)/.exec(config.path);
+                        if (match) return decodeURIComponent(match[1]);
+                    }
                     document.addEventListener('htmx:configRequest', function(event) {
-                        const config = event.detail;
-                        if (config.verb === 'post' && /^\/tasks\/[^/]+\/worktree\/merge(?:\?|$)/.test(config.path)) {
-                            config.headers['X-OpenVibely-Live-Merge'] = mergeLive ? '1' : '0';
-                        }
+                        const id = mergeTaskID(event.detail);
+                        if (!id) return;
+                        if (pendingMerges.has(id)) return event.preventDefault();
+                        event.detail.headers['X-OpenVibely-Live-Merge'] = mergeLive ? '1' : '0';
                     });
 
-                    // Lock every local control for the task before HTMX releases the initiating button.
+                    // Mark only enabled actions so a failure never unlocks an ineligible option.
+                    function lockMergeMenus(id) {
+                        const card = '[data-task-card-merge-action][data-task-id="'+CSS.escape(id)+'"]:enabled';
+                        const details = '#merge-dropdown [hx-post="/tasks/'+CSS.escape(id)+'/worktree/merge"]:enabled';
+                        document.querySelectorAll(card+', '+details).forEach(button => {
+                            button.dataset.pendingMerge = id;
+                            button.disabled = true;
+                        });
+                    }
+                    document.addEventListener('htmx:load', () => pendingMerges.forEach((_, id) => lockMergeMenus(id)));
+                    function finishMerge(id, merged) {
+                        if (!pendingMerges.delete(id)) return;
+                        document.querySelectorAll('[data-pending-merge="'+CSS.escape(id)+'"]').forEach(button => {
+                            delete button.dataset.pendingMerge;
+                            button.disabled = merged;
+                        });
+                        window.ovChangesSplit?.renderTask(id);
+                    }
+                    document.addEventListener('htmx:beforeSend', function(event) {
+                        const {requestConfig, xhr} = event.detail;
+                        const id = mergeTaskID(requestConfig);
+                        if (!id) return;
+                        pendingMerges.set(id, xhr);
+                        lockMergeMenus(id);
+                        window.ovChangesSplit?.renderTask(id);
+                        // The source can disappear before HTMX finishes, including on a live merge.
+                        xhr.addEventListener('loadend', () => {
+                            if (pendingMerges.get(id) === xhr) finishMerge(id, xhr.status === 204);
+                        }, {once:true});
+                    });
+                    window.addEventListener('task-merged', event => finishMerge(event.detail.task_id, true));
                     document.addEventListener('htmx:afterRequest', function(event) {
-                        const config = event.detail.requestConfig;
-                        if (event.detail.xhr?.status !== 204 || config?.verb !== 'post') return;
-                        const match = /^\/tasks\/([^/]+)\/worktree\/merge(?:\?|$)/.exec(config.path);
-                        if (match) window.dispatchEvent(new CustomEvent('task-merge-acknowledged', {
-                            detail: {task_id: decodeURIComponent(match[1])}
-                        }));
+                        if (event.detail.xhr?.status !== 204) return;
+                        const id = mergeTaskID(event.detail.requestConfig);
+                        if (id) window.dispatchEvent(new CustomEvent('task-merge-acknowledged', {detail:{task_id:id}}));
                     }, true);
 
                     // A merge is delivered to the subscribed project, including the

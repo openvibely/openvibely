@@ -55,6 +55,7 @@ templ TaskCardActionsScript() {
 				var mode = button.dataset.mergeType || '';
 				var endpoint = button.dataset.mergeEndpoint || '';
 				if (!taskID || !projectID || !mode || !endpoint) return;
+				if (button.hasAttribute('data-task-card-merge-action') && window.isTaskMergePending?.(taskID)) return;
 				var path = '/tasks/' + encodeURIComponent(taskID) + '/worktree/' + endpoint;
                 // Keep the viewing scope in the URL and the task owner in the form.
                 var selector = document.getElementById('project-selector');
