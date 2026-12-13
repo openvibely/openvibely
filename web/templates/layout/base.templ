@@ -3986,10 +3986,23 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				options.setAttribute('aria-busy', mode === 'loading' ? 'true' : 'false');
 			}
 
+			function invalidateTaskCardMergeOptions(taskID) {
+				// A replacement card can share the pending request. Detach it before
+				// aborting so a newly opened menu always gets a fresh response.
+				const path = '/tasks/' + encodeURIComponent(taskID) + '/card/merge-options';
+				for (const [url, request] of taskCardMergeOptionRequests) {
+					if (url.split('?')[0] !== path) continue;
+					taskCardMergeOptionRequests.delete(url);
+					request.controller.abort();
+				}
+			}
+			window.invalidateTaskCardMergeOptions = invalidateTaskCardMergeOptions;
+
 			function taskCardMergeOptionsRequest(refreshURL) {
 				let request = taskCardMergeOptionRequests.get(refreshURL);
 				if (request) return request;
-				request = fetch(refreshURL, {credentials: 'same-origin', headers: {'HX-Request': 'true', 'HX-Current-URL': window.location.href}}).then(function(response) {
+				const controller = new AbortController();
+				const promise = fetch(refreshURL, {signal: controller.signal, credentials: 'same-origin', headers: {'HX-Request': 'true', 'HX-Current-URL': window.location.href}}).then(function(response) {
 					const redirectURL = response.headers.get('HX-Redirect');
 					if (redirectURL) {
 						const redirectError = new Error('Authentication redirect');
@@ -4000,11 +4013,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					if (!response.ok) throw new Error('HTTP ' + response.status);
 					return response.text();
 				});
+				request = {controller, promise};
 				taskCardMergeOptionRequests.set(refreshURL, request);
 				const clearRequest = function() {
 					if (taskCardMergeOptionRequests.get(refreshURL) === request) taskCardMergeOptionRequests.delete(refreshURL);
 				};
-				request.then(clearRequest, clearRequest);
+				promise.then(clearRequest, clearRequest);
 				return request;
 			}
 
@@ -4016,8 +4030,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				options.setAttribute('data-task-card-merge-options-loading', 'true');
 				options.classList.add('htmx-request');
 				setTaskCardMergeOptionsStatus(options, 'loading', dropdown, label);
-				taskCardMergeOptionsRequest(refreshURL).then(function(html) {
-					if (!options.isConnected) return;
+				const request = taskCardMergeOptionsRequest(refreshURL);
+				request.promise.then(function(html) {
+					if (!options.isConnected || request.controller.signal.aborted) return;
 					options.outerHTML = html;
 					htmx.process(dropdown);
 					if (dropdown.getAttribute('data-kanban-menu-open') === 'true') positionDropdownForViewport(label);
@@ -4026,6 +4041,10 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					if (!options.isConnected) return;
 					options.removeAttribute('data-task-card-merge-options-loading');
 					options.classList.remove('htmx-request');
+					if (request.controller.signal.aborted) {
+						setTaskCardMergeOptionsStatus(options, 'idle', dropdown, label);
+						return;
+					}
 					setTaskCardMergeOptionsStatus(options, 'error', dropdown, label);
 					if (dropdown.getAttribute('data-kanban-menu-open') === 'true') positionDropdownForViewport(label);
 				});
