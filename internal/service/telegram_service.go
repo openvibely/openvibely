@@ -1974,17 +1974,16 @@ func (s *TelegramService) sendLegacyMessage(ctx context.Context, chatID int64, t
 		_, err := s.sendConfig(config)
 		return err
 	}
-	var firstErr error
 	for _, msg := range splitMessage(text, maxMessageLength) {
 		err := send(escapeTelegramMarkdownV2(msg), "MarkdownV2")
 		if isTelegramFormattingRejection(err) {
 			err = send(msg, "")
 		}
-		if firstErr == nil {
-			firstErr = err
+		if err != nil {
+			return err
 		}
 	}
-	return firstErr
+	return nil
 }
 
 func (s *TelegramService) sendMessageToTarget(ctx context.Context, chatID int64, threadID int, text string) error {

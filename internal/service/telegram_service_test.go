@@ -4100,11 +4100,10 @@ func TestTelegramService_SendChatResponse_RichDraftFinalSendRejectionPartialLega
 	svc.SendChatResponse(context.Background(), task, output, "", 99)
 
 	require.Equal(t, []string{"sendRichMessage"}, endpoints)
-	require.Len(t, markdownChunks, 2)
+	require.Len(t, markdownChunks, 1)
 	require.Len(t, plainChunks, 1)
 	require.Len(t, markdownChunks[0], maxMessageLength)
 	require.Len(t, plainChunks[0], maxMessageLength)
-	require.Equal(t, "a", markdownChunks[1])
 	require.False(t, placeholderCleared)
 }
 
@@ -4671,4 +4670,25 @@ func TestTelegramRichFallbackRequiresAPIRejection(t *testing.T) {
 	require.False(t, isTelegramRichFallbackError(fmt.Errorf("rich_message method: %w", context.DeadlineExceeded)))
 	require.False(t, isTelegramRichFallbackError(&tgbotapi.Error{Code: 400, Message: "Bad Request: chat not found"}))
 	require.True(t, isTelegramRichFallbackError(&tgbotapi.Error{Code: 404, Message: "Not Found"}))
+}
+
+func TestTelegramService_OutboundStopsAtFailedChunk(t *testing.T) {
+	for _, failAt := range []int{1, 2} {
+		t.Run(fmt.Sprintf("timeout_at_chunk_%d", failAt), func(t *testing.T) {
+			calls := 0
+			svc := &TelegramService{makeRequestFunc: func(endpoint string, params tgbotapi.Params) (*tgbotapi.APIResponse, error) {
+				require.Equal(t, "sendMessage", endpoint)
+				calls++
+				if calls == failAt {
+					return nil, context.DeadlineExceeded
+				}
+				return &tgbotapi.APIResponse{Ok: true}, nil
+			}}
+			result := svc.SendOutboundMessage(t.Context(), 42, 1, strings.Repeat("a", 2*maxMessageLength+1))
+			require.Equal(t, failAt, calls)
+			require.False(t, result.OK)
+			require.False(t, result.SafeToRetry)
+			require.Equal(t, context.DeadlineExceeded.Error(), result.Error)
+		})
+	}
 }
