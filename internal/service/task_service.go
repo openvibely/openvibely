@@ -29,6 +29,7 @@ var ErrActiveLaneLifecycleRouted = errors.New("task activation was routed to its
 var ErrTaskCancellationSuperseded = errors.New("task cancellation was superseded by a newer run")
 
 type TaskService struct {
+	reserveBulkDeletion               func(string) (func(), bool)
 	videoThumbnails                   filecontent.VideoThumbnails
 	computerSvc                       *ProjectComputerService
 	repo                              persistence.TaskStore
@@ -66,6 +67,11 @@ func (s *TaskService) VideoThumbnail(ctx context.Context, taskID, path string) (
 		}
 		return nil
 	})
+}
+
+// SetBulkDeletionReservation coordinates board cleanup with active task transfers.
+func (s *TaskService) SetBulkDeletionReservation(reserve func(string) (func(), bool)) {
+	s.reserveBulkDeletion = reserve
 }
 
 func (s *TaskService) SetDeletionUploadsDir(uploadsDir string) {
@@ -917,6 +923,15 @@ func (s *TaskService) cleanupDeletionFiles(manifest persistence.TaskDeletionMani
 }
 
 func (s *TaskService) deleteTask(ctx context.Context, id, projectID string, category models.TaskCategory, observed ...*models.Task) (bool, error) {
+	// Category and observed-state deletes come from bulk actions. Reserve each
+	// task separately before touching its runtime or database state.
+	if projectID != "" && s.reserveBulkDeletion != nil {
+		release, ok := s.reserveBulkDeletion(id)
+		if !ok {
+			return false, nil
+		}
+		defer release()
+	}
 	computerProjectID := ""
 	if s.computerSvc != nil {
 		if task, err := s.repo.GetByID(ctx, id); err == nil && task != nil {

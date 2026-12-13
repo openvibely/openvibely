@@ -145,7 +145,7 @@ type Handler struct {
 	remoteSessions             remoteSessions
 	remoteProjectCopyMu        sync.Mutex
 	taskMoveMu                 sync.Mutex
-	taskTransfers              sync.Map // task ID -> active server switch or explicit deletion
+	taskTransfers              sync.Map // task ID -> active server switch or deletion
 	savedServersMu             sync.Mutex
 	managedAccountClient       *http.Client
 	remoteExecutor             *remote.Executor
@@ -374,6 +374,7 @@ func New(
 		}
 	}
 	if taskSvc != nil {
+		taskSvc.SetBulkDeletionReservation(h.reserveTaskDeletion)
 		taskSvc.SetQueuedTaskThreadFollowupHook(h.StartPendingTaskThreadFollowup)
 		taskSvc.SetFailedTaskThreadFollowupRetryHook(h.RetryLatestFailedTaskThreadFollowup)
 	}
