@@ -1405,16 +1405,16 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 if (!row) return false;
                 // A merge alone does not imply execution finished. Only correct a stale
                 // Running row when the owner explicitly confirmed completion.
-                const completed = status === 'completed' && row.dataset.taskStatus === 'running';
-                if (completed) {
+                const correctedRunning = status === 'completed' && row.dataset.taskStatus === 'running';
+                if (correctedRunning) {
                     row.dataset.taskStatus = status;
                     showCompletedTaskMenu(row.nextElementSibling?.content);
                     if (row === contextRow && taskContextMenuOpen()) showCompletedTaskMenu(contextMenu);
                 }
                 if (row.dataset.taskStatus !== 'completed') return false;
                 const icon = row.querySelector('[data-task-state-icon]');
-                if (!icon || icon.dataset.taskState === state) return completed;
-                if (state === 'completed' && icon.dataset.taskState !== 'merged') return false;
+                if (!icon || icon.dataset.taskState === state) return correctedRunning;
+                if (state === 'completed' && !correctedRunning && icon.dataset.taskState !== 'merged') return false;
                 if (container === groups && state === 'completed') delete row.dataset.taskMerge;
                 icon.replaceWith(document.getElementById(state + '-task-icon').content.cloneNode(true));
                 return true;
@@ -1443,8 +1443,8 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 rememberListIcon(taskID, update);
             });
             window.restorePendingTaskIcon = function(taskID) {
-                // The row may still be arriving in the first sidebar response.
-                const update = {state: 'completed'};
+                // The summary confirmed execution finished, even if an in-flight row still says Running.
+                const update = {state: 'completed', status: 'completed'};
                 if (setListIcon(groups, taskID, update) || iconsDuringRefresh.size) {
                     rememberListIcon(taskID, update);
                 }
