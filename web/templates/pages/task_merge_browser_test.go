@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"auto-cleanup", "merge-during-create", "merge-during-replace", "merge-during-newer-summary", "merge-during-changes-summary", "merge-during-older-summary", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "local-missed-event", "remote-event-first", "remote-late-ack", "remote-recovered-late-ack", "remote-stale-event", "connecting-stale-header", "remote-followup-before-ack", "connecting-followup-before-ack", "remote-ack-during-summary", "connecting-current-header", "remote-current-event", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-merge-reconnect", "selected-followup-reconnect", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
+	for _, scenario := range []string{"auto-cleanup", "merge-during-create", "merge-during-replace", "merge-during-newer-summary", "merge-during-changes-summary", "merge-during-older-summary", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "local-missed-event", "remote-event-first", "remote-late-ack", "remote-recovered-late-ack", "remote-stale-event", "connecting-stale-header", "remote-followup-before-ack", "connecting-followup-before-ack", "remote-ack-during-summary", "connecting-current-header", "remote-current-event", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-merge-reconnect", "selected-followup-reconnect", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "reconnect-sidebar-merged", "late-action", "late-changes", "late-changes-reconnect"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -159,6 +159,14 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				var component templ.Component
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				switch r.URL.Path {
+				case "/tasks/sidebar":
+					if scenario != "reconnect-new-changes" && scenario != "reconnect-sidebar-merged" {
+						w.WriteHeader(http.StatusNoContent)
+						return
+					}
+					task.UpdatedAt = time.Now()
+					menus := map[string]templ.Component{id: components.TaskListMenuItems(*task)}
+					component = layout.TaskListPanelContent(project.ID, layout.TaskListGroups([]models.Task{*task}), menus)
 				case "/events/ws":
 					if connecting {
 						select {
@@ -807,15 +815,30 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					t.Helper()
 					b.waitFor("worktree status and available actions", `(() => {const panel=document.querySelector('#worktree-info-panel');return [panel.querySelector('details').open,panel.querySelector('summary .badge')?.textContent.trim(),panel.querySelectorAll('#merge-dropdown button:enabled').length].join('|')})()`, want)
 				}
-				if scenario == "reconnect-new-changes" {
+				if scenario == "reconnect-new-changes" || scenario == "reconnect-sidebar-merged" {
+					const icon = `document.querySelector('[data-task-list-row="example"] [data-task-state-icon]')`
+					b.waitFor("initial sidebar icon", icon+`?.dataset.taskState`, "completed")
+					b.evaluate(`window.originalRow = document.querySelector('[data-task-list-row="example"]');'ok'`)
 					merged.Store(true)
 					events <- event
 					b.waitFor("broadcast removed action", `String(!document.querySelector('#composer-changes-action [data-changes-primary]'))`, "true")
+					b.waitFor("merged sidebar icon", icon+`?.dataset.taskState`, "merged")
+					if scenario == "reconnect-sidebar-merged" {
+						b.evaluate(`window.mergedIcon = ` + icon + `;
+                            document.getElementById('task-list-groups').addEventListener('htmx:afterRequest', () => window.sidebarRefreshed = true, {once:true});
+                            window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
+						b.waitFor("unchanged sidebar response", `String(window.sidebarRefreshed)`, "true")
+						if b.evaluate(`String(originalRow.isConnected && mergedIcon.isConnected)`) != "true" {
+							t.Error("unchanged sidebar refresh replaced the merged task row or icon")
+						}
+						return
+					}
 					// A follow-up finished while disconnected, returning the task to its pre-merge revision.
 					merged.Store(false)
 					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
 					b.waitFor("merge action restored after follow-up", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
 					checkWorktree("true|Pending Merge|3")
+					b.waitFor("follow-up sidebar icon", icon+`?.dataset.taskState`, "completed")
 					if got := b.evaluate(`mergeToasts.length+'|'+document.querySelector('#task-message-input').value`); got != "1|keep draft" {
 						t.Errorf("unexpected reconnect: %s", got)
 					}

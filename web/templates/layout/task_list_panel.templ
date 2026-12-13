@@ -1333,6 +1333,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                     row.remove();
                 });
                 lastListHTML = null;
+                listHTMLNormalized = false;
                 var card = document.getElementById('task-' + id);
                 if (card && card.closest('#kanban-board')) htmx.remove(card);
                 // Reconcile counts and empty groups without waiting for the live stream.
@@ -1376,6 +1377,23 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 
 			// Replacing a row between pointerdown and pointerup makes the browser drop the click.
 			var pressing = false, deferredRefresh = false, lastListHTML = null, focusedTaskRow = null;
+            var listHTMLNormalized = false;
+            function parseListHTML(html) {
+                const list = document.createElement('template');
+                list.innerHTML = html;
+                return list;
+            }
+            window.addEventListener('task-merged', function(event) {
+                if (!lastListHTML) return;
+                // Mirror the live icon change without caching local search, focus or browsing state.
+                const list = parseListHTML(lastListHTML);
+                const id = CSS.escape(event.detail.task_id);
+                const icon = list.content.querySelector('[data-task-list-row="' + id + '"][data-task-status="completed"] [data-task-state-icon]');
+                if (!icon || icon.dataset.taskState === 'merged') return;
+                icon.replaceWith(document.getElementById('merged-task-icon').content.cloneNode(true));
+                lastListHTML = list.innerHTML;
+                listHTMLNormalized = true;
+            });
 			groups.addEventListener('pointerdown', function() { pressing = true; });
             function flushDeferredRefresh() {
                 if (!deferredRefresh || pressing || rowDrag || rowMovePending || taskContextMenuOpen()) return;
@@ -1399,11 +1417,15 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				if (e.detail.target !== groups || e.detail.elt !== groups) return;
 				if (pressing || rowDrag || rowMovePending || taskContextMenuOpen()) { e.detail.shouldSwap = false; deferredRefresh = true; return; }
                 deferredRefresh = false;
-				if (e.detail.serverResponse === lastListHTML) { e.detail.shouldSwap = false; return; }
+				// Compare like serializations once after a live update, then resume raw comparisons.
+                const html = e.detail.serverResponse;
+                const unchanged = (listHTMLNormalized ? parseListHTML(html).innerHTML : html) === lastListHTML;
+                lastListHTML = html;
+                listHTMLNormalized = false;
+                if (unchanged) { e.detail.shouldSwap = false; return; }
                 groups.querySelectorAll('.task-list-group[data-browsing] .task-list-rows').forEach(function(rows) {
                     browseScroll[taskListGroupKey(rows.closest('.task-list-group'))] = rows.scrollTop;
                 });
-				lastListHTML = e.detail.serverResponse;
 				var focusedRow = document.activeElement && document.activeElement.closest && document.activeElement.closest('[data-task-list-row]');
 				focusedTaskRow = focusedRow && groups.contains(focusedRow) ? focusedRow.dataset.taskListRow : null;
 				hideHoverCard();
