@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/applog"
@@ -73,8 +74,18 @@ func removeTaskMoveArchive(id string) {
 	if err != nil {
 		return
 	}
-	if err = os.Remove(path); err != nil && !os.IsNotExist(err) {
+	removeTransferZip(path, id, 0)
+}
+
+// A temporary filesystem failure can outlive the task row. Retry using the
+// original validated path, independent of the request and other cleanup.
+func removeTransferZip(path, id string, attempt int) {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		applog.Infof("[task-handoff] archive cleanup failed transfer=%s error=%v", id, err)
+		delays := [...]time.Duration{time.Second, 10 * time.Second, time.Minute}
+		if attempt < len(delays) {
+			time.AfterFunc(delays[attempt], func() { removeTransferZip(path, id, attempt+1) })
+		}
 		return
 	}
 	_ = os.Remove(filepath.Dir(path))
@@ -489,6 +500,12 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	if repokey.Normalize(s.RepoURL) == "" || repokey.Normalize(s.RepoURL) != repokey.For(project.RepoURL, project.RepoPath) {
 		return result, fmt.Errorf("Transfer repository does not match the destination project")
 	}
+	// Reserve the destination until both the database import and checkout
+	// restoration finish. On failure, explicit Delete can discard the receipt.
+	if _, busy := h.taskTransfers.LoadOrStore(s.Task.ID, struct{}{}); busy {
+		return result, statusErr(http.StatusConflict, "A task transfer or deletion is in progress")
+	}
+	defer h.taskTransfers.Delete(s.Task.ID)
 	s.Task.ProjectID = a.ProjectID
 	destDir, err := filepath.Abs(filepath.Join(uploadsDir, "task-move-files", s.TransferID))
 	if err != nil {

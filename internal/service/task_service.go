@@ -824,9 +824,15 @@ func (s *TaskService) UpdateStatus(ctx context.Context, id string, status models
 }
 
 func (s *TaskService) Delete(ctx context.Context, id string) error {
-	applog.Infof("[task-svc] Delete id=%s", id)
-	_, err := s.deleteTask(ctx, id, "", "")
+	_, err := s.DeleteWithResult(ctx, id)
 	return err
+}
+
+// DeleteWithResult reports whether the task was committed as deleted even
+// when a subsequent file or desktop cleanup operation failed.
+func (s *TaskService) DeleteWithResult(ctx context.Context, id string) (bool, error) {
+	applog.Infof("[task-svc] Delete id=%s", id)
+	return s.deleteTask(ctx, id, "", "")
 }
 
 // DeleteObservedTask skips tasks whose project, category, or status changed since selection.

@@ -2164,11 +2164,20 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 	}
 	defer cleanup()
 
-	// Release the matching source lock inside the deletion transaction so any
+	// Release the matching transfer lock inside the deletion transaction so any
 	// failure (including cleanup validation) restores the retryable transfer.
-	transferID, explicit := persistence.TaskDeletionTransfer(ctx, id)
+	transferID, state, explicit := persistence.TaskDeletionTransfer(ctx, id)
 	if explicit && projectID == "" && category == "" && transferID != "" {
-		result, releaseErr := tx.ExecContext(ctx, `DELETE FROM task_moves WHERE task_id=? AND id=? AND state='preparing' AND target_task_id=''`, id, transferID)
+		var release string
+		switch state {
+		case "preparing":
+			release = `DELETE FROM task_moves WHERE task_id=? AND id=? AND state='preparing' AND target_task_id=''`
+		case "receiving":
+			release = `DELETE FROM task_move_imports WHERE task_id=? AND transfer_id=? AND ready=0`
+		default:
+			return manifest, false, persistence.ErrTaskMoveChanged
+		}
+		result, releaseErr := tx.ExecContext(ctx, release, id, transferID)
 		if releaseErr != nil {
 			return manifest, false, releaseErr
 		}
