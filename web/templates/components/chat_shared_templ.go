@@ -1830,7 +1830,7 @@ func pendingInputPreview(message string) string {
 	return strings.NewReplacer("\u2028", " ", "\u2029", " ").Replace(message)
 }
 
-func ChatQueuedInputRow(inputID, message, steerEndpoint string, hasAttachments bool, author ...string) templ.Component {
+func ChatQueuedInputRow(inputID, message, steerEndpoint string, hasAttachments bool, turnID string, author ...string) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -1847,7 +1847,7 @@ func ChatQueuedInputRow(inputID, message, steerEndpoint string, hasAttachments b
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = ChatQueuedInputRowForTask(inputID, message, steerEndpoint, hasAttachments, "", "", author...).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ChatQueuedInputRowForTask(inputID, message, steerEndpoint, hasAttachments, "", turnID, author...).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -2030,7 +2030,7 @@ func ChatQueuedInputRowForTask(inputID, message, steerEndpoint string, hasAttach
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			if taskID != "" && turnID == "" {
+			if turnID == "" {
 				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 128, " disabled")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
@@ -2043,7 +2043,7 @@ func ChatQueuedInputRowForTask(inputID, message, steerEndpoint string, hasAttach
 			var templ_7745c5c3_Var98 string
 			templ_7745c5c3_Var98, templ_7745c5c3_Err = templruntime.NewAttributeExpression(steerEndpoint).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/chat_shared.templ`, Line: 1346, Col: 169}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/chat_shared.templ`, Line: 1346, Col: 153}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var98)
 			if templ_7745c5c3_Err != nil {
@@ -2056,7 +2056,7 @@ func ChatQueuedInputRowForTask(inputID, message, steerEndpoint string, hasAttach
 			var templ_7745c5c3_Var99 string
 			templ_7745c5c3_Var99, templ_7745c5c3_Err = templruntime.NewAttributeExpression("#thread-input-" + inputID).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/chat_shared.templ`, Line: 1346, Col: 227}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/components/chat_shared.templ`, Line: 1346, Col: 211}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var99)
 			if templ_7745c5c3_Err != nil {
@@ -2101,7 +2101,7 @@ func ChatQueuedInputRowForTask(inputID, message, steerEndpoint string, hasAttach
 	})
 }
 
-func ChatQueuedInputRowOOB(inputID, message, steerEndpoint string, hasAttachments bool, author ...string) templ.Component {
+func ChatQueuedInputRowOOB(inputID, message, steerEndpoint string, hasAttachments bool, turnID string, author ...string) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -2118,7 +2118,7 @@ func ChatQueuedInputRowOOB(inputID, message, steerEndpoint string, hasAttachment
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = ChatQueuedInputRowOOBForTask(inputID, message, steerEndpoint, hasAttachments, "", "", author...).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = ChatQueuedInputRowOOBForTask(inputID, message, steerEndpoint, hasAttachments, "", turnID, author...).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

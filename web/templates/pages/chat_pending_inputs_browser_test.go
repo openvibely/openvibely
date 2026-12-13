@@ -20,9 +20,12 @@ func TestBrowserFunctional_ChatLivePendingInputsUseSharedFragment(t *testing.T) 
 			if attachments {
 				input.AttachmentSessionID = "attachments"
 			}
-			snapshots[id] = renderReconnectComponent(t, components.ChatComposerQueuedInputRows([]models.ThreadInput{input}, func(input models.ThreadInput) string { return "/chat/queued/" + input.ID + "/steer" }))
+			snapshots[id] = renderReconnectComponent(t, components.ChatComposerQueuedInputRows([]models.ThreadInput{input}, components.ChatQueuedSteerEndpoint))
 		}
 	}
+	snapshots["running"] = renderReconnectComponent(t, components.ChatComposerQueuedInputRows([]models.ThreadInput{
+		{ID: "queued-false", InputMode: models.ThreadInputModeQueued, RunExecutionID: "next-turn", Content: "waiting"},
+	}, components.ChatQueuedSteerEndpoint))
 	snapshots["empty"] = renderReconnectComponent(t, components.ChatComposerQueuedInputRows(nil, nil))
 	encoded, err := json.Marshal(snapshots)
 	if err != nil {
@@ -154,6 +157,16 @@ func TestBrowserFunctional_ChatLivePendingInputsUseSharedFragment(t *testing.T) 
     form.removeAttribute('data-submit-intent');
    }
    __deferPending = false;
+   __pendingPhase = 'queued-false';
+   emit('queued-false', 'queued');
+   await __wait(30);
+   var steer = '#thread-input-queued-false button[hx-post*="/steer"]';
+   check(document.querySelector(steer)?.disabled, 'Steer enabled between project turns');
+   __pendingPhase = 'running';
+   emit('next-turn', '', {queued:false, pending_input_id:'previous-row', message:'promoted prompt'});
+   await __wait(30);
+   var ready = document.querySelector(steer);
+   check(ready && !ready.disabled && ready.getAttribute('hx-post') === '/chat/queued/queued-false/steer?expected_turn_id=next-turn', 'Steer did not follow promoted project turn');
    calls = __pendingCalls.length;
    emit('ordinary-execution', '', {queued:false, message:'ordinary prompt'});
    emit('ordinary-execution', '', {queued:false, message:'ordinary prompt'});

@@ -253,7 +253,7 @@ func (h *Handler) ChatSend(c echo.Context) error {
 		return err
 	}
 	if q := out.Queued; q != nil {
-		return render(c, http.StatusOK, components.ChatQueuedInputRowOOB(q.ID, out.Message, components.ChatQueuedSteerEndpoint(*q), q.AttachmentSessionID != "", q.AuthorName))
+		return render(c, http.StatusOK, components.ChatQueuedInputRowOOB(q.ID, out.Message, components.ChatQueuedSteerEndpoint(*q), q.AttachmentSessionID != "", q.RunExecutionID, q.AuthorName))
 	}
 	return render(c, http.StatusOK, templ.Join(components.ChatFollowupResponse(out.Message, out.Execution.ID, "chat-messages", "", false, out.Attachments, projectID, *out.Execution), components.ChatComposerActionButtonOOB("chat-form-primary-action", "/chat/stop?project_id="+projectID, true, out.Execution.ID)))
 }
