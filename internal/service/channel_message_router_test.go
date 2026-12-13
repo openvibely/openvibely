@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -728,4 +729,20 @@ func TestChannelMessageRouterXUsesSavedAccountTargetAndAudit(t *testing.T) {
 	require.Equal(t, "account", sends[0].TargetKind)
 	bad := router.Send(ctx, project.ID, SendMessageRequest{Target: "x:not-me", Message: "blocked"})
 	require.False(t, bad.OK)
+}
+
+func TestOutboundRetrySafety(t *testing.T) {
+	ctx := context.Background()
+	discord, _, _, _, _, _, _ := newDiscordServiceForTest(t)
+	require.True(t, discord.SendOutboundMessage(ctx, "channel", "", "text").SafeToRetry)
+	require.True(t, discord.SendOutboundDirectMessage(ctx, "user", "text").SafeToRetry)
+	discord.sendMessageFunc = func(string, string, string) (string, error) {
+		return "", fmt.Errorf("discord bot token is not configured")
+	}
+	require.False(t, discord.SendOutboundMessage(ctx, "channel", "", "text").SafeToRetry)
+	discord.sendMessageFunc = func(string, string, string) (string, error) { return "", context.DeadlineExceeded }
+	require.False(t, discord.SendOutboundMessage(ctx, "channel", "", "text").SafeToRetry)
+	require.True(t, new(TelegramService).SendOutboundMessage(ctx, 0, 0, "text").SafeToRetry)
+	require.True(t, new(TelegramService).SendOutboundMessage(ctx, 123, 0, "text").SafeToRetry)
+	require.True(t, new(XService).SendOutboundMessage(ctx, "me", "", strings.Repeat("a", 281)).SafeToRetry)
 }

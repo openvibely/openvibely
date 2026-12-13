@@ -2027,10 +2027,17 @@ func (s *TelegramService) sendMessageToTarget(ctx context.Context, chatID int64,
 
 func (s *TelegramService) SendOutboundMessage(ctx context.Context, chatID int64, threadID int, text string) SendMessageResult {
 	if chatID == 0 {
-		return SendMessageResult{OK: false, Platform: "telegram", Error: "telegram chat id is required"}
+		return SendMessageResult{SafeToRetry: true, Platform: "telegram", Error: "telegram chat id is required"}
 	}
 	if strings.TrimSpace(text) == "" {
-		return SendMessageResult{OK: false, Platform: "telegram", Target: formatResolvedMessageTarget("telegram", fmt.Sprintf("%d", chatID), threadIDString(threadID)), Error: "message is required"}
+		return SendMessageResult{SafeToRetry: true, Platform: "telegram", Target: formatResolvedMessageTarget("telegram", fmt.Sprintf("%d", chatID), threadIDString(threadID)), Error: "message is required"}
+	}
+	// Check before splitting. A failure on a later chunk cannot safely retry the whole message.
+	s.lifecycleMu.Lock()
+	configured := s.bot != nil || s.makeRequestFunc != nil || s.sendConfigFunc != nil || s.sendMessageFunc != nil
+	s.lifecycleMu.Unlock()
+	if !configured {
+		return SendMessageResult{SafeToRetry: true, Platform: "telegram", Target: formatResolvedMessageTarget("telegram", fmt.Sprintf("%d", chatID), threadIDString(threadID)), Error: "telegram bot is not configured"}
 	}
 	if err := s.sendMessageToTarget(ctx, chatID, threadID, text); err != nil {
 		return SendMessageResult{OK: false, Platform: "telegram", Target: formatResolvedMessageTarget("telegram", fmt.Sprintf("%d", chatID), threadIDString(threadID)), Error: err.Error()}
