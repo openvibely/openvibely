@@ -2414,6 +2414,11 @@ func TestThreadInputRepo_ChatPromotionPreservesEmailSessions(t *testing.T) {
 			}
 			first := queue(promotedSession)
 			web, email := queue(""), queue(session)
+			// Seed a different email session with the same prior turn to test isolation.
+			other := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID,
+				RunExecutionID: turn.ID, Content: "other reply", Source: models.TaskOriginEmail,
+				EmailFrom: "alice@example.com", EmailSessionKey: "email:alice@example.com:<other@example.com>"}
+			require.NoError(t, repo.CreateQueued(ctx, other))
 			require.NoError(t, execs.Complete(ctx, turn.ID, models.ExecCompleted, "done", "", 0, 0))
 			task := &models.Task{ProjectID: project.ID, Title: "Promoted", Category: models.CategoryChat, Status: models.StatusRunning, CreatedVia: first.Source}
 			next := &models.Execution{AgentConfigID: agent.ID, Status: models.ExecRunning}
@@ -2422,10 +2427,10 @@ func TestThreadInputRepo_ChatPromotionPreservesEmailSessions(t *testing.T) {
 				emailCtx = &models.EmailTaskContext{EmailFrom: first.EmailFrom, EmailSessionKey: first.EmailSessionKey}
 			}
 			require.NoError(t, repo.ClaimQueuedForChatExecution(ctx, first.ID, task, next, nil, emailCtx, nil))
-			for _, input := range []*models.ThreadInput{web, email} {
+			for _, input := range []*models.ThreadInput{web, email, other} {
 				stored, err := repo.GetByID(ctx, input.ID)
 				require.NoError(t, err)
-				if input.EmailSessionKey != promotedSession {
+				if input == other || (input == email && promotedSession == "") {
 					require.Equal(t, turn.ID, stored.RunExecutionID)
 					continue
 				}

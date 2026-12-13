@@ -793,8 +793,8 @@ func retargetRemainingQueuedInputGuards(ctx context.Context, exec sqlExecutor, p
 	args := []interface{}{newExecutionID, promoted.Scope, promoted.RunExecutionID}
 	switch promoted.Scope {
 	case models.ThreadInputScopeChat:
-		// A web message and an email reply can share a prior turn without sharing a conversation.
-		query += ` AND project_id = ? AND COALESCE(task_id, '') = '' AND COALESCE(email_session_key, '') = ? AND ` + workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")
+		// Web messages follow the project turn. Email replies follow only their own session.
+		query += ` AND project_id = ? AND COALESCE(task_id, '') = '' AND COALESCE(email_session_key, '') IN ('', ?) AND ` + workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")
 		args = append(args, promoted.ProjectID, promoted.EmailSessionKey)
 	case models.ThreadInputScopeTask:
 		query += ` AND task_id = ?`
