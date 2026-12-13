@@ -1066,11 +1066,13 @@ func (r *ExecutionRepo) FindLatestActiveChatExecution(ctx context.Context, proje
 	return &e, nil
 }
 
-const latestActiveEmailChatFromSQL = ` FROM executions e
+const emailChatSessionFromSQL = ` FROM executions e
 	JOIN tasks t ON t.id = e.task_id
 	JOIN email_task_context etc ON etc.task_id = t.id
-	WHERE t.project_id = ? AND t.category = 'chat' AND e.status = 'running' AND etc.email_session_key = ?
-	ORDER BY e.started_at DESC, e.rowid DESC LIMIT 1`
+	WHERE t.project_id = ? AND t.category = 'chat' AND etc.email_session_key = ?`
+
+const latestEmailChatOrderSQL = ` ORDER BY e.started_at DESC, e.rowid DESC LIMIT 1`
+const latestActiveEmailChatFromSQL = emailChatSessionFromSQL + ` AND e.status = 'running'` + latestEmailChatOrderSQL
 
 func (r *ExecutionRepo) FindLatestActiveEmailChatExecution(ctx context.Context, projectID, sessionKey string) (*models.Execution, error) {
 	e, err := scanExecutionRow(r.db.QueryRowContext(ctx,

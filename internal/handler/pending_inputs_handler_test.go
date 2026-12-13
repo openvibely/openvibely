@@ -549,3 +549,74 @@ func TestQueuedSteerIdleFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestQueuedSteerEmailSession(t *testing.T) {
+	for _, state := range []string{"running", "idle", "superseded"} {
+		t.Run(state, func(t *testing.T) {
+			h, e, configs := setupTestHandler(t)
+			ctx := t.Context()
+			agent := createAgent(t, configs)
+			project := createProject(t, h, "Email steering")
+			start := func(title, session string) *models.Execution {
+				task := createTask(t, h, project.ID, title, func(task *models.Task) {
+					task.Category = models.CategoryChat
+					task.Status = models.StatusRunning
+					task.CreatedVia = models.TaskOriginEmail
+					task.AgentID = &agent.ID
+				})
+				require.NoError(t, h.emailTaskContextRepo.Upsert(ctx, &models.EmailTaskContext{
+					TaskID: task.ID, EmailFrom: "alice@example.com", EmailSessionKey: session,
+				}))
+				return createExec(t, h, task.ID, agent.ID, func(exec *models.Execution) { exec.Status = models.ExecRunning })
+			}
+			finish := func(exec *models.Execution) {
+				require.NoError(t, h.execRepo.Complete(ctx, exec.ID, models.ExecCompleted, "done", "", 0, 0))
+				require.NoError(t, h.taskRepo.UpdateStatus(ctx, exec.TaskID, models.StatusCompleted))
+			}
+			const session = "email:alice@example.com:<first@example.com>"
+			first := start("First", session)
+			input := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID,
+				RunExecutionID: first.ID, Content: "reply", Source: models.TaskOriginEmail, EmailSessionKey: session, EmailFrom: "alice@example.com"}
+			require.NoError(t, h.threadInputRepo.CreateQueued(ctx, input))
+			other := start("Other", "email:alice@example.com:<other@example.com>")
+			latest, err := h.execRepo.FindLatestActiveChatExecution(ctx, project.ID)
+			require.NoError(t, err)
+			require.Equal(t, other.ID, latest.ID)
+			if state != "running" {
+				finish(first)
+			}
+			if state == "superseded" {
+				finish(start("Newer", session))
+			}
+			var starts []string
+			h.startStreamingResponseOverride = func(p streamingResponseParams) error {
+				if p.updateWorkDone != nil {
+					p.updateWorkDone()
+				}
+				starts = append(starts, p.ExecID)
+				return nil
+			}
+			rec := postForm(e, components.ChatQueuedSteerEndpoint(*input), nil)
+			stored, err := h.threadInputRepo.GetByID(ctx, input.ID)
+			require.NoError(t, err)
+			switch state {
+			case "running":
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				require.Equal(t, models.ThreadInputModeSteering, stored.InputMode)
+				require.Equal(t, first.ID, stored.TurnID)
+				require.Empty(t, starts)
+			case "idle":
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				require.Equal(t, models.ThreadInputApplied, stored.InputStatus)
+				require.Equal(t, []string{stored.RunExecutionID}, starts)
+				active, err := h.execRepo.FindLatestActiveEmailChatExecution(ctx, project.ID, session)
+				require.NoError(t, err)
+				require.Equal(t, stored.RunExecutionID, active.ID)
+			case "superseded":
+				require.Equal(t, http.StatusConflict, rec.Code)
+				require.Equal(t, models.ThreadInputPending, stored.InputStatus)
+				require.Empty(t, starts)
+			}
+		})
+	}
+}

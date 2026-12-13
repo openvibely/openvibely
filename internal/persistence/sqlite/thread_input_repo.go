@@ -1193,10 +1193,14 @@ func checkQueueClaimGuard(ctx context.Context, tx sqlExecutor, input models.Thre
 		return persistence.ErrActiveTurnChanged
 	}
 	query := `SELECT e.id, e.status FROM executions e WHERE e.task_id = ? ORDER BY e.started_at DESC, e.rowid DESC LIMIT 1`
-	key := input.TaskID
+	args := []any{input.TaskID}
 	if input.Scope == models.ThreadInputScopeChat {
 		query = scopeWorkspaceExecutions(ctx, `SELECT e.id, e.status FROM executions e WHERE e.task_project_id = ? AND e.task_category = 'chat' ORDER BY e.started_at DESC, e.history_order DESC LIMIT 1`)
-		key = input.ProjectID
+		args = []any{input.ProjectID}
+		if input.EmailSessionKey != "" {
+			query = scopeWorkspaceExecutions(ctx, `SELECT e.id, e.status`+emailChatSessionFromSQL+latestEmailChatOrderSQL)
+			args = append(args, input.EmailSessionKey)
+		}
 		active, err := currentActiveExecutionIDForInput(ctx, tx, &input)
 		if err != nil {
 			return err
@@ -1210,7 +1214,7 @@ func checkQueueClaimGuard(ctx context.Context, tx sqlExecutor, input models.Thre
 	}
 	var latest string
 	var status models.ExecutionStatus
-	err := tx.QueryRowContext(ctx, query, key).Scan(&latest, &status)
+	err := tx.QueryRowContext(ctx, query, args...).Scan(&latest, &status)
 	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
