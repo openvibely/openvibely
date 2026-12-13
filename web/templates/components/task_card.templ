@@ -466,6 +466,20 @@ templ TaskCard(task models.Task, projectID string, viewingCategory string, llmMo
 	}
 
 
+templ taskEditMenuItem(taskID string) {
+    <li>
+        <a
+            href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=details&from=tasks", taskID)) }
+            hx-get={ fmt.Sprintf("/tasks/%s?tab=details&from=tasks", taskID) }
+            hx-target="#main-content"
+            hx-swap="innerHTML"
+            hx-push-url="true"
+        >
+            Edit
+        </a>
+    </li>
+}
+
 templ TaskCardMenuItems(task models.Task, projectID string, viewingCategory string, actionTarget string, actionSwap string, menuStates ...map[string]TaskCardMergeMenuState) {
 				<!-- Run option (hide in Active column) -->
 				if viewingCategory != "active" {
@@ -479,25 +493,15 @@ templ TaskCardMenuItems(task models.Task, projectID string, viewingCategory stri
 						</button>
 					</li>
 				}
-				<!-- Cancel option (only show if running) -->
 				if task.Status == models.StatusRunning {
 					<li>
 						@RunningTaskCancelButton(task.ID, "Cancel", actionTarget, actionSwap, "text-error")
-				</li>
-				}
-				<!-- Edit option (only show if not running) -->
-				if task.Status != models.StatusRunning {
-					<li>
-						<a
-							href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=details&from=tasks", task.ID)) }
-							hx-get={ fmt.Sprintf("/tasks/%s?tab=details&from=tasks", task.ID) }
-							hx-target="#main-content"
-							hx-swap="innerHTML"
-							hx-push-url="true"
-						>
-							Edit
-						</a>
+						if actionTarget == "#task-list-groups" {
+							<template data-task-list-edit>@taskEditMenuItem(task.ID)</template>
+						}
 					</li>
+				} else {
+					@taskEditMenuItem(task.ID)
 				}
 				if len(menuStates) > 0 && menuStates[0] != nil {
 					@TaskCardMergeSubmenus(&task, projectID, taskCardMergeMenuState(task.ID, menuStates))

@@ -1236,6 +1236,27 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 else if (restoreFocus && contextRow && contextRow.isConnected) contextRow.focus({preventScroll: true});
                 flushDeferredRefresh();
             }
+            function scopeTaskMenuLinks(menu) {
+                if (window.openVibelyIsAggregateProject(currentProjectID())) {
+                    menu.querySelectorAll('a[hx-get]').forEach(function(link) {
+                        var url = link.getAttribute('hx-get') + '&project_id=' + encodeURIComponent(currentProjectID());
+                        link.setAttribute('hx-get', url); link.setAttribute('href', url);
+                    });
+                }
+            }
+            function showCompletedTaskMenu(menu) {
+                const template = menu?.querySelector('template[data-task-list-edit]');
+                if (!template) return;
+                const cancel = template.closest('li');
+                const edit = template.content.firstElementChild.cloneNode(true);
+                const focused = cancel.contains(document.activeElement);
+                cancel.replaceWith(edit);
+                if (menu === contextMenu) {
+                    scopeTaskMenuLinks(edit);
+                    htmx.process(edit);
+                    if (focused) edit.querySelector('a').focus({preventScroll:true});
+                }
+            }
             function openTaskContextMenu(row, x, y) {
                 var template = row.nextElementSibling;
                 if (!template || !template.matches('[data-task-list-menu]')) return;
@@ -1247,12 +1268,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 menu.replaceChildren(template.content.cloneNode(true));
                 // Keep ownership explicit even when browsing All projects or another task.
                 contextMenu.setAttribute('hx-vals', JSON.stringify({project_id: row.dataset.taskOwnerProject}));
-                if (window.openVibelyIsAggregateProject(currentProjectID())) {
-                    menu.querySelectorAll('a[hx-get]').forEach(function(link) {
-                        var url = link.getAttribute('hx-get') + '&project_id=' + encodeURIComponent(currentProjectID());
-                        link.setAttribute('hx-get', url); link.setAttribute('href', url);
-                    });
-                }
+                scopeTaskMenuLinks(menu);
                 contextMenu.dataset.contextX = x;
                 contextMenu.dataset.contextY = y;
                 htmx.process(contextMenu);
@@ -1390,7 +1406,11 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 // A merge alone does not imply execution finished. Only correct a stale
                 // Running row when the owner explicitly confirmed completion.
                 const completed = status === 'completed' && row.dataset.taskStatus === 'running';
-                if (completed) row.dataset.taskStatus = status;
+                if (completed) {
+                    row.dataset.taskStatus = status;
+                    showCompletedTaskMenu(row.nextElementSibling?.content);
+                    if (row === contextRow && taskContextMenuOpen()) showCompletedTaskMenu(contextMenu);
+                }
                 if (row.dataset.taskStatus !== 'completed') return false;
                 const icon = row.querySelector('[data-task-state-icon]');
                 if (!icon || icon.dataset.taskState === state) return completed;
