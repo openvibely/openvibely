@@ -793,11 +793,10 @@ func retargetRemainingQueuedInputGuards(ctx context.Context, exec sqlExecutor, p
 	args := []interface{}{newExecutionID, promoted.Scope}
 	switch promoted.Scope {
 	case models.ThreadInputScopeChat:
-		// Web sends can have an empty source. They follow the latest project turn
-		// even when another email session was active when they were queued.
+		// Match currentActiveExecutionIDForInput: only email sessions have a
+		// separate turn. All other chat inputs follow the latest project turn.
 		query += ` AND project_id = ? AND COALESCE(task_id, '') = ''
-			AND COALESCE(email_session_key, '') IN ('', ?)
-			AND (run_execution_id = ? OR (COALESCE(email_session_key, '') = '' AND COALESCE(source, '') IN ('', 'web')))
+			AND (COALESCE(email_session_key, '') = '' OR (email_session_key = ? AND run_execution_id = ?))
 			AND ` + workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")
 		args = append(args, promoted.ProjectID, promoted.EmailSessionKey, promoted.RunExecutionID)
 	case models.ThreadInputScopeTask:
