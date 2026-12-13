@@ -147,7 +147,7 @@ func TestBrowserFunctional_ChatQueuedSubmissionSnapshots(t *testing.T) {
 
 func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 	chrome := testChromePath(t)
-	var rows, live, refreshed, late, promoted bytes.Buffer
+	var rows, live, refreshed, late, promoted, submitted bytes.Buffer
 	input := models.ThreadInput{ID: "initial", TaskID: "task", RunExecutionID: "current", InputMode: models.ThreadInputModeQueued}
 	waiting := models.ThreadInput{ID: "waiting", TaskID: "task", InputMode: models.ThreadInputModeQueued}
 	previous := input
@@ -171,6 +171,9 @@ func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	lateRow.RunExecutionID = "current"
+	if err := ChatQueuedInputRowOOBForTask(lateRow.ID, "just queued", TaskQueuedSteerEndpoint(lateRow), false, "task", lateRow.RunExecutionID).Render(context.Background(), &submitted); err != nil {
+		t.Fatal(err)
+	}
 	lateLive := lateRow
 	lateLive.ID = "late-live"
 	previous.RunExecutionID = "current"
@@ -185,6 +188,8 @@ func TestBrowserFunctional_QueuedSteerUsesRowTurn(t *testing.T) {
 		case "/htmx.js":
 			w.Header().Set("Content-Type", "text/javascript")
 			_, _ = w.Write(htmx2011)
+		case "/submit":
+			fmt.Fprint(w, submitted.String())
 		case "/promoted":
 			fmt.Fprint(w, promoted.String())
 		case "/late":
@@ -366,6 +371,27 @@ window.addEventListener('load', async () => {
     window.fetch = originalFetch;
     if (reconnectReads !== 2) throw Error('Expected one fresh queue request after live events, got ' + reconnectReads);
     await clickSteer('waiting');
+    // A local send appends its row through HTMX without a live queue event.
+    const localQueue = document.getElementById('pending-thread-inputs');
+    document.getElementById('thread-input-late').remove();
+    const staleHTML = localQueue.outerHTML;
+    let releaseSnapshot, localReads = 0;
+    window.fetch = (url, options) => {
+      if (String(url).includes('reconnect=1') && ++localReads === 1) {
+        return new Promise(resolve => { releaseSnapshot = () => resolve(new Response(staleHTML, {headers:{'X-Active-Turn-ID':'current'}})); });
+      }
+      return originalFetch(url, options);
+    };
+    const localRefresh = waitForQueue(localQueue);
+    window.dispatchEvent(new CustomEvent('sse-live-connected', {detail:{reconnected:true}}));
+    await htmx.ajax('POST', '/submit', {target:'#task-thread-form', swap:'none'});
+    if (!steer('late')) throw Error('Local submission did not display the queued message');
+    releaseSnapshot();
+    await localRefresh;
+    window.fetch = originalFetch;
+    if (!steer('late')) throw Error('Old reconnect response erased the newly queued message');
+    if (localReads !== 2) throw Error('Expected one fresh queue request after submission, got ' + localReads);
+    await clickSteer('late');
     // Promotion changes the turn before the worker is ready. The queue still
     // returns a disabled row until the running event triggers a fresh lookup.
     const waiting = steer('waiting');
