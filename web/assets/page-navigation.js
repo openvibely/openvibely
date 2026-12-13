@@ -214,7 +214,7 @@
         }
         source.addEventListener('htmx:beforeRequest', function(event) {
             navigationXHR = event.detail.xhr;
-            navigationXHR._ovOwnsRecovery = restoreWorkspace || options?.captureLocation;
+            navigationXHR._ovOwnsRecovery = restoreWorkspace || options?.captureLocation || options?.preserveOnError;
             if (signal?.aborted) event.preventDefault();
         });
         signal?.addEventListener('abort', cancelNavigation, {once: true});
@@ -244,6 +244,11 @@
             if (navigationAborted || signal?.aborted) throw new DOMException('Navigation cancelled', 'AbortError');
             throw error;
         });
+    };
+
+    // Project and conversation pickers roll back to the current page on failure.
+    window.openVibelyNavigateProject = function(url, restoreWorkspace = false) {
+        return window.openVibelyNavigate(url, undefined, undefined, restoreWorkspace, {preserveOnError: true});
     };
 
     window.syncOpenVibelyPageTitle = function(root) {
