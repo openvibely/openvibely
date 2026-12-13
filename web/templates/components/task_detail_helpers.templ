@@ -1450,6 +1450,12 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						if (reconnectLookup) reconnectLookup.abort();
 						var lookup = new AbortController();
 						reconnectLookup = lookup;
+						// Local sends append a row before HTMX processes its Steer button.
+						// Invalidate the snapshot immediately, even without a live event.
+						function queueAppended(event) {
+							if (event.detail.target === container) queueRevision++;
+						}
+						document.body.addEventListener('htmx:oobAfterSwap', queueAppended);
 						try {
 							var url = window.taskThreadURL(taskId, '/pending-inputs', 'reconnect=1');
 							// A newer reconnect owns its own request. Live changes share one fresh snapshot.
@@ -1469,6 +1475,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						} catch (err) {
 							if (!lookup.signal.aborted) console.warn('[task-thread] Could not reconcile pending inputs', err);
 						} finally {
+							document.body.removeEventListener('htmx:oobAfterSwap', queueAppended);
 							if (lookup === reconnectLookup) reconnectLookup = null;
 						}
 					}
