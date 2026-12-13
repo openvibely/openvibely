@@ -783,22 +783,29 @@ func (r *ThreadInputRepo) findOldestQueued(ctx context.Context, scope models.Thr
 }
 
 func retargetRemainingQueuedInputGuards(ctx context.Context, exec sqlExecutor, promoted models.ThreadInput, newExecutionID string) error {
-	if promoted.RunExecutionID == "" || newExecutionID == "" {
+	if newExecutionID == "" {
 		return nil
 	}
 	query := `
 		UPDATE thread_inputs
 		SET run_execution_id = ?, updated_at = datetime('now')
-		WHERE scope = ? AND input_mode = 'queued' AND input_status = 'pending' AND run_execution_id = ?`
-	args := []interface{}{newExecutionID, promoted.Scope, promoted.RunExecutionID}
+		WHERE scope = ? AND input_mode = 'queued' AND input_status = 'pending'`
+	args := []interface{}{newExecutionID, promoted.Scope}
 	switch promoted.Scope {
 	case models.ThreadInputScopeChat:
-		// Web messages follow the project turn. Email replies follow only their own session.
-		query += ` AND project_id = ? AND COALESCE(task_id, '') = '' AND COALESCE(email_session_key, '') IN ('', ?) AND ` + workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")
-		args = append(args, promoted.ProjectID, promoted.EmailSessionKey)
+		// Web sends can have an empty source. They follow the latest project turn
+		// even when another email session was active when they were queued.
+		query += ` AND project_id = ? AND COALESCE(task_id, '') = ''
+			AND COALESCE(email_session_key, '') IN ('', ?)
+			AND (run_execution_id = ? OR (COALESCE(email_session_key, '') = '' AND COALESCE(source, '') IN ('', 'web')))
+			AND ` + workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")
+		args = append(args, promoted.ProjectID, promoted.EmailSessionKey, promoted.RunExecutionID)
 	case models.ThreadInputScopeTask:
-		query += ` AND task_id = ?`
-		args = append(args, promoted.TaskID)
+		if promoted.RunExecutionID == "" {
+			return nil
+		}
+		query += ` AND task_id = ? AND run_execution_id = ?`
+		args = append(args, promoted.TaskID, promoted.RunExecutionID)
 	default:
 		return nil
 	}
