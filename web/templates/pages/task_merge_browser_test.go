@@ -19,17 +19,18 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"merge-during-create", "merge-during-replace", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "remote-late-ack", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes"} {
+	for _, scenario := range []string{"merge-during-create", "merge-during-replace", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "remote-late-ack", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
 			id := "example"
 			target := "main"
+			lateChanges := strings.HasPrefix(scenario, "late-changes")
 			mergeDuringReconnect := strings.HasPrefix(scenario, "merge-during-")
 			if mergeDuringReconnect {
 				target = "develop"
 			}
-			if scenario == "peer" || scenario == "late-changes" || scenario == "reconnect-target" {
+			if scenario == "peer" || lateChanges || scenario == "reconnect-target" {
 				target = "develop"
 			}
 			connecting := strings.HasPrefix(scenario, "connecting-")
@@ -180,14 +181,14 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				case base + "/changes":
 					gets.Add(1)
 					component = ComposerChangesAction(task, nil, false, false)
-					if scenario == "late-changes" && r.URL.Query().Get("composer_action") == "" {
+					if lateChanges && r.URL.Query().Get("composer_action") == "" {
 						const diff = "diff --git a/test b/test\n--- a/test\n+++ b/test\n@@ -1 +1 @@\n-a\n+b\n"
 						component = TaskChangesWorktreeContentWithView(diff, task, nil, nil, nil, task.MergeStatus == models.MergeStatusMerged, false, false, "inline")
 						// Allow the live refresh to complete before this response body.
 						w.Header().Set("Cache-Control", "no-store")
 						w.(http.Flusher).Flush()
 					}
-					if (scenario != "late-changes" || r.URL.Query().Get("composer_action") == "") && holdAction.Swap(false) {
+					if (!lateChanges || r.URL.Query().Get("composer_action") == "") && holdAction.Swap(false) {
 						close(actionStarted)
 						select {
 						case <-release:
@@ -258,7 +259,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			}))
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+base, "live-merge", func(b *composerFocusCDP) {
-				if scenario == "late-changes" {
+				if lateChanges {
 					b.waitFor("connected composer", `String(!!window._sidebarSSE && !!document.querySelector('#composer-changes-action [data-changes-primary]:enabled'))`, "true")
 					holdAction.Store(true)
 					b.evaluate(`document.addEventListener('htmx:afterRequest',e=>{if(e.detail.target.id==='changes-content')window.changesReturned=true});window.taskWorkspace.openChanges();'ok'`)
@@ -268,7 +269,11 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						t.Fatal("initial Changes request not received")
 					}
 					merged.Store(true)
-					events <- event
+					if scenario == "late-changes-reconnect" {
+						b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
+					} else {
+						events <- event
+					}
 					const state = `document.querySelector('#changes-content [data-changes-split]')?.dataset.taskMerged+'|'+document.querySelector('#changes-content [data-changes-region=context] code:last-child')?.textContent`
 					b.waitFor("live Changes state", state, "true|develop")
 					close(release)
@@ -276,6 +281,9 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					if got := b.evaluate(state); got != "true|develop" {
 						t.Errorf("late Changes response restored %q", got)
 					}
+					// A subsequent explicit refresh must still be able to replace the toolbar.
+					b.evaluate(`document.querySelector('#changes-content [data-changes-split]').dataset.previousToolbar='true';htmx.trigger(document.body,'refreshChanges');'ok'`)
+					b.waitFor("fresh Changes response", `String(!!document.querySelector('#changes-content [data-changes-split]:not([data-previous-toolbar])'))`, "true")
 					return
 				}
 				if mergeDuringReconnect {

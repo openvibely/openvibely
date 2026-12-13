@@ -1821,7 +1821,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 					var changesContent = document.getElementById('changes-content');
 					if (!changesContent) return;
 					if (!_isChangesTabActive()) return;
-                    var state = changesContent._diffRefreshState || (changesContent._diffRefreshState = {pending:false, dirty:false});
+                    var state = changesContent._diffRefreshState || (changesContent._diffRefreshState = {pending:false, dirty:false, started:0, applied:0});
                     state.dirty = true;
                     if (_diffRefreshBlocked(changesContent)) {
                         _watchDeferredDiffRefresh(changesContent, state);
@@ -1835,6 +1835,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 
 				var taskId = changesContent.dataset.taskId;
 				if (taskId) {
+                    var refresh = ++state.started;
 					// Fetch new HTML in the background WITHOUT touching the live DOM.
 					// Only swap if content actually changed — this prevents the viewport
 					// jumps caused by the old htmx.ajax() path which replaced innerHTML
@@ -1855,7 +1856,8 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						var newFp = _computeDiffFingerprint(offscreen);
 						// Compare the live viewer: initial HTMX loads can finish after page setup.
 						if (newFp && newFp === _computeDiffFingerprint(changesContent)) {
-							// Refresh independently changing controls without replacing file bodies.
+							state.applied = refresh;
+                            // Refresh independently changing controls without replacing file bodies.
                             var currentMetadata = changesContent.querySelector('[data-changes-metadata]');
                             var nextMetadata = offscreen.querySelector('[data-changes-metadata]');
                             if (currentMetadata && nextMetadata && currentMetadata.dataset.changesMetadata !== nextMetadata.dataset.changesMetadata) {
@@ -1890,6 +1892,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                             // The file index can reconcile visited layouts without constructing cards for unopened files.
                             if (window._reconcileDiffFiles) window._reconcileDiffFiles(oldViewer,offscreen.querySelector('#diff-viewer'));
                             changesContent.replaceChildren(...Array.from(offscreen.childNodes));
+                            state.applied = refresh;
 							if (typeof htmx !== 'undefined' && typeof htmx.process === 'function') {
 								htmx.process(changesContent);
 							}
