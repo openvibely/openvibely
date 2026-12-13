@@ -678,30 +678,9 @@ var actMergeTaskBranch = defineAction("task.merge", ownBranchMutation, func(h *H
 	if targetBranch == "" {
 		targetBranch = "main"
 	}
-	// Publish on the owner, including when invoked by a remote action.
-	// The calling hub forwards this event with its own scoped task/project IDs.
-	var published *events.TaskEvent
-	if h.broadcaster != nil {
-		fresh, err := h.taskRepo.GetByID(ctx, task.ID)
-		if err != nil || fresh == nil || fresh.MergeStatus != models.MergeStatusMerged {
-			return failText(http.StatusInternalServerError, "Git merge succeeded but the task's merge status could not be confirmed. Refresh before retrying."), nil
-		}
-		files, added, removed := diffCounts(h.resolveTaskChangesDiffOutput(ctx, fresh))
-		published = &events.TaskEvent{
-			Type: events.TaskMerged, TaskID: fresh.ID, ProjectID: fresh.ProjectID, Status: string(fresh.Status),
-			Merge: &events.MergeNotification{
-				ConfirmationKey: persistence.NewID(), Method: a.MergeType, TargetBranch: targetBranch,
-				HasWorktree:    fresh.WorktreeBranch != "" || fresh.WorktreePath != "",
-				WorktreeBranch: fresh.WorktreeBranch, WorktreePath: fresh.WorktreePath,
-				Files: files, Insertions: added, Deletions: removed,
-			},
-		}
-		// Only squash can leave a branch diff: it does not integrate the task commits as ancestors.
-		if a.MergeType == "squash" {
-			stats := service.GetWorktreeFileStats(project.RepoPath, fresh.WorktreeBranch, targetBranch)
-			published.Merge.WorktreeSummary = pages.WorktreeFileSummary(stats)
-		}
-		h.broadcaster.Publish(*published)
+	published, err := h.publishTaskMerge(ctx, task.ID, project.RepoPath, a.MergeType, targetBranch)
+	if err != nil {
+		return failText(http.StatusInternalServerError, err.Error()), nil
 	}
 	return mutationOutcome{
 		MergePublished: published != nil,
@@ -714,6 +693,38 @@ var actMergeTaskBranch = defineAction("task.merge", ownBranchMutation, func(h *H
 		RefreshChanges: !a.FromChangesTab,
 	}, nil
 })
+
+// publishTaskMerge runs on the owner after Git and the task status are committed.
+// The calling hub forwards this event with its own scoped task/project IDs.
+func (h *Handler) publishTaskMerge(ctx context.Context, taskID, repoPath, method, targetBranch string) (*events.TaskEvent, error) {
+	if h.broadcaster == nil {
+		return nil, nil
+	}
+	fresh, err := h.taskRepo.GetByID(ctx, taskID)
+	if err != nil || fresh == nil || fresh.MergeStatus != models.MergeStatusMerged {
+		return nil, errors.New("Git merge succeeded but the task's merge status could not be confirmed. Refresh before retrying.")
+	}
+	// Read the saved review directly. Rechecking live branch ancestry here can
+	// reset a squash to pending because its task commits are not ancestors.
+	review, _ := h.execRepo.GetLatestNonEmptyDiffOutput(ctx, fresh.ID)
+	files, added, removed := diffCounts(review)
+	published := &events.TaskEvent{
+		Type: events.TaskMerged, TaskID: fresh.ID, ProjectID: fresh.ProjectID, Status: string(fresh.Status),
+		Merge: &events.MergeNotification{
+			ConfirmationKey: persistence.NewID(), Method: method, TargetBranch: targetBranch,
+			HasWorktree:    fresh.WorktreeBranch != "" || fresh.WorktreePath != "",
+			WorktreeBranch: fresh.WorktreeBranch, WorktreePath: fresh.WorktreePath,
+			Files: files, Insertions: added, Deletions: removed,
+		},
+	}
+	// Only squash can leave a branch diff: it does not integrate the task commits as ancestors.
+	if method == "squash" {
+		stats := service.GetWorktreeFileStats(repoPath, fresh.WorktreeBranch, targetBranch)
+		published.Merge.WorktreeSummary = pages.WorktreeFileSummary(stats)
+	}
+	h.broadcaster.Publish(*published)
+	return published, nil
+}
 
 // RebaseTaskBranch rebases a task's worktree branch onto its target branch.
 func (h *Handler) RebaseTaskBranch(c echo.Context) error {
@@ -1128,9 +1139,18 @@ var actResolveConflicts = defineAction("task.conflicts.resolve", ownConflict, fu
 		return out, nil
 	}
 
+	method, targetBranch := "merge", preflight.eligibility.TargetBranch
 	result, resolveErr := h.worktreeSvc.ResolveConflictsWithAIValidated(ctx, task, preflight.project.RepoPath, func() error {
-		_, err := h.revalidateTaskConflictRecovery(ctx, a.TaskID, task, preflight.project)
-		return err
+		eligibility, err := h.revalidateTaskConflictRecovery(ctx, a.TaskID, task, preflight.project)
+		if err != nil {
+			return err
+		}
+		targetBranch = eligibility.TargetBranch
+		// A retained squash conflict has no MERGE_HEAD. Check before the commit clears it.
+		if !service.HasActiveMerge(preflight.project.RepoPath) {
+			method = "squash"
+		}
+		return nil
 	})
 	if resolveErr != nil {
 		applog.Infof("[handler] ResolveTaskConflicts error: %v", resolveErr)
@@ -1151,7 +1171,11 @@ var actResolveConflicts = defineAction("task.conflicts.resolve", ownConflict, fu
 	}
 
 	out := mutationOutcome{View: mutationView(false, a.FromChangesTab)}
-	if result != nil && !result.Success {
+	if result != nil && result.Success {
+		if _, err := h.publishTaskMerge(ctx, task.ID, preflight.project.RepoPath, method, targetBranch); err != nil {
+			return failText(http.StatusInternalServerError, err.Error()), nil
+		}
+	} else if result != nil {
 		out.Toast = "failed"
 		out.Message = "AI could not resolve all conflicts. Resolve conflicts manually or abort the merge."
 		if result.ErrorMessage != "" {

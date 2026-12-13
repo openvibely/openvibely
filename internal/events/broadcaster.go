@@ -46,7 +46,7 @@ const (
 	AutomationResourceLinked      TaskEventType = "automation_resource_linked"
 )
 
-// MergeNotification identifies one manual merge. Counts describe the saved
+// MergeNotification identifies one completed merge. Counts describe the saved
 // review diff, which can differ from the live diff before integration.
 type MergeNotification struct {
 	// Public correlation key. Remote forwarding strips fields named *Token as credentials.
