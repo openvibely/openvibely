@@ -10,23 +10,38 @@ import (
 
 // WorktreeInfoPanel renders the worktree information panel for a task detail page.
 templ WorktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat) {
+	@worktreeInfoPanel(task, fileStats, false)
+}
+
+templ worktreeBadge(status models.MergeStatus) {
+	<span data-worktree-badge={ string(status) } hidden?={ status == "" } class={ "badge badge-sm", mergeStatusBadgeClass(status) }>
+		{ mergeStatusLabel(status) }
+	</span>
+}
+
+// The inert template includes every action. Reconnect selects the applicable ones before mounting it.
+templ worktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat, prototype bool) {
 	<div id="worktree-info-panel" class="mb-6" data-merge-status={ string(task.MergeStatus) }>
 		<details>
 			<summary class="flex items-center justify-between gap-3 cursor-pointer">
 				<h4 class="text-sm font-semibold flex items-center gap-2">
 					Git Worktree
 				<span aria-hidden="true">›</span></h4>
-				<span hidden?={ task.MergeStatus == "" } class={ "badge badge-sm", mergeStatusBadgeClass(task.MergeStatus) }>
-					{ mergeStatusLabel(task.MergeStatus) }
-				</span>
+				if prototype {
+					for _, status := range []models.MergeStatus{"", models.MergeStatusPending, models.MergeStatusMerged, models.MergeStatusConflict, models.MergeStatusFailed} {
+						@worktreeBadge(status)
+					}
+				} else {
+					@worktreeBadge(task.MergeStatus)
+				}
 			</summary>
 			<div class="mt-3">
 
-			if task.WorktreeBranch != "" {
+			if prototype || task.WorktreeBranch != "" {
 				<div class="flex flex-col gap-2 text-sm mb-3 break-words">
 					<div>
 						<span class="opacity-60">Branch:</span>
-						<code class="ml-1 bg-base-200 px-2 py-0.5 rounded text-xs">{ task.WorktreeBranch }</code>
+						<code data-worktree-branch class="ml-1 bg-base-200 px-2 py-0.5 rounded text-xs">{ task.WorktreeBranch }</code>
 					</div>
 					<div hidden?={ task.MergeTargetBranch == "" }>
 						<span class="opacity-60">Target:</span>
@@ -34,10 +49,10 @@ templ WorktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat)
 					</div>
                     </div>
 
-					if task.WorktreePath != "" {
+					if prototype || task.WorktreePath != "" {
 						<div class="min-w-0 mb-3">
 							<span class="opacity-60">Path:</span>
-							<code class="ml-1 bg-base-200 px-2 py-0.5 rounded text-xs break-all">{ task.WorktreePath }</code>
+							<code data-worktree-path class="ml-1 bg-base-200 px-2 py-0.5 rounded text-xs break-all">{ task.WorktreePath }</code>
 						</div>
 					}
 
@@ -45,7 +60,7 @@ templ WorktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat)
 				<div class="mb-3 text-xs opacity-60" data-worktree-file-summary hidden?={ len(fileStats) == 0 }>{ WorktreeFileSummary(fileStats) }</div>
 				// Action buttons
 				<div class="flex flex-wrap gap-2">
-					if task.MergeStatus == models.MergeStatusConflict {
+					if prototype || task.MergeStatus == models.MergeStatusConflict {
 							<button
 								data-worktree-conflict-action
 								type="button"
@@ -64,7 +79,8 @@ templ WorktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat)
 						>
 							Abort Merge
 						</button>
-						} else if task.MergeStatus != models.MergeStatusMerged {
+						}
+						if prototype || (task.MergeStatus != models.MergeStatusConflict && task.MergeStatus != models.MergeStatusMerged) {
 							// Merge buttons with dropdown
 							<div class="dropdown dropdown-end" id="merge-dropdown">
 								<div tabindex="0" role="button" class="btn btn-primary btn-xs">
@@ -80,7 +96,7 @@ templ WorktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat)
 								</ul>
 							</div>
 						}
-					if task.WorktreePath != "" {
+					if prototype || task.WorktreePath != "" {
 						<button
 							data-worktree-cleanup
 							hidden?={ task.MergeStatus == "" }

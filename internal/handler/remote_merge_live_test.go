@@ -58,6 +58,9 @@ func testRemoteLiveMerge(t *testing.T, mode string) {
 		var summary map[string]any
 		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &summary))
 		require.Equal(t, want, summary["worktree_summary"])
+		require.Equal(t, true, summary["has_worktree"])
+		require.Equal(t, branch, summary["worktree_branch"])
+		require.Equal(t, dir, summary["worktree_path"])
 	}
 	checkSummary("1 file(s) changed (+1)")
 	peer, err := caller.broadcaster.SubscribeProject(projectID)

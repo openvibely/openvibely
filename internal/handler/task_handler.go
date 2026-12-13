@@ -1704,6 +1704,9 @@ func (h *Handler) GetTaskChangesSummary(c echo.Context) error {
 		"review_comments": len(h.loadTaskReviewComments(ctx, task.ID)),
 		"merge_status":    task.MergeStatus,
 		"target_branch":   task.MergeTargetBranch,
+		"has_worktree":    task.WorktreeBranch != "" || task.WorktreePath != "",
+		"worktree_branch": task.WorktreeBranch,
+		"worktree_path":   task.WorktreePath,
 		"action_revision": fmt.Sprintf("%s:%s:%s:%s", task.Status, task.MergeStatus, task.WorktreeBranch, task.WorktreePath),
 		"status":          task.Status, "duration": components.FormatDuration(metrics.LatestDurationMs),
 	}

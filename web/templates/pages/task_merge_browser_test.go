@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action"} {
+	for _, scenario := range []string{"reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -45,7 +45,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			events := make(chan string, 8)
 			event := fmt.Sprintf(`{"type":"task_merged","task_id":%q,"project_id":%q,"status":"completed","merge":{"method":"ff","target_branch":%q,"files":2,"insertions":3,"deletions":0,"token":"one"}}`, id, project.ID, target)
 			var gets, posts, menuGets, panelGets atomic.Int32
-			var merged, holdAction, targetChanged atomic.Bool
+			var merged, holdAction, targetChanged, worktreeChanged atomic.Bool
 			actionStarted := make(chan struct{})
 			release := make(chan struct{})
 			mergeStarted, finishMerge := make(chan struct{}), make(chan struct{})
@@ -84,6 +84,17 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				if merged.Load() {
 					task.MergeTargetBranch = target
 					task.MergeStatus = models.MergeStatusMerged
+				}
+				if strings.HasPrefix(scenario, "reconnect-worktree-") {
+					task.MergeStatus = models.MergeStatusMerged
+					task.WorktreePath = "/tmp/task-example"
+					if scenario == "reconnect-worktree-create" && worktreeChanged.Load() && !merged.Load() {
+						task.MergeStatus = models.MergeStatusPending
+						task.MergeTargetBranch = "main"
+					}
+					if (scenario == "reconnect-worktree-create") != worktreeChanged.Load() {
+						task.WorktreePath, task.WorktreeBranch = "", ""
+					}
 				}
 				var stats []service.WorktreeFileStat
 				if (scenario == "peer" || scenario == "reconnect-stats") && !merged.Load() {
@@ -131,7 +142,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					component = components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
 				case base + "/changes/summary":
 					gets.Add(1)
-					fmt.Fprintf(w, `{"worktree_summary":%q,"files":1,"insertions":1,"deletions":0,"status":"completed","merge_status":"%s","target_branch":%q,"action_revision":"completed:%s"}`, WorktreeFileSummary(stats), task.MergeStatus, task.MergeTargetBranch, task.MergeStatus)
+					fmt.Fprintf(w, `{"has_worktree":%t,"worktree_branch":%q,"worktree_path":%q,"worktree_summary":%q,"files":1,"insertions":1,"deletions":0,"status":"completed","merge_status":"%s","target_branch":%q,"action_revision":"completed:%s:%s:%s"}`, task.WorktreeBranch != "" || task.WorktreePath != "", task.WorktreeBranch, task.WorktreePath, WorktreeFileSummary(stats), task.MergeStatus, task.MergeTargetBranch, task.MergeStatus, task.WorktreeBranch, task.WorktreePath)
 					return
 				case base + "/changes":
 					gets.Add(1)
@@ -206,6 +217,36 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			}))
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+base, "live-merge", func(b *composerFocusCDP) {
+				if strings.HasPrefix(scenario, "reconnect-worktree-") {
+					create := scenario == "reconnect-worktree-create"
+					const present = `String(!!document.querySelector('#worktree-info-panel [data-worktree-cleanup]:not([hidden])'))`
+					b.waitFor("initial summary", `String(!!window._sidebarSSE && performance.getEntriesByType('resource').some(e=>new URL(e.name).pathname.endsWith('/changes/summary')))`, "true")
+					b.evaluate(`window.taskWorkspace.openPanel('details');'ok'`)
+					b.waitFor("initial worktree", present, fmt.Sprint(!create))
+					if !create {
+						b.waitFor("initial panel request", `String(performance.getEntriesByType('resource').some(e=>new URL(e.name).pathname.endsWith('/worktree')))`, "true")
+					}
+					before := panelGets.Load()
+					worktreeChanged.Store(true)
+					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
+					b.waitFor("reconnected worktree", present, fmt.Sprint(create))
+					if create {
+						b.waitFor("new worktree content", `Array.from(document.querySelectorAll('#worktree-info-panel code'),el=>el.textContent).join('|')`, "task/example|main|/tmp/task-example")
+						b.evaluate(`document.querySelector('#worktree-info-panel details').open=true;document.querySelector('#merge-dropdown [data-merge-type="ff"]').click();'ok'`)
+						b.waitFor("new merge controls acknowledged", `String(document.querySelectorAll('#merge-dropdown button:disabled').length)`, "3")
+						if posts.Load() != 1 {
+							t.Fatalf("expected one merge request, got %d", posts.Load())
+						}
+						events <- event
+						b.waitFor("new worktree merged", `document.querySelector('#worktree-info-panel summary .badge')?.textContent.trim()`, "Merged")
+					} else if got := b.evaluate(`String(!!document.querySelector('#worktree-info-panel'))`); got != "false" {
+						t.Error("stale panel after cleanup")
+					}
+					if extra := panelGets.Load() - before; extra != 0 {
+						t.Errorf("reconnect made %d extra panel requests", extra)
+					}
+					return
+				}
 				if scenario == "reconnect-target" || scenario == "reconnect-stats" || scenario == "reconnect-pending-target" {
 					b.waitFor("initial summary and worktree", `String(!!window._sidebarSSE && ['/changes/summary', '/worktree'].every(path => performance.getEntriesByType('resource').some(entry => new URL(entry.name).pathname.endsWith(path))))`, "true")
 					b.evaluate(`window.taskWorkspace.openPanel('details');document.querySelector('#worktree-info-panel details').open=true;'ok'`)
