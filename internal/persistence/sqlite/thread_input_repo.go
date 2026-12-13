@@ -1680,6 +1680,11 @@ func currentActiveExecutionIDForInput(ctx context.Context, exec sqlExecutor, inp
 		if input.ProjectID == "" {
 			return "", nil
 		}
+		if input.EmailSessionKey != "" {
+			query = scopeWorkspaceExecutions(ctx, `SELECT e.id`+latestActiveEmailChatFromSQL)
+			args = []interface{}{input.ProjectID, input.EmailSessionKey}
+			break
+		}
 		query = `SELECT e.id
 			FROM executions e
 			WHERE e.task_project_id = ? AND e.task_category = 'chat' AND e.status = 'running'
