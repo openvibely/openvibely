@@ -1682,6 +1682,7 @@ func (h *Handler) GetTaskChangesSummary(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]any{
 		"title": task.Title, "files": files, "insertions": insertions, "deletions": deletions,
 		"review_comments": len(h.loadTaskReviewComments(ctx, task.ID)),
+		"merge_status":    task.MergeStatus,
 		"action_revision": fmt.Sprintf("%s:%s:%s:%s", task.Status, task.MergeStatus, task.WorktreeBranch, task.WorktreePath),
 		"status":          task.Status, "duration": components.FormatDuration(metrics.LatestDurationMs),
 	})

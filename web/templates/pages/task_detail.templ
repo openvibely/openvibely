@@ -188,7 +188,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							<div
 								id="worktree-info-wrapper"
 								hx-get={ fmt.Sprintf("/tasks/%s/worktree", task.ID) }
-								hx-trigger="load"
+								hx-trigger="load, worktree-info-refresh"
 								hx-target="#worktree-info-wrapper"
 								hx-swap="innerHTML"
 							>

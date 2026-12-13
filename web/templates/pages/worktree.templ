@@ -10,7 +10,7 @@ import (
 
 // WorktreeInfoPanel renders the worktree information panel for a task detail page.
 templ WorktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat) {
-	<div id="worktree-info-panel" class="mb-6">
+	<div id="worktree-info-panel" class="mb-6" data-merge-status={ string(task.MergeStatus) }>
 		<details>
 			<summary class="flex items-center justify-between gap-3 cursor-pointer">
 				<h4 class="text-sm font-semibold flex items-center gap-2">
