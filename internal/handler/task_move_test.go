@@ -259,11 +259,23 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	moveTestGit(t, target, "update-ref", "-d", "refs/heads/task")
 	var result taskMoveResult
 	for i := 0; i < 2; i++ {
-		rec = httptest.NewRecorder()
-		rec = moveRequest(t, h, ctx, task.ID, sid)
-		require.Equal(t, 200, rec.Code, rec.Body.String())
-		var current taskMoveResult
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &current))
+		// Both the initial import and a retry after finalization must block
+		// destination deletion until the coordinator finishes submitting.
+		submitted := false
+		current, err := h.moveTask(ctx, task.ID, sid, func(run context.Context, a taskMoveSendArgs) {
+			submitted = true
+			require.Equal(t, remoteid.ID(sid, receiving.ID), a.Send.TaskID)
+			_, res := runAction[string](t, owner, run, "task.delete", TaskRef{TaskID: receiving.ID})
+			require.Equal(t, "status:409", res.Code)
+			a.Lease = "stale"
+			_, err := actSendTaskMove(h, run, a)
+			require.Error(t, err)
+		})
+		require.NoError(t, err)
+		require.True(t, submitted)
+		release, ok := owner.reserveTaskDeletion(receiving.ID)
+		require.True(t, ok)
+		release()
 		if i > 0 {
 			require.Equal(t, result, current)
 		}
@@ -583,7 +595,7 @@ func TestTaskMoveUploadLimit(t *testing.T) {
 func moveRequest(t *testing.T, h *Handler, ctx context.Context, taskID, serverID string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	result, err := h.moveTask(ctx, taskID, serverID)
+	result, err := h.moveTask(ctx, taskID, serverID, nil)
 	if err != nil {
 		var status *echo.HTTPError
 		code := 500

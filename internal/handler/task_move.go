@@ -639,8 +639,17 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	return result, h.taskRepo.FinishTaskMoveImport(ctx, imported.TaskID, a.TransferID, worktree, branch)
 }
 
-// moveTask hands off an idle task before its follow-up is submitted.
-func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result taskMoveResult, moveErr error) {
+// moveTask keeps the destination reserved until follow-up submission returns.
+func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, submit func(context.Context, taskMoveSendArgs)) (result taskMoveResult, moveErr error) {
+	finish := func(run context.Context, moved taskMoveResult, projectID, lease string) (taskMoveResult, error) {
+		if submit != nil {
+			submit(run, taskMoveSendArgs{
+				Send:       threadSendArgs{TaskRef: TaskRef{TaskID: moved.TaskID, ProjectID: projectID}},
+				TransferID: moved.TransferID, Lease: lease,
+			})
+		}
+		return moved, nil
+	}
 	stage, transferID := "validate", ""
 	defer func() {
 		if moveErr != nil {
@@ -681,7 +690,13 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 		return taskMoveResult{}, echo.NewHTTPError(http.StatusConflict, "Resume the current server switch before selecting another server")
 	}
 	if move != nil && move.State == "moved" {
-		return taskMoveResult{TaskID: move.TargetTaskID, TransferID: move.ID}, nil
+		// A retry after source finalization skips import, so reserve the existing task.
+		run, targetLease, releaseTarget, err := h.reserveExpiringMove(ctx, taskMoveArgs{TaskID: move.TargetTaskID})
+		if err != nil {
+			return taskMoveResult{}, actionHTTPError(err)
+		}
+		defer releaseTarget()
+		return finish(run, taskMoveResult{TaskID: move.TargetTaskID, TransferID: move.ID}, "", targetLease)
 	}
 
 	if !models.IsTerminalStatus(task.Status) {
@@ -731,7 +746,7 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 		return taskMoveResult{}, actionHTTPError(err)
 	}
 	if exported.Move.State == "moved" {
-		return taskMoveResult{TaskID: exported.Move.TargetTaskID, TransferID: exported.Move.ID}, nil
+		return finish(ctx, taskMoveResult{TaskID: exported.Move.TargetTaskID, TransferID: exported.Move.ID}, copied.ProjectID, destinationLease)
 	}
 	transferID = exported.Move.ID
 	stage = "upload"
@@ -768,7 +783,7 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 		h.remoteSessions.serverChanged(principalUserID(ctx), serverID)
 	}
 	imported.TransferID = exported.Move.ID
-	return imported, nil
+	return finish(ctx, imported, copied.ProjectID, destinationLease)
 }
 
 func (h *Handler) taskMoveBoundary(next echo.HandlerFunc) echo.HandlerFunc {
@@ -797,6 +812,7 @@ func (h *Handler) taskMoveBoundary(next echo.HandlerFunc) echo.HandlerFunc {
 // response must not turn a retry of the source Send into a second execution.
 type taskMoveSendArgs struct {
 	Send       threadSendArgs
+	Lease      string `remote:"raw"`
 	TransferID string `remote:"raw"`
 }
 type taskMoveSendResult struct{ Accepted bool }
@@ -804,6 +820,11 @@ type taskMoveSendResult struct{ Accepted bool }
 var actSendTaskMove = defineAction("task.move.send", func(h *Handler, ctx context.Context, a taskMoveSendArgs) (string, authz.Permission, error) {
 	return h.taskActionOwner(ctx, a.Send.TaskID, authz.Edit)
 }, func(h *Handler, ctx context.Context, a taskMoveSendArgs) (taskMoveSendResult, error) {
+	unpin, err := h.pinMove(taskMoveArgs{TaskID: a.Send.TaskID, ImportProjectID: a.Send.ProjectID, Lease: a.Lease})
+	if err != nil {
+		return taskMoveSendResult{}, err
+	}
+	defer unpin()
 	claimed, err := h.taskRepo.ClaimTaskMoveFollowup(ctx, a.Send.TaskID, a.TransferID)
 	if err != nil || !claimed {
 		return taskMoveSendResult{}, err
@@ -820,7 +841,14 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 		return echo.NewHTTPError(409, "Send or remove draft attachments before switching servers")
 	}
 	ctx := remote.WithServer(h.actionCtx(c), "")
-	moved, err := h.moveTask(ctx, c.Param("taskId"), c.FormValue("server_id"))
+	var result taskMoveSendResult
+	var sendErr error
+	moved, err := h.moveTask(ctx, c.Param("taskId"), c.FormValue("server_id"), func(run context.Context, a taskMoveSendArgs) {
+		a.Send.Message = c.FormValue("message")
+		a.Send.AgentID = c.FormValue("agent_id")
+		a.Send.Effort = parseEffortForm(c)
+		result, sendErr = actSendTaskMove(h, run, a)
+	})
 	if err != nil {
 		c.Response().Header().Set("HX-Reswap", "none")
 		setHTMXToast(c, "Task transfer failed. Your message is kept; retry Send. "+err.Error(), "failed")
@@ -830,10 +858,7 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 	// destination-qualified IDs, while the current conversation remains visible.
 	c.Response().Header().Set("HX-Reswap", "none")
 	c.Response().Header().Set("X-Task-Handoff-URL", "/tasks/"+url.PathEscape(moved.TaskID)+"?tab=chat")
-	result, err := actSendTaskMove(h, ctx, taskMoveSendArgs{Send: threadSendArgs{
-		TaskRef: TaskRef{TaskID: moved.TaskID}, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"), Effort: parseEffortForm(c),
-	}, TransferID: moved.TransferID})
-	applog.Infof("[task-handoff] stage=followup-submission task=%s transfer=%s accepted=%t error=%v context_error=%v", moved.TaskID, moved.TransferID, result.Accepted, err, ctx.Err())
+	applog.Infof("[task-handoff] stage=followup-submission task=%s transfer=%s accepted=%t error=%v context_error=%v", moved.TaskID, moved.TransferID, result.Accepted, sendErr, ctx.Err())
 	// Import completion was confirmed before submitting the prompt. Even if
 	// prompt admission fails, the destination owns the task and the source can
 	// relinquish it. A late retry at the old address cannot execute it again.
@@ -846,7 +871,7 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 		applog.Infof("[task-handoff] stage=source-retirement task=%s transfer=%s error=%v context_error=%v", c.Param("taskId"), moved.TransferID, retireErr, ctx.Err())
 		setHTMXToast(c, "The task reached its destination, but source cleanup failed. Check the destination conversation before sending again.", "failed")
 	}
-	if err != nil || !result.Accepted {
+	if sendErr != nil || !result.Accepted {
 		setHTMXToast(c, "The task has moved. Check its conversation before sending again; your draft is kept.", "failed")
 	} else {
 		c.Response().Header().Set("X-Task-Handoff-Accepted", "true")
