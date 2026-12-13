@@ -120,7 +120,28 @@ func (s *AlertService) ListFilteredSummariesForRuntime(ctx context.Context, proj
 		return nil, err
 	}
 	if len(bindings) == 0 {
-		return s.alertRepo.ListFilteredSummaries(ctx, projectID, filter)
+		items, err := s.alertRepo.ListFilteredSummaries(ctx, projectID, filter)
+		// Project reporting receives only published copy and delivery references.
+		for i, item := range items {
+			if !item.IsPublication {
+				continue
+			}
+			items[i].Message = ""
+			if item.ProcessingState != models.AlertProcessingCompleted {
+				continue
+			}
+			a, e := s.GetByID(ctx, projectID, item.ID)
+			if e != nil {
+				return nil, e
+			}
+			if a == nil || a.Publication == nil || len(a.Publication.Attempts) == 0 {
+				continue
+			}
+			p := a.Publication
+			last := p.Attempts[len(p.Attempts)-1]
+			items[i].Message = fmt.Sprintf("%s %s • %v • %s • %.2000s", p.Target.Platform, last.MessageID, last.Finished, p.Subject, a.Body)
+		}
+		return items, err
 	}
 	filter.AutomationInboxBindings = bindings
 	return s.alertRepo.ListFilteredSummaries(ctx, projectID, filter)

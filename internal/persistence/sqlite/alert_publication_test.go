@@ -1,0 +1,56 @@
+package sqlite
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence/sqlite/database"
+	"github.com/stretchr/testify/require"
+)
+
+func TestPublicationRestartWithExpiredAttempt(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "restart.sqlite")
+	db, err := database.New(path)
+	require.NoError(t, err)
+	project := createTestProject(t, NewProjectRepo(db))
+	repo := NewAlertRepo(db)
+	a := createApprovedClaimedAlertForTest(t, repo, project.ID, "delivery", "Draft")
+	a, err = repo.GetByIDForProject(ctx, project.ID, a.ID)
+	require.NoError(t, err)
+	publication := models.AlertPublication{AutomationID: "source", VersionID: "version", InboxID: "inbox", ApprovedBy: models.BootstrapUserID, Attempts: []models.PublicationAttempt{{ID: a.Claimant, Started: time.Now().UTC()}}}
+	data, err := json.Marshal(publication)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE alerts SET publication_json=? WHERE id=?`, string(data), a.ID)
+	require.NoError(t, err)
+	require.Error(t, repo.Delete(ctx, project.ID, a.ID))
+	require.NoError(t, repo.DeleteBulk(ctx, project.ID, []string{a.ID}))
+	require.NoError(t, repo.DeleteAll(ctx, project.ID))
+	expireAlertClaimForTest(t, db, a.ID)
+	require.NoError(t, db.Close())
+	db, err = database.New(path)
+	require.NoError(t, err)
+	defer db.Close()
+	repo = NewAlertRepo(db)
+	repo.SetAutomationRepo(NewAutomationRepo(db))
+	b := models.AutomationBinding{AutomationID: publication.AutomationID, VersionID: publication.VersionID, NodeID: publication.InboxID}
+	ids, err := repo.ReadyPublications(ctx, project.ID, b)
+	require.NoError(t, err)
+	require.Equal(t, []string{a.ID}, ids)
+	claimed, err := repo.BeginPublication(ctx, project.ID, a.ID, b)
+	require.NoError(t, err)
+	require.Nil(t, claimed)
+	current, err := repo.GetByIDForProject(ctx, project.ID, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.AlertProcessingFailed, current.ProcessingState)
+	require.False(t, current.Publication.CanRetry())
+	require.Contains(t, current.ProcessingError, "unconfirmed")
+	require.Error(t, repo.ReleaseClaim(ctx, project.ID, a.ID, a.Claimant))
+	ids, err = repo.ReadyPublications(ctx, project.ID, b)
+	require.NoError(t, err)
+	require.Empty(t, ids)
+}

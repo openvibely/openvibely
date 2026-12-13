@@ -1,0 +1,254 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/openvibely/openvibely/internal/chatcontrol"
+	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/service/authz"
+)
+
+// External delivery and review must run on the project owner. These operations
+// intentionally aren't exposed as general-purpose remote store RPCs or tools.
+type publicationStore interface {
+	ReviewPublication(context.Context, string, string, string, string, string, string) error
+	ReadyPublications(context.Context, string, models.AutomationBinding) ([]string, error)
+	BeginPublication(context.Context, string, string, models.AutomationBinding) (*models.Alert, error)
+	PublicationStillCurrent(context.Context, *models.Alert) bool
+	FinishPublication(context.Context, string, string, string, string, string, bool) error
+}
+
+func (s *AlertService) publications() (publicationStore, error) {
+	repo := s.alertRepo
+	if wrapped, ok := repo.(interface{ Local() persistence.AlertStore }); ok {
+		repo = wrapped.Local()
+	}
+	store, ok := repo.(publicationStore)
+	if !ok {
+		return nil, errors.New("publication storage unavailable")
+	}
+	return store, nil
+}
+
+func (s *AlertService) ReviewPublication(ctx context.Context, project, id, revision, op, body, subject string) error {
+	if _, bound := AutomationContextFromContext(ctx); bound {
+		return authz.ErrDenied
+	}
+	store, err := s.publications()
+	if err != nil {
+		return err
+	}
+	if err = store.ReviewPublication(ctx, project, id, revision, op, body, subject); err == nil {
+		s.publishProjectAlert(project, id)
+	}
+	return err
+}
+
+// Called after the existing worker's dispatch claim and run-as checks, before
+// any agent lifecycle hooks. CompleteDispatch terminalizes the scheduled task.
+func (w *WorkerService) runNativeSchedule(ctx context.Context, task models.Task) (bool, error) {
+	ac, ok := AutomationContextFromContext(ctx)
+	if !ok || ac.ProjectID != task.ProjectID || w.automationRepo == nil {
+		return false, nil
+	}
+	for _, b := range ac.Bindings {
+		key, compiled := strings.CutPrefix(task.CreatedVia, "automation:"+b.AutomationID+":")
+		if compiled {
+			source, err := w.automationRepo.GetNodeByKey(ctx, task.ProjectID, b.AutomationID, b.VersionID, key)
+			if err != nil {
+				return true, err
+			}
+			if source != nil && source.ID == b.NodeID && source.Role == "fixed_schedule" {
+				var config struct {
+					HandoffOnly bool `json:"handoff_only"`
+				}
+				if err := json.Unmarshal([]byte(source.ConfigJSON), &config); err != nil {
+					return true, err
+				}
+				if config.HandoffOnly {
+					execID := preparedAutomationExecutionID(ctx)
+					if execID == "" || w.llmSvc == nil {
+						return true, errors.New("missing schedule execution")
+					}
+					handled, err := w.llmSvc.activatePublishedCustomAutomationChild(withAutomationExecution(ctx, task.ID, execID), task, "")
+					if !handled {
+						return true, errors.New("schedule handoff unavailable")
+					}
+					return true, err
+				}
+				return false, nil
+			}
+		}
+		node, err := w.automationRepo.GetConnectedNodeByRole(ctx, task.ProjectID, b.AutomationID, b.VersionID, b.NodeID, "publish_to_channel", true)
+		if err != nil {
+			return true, err
+		}
+		if node == nil {
+			continue
+		}
+		if len(ac.Bindings) != 1 || preparedAutomationExecutionID(ctx) == "" || w.llmSvc == nil || w.llmSvc.alertSvc == nil {
+			return true, errors.New("publishing requires an Approved Inbox dispatch")
+		}
+		return true, w.llmSvc.alertSvc.deliverPublications(ctx, w.llmSvc.channelMessageRouter, task.ProjectID, b)
+	}
+	return false, nil
+}
+
+func (s *AlertService) deliverPublications(ctx context.Context, router *ChannelMessageRouter, project string, b models.AutomationBinding) error {
+	store, err := s.publications()
+	if err != nil {
+		return err
+	}
+	ids, err := store.ReadyPublications(ctx, project, b)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		a, err := store.BeginPublication(ctx, project, id, b)
+		if err != nil {
+			return err
+		}
+		s.publishProjectAlert(project, id)
+		if a == nil {
+			continue
+		}
+		p := a.Publication
+		t := p.Target
+		problem := ""
+		retryable := false
+		result := SendMessageResult{}
+		reviewCtx := models.WithPrincipal(ctx, models.Principal{UserID: p.ApprovedBy})
+		switch {
+		case ctx.Err() != nil || router == nil:
+			problem = "Delivery did not start. Check Channels and retry."
+			retryable = true
+		case router.requireProject(reviewCtx, project, authz.Edit) != nil || router.requireProject(ctx, project, authz.Edit) != nil:
+			problem = "Delivery blocked by current project permissions."
+			retryable = true
+		case !store.PublicationStillCurrent(ctx, a):
+			problem = "Delivery stopped before sending. The approved version, account or destination could not be verified. Review a fresh proposal."
+		default:
+			target := ChannelTarget{
+				ProjectID: project, Platform: t.Platform, TargetKind: t.TargetKind, Name: t.Name,
+				TargetID: t.TargetID, ThreadID: t.ThreadID, DefaultSubject: t.DefaultSubject, Home: t.Home,
+			}
+			result = router.WithAuditContext("automation", p.ApprovedBy).SendDirectTarget(ctx, project, target, SendMessageRequest{Message: a.Body, Subject: p.Subject})
+			if !result.OK {
+				// Only the router's explicit pre-dispatch unavailability error confirms no send.
+				if result.MessageID == "" && strings.EqualFold(result.Error, t.Platform+" channel is not configured") {
+					problem = "Channel is not configured. Restore the reviewed account before retrying."
+					retryable = true
+				} else {
+					problem = "Delivery unconfirmed. Inspect the provider before taking further action. Automatic retry is blocked."
+				}
+			}
+		}
+		if err := store.FinishPublication(context.WithoutCancel(ctx), project, id, a.Claimant, result.MessageID, problem, retryable); err != nil {
+			return fmt.Errorf("recording publication result: %w", err)
+		}
+		s.publishProjectAlert(project, id)
+	}
+	return nil
+}
+
+// Restrict registry actions at the final merged executor too. Tool definitions
+// alone are not an authorization boundary for untrusted research results.
+func (s *LLMService) alertsOnlyTask(ctx context.Context, task *models.Task) bool {
+	ac, ok := AutomationContextFromContext(ctx)
+	if !ok || ac.ProjectID != task.ProjectID || s.automationRepo == nil {
+		return false
+	}
+	for _, b := range ac.Bindings {
+		if !strings.HasPrefix(task.CreatedVia, "automation:"+b.AutomationID+":") {
+			continue
+		}
+		metadata, err := s.automationRepo.GetAutomationGraphMetadata(ctx, task.ProjectID, b.AutomationID, b.VersionID)
+		if err != nil {
+			return true
+		}
+		if metadata == nil || metadata.CandidateJSON == "" {
+			continue
+		}
+		var candidate models.AutomationDraftCandidate
+		if json.Unmarshal([]byte(metadata.CandidateJSON), &candidate) != nil {
+			return true
+		}
+		key := strings.TrimPrefix(task.CreatedVia, "automation:"+b.AutomationID+":")
+		source, found := findDraftNode(candidate, key)
+		if !found {
+			continue
+		}
+		if source.Config["alerts_only"] == true {
+			return true
+		}
+		if source.Role == "native_inbox" {
+			return automationTargetByRole(candidate, key, "publish_to_channel") != nil
+		}
+		publisher := publicationTargetForTask(candidate, key)
+		if publisher == nil {
+			continue
+		}
+		if router := s.channelMessageRouter; router != nil && router.targets != nil {
+			targets, err := router.targets.ListByProject(ctx, task.ProjectID)
+			if err == nil {
+				for _, target := range targets {
+					if target.ID == publisher.Config["destination"] && target.ProjectID == task.ProjectID {
+						task.Prompt += "\nDestination platform for this draft: " + target.Platform
+						break
+					}
+				}
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func publicationTargetForTask(candidate models.AutomationDraftCandidate, key string) *models.AutomationDraftNode {
+	var next *models.AutomationDraftNode
+	for _, role := range []string{"create_notification", "native_approval", "native_inbox", "publish_to_channel"} {
+		next = automationTargetByRole(candidate, key, role)
+		if next == nil {
+			return nil
+		}
+		key = next.Key
+	}
+	return next
+}
+
+func restrictAlertTaskTools(tools *llmcontracts.RuntimeTools) {
+	if tools == nil {
+		return
+	}
+	allowed := func(name string) bool {
+		name = strings.ToLower(strings.TrimSpace(name))
+		switch name {
+		case "create_alert", "create_notification", "list_alerts", "get_alert", "list_existing_automation_notifications", "list_tasks", "view_task_thread", "view_pulse", "github_get_issue", "list_capabilities":
+			return true
+		}
+		return chatcontrol.Get(name) == nil
+	}
+	defs := tools.Definitions[:0]
+	for _, d := range tools.Definitions {
+		if allowed(d.Name) {
+			defs = append(defs, d)
+		}
+	}
+	tools.Definitions = defs
+	base := tools.Executor
+	tools.Executor = func(ctx context.Context, name string, input json.RawMessage) (string, bool, bool, error) {
+		if !allowed(name) || base == nil {
+			return "", true, false, authz.ErrDenied
+		}
+		return base(ctx, name, input)
+	}
+}

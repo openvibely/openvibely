@@ -277,7 +277,11 @@ func recordAlertCreatedWaitingProjection(ctx context.Context, exec sqlExecutor, 
 	return binding, err
 }
 
-func recordAlertDecisionProjection(ctx context.Context, exec sqlExecutor, projectID, alertID string, state models.AlertDecisionState) error {
+func recordAlertDecisionProjection(ctx context.Context, exec sqlExecutor, projectID, alertID string, state models.AlertDecisionState, revision ...string) error {
+	key := "alert:" + alertID + ":decision:" + string(state)
+	if len(revision) > 0 {
+		key += ":" + revision[0]
+	}
 	rows, err := exec.QueryContext(ctx, `SELECT DISTINCT wi.automation_id, wi.origin_version_id, wi.id
 		FROM automation_work_items wi
 		JOIN automation_activities a ON a.work_item_id = wi.id
@@ -347,9 +351,9 @@ func recordAlertDecisionProjection(ctx context.Context, exec sqlExecutor, projec
 		binding := models.AutomationBinding{AutomationID: value.automationID, VersionID: value.versionID, NodeID: approvalNode, WorkItemID: value.workItemID}
 		_, _, err = recordProjectionEventWithExecutor(ctx, exec, persistence.AutomationProjectionEvent{
 			Context: models.AutomationContext{ProjectID: projectID, Bindings: []models.AutomationBinding{binding}}, Binding: binding,
-			ActivityKey: "alert:" + alertID + ":decision:" + string(state), ActivityType: "human_decision", ActivityStatus: models.AutomationActivityCompleted,
+			ActivityKey: key, ActivityType: "human_decision", ActivityStatus: models.AutomationActivityCompleted,
 			Resources: []models.AutomationActivityResource{{ResourceType: "alert", ResourceID: alertID}},
-			EventKey:  "alert:" + alertID + ":decision:" + string(state), FromNodeID: approvalNode, ToNodeID: targetNode, Transition: transition,
+			EventKey:  key, FromNodeID: approvalNode, ToNodeID: targetNode, Transition: transition,
 		})
 		if err != nil {
 			return err
@@ -363,7 +367,7 @@ func rebindAlertAutomationProjection(ctx context.Context, exec sqlExecutor, proj
 	var decision models.AlertDecisionState
 	var sourceTaskID, executionID sql.NullString
 	if err := exec.QueryRowContext(ctx, `SELECT title, decision_state, source_task_id, execution_id
-		FROM alerts WHERE project_id = ? AND id = ?`, projectID, alertID).Scan(&title, &decision, &sourceTaskID, &executionID); err != nil {
+		FROM alerts WHERE project_id = ? AND id = ? AND publication_json IS NULL`, projectID, alertID).Scan(&title, &decision, &sourceTaskID, &executionID); err != nil {
 		return err
 	}
 	for _, inboxBinding := range bindings {

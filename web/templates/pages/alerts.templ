@@ -136,7 +136,7 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 					</div>
 				</div>
 			</div>
-			<div class="mb-4 rounded-box bg-base-200/60 px-4 py-3 text-sm text-base-content/70">			Showing notifications for the selected project only. Approval permits creation of an implementation task; it does not authorize merge, release, or deployment.
+			<div class="mb-4 rounded-box bg-base-200/60 px-4 py-3 text-sm text-base-content/70">			Showing notifications for the selected project only. Approving an implementation request permits task creation. Approving a publication queues the reviewed message for the next Approved Inbox run. Neither action authorizes merge, release, or deployment.
 		</div>
 				@CardListToolbar(collectionToolbarConfigWithState("alerts", state))
 				<div id="alerts-live-results" data-card-pagination-has-more={ cardPaginationHasMoreAttribute(hasMore) }>
@@ -250,7 +250,7 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 				});
 				container.alertDetailPromise = detail.then(async function(html) {
 					if (!container.isConnected) return;
-					if (html !== null) container.innerHTML = html;
+					if (html !== null) { container.innerHTML = html; if (window.htmx && window.htmx.process) window.htmx.process(container); }
 					await hydrateAlertMarkdown(container);
 					if (container.isConnected) container.dataset.alertDetailState = 'loaded';
 				}).catch(function() {
@@ -522,7 +522,8 @@ func alertMetadataJSON(alert models.Alert) string {
 }
 
 func alertSummaryInspectLabel(alert models.AlertSummary) string {
-	if alert.DecisionState == models.AlertDecisionNotRequired {
+	if alert.IsPublication {return "publication"}
+ if alert.DecisionState == models.AlertDecisionNotRequired {
 		return "alert"
 	}
 	return "notification"
@@ -539,12 +540,19 @@ func alertDetailInspectLabel(alert models.Alert) string {
 // It is the only alerts surface that renders the full body and structured
 // metadata, and it is fetched per-alert when a user opens the inspect panel.
 templ AlertDetail(alert models.Alert) {
+ @AlertDetailWithState(alert,CardListState{ProjectID:alert.ProjectID})
+}
+templ AlertDetailWithState(alert models.Alert,state CardListState) {
  if alert.Source == "account_usage" {
  if link, ok := alert.Metadata["usage_url"].(string); ok && strings.HasPrefix(link, "/analytics?") {
  <a class="btn btn-sm btn-outline mb-3" href={ templ.SafeURL(link) }>View account usage</a>
  }
  }
-	@alertDetailBody(alert)
+	if alert.Publication != nil {
+ @publicationReview(alert, *alert.Publication,state)
+ } else {
+ @alertDetailBody(alert)
+ }
 }
 
 templ alertDetailBody(alert models.Alert) {
@@ -647,7 +655,7 @@ templ alertRow(alert models.AlertSummary, currentProjectID string, state CardLis
 						class="mt-3 rounded-box bg-base-200/50 p-3"
 						onclick="event.stopPropagation()"
 						ontoggle="loadAlertDetail(this)"
-						data-alert-detail-url={ fmt.Sprintf("/alerts/%s/details?project_id=%s", alert.ID, currentProjectID) }
+						data-alert-detail-url={ CardListActionURL("alerts", fmt.Sprintf("/alerts/%s/details", alert.ID), state) }
 					>
 						<summary class="cursor-pointer text-sm font-medium">Inspect { alertSummaryInspectLabel(alert) }</summary>
 						<div class="mt-3 min-w-0 max-w-full" data-alert-detail-container>
@@ -658,7 +666,7 @@ templ alertRow(alert models.AlertSummary, currentProjectID string, state CardLis
 						<span>Source: { alert.Source }</span>
 						<span class="mx-1">·</span>
 						<span>{ alert.CreatedAt.Local().Format("Jan 2, 2006 3:04 PM") }</span>
-						if alert.Claimant != "" {
+						if alert.Claimant != "" && !alert.IsPublication {
 							<span class="mx-1">·</span><span>Claimed by { alert.Claimant }</span>
 						}
 					</div>
@@ -671,7 +679,9 @@ templ alertRow(alert models.AlertSummary, currentProjectID string, state CardLis
  if alert.ImplementationTaskID != nil {
 						<button class="btn btn-link btn-xs mt-2 px-0" data-task-id={ *alert.ImplementationTaskID } onclick="event.stopPropagation(); openAlertTaskDialog(this.dataset.taskId)">View implementation task</button>
 					}
-					if alert.Source == "project_computer" && alert.DecisionState == models.AlertDecisionPending && alert.TaskID != nil {
+					if alert.IsPublication {
+ <p class="mt-2 text-sm font-medium">Publish to Channel · Inspect publication for review and delivery details</p>
+ } else if alert.Source == "project_computer" && alert.DecisionState == models.AlertDecisionPending && alert.TaskID != nil {
  <button class="btn btn-primary btn-sm" data-task-id={ *alert.TaskID } onclick="event.stopPropagation(); openAlertTaskDialog(this.dataset.taskId)">Review computer request</button>
  } else if alert.DecisionState == models.AlertDecisionPending {
 						<div class="mt-4 flex flex-wrap gap-2" onclick="event.stopPropagation()">
@@ -717,4 +727,77 @@ templ AlertBadge(count int) {
 	if count > 0 {
 		<span class="badge badge-error badge-sm inline-flex items-center">{ fmt.Sprintf("%d", count) }</span>
 	}
+}
+
+templ publicationReview(alert models.Alert, p models.AlertPublication, state CardListState) {
+	<div class="min-w-0 max-w-full space-y-3 text-sm [overflow-wrap:anywhere]" data-alert-detail-loaded>
+		<p class="font-semibold">{ p.AutomationName } · Publish to Channel</p>
+		if alert.SourceTaskID != nil {
+			<button type="button" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-link btn-xs px-0 break-all" data-task-id={ *alert.SourceTaskID } onclick="openAlertTaskDialog(this.dataset.taskId)">Source task { *alert.SourceTaskID }</button>
+		}
+		<div class="rounded-box border border-base-300 p-3 space-y-2">
+			<p>
+				<strong>Destination</strong> { p.Target.Platform } · { p.Target.Name } · { p.Target.TargetKind } { p.Target.TargetID }
+				if p.Target.ThreadID != "" {
+					<span>· Thread { p.Target.ThreadID }</span>
+				}
+			</p>
+			<p class="break-all">Account { p.Account }</p>
+			<p><strong>Subject (where supported)</strong> <span class="whitespace-pre-wrap">{ p.Subject }</span></p>
+			<strong>Exact public message</strong>
+			<pre class="whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-sans" dir="auto">{ alert.Body }</pre>
+		</div>
+		if alert.Message != "" {
+			<div><strong>Private context</strong><p class="whitespace-pre-wrap">{ alert.Message }</p></div>
+		}
+		<p>Review · { string(alert.DecisionState) } / Delivery · { string(alert.ProcessingState) }</p>
+		if alert.ProcessingError!="" && len(p.Attempts)==0 {
+			<p class="text-error">{ alert.ProcessingError }</p>
+		}
+		for _, attempt := range p.Attempts {
+			<div class="text-xs break-all">
+				<p>Started { attempt.Started.Local().Format("2006-01-02 15:04:05 MST") }</p>
+				if attempt.Finished != nil {
+					<p>Finished { attempt.Finished.Local().Format("2006-01-02 15:04:05 MST") }</p>
+				} else {
+					<p>Delivery in progress or interrupted. Check the provider. This attempt will never be resent automatically.</p>
+				}
+				if attempt.MessageID != "" {
+					if strings.HasPrefix(attempt.MessageID,"https://") {
+						<a class="link" href={ attempt.MessageID } target="_blank" rel="noopener noreferrer">View published message</a>
+					} else {
+						<p>Provider ID { attempt.MessageID }</p>
+					}
+				}
+				if attempt.Error != "" {
+					<p class="text-error">{ attempt.Error }</p>
+				}
+			</div>
+		}
+		if alert.DecisionState == models.AlertDecisionPending || alert.ProcessingState == models.AlertProcessingFailed && p.CanRetry() || alert.DecisionState == models.AlertDecisionApproved && alert.ProcessingState == models.AlertProcessingUnclaimed {
+			<p>Approval queues this exact message for the next Approved Inbox run. A manual automation run also checks the inbox.</p>
+			<form method="post" hx-post={ CardListActionURL("alerts", fmt.Sprintf("/alerts/%s/approve", alert.ID), state) } hx-target="#alerts-content" hx-select="#alerts-content" hx-swap="outerHTML show:none" class="flex flex-wrap gap-2" hx-on::response-error="this.querySelector('[role=alert]').hidden=false">
+				<input type="hidden" name="publication_revision" value={ p.Revision }/>
+				if alert.ProcessingState == models.AlertProcessingUnclaimed {
+					if alert.DecisionState == models.AlertDecisionPending {
+						<button name="publication_action" value="approve" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-success btn-sm">Approve publication</button>
+					}
+					<button name="publication_action" value="reject" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-error btn-outline btn-sm">Reject</button>
+					if alert.SourceTaskID != nil {
+						<button name="publication_action" value="regenerate" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-outline btn-sm" hx-confirm="Reject this draft and rerun its source task for fresh review?">Regenerate</button>
+					}
+					<details class="w-full min-w-0" ontoggle="const approve=this.closest('form').querySelector('[value=approve]'); if(approve) approve.disabled=this.open">
+						<summary class="cursor-pointer font-medium">Edit draft</summary>
+						<p>Saving clears approval and requires fresh review.</p>
+						<label class="form-control">Subject<input class="input input-bordered w-full" name="subject" maxlength="250" value={ p.Subject }/></label>
+						<label class="form-control">Message<textarea class="textarea textarea-bordered w-full" rows="6" maxlength="20000" name="body">{ alert.Body }</textarea></label>
+						<button name="publication_action" value="edit" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-primary btn-sm mt-2">Save for review</button>
+					</details>
+				} else if p.CanRetry() && alert.ProcessingState == models.AlertProcessingFailed {
+					<button name="publication_action" value="retry" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-primary btn-sm">Retry on next inbox run</button>
+				}
+				<p hidden role="alert" class="text-error">Could not complete the request. Refresh Alerts and check the draft, destination and source task.</p>
+			</form>
+		}
+	</div>
 }

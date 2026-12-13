@@ -1,0 +1,451 @@
+package sqlite
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+)
+
+var errReviewChanged = errors.New("publication changed or unavailable; review a fresh draft")
+
+// Only the persisted, authorized producer path can opt an alert into publishing.
+func publicationForAlert(ctx context.Context, c *sql.Conn, a *models.Alert, ac models.AutomationContext) (any, error) {
+	for _, b := range ac.Bindings {
+		_, _, inbox, found, err := alertHandoffNodeIDs(ctx, c, a.ProjectID, b.AutomationID, b.VersionID, b.NodeID)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			continue
+		}
+		node, err := automationTargetNodeIDByRole(ctx, c, a.ProjectID, b.AutomationID, b.VersionID, inbox, "publish_to_channel")
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(ac.Bindings) != 1 || a.DecisionState != models.AlertDecisionPending {
+			return nil, errReviewChanged
+		}
+		p := &models.AlertPublication{AutomationID: b.AutomationID, VersionID: b.VersionID, InboxID: inbox, NodeID: node}
+		if err := c.QueryRowContext(ctx, `SELECT n.role='fixed_schedule' FROM automation_definition_resources r
+            JOIN automation_nodes n ON n.id=r.node_id AND n.version_id=r.version_id AND n.automation_id=r.automation_id
+            WHERE r.project_id=? AND r.automation_id=? AND r.version_id=? AND r.node_id=? AND r.resource_type='task' AND r.resource_id=?`,
+			a.ProjectID, b.AutomationID, b.VersionID, b.NodeID, a.SourceTaskID).Scan(&p.ScheduledSource); err != nil {
+			return nil, errReviewChanged
+		}
+		if err := loadPublicationTarget(ctx, c, a.ProjectID, p); err != nil {
+			return nil, err
+		}
+		p.Subject, _ = a.Metadata["subject"].(string)
+		if strings.TrimSpace(p.Subject) == "" {
+			p.Subject = p.Target.DefaultSubject
+		}
+		if strings.TrimSpace(p.Subject) == "" {
+			p.Subject = a.Title
+		}
+		a.Body = strings.TrimSpace(strings.ReplaceAll(a.Body, "\r\n", "\n"))
+		p.Subject = strings.TrimSpace(p.Subject)
+		if err := validatePublicationText(a.Body, p.Subject); err != nil {
+			return nil, err
+		}
+		p.Revision = publicationRevision(a.Body, p, persistence.NewID())
+		data, err := json.Marshal(p)
+		return string(data), err
+	}
+	return nil, nil
+}
+
+func validatePublicationText(body, subject string) error {
+	if body == "" || subject == "" || strings.ContainsAny(subject, "\r\n\x00") || strings.ContainsAny(body, "\r\x00") || utf8.RuneCountInString(body) > 20000 || utf8.RuneCountInString(subject) > 250 {
+		return errors.New("invalid publication body or subject")
+	}
+	return nil
+}
+
+// Read the saved target and account configuration in the same SQLite snapshot.
+// Ignore polling cursors and other volatile channel state. No credentials leave this function.
+func loadPublicationTarget(ctx context.Context, c sqlExecutor, project string, p *models.AlertPublication) error {
+	var id string
+	err := c.QueryRowContext(ctx, `SELECT a.name,json_extract(n.config_json,'$.destination')
+        FROM automations a JOIN automation_nodes n ON n.automation_id=a.id AND n.version_id=a.published_version_id AND n.project_id=a.project_id
+        WHERE a.project_id=? AND a.id=? AND a.published_version_id=? AND a.lifecycle_state='active' AND n.id=? AND n.role='publish_to_channel'`, project, p.AutomationID, p.VersionID, p.NodeID).Scan(&p.AutomationName, &id)
+	if err != nil {
+		return err
+	}
+	t, err := scanChannelTarget(c.QueryRowContext(ctx, `SELECT id,project_id,platform,target_kind,name,target_id,thread_id,is_home,default_subject,created_at,updated_at FROM channel_targets WHERE project_id=? AND id=?`, project, id))
+	if err != nil {
+		return err
+	}
+	p.Target = t
+	rows, err := c.QueryContext(ctx, `SELECT key,value FROM app_settings
+        WHERE substr(key,1,length(?)+1)=? || '_' AND (key GLOB '*token*' OR key GLOB '*secret*' OR key GLOB '*account*'
+        OR key GLOB '*configuration_id' OR key GLOB '*address' OR key GLOB '*smtp*' OR key GLOB '*provider'
+        OR key GLOB '*bot_user_id' OR key GLOB '*team_id' OR key GLOB '*client_id' OR key GLOB '*api_key' OR key GLOB '*consumer_key') ORDER BY key`, t.Platform, t.Platform)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	hash := sha256.New()
+	label := "Configured account"
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			return err
+		}
+		fmt.Fprintf(hash, "%q=%q\n", key, value)
+		if value != "" && (key == t.Platform+"_bot_user_id" || key == t.Platform+"_account_id" || key == t.Platform+"_address" || key == t.Platform+"_team_id") {
+			label = value
+		}
+	}
+	p.Account = fmt.Sprintf("%s · %x", label, hash.Sum(nil)[:16])
+	return rows.Err()
+}
+
+func publicationRevision(body string, p *models.AlertPublication, nonce string) string {
+	data, _ := json.Marshal([]any{nonce, body, p.Subject, p.AutomationID, p.VersionID, p.InboxID, p.NodeID, p.Target, p.Account})
+	return fmt.Sprintf("%s.%x", nonce, sha256.Sum256(data))
+}
+
+func publicationCurrent(ctx context.Context, c sqlExecutor, a *models.Alert) bool {
+	p := a.Publication
+	fresh := *p
+	nonce, _, _ := strings.Cut(p.Revision, ".")
+	return loadPublicationTarget(ctx, c, a.ProjectID, &fresh) == nil && publicationRevision(a.Body, &fresh, nonce) == p.Revision && publicationRevision(a.Body, p, nonce) == p.Revision
+}
+
+func (r *AlertRepo) publicationMutation(ctx context.Context, project, id string, fn func(*sql.Conn, *models.Alert) error) error {
+	return r.withImmediateAlertMutation(ctx, func(c *sql.Conn) error {
+		a, err := scanAlert(c.QueryRowContext(ctx, `SELECT `+alertSelectColumns+` FROM alerts WHERE project_id=? AND id=? AND publication_json IS NOT NULL`, project, id))
+		if err != nil {
+			return err
+		}
+		if err = fn(c, a); err != nil {
+			return err
+		}
+		raw, err := json.Marshal(a.Publication)
+		if err != nil {
+			return err
+		}
+		_, err = c.ExecContext(ctx, `UPDATE alerts SET publication_json=?,body=?,decision_state=?,decided_at=?,processing_state=?,processing_error=?,
+        claimant=NULLIF(?,''),claimed_at=?,claim_expires_at=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND id=?`, string(raw), a.Body, a.DecisionState, a.DecidedAt, a.ProcessingState, a.ProcessingError, a.Claimant, a.ClaimedAt, a.ClaimExpiresAt, project, id)
+		return err
+	}, func() {
+		r.automationRepo.PublishResourceInvalidations(context.WithoutCancel(ctx), events.AutomationTransitionCreated, project, "alert", id)
+	})
+}
+
+// ReviewPublication is called only by the human Alerts action, never by decide_alert.
+func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision, op, body, subject string) error {
+	actor, ok := models.PrincipalFromContext(ctx)
+	if !ok || actor.UserID == "" {
+		return persistence.ErrProjectDenied
+	}
+	return r.publicationMutation(ctx, project, id, func(c *sql.Conn, a *models.Alert) error {
+		p := a.Publication
+		role, err := projectRole(ctx, c, actor.UserID, project)
+		if err != nil {
+			return err
+		}
+		if role != "editor" && role != "maintainer" && role != "owner" {
+			return persistence.ErrProjectDenied
+		}
+		if revision != p.Revision {
+			return errReviewChanged
+		}
+		audit := func() error {
+			return projectAudit(ctx, c, project, actor.UserID, "publication."+op, id, fmt.Sprintf(`{"revision":%q}`, p.Revision))
+		}
+		now := time.Now().UTC()
+		if op == "retry" && p.CanRetry() && a.ProcessingState == models.AlertProcessingFailed && a.DecisionState == models.AlertDecisionApproved && publicationCurrent(ctx, c, a) {
+			a.ProcessingState = models.AlertProcessingUnclaimed
+			a.ProcessingError = ""
+			a.Claimant = ""
+			a.ClaimedAt = nil
+			return audit()
+		}
+		if a.ProcessingState == models.AlertProcessingUnclaimed && a.DecisionState == models.AlertDecisionApproved && op != "approve" {
+			if err := returnPublicationForReview(ctx, c, a); err != nil {
+				return err
+			}
+			a.DecisionState = models.AlertDecisionPending
+			a.DecidedAt = nil
+			p.ApprovedBy = ""
+		}
+		if a.ProcessingState != models.AlertProcessingUnclaimed || a.DecisionState != models.AlertDecisionPending {
+			return errReviewChanged
+		}
+		switch op {
+		case "edit":
+			body = strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))
+			subject = strings.TrimSpace(subject)
+			if err := validatePublicationText(body, subject); err != nil {
+				return err
+			}
+			if err := loadPublicationTarget(ctx, c, project, p); err != nil {
+				return err
+			}
+			a.Body = body
+			p.Subject = subject
+			p.Revision = publicationRevision(body, p, persistence.NewID())
+			return audit()
+		case "approve":
+			if !publicationCurrent(ctx, c, a) {
+				return errReviewChanged
+			}
+			a.DecisionState = models.AlertDecisionApproved
+			p.ApprovedBy = actor.UserID
+		case "regenerate":
+			if err := regeneratePublication(ctx, c, a); err != nil {
+				return err
+			}
+			a.DecisionState = models.AlertDecisionRejected
+		case "reject":
+			a.DecisionState = models.AlertDecisionRejected
+		default:
+			return errReviewChanged
+		}
+		a.DecidedAt = &now
+		if err := recordAlertDecisionProjection(ctx, c, project, id, a.DecisionState, p.Revision); err != nil {
+			return err
+		}
+		return audit()
+	})
+}
+
+// A source may itself be a schedule. Admit only that trigger, preserving its
+// next run and leaving other triggers (especially the inbox) untouched.
+func regeneratePublication(ctx context.Context, c *sql.Conn, a *models.Alert) error {
+	p := a.Publication
+	var input automationTaskAdmissionInput
+	err := c.QueryRowContext(ctx, `SELECT r.node_id,t.id,t.status,t.category,v.adapter_key
+        FROM automation_definition_resources r JOIN tasks t ON t.id=r.resource_id AND t.project_id=r.project_id
+        JOIN automations au ON au.id=r.automation_id AND au.published_version_id=r.version_id
+        JOIN automation_versions v ON v.id=r.version_id
+        WHERE r.project_id=? AND r.automation_id=? AND r.version_id=? AND r.resource_type='task' AND t.id=? AND au.lifecycle_state='active'`,
+		a.ProjectID, p.AutomationID, p.VersionID, a.SourceTaskID).Scan(&input.triggerNodeID, &input.taskID, &input.taskStatus, &input.taskCategory, &input.adapterKey)
+	if err != nil {
+		return err
+	}
+	if input.taskStatus == models.StatusRunning || input.taskStatus == models.StatusQueued {
+		return persistence.ErrAutomationTaskBusy
+	}
+	if !p.ScheduledSource {
+		return nil
+	} // Handler reruns the existing ordinary Task.
+	input.projectID, input.automationID, input.versionID = a.ProjectID, p.AutomationID, p.VersionID
+	err = c.QueryRowContext(ctx, `SELECT o.schedule_id FROM automation_trigger_owners o JOIN schedules s ON o.schedule_id=s.id
+        WHERE o.project_id=? AND o.automation_id=? AND o.version_id=? AND o.node_id=? AND o.ownership_state='active' AND s.enabled=1 AND s.task_id=?`,
+		a.ProjectID, p.AutomationID, p.VersionID, input.triggerNodeID, input.taskID).Scan(&input.triggerResourceID)
+	if err != nil {
+		return err
+	}
+	input.triggerResourceType, input.occurrenceKey, input.now = "manual", "manual:"+persistence.NewID(), time.Now().UTC()
+	admission, err := claimAutomationTaskAdmission(ctx, c, input)
+	if err != nil {
+		return err
+	}
+	if admission.dispatch == nil {
+		return persistence.ErrAutomationTaskBusy
+	}
+	return nil
+}
+
+func (r *AlertRepo) ReadyPublications(ctx context.Context, project string, b models.AutomationBinding) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id FROM alerts WHERE project_id=? AND publication_json IS NOT NULL
+        AND decision_state='approved' AND (processing_state='unclaimed' OR (processing_state='claimed' AND claim_expires_at<=?))
+        AND json_extract(publication_json,'$.version_id')=? AND json_extract(publication_json,'$.automation_id')=? AND json_extract(publication_json,'$.inbox_id')=? ORDER BY created_at,id LIMIT 100`, project, time.Now().UTC(), b.VersionID, b.AutomationID, b.NodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// Committing the attempt is the point of no automatic retry. In particular an
+// expired lease cannot make an interrupted external side effect safe to repeat.
+func (r *AlertRepo) BeginPublication(ctx context.Context, project, id string, b models.AutomationBinding) (*models.Alert, error) {
+	var claimed *models.Alert
+	err := r.publicationMutation(ctx, project, id, func(c *sql.Conn, a *models.Alert) error {
+		p := a.Publication
+		if a.ProcessingState != models.AlertProcessingUnclaimed && a.ProcessingState != models.AlertProcessingClaimed {
+			return nil
+		}
+		// The reviewer can revoke a queued approval between the scan and claim.
+		if a.DecisionState != models.AlertDecisionApproved {
+			return nil
+		}
+		if p.ApprovedBy == "" || p.AutomationID != b.AutomationID || p.VersionID != b.VersionID || p.InboxID != b.NodeID {
+			return errReviewChanged
+		}
+		if a.ProcessingState == models.AlertProcessingClaimed {
+			if a.ClaimExpiresAt != nil && time.Now().After(*a.ClaimExpiresAt) {
+				return finishPublication(ctx, c, a, a.Claimant, "", "Delivery interrupted or unconfirmed. Check the provider. Retry is blocked.", false)
+			}
+			return nil
+		}
+		var owned bool
+		if err := c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM automation_artifact_mailbox_owners WHERE project_id=? AND automation_id=? AND artifact_type='alert' AND artifact_id=?)`, project, b.AutomationID, id).Scan(&owned); err != nil || !owned {
+			return errReviewChanged
+		}
+		var active bool
+		if err := c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM automations WHERE project_id=? AND id=? AND published_version_id=? AND lifecycle_state='active')`, project, p.AutomationID, p.VersionID).Scan(&active); err != nil || !active {
+			return err
+		}
+		if !publicationCurrent(ctx, c, a) {
+			a.ProcessingState = models.AlertProcessingFailed
+			a.ProcessingError = "Review invalidated by a change to the message, destination, account or automation. Create a new proposal."
+			return publicationProjection(ctx, c, a, "stale", models.AutomationTransitionFailed)
+		}
+		now := time.Now().UTC()
+		expires := now.Add(30 * time.Minute)
+		a.Claimant = persistence.NewID()
+		a.ClaimedAt = &now
+		a.ClaimExpiresAt = &expires
+		a.ProcessingState = models.AlertProcessingClaimed
+		p.Attempts = append(p.Attempts, models.PublicationAttempt{ID: a.Claimant, InvocationID: b.InvocationID, Started: now})
+		claimed = a
+		return publicationProjection(ctx, c, a, a.Claimant, models.AutomationTransitionEntered)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return claimed, nil
+}
+
+// Recheck after claim commit and the router's access checks. Never hold a
+// database transaction open during provider I/O.
+func (r *AlertRepo) PublicationStillCurrent(ctx context.Context, claimed *models.Alert) bool {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false
+	}
+	defer tx.Rollback()
+	a, err := scanAlert(tx.QueryRowContext(ctx, `SELECT `+alertSelectColumns+` FROM alerts
+        WHERE project_id=? AND id=? AND claimant=? AND processing_state='claimed'
+        AND decision_state='approved' AND claim_expires_at>?`, claimed.ProjectID, claimed.ID, claimed.Claimant, time.Now().UTC()))
+	return err == nil && a.Publication != nil && a.Publication.Revision == claimed.Publication.Revision &&
+		a.Publication.ApprovedBy == claimed.Publication.ApprovedBy && publicationCurrent(ctx, tx, a)
+}
+
+func (r *AlertRepo) FinishPublication(ctx context.Context, project, id, claim, messageID, problem string, retryable bool) error {
+	return r.publicationMutation(ctx, project, id, func(c *sql.Conn, a *models.Alert) error {
+		return finishPublication(ctx, c, a, claim, messageID, problem, retryable)
+	})
+}
+
+func finishPublication(ctx context.Context, c *sql.Conn, a *models.Alert, claim, messageID, problem string, retryable bool) error {
+	project, id := a.ProjectID, a.ID
+	p := a.Publication
+	if claim == "" || claim != a.Claimant || a.ProcessingState != models.AlertProcessingClaimed || len(p.Attempts) == 0 {
+		return errReviewChanged
+	}
+	last := &p.Attempts[len(p.Attempts)-1]
+	if last.ID != claim || last.Finished != nil {
+		return errReviewChanged
+	}
+	now := time.Now().UTC()
+	last.Finished = &now
+	last.MessageID = messageID
+	last.Error = problem
+	last.Retryable = retryable
+	a.ClaimExpiresAt = nil
+	a.ProcessingError = problem
+	a.ProcessingState = models.AlertProcessingCompleted
+	transition := models.AutomationTransitionCompleted
+	if problem != "" {
+		a.ProcessingState = models.AlertProcessingFailed
+		transition = models.AutomationTransitionFailed
+	}
+	// The existing terminal projection checks for open alert claims inside this transaction.
+	if _, err := c.ExecContext(ctx, `UPDATE alerts SET processing_state=? WHERE project_id=? AND id=?`, a.ProcessingState, project, id); err != nil {
+		return err
+	}
+	return publicationProjection(ctx, c, a, claim, transition)
+}
+
+func publicationProjection(ctx context.Context, c *sql.Conn, a *models.Alert, attempt string, transition models.AutomationTransitionState) error {
+	p := a.Publication
+	items, err := alertAutomationWorkItems(ctx, c, a.ProjectID, a.ID)
+	if err != nil {
+		return err
+	}
+	for _, i := range items {
+		if i.automationID != p.AutomationID || i.versionID != p.VersionID {
+			continue
+		}
+		b := models.AutomationBinding{AutomationID: p.AutomationID, VersionID: p.VersionID, WorkItemID: i.workItemID, NodeID: p.NodeID}
+		if len(p.Attempts) > 0 && p.Attempts[len(p.Attempts)-1].ID == attempt {
+			b.InvocationID = p.Attempts[len(p.Attempts)-1].InvocationID
+		}
+		key := "alert:" + a.ID + ":publish:" + attempt
+		e := persistence.AutomationProjectionEvent{Context: models.AutomationContext{ProjectID: a.ProjectID, Bindings: []models.AutomationBinding{b}},
+			Binding: b, ActivityType: "publish_to_channel",
+			ActivityKey: key, EventKey: key + ":" + string(transition),
+			Resources: alertAutomationResources(a.ID, nil, nil), FromNodeID: i.fromNodeID, ToNodeID: p.NodeID,
+			Transition: transition, ActivityStatus: models.AutomationActivityRunning,
+		}
+		switch transition {
+		case models.AutomationTransitionCompleted:
+			e.ActivityStatus = models.AutomationActivityCompleted
+			e.ToNodeID, err = automationTargetNodeIDByRole(ctx, c, a.ProjectID, p.AutomationID, p.VersionID, p.NodeID, "completed")
+			if err != nil {
+				return err
+			}
+		case models.AutomationTransitionFailed:
+			e.ActivityStatus = models.AutomationActivityFailed
+		}
+		meta, _ := json.Marshal(map[string]any{
+			"destination": p.Target.ID, "platform": p.Target.Platform, "revision": p.Revision,
+			"attempts": p.Attempts, "error": a.ProcessingError,
+		})
+		e.MetadataJSON = string(meta)
+		_, _, err = recordProjectionEventWithExecutor(ctx, c, e)
+		return err
+	}
+	// A graph can be removed while the router is in flight. Preserve its receipt.
+	if transition != models.AutomationTransitionEntered && len(p.Attempts) > 0 {
+		return nil
+	}
+	return errReviewChanged
+}
+
+func returnPublicationForReview(ctx context.Context, c *sql.Conn, a *models.Alert) error {
+	p := a.Publication
+	items, err := alertAutomationWorkItems(ctx, c, a.ProjectID, a.ID)
+	if err != nil {
+		return err
+	}
+	if len(items) != 1 || items[0].automationID != p.AutomationID || items[0].versionID != p.VersionID {
+		return errReviewChanged
+	}
+	var gate string
+	if err := c.QueryRowContext(ctx, `SELECT source_node_id FROM automation_edges WHERE project_id=? AND automation_id=? AND version_id=? AND target_node_id=?`, a.ProjectID, p.AutomationID, p.VersionID, p.InboxID).Scan(&gate); err != nil {
+		return err
+	}
+	b := models.AutomationBinding{AutomationID: p.AutomationID, VersionID: p.VersionID, NodeID: gate, WorkItemID: items[0].workItemID}
+	key := "alert:" + a.ID + ":revoke:" + p.Revision
+	_, _, err = recordProjectionEventWithExecutor(ctx, c, persistence.AutomationProjectionEvent{Context: models.AutomationContext{ProjectID: a.ProjectID, Bindings: []models.AutomationBinding{b}}, Binding: b,
+		ActivityKey: key, ActivityType: "human_decision", ActivityStatus: models.AutomationActivityCompleted, EventKey: key, FromNodeID: items[0].fromNodeID, ToNodeID: gate, Transition: models.AutomationTransitionWaiting,
+		Resources: alertAutomationResources(a.ID, nil, nil)})
+	return err
+}

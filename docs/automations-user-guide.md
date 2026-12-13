@@ -8,7 +8,7 @@ Open `/automations`, select `New Automation`, and choose a starting point.
 
 | Starting Point | What It Does |
 |---|---|
-| `Template` | Starts from the maintained Native SDLC or GitHub SDLC topology. |
+| `Template` | Starts from Native SDLC or GitHub SDLC. |
 | `Describe` | Generates a browser-local design from a natural-language description for you to review. |
 | `Custom` | Opens the builder with an empty custom graph. |
 
@@ -33,7 +33,8 @@ In Graph, select `Add node`, choose a supported capability, and drag from one no
 | `Task` | Defines project work, optionally assigned to an Agent. |
 | `Create notification` | Creates a Native Alert notification when connected work runs. |
 | `Human approval` | Waits for a person to approve or reject the notification in Alerts. |
-| `Approved inbox` | Receives approved Native work and creates the next visible task. |
+| `Approved inbox` | Processes approved work on its schedule using the connected implementation or publication path. |
+| `Publish to Channel` | Sends an explicitly approved message through one saved project target. |
 | `Native implementation` | Performs approved implementation work inside OpenVibely. |
 | `Create GitHub issue` | Creates a supported GitHub issue handoff. |
 | `Human assignment` | Waits for the issue to be assigned in GitHub. |
@@ -41,6 +42,27 @@ In Graph, select `Add node`, choose a supported capability, and drag from one no
 | `Open pull request` | Opens or reuses the implementation pull request. |
 | `Human review` | Waits for the configured GitHub review state. |
 | `Outcome` | Marks the successful terminal result. |
+
+## Publish reviewed messages
+
+1. Save a destination in the project's **Channels** settings. Choose a target for X, Slack, Discord, Telegram or Email that the existing outbound router supports. Check the connected account and any thread or recipient before drafting.
+2. Choose **New Automation → Custom**. Build the approval path in Graph or paste a definition in YAML and switch back to Graph. Configure the source task and the **Approved Inbox** schedule.
+3. Open **Publish to Channel** and select the saved destination. Save and choose **Run now**, or wait for the schedule.
+4. In **Alerts**, inspect the publication. Verify the source task, account identifier or fingerprint, target, subject and exact public message. Check the evidence under **Private context**. Only the public body and applicable subject go to Channels.
+5. Choose **Approve publication** to queue that version. The next Approved Inbox run sends it. **Run now** also checks the inbox and can start a new drafting run. Review the attempt in Alerts and the outcome on the automation graph.
+
+**Edit draft** and **Save for review** replace the proposed copy and clear any queued approval. Review the saved version again. **Regenerate** rejects the current proposal and reruns its source task. Review any new proposal separately. **Reject** stops the proposal. Once delivery begins, editing and cancellation of that send are unavailable.
+
+For example, a weekly release summary can follow `Schedule → Task → Create notification → Human approval → Approved Inbox → Publish to Channel → Outcome`. Connect the **approved** result to the inbox. The action uses `role: publish_to_channel` and `config: {destination: "<saved project target ID>"}`. Choose the destination in Graph after generating a workflow with Describe. Credentials stay in Channels. Duplicating the workflow copies its configuration, never its approvals.
+
+A schedule with `handoff_only: true` starts its connected task directly. In a custom workflow the producer calls `create_notification` with the public text in `body`, private evidence in `message` and an optional subject in `metadata.subject`. The saved default subject or notification title supplies a missing subject. The review shows the saved text after trimming surrounding whitespace. The inbox and publication action run in Go without a model call or implementation task. A Native implementation approval can only authorize its existing implementation workflow.
+
+### Check delivery and recover
+
+- **Unclaimed** on an approved publication means it is queued. Check the inbox recurrence and whether the automation is enabled. Replacing or deleting the graph invalidates outstanding reviews. Changes to the saved target or account configuration can require a new review even if only a credential was rotated.
+- **Claimed** means the attempt has started. An interrupted attempt stays protected against resending across restarts. A later inbox run marks an expired attempt unconfirmed.
+- **Completed** records the destination, attempt time and any message ID returned by Channels. A provider URL appears as a link when available. Some providers return only success. Provider formatting, length and account restrictions still apply.
+- **Failed** includes a delivery explanation. If delivery definitely did not start, restore access to the reviewed account and choose **Retry on next inbox run** when offered. For changed content or destination, create a fresh proposal. If acceptance is uncertain, check the provider directly before considering any new proposal. The inbox never automatically repeats an uncertain send.
 
 ## YAML Schema
 
@@ -90,7 +112,7 @@ edges:
 
 Top-level metadata is `schema_version`, `name`, `description`, `automation_type`, `adapter_key`, `nodes`, `edges`, and optional `assumptions` and `warnings`. A node has `key`, `name`, `type`, `role`, `config`, and optional `position`. An edge has `key`, `from`, `to`, optional ports and label, and optional `condition`.
 
-Node types, roles, and configuration fields are constrained by the selected adapter. Task and schedule configuration supports prompts, optional goals, categories, priority, agent references, skills and source files where the selected node supports them, and recurrence settings. Maintained Native and GitHub SDLC templates are stored as canonical YAML and decoded through this same boundary when selected. Retained template nodes preserve their specialized runtime behavior; custom nodes use the existing Custom Automation capability rules. `position` is optional: omitted positions receive a deterministic preview layout during normalization. Moving a node in Graph mode writes its position to YAML; configuration changes made in the node panel also update the same browser-local definition.
+Node types, roles, and configuration fields are constrained by the selected adapter. Task and schedule configuration supports prompts, optional goals, categories, priority, agent references, skills and source files where the selected node supports them, and recurrence settings. Maintained templates are stored as canonical YAML and decoded through this same boundary when selected. Retained template nodes preserve their specialized runtime behavior; custom nodes use the existing Custom Automation capability rules. `position` is optional: omitted positions receive a deterministic preview layout during normalization. Moving a node in Graph mode writes its position to YAML; configuration changes made in the node panel also update the same browser-local definition.
 
 ## Validation and Save
 

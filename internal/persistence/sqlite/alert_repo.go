@@ -26,12 +26,12 @@ func (r *AlertRepo) SetAutomationRepo(repo *AutomationRepo) { r.automationRepo =
 const alertSelectColumns = `id, project_id, scope, task_id, execution_id, source_task_id, type, severity,
 	title, message, body, source, metadata_json, COALESCE(idempotency_key, ''), decision_state, decided_at,
 	processing_state, COALESCE(claimant, ''), claimed_at, claim_expires_at, implementation_task_id,
-	processing_error, is_read, created_at, updated_at`
+	processing_error, is_read, created_at, updated_at, publication_json`
 
 const alertSummarySelectColumns = `id, project_id, scope, task_id, execution_id, source_task_id, type, severity,
 	title, message, source, COALESCE(idempotency_key, ''), decision_state, decided_at,
 	processing_state, COALESCE(claimant, ''), claimed_at, claim_expires_at, implementation_task_id,
-	processing_error, is_read, created_at, updated_at`
+	processing_error, is_read, created_at, updated_at, publication_json IS NOT NULL`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -40,11 +40,17 @@ type rowScanner interface {
 func scanAlert(row rowScanner) (*models.Alert, error) {
 	var a models.Alert
 	var metadata string
+	var publication sql.NullString
 	if err := row.Scan(&a.ID, &a.ProjectID, &a.Scope, &a.TaskID, &a.ExecutionID, &a.SourceTaskID,
 		&a.Type, &a.Severity, &a.Title, &a.Message, &a.Body, &a.Source, &metadata, &a.IdempotencyKey,
 		&a.DecisionState, &a.DecidedAt, &a.ProcessingState, &a.Claimant, &a.ClaimedAt, &a.ClaimExpiresAt,
-		&a.ImplementationTaskID, &a.ProcessingError, &a.IsRead, &a.CreatedAt, &a.UpdatedAt); err != nil {
+		&a.ImplementationTaskID, &a.ProcessingError, &a.IsRead, &a.CreatedAt, &a.UpdatedAt, &publication); err != nil {
 		return nil, err
+	}
+	if publication.Valid {
+		if err := json.Unmarshal([]byte(publication.String), &a.Publication); err != nil {
+			return nil, err
+		}
 	}
 	a.Metadata = map[string]any{}
 	if metadata != "" {
@@ -60,7 +66,7 @@ func scanAlertSummary(row rowScanner) (*models.AlertSummary, error) {
 	if err := row.Scan(&a.ID, &a.ProjectID, &a.Scope, &a.TaskID, &a.ExecutionID, &a.SourceTaskID,
 		&a.Type, &a.Severity, &a.Title, &a.Message, &a.Source, &a.IdempotencyKey,
 		&a.DecisionState, &a.DecidedAt, &a.ProcessingState, &a.Claimant, &a.ClaimedAt, &a.ClaimExpiresAt,
-		&a.ImplementationTaskID, &a.ProcessingError, &a.IsRead, &a.CreatedAt, &a.UpdatedAt); err != nil {
+		&a.ImplementationTaskID, &a.ProcessingError, &a.IsRead, &a.CreatedAt, &a.UpdatedAt, &a.IsPublication); err != nil {
 		return nil, err
 	}
 	return &a, nil
@@ -113,6 +119,7 @@ func (r *AlertRepo) Create(ctx context.Context, a *models.Alert) error {
 }
 
 func (r *AlertRepo) CreateIdempotent(ctx context.Context, a *models.Alert) (*models.Alert, error) {
+	hasBody := a != nil && strings.TrimSpace(a.Body) != ""
 	if err := normalizeAlert(a); err != nil {
 		return nil, err
 	}
@@ -133,6 +140,13 @@ func (r *AlertRepo) CreateIdempotent(ctx context.Context, a *models.Alert) (*mod
 				return err
 			}
 		}
+		publication, err := publicationForAlert(ctx, conn, a, automationContext)
+		if err != nil {
+			return err
+		}
+		if publication != nil && !hasBody {
+			return errors.New("public message body is required")
+		}
 		metadata, err := json.Marshal(a.Metadata)
 		if err != nil {
 			return fmt.Errorf("encoding alert metadata: %w", err)
@@ -140,12 +154,12 @@ func (r *AlertRepo) CreateIdempotent(ctx context.Context, a *models.Alert) (*mod
 		createdNew := true
 		created, err = scanAlert(conn.QueryRowContext(ctx, `INSERT INTO alerts (
 			project_id, scope, task_id, execution_id, source_task_id, type, severity, title, message, body,
-			source, metadata_json, idempotency_key, decision_state, processing_state)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?)
+			source, metadata_json, idempotency_key, decision_state, processing_state,publication_json)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?)
 			ON CONFLICT(project_id, idempotency_key) WHERE idempotency_key IS NOT NULL AND idempotency_key <> '' DO NOTHING
 			RETURNING `+alertSelectColumns,
 			a.ProjectID, a.Scope, a.TaskID, a.ExecutionID, a.SourceTaskID, a.Type, a.Severity, a.Title,
-			a.Message, a.Body, a.Source, string(metadata), strings.TrimSpace(a.IdempotencyKey), a.DecisionState, a.ProcessingState))
+			a.Message, a.Body, a.Source, string(metadata), strings.TrimSpace(a.IdempotencyKey), a.DecisionState, a.ProcessingState, publication))
 		if errors.Is(err, sql.ErrNoRows) && strings.TrimSpace(a.IdempotencyKey) != "" {
 			createdNew = false
 			created, err = scanAlert(conn.QueryRowContext(ctx, `SELECT `+alertSelectColumns+` FROM alerts
@@ -613,8 +627,11 @@ func (r *AlertRepo) MarkAllRead(ctx context.Context, projectID string) error {
 	return nil
 }
 
+// Keep the receipt until the router returns or the inbox reconciles an expired attempt.
+const deletableAlert = ` AND (publication_json IS NULL OR processing_state <> 'claimed')`
+
 func (r *AlertRepo) Delete(ctx context.Context, projectID, id string) error {
-	result, err := execBoundSQLite(ctx, r.db, `DELETE FROM alerts WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND id = ?`, projectID, id)
+	result, err := execBoundSQLite(ctx, r.db, `DELETE FROM alerts WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND id = ?`+deletableAlert, projectID, id)
 	if err != nil {
 		return fmt.Errorf("deleting alert: %w", err)
 	}
@@ -623,7 +640,7 @@ func (r *AlertRepo) Delete(ctx context.Context, projectID, id string) error {
 
 func (r *AlertRepo) DeleteBulk(ctx context.Context, projectID string, ids []string) error {
 	return r.withSelectedAlertMutation(ctx, projectID, ids, func(conn *sql.Conn, predicate string, args []any) error {
-		if _, err := conn.ExecContext(ctx, `DELETE FROM alerts WHERE `+predicate, args...); err != nil {
+		if _, err := conn.ExecContext(ctx, `DELETE FROM alerts WHERE `+predicate+deletableAlert, args...); err != nil {
 			return fmt.Errorf("deleting alerts: %w", err)
 		}
 		return nil
@@ -631,7 +648,7 @@ func (r *AlertRepo) DeleteBulk(ctx context.Context, projectID string, ids []stri
 }
 
 func (r *AlertRepo) DeleteAll(ctx context.Context, projectID string) error {
-	_, err := execBoundSQLite(ctx, r.db, `DELETE FROM alerts WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+``, projectID)
+	_, err := execBoundSQLite(ctx, r.db, `DELETE FROM alerts WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+deletableAlert, projectID)
 	if err != nil {
 		return fmt.Errorf("deleting all alerts: %w", err)
 	}
@@ -645,14 +662,14 @@ func (r *AlertRepo) SetDecision(ctx context.Context, projectID, id string, state
 	return r.withImmediateAlertMutation(ctx, func(conn *sql.Conn) error {
 		result, err := conn.ExecContext(ctx, `UPDATE alerts
 			SET decision_state = ?, decided_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
-			WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND id = ? AND decision_state = 'pending'`, state, projectID, id)
+			WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND publication_json IS NULL AND id = ? AND decision_state = 'pending'`, state, projectID, id)
 		if err != nil {
 			return fmt.Errorf("setting alert decision: %w", err)
 		}
 		changed, _ := result.RowsAffected()
 		if changed == 0 {
 			var current models.AlertDecisionState
-			if err := conn.QueryRowContext(ctx, `SELECT decision_state FROM alerts WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND id = ?`, projectID, id).Scan(&current); err != nil {
+			if err := conn.QueryRowContext(ctx, `SELECT decision_state FROM alerts WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND publication_json IS NULL AND id = ?`, projectID, id).Scan(&current); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					return persistence.ErrAlertNotFound
 				}
@@ -690,11 +707,11 @@ func (r *AlertRepo) ClaimApproved(ctx context.Context, projectID, id, claimant s
 		var err error
 		a, err = scanAlert(conn.QueryRowContext(ctx, `UPDATE alerts SET
 			processing_state = 'claimed', claimant = ?, claimed_at = ?, claim_expires_at = ?, processing_error = '', updated_at = CURRENT_TIMESTAMP
-			WHERE project_id = ? AND id = ? AND decision_state = 'approved' AND implementation_task_id IS NULL
+			WHERE project_id = ? AND publication_json IS NULL AND id = ? AND decision_state = 'approved' AND implementation_task_id IS NULL
 			AND (processing_state IN ('unclaimed', 'failed') OR (processing_state = 'claimed' AND claim_expires_at <= ?))
 			RETURNING `+alertSelectColumns, claimant, now, expires, projectID, id, now))
 		if errors.Is(err, sql.ErrNoRows) {
-			a, err = scanAlert(conn.QueryRowContext(ctx, `SELECT `+alertSelectColumns+` FROM alerts WHERE project_id = ? AND id = ?`, projectID, id))
+			a, err = scanAlert(conn.QueryRowContext(ctx, `SELECT `+alertSelectColumns+` FROM alerts WHERE project_id = ? AND publication_json IS NULL AND id = ?`, projectID, id))
 			if err == nil && (a.ProcessingState != models.AlertProcessingClaimed || a.Claimant != claimant) {
 				return fmt.Errorf("alert is not claimable")
 			}
@@ -726,7 +743,7 @@ func (r *AlertRepo) ReleaseClaim(ctx context.Context, projectID, id, claimant st
 	return r.withImmediateAlertMutation(ctx, func(conn *sql.Conn) error {
 		result, err := conn.ExecContext(ctx, `UPDATE alerts SET processing_state = 'unclaimed', claimant = NULL,
 			claimed_at = NULL, claim_expires_at = NULL, processing_error = '', updated_at = CURRENT_TIMESTAMP
-			WHERE project_id = ? AND id = ? AND processing_state = 'claimed' AND claimant = ? AND implementation_task_id IS NULL
+			WHERE project_id = ? AND publication_json IS NULL AND id = ? AND processing_state = 'claimed' AND claimant = ? AND implementation_task_id IS NULL
 			AND claim_expires_at > ?`, projectID, id, claimant, time.Now().UTC())
 		if err != nil {
 			return fmt.Errorf("releasing alert claim: %w", err)
@@ -751,7 +768,7 @@ func (r *AlertRepo) LinkImplementationTask(ctx context.Context, projectID, id, c
 	return r.withImmediateAlertMutation(ctx, func(conn *sql.Conn) error {
 		result, err := conn.ExecContext(ctx, `UPDATE alerts SET implementation_task_id = ?, implementation_task_was_linked = 1,
 			processing_state = 'implementation_task_linked', claim_expires_at = NULL, updated_at = CURRENT_TIMESTAMP
-			WHERE project_id = ? AND id = ? AND processing_state = 'claimed' AND claimant = ?
+			WHERE project_id = ? AND publication_json IS NULL AND id = ? AND processing_state = 'claimed' AND claimant = ?
 			AND claim_expires_at > ? AND EXISTS (SELECT 1 FROM tasks WHERE id = ? AND project_id = ?)`,
 			taskID, projectID, id, claimant, time.Now().UTC(), taskID, projectID)
 		if err != nil {
@@ -759,7 +776,7 @@ func (r *AlertRepo) LinkImplementationTask(ctx context.Context, projectID, id, c
 		}
 		if changed, _ := result.RowsAffected(); changed == 0 {
 			var linked sql.NullString
-			if err := conn.QueryRowContext(ctx, `SELECT implementation_task_id FROM alerts WHERE project_id = ? AND id = ?`, projectID, id).Scan(&linked); err != nil {
+			if err := conn.QueryRowContext(ctx, `SELECT implementation_task_id FROM alerts WHERE project_id = ? AND publication_json IS NULL AND id = ?`, projectID, id).Scan(&linked); err != nil {
 				return persistence.ErrAlertNotFound
 			}
 			if !linked.Valid || linked.String != taskID {
@@ -794,7 +811,7 @@ func (r *AlertRepo) CreateImplementationTask(ctx context.Context, projectID, ale
 		var activeClaim bool
 		if err := conn.QueryRowContext(ctx, `SELECT implementation_task_id, processing_state, COALESCE(claimant, ''),
 			COALESCE(claim_expires_at > ?, 0)
-			FROM alerts WHERE project_id = ? AND id = ?`, time.Now().UTC(), projectID, alertID).Scan(&linked, &state, &storedClaimant, &activeClaim); err != nil {
+			FROM alerts WHERE project_id = ? AND publication_json IS NULL AND id = ?`, time.Now().UTC(), projectID, alertID).Scan(&linked, &state, &storedClaimant, &activeClaim); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return persistence.ErrAlertNotFound
 			}
@@ -836,7 +853,7 @@ func (r *AlertRepo) CreateImplementationTask(ctx context.Context, projectID, ale
 			}
 		}
 		if _, err := conn.ExecContext(ctx, `UPDATE alerts SET implementation_task_id = ?, implementation_task_was_linked = 1,
-				processing_state = 'implementation_task_linked', claim_expires_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE project_id = ? AND id = ?`, taskID, projectID, alertID); err != nil {
+				processing_state = 'implementation_task_linked', claim_expires_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE project_id = ? AND publication_json IS NULL AND id = ?`, taskID, projectID, alertID); err != nil {
 			return err
 		}
 		if r.automationRepo != nil {
@@ -863,7 +880,7 @@ func (r *AlertRepo) MarkProcessing(ctx context.Context, projectID, id, claimant 
 	return r.withImmediateAlertMutation(ctx, func(conn *sql.Conn) error {
 		result, err := conn.ExecContext(ctx, `UPDATE alerts SET processing_state = ?, processing_error = ?,
 			claim_expires_at = NULL, updated_at = CURRENT_TIMESTAMP
-			WHERE project_id = ? AND id = ? AND claimant = ? AND processing_state IN ('claimed', 'implementation_task_linked', 'failed')
+			WHERE project_id = ? AND publication_json IS NULL AND id = ? AND claimant = ? AND processing_state IN ('claimed', 'implementation_task_linked', 'failed')
 			AND (? <> 'completed' OR implementation_task_was_linked = 1)
 			AND (processing_state <> 'claimed' OR claim_expires_at > ?)`,
 			state, strings.TrimSpace(message), projectID, id, claimant, state, time.Now().UTC())
