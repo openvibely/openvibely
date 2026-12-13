@@ -3564,11 +3564,13 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         syncProjectLabel();
                         if (switchingConversation || destination === projectInput.value || !usableDestination(destination)) return;
                         switchingConversation = true;
-                        form.inert = true;
                         try {
                             if (!form.isConnected) return;
                             window.saveChatDraftState?.(form.closest('#chat-page-root'));
-                            await window.openVibelyNavigate(conversationNavigation + encodeURIComponent(destination));
+                            // Let navigation snapshot the unlocked composer before disabling it.
+                            const navigation = window.openVibelyNavigateProject(conversationNavigation + encodeURIComponent(destination));
+                            form.inert = true;
+                            await navigation;
                             if (destinationStorageKey) {
                                 try { localStorage.setItem(destinationStorageKey, destination); } catch (_) {}
                             }
