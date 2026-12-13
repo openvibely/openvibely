@@ -334,6 +334,11 @@ templ TaskWorkspaceScript() {
             if (panel) {
                 panel.querySelectorAll('#merge-dropdown, [data-worktree-conflict-action]').forEach(action => action.remove());
                 updateWorktreeTarget(panel, data.merge.target_branch);
+                var stats = panel.querySelector('[data-worktree-file-summary]');
+                if (stats && (data.merge.method !== 'squash' || typeof data.merge.worktree_summary === 'string')) {
+                    stats.textContent = data.merge.worktree_summary || '';
+                    stats.hidden = !stats.textContent;
+                }
                 var badge = panel.querySelector('summary .badge');
                 if (badge) { panel.dataset.mergeStatus = 'merged'; badge.textContent = 'Merged'; badge.className = 'badge badge-sm badge-success'; }
             }

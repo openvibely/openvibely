@@ -44,14 +44,7 @@ templ WorktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat)
 					}
 
 				// File change summary
-				if len(fileStats) > 0 {
-					<div class="mb-3">
-						<span class="text-xs opacity-60">
-							{ fmt.Sprintf("%d file(s) changed", len(fileStats)) }
-							{ fileStatsSummary(fileStats) }
-						</span>
-					</div>
-					}
+				<div class="mb-3 text-xs opacity-60" data-worktree-file-summary hidden?={ len(fileStats) == 0 }>{ WorktreeFileSummary(fileStats) }</div>
 				// Action buttons
 				<div class="flex flex-wrap gap-2">
 					if task.MergeStatus == models.MergeStatusConflict {
@@ -262,7 +255,12 @@ func mergeStatusLabel(status models.MergeStatus) string {
 	}
 }
 
-func fileStatsSummary(stats []service.WorktreeFileStat) string {
+// WorktreeFileSummary formats live branch statistics for both the panel and merge notifications.
+func WorktreeFileSummary(stats []service.WorktreeFileStat) string {
+	if len(stats) == 0 {
+		return ""
+	}
+	summary := fmt.Sprintf("%d file(s) changed", len(stats))
 	added, modified, deleted := 0, 0, 0
 	for _, s := range stats {
 		switch s.Status {
@@ -285,9 +283,9 @@ func fileStatsSummary(stats []service.WorktreeFileStat) string {
 		parts = append(parts, fmt.Sprintf("-%d", deleted))
 	}
 	if len(parts) == 0 {
-		return ""
+		return summary
 	}
-	return "(" + joinParts(parts) + ")"
+	return summary + " (" + joinParts(parts) + ")"
 }
 
 func joinParts(parts []string) string {

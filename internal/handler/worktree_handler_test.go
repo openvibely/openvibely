@@ -2170,6 +2170,13 @@ func TestHandler_MergeTaskBranch_RefreshesOwningSurfaceOnce(t *testing.T) {
 					if event.Type != events.TaskMerged || event.TaskID != task.ID || event.ProjectID != project.ID || event.Merge == nil || event.Merge.Method != mergeType || event.Merge.TargetBranch != targetBranch || event.Merge.Token == "" || token != "" && token != event.Merge.Token {
 						t.Fatalf("unexpected merge notification %+v", event)
 					}
+					wantSummary := ""
+					if len(service.GetWorktreeFileStats(repoDir, branchName, targetBranch)) > 0 {
+						wantSummary = "1 file(s) changed (+1)"
+					}
+					if event.Merge.WorktreeSummary != wantSummary {
+						t.Fatalf("live worktree summary = %q, want %q", event.Merge.WorktreeSummary, wantSummary)
+					}
 					token = event.Merge.Token
 				}
 				if source == "live" {

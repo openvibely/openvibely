@@ -48,12 +48,13 @@ const (
 // MergeNotification identifies one manual merge. Counts describe the saved
 // review diff, which can differ from the live diff before integration.
 type MergeNotification struct {
-	Token        string `json:"token"`
-	Method       string `json:"method"`
-	TargetBranch string `json:"target_branch"`
-	Files        int    `json:"files"`
-	Insertions   int    `json:"insertions"`
-	Deletions    int    `json:"deletions"`
+	Token           string `json:"token"`
+	Method          string `json:"method"`
+	TargetBranch    string `json:"target_branch"`
+	WorktreeSummary string `json:"worktree_summary"`
+	Files           int    `json:"files"`
+	Insertions      int    `json:"insertions"`
+	Deletions       int    `json:"deletions"`
 }
 
 // TaskEvent represents a task state change event
