@@ -19,7 +19,7 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"auto-cleanup", "merge-during-create", "merge-during-replace", "merge-during-newer-summary", "merge-during-older-summary", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "local-missed-event", "remote-event-first", "remote-late-ack", "remote-recovered-late-ack", "remote-stale-event", "connecting-stale-header", "remote-followup-before-ack", "connecting-followup-before-ack", "remote-ack-during-summary", "connecting-current-header", "remote-current-event", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-merge-reconnect", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
+	for _, scenario := range []string{"auto-cleanup", "merge-during-create", "merge-during-replace", "merge-during-newer-summary", "merge-during-changes-summary", "merge-during-older-summary", "reconnect-worktree-create", "reconnect-worktree-cleanup", "late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "local-missed-event", "remote-event-first", "remote-late-ack", "remote-recovered-late-ack", "remote-stale-event", "connecting-stale-header", "remote-followup-before-ack", "connecting-followup-before-ack", "remote-ack-during-summary", "connecting-current-header", "remote-current-event", "connecting-event-first", "connecting-response-first", "peer", "peer-squash", "peer-conflict", "selected-merge-reconnect", "selected-followup-reconnect", "selected-conflict", "selected-conflict-late", "selected-conflict-reconnect", "selected-conflict-reconnect-late", "empty-status", "empty-status-no-path", "reconnect", "reconnect-target", "reconnect-stats", "reconnect-pending-target", "reconnect-new-changes", "late-action", "late-changes", "late-changes-reconnect"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
@@ -27,7 +27,8 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			target := "main"
 			localSuccess := scenario == "local-response-first" || scenario == "local-missed-event"
 			selectedConflict := strings.HasPrefix(scenario, "selected-conflict")
-			selectedDiff := selectedConflict || scenario == "selected-merge-reconnect"
+			selectedDiff := strings.HasPrefix(scenario, "selected-")
+			changesSummary := scenario == "merge-during-changes-summary"
 			lateChanges := strings.HasPrefix(scenario, "late-changes")
 			mergeDuringReconnect := strings.HasPrefix(scenario, "merge-during-")
 			if mergeDuringReconnect {
@@ -63,6 +64,9 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			}
 			if mergeDuringReconnect {
 				branch, path = "task/new", "/tmp/new"
+				if changesSummary {
+					branch, path = "task/example", "/tmp/task-example"
+				}
 			}
 			event := fmt.Sprintf(`{"type":"task_merged","task_id":%q,"project_id":%q,"status":"completed","merge":{"method":"ff","target_branch":%q,"files":2,"insertions":3,"deletions":0,"token":"one"}}`, id, project.ID, target)
 			if followupBeforeAck || staleNotification || currentNotification || strings.HasSuffix(scenario, "-summary") {
@@ -103,6 +107,9 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				}
 				if mergeDuringReconnect {
 					task.WorktreePath = "/tmp/task-example"
+					if changesSummary {
+						task.MergeTargetBranch = target
+					}
 					if scenario == "merge-during-create" && !worktreeChanged.Load() {
 						task.WorktreeBranch, task.WorktreePath = "", ""
 					}
@@ -206,7 +213,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					revision := 0
 					if worktreeChanged.Load() {
 						switch scenario {
-						case "merge-during-newer-summary":
+						case "merge-during-newer-summary", "merge-during-changes-summary":
 							revision = 1000002
 						case "merge-during-older-summary":
 							revision = 1000000
@@ -230,7 +237,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				case base + "/changes":
 					gets.Add(1)
 					component = ComposerChangesAction(task, nil, false, false)
-					if (lateChanges || selectedDiff) && r.URL.Query().Get("composer_action") == "" {
+					if (lateChanges || selectedDiff || changesSummary) && r.URL.Query().Get("composer_action") == "" {
 						component = TaskChangesWorktreeContentWithView(diff, task, nil, nil, nil, task.MergeStatus == models.MergeStatusMerged, task.MergeStatus == models.MergeStatusConflict, false, "inline")
 						// Allow the live refresh to complete before this response body.
 						w.Header().Set("Cache-Control", "no-store")
@@ -314,6 +321,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			}))
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+base, "live-merge", func(b *composerFocusCDP) {
+				const changesReady = `String(!!document.querySelector('#changes-content [data-changes-primary]:enabled[aria-busy="false"]'))`
 				if selectedDiff {
 					b.waitFor("connected", `String(!!window._sidebarSSE)`, "true")
 					b.evaluate(`window.taskWorkspace.openChanges();'ok'`)
@@ -322,7 +330,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					if selectedConflict {
 						b.waitFor("conflict controls", recovery, "3")
 					} else {
-						b.waitFor("merge ready", `String(!!document.querySelector('#changes-content [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
+						b.waitFor("merge ready", changesReady, "true")
 					}
 					if strings.HasSuffix(scenario, "-late") {
 						holdAction.Store(true)
@@ -363,6 +371,15 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 							t.Fatal("Changes merge action still available after reconnect")
 						}
 					}
+					if scenario == "selected-followup-reconnect" {
+						// The toolbar changed locally while the diff and its original metadata stayed pending.
+						merged.Store(false)
+						b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
+						b.waitFor("follow-up pending", `document.querySelector('#worktree-info-panel').dataset.mergeStatus`, "pending")
+						b.evaluate(`getSelection().removeAllRanges();'ok'`)
+						b.waitFor("follow-up merge action", changesReady, "true")
+						return
+					}
 					b.evaluate(`getSelection().removeAllRanges();'ok'`)
 					b.waitFor("deferred toolbar refresh", `String(!window.selectedToolbar?.isConnected && document.querySelector('#changes-content [data-changes-split]')?.dataset.taskMerged === "true")`, "true")
 					return
@@ -401,6 +418,11 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					const metadata = `document.querySelector('#task-breadcrumb-title').textContent+'|'+document.querySelector('[data-change-comments]')?.textContent`
 					b.waitFor("initial metadata", metadata, "Draft|1 comment")
 					b.waitFor("initial panel", `String(!!document.querySelector('#worktree-info-panel'))`, fmt.Sprint(scenario != "merge-during-create"))
+					if changesSummary {
+						b.evaluate(`window.taskWorkspace.openChanges();'ok'`)
+						b.waitFor("initial Changes action", changesReady, "true")
+						b.evaluate(`window.originalDiff=document.querySelector('#diff-viewer');'ok'`)
+					}
 					before := panelGets.Load()
 					worktreeChanged.Store(true)
 					holdSummary.Store(true)
@@ -420,10 +442,17 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					close(release)
 					b.waitFor("late summary", `String(`+summaries+` >= 2)`, "true")
 					b.waitFor("reconnected metadata", metadata, wantMetadata)
-					if scenario == "merge-during-newer-summary" {
+					if scenario == "merge-during-newer-summary" || changesSummary {
 						// The event arrived first, but the summary already reflects a follow-up.
 						if got := b.evaluate(`document.querySelector('#worktree-info-panel').dataset.mergeStatus+'|'+document.querySelectorAll('#merge-dropdown button:enabled').length`); got != "pending|3" {
 							t.Fatalf("newer summary did not restore pending actions: %s", got)
+						}
+						if changesSummary {
+							b.waitFor("follow-up Changes action", changesReady, "true")
+							if b.evaluate(`String(window.originalDiff.isConnected)`) != "true" {
+								t.Fatal("unchanged diff replaced")
+							}
+							return
 						}
 						b.waitFor("follow-up composer action", `String(!!document.querySelector('#composer-changes-action [data-changes-primary]:enabled[aria-busy="false"]'))`, "true")
 						return

@@ -128,6 +128,9 @@ templ changesSplitActionScript() {
    panel.addEventListener('toggle',position);
    const state={position,render,close:()=>controller.close(false),merged:confirmed=>{
     controller.close(false);
+    // A follow-up can restore the original server metadata without changing the diff.
+    const metadata=root.closest('[data-changes-metadata]');
+    if(metadata && root.dataset.taskMerged!=='true')metadata.dataset.changesMetadata='';
     root.dataset.taskMerged='true';root.dataset.localAvailable='false';
     // Keep the HTMX request source mounted until its completion event bubbles.
     if(confirmed&&root.dataset.composerAction==='true'){
