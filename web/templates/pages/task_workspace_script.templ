@@ -322,6 +322,8 @@ templ TaskWorkspaceScript() {
             worktreeTargetVersion++;
             target.textContent = branch;
             target.parentElement.hidden = !branch;
+            var dropdown = panel.querySelector('#merge-dropdown [role="button"]');
+            if (dropdown) dropdown.textContent = 'Merge to ' + (branch || 'main');
         }
         on(window, 'task-merged', function(event) {
             var data = event.detail;
