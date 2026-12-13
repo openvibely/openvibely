@@ -810,18 +810,25 @@ templ publicationReview(alert models.Alert, p models.AlertPublication, state Car
 					if alert.SourceTaskID != nil {
 						<button name="publication_action" value="regenerate" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-outline btn-sm" hx-confirm="Reject this draft and rerun its source task for fresh review?">Regenerate</button>
 					}
-					<details class="w-full min-w-0" ontoggle="const approve=this.closest('form').querySelector('[value=approve]'); if(approve) approve.disabled=this.open">
-						<summary class="cursor-pointer font-medium">Edit draft</summary>
-						<p>Saving clears approval and requires fresh review.</p>
-						<label class="form-control">Subject<input class="input input-bordered w-full" name="subject" maxlength="250" value={ p.Subject }/></label>
-						<label class="form-control">Message<textarea class="textarea textarea-bordered w-full" rows="6" maxlength="20000" name="body">{ alert.Body }</textarea></label>
-						<button name="publication_action" value="edit" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-primary btn-sm mt-2">Save for review</button>
-					</details>
 				} else if canRetry {
 					<button name="publication_action" value="retry" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-primary btn-sm">Retry on next inbox run</button>
 				}
 				<p hidden role="alert" class="text-error">Could not complete the request. Refresh Alerts and check the draft, destination and source task.</p>
 			</form>
+			if alert.ProcessingState == models.AlertProcessingUnclaimed {
+				<details class="w-full min-w-0" ontoggle="const approve=this.closest('[data-alert-detail-loaded]').querySelector('[value=approve]'); if(approve) approve.disabled=this.open">
+					<summary class="cursor-pointer font-medium">Edit draft</summary>
+					<form method="post" hx-post={ CardListActionURL("alerts", fmt.Sprintf("/alerts/%s/approve", alert.ID), state) } hx-target="#alerts-content" hx-select="#alerts-content" hx-swap="outerHTML show:none" hx-on::response-error="this.querySelector('[role=alert]').hidden=false">
+						<input type="hidden" name="publication_revision" value={ p.Revision }/>
+						<input type="hidden" name="publication_action" value="edit"/>
+						<p>Saving clears approval and requires fresh review.</p>
+						<label class="form-control">Subject<input class="input input-bordered w-full" name="subject" maxlength="250" value={ p.Subject }/></label>
+						<label class="form-control">Message<textarea class="textarea textarea-bordered w-full" rows="6" maxlength="20000" name="body">{ alert.Body }</textarea></label>
+						<button type="submit" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-primary btn-sm mt-2">Save for review</button>
+						<p hidden role="alert" class="text-error">Could not complete the request. Refresh Alerts and check the draft, destination and source task.</p>
+					</form>
+				</details>
+			}
 		}
 	</div>
 }
