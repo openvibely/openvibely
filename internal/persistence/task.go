@@ -6,6 +6,22 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 )
 
+// Explicit deletion may discard only the outgoing transfer observed by the caller.
+// An empty transfer ID means the task was not moving when selected.
+type taskDeletionKey struct{}
+type taskDeletionSelection struct{ taskID, transferID string }
+
+var ErrTaskMoveChanged = errors.New("task transfer changed during deletion")
+
+func WithTaskDeletionSelection(ctx context.Context, taskID, transferID string) context.Context {
+	return context.WithValue(ctx, taskDeletionKey{}, taskDeletionSelection{taskID, transferID})
+}
+
+func TaskDeletionTransfer(ctx context.Context, taskID string) (string, bool) {
+	selection, ok := ctx.Value(taskDeletionKey{}).(taskDeletionSelection)
+	return selection.transferID, ok && selection.taskID == taskID
+}
+
 var ErrDuplicateTask = errors.New("task with this name already exists in this project")
 
 // ProjectTaskStatusCounts contains only the task predicates needed by the

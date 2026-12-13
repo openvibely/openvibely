@@ -18,7 +18,10 @@ type TaskRef struct {
 }
 
 func (a TaskRef) owner(h *Handler, ctx context.Context) (string, authz.Permission, error) {
-	projectID, permission, err := editTask(h, ctx, a.TaskID)
+	return a.checkProject(editTask(h, ctx, a.TaskID))
+}
+
+func (a TaskRef) checkProject(projectID string, permission authz.Permission, err error) (string, authz.Permission, error) {
 	if err == nil && a.ProjectID != "" && !models.IsAggregateProject(a.ProjectID) && a.ProjectID != projectID {
 		return "", "", statusErr(http.StatusBadRequest, "task does not belong to the active project")
 	}
@@ -139,13 +142,37 @@ var actCancelTask = defineAction("task.cancel", func(h *Handler, ctx context.Con
 	return result, nil
 })
 
-// deleteTaskResult reports the project a deleted task belonged to.
-var actDeleteTask = defineAction("task.delete", ownTaskRef[TaskRef], func(h *Handler, ctx context.Context, a TaskRef) (string, error) {
+// Explicit deletion may discard an interrupted outgoing transfer. Other edits remain frozen.
+var actDeleteTask = defineAction("task.delete", func(h *Handler, ctx context.Context, a TaskRef) (string, authz.Permission, error) {
+	return a.checkProject(h.taskActionOwner(ctx, a.TaskID, authz.Edit))
+}, func(h *Handler, ctx context.Context, a TaskRef) (string, error) {
+	if _, busy := h.taskTransfers.LoadOrStore(a.TaskID, struct{}{}); busy {
+		return "", statusErr(http.StatusConflict, "A task transfer or deletion is in progress")
+	}
+	defer h.taskTransfers.Delete(a.TaskID)
 	task, err := h.loadTask(ctx, a.TaskID)
 	if err != nil {
 		return "", err
 	}
-	return task.ProjectID, h.taskSvc.Delete(ctx, a.TaskID)
+	move, err := h.taskRepo.GetTaskMove(ctx, a.TaskID)
+	if err != nil {
+		return "", err
+	}
+	var transferID string
+	if move != nil {
+		if move.State != "preparing" || move.TargetTaskID != "" {
+			return "", statusErr(http.StatusConflict, "This task is being received or has moved. Open its destination to continue.")
+		}
+		transferID = move.ID
+	}
+	err = h.taskSvc.Delete(persistence.WithTaskDeletionSelection(ctx, a.TaskID, transferID), a.TaskID)
+	if errors.Is(err, persistence.ErrTaskMoveChanged) {
+		return "", statusErr(http.StatusConflict, "The transfer changed. Refresh the task before deleting it.")
+	}
+	if err == nil && transferID != "" {
+		removeTaskMoveArchive(transferID)
+	}
+	return task.ProjectID, err
 })
 
 type taskCategoryArgs struct {

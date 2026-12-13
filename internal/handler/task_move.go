@@ -67,6 +67,18 @@ func taskMovePath(id string) (string, error) {
 	return filepath.Join(uploadsDir, "task-moves", id, "move.zip"), nil
 }
 
+func removeTaskMoveArchive(id string) {
+	path, err := taskMovePath(id)
+	if err != nil {
+		return
+	}
+	if err = os.Remove(path); err != nil && !os.IsNotExist(err) {
+		applog.Infof("[task-handoff] archive cleanup failed transfer=%s error=%v", id, err)
+		return
+	}
+	_ = os.Remove(filepath.Dir(path))
+}
+
 type taskMoveHistoryArgs struct {
 	Branch    string `remote:"raw"`
 	ProjectID string
@@ -170,9 +182,7 @@ var actReadTaskMove = defineAction("task.move.read", taskMoveOwner, func(h *Hand
 var actFinishTaskMove = defineAction("task.move.finish", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (struct{}, error) {
 	err := h.taskRepo.FinishTaskMove(ctx, a.TaskID, a.TransferID, a.TargetTaskID)
 	if err == nil {
-		if path, e := taskMovePath(a.TransferID); e == nil {
-			_ = os.Remove(path)
-		}
+		removeTaskMoveArchive(a.TransferID)
 	}
 	return struct{}{}, err
 })
@@ -584,6 +594,10 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 
 // moveTask hands off an idle task before its follow-up is submitted.
 func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result taskMoveResult, moveErr error) {
+	if _, busy := h.taskTransfers.LoadOrStore(taskID, struct{}{}); busy {
+		return taskMoveResult{}, echo.NewHTTPError(http.StatusConflict, "A task transfer or deletion is in progress")
+	}
+	defer h.taskTransfers.Delete(taskID)
 	stage, transferID := "validate", ""
 	defer func() {
 		if moveErr != nil {
@@ -700,6 +714,10 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string) (result
 func (h *Handler) taskMoveBoundary(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		method := c.Request().Method
+		// The delete action checks the transfer state on the owning server.
+		if method == http.MethodDelete && c.Path() == "/tasks/:taskId" {
+			return next(c)
+		}
 		if id := c.Param("taskId"); id != "" && method != http.MethodGet && method != http.MethodHead && !(c.Path() == "/tasks/:taskId/thread" && c.FormValue("server_id") != "") && c.Path() != "/tasks/:taskId/changes/live" {
 			move, err := h.taskRepo.GetTaskMove(c.Request().Context(), id)
 			if err != nil {
