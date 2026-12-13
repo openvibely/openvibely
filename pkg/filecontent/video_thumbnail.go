@@ -33,11 +33,12 @@ func RemoveVideoThumbnail(path string) {
 }
 
 type thumbnailJob struct {
-	task   string
-	cancel context.CancelFunc
-	done   chan struct{}
-	data   []byte
-	err    error
+	failedSource os.FileInfo
+	task         string
+	cancel       context.CancelFunc
+	done         chan struct{}
+	data         []byte
+	err          error
 }
 
 type thumbnailTask struct {
@@ -88,12 +89,21 @@ func (v *VideoThumbnails) Get(ctx context.Context, task, path string, checkTask 
 	if data := cachedJPEG(dest, info); data != nil {
 		return data, nil
 	}
+	if runtime.GOOS == "windows" {
+		// Windows resolves file IDs lazily by path. Capture this file's ID
+		// before a replacement can make both lookups point to the new file.
+		_ = os.SameFile(info, info)
+	}
 	v.mu.Lock()
 	if v.jobs == nil {
 		v.jobs = make(map[string]*thumbnailJob)
 		v.tasks = make(map[string]*thumbnailTask)
 	}
 	job := v.jobs[dest]
+	// Only completed failures have a failedSource. Keep sharing active jobs.
+	if job != nil && job.failedSource != nil && !sameVideoSource(job.failedSource, info) {
+		job = nil
+	}
 	if job == nil {
 		group := v.tasks[task]
 		if group == nil {
@@ -130,6 +140,7 @@ func (v *VideoThumbnails) Get(ctx context.Context, task, path string, checkTask 
 			job.cancel = nil
 			close(job.done)
 			if job.err != nil && work.Err() == nil {
+				job.failedSource = info
 				// Back off malformed videos and unavailable decoders across repeated swaps.
 				time.AfterFunc(time.Minute, func() {
 					v.mu.Lock()
@@ -150,6 +161,10 @@ func (v *VideoThumbnails) Get(ctx context.Context, task, path string, checkTask 
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+func sameVideoSource(a, b os.FileInfo) bool {
+	return a.Size() == b.Size() && a.ModTime().Equal(b.ModTime()) && os.SameFile(a, b)
 }
 
 func cachedJPEG(dest string, source os.FileInfo) []byte {
@@ -209,7 +224,7 @@ func (v *VideoThumbnails) generate(ctx context.Context, path, dest string, info 
 	if err = os.Rename(f.Name(), dest); err != nil {
 		return nil, err
 	}
-	if current, err := os.Stat(path); err != nil || !os.SameFile(info, current) || current.ModTime() != info.ModTime() {
+	if current, err := os.Stat(path); err != nil || !sameVideoSource(info, current) {
 		RemoveVideoThumbnail(path)
 		return nil, errors.New("video changed")
 	}

@@ -132,6 +132,45 @@ func TestVideoThumbnailFailureBackoff(t *testing.T) {
 	require.NoFileExists(t, VideoThumbnailPath(path))
 }
 
+func TestVideoThumbnailReplacementBypassesFailureBackoff(t *testing.T) {
+	var poster bytes.Buffer
+	require.NoError(t, jpeg.Encode(&poster, image.NewRGBA(image.Rect(0, 0, 12, 8)), nil))
+	for _, change := range []string{"size", "modification time", "file identity"} {
+		t.Run(change, func(t *testing.T) {
+			path := testVideo(t, t.TempDir(), "clip")
+			original, err := os.Stat(path)
+			require.NoError(t, err)
+			calls := 0
+			v := VideoThumbnails{decode: func(context.Context, string) ([]byte, error) {
+				calls++
+				if calls == 1 {
+					return nil, errors.New("broken video")
+				}
+				return poster.Bytes(), nil
+			}}
+			_, err = v.Get(t.Context(), "task", path, nil)
+			require.ErrorContains(t, err, "broken video")
+			replacement := []byte("updated") // Same length as the original fixture.
+			modified := original.ModTime()
+			switch change {
+			case "size":
+				replacement = append(replacement, '!')
+			case "modification time":
+				modified = modified.Add(-time.Minute)
+			case "file identity":
+				require.NoError(t, os.Rename(path, path+".old"))
+			}
+			require.NoError(t, os.WriteFile(path, replacement, 0600))
+			require.NoError(t, os.Chtimes(path, modified, modified))
+			data, err := v.Get(t.Context(), "task", path, nil)
+			require.NoError(t, err)
+			require.Equal(t, poster.Bytes(), data)
+			require.Equal(t, 2, calls)
+			require.FileExists(t, VideoThumbnailPath(path))
+		})
+	}
+}
+
 func TestVideoThumbnailFFmpeg(t *testing.T) {
 	ffmpeg, err := exec.LookPath("ffmpeg")
 	if err != nil {
