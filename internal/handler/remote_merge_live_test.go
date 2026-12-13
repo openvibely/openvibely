@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +19,12 @@ import (
 )
 
 func TestRemoteLiveMerge(t *testing.T) {
+	for _, mode := range []string{"1", "0"} {
+		t.Run("subscription-"+mode, func(t *testing.T) { testRemoteLiveMerge(t, mode) })
+	}
+}
+
+func testRemoteLiveMerge(t *testing.T, mode string) {
 	ctx := context.Background()
 	caller, e := setupHubHandler(t)
 	caller.broadcaster = events.NewBroadcaster()
@@ -51,14 +58,14 @@ func TestRemoteLiveMerge(t *testing.T) {
 	post := func() *httptest.ResponseRecorder {
 		req := serversRequest(http.MethodPost, "/tasks/"+taskID+"/worktree/merge?project_id="+projectID, url.Values{"merge_type": {"ff"}, "merge_source": {"changes_tab"}, "changes_target": {target}})
 		req.Header.Set("HX-Request", "true")
-		req.Header.Set("X-OpenVibely-Live-Merge", "1")
+		req.Header.Set("X-OpenVibely-Live-Merge", mode)
 		res := httptest.NewRecorder()
 		e.ServeHTTP(res, req)
 		return res
 	}
 	res := post()
 	require.Equal(t, 204, res.Code, res.Body.String())
-	require.Empty(t, res.Header().Get("HX-Trigger"))
+	require.Empty(t, res.Body.String())
 	require.Equal(t, runGit(t, repo, "rev-parse", branch), runGit(t, repo, "rev-parse", target))
 	read := func(sub events.Subscriber) events.TaskEvent {
 		t.Helper()
@@ -73,6 +80,17 @@ func TestRemoteLiveMerge(t *testing.T) {
 		}
 	}
 	own, forwarded := read(local), read(peer)
+	if mode == "0" {
+		var triggers map[string]events.TaskEvent
+		require.NoError(t, json.Unmarshal([]byte(res.Header().Get("HX-Trigger")), &triggers))
+		require.Len(t, triggers, 1)
+		confirmation := triggers["openvibelyMerge"]
+		require.Equal(t, forwarded.TaskID, confirmation.TaskID)
+		require.Equal(t, projectID, confirmation.ProjectID)
+		require.Equal(t, forwarded.Merge, confirmation.Merge)
+	} else {
+		require.Empty(t, res.Header().Get("HX-Trigger"))
+	}
 	require.Equal(t, task.ID, own.TaskID)
 	require.Equal(t, taskID, forwarded.TaskID)
 	require.Equal(t, own.Merge, forwarded.Merge)

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/components"
@@ -216,7 +218,8 @@ var actAutoMerge = defineAction("task.automerge", func(h *Handler, ctx context.C
 // mutationOutcome is how a worktree action's result is shown: a toast, then
 // either a refreshed View or a plain Code/Message response.
 type mutationOutcome struct {
-	MergePublished bool `json:",omitempty"`
+	MergePublished bool              `json:",omitempty"` // Also understood by callers predating MergeEvent.
+	MergeEvent     *events.TaskEvent `json:",omitempty"`
 	Code           int
 	Message        string
 	// Toast is the toast status; without ToastAlways it shows only to HTMX.
@@ -524,7 +527,23 @@ func (h *Handler) MergeTaskBranch(c echo.Context) error {
 	}
 	// Both ends must support live merges. Older owners and clients still
 	// need the HTML fragment and HX-Trigger response.
-	if out.MergePublished && c.Request().Header.Get("X-OpenVibely-Live-Merge") == "1" {
+	mode := c.Request().Header.Get("X-OpenVibely-Live-Merge")
+	if out.MergePublished && mode == "1" {
+		return c.NoContent(http.StatusNoContent)
+	}
+	if out.MergeEvent != nil && mode == "0" {
+		// Subscription pending. Deliver the same confirmation with caller-scoped
+		// IDs so a concurrent broadcast can be deduplicated in either order.
+		event := *out.MergeEvent
+		event.TaskID = args.TaskID
+		if server, ok := remoteid.ServerOf(args.TaskID); ok {
+			event.ProjectID = remoteid.ID(server, event.ProjectID)
+		}
+		trigger, err := json.Marshal(map[string]events.TaskEvent{"openvibelyMerge": event})
+		if err != nil {
+			return err
+		}
+		c.Response().Header().Set("HX-Trigger", string(trigger))
 		return c.NoContent(http.StatusNoContent)
 	}
 	return h.respondMutation(c, args.TaskID, out)
@@ -642,24 +661,25 @@ var actMergeTaskBranch = defineAction("task.merge", ownBranchMutation, func(h *H
 	}
 	// Publish on the owner, including when invoked by a remote action.
 	// The calling hub forwards this event with its own scoped task/project IDs.
-	published := false
+	var published *events.TaskEvent
 	if h.broadcaster != nil {
 		fresh, err := h.taskRepo.GetByID(ctx, task.ID)
 		if err != nil || fresh == nil || fresh.MergeStatus != models.MergeStatusMerged {
 			return failText(http.StatusInternalServerError, "Git merge succeeded but the task's merge status could not be confirmed. Refresh before retrying."), nil
 		}
 		files, added, removed := diffCounts(h.resolveTaskChangesDiffOutput(ctx, fresh))
-		h.broadcaster.Publish(events.TaskEvent{
+		published = &events.TaskEvent{
 			Type: events.TaskMerged, TaskID: fresh.ID, ProjectID: fresh.ProjectID, Status: string(fresh.Status),
 			Merge: &events.MergeNotification{
 				Token: persistence.NewID(), Method: a.MergeType, TargetBranch: targetBranch,
 				Files: files, Insertions: added, Deletions: removed,
 			},
-		})
-		published = true
+		}
+		h.broadcaster.Publish(*published)
 	}
 	return mutationOutcome{
-		MergePublished: published,
+		MergePublished: published != nil,
+		MergeEvent:     published,
 		View:           view,
 		Message:        fmt.Sprintf("Merged locally into %s", targetBranch),
 		Toast:          "completed",

@@ -18,13 +18,18 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"local-response-first", "remote-event-first", "peer", "reconnect", "reconnect-new-changes", "late-action"} {
+	for _, scenario := range []string{"local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "reconnect", "reconnect-new-changes", "late-action"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
 			id := "example"
 			want := "Merged locally into main"
-			remote := scenario == "remote-event-first"
+			connecting := strings.HasPrefix(scenario, "connecting-")
+			remote := connecting || scenario == "remote-event-first"
+			liveHeader := "1"
+			if connecting {
+				liveHeader = "0"
+			}
 			if remote {
 				id = "r-" + serverID + "-" + id
 				project.ID = "r-" + serverID + "-project"
@@ -37,6 +42,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			var merged, holdAction atomic.Bool
 			actionStarted := make(chan struct{})
 			release := make(chan struct{})
+			handshake := make(chan struct{})
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
@@ -55,6 +61,16 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				switch r.URL.Path {
 				case "/events/ws":
+					if connecting {
+						select {
+						case <-handshake:
+						case <-ctx.Done():
+							return
+						case <-time.After(8 * time.Second):
+							t.Error("merge request never arrived")
+							return
+						}
+					}
 					serveBrowserLiveFixture(w, r, events)
 					return
 				case base:
@@ -87,12 +103,16 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					fmt.Fprint(w, `{"target":"main","merge_available":true}`)
 					return
 				case base + "/worktree/merge":
-					if r.Method != "POST" || r.Header.Get("X-OpenVibely-Live-Merge") != "1" || r.FormValue("merge_type") != "ff" {
+					if r.Method != "POST" || r.Header.Get("X-OpenVibely-Live-Merge") != liveHeader || r.FormValue("merge_type") != "ff" {
 						t.Errorf("unexpected request: %v", r.Header)
 					}
 					posts.Add(1)
 					merged.Store(true)
-					if remote {
+					if connecting {
+						close(handshake)
+						w.Header().Set("HX-Trigger", `{"openvibelyMerge":`+event+`}`)
+					}
+					if remote && scenario != "connecting-response-first" {
 						events <- event
 						select {
 						case <-release:
@@ -193,7 +213,9 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					events <- event
 				}
 				b.waitFor("merge toast", `document.querySelector('[data-toast-key^="merge:"] .toast-message-container span:last-child')?.textContent || ""`, want)
-				if remote {
+				if scenario == "connecting-response-first" {
+					b.waitFor("HTTP confirmation before broadcast", `String(window.mergeHTTP)`, "204")
+				} else if remote {
 					close(release)
 					b.waitFor("204 after event", `String(window.mergeHTTP)`, "204")
 				}
@@ -212,12 +234,12 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						t.Errorf("visible toasts after duplicate event: %s", got)
 					}
 				}
-				if scenario == "peer" {
+				if scenario == "peer" || connecting {
 					// A different merge with the same message must have its own toast.
 					events <- strings.Replace(event, `"token":"one"`, `"token":"two"`, 1)
 					b.waitFor("independent merge toast", `String(document.querySelectorAll('[data-toast-key^="merge:"]').length)`, "2")
 				}
-				if gets.Load() != before || posts.Load() != expectedPosts {
+				if (!connecting && gets.Load() != before) || posts.Load() != expectedPosts {
 					t.Errorf("extra GETs %d, merge POSTs %d", gets.Load()-before, posts.Load())
 				}
 				if !strings.Contains(b.evaluate(`location.pathname`), id) {
