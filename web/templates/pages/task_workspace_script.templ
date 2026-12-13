@@ -280,25 +280,25 @@ templ TaskWorkspaceScript() {
             }
             if (config && config.verb === 'post' && config.path.indexOf('/tasks/'+taskID+'/worktree/')===0) refreshComposerActions();
         });
-		var lastMerge = null;
+        // Share the merge marker with background diff fetches as well as HTMX requests.
+        var changesContent = changes.querySelector('#changes-content');
         on(window, 'task-merge-acknowledged', function(event) {
             if (event.detail.task_id !== taskID) return;
             // Invalidate older control responses even if the broadcast is still in flight.
-            lastMerge = event.detail;
+            changesContent._lastMerge = event.detail;
             actionRevision = null;
             root.querySelectorAll('#merge-dropdown [data-task-worktree-merge-action]').forEach(button => { button.disabled = true; });
         });
         // A merge can invalidate composer, worktree or Changes HTML while a GET is in flight.
         var actionRequests = new WeakMap();
         var worktreeVersion = 0;
-        var changesContent = changes.querySelector('#changes-content');
         on(root, 'htmx:beforeRequest', function(event) {
             var worktree = event.target.id === 'worktree-info-wrapper';
             // Changes loads from the tab itself or its initial loading card on a direct visit.
             var changesLoad = event.target.matches('#changes-content, #changes-content > [hx-get]');
             if (worktree || changesLoad || event.target.id === 'composer-changes-action') {
                 actionRequests.set(event.detail.xhr, {
-                    merge: lastMerge,
+                    merge: changesContent._lastMerge,
                     panelVersion: worktree ? worktreeVersion : null,
                     // Reconnect can refresh the diff without a task-merged event.
                     refreshAtStart: changesLoad ? (changesContent._diffRefreshState?.started || 0) : null
@@ -307,7 +307,7 @@ templ TaskWorkspaceScript() {
         });
         on(root, 'htmx:beforeSwap', function(event) {
             var request = actionRequests.get(event.detail.xhr);
-            if (request && (request.merge !== lastMerge ||
+            if (request && (request.merge !== changesContent._lastMerge ||
                 (request.refreshAtStart !== null && changesContent._diffRefreshState?.applied > request.refreshAtStart) ||
                 (request.panelVersion !== null && request.panelVersion !== worktreeVersion))) {
                 event.detail.shouldSwap = false;
@@ -388,7 +388,7 @@ templ TaskWorkspaceScript() {
         on(window, 'task-merged', function(event) {
             var data = event.detail;
             if (data.task_id !== taskID || !root.isConnected) return;
-            lastMerge = data.merge.token;
+            changesContent._lastMerge = data.merge.token;
             actionRevision = null;
             summary = data.merge;
             renderSummary();
@@ -427,7 +427,7 @@ templ TaskWorkspaceScript() {
 			if (!taskID || signal.aborted || !root.isConnected) return;
 			if (pending) { dirty = true; return; }
 			pending = true;
-			var requestedTitleVersion = titleVersion, requestedMerge = lastMerge;
+			var requestedTitleVersion = titleVersion, requestedMerge = changesContent._lastMerge;
 			fetch('/tasks/' + encodeURIComponent(taskID) + '/changes/summary?project_id=' + encodeURIComponent(root.dataset.projectId), {signal:signal}).then(function(response) {
 				if (!response.ok) throw new Error('Summary unavailable');
 				return response.json();
@@ -436,7 +436,7 @@ templ TaskWorkspaceScript() {
                 if (requestedTitleVersion === titleVersion) applyTitle(value.title);
                 reviewComments = value.review_comments;
                 // A concurrent merge supersedes only the Git fields of this summary.
-                if (requestedMerge === lastMerge) {
+                if (requestedMerge === changesContent._lastMerge) {
                     summary = value;
                     var revision = value.action_revision || value.status;
                     if (actionRevision === null || revision !== actionRevision) refreshComposerActions();
