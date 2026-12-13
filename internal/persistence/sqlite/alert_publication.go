@@ -171,15 +171,35 @@ func loadPublicationTarget(ctx context.Context, c sqlExecutor, a *models.Alert, 
 }
 
 func publicationRevision(body string, p *models.AlertPublication, nonce string) string {
-	data, _ := json.Marshal([]any{nonce, body, p.Subject, p.AutomationID, p.VersionID, p.InboxID, p.NodeID, p.Target, p.Account})
+	// Saving an unchanged target refreshes its database timestamps. Keep
+	// them in the audit snapshot but exclude them from approval checks.
+	target := p.Target
+	target.CreatedAt, target.UpdatedAt = time.Time{}, time.Time{}
+	return publicationRevisionWithTarget(body, p, nonce, target)
+}
+
+func publicationRevisionWithTarget(body string, p *models.AlertPublication, nonce string, target models.ChannelTarget) string {
+	data, _ := json.Marshal([]any{nonce, body, p.Subject, p.AutomationID, p.VersionID, p.InboxID, p.NodeID, target, p.Account})
 	return fmt.Sprintf("%s.%x", nonce, sha256.Sum256(data))
 }
 
 func publicationCurrent(ctx context.Context, c sqlExecutor, a *models.Alert) bool {
 	p := a.Publication
 	fresh := *p
+	if loadPublicationTarget(ctx, c, a, &fresh) != nil {
+		return false
+	}
+	return publicationRevisionMatches(a.Body, p, &fresh)
+}
+
+func publicationRevisionMatches(body string, p, fresh *models.AlertPublication) bool {
 	nonce, _, _ := strings.Cut(p.Revision, ".")
-	return loadPublicationTarget(ctx, c, a, &fresh) == nil && publicationRevision(a.Body, &fresh, nonce) == p.Revision && publicationRevision(a.Body, p, nonce) == p.Revision
+	reviewed := publicationRevision(body, p, nonce)
+	if publicationRevision(body, fresh, nonce) != reviewed {
+		return false
+	}
+	// Older approvals included the timestamps in the original snapshot.
+	return reviewed == p.Revision || publicationRevisionWithTarget(body, p, nonce, p.Target) == p.Revision
 }
 
 func (r *AlertRepo) publicationMutation(ctx context.Context, project, id string, fn func(*sql.Conn, *models.Alert) error) error {

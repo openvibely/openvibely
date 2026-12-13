@@ -12,6 +12,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestPublicationRevisionIgnoresOnlyTargetTimestamps(t *testing.T) {
+	now := time.Now().UTC()
+	p := models.AlertPublication{Target: models.ChannelTarget{ID: "topic", Platform: "telegram", TargetID: "-100123", ThreadID: "42", CreatedAt: now, UpdatedAt: now}}
+	legacy := p
+	legacy.Revision = publicationRevisionWithTarget("body", &legacy, "nonce", legacy.Target)
+	revision := publicationRevision("body", &p, "nonce")
+	require.Equal(t, now, p.Target.UpdatedAt)
+	p.Target.UpdatedAt = now.Add(time.Hour)
+	require.Equal(t, revision, publicationRevision("body", &p, "nonce"))
+	p.Target.CreatedAt = now.Add(time.Minute)
+	require.Equal(t, revision, publicationRevision("body", &p, "nonce"))
+	require.True(t, publicationRevisionMatches("body", &legacy, &p))
+	require.False(t, publicationRevisionMatches("changed", &legacy, &p))
+	p.Target.ThreadID = "43"
+	require.False(t, publicationRevisionMatches("body", &legacy, &p))
+	require.NotEqual(t, revision, publicationRevision("body", &p, "nonce"))
+}
+
 func TestPublicationRestartWithExpiredAttempt(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "restart.sqlite")
