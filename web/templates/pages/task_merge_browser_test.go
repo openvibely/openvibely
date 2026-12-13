@@ -18,13 +18,13 @@ import (
 
 func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, scenario := range []string{"late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "peer-conflict", "reconnect", "reconnect-new-changes", "late-action"} {
+	for _, scenario := range []string{"late-card-menu", "late-card-menu-closed", "card-response-first", "details-response-first", "local-response-first", "remote-event-first", "connecting-event-first", "connecting-response-first", "peer", "peer-conflict", "reconnect", "reconnect-target", "reconnect-new-changes", "late-action"} {
 		t.Run(scenario, func(t *testing.T) {
 			const serverID = "0123456789abcdef"
 			project := models.Project{ID: "project", Name: "Demo"}
 			id := "example"
 			target := "main"
-			if scenario == "peer" {
+			if scenario == "peer" || scenario == "reconnect-target" {
 				target = "develop"
 			}
 			connecting := strings.HasPrefix(scenario, "connecting-")
@@ -43,7 +43,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			base := "/tasks/" + id
 			events := make(chan string, 8)
 			event := fmt.Sprintf(`{"type":"task_merged","task_id":%q,"project_id":%q,"status":"completed","merge":{"method":"ff","target_branch":%q,"files":2,"insertions":3,"deletions":0,"token":"one"}}`, id, project.ID, target)
-			var gets, posts, menuGets atomic.Int32
+			var gets, posts, menuGets, panelGets atomic.Int32
 			var merged, holdAction atomic.Bool
 			actionStarted := make(chan struct{})
 			release := make(chan struct{})
@@ -59,11 +59,19 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					projects = nil
 				}
 				task := &models.Task{ID: id, ProjectID: project.ID, Title: "Draft", Status: models.StatusCompleted, Category: models.CategoryCompleted, WorktreeBranch: "task/example", MergeStatus: models.MergeStatusPending}
+				if scenario == "reconnect-target" {
+					task.MergeStatus = models.MergeStatusMerged
+					task.MergeTargetBranch = "main"
+				}
 				if scenario == "peer-conflict" {
 					task.MergeStatus = models.MergeStatusConflict
 					task.WorktreePath = "/tmp/task-example"
 				}
+				if scenario == "peer" {
+					task.MergeTargetBranch = "main"
+				}
 				if merged.Load() {
+					task.MergeTargetBranch = target
 					task.MergeStatus = models.MergeStatusMerged
 				}
 				var component templ.Component
@@ -108,7 +116,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 					component = components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
 				case base + "/changes/summary":
 					gets.Add(1)
-					fmt.Fprintf(w, `{"files":1,"insertions":1,"deletions":0,"status":"completed","merge_status":"%s","action_revision":"completed:%s"}`, task.MergeStatus, task.MergeStatus)
+					fmt.Fprintf(w, `{"files":1,"insertions":1,"deletions":0,"status":"completed","merge_status":"%s","target_branch":%q,"action_revision":"completed:%s"}`, task.MergeStatus, task.MergeTargetBranch, task.MergeStatus)
 					return
 				case base + "/changes":
 					gets.Add(1)
@@ -124,9 +132,7 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 						}
 					}
 				case base + "/worktree":
-					if scenario == "peer" {
-						task.MergeTargetBranch = "main"
-					}
+					panelGets.Add(1)
 					component = WorktreeInfoPanel(task, nil)
 				case base + "/worktree/action-settings":
 					fmt.Fprintf(w, `{"preferences":{"mode":"local","method":"ff","local_branch":%q},"local_branches":[%q]}`, target, target)
@@ -168,6 +174,20 @@ func TestBrowserFunctional_LiveTaskMerge(t *testing.T) {
 			}))
 			defer server.Close()
 			runComposerFocusCDP(t, chrome, server.URL+base, "live-merge", func(b *composerFocusCDP) {
+				if scenario == "reconnect-target" {
+					b.waitFor("initial summary and worktree", `String(!!window._sidebarSSE && ['/changes/summary', '/worktree'].every(path => performance.getEntriesByType('resource').some(entry => new URL(entry.name).pathname.endsWith(path))))`, "true")
+					b.evaluate(`window.taskWorkspace.openPanel('details');document.querySelector('#worktree-info-panel details').open=true;'ok'`)
+					const state = `(() => {const panel=document.querySelector('#worktree-info-panel');return [panel.dataset.mergeStatus,panel.querySelector('[data-worktree-target]').textContent,panel.querySelector('details').open].join('|')})()`
+					b.waitFor("original target", state, "merged|main|true")
+					before := panelGets.Load()
+					merged.Store(true)
+					b.evaluate(`window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
+					b.waitFor("updated target", state, "merged|develop|true")
+					if extra := panelGets.Load() - before; extra != 0 {
+						t.Errorf("target-only change made %d extra panel requests", extra)
+					}
+					return
+				}
 				if scenario == "peer-conflict" {
 					b.waitFor("live worktree ready", `String(!!window._sidebarSSE && !!window.taskWorkspace && !!document.querySelector('#worktree-info-panel details'))`, "true")
 					b.evaluate(`window.taskWorkspace.openPanel('details');document.querySelector('#worktree-info-panel details').open=true;'ok'`)
