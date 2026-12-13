@@ -53,7 +53,7 @@ func threadStopEndpoint(ctx context.Context, task *models.Task) string {
 }
 func threadQueuedSteerEndpoint(ctx context.Context, task *models.Task) func(models.ThreadInput) string {
 	if threadProjectID(ctx) == "" {
-		return taskQueuedSteerEndpoint
+		return TaskQueuedSteerEndpoint
 	}
 	return func(in models.ThreadInput) string {
 		return threadEndpoint(ctx, task, "/queued/"+url.PathEscape(in.ID)+"/steer", "expected_turn_id="+url.QueryEscape(in.RunExecutionID))
@@ -65,4 +65,13 @@ func threadEmptyMessage(ctx context.Context) string {
 		return "Ask a question about this page."
 	}
 	return "No messages yet. Click \"Run Now\" to start, then follow up here."
+}
+
+// Keep the click bound to the turn displayed before any queue promotion.
+func ChatQueuedSteerEndpoint(input models.ThreadInput) string {
+	endpoint := "/chat/queued/" + url.PathEscape(input.ID) + "/steer"
+	if input.RunExecutionID != "" {
+		endpoint += "?expected_turn_id=" + url.QueryEscape(input.RunExecutionID)
+	}
+	return endpoint
 }

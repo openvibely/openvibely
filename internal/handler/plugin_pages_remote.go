@@ -476,7 +476,7 @@ func (h *Handler) remotePluginChat(c echo.Context) error {
 		return err
 	}
 	if q := out.Queued; q != nil {
-		return render(c, http.StatusOK, components.ChatQueuedInputRowOOBForTask(q.ID, q.Content, pluginQueuedSteerURL(out.InstanceID, out.ProjectID, *q), q.AttachmentSessionID != "", q.TaskID, q.AuthorName))
+		return render(c, http.StatusOK, components.ChatQueuedInputRowOOBForTask(q.ID, q.Content, pluginQueuedSteerURL(out.InstanceID, out.ProjectID, *q), q.AttachmentSessionID != "", q.TaskID, q.RunExecutionID, q.AuthorName))
 	}
 	return render(c, http.StatusOK, templ.Join(components.TaskThreadFollowupResponse(strings.TrimSpace(c.FormValue("message")), out.Exec.ID, out.Attachments, out.ProjectID, *out.Exec), components.ChatComposerActionButtonOOB(components.PageChatFormID+"-primary-action", pluginAPI(out.InstanceID, out.ProjectID, "/chat/stop"), true, out.Exec.ID)))
 }

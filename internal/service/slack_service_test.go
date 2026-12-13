@@ -4063,3 +4063,46 @@ func TestSlackOAuthRevocationDuringExchangePreservesCredentials(t *testing.T) {
 		require.Equal(t, want, got, key)
 	}
 }
+
+func TestSlackService_ChatAdmissionDuringAttachmentDownload(t *testing.T) {
+	svc, env, tasks, execs, inputs, _, projectID := newSlackSocketIngressTestService(t)
+	ctx := t.Context()
+	dir := t.TempDir()
+	svc.SetUploadsDir(dir)
+	acks := 0
+	svc.ackSocketRequestFn = func(*socketmode.Client, socketmode.Request) { acks++ }
+	turn := &models.Execution{Status: models.ExecRunning, PromptSent: "web"}
+	svc.downloadSlackAttachmentsFn = func(context.Context, []slackIncomingFile) (string, []models.Attachment, []models.ChatAttachment, error) {
+		agent, err := env.LLMConfigs.GetDefault(ctx)
+		require.NoError(t, err)
+		task := &models.Task{ProjectID: projectID, Title: "Web", Category: models.CategoryChat, Status: models.StatusRunning, Prompt: "web"}
+		require.NoError(t, tasks.Create(ctx, task))
+		turn.TaskID, turn.AgentConfigID = task.ID, agent.ID
+		require.NoError(t, execs.Create(ctx, turn))
+		path := filepath.Join(t.TempDir(), "note.txt")
+		require.NoError(t, os.WriteFile(path, []byte("note"), 0600))
+		return "", nil, []models.ChatAttachment{{FileName: "note.txt", FilePath: path, MediaType: "text/plain", FileSize: 4}}, nil
+	}
+	event := slackSocketMessageEvent("E-admission", "1710000000.400000")
+	data := event.Data.(slackevents.EventsAPIEvent)
+	message := data.InnerEvent.Data.(slackevents.MessageEvent)
+	message.Message = &slack.Msg{Files: []slack.File{{ID: "F1", Name: "note.txt", Mimetype: "text/plain", URLPrivateDownload: "https://files.slack.com/note.txt"}}}
+	data.InnerEvent.Data = message
+	event.Data = data
+	svc.handleSocketEvent(ctx, nil, event)
+	svc.handleSocketEvent(ctx, nil, event)
+	require.Equal(t, 2, acks)
+	pending, err := inputs.ListPendingForChat(ctx, projectID)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, turn.ID, pending[0].RunExecutionID)
+	files, err := filepath.Glob(filepath.Join(dir, "chat", "pending", pending[0].AttachmentSessionID, "*_note.txt"))
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	content, err := os.ReadFile(files[0])
+	require.NoError(t, err)
+	require.Equal(t, "note", string(content))
+	all, err := tasks.ListByProject(ctx, projectID, "")
+	require.NoError(t, err)
+	require.Len(t, all, 1)
+}
