@@ -14,6 +14,7 @@ import (
 )
 
 type AutomationRepo struct {
+	thumbnailCleanup
 	db          *sql.DB
 	broadcaster *events.Broadcaster
 }

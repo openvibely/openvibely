@@ -51,6 +51,10 @@ func NewTaskService(repo persistence.TaskStore, _ persistence.AttachmentStore, w
 	}
 }
 
+func (s *TaskService) CancelVideoThumbnails(ids ...string) {
+	s.videoThumbnails.CancelTasks(ids...)
+}
+
 func (s *TaskService) VideoThumbnail(ctx context.Context, taskID, path string) ([]byte, error) {
 	return s.videoThumbnails.Get(ctx, taskID, path, func(work context.Context) error {
 		task, err := s.repo.GetThreadRenderMetadata(work, taskID)
