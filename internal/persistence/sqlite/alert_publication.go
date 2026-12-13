@@ -577,3 +577,42 @@ func returnPublicationForReview(ctx context.Context, c *sql.Conn, a *models.Aler
 		Resources: alertAutomationResources(a.ID, nil, nil)})
 	return err
 }
+
+// Only an outstanding position for this publication's own graph version can
+// be cancelled. Completed work and earlier delivery attempts remain historical.
+func cancelDeletedPublications(ctx context.Context, conn *sql.Conn, predicate string, args []any) ([]persistence.AutomationProjectionEvent, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT a.project_id, a.id, w.automation_id, w.origin_version_id, w.id, p.node_id
+ FROM (SELECT project_id, id, publication_json FROM alerts WHERE `+predicate+` AND publication_json IS NOT NULL) a
+ JOIN automation_work_items w ON w.project_id=a.project_id AND w.work_item_key='alert:' || a.id
+  AND w.automation_id=json_extract(a.publication_json,'$.automation_id')
+  AND w.origin_version_id=json_extract(a.publication_json,'$.version_id')
+ JOIN automation_work_item_positions p ON p.work_item_id=w.id
+ WHERE w.status IN ('active','waiting','blocked','failed')`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var pending []persistence.AutomationProjectionEvent
+	for rows.Next() {
+		var project, id string
+		var b models.AutomationBinding
+		if err := rows.Scan(&project, &id, &b.AutomationID, &b.VersionID, &b.WorkItemID, &b.NodeID); err != nil {
+			return nil, err
+		}
+		key := "alert:" + id + ":deleted"
+		pending = append(pending, persistence.AutomationProjectionEvent{
+			Context: models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{b}}, Binding: b,
+			ActivityKey: key, ActivityType: "publication_deleted", ActivityStatus: models.AutomationActivityCancelled,
+			Resources: alertAutomationResources(id, nil, nil), EventKey: key, FromNodeID: b.NodeID, Transition: models.AutomationTransitionCancelled,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, event := range pending {
+		if _, _, err := recordProjectionEventWithExecutor(ctx, conn, event); err != nil {
+			return nil, err
+		}
+	}
+	return pending, nil
+}

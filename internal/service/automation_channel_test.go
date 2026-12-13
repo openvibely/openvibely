@@ -260,6 +260,84 @@ func TestPublicationLifecycle(t *testing.T) {
 	require.Len(t, mock.calls, 3)
 }
 
+func TestPublicationDeletionCancelsOutstandingWork(t *testing.T) {
+	h := newAutomationSaveStoreHarness(t, "Publication deletion")
+	ctx := models.WithPrincipal(context.Background(), models.Principal{UserID: models.BootstrapUserID})
+	project := h.project.ID
+	target := models.ChannelTarget{ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
+	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
+	c := scheduledPublication()
+	publicationTargetForTask(c, "schedule").Config["destination"] = target.ID
+	saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: project, Source: "manual", CreatedVia: "web", Candidate: c})
+	require.NoError(t, err)
+	d := saved.Definition
+	binding := func(key string) models.AutomationBinding {
+		return models.AutomationBinding{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: automationNodeByKey(t, d, key).ID}
+	}
+	source := WithAutomationContext(ctx, models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{binding("schedule")}})
+	task := automationResourceID(t, d, "schedule", "task")
+	svc := NewAlertService(h.stores.Alerts, nil)
+	draft := func(approve bool) string {
+		a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, Title: "Draft", SourceTaskID: &task, Body: "text"})
+		require.NoError(t, err)
+		if approve {
+			require.NoError(t, svc.ReviewPublication(ctx, project, a.ID, a.Publication.Revision, "approve", "", ""))
+		}
+		return a.ID
+	}
+	check := func(id, status string) {
+		t.Helper()
+		require.Equal(t, 1, nativeWorkCount(t, h.stores, storefixture.WorkItemMatch{AutomationID: d.Automation.ID, Key: "alert:" + id, Status: status}), status)
+	}
+	inbox := binding("inbox")
+	router := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
+	sender := &publicationMock{}
+	router.SetEmailService(sender)
+	sent := draft(true)
+	require.NoError(t, svc.deliverPublications(ctx, router, project, inbox))
+	failed := draft(true)
+	require.NoError(t, svc.deliverPublications(ctx, nil, project, inbox))
+	pending, queued := draft(false), draft(true)
+	require.NoError(t, svc.Delete(ctx, project, pending))
+	check(pending, "cancelled")
+	check(queued, "active")
+	require.Error(t, svc.DeleteBulk(ctx, project, []string{queued, "missing"}))
+	check(queued, "active")
+	require.NoError(t, svc.DeleteBulk(ctx, project, []string{queued, sent}))
+	check(queued, "cancelled")
+	check(sent, "completed")
+	check(failed, "failed")
+	pending, queued = draft(false), draft(true)
+	require.NoError(t, svc.DeleteAll(ctx, project))
+	check(pending, "cancelled")
+	check(queued, "cancelled")
+	check(failed, "cancelled")
+	for _, status := range []string{"failed", "completed"} {
+		require.Equal(t, 1, nativeActivityCount(t, h.stores, storefixture.ActivityMatch{AutomationID: d.Automation.ID, Type: "publish_to_channel", Status: status}))
+	}
+	require.NoError(t, svc.deliverPublications(ctx, router, project, inbox))
+	require.Len(t, sender.calls, 1)
+	counts, _, active, err := h.stores.Automations.LiveNodeCounts(ctx, project, d.Automation.ID, d.Version.ID, time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	require.Zero(t, active)
+	require.Zero(t, counts[binding("review").NodeID].Waiting)
+	require.Zero(t, counts[binding("publish").NodeID].Failed)
+
+	inFlight := draft(true)
+	store, err := svc.publications()
+	require.NoError(t, err)
+	claimed, err := store.BeginPublication(ctx, project, inFlight, inbox)
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	require.Error(t, svc.Delete(ctx, project, inFlight))
+	require.NoError(t, svc.DeleteBulk(ctx, project, []string{inFlight}))
+	require.NoError(t, svc.DeleteAll(ctx, project))
+	check(inFlight, "active")
+	require.NoError(t, store.FinishPublication(ctx, project, inFlight, claimed.Claimant, "abc", "", false))
+	check(inFlight, "completed")
+}
+
 func scheduledPublication() models.AutomationDraftCandidate {
 	c := automationfixture.Publication()
 	c.Nodes[0].Config["prompt"] = c.Nodes[1].Config["prompt"]

@@ -635,26 +635,52 @@ func (r *AlertRepo) MarkAllRead(ctx context.Context, projectID string) error {
 const deletableAlert = ` AND (publication_json IS NULL OR processing_state <> 'claimed')`
 
 func (r *AlertRepo) Delete(ctx context.Context, projectID, id string) error {
-	result, err := execBoundSQLite(ctx, r.db, `DELETE FROM alerts WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+` AND id = ?`+deletableAlert, projectID, id)
-	if err != nil {
-		return fmt.Errorf("deleting alert: %w", err)
-	}
-	return requireAffected(result)
+	return r.deleteAlerts(ctx, projectID, []string{id}, true)
 }
 
 func (r *AlertRepo) DeleteBulk(ctx context.Context, projectID string, ids []string) error {
-	return r.withSelectedAlertMutation(ctx, projectID, ids, func(conn *sql.Conn, predicate string, args []any) error {
-		if _, err := conn.ExecContext(ctx, `DELETE FROM alerts WHERE `+predicate+deletableAlert, args...); err != nil {
-			return fmt.Errorf("deleting alerts: %w", err)
-		}
-		return nil
-	})
+	if len(ids) == 0 {
+		return errors.New("at least one alert is required")
+	}
+	return r.deleteAlerts(ctx, projectID, ids, false)
 }
 
 func (r *AlertRepo) DeleteAll(ctx context.Context, projectID string) error {
-	_, err := execBoundSQLite(ctx, r.db, `DELETE FROM alerts WHERE `+editableProjectPredicate(ctx, "project_id", projectID)+deletableAlert, projectID)
+	return r.deleteAlerts(ctx, projectID, nil, false)
+}
+
+// DeleteAll passes nil. Selected deletes validate the entire selection first.
+func (r *AlertRepo) deleteAlerts(ctx context.Context, projectID string, ids []string, requireOne bool) error {
+	var cancellations []persistence.AutomationProjectionEvent
+	remove := func(conn *sql.Conn, predicate string, args []any) error {
+		predicate += deletableAlert
+		var err error
+		cancellations, err = cancelDeletedPublications(ctx, conn, predicate, args)
+		if err != nil {
+			return fmt.Errorf("cancelling publication work: %w", err)
+		}
+		result, err := conn.ExecContext(ctx, `DELETE FROM alerts WHERE `+predicate, args...)
+		if err != nil {
+			return fmt.Errorf("deleting alerts: %w", err)
+		}
+		if requireOne {
+			return requireAffected(result)
+		}
+		return nil
+	}
+	var err error
+	if ids == nil {
+		err = r.withImmediateAlertMutation(ctx, func(conn *sql.Conn) error {
+			return remove(conn, editableProjectPredicate(ctx, "project_id", projectID), []any{projectID})
+		}, nil)
+	} else {
+		err = r.withSelectedAlertMutation(ctx, projectID, ids, remove)
+	}
 	if err != nil {
-		return fmt.Errorf("deleting all alerts: %w", err)
+		return err
+	}
+	for _, event := range cancellations {
+		r.automationRepo.PublishInvalidation(events.AutomationTransitionCreated, event.Context.ProjectID, event.Binding)
 	}
 	return nil
 }
