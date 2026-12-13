@@ -44,7 +44,9 @@ func TestComputerProjectGrantSurvivesOriginTaskDeletion(t *testing.T) {
 			}
 			require.NoError(t, scoped.SetTaskEnabled(t.Context(), project.ID, true))
 			require.NoError(t, scoped.repo.RecordChromeInstall(t.Context(), project.ID, shared.ID))
-			require.NoError(t, NewTaskService(db.Tasks, nil, nil).Delete(t.Context(), task.ID))
+			deleted, deleteErr := NewTaskService(db.Tasks, nil, nil).DeleteWithResult(t.Context(), task.ID)
+			require.NoError(t, deleteErr)
+			require.True(t, deleted)
 			for _, svc := range []*ProjectComputerService{root, scoped} {
 				grants, _, err := svc.ChromeGrantsPage(t.Context(), project.ID, 0)
 				require.NoError(t, err)
@@ -74,7 +76,9 @@ func TestComputerProjectGrantSurvivesOriginTaskDeletion(t *testing.T) {
 			installed, err = root.repo.ChromeInstallations(t.Context(), project.ID, shared.ID)
 			require.NoError(t, err)
 			require.Empty(t, installed)
-			require.NoError(t, NewTaskService(db.Tasks, nil, nil).Delete(t.Context(), other.ID))
+			deleted, deleteErr = NewTaskService(db.Tasks, nil, nil).DeleteWithResult(t.Context(), other.ID)
+			require.NoError(t, deleteErr)
+			require.True(t, deleted)
 			grants, _, err := root.ChromeGrantsPage(t.Context(), project.ID, 0)
 			require.NoError(t, err)
 			require.Empty(t, grants, "cleared revoked grants are hidden")
