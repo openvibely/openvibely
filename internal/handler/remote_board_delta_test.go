@@ -188,6 +188,8 @@ func TestRemoteBoardOwnerBadges(t *testing.T) {
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	owner.broadcaster = events.NewBroadcaster()
 	ctx := context.Background()
+	reads := &countingBoardStore{TaskStore: owner.remoteExecutor.Stores.Tasks}
+	owner.remoteExecutor.Stores.Tasks = reads
 	local := createProject(t, h, "Local")
 	peer := createProject(t, owner, "Peer")
 	for handler, project := range map[*Handler]*models.Project{h: local, owner: peer} {
@@ -224,19 +226,27 @@ func TestRemoteBoardOwnerBadges(t *testing.T) {
 		_, read := watchTaskState(t, h, scope)
 		readers = append(readers, read)
 		snapshot := read()
-		require.Contains(t, snapshot.Tasks[id].Card, first.Model, scope)
-		require.Contains(t, snapshot.Tasks[id].Card, agent.Name, scope)
-		require.Contains(t, snapshot.Tasks[remoteid.ID(sid, defaultTask.ID)].Card, first.Model, scope)
+		require.Contains(t, snapshot.Tasks[id].Model, first.Model, scope)
+		require.Contains(t, snapshot.Tasks[id].Agent, agent.Name, scope)
+		require.Contains(t, snapshot.Tasks[remoteid.ID(sid, defaultTask.ID)].Model, first.Model, scope)
 		if models.IsAggregateProject(scope) {
-			require.Contains(t, snapshot.Tasks[localTask.ID].Card, localModel.Model, scope)
+			require.Contains(t, snapshot.Tasks[localTask.ID].Model, localModel.Model, scope)
 		}
 	}
+	before := reads.lists.Load()
 	require.NoError(t, owner.taskRepo.UpdateAgentID(ctx, task.ID, second.ID))
 	owner.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, TaskID: task.ID, ProjectID: peer.ID})
 	for _, read := range readers {
 		patch := read()
 		require.Len(t, patch.Tasks, 1)
-		require.Contains(t, patch.Tasks[id].Card, second.Model)
-		require.Contains(t, patch.Tasks[id].Card, agent.Name)
+		require.Contains(t, patch.Tasks[id].Model, second.Model)
+		require.Contains(t, patch.Tasks[id].Agent, agent.Name)
 	}
+	require.Equal(t, int32(len(readers)), reads.singles.Load())
+	require.NoError(t, owner.taskRepo.Delete(ctx, task.ID))
+	owner.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, TaskID: task.ID, ProjectID: peer.ID})
+	for _, read := range readers {
+		require.Equal(t, []string{id}, read().Removed)
+	}
+	require.Equal(t, before, reads.lists.Load())
 }

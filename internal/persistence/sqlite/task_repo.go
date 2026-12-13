@@ -622,7 +622,24 @@ func (r *TaskRepo) ListTaskReferences(ctx context.Context, projectID string) ([]
 	return references, nil
 }
 
+// GetBoardTaskForProject uses the same limited columns and visibility as the
+// board. A missing task also covers removal from this project.
+func (r *TaskRepo) GetBoardTaskForProject(ctx context.Context, projectID, taskID string) (*models.Task, error) {
+	if taskID == "" || projectID == "" || models.IsAggregateProject(projectID) {
+		return nil, fmt.Errorf("board read requires a task and its owning project")
+	}
+	revision := boardReads.Add(1)
+	rows, err := r.readTaskRows(ctx, taskBoardSelectColumnsWithGoal, projectID, "", "", "", taskID)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	rows[0].BoardRevision = revision
+	return &rows[0], nil
+}
 func (r *TaskRepo) listByProjectWithCategorySorts(ctx context.Context, selectColumns string, projectID string, category string, backlogSort string, completedSort string) ([]models.Task, error) {
+	return r.readTaskRows(ctx, selectColumns, projectID, category, backlogSort, completedSort, "")
+}
+func (r *TaskRepo) readTaskRows(ctx context.Context, selectColumns, projectID, category, backlogSort, completedSort, taskID string) ([]models.Task, error) {
 	query := `SELECT ` + selectColumns + `
 				 FROM tasks t WHERE t.project_id = ?`
 	args := []any{projectID}
@@ -636,6 +653,10 @@ func (r *TaskRepo) listByProjectWithCategorySorts(ctx context.Context, selectCol
 	}
 
 	query += " AND " + workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")
+	if taskID != "" {
+		query += " AND t.id=? AND t.category NOT IN ('chat','page_chat') AND " + accessibleProjectPredicate(ctx, "t.project_id", false)
+		args = append(args, taskID)
+	}
 	// Fetch in stable default order and apply category-specific sorts in memory.
 	query += ` ORDER BY display_order ASC, created_at ASC`
 
@@ -2428,7 +2449,7 @@ func (r *TaskRepo) Delete(ctx context.Context, id string) (result error) {
 	if r.broadcaster != nil {
 		defer func() {
 			if result == nil && project != "" {
-				r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project})
+				r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id})
 			}
 		}()
 	}

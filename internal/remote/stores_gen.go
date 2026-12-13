@@ -700,6 +700,7 @@ var paramNames = map[string]map[string][]string{
 		"FindSwarmChildByRole":                             {"parentTaskID", "role"},
 		"FinishTaskMove":                                   {"taskID", "transferID", "target"},
 		"FinishTaskMoveImport":                             {"taskID", "transferID", "worktreePath", "branch"},
+		"GetBoardTaskForProject":                           {"projectID", "taskID"},
 		"GetByID":                                          {"id"},
 		"GetByIDForProject":                                {"projectID", "id"},
 		"GetByProjectAndTitle":                             {"projectID", "title"},
@@ -5184,6 +5185,13 @@ func (s *TaskStore) FinishTaskMoveImport(ctx context.Context, a1 string, a2 stri
 		return
 	}
 	return s.local.FinishTaskMoveImport(ctx, a1, a2, a3, a4)
+}
+
+func (s *TaskStore) GetBoardTaskForProject(ctx context.Context, a1 string, a2 string) (r0 *models.Task, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "GetBoardTaskForProject", []any{a1, a2}, func() []any { r0, r1 = s.local.GetBoardTaskForProject(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.GetBoardTaskForProject(ctx, a1, a2)
 }
 
 func (s *TaskStore) GetByID(ctx context.Context, a1 string) (r0 *models.Task, r1 error) {

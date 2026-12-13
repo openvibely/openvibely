@@ -290,6 +290,19 @@ func (s *TaskService) ListTaskReferences(ctx context.Context, projectID string) 
 	return s.repo.ListTaskReferences(ctx, projectID)
 }
 
+func (s *TaskService) BoardTask(ctx context.Context, projectID, id string) (*models.Task, error) {
+	t, err := s.repo.GetBoardTaskForProject(ctx, projectID, id)
+	if err != nil || t == nil {
+		return t, err
+	}
+	if moved, err := s.normalizeActiveTerminalTasks(ctx, []models.Task{*t}); err != nil {
+		return nil, err
+	} else if moved != 0 {
+		return s.repo.GetBoardTaskForProject(ctx, projectID, id)
+	}
+	return t, nil
+}
+
 func (s *TaskService) normalizeActiveTerminalTasks(ctx context.Context, tasks []models.Task) (int, error) {
 	moved := 0
 	for _, task := range tasks {

@@ -1,6 +1,7 @@
 package components
 
 import (
+ "github.com/openvibely/openvibely/web/templates/taskstate"
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"fmt"
  "net/url"
@@ -1540,13 +1541,7 @@ templ TaskThreadQueuedFollowupResponse(message string, attachments []models.Chat
 
 // RunningTaskCancelButton renders the shared cancellation control used by task surfaces.
 templ RunningTaskCancelButton(taskID string, label string, target string, swap string, class string) {
-	<button
-		class={ class }
-		hx-post={ fmt.Sprintf("/tasks/%s/cancel", taskID) }
-		hx-target={ target }
-		hx-swap={ swap }
-		hx-confirm="Cancel this running task?"
-	>{ label }</button>
+ @taskstate.CancelButton(taskID,label,target,swap,class)
 }
 
 // TaskExecutionHistory renders the bounded execution history section for polling updates.

@@ -144,6 +144,8 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 				w.WriteHeader(http.StatusNoContent)
 			})
 			mux.HandleFunc("/claim", func(w http.ResponseWriter, _ *http.Request) {
+				// Only the matching project event should reveal the decoy.
+				broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project.ID, TaskID: decoy.ID})
 				now := time.Now().UTC()
 				switch trigger {
 				case "scheduled":

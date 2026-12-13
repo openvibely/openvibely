@@ -1,7 +1,6 @@
 package components
 
 import (
- "github.com/openvibely/openvibely/web/templates/taskstate"
 	"fmt"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -205,7 +204,7 @@ templ KanbanColumn(tasks []models.Task, projectID string, category models.TaskCa
 			>
 				if len(tasks) > 0 {
 					for _, task := range tasks {
-						@taskstate.Fragment(task.ID, TaskCard(task, projectID, "", llmModels, agentDefs, taskCardMergeMenuStateMap(menuStates)))
+						@TaskCard(task, projectID, "", llmModels, agentDefs, taskCardMergeMenuStateMap(menuStates))
 					}
 				} else {
 					<div class="text-center py-8 opacity-30 text-sm">Drop tasks here</div>
@@ -233,7 +232,7 @@ templ activeColumnContent(tasks []models.Task, projectID string, llmModels []mod
 			<div data-kanban-no-results hidden class="text-center py-4 opacity-50 text-sm">No matching tasks</div>
 			if len(filterRunningTasks(tasks)) > 0 {
 				for _, task := range filterRunningTasks(tasks) {
-					@taskstate.Fragment(task.ID, TaskCard(task, projectID, "active", llmModels, agentDefs, taskCardMergeMenuStateMap(menuStates)))
+					@TaskCard(task, projectID, "active", llmModels, agentDefs, taskCardMergeMenuStateMap(menuStates))
 				}
 			} else {
 				<div data-kanban-drop-hint class="text-center py-4 opacity-30 text-sm">Drop tasks here</div>
@@ -252,7 +251,7 @@ templ activeColumnContent(tasks []models.Task, projectID string, llmModels []mod
 		>
 			if len(filterPendingTasks(tasks)) > 0 {
 				for _, task := range filterPendingTasks(tasks) {
-					@taskstate.Fragment(task.ID, TaskCard(task, projectID, "active", llmModels, agentDefs, taskCardMergeMenuStateMap(menuStates)))
+					@TaskCard(task, projectID, "active", llmModels, agentDefs, taskCardMergeMenuStateMap(menuStates))
 				}
 			}
 		</div>

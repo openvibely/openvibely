@@ -1,0 +1,77 @@
+package taskstate
+
+import (
+	"fmt"
+	"github.com/openvibely/openvibely/internal/models"
+)
+
+templ CancelButton(taskID string, label string, target string, swap string, class string) {
+	<button
+		class={ class }
+		hx-post={ fmt.Sprintf("/tasks/%s/cancel", taskID) }
+		hx-target={ target }
+		hx-swap={ swap }
+		hx-confirm="Cancel this running task?"
+	>{ label }</button>
+}
+
+templ taskEditMenuItem(taskID string) {
+	<li>
+		<a
+			href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=details&from=tasks", taskID)) }
+			hx-get={ fmt.Sprintf("/tasks/%s?tab=details&from=tasks", taskID) }
+			hx-target="#main-content"
+			hx-swap="innerHTML"
+			hx-push-url="true"
+		>
+			Edit
+		</a>
+	</li>
+}
+
+templ Actions(task models.Task, viewingCategory, actionTarget, actionSwap string) {
+	<!-- Run option (hide in Active column) -->
+	if viewingCategory != "active" {
+		<li>
+			<button
+				hx-post={ fmt.Sprintf("/tasks/%s/run", task.ID) }
+				hx-target={ actionTarget }
+				hx-swap={ actionSwap }
+			>
+				Run
+			</button>
+		</li>
+	}
+	if task.Status == models.StatusRunning {
+		<li>
+			@CancelButton(task.ID, "Cancel", actionTarget, actionSwap, "text-error")
+			if actionTarget == "#task-list-groups" {
+				<template data-task-list-edit>@taskEditMenuItem(task.ID)</template>
+			}
+		</li>
+	} else {
+		@taskEditMenuItem(task.ID)
+	}
+}
+
+templ MergePlaceholder(task models.Task, projectID string) {
+	<li
+		data-task-card-merge-options
+		data-task-card-merge-options-url={ fmt.Sprintf("/tasks/%s/card/merge-options?project_id=%s", task.ID, projectID) }
+		role="status"
+		aria-live="polite"
+	>
+		<span data-task-card-merge-options-label class="opacity-60">Merge options</span>
+		<span data-task-card-merge-options-loading-status class="hidden opacity-60"><span class="loading loading-spinner loading-xs" aria-hidden="true"></span> Loading Git actions...</span>
+		<span data-task-card-merge-options-error class="hidden text-error">Could not load Git actions.</span>
+		<button type="button" data-task-card-merge-options-retry class="hidden text-error text-left">Retry</button>
+	</li>
+}
+
+templ ListMenu(task models.Task) {
+	@Actions(task, string(task.Category), "#task-list-groups", "none")
+	@MergePlaceholder(task, task.ProjectID)
+	<li>
+		<button type="button" class="text-error" hx-delete={ fmt.Sprintf("/tasks/%s", task.ID) } hx-target="#task-list-groups" hx-swap="none">Delete</button>
+	</li>
+}

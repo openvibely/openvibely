@@ -32,6 +32,18 @@ func cardBadgeOptions(ctx context.Context, id string, configs []models.LLMConfig
 	return configs, agents
 }
 
+// TaskBadgeLabels resolves only public display names, using the owner's defaults.
+func TaskBadgeLabels(ctx context.Context, t models.Task, options TaskBadgeOptions) (model, agent string) {
+	configs, defs := cardBadgeOptions(ctx, t.ID, options.Models, options.Agents)
+	if len(configs) > 0 {
+		model = getModelDisplayName(findModelByID(configs, t.AgentID))
+	}
+	if a := findAgentDefinitionByID(defs, t.AgentDefinitionID); a != nil {
+		agent = a.Name
+	}
+	return
+}
+
 func findModelByID(models []models.LLMConfig, agentID *string) *models.LLMConfig {
 	if agentID == nil {
 		// Find default model
@@ -446,108 +458,65 @@ templ TaskCard(task models.Task, projectID string, viewingCategory string, llmMo
 					</div>
 				</div>
 						if task.SwarmRole == models.SwarmRoleParent && len(task.SwarmChildren) > 0 {
-								<details class="group mt-3 w-full rounded-xl border border-base-300 bg-base-200/45 text-xs shadow-inner overflow-hidden">
-								<summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 font-semibold text-base-content/80 transition-colors hover:bg-base-300/40 [&::-webkit-details-marker]:hidden" onclick="event.stopPropagation()">
-									<span>{ swarmSummary(task) }</span>
-									<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 text-base-content/50 transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-										<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
-									</svg>
-								</summary>
-								<div class="divide-y divide-base-300/70 border-t border-base-300/80">
-									for i, child := range task.SwarmChildren {
-										<div class="relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 min-w-0 hover:bg-base-100/45 transition-colors" onclick="event.stopPropagation()">
-											<div class="relative flex h-full min-h-7 items-center justify-center">
-												if i > 0 {
-													<span class="absolute -top-2 h-1/2 border-l border-base-content/20"></span>
-												}
-												if i < len(task.SwarmChildren)-1 {
-													<span class="absolute top-1/2 -bottom-2 border-l border-base-content/20"></span>
-												}
-												if child.Status == models.StatusCompleted {
-													<svg xmlns="http://www.w3.org/2000/svg" class={ "relative z-10 h-4 w-4", swarmStatusIndicatorClass(child.Status) } viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-														<path fill-rule="evenodd" d="M16.704 5.29a1 1 0 010 1.415l-7.25 7.25a1 1 0 01-1.415 0l-3.25-3.25a1 1 0 111.414-1.414l2.543 2.543 6.543-6.543a1 1 0 011.415 0z" clip-rule="evenodd"></path>
-													</svg>
-												} else {
-													<span class={ "relative z-10 h-3.5 w-3.5 rounded-full border-2 bg-base-200", swarmStatusIndicatorClass(child.Status), templ.KV("border-current", true), templ.KV("bg-current", child.Status == models.StatusRunning) } aria-hidden="true"></span>
-												}
-											</div>
-											<a href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?from=tasks", child.ID)) } hx-get={ fmt.Sprintf("/tasks/%s?from=tasks", child.ID) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="min-w-0 truncate text-sm font-semibold text-base-content/85 hover:text-primary hover:underline" >{ swarmChildDisplayTitle(child) }</a>
-											<div class="flex items-center gap-3 text-right text-sm font-medium shrink-0">
-												if child.WorktreeBranch != "" && (child.Status == models.StatusRunning || child.Status == models.StatusCompleted || child.Status == models.StatusFailed || child.Status == models.StatusBlocked) {
-													<a href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=changes&from=tasks", child.ID)) } hx-get={ fmt.Sprintf("/tasks/%s?tab=changes&from=tasks", child.ID) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="link link-primary no-underline hover:underline">Diff</a>
-													<a href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=thread&from=tasks", child.ID)) } hx-get={ fmt.Sprintf("/tasks/%s?tab=thread&from=tasks", child.ID) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="link link-primary no-underline hover:underline">Logs</a>
-												} else {
-													<span class="text-base-content/55">{ swarmStatusText(child.Status, child.Category) }</span>
-												}
-											</div>
-										</div>
-									}
-								</div>
-							</details>
+								@SwarmDetails(task)
 						}
 			</div>
 		</div>
 	}
 
 
-templ taskEditMenuItem(taskID string) {
-    <li>
-        <a
-            href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=details&from=tasks", taskID)) }
-            hx-get={ fmt.Sprintf("/tasks/%s?tab=details&from=tasks", taskID) }
-            hx-target="#main-content"
-            hx-swap="innerHTML"
-            hx-push-url="true"
-        >
-            Edit
-        </a>
-    </li>
-}
-
 templ TaskCardMenuItems(task models.Task, projectID string, viewingCategory string, actionTarget string, actionSwap string, menuStates ...map[string]TaskCardMergeMenuState) {
-				<!-- Run option (hide in Active column) -->
-				if viewingCategory != "active" {
-					<li>
-						<button
-							hx-post={ fmt.Sprintf("/tasks/%s/run", task.ID) }
-							hx-target={ actionTarget }
-							hx-swap={ actionSwap }
-						>
-							Run
-						</button>
-					</li>
-				}
-				if task.Status == models.StatusRunning {
-					<li>
-						@RunningTaskCancelButton(task.ID, "Cancel", actionTarget, actionSwap, "text-error")
-						if actionTarget == "#task-list-groups" {
-							<template data-task-list-edit>@taskEditMenuItem(task.ID)</template>
-						}
-					</li>
-				} else {
-					@taskEditMenuItem(task.ID)
-				}
+				@taskstate.Actions(task,viewingCategory,actionTarget,actionSwap)
 				if len(menuStates) > 0 && menuStates[0] != nil {
 					@TaskCardMergeSubmenus(&task, projectID, taskCardMergeMenuState(task.ID, menuStates))
 				} else {
-					<li
-						data-task-card-merge-options
-						data-task-card-merge-options-url={ fmt.Sprintf("/tasks/%s/card/merge-options?project_id=%s", task.ID, projectID) }
-						role="status"
-						aria-live="polite"
-					>
-						<span data-task-card-merge-options-label class="opacity-60">Merge options</span>
-						<span data-task-card-merge-options-loading-status class="hidden opacity-60"><span class="loading loading-spinner loading-xs" aria-hidden="true"></span> Loading Git actions...</span>
-						<span data-task-card-merge-options-error class="hidden text-error">Could not load Git actions.</span>
-						<button type="button" data-task-card-merge-options-retry class="hidden text-error text-left">Retry</button>
-					</li>
+					@taskstate.MergePlaceholder(task,projectID)
 				}
 }
 
 // TaskListMenuItems includes the separate card delete control in the sidebar menu.
 templ TaskListMenuItems(task models.Task) {
-    @TaskCardMenuItems(task, task.ProjectID, string(task.Category), "#task-list-groups", "none")
-    <li>
-        <button type="button" class="text-error" hx-delete={ fmt.Sprintf("/tasks/%s", task.ID) } hx-target="#task-list-groups" hx-swap="none">Delete</button>
-    </li>
+ @taskstate.ListMenu(task)
+}
+
+
+templ SwarmDetails(task models.Task) {
+	<details class="group mt-3 w-full rounded-xl border border-base-300 bg-base-200/45 text-xs shadow-inner overflow-hidden">
+		<summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 font-semibold text-base-content/80 transition-colors hover:bg-base-300/40 [&::-webkit-details-marker]:hidden" onclick="event.stopPropagation()">
+			<span>{ swarmSummary(task) }</span>
+			<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 text-base-content/50 transition-transform group-open:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+				<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
+			</svg>
+		</summary>
+		<div class="divide-y divide-base-300/70 border-t border-base-300/80">
+			for i, child := range task.SwarmChildren {
+				<div class="relative grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 min-w-0 hover:bg-base-100/45 transition-colors" onclick="event.stopPropagation()">
+					<div class="relative flex h-full min-h-7 items-center justify-center">
+						if i > 0 {
+							<span class="absolute -top-2 h-1/2 border-l border-base-content/20"></span>
+						}
+						if i < len(task.SwarmChildren)-1 {
+							<span class="absolute top-1/2 -bottom-2 border-l border-base-content/20"></span>
+						}
+						if child.Status == models.StatusCompleted {
+							<svg xmlns="http://www.w3.org/2000/svg" class={ "relative z-10 h-4 w-4", swarmStatusIndicatorClass(child.Status) } viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+								<path fill-rule="evenodd" d="M16.704 5.29a1 1 0 010 1.415l-7.25 7.25a1 1 0 01-1.415 0l-3.25-3.25a1 1 0 111.414-1.414l2.543 2.543 6.543-6.543a1 1 0 011.415 0z" clip-rule="evenodd"></path>
+							</svg>
+						} else {
+							<span class={ "relative z-10 h-3.5 w-3.5 rounded-full border-2 bg-base-200", swarmStatusIndicatorClass(child.Status), templ.KV("border-current", true), templ.KV("bg-current", child.Status == models.StatusRunning) } aria-hidden="true"></span>
+						}
+					</div>
+					<a href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?from=tasks", child.ID)) } hx-get={ fmt.Sprintf("/tasks/%s?from=tasks", child.ID) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="min-w-0 truncate text-sm font-semibold text-base-content/85 hover:text-primary hover:underline" >{ swarmChildDisplayTitle(child) }</a>
+					<div class="flex items-center gap-3 text-right text-sm font-medium shrink-0">
+						if child.WorktreeBranch != "" && (child.Status == models.StatusRunning || child.Status == models.StatusCompleted || child.Status == models.StatusFailed || child.Status == models.StatusBlocked) {
+							<a href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=changes&from=tasks", child.ID)) } hx-get={ fmt.Sprintf("/tasks/%s?tab=changes&from=tasks", child.ID) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="link link-primary no-underline hover:underline">Diff</a>
+							<a href={ templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=thread&from=tasks", child.ID)) } hx-get={ fmt.Sprintf("/tasks/%s?tab=thread&from=tasks", child.ID) } hx-target="#main-content" hx-swap="innerHTML" hx-push-url="true" class="link link-primary no-underline hover:underline">Logs</a>
+						} else {
+							<span class="text-base-content/55">{ swarmStatusText(child.Status, child.Category) }</span>
+						}
+					</div>
+				</div>
+			}
+		</div>
+	</details>
 }

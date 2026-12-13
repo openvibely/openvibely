@@ -689,6 +689,7 @@ type TaskStore interface {
 	ListActivePendingAdmissions(ctx context.Context) ([]ActiveTaskAdmission, error)
 	ListAutomationReusableTasks(ctx context.Context, projectID string, limit int) ([]models.Task, error)
 	ListBacklogByPriority(ctx context.Context, projectID string, priority int) ([]models.Task, error)
+	GetBoardTaskForProject(ctx context.Context, projectID, taskID string) (*models.Task, error)
 	ListBoardByProjectWithCategorySorts(ctx context.Context, projectID string, category string, backlogSort string, completedSort string) ([]models.Task, error)
 	ListBreadcrumbSelector(ctx context.Context, projectID string, search string, currentID string, scheduleOnly bool, limit int) ([]models.BreadcrumbSelectorItem, error)
 	ListByProject(ctx context.Context, projectID string, category string) ([]models.Task, error)
