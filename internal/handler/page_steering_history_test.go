@@ -117,3 +117,33 @@ func TestPageQueuedSteerIdleFallback(t *testing.T) {
 	require.Equal(t, "next", env.starts[1].Message)
 	require.Contains(t, env.starts[1].SystemContext, "Queued page context")
 }
+
+func TestPageQueuedSteerBetweenTurns(t *testing.T) {
+	ctx := t.Context()
+	env := setupPluginPages(t)
+	env.openPage(t, env.inA)
+	sendPageTest(t, env, env.inA, "first")
+	first := env.starts[0]
+	sendPageTest(t, env, env.inA, "next")
+	require.NoError(t, env.h.execRepo.Complete(ctx, first.ExecID, models.ExecCompleted, "done", "", 0, 0))
+	require.NoError(t, env.h.taskRepo.UpdateStatus(ctx, first.TaskID, models.StatusCompleted))
+
+	// Insert between completion and promotion without starting the asynchronous dispatcher.
+	waiting := &models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: first.ProjectID, TaskID: first.TaskID,
+		AgentConfigID: first.Agent.ID, Content: "adjust", Source: models.TaskOriginWeb, BindActiveTurn: true}
+	require.NoError(t, env.h.threadInputRepo.CreateQueued(ctx, waiting))
+	require.Empty(t, waiting.RunExecutionID)
+	env.h.startNextQueuedTurnAfter(ctx, first, "")
+	require.Len(t, env.starts, 2)
+	next := env.starts[1]
+	require.Equal(t, "next", next.Message)
+	pending, err := env.h.threadInputRepo.ListPendingForTask(ctx, first.TaskID)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.Equal(t, next.ExecID, pending[0].RunExecutionID)
+	endpoint := pluginQueuedSteerURL(env.inA.ID, env.projA.ID, pending[0])
+	rec := env.do(t, http.MethodPost, endpoint, "", map[string]string{"HX-Request": "true"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "Steering pending")
+	require.Len(t, env.starts, 2)
+}
