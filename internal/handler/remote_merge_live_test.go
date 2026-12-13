@@ -50,6 +50,16 @@ func testRemoteLiveMerge(t *testing.T, mode string) {
 	require.Eventually(t, func() bool { return owner.broadcaster.SubscriberCount() > 0 }, 5*time.Second, 20*time.Millisecond)
 	sid := savedServerID(t, caller)
 	taskID, projectID := remoteid.ID(sid, task.ID), remoteid.ID(sid, project.ID)
+	checkSummary := func(want string) {
+		t.Helper()
+		res := httptest.NewRecorder()
+		e.ServeHTTP(res, serversRequest(http.MethodGet, "/tasks/"+taskID+"/changes/summary?project_id="+projectID, nil))
+		require.Equal(t, http.StatusOK, res.Code)
+		var summary map[string]any
+		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &summary))
+		require.Equal(t, want, summary["worktree_summary"])
+	}
+	checkSummary("1 file(s) changed (+1)")
 	peer, err := caller.broadcaster.SubscribeProject(projectID)
 	require.NoError(t, err)
 	defer caller.broadcaster.Unsubscribe(peer)
@@ -81,6 +91,7 @@ func testRemoteLiveMerge(t *testing.T, mode string) {
 		}
 	}
 	own, forwarded := read(local), read(peer)
+	checkSummary("")
 	if mode == "0" {
 		header := res.Header().Get("HX-Trigger")
 		require.Regexp(t, `^[[:print:]]+$`, header)

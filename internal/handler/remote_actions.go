@@ -220,7 +220,7 @@ func init() {
 		if err != nil || task == nil {
 			return taskChangesWorktreeState{}, err
 		}
-		return h.resolveTaskChangesWorktreeState(ctx, task), nil
+		return h.taskChangesState(ctx, task, true), nil
 	})
 	registerAction("changes.file", func(h *Handler, ctx context.Context, a changesFileArgs) (string, authz.Permission, error) {
 		return viewTask(h, ctx, a.TaskID)

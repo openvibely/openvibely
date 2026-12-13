@@ -290,20 +290,20 @@ templ TaskWorkspaceScript() {
         });
         // A merge can invalidate composer or worktree HTML while its request is in flight.
         var actionRequests = new WeakMap();
-        var worktreeTargetVersion = 0;
+        var worktreeVersion = 0;
         on(root, 'htmx:beforeRequest', function(event) {
             var worktree = event.target.id === 'worktree-info-wrapper';
             if (worktree || event.target.id === 'composer-changes-action') {
                 actionRequests.set(event.detail.xhr, {
                     merge: lastMerge,
-                    targetVersion: worktree ? worktreeTargetVersion : null
+                    panelVersion: worktree ? worktreeVersion : null
                 });
             }
         });
         on(root, 'htmx:beforeSwap', function(event) {
             var request = actionRequests.get(event.detail.xhr);
             if (request && (request.merge !== lastMerge ||
-                (request.targetVersion !== null && request.targetVersion !== worktreeTargetVersion))) {
+                (request.panelVersion !== null && request.panelVersion !== worktreeVersion))) {
                 event.detail.shouldSwap = false;
                 return;
             }
@@ -319,11 +319,18 @@ templ TaskWorkspaceScript() {
             var target = panel?.querySelector('[data-worktree-target]');
             if (!target || typeof branch !== 'string' || target.textContent === branch) return;
             // Reconnect can change the target without a merge event. Only invalidate older panel HTML.
-            worktreeTargetVersion++;
+            worktreeVersion++;
             target.textContent = branch;
             target.parentElement.hidden = !branch;
             var dropdown = panel.querySelector('#merge-dropdown [role="button"]');
             if (dropdown) dropdown.textContent = 'Merge to ' + (branch || 'main');
+        }
+        function updateWorktreeStats(panel, value) {
+            var stats = panel?.querySelector('[data-worktree-file-summary]');
+            if (!stats || typeof value !== 'string' || stats.textContent === value) return;
+            worktreeVersion++;
+            stats.textContent = value;
+            stats.hidden = !value;
         }
         on(window, 'task-merged', function(event) {
             var data = event.detail;
@@ -336,11 +343,7 @@ templ TaskWorkspaceScript() {
             if (panel) {
                 panel.querySelectorAll('#merge-dropdown, [data-worktree-conflict-action]').forEach(action => action.remove());
                 updateWorktreeTarget(panel, data.merge.target_branch);
-                var stats = panel.querySelector('[data-worktree-file-summary]');
-                if (stats && (data.merge.method !== 'squash' || typeof data.merge.worktree_summary === 'string')) {
-                    stats.textContent = data.merge.worktree_summary || '';
-                    stats.hidden = !stats.textContent;
-                }
+                updateWorktreeStats(panel, data.merge.worktree_summary ?? (data.merge.method === 'squash' ? null : ''));
                 var badge = panel.querySelector('summary .badge');
                 if (badge) { panel.dataset.mergeStatus = 'merged'; badge.textContent = 'Merged'; badge.className = 'badge badge-sm badge-success'; }
             }
@@ -366,6 +369,7 @@ templ TaskWorkspaceScript() {
                 var wrapper = root.querySelector('#worktree-info-wrapper');
                 var info = wrapper?.querySelector('#worktree-info-panel');
                 updateWorktreeTarget(info, value.target_branch);
+                updateWorktreeStats(info, value.worktree_summary);
                 if (info && typeof value.merge_status === 'string' && info.dataset.mergeStatus !== value.merge_status) {
                     htmx.trigger(wrapper, 'worktree-info-refresh');
                 }
