@@ -44,23 +44,88 @@
         Object.assign(preview.style, {position: 'fixed', top: bounds.top + 'px', left: bounds.left + 'px',
             width: bounds.width + 'px', height: bounds.height + 'px', boxSizing: 'border-box',
             margin: '0', zIndex: '10', pointerEvents: 'none', visibility: 'visible',
-            overflowY: 'hidden', scrollbarGutter: 'auto', paddingLeft: style.paddingLeft,
+            overflowY: 'hidden', scrollbarGutter: 'auto', paddingTop: style.paddingTop,
+            paddingBottom: style.paddingBottom, paddingLeft: style.paddingLeft,
             paddingRight: (parseFloat(style.paddingRight) + scrollbar) + 'px'});
         document.body.appendChild(preview);
+        // The header fade belongs to the live transcript's parent, not its
+        // children. Carry its painted geometry into the detached preview.
+        const fadeStyle = getComputedStyle(messages.parentElement, '::after');
+        let fadePreview = null;
+        if (fadeStyle.content !== 'none' && fadeStyle.content !== 'normal') {
+            const hostBounds = messages.parentElement.getBoundingClientRect();
+            fadePreview = document.createElement('div');
+            fadePreview.setAttribute('data-thread-refresh-fade', 'true');
+            fadePreview.setAttribute('aria-hidden', 'true');
+            Object.assign(fadePreview.style, {position: 'fixed', pointerEvents: 'none', zIndex: '11',
+                top: (hostBounds.top + (parseFloat(fadeStyle.top) || 0)) + 'px',
+                left: (hostBounds.left + (parseFloat(fadeStyle.left) || 0)) + 'px',
+                width: fadeStyle.width, height: fadeStyle.height, background: fadeStyle.background});
+            document.body.appendChild(fadePreview);
+        }
         preview.scrollTop = messages.scrollTop;
-        let observer = null, timer = null;
+        // The rail is outside the transcript. Hold its painted state too, so
+        // the same-thread replacement does not expose its hydration gap.
+        const nav = messages.parentElement.querySelector(':scope > [data-prompt-navigation]');
+        const rail = nav?.querySelector('.ov-prompt-rail');
+        let railPreview = null;
+        if (nav?.checkVisibility({visibilityProperty: true}) && nav.dataset.rail === 'true' && rail) {
+            const rect = rail.getBoundingClientRect();
+            railPreview = nav.cloneNode(true);
+            railPreview.setAttribute('data-thread-rail-preview', 'true');
+            railPreview.removeAttribute('data-prompt-navigation');
+            railPreview.setAttribute('aria-hidden', 'true');
+            railPreview.inert = true;
+            railPreview.querySelector('.ov-prompt-preview')?.remove();
+            railPreview.querySelectorAll('[id], [aria-describedby]').forEach(node => {
+                node.removeAttribute('id'); node.removeAttribute('aria-describedby');
+            });
+            Object.assign(railPreview.style, {position: 'fixed', top: rect.top + 'px', left: rect.left + 'px',
+                bottom: 'auto', right: 'auto', width: rect.width + 'px', height: rect.height + 'px', zIndex: '25'});
+            const frozenRail = railPreview.querySelector('.ov-prompt-rail');
+            Object.assign(frozenRail.style, {top: '0', transform: 'none', pointerEvents: 'none'});
+            document.body.appendChild(railPreview);
+            frozenRail.scrollTop = rail.scrollTop;
+        }
+        let observer = null, timer = null, handoffFrame = null, replacementHost = null;
+        let replacementTranscript = null;
+        const handoffStyle = document.createElement('style');
+        // Opacity keeps the live transcript measurable (including rail visibility
+        // calculations) while ensuring only one copy of the text is painted.
+        handoffStyle.textContent = '[data-thread-transcript-handoff] { opacity: 0 !important; } [data-thread-rail-handoff] > [data-prompt-navigation] { visibility: hidden; }';
+        preview.appendChild(handoffStyle);
+        messages.setAttribute('data-thread-transcript-handoff', '');
         const cleanup = () => {
             observer?.disconnect();
             clearTimeout(timer);
             preview.remove();
+            fadePreview?.remove();
+            messages.removeAttribute('data-thread-transcript-handoff');
+            replacementTranscript?.removeAttribute('data-thread-transcript-handoff');
+            railPreview?.remove();
+            replacementHost?.removeAttribute('data-thread-rail-handoff');
+            cancelAnimationFrame(handoffFrame);
             document.removeEventListener('htmx:afterSwap', swapped, true);
             if (clearRefreshPreview === cleanup) clearRefreshPreview = null;
         };
         const swapped = event => {
             if (event.detail.xhr !== xhr || event.detail.target?.id !== 'main-content') return;
             const next = event.detail.target.querySelector('[data-chat-transcript]');
+            replacementTranscript = next;
+            next?.setAttribute('data-thread-transcript-handoff', '');
+            if (railPreview && next) {
+                replacementHost = next.parentElement;
+                replacementHost.setAttribute('data-thread-rail-handoff', '');
+            }
             const ready = () => {
-                if (!next?.isConnected || !next.hasAttribute('data-transcript-hydrating')) cleanup();
+                if (!next?.isConnected) { cleanup(); return; }
+                if (!next.hasAttribute('data-transcript-hydrating') && handoffFrame === null) {
+                    // The rail schedules positioning after the hydration mutation.
+                    // Let that frame finish before removing the visual handoff.
+                    handoffFrame = requestAnimationFrame(() => {
+                        handoffFrame = requestAnimationFrame(cleanup);
+                    });
+                }
             };
             if (next) {
                 observer = new MutationObserver(ready);
@@ -83,7 +148,8 @@
 
 
     window.openVibelyDisplayedURL = function () {
-        return pending?.cached ? new URL(activeURL, location.href).href : location.href;
+        if (pending?.cached) return new URL(activeURL, location.href).href;
+        return document.querySelector('#main-content > [data-page-load-error]')?.dataset.pageLoadError || location.href;
     };
     window.updateCachedThreadNavigationURL = function (url) {
         if (!pending?.cached) return false;
@@ -156,6 +222,7 @@
         const id = key(activeURL);
         const thread = transcript(main);
         if (!id || !thread) return;
+        if (thread.querySelector('[data-prompt-history]')) { entries.delete(id); return; }
         // Attachment selections and unresolved input controls have independent
         // lifetimes. Let their normal server/draft restoration handle navigation.
         if (Array.from(main.querySelectorAll('input[type="file"]')).some(input => input.files?.length)) return;
@@ -292,6 +359,13 @@
             runKeys: sources.filter(source => source.liveKey).map(source => source.liveKey) });
         forgetExpired();
     }
+    // The earlier-messages loader records its idle/busy state on the live node.
+    function withoutRuntimeState(node) {
+        if (!node.matches('[data-earlier-loader]') || !node.hasAttribute('data-loading')) return node.outerHTML;
+        const clone = node.cloneNode(true);
+        clone.removeAttribute('data-loading');
+        return clone.outerHTML;
+    }
     function releaseHistorySnapshot() {
         if (historySnapshot) historySnapshot.remove();
         historySnapshot = null;
@@ -338,7 +412,7 @@
         forgetExpired();
         const entry = id && entries.get(id);
         pending = { xhr: detail.xhr, url: url, mutation: mutation, cached: false, source: detail.elt, pushURL: detail.elt?.getAttribute('hx-push-url') ?? null };
-        if (!entry || key(activeURL) === id) return;
+        if (detail.elt?.dataset?.settingsReturn || !entry || key(activeURL) === id) return;
         // Non-thread tabs return a lazy shell; ask for the embedded transcript so
         // the refresh never replaces the preview with a loading placeholder.
         if (new URL(url, location.href).pathname.startsWith('/tasks/')) {
@@ -397,14 +471,53 @@
             entries.clear();
         }
     }, true);
+    function preserveComposers(detail, next, root) {
+        // Keep the live draft, attachment controls and their handlers. Queue and
+        // active-turn controls belong to the server and must still be refreshed.
+        const composers = [];
+        composerRefreshes.set(detail.xhr, composers);
+        next.content.querySelectorAll('form[id][data-attachment-state-key], #chat-form, #task-thread-form').forEach(form => {
+            const id = form.id;
+            const live = document.getElementById(id);
+            if (form.dataset.attachmentStateKey === '') return;
+            if (!live || !root.contains(live) || live.dataset.attachmentStateKey !== form.dataset.attachmentStateKey ||
+                live.getAttribute('hx-post') !== form.getAttribute('hx-post')) return;
+            form.setAttribute('hx-preserve', 'true');
+            // Preserve the composer as one subtree. Preserving a child as well
+            // makes HTMX pull it out of the retained form and lose its slot.
+            form.querySelectorAll('[hx-preserve], [data-hx-preserve]').forEach(el => {
+                el.removeAttribute('hx-preserve');
+                el.removeAttribute('data-hx-preserve');
+            });
+            composers.push({
+                form: live,
+                regions: ['pending-thread-inputs', id + '-primary-action'].map(regionID => ({
+                    id: regionID, html: form.querySelector('#' + regionID)?.outerHTML
+                })),
+                turn: form.querySelector('input[name="expected_turn_id"]')?.cloneNode(true)
+            });
+        });
+    }
     document.addEventListener('htmx:beforeSwap', function (event) {
         const detail = event.detail;
         if (detail.target?.matches?.('#main-content, #thread-content, #task-thread-view, #chat-page-root, [data-chat-transcript]')) clearRefreshPreview?.();
         if (detail._ovCachedPreview || detail.target?.id !== 'main-content') return;
         if (!pending || pending.xhr !== detail.xhr) return;
+        if (pending.source?.dataset?.settingsReturn && detail.shouldSwap && detail.xhr.status === 200) {
+            const retained = detail.target.querySelector('#settings-retained-workspace');
+            if (!retained?.querySelector('form[data-attachment-state-key], [data-execution-pair]')) return;
+            const next = document.createElement('template');
+            next.innerHTML = detail.serverResponse;
+            // Completed rows can have changed while the page was hidden.
+            next.content.querySelectorAll('[data-execution-pair][hx-preserve]').forEach(row => row.removeAttribute('hx-preserve'));
+            preserveComposers(detail, next, retained);
+            detail.serverResponse = next.innerHTML;
+            return;
+        }
         if (!pending.cached) return;
         if (detail.xhr.status < 200 || detail.xhr.status >= 300) {
             entries.delete(key(pending.url));
+            if (detail._ovPageLoadError) return;
             // A deleted/inaccessible thread must not stay visible from cache.
             detail.shouldSwap = true;
             detail.serverResponse = '<p role="alert">This thread could not be refreshed. Please reload or choose another thread.</p>';
@@ -469,7 +582,7 @@
                 if (child.matches('[data-execution-pair]')) {
                     return child.id === old.id && child.getAttribute('hx-preserve') === 'true';
                 }
-                return child.outerHTML === old.outerHTML;
+                return child.outerHTML === withoutRuntimeState(old);
             });
             if (unchanged) {
                 preservedScrolls.set(detail.xhr, {messages: currentMessages, top: currentMessages.scrollTop});
@@ -480,29 +593,7 @@
         if (nextMessages?.hasAttribute('data-transcript-hydrating') && nextMessages.getAttribute('hx-preserve') !== 'true') {
             holdRefreshPreview(currentMessages, detail.xhr);
         }
-        // Keep the live draft, attachment controls and their handlers. Queue and
-        // active-turn controls belong to the server and must still be refreshed.
-        const composers = [];
-        composerRefreshes.set(detail.xhr, composers);
-        ['chat-form', 'task-thread-form'].forEach(id => {
-            const form = next.content.querySelector('#' + id);
-            const live = document.getElementById(id);
-            if (!form || !live) return;
-            form.setAttribute('hx-preserve', 'true');
-            // Preserve the composer as one subtree. Preserving a child as well
-            // makes HTMX pull it out of the retained form and lose its slot.
-            form.querySelectorAll('[hx-preserve], [data-hx-preserve]').forEach(el => {
-                el.removeAttribute('hx-preserve');
-                el.removeAttribute('data-hx-preserve');
-            });
-            composers.push({
-                form: live,
-                regions: ['pending-thread-inputs', id + '-primary-action'].map(regionID => ({
-                    id: regionID, html: form.querySelector('#' + regionID)?.outerHTML
-                })),
-                turn: form.querySelector('input[name="expected_turn_id"]')?.cloneNode(true)
-            });
-        });
+        preserveComposers(detail, next, currentRoot);
         detail.serverResponse = next.innerHTML;
     }, true);
     document.addEventListener('htmx:afterSwap', function (event) {
@@ -534,6 +625,8 @@
             composerRefreshes.delete(event.detail.xhr);
             composers.forEach(update => {
                 if (!update.form.isConnected) return;
+                const handoff = update.form.querySelector('[data-task-server-switch]');
+                if (handoff) handoff._followingMove = false;
                 update.regions.forEach(region => {
                     const target = update.form.querySelector('#' + region.id);
                     if (target && region.html) {
@@ -562,6 +655,10 @@
         setTimeout(function () {
             if (pending || !snapshot || historySnapshot !== snapshot) return;
             const main = document.getElementById('main-content');
+            if (main.querySelector('[data-page-load-error]')) {
+                releaseHistorySnapshot();
+                return;
+            }
             const rollback = { target: main, xhr: xhr, serverResponse: snapshot.innerHTML, shouldSwap: true, _ovCachedPreview: true };
             if (htmx.trigger(main, 'htmx:beforeSwap', rollback) && rollback.shouldSwap) {
                 htmx.swap(main, snapshot.innerHTML, { swapStyle: 'innerHTML', settleDelay: 0 }, { eventInfo: rollback });

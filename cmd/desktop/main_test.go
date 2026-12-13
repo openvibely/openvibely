@@ -18,6 +18,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/config"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/internal/update"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -75,6 +76,19 @@ func TestEnsureDesktopPATHMakesGoLocatable(t *testing.T) {
 		t.Fatalf("after EnsureDesktopPATH, expected `go` to be locatable; PATH=%q err=%v", os.Getenv("PATH"), err)
 	} else if found != fakeGo {
 		t.Fatalf("expected fake go at %q, got %q", fakeGo, found)
+	}
+}
+
+func TestDesktopLinuxOptionsMatchDesktopEntryID(t *testing.T) {
+	opts := desktopLinuxOptions()
+	if opts.ApplicationID != "com.openvibely.desktop" {
+		t.Fatalf("ApplicationID = %q, want com.openvibely.desktop (must match the .desktop filename and icon name or the Ubuntu/GNOME dock shows a generic gear)", opts.ApplicationID)
+	}
+	if opts.ProgramName != opts.ApplicationID {
+		t.Fatalf("ProgramName = %q, want %q so the Wayland app_id matches the desktop entry", opts.ProgramName, opts.ApplicationID)
+	}
+	if desktopAppID != opts.ApplicationID {
+		t.Fatalf("desktopAppID = %q, want %q", desktopAppID, opts.ApplicationID)
 	}
 }
 
@@ -251,6 +265,17 @@ func TestDesktopStartupServesDocumentWithoutRedirect(t *testing.T) {
 			t.Errorf("startup document missing %s", marker)
 		}
 	}
+	// Startup reserves the built-in provider independently of guest access.
+	store := teststores.OpenBackend(t, filepath.Join(root, "test.db"), nil)
+	defer store.Close()
+	providers, err := store.Stores().LLMConfigs.ListProviderConnections(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(providers) != 1 || !providers[0].Builtin || providers[0].Guest || providers[0].PresetSlug != "openvibely" {
+		t.Fatalf("expected one built-in OpenVibely provider with guest access disabled: %+v", providers)
+	}
+
 }
 
 func TestDesktopWindowProxiesEphemeralBackendWithPersistentStorage(t *testing.T) {

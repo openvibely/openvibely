@@ -349,6 +349,8 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 				if preservedExecIDs == nil {
 					data-transcript-hydrating="true"
 				}
+				data-prompt-project-id={ task.ProjectID }
+                data-prompt-instance-id={ threadSurface(ctx).InstanceID }
 				data-window-limit={ fmt.Sprintf("%d", windowLimit) }
 				data-earlier-url-base={ threadEndpoint(ctx, task, "", fmt.Sprintf("limit=%d", windowLimit)) }
 				data-scroll-intent-scope={ task.ID }
@@ -380,6 +382,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 			Agents:                 agents,
 			ShowModelSelector:      true,
 			ShowChangesSummary:     threadProjectID(ctx) == "",
+ AllowTaskServerMove: threadProjectID(ctx) == "" && task.SwarmRole == "" && task.ParentTaskID == nil,
 			TaskID:                 task.ID,
 			ProjectID:              task.ProjectID,
 			IsRunning:              TaskThreadHasActiveComposerStopState(task, executions),
@@ -516,7 +519,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 
 				if (Object.prototype.hasOwnProperty.call(window._taskThreadDrafts, key)) {
 					var restoreValue = window._taskThreadDrafts[key];
-					if (textarea.value !== restoreValue) textarea.value = restoreValue;
+					if (textarea.value !== restoreValue) { textarea.value = restoreValue; if (window.syncChatComposerHeight) window.syncChatComposerHeight(textarea); }
 				}
 				// DOM properties are not copied into HTMX's history cache, unlike data attributes.
 				textarea._taskDraftValue = textarea.value;
@@ -1144,7 +1147,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							queuedRow.setAttribute('data-input-mode', 'queued');						queuedRow.setAttribute('data-tooltip-disabled', '');
 						var preview = document.createElement('div');
 						preview.className = 'min-w-0 flex-1 truncate';
-						preview.textContent = data.message || '';
+						window.setPendingInputPreview(preview, data.message);
 						preview.setAttribute('data-pending-input-content', '');
 						var actionWrap = document.createElement('div');
 						actionWrap.className = 'ml-auto flex shrink-0 items-center gap-2';
@@ -1195,7 +1198,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							content.innerHTML = '<div class="text-xs font-semibold opacity-70">Steering pending</div>';
 							var preview = document.createElement('div');
 							preview.className = 'truncate';
-							preview.textContent = data.message || '';
+							window.setPendingInputPreview(preview, data.message);
 						preview.setAttribute('data-pending-input-content', '');
 							content.appendChild(preview);
 							var actionWrap = document.createElement('div');
@@ -1233,6 +1236,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							attempt = attempt || 0;
 							if (!currentTaskThreadView()) return;
 							var messages = document.getElementById('task-thread-messages');
+                            if (messages && messages.hasAttribute('data-prompt-history')) { refreshThreadComposerAction(); return; }
 							if (!data || data.task_id !== taskId || !data.exec_id) return;
 							if (!messages) {
 								rememberPendingExecutionEvent(data);

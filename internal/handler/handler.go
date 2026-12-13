@@ -29,6 +29,13 @@ import (
 )
 
 type Handler struct {
+	providerCatalogFetch       func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error)
+	providerRefreshMu          sync.Mutex
+	providerCatalogChanged     chan struct{}
+	providerCatalogRevision    string
+	providerRefresh            map[string]time.Time
+	providerRefreshPending     map[string]bool
+	providerRefreshDone        map[string]chan struct{}
 	remotePluginHandles        sync.Map
 	pagePlugins                *pageplugins.Manager
 	diffChunks                 diffChunkCache
@@ -136,6 +143,10 @@ type Handler struct {
 	desktopInvitationBaseURL   string
 	desktopMode                bool
 	remoteSessions             remoteSessions
+	remoteProjectCopyMu        sync.Mutex
+	taskMoveMu                 sync.Mutex
+	savedServersMu             sync.Mutex
+	managedAccountClient       *http.Client
 	remoteExecutor             *remote.Executor
 	localBackend               LocalBackendController
 	localServicesAllowed       func() bool
@@ -351,6 +362,7 @@ func New(
 		oauthIdentityResolver:  service.ResolveAnthropicOAuthIdentity,
 		openAIIdentityResolver: service.ResolveVerifiedOpenAIOAuthIdentity,
 	}
+	h.SetUsageAnalyticsService(usageAnalyticsSvc)
 	if llmSvc != nil {
 		llmSvc.SetSkillInstallationPrompt(h.requestSkillInstallation, h.completeSkillInstallationContinuation)
 	}
@@ -399,12 +411,15 @@ func (h *Handler) SetUsageRepo(repo persistence.UsageStore) {
 		h.llmSvc.SetUsageRepo(repo)
 	}
 	if h.usageAnalyticsSvc == nil && repo != nil {
-		h.usageAnalyticsSvc = service.NewUsageAnalyticsService(repo, h.llmConfigRepo)
+		h.SetUsageAnalyticsService(service.NewUsageAnalyticsService(repo, h.llmConfigRepo))
 	}
 }
 
 func (h *Handler) SetUsageAnalyticsService(svc *service.UsageAnalyticsService) {
 	h.usageAnalyticsSvc = svc
+	if svc != nil {
+		svc.SetManagedAccountUsageFetcher(h.managedAccountUsage)
+	}
 }
 
 func (h *Handler) SetTaskGoalService(svc *service.TaskGoalService) {
@@ -638,6 +653,7 @@ func (h *Handler) SetRemote(hub *remote.Hub, executor *remote.Executor) {
 	if hub != nil {
 		hub.Client = h.remoteSessions.httpClient()
 		hub.OnChange = h.remoteSessions.serverChanged
+		hub.OnProjectionChange = h.remoteSessions.serverChanged
 		hub.OnProjects = h.remoteSessions.projectsChanged
 		hub.OnProjectChanges = h.remoteSessions.projectDelta
 	}
@@ -802,9 +818,9 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 		}
 	})
 	// Resolve the virtual workspace to the item owner before enforcing project consistency.
-	e.Use(h.remoteRouting)
-	e.Use(h.allProjectsScope)
-	e.Use(h.projectAccessBoundary, h.taskProjectBoundary, h.threadInputProjectBoundary)
+	e.Use(h.taskMoveLocation, h.remoteRouting)
+	e.Use(h.prepareNewTaskDestination, h.allProjectsScope)
+	e.Use(h.projectAccessBoundary, h.taskProjectBoundary, h.threadInputProjectBoundary, h.taskMoveBoundary)
 	e.GET("/files", h.ListFilesPanel)
 	e.GET("/files/:id", h.GeneratedFileContent)
 	e.POST("/files/:id", h.saveDesktopFile(h.GeneratedFileContent))
@@ -945,6 +961,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/tasks/:taskId/thread", h.TaskThreadSend)
 	e.POST("/tasks/:taskId/thread/model", h.TaskThreadSelectModel)
 	e.GET("/tasks/:taskId/thread/model", h.TaskThreadModelEffort)
+	e.GET("/conversation/model-options", h.ConversationModelOptions)
 	e.GET("/conversation/model-settings", h.ConversationModelSettings)
 	e.POST("/conversation/model-settings", h.ConversationModelSettings)
 	e.POST("/tasks/:taskId/thread/steer", h.TaskThreadSteer)
@@ -1042,7 +1059,18 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/servers/:id/disconnect", h.DisconnectServer)
 	e.GET("/servers/:id/sso", h.ServerSSOStart)
 
-	e.GET("/models", h.ListModels)
+	e.GET("/models", h.ListProviders) // Old bookmarks now open provider management.
+	e.GET("/providers", h.ListProviders)
+	e.POST("/providers", h.CreateProvider)
+	e.GET("/providers/:id/settings", h.GetProviderSettings)
+	e.GET("/providers/:id/reconnect", h.ProviderReconnectModal)
+	e.POST("/providers/:id/settings", h.SaveProviderSettings)
+	e.POST("/providers/:id/refresh", h.RefreshProvider)
+	e.POST("/providers/:id/rename", h.RenameProvider)
+	e.POST("/providers/:id/remove", h.DeleteProvider)
+	e.POST("/providers/:id/api-key", h.UpdateProviderKey)
+	e.POST("/providers/:id/oauth", h.SaveProviderOAuth)
+	e.POST("/providers/:id/default", h.SetProviderDefault)
 	e.POST("/models", h.CreateModel)
 	e.GET("/models/:id/edit-details", h.GetModelEditDetails)
 	e.GET("/models/openai-compatible/available", h.ListOpenAICompatibleAvailableModels)

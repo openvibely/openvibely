@@ -11,13 +11,23 @@ import (
 	"github.com/openvibely/openvibely/internal/httpretry"
 )
 
-// A refused request has not consumed the key. Keep the same turn and key while
-// waiting, so completed tool calls are never repeated to recover model credit.
+// Only an explicit false overrides the shared HTTP retry policy. Missing, null,
+// or malformed fields must not turn a temporary gateway failure into a refusal.
+func managedInferenceRetryRefused(body []byte) bool {
+	var failure struct {
+		Error struct {
+			Retryable *bool `json:"retryable"`
+		} `json:"error"`
+	}
+	return json.Unmarshal(body, &failure) == nil && failure.Error.Retryable != nil && !*failure.Error.Retryable
+}
+
+// Retry temporary concurrency refusals after the provider-directed delay.
+// Credit failures return immediately through the normal HTTP error path.
 func (c *Client) doCompletionsRequest(ctx context.Context, endpoint string, build func() (*http.Request, error), opts *CompletionsOptions) (*http.Response, error) {
-	notified := false
 	for {
 		resp, err := c.doWithOAuthRecovery(ctx, endpoint, c.oauthUnauthorizedHandler != nil, build)
-		if err != nil || !opts.ManagedInference || (resp.StatusCode != 402 && resp.StatusCode != 429) {
+		if err != nil || !opts.ManagedInference || resp.StatusCode != http.StatusTooManyRequests {
 			return resp, err
 		}
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -28,32 +38,19 @@ func (c *Client) doCompletionsRequest(ctx context.Context, endpoint string, buil
 		resp.Body = io.NopCloser(bytes.NewReader(body))
 		var failure struct {
 			Error struct {
-				Code      string
 				Retryable bool
 			}
 		}
 		if json.Unmarshal(body, &failure) != nil {
 			return resp, nil
 		}
-		delay := 15 * time.Second
-		switch {
-		case resp.StatusCode == 402 && failure.Error.Code == "insufficient_allowance":
-			if !notified && opts.OnCreditWait != nil {
-				opts.OnCreditWait()
-				notified = true
-			}
-		case resp.StatusCode == 429 && failure.Error.Retryable:
-			delay = httpretry.Backoff(0, resp, time.Second)
-		default:
+		if !failure.Error.Retryable {
 			return resp, nil
 		}
+		delay := httpretry.Backoff(0, resp, time.Second)
 		resp.Body.Close()
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, ctx.Err()
-		case <-timer.C:
+		if err := httpretry.Wait(ctx, delay); err != nil {
+			return nil, err
 		}
 	}
 }

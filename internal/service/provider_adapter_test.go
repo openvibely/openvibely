@@ -1085,6 +1085,22 @@ func TestNativeCheckpointFailureSummarizesOriginalTranscript(t *testing.T) {
 	}
 }
 
+func TestAstraDefaultCompactionBudget(t *testing.T) {
+	for _, model := range []string{"gpt-6-astra", "gpt-6.2-astra", "gpt-6.3-astra"} {
+		t.Run(model, func(t *testing.T) {
+			agent := models.LLMConfig{Provider: models.ProviderOpenAI, Model: model}
+			budget := requestBudgetForAgent(agent)
+			if budget.ReservedOutputTokens != 16384 || budget.SafeInputLimit != 244800 {
+				t.Fatalf("unexpected Astra default budget: %+v", budget)
+			}
+			budget.NativeStateTokens = 144524
+			if historyNeedsCompaction(budget, budget.SafeInputLimit) {
+				t.Fatal("restored 144524-token context triggered premature compaction")
+			}
+		})
+	}
+}
+
 func TestProviderContextCompactionLimits_TriggerMathAndConfiguredClamp(t *testing.T) {
 	openAILimits := compactionLimitsForAgent(models.LLMConfig{Provider: models.ProviderOpenAI, Model: "gpt-5.3-codex"})
 	if openAILimits.ContextWindow != 272000 || openAILimits.AutoLimit != 244800 {

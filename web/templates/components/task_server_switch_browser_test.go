@@ -1,0 +1,485 @@
+package components
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/web/static"
+)
+
+func TestBrowserFunctional_TaskServerSwitchSingleSend(t *testing.T) {
+	for _, accepted := range []bool{false, true} {
+		t.Run(fmt.Sprint(accepted), func(t *testing.T) {
+			chrome := testChromePath(t)
+			var content bytes.Buffer
+			if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ProjectID: "local-project", AllowTaskServerMove: true, ShowModelSelector: true}).Render(context.Background(), &content); err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script>
+sessionStorage.clear();let calls=[];
+window.fetch=async(url,options)=>{
+ calls.push(url);
+ if(options?.method==='POST')throw Error('composer must not make setup/move/send requests');
+ if(url==='/ui/project-catalog')return {ok:true,text:async()=>'<select data-project-catalog-servers><option value="cloud">Cloud</option></select>'};
+ if(url.startsWith('/ui/model-favorites'))return new Response('{}');
+ if(url.startsWith('/conversation/model-settings'))return new Response(JSON.stringify({agent_id:'default',reasoning_effort:'',service_tier:''}));
+ if(url.startsWith('/conversation/model-options?'))return new Response('<li data-value="default">Auto</li><li data-value="cloud-model">Cloud model</li>');
+ throw Error('unexpected endpoint '+url);
+};
+</script><div id="messages" style="height:100px;overflow:auto"><div style="height:2000px">Existing conversation</div></div>`+content.String())
+				fmt.Fprintf(w, `<script>
+setTimeout(async()=>{try{
+ const wait=async(fn)=>{for(let i=0;i<150;i++){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('timeout')};
+ const root=document.querySelector('[data-task-server-switch]'),form=root.closest('form'),input=form.querySelector('textarea'),button=form.querySelector('[data-composer-server]');
+ await wait(()=>root.dataset.loaded==='true');await document.querySelector('.chat-model-select')._ovModelState.ready;
+ if(document.querySelector('dialog, [data-copy-open], [data-move-open]'))throw Error('extra controls');
+ input.value='Keep my prompt';input.dispatchEvent(new Event('input',{bubbles:true}));
+ button.dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'cloud'}}));
+ await wait(()=>form.dataset.destinationModelsPending==='false');
+ const data=new FormData(form);if(data.get('server_id')!=='cloud'||data.get('message')!=='Keep my prompt')throw Error('Send is missing selected server or prompt');
+ const before=new CustomEvent('htmx:beforeRequest',{bubbles:true,cancelable:true,detail:{elt:form,xhr:{}}});form.dispatchEvent(before);
+ if(before.defaultPrevented)throw Error('normal Send intercepted');
+ form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,successful:false,xhr:{status:503,getResponseHeader:()=>null}}}));
+ if(input.value!=='Keep my prompt')throw Error('failed Send lost draft');
+ const saved=JSON.parse(sessionStorage.getItem('ov.task-handoff.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'));if(saved.destination!=='cloud'||saved.message!=='Keep my prompt')throw Error('retry state not saved');
+ const messages=document.getElementById('messages');messages.scrollTop=200;
+ let navigations=0;
+ window.openVibelyNavigate=url=>{
+  if(++navigations>1)return Promise.resolve();
+  if(url!='/tasks/r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?tab=chat')throw Error('wrong destination URL');
+  if(!messages.textContent.includes('Existing conversation'))throw Error('conversation cleared before navigation');
+  if(window._taskThreadDrafts['task-thread-draft-r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']!==(%t?'':'Keep my prompt'))throw Error('wrong destination draft');
+  window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}));
+  document.body.dispatchEvent(new CustomEvent('htmx:afterRequest',{detail:{xhr:{getResponseHeader:key=>key==='X-Task-Location'?url:null}}}));
+  messages.scrollTop=0;document.body.dispatchEvent(new CustomEvent('htmx:afterSwap'));
+  if(messages.scrollTop!==200)throw Error('scroll lost');
+  document.body.dataset.testResult='pass';return Promise.resolve();
+ };
+ form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,successful:true,xhr:{status:200,responseText:'',getResponseHeader:key=>key==='X-Task-Handoff-URL'?'/tasks/r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?tab=chat':key==='X-Task-Handoff-Accepted'?%q:null}}}));
+ if(navigations!==1)throw Error('duplicate navigation');
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}},100);
+</script>`, accepted, fmt.Sprint(accepted))
+			}))
+			defer server.Close()
+			runHeadlessChromeCDPFixture(t, chrome, server.URL, "single Send handoff", 1200, 900, 10*time.Second)
+		})
+	}
+}
+
+func TestBrowserFunctional_TaskServerPickerAfterCreation(t *testing.T) {
+	chrome := testChromePath(t)
+	var content bytes.Buffer
+	if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: "created", ProjectID: "local-project", AllowTaskServerMove: true, ShowModelSelector: true}).Render(context.Background(), &content); err != nil {
+		t.Fatal(err)
+	}
+	var initial bytes.Buffer
+	if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/create", TargetID: "main-content", DiscardDraftOnLeave: true}).Render(context.Background(), &initial); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/create" || r.URL.Path == "/poll" {
+			if r.URL.Path == "/create" {
+				w.Header().Set("HX-Retarget", "#main-content")
+				w.Header().Set("HX-Reswap", "innerHTML")
+			}
+			fmt.Fprint(w, `<div id="task-thread-view">`+content.String()+`</div>`)
+			return
+		}
+		fmt.Fprintf(w, `<!doctype html><body data-test-result="pending" hx-ext="morph"><script src="/static/vendor/htmx.min.js"></script><script src="%s"></script><script>
+window.fetch=async(url)=>{
+ if(url==='/ui/project-catalog')return new Response('<select data-project-catalog-servers><option value="cloud">Cloud</option></select>');
+ if(url.startsWith('/ui/model-favorites'))return new Response('{}');
+ if(url.startsWith('/conversation/model-settings'))return new Response(JSON.stringify({agent_id:'default',reasoning_effort:'',service_tier:''}));
+ return new Response('');
+};
+</script><main id="main-content">%s</main><div id="messages"></div><script>
+setTimeout(async()=>{try{
+ const wait=async(fn)=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,20));}throw Error('timeout '+fn)};
+ document.getElementById('message').value='Start task';
+ document.getElementById('task-thread-form').requestSubmit();
+ await wait(()=>document.querySelector('[data-task-server-switch]')?.dataset.loaded==='true');
+ const button=document.querySelector('[data-composer-server]');
+ if(button.querySelector('.chat-custom-select-label').textContent!=='Local')throw Error('incorrect local label: '+button.textContent);
+ if(!button.parentElement.querySelector('[data-value="cloud"]'))throw Error('missing remote');
+ await htmx.ajax('GET','/poll',{target:'#task-thread-view',swap:'morph:outerHTML'});
+ await new Promise(r=>setTimeout(r,100));
+ if(button.querySelector('.chat-custom-select-label').textContent!=='Local')throw Error('poll reset label: '+button.textContent);
+ if(!button.parentElement.querySelector('[data-value="cloud"]'))throw Error('poll lost remote');
+ button.dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'cloud'}}));
+ await wait(()=>document.getElementById('task-thread-form').dataset.destinationModelsPending==='false');
+ await htmx.ajax('GET','/poll',{target:'#task-thread-view',swap:'morph:outerHTML'});
+ await new Promise(r=>setTimeout(r,100));
+ const form=document.getElementById('task-thread-form');
+ if(form.querySelector('[data-composer-server]')!==button)throw Error('poll replaced picker');
+ if(button.querySelector('.chat-custom-select-label').textContent!=='Cloud')throw Error('poll lost selected destination');
+ if(new FormData(form).get('server_id')!=='cloud')throw Error('poll reset submitted server');
+ button.dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'local'}}));
+ if(new FormData(form).get('server_id')!=='local')throw Error('picker stopped handling selection');
+ await htmx.ajax('GET','/create',{target:'#main-content',swap:'innerHTML'});
+ await wait(()=>document.querySelector('[data-task-server-switch]')?.dataset.loaded==='true');
+ const reopened=document.getElementById('task-thread-form');
+ if(reopened===form)throw Error('navigation did not replace form');
+ reopened.querySelector('[data-composer-server]').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'cloud'}}));
+ if(new FormData(reopened).get('server_id')!=='cloud')throw Error('navigation retained stale picker handlers');
+
+
+ document.body.dataset.testResult='pass';
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}},100);
+</script>`, static.URL("vendor/idiomorph-ext.min.js"), initial.String())
+	}))
+	defer server.Close()
+	runHeadlessChromeCDPFixture(t, chrome, server.URL, "picker after creation", 1200, 900, 10*time.Second)
+}
+
+func TestBrowserFunctional_TaskServerMoveOtherWindow(t *testing.T) {
+	for _, mode := range []string{"event", "poll", "source-retired"} {
+		t.Run(mode, func(t *testing.T) {
+			chrome := testChromePath(t)
+			const id = "494a8c18085c05111292205cc86e1aa1"
+			const oldID = "r-713d761760b93621-" + id
+			var content bytes.Buffer
+			if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: oldID, ProjectID: "r-713d761760b93621-project", AllowTaskServerMove: true}).Render(context.Background(), &content); err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script>window.fetch=async()=>new Response('<select data-project-catalog-servers></select>');</script><div id="messages"></div>`+content.String())
+				fmt.Fprintf(w, `<script>
+(async()=>{try{
+ const root=document.querySelector('[data-task-server-switch]'),input=root.closest('form').querySelector('textarea');
+ input.value='unsent draft';let navigations=0;
+ const clipboard=new DataTransfer();clipboard.setData('text/plain','x'.repeat(6000));
+ input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clipboard}));
+ const pasteKey='openvibely-task-thread-attachments-'+root.dataset.taskId.replace(/^r-[a-f0-9]{16}-/,'')+'-pasted-text';
+ window.openVibelyNavigate=url=>{
+  if(url!='/tasks/%s?tab=chat')throw Error('wrong destination');
+  if(window._taskThreadDrafts['task-thread-draft-%s']!=='unsent draft')throw Error('lost draft');
+  const pastes=window._ovPasteDrafts[pasteKey];
+  if(pastes?.length!==1||pastes[0].text!=='x'.repeat(6000))throw Error('lost pasted text');
+  if(JSON.parse(sessionStorage.getItem(pasteKey))[0].text!==pastes[0].text)throw Error('pasted text not persisted');
+  navigations++;return Promise.resolve();
+ };
+ const mode=%q;
+ const recovered=()=>document.body.dispatchEvent(new CustomEvent('htmx:afterRequest',{detail:{xhr:{getResponseHeader:key=>key==='X-Task-Location'?'/tasks/'+root.dataset.taskId.replace(/^r-[a-f0-9]{16}-/,'')+'?tab=chat':null}}}));
+ window.htmx={ajax:(method,url,options)=>{
+  if(method!=='GET'||url!='/tasks/'+root.dataset.taskId+'/detail-status'||options.swap!=='none')throw Error('unexpected recovery request');
+  recovered();return Promise.resolve();
+ }};
+ const emit=()=>{
+  if(mode==='source-retired'){window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:root.dataset.taskId}}));return;}
+  if(mode==='event')window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'%s'}}));
+  else document.body.dispatchEvent(new CustomEvent('htmx:afterRequest',{detail:{xhr:{getResponseHeader:key=>key==='X-Task-Location'?'/tasks/%s?tab=chat':null}}}));
+ };
+ window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}));
+ if(navigations)throw Error('unrelated task navigated');
+ root._handoffInFlight=true;emit();if(navigations)throw Error('interrupted sending window');
+ root._handoffInFlight=false;
+ const retained=document.createElement('div');
+ retained.id='settings-retained-workspace';retained.hidden=true;
+ const composer=root.closest('form');composer.before(retained);retained.append(composer);
+ emit();if(navigations||root._followingMove)throw Error('hidden task displaced Settings');
+ retained.replaceWith(composer);
+ const navigate=window.openVibelyNavigate,warnings=[];
+ window.showToast=message=>warnings.push(message);
+ window.openVibelyNavigate=()=>Promise.reject(new DOMException('superseded','AbortError'));
+ emit();await Promise.resolve();
+ if(warnings.length)throw Error('cancelled navigation warned');
+ window.openVibelyNavigate=()=>Promise.reject(new Error('offline'));
+ emit();await Promise.resolve();
+ if(warnings.length!==1)throw Error('missing navigation failure warning');
+ window.openVibelyNavigate=navigate;
+ emit();emit();
+ if(navigations!==1)throw Error('expected one navigation, got '+navigations);
+ document.body.dataset.testResult='pass';
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack;}})();
+</script>`, id, id, mode, id, id)
+			}))
+			defer server.Close()
+			runHeadlessChromeCDPFixture(t, chrome, server.URL, "other window move", 1200, 900, 10*time.Second)
+		})
+	}
+}
+
+func TestBrowserFunctional_TaskMoveOldLinkNavigation(t *testing.T) {
+	for _, page := range []string{"board", "other-task"} {
+		t.Run(page, func(t *testing.T) {
+			chrome := testChromePath(t)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/static/vendor/htmx.min.js":
+					static.ServeAsset(w, r)
+				case "/tasks/old":
+					w.Header().Set("HX-Reswap", "none")
+					w.Header().Set("HX-Location", `{"path":"/tasks/current?tab=chat","target":"#main-content","swap":"innerHTML"}`)
+				case "/tasks/current":
+					fmt.Fprint(w, `<div id="current-task">Current conversation</div>`)
+				default:
+					fmt.Fprintf(w, `<!doctype html><body data-test-result="pending"><script src="/static/vendor/htmx.min.js"></script><main id="main-content"><div>%s</div><a id="old-link" href="/tasks/old" hx-get="/tasks/old" hx-target="#main-content" hx-push-url="true">Open task</a></main><script>
+window.addEventListener('load',async()=>{try{
+ document.getElementById('old-link').click();
+ for(let i=0;i<150;i++){
+  if(document.getElementById('current-task')&&location.pathname==='/tasks/current'){document.body.dataset.testResult='pass';return;}
+  await new Promise(r=>setTimeout(r,20));
+ }
+ throw Error('old task link did not open current location');
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack;}});
+</script>`, page)
+				}
+			}))
+			defer server.Close()
+			runHeadlessChromeCDPFixture(t, chrome, server.URL, "old task link", 1200, 900, 10*time.Second)
+		})
+	}
+}
+
+func TestBrowserFunctional_TaskMoveRedirectPreservesPasteDraft(t *testing.T) {
+	for _, mode := range []string{"redirect", "event"} {
+		t.Run(mode, func(t *testing.T) {
+			chrome := testChromePath(t)
+			const id = "494a8c18085c05111292205cc86e1aa1"
+			const oldID = "r-713d761760b93621-" + id
+			var source, destination bytes.Buffer
+			for taskID, buffer := range map[string]*bytes.Buffer{oldID: &source, id: &destination} {
+				if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: taskID, ProjectID: "project", AllowTaskServerMove: true}).Render(context.Background(), buffer); err != nil {
+					t.Fatal(err)
+				}
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if static.ServeAsset(w, r) {
+					return
+				}
+				switch r.URL.Path {
+				case "/tasks/" + oldID:
+					w.Header().Set("HX-Location", `{"path":"/tasks/`+id+`?tab=chat","target":"#main-content","swap":"innerHTML"}`)
+					w.Header().Set("HX-Reswap", "none")
+				case "/tasks/" + id:
+					fmt.Fprint(w, destination.String())
+				case "/send":
+					t.Error("recovery submitted a message")
+				default:
+					fmt.Fprintf(w, `<!doctype html><body data-test-result="pending"><script src="/static/vendor/htmx.min.js"></script><script>window.fetch=async()=>new Response('<select data-project-catalog-servers></select>');</script><div id="messages"></div><main id="main-content">%s<a id="old-link" href="/tasks/%s" hx-get="/tasks/%s" hx-target="#main-content">Open task</a></main><script>
+window.addEventListener('load',async()=>{try{
+ const input=document.getElementById('message');input.value='typed draft';
+ const clipboard=new DataTransfer();clipboard.setData('text/plain','long log '.repeat(700));
+ input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clipboard}));
+ const destinationID='%s';
+ let editedWhileLoading=false;
+ document.body.addEventListener('htmx:beforeSend',event=>{
+  if(!event.detail.requestConfig.path.startsWith('/tasks/'+destinationID))return;
+  input.value='typed draft plus edits during loading';input.dispatchEvent(new Event('input',{bubbles:true}));
+  const extra=new DataTransfer();extra.setData('text/plain','second log '.repeat(700));
+  input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:extra}));
+  editedWhileLoading=true;
+ });
+ window.openVibelyNavigate=url=>htmx.ajax('GET',url,{target:'#main-content',swap:'innerHTML'});
+ if(%q==='event')window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:destinationID}}));
+ else document.getElementById('old-link').click();
+ for(let i=0;i<150;i++){
+  const root=document.querySelector('[data-task-server-switch]');
+  if(root?.dataset.taskId==='%s'){
+   if(!editedWhileLoading||window._taskThreadDrafts['task-thread-draft-%s']!=='typed draft plus edits during loading')throw Error('latest typed draft not copied');
+   if(root.closest('form').querySelector('textarea').value!=='typed draft plus edits during loading')throw Error('latest typed draft not visible');
+   const cards=root.closest('form').querySelector('[data-pasted-text-cards]');
+   if(cards.hidden||cards.children.length!==2)throw Error('latest pasted cards not restored in destination composer');
+   const pastes=window._ovPasteDrafts['openvibely-task-thread-attachments-%s-pasted-text'];
+   if(pastes?.[0]?.text!=='long log '.repeat(700)||pastes?.[1]?.text!=='second log '.repeat(700))throw Error('pasted text changed');
+   document.body.dataset.testResult='pass';return;
+  }
+  await new Promise(r=>setTimeout(r,20));
+ }
+ throw Error('redirect did not finish');
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack;}});
+</script>`, source.String(), oldID, oldID, id, mode, id, id, id)
+				}
+			}))
+			defer server.Close()
+			runHeadlessChromeCDPFixture(t, chrome, server.URL, "move redirect draft", 1200, 900, 10*time.Second)
+
+		})
+	}
+}
+
+func TestBrowserFunctional_TaskServerSwitchUserNavigationWins(t *testing.T) {
+	chrome := testChromePath(t)
+	const source = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const moved = "r-bbbbbbbbbbbbbbbb-" + source
+	const other = "cccccccccccccccccccccccccccccccc"
+	var switcher bytes.Buffer
+	if err := TaskServerSwitch(source, "local-project").Render(context.Background(), &switcher); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"control", "delayedMove", "delayedSend", "failedSelection", "deniedSelection", "failedSettings"} {
+		t.Run(mode, func(t *testing.T) {
+			delayedSend := mode == "delayedSend"
+			otherPath := "/tasks/" + other
+			if mode == "failedSettings" {
+				otherPath = "/servers"
+			}
+			wantRequests := int32(1)
+			if delayedSend {
+				wantRequests = 0
+			}
+			var requests atomic.Int32
+			started, release := make(chan struct{}), make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/static/vendor/htmx.min.js", "/static/thread-navigation.js", "/static/page-navigation.js":
+					static.ServeAsset(w, r)
+				case "/ui/project-catalog":
+					fmt.Fprint(w, `<select data-project-catalog-servers><option value="cloud">Cloud</option></select>`)
+				case "/send":
+					w.Header().Set("X-Task-Handoff-URL", "/tasks/"+moved+"?tab=chat")
+					w.Header().Set("X-Task-Handoff-Accepted", "true")
+				case "/tasks/" + moved:
+					if requests.Add(1) == 1 && !delayedSend {
+						close(started)
+						select {
+						case <-r.Context().Done():
+							return
+						case <-time.After(5 * time.Second):
+						}
+					}
+					fmt.Fprint(w, `<div id="moved">Task A</div>`)
+				case "/started":
+					select {
+					case <-started:
+					case <-r.Context().Done():
+					case <-time.After(5 * time.Second):
+					}
+				case otherPath:
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return
+					case <-time.After(5 * time.Second):
+					}
+					if mode == "deniedSelection" {
+						w.Header().Set("HX-Reswap", "none")
+						http.Error(w, "denied", http.StatusForbidden)
+						return
+					}
+					if mode == "failedSelection" || mode == "failedSettings" {
+						http.Error(w, "unavailable", http.StatusServiceUnavailable)
+						return
+					}
+					fmt.Fprint(w, `<div id="chosen">Task B</div>`)
+				case "/release":
+					close(release)
+				case "/tasks/" + source:
+					fmt.Fprintf(w, `<!doctype html><body data-test-result="pending">
+<script src="/static/vendor/htmx.min.js"></script><script src="/static/thread-navigation.js"></script>
+<script src="/static/page-navigation.js"></script>
+<a id="other" hx-get="%s" hx-target="#main-content" hx-push-url="true">Task B</a>
+<main id="main-content"><form hx-post="/send" hx-swap="none">
+<textarea name="message">Example</textarea><div><button type="button" data-composer-server><span class="chat-custom-select-label"></span></button><ul class="chat-custom-select-options"></ul></div>%s</form></main>
+<script>
+window.addEventListener('load',async()=>{try{
+ const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,20))}throw Error('timeout')};
+ const root=document.querySelector('[data-task-server-switch]'),warnings=[],aborts=[];
+ await wait(()=>root.dataset.loaded==='true');
+ document.querySelector('[data-composer-server]').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'cloud'}}));
+ document.addEventListener('htmx:sendAbort',e=>aborts.push(e.detail.requestConfig.path));
+ const delayedSend=%t;
+ const form=root.closest('form');
+ let acknowledged=false;
+ form.addEventListener('htmx:afterRequest',e=>{acknowledged=e.detail.xhr.getResponseHeader('X-Task-Handoff-Accepted')==='true'});
+ form.requestSubmit();
+ // Click synchronously to get ahead of the asynchronous Send response.
+ if(!delayedSend)await fetch('/started');
+ window.showToast=message=>warnings.push(message);
+ document.getElementById('other').click();
+ if(delayedSend){
+  await wait(()=>acknowledged);
+  if(sessionStorage.getItem('ov.task-handoff.'+root.dataset.taskId))throw Error('accepted handoff still pending');
+ }else{
+  await new Promise(resolve=>setTimeout(resolve,0)); // Let the canceled navigation's catch run.
+  if(aborts.length!==1||aborts[0]!=='/tasks/%s?tab=chat'||!root.isConnected)throw Error('expected Task A to be canceled while its panel was visible');
+ }
+ const emit=()=>window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_moved:true,task_id:'%s'}}));
+ if(%t)emit();
+ await fetch('/release');
+ await wait(()=>document.querySelector('#chosen,#moved,[data-page-load-error]'));
+ if(%t){
+  emit();
+  if(root.isConnected||!document.querySelector('[data-page-load-error]')||!!document.querySelector('[data-page-load-error] button')!==%t||location.pathname!==document.getElementById('other').getAttribute('hx-get'))throw Error('failed Task B did not replace the outgoing panel');
+ }else if(!document.getElementById('chosen'))throw Error('Task A displaced Task B');
+ if(aborts.length!==(delayedSend?0:1))throw Error('unexpected canceled requests: '+aborts.join(', '));
+ if(warnings.length)throw Error('false warning: '+warnings.join(', '));
+ document.body.dataset.testResult='pass';
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
+</script>`, otherPath, switcher.String(), delayedSend, moved, moved, mode != "control", mode == "failedSelection" || mode == "deniedSelection" || mode == "failedSettings", mode == "failedSelection" || mode == "failedSettings")
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			defer func() {
+				if n := requests.Load(); n != wantRequests {
+					t.Errorf("expected %d requests for moved Task A, got %d", wantRequests, n)
+				}
+			}()
+			runHeadlessChromeCDPFixture(t, chrome, server.URL+"/tasks/"+source, "handoff interrupted by user navigation", 1200, 900, 10*time.Second)
+		})
+	}
+}
+
+func TestBrowserFunctional_TaskServerSwitchRedirectRetry(t *testing.T) {
+	chrome := testChromePath(t)
+	const source = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const moved = "r-bbbbbbbbbbbbbbbb-" + source
+	const final = "r-cccccccccccccccc-" + source
+	var switcher bytes.Buffer
+	if err := TaskServerSwitch(source, "local-project").Render(context.Background(), &switcher); err != nil {
+		t.Fatal(err)
+	}
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/static/vendor/htmx.min.js", "/static/thread-navigation.js", "/static/page-navigation.js":
+			static.ServeAsset(w, r)
+		case "/tasks/" + moved:
+			w.Header().Set("HX-Reswap", "none")
+			w.Header().Set("HX-Location", `{"path":"/tasks/`+final+`?tab=chat","target":"#main-content","swap":"innerHTML"}`)
+		case "/tasks/" + final:
+			if attempts.Add(1) == 1 {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			fmt.Fprint(w, `<div id="loaded">Final conversation</div>`)
+		case "/tasks/" + source:
+			fmt.Fprintf(w, `<!doctype html><body data-test-result="pending">
+<script src="/static/vendor/htmx.min.js"></script><script src="/static/thread-navigation.js"></script>
+<script src="/static/page-navigation.js"></script><main id="main-content">%s</main><script>
+window.addEventListener('load',async()=>{try{
+ const root=document.querySelector('[data-task-server-switch]'),warnings=[];
+ window.showToast=message=>warnings.push(message);
+ const emit=()=>window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'%s'}}));
+ const wait=async fn=>{for(let i=0;i<150;i++){if(fn())return;await new Promise(r=>setTimeout(r,20))}throw Error('navigation timed out')};
+ let failed=false;
+ document.addEventListener('htmx:afterRequest',e=>{if(e.detail.xhr.status===503)failed=true});
+ emit();await wait(()=>failed);
+ if(!root.isConnected||root._followingMove||warnings.length!==1)throw Error('failed redirect must warn once and allow retry');
+ emit();await wait(()=>document.getElementById('loaded'));
+ if(warnings.length!==1||location.pathname!=='/tasks/%s')throw Error('retry failed to open final task');
+ document.body.dataset.testResult='pass';
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
+</script>`, switcher.String(), moved, final)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	runHeadlessChromeCDPFixture(t, chrome, server.URL+"/tasks/"+source, "redirect retry", 1200, 900, 10*time.Second)
+	if n := attempts.Load(); n != 2 {
+		t.Errorf("expected two final destination attempts, got %d", n)
+	}
+}

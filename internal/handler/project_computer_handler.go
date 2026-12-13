@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/models"
@@ -238,6 +239,14 @@ func (h *Handler) ProjectComputerLifecycle(c echo.Context) error {
 	return c.JSON(200, map[string]bool{"ok": true})
 }
 func (h *Handler) ProjectComputerStream(c echo.Context) error {
+	socketAuth := h.newHostedSocketAuth(c.Request())
+	if socketAuth != nil {
+		ctx, stop := context.WithCancel(c.Request().Context())
+		defer stop()
+		go socketAuth.watch(ctx, stop)
+		c.SetRequest(c.Request().WithContext(ctx))
+	}
+
 	ctx, cancel, err := h.computerStreamAccess(c.Request().Context(), c.Param("id"))
 	if err != nil {
 		return err
@@ -309,6 +318,17 @@ func (h *Handler) ProjectComputerStream(c echo.Context) error {
 	go func() {
 		for {
 			kind, data, err := downstream.Read(ctx)
+			if err == nil && socketAuth != nil && kind == websocket.MessageText {
+				var renewal struct {
+					Op          string `json:"op"`
+					AccessToken string `json:"access_token"`
+				}
+				if json.Unmarshal(data, &renewal) != nil || renewal.Op != "reauth" || !socketAuth.renew(renewal.AccessToken) {
+					cancel()
+					return
+				}
+				continue
+			}
 			if err == nil {
 				write := func() error { return upstream.Write(ctx, kind, data) }
 				if mode == "control" {

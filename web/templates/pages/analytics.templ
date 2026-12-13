@@ -1781,7 +1781,7 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 											}).join('');
 											const error = account.error ? `\x3cdiv class="alert alert-warning py-2 text-xs mt-2">${escapeHTML(account.error)}\x3c/div>` : '';
 											const providerName = (account.provider || '').toLowerCase();
-											const providerTitle = providerName === 'openai' ? 'OpenAI' : (providerName === 'anthropic' ? 'Anthropic' : (providerName === 'gemini' ? 'Gemini' : 'OAuth account'));
+											const providerTitle = ({openai:'OpenAI', anthropic:'Anthropic', gemini:'Gemini', openvibely:'OpenVibely'})[providerName] || 'OAuth account';
 											const identity = failed ? '' : (account.account_identity || '');
 											const identityHtml = identity ? '\x3cdiv class="text-xs opacity-70">Account: ' + escapeHTML(identity) + '\x3c/div>' : '';
 											const subscription = account.plan_type || '';
@@ -1794,7 +1794,10 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
 											const subscriptionHtml = subscription ? '\x3cdiv class="text-sm opacity-90">' + escapeHTML(subscription) + '\x3c/div>' : '';
 											const metaHtml = meta ? '\x3cdiv class="text-xs opacity-80">' + escapeHTML(meta) + '\x3c/div>' : '';
 											const detailHtml = detail ? '\x3cdiv class="text-xs opacity-60">' + escapeHTML(detail) + '\x3c/div>' : '';
-											const snapshotHtml = failed ? '' : subscriptionHtml + metaHtml + detailHtml + extraUsage + (limits || '\x3cdiv class="text-xs opacity-50 mt-2">No live limit snapshot yet\x3c/div>');
+											const credit = account.managed_credit;
+                                            const dollars = v => '$' + (Number(v || 0) / 1000000).toFixed(6);
+                                            const creditHtml = credit ? '<div class="text-xs opacity-80 mt-2">Included credit: ' + dollars(credit.included_micro_usd) + '</div><div class="text-xs opacity-80">Purchased/granted credit: ' + dollars(credit.purchased_micro_usd) + '</div><div class="text-xs opacity-80">Use extra credit: ' + (credit.use_extra_credit ? 'On' : 'Off') + '</div><a class="btn btn-ghost btn-sm mt-2" href="https://openvibely.ai/billing/inference" target="_blank" rel="noopener noreferrer">Manage credit</a>' : '';
+                                            const snapshotHtml = failed ? '' : subscriptionHtml + metaHtml + detailHtml + extraUsage + creditHtml + (limits || '\x3cdiv class="text-xs opacity-50 mt-2">No live limit snapshot yet\x3c/div>');
 											const span = accounts.length % 2 === 1 && index === accounts.length - 1 ? ' lg:col-span-2' : '';
 											return '\x3cdiv class="card bg-base-100 shadow-sm border border-base-300 h-full' + span + '">\x3cdiv class="card-body">\x3cdiv class="font-semibold">' + escapeHTML(providerTitle) + '\x3c/div>' + identityHtml + snapshotHtml + error + '\x3c/div>\x3c/div>';
 										}).join('');
@@ -1978,10 +1981,15 @@ templ analyticsContent(currentProject *models.Project, accountAccess ...bool) {
                                                 renderAccountUsageCards(snapshot.account_limits||[],temporary);
                                                 const body=temporary.querySelector('.card-body');
                                                 if(body)card.replaceChildren(body);
-                                                else{card.innerHTML='<div class="card-body"></div>';const text=document.createElement('p');text.textContent=(account.identity||account.provider)+' · '+(snapshot.error?'Usage unavailable':'Loading usage…');card.firstChild.appendChild(text);}
-                                                if(snapshot.error || snapshot.refreshing){const status=document.createElement('p');status.className='text-xs opacity-70';status.textContent=snapshot.error?'Usage is stale. Showing the last known allowance.':'Refreshing…';card.firstChild.appendChild(status);}
+                                                else{card.innerHTML='<div class="card-body"></div>';const text=document.createElement('p');text.textContent=(account.identity||account.provider)+' · '+(snapshot.needs_reauth || snapshot.error?'Usage unavailable':'Loading usage…');card.firstChild.appendChild(text);}
+                                                if(snapshot.needs_reauth){
+                                                    const status=document.createElement('div');status.className='text-sm text-warning';status.textContent='Reconnect required';card.firstChild.prepend(status);
+                                                    const link=document.createElement('a');link.className='btn btn-ghost btn-sm';link.href='/models';link.textContent='Reconnect in Models';status.appendChild(link);
+                                                    if(snapshot.account_limits?.length){const stale=document.createElement('p');stale.className='text-xs opacity-70';stale.textContent='Last known usage — not a current reading.';status.appendChild(stale);}
+                                                }
+                                                else if(snapshot.error || snapshot.refreshing){const status=document.createElement('p');status.className='text-xs opacity-70';status.textContent=snapshot.error?'Usage is stale. Showing the last known allowance.':'Refreshing…';card.firstChild.appendChild(status);}
                                                 card.setAttribute('aria-busy',String(!!snapshot.refreshing));
-                                                loadResetCredits(card,account);
+                                                if(!snapshot.needs_reauth)loadResetCredits(card,account);
                                             }
                                             target.removeAttribute('aria-busy');
                                         } catch(e){if(e.name!=='AbortError'&&generation===accountRenderGeneration){target.replaceChildren();target.textContent='Account usage unavailable.';}}

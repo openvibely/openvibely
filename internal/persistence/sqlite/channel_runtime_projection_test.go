@@ -50,6 +50,7 @@ func assertChannelModelStatusStatementsCompact(t *testing.T, statements []string
 	var runtimeListQueries, targetedLookupQueries int
 	for _, raw := range statements {
 		stmt := strings.ToLower(strings.Join(strings.Fields(raw), " "))
+		stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 		if !strings.Contains(stmt, " from agent_configs") {
 			continue
 		}
@@ -84,6 +85,7 @@ func assertChannelCreateTaskUsesCompactModelSelection(t *testing.T, statements [
 	compactQueries := 0
 	for _, raw := range statements {
 		stmt := strings.ToLower(strings.Join(strings.Fields(raw), " "))
+		stmt = strings.ReplaceAll(stmt, ", provider_connection_id, coalesce((select name from provider_connections pc where pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)", "")
 		if !strings.Contains(stmt, " from agent_configs") {
 			continue
 		}

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -464,5 +465,46 @@ func TestExtractProfileStateAndModelNames(t *testing.T) {
 	}, Config{ModelsArrayPath: "models", ModelIDField: "id"})
 	if len(stringIDs) != 2 || stringIDs[0].ID != "premium" || stringIDs[1].ID != "fast" {
 		t.Fatalf("unexpected string model IDs: %#v", stringIDs)
+	}
+}
+
+func TestDecodeTokenResponseAccountIdentity(t *testing.T) {
+	for _, previous := range []string{"", "old-refresh"} {
+		tokens, err := DecodeTokenResponse(strings.NewReader(`{"access_token":"access","refresh_token":"refresh","account_id":"account-a"}`), Config{}, previous)
+		if err != nil || tokens.AccountID != "account-a" {
+			t.Fatalf("tokens=%+v err=%v", tokens, err)
+		}
+	}
+}
+
+func TestRefreshClassifiesOnlyPermanentGrantFailures(t *testing.T) {
+	t.Setenv("OPENVIBELY_ALLOW_PRIVATE_MODEL_ENDPOINTS", "true")
+	for _, tc := range []struct {
+		status    int
+		body      string
+		permanent bool
+	}{
+		{400, `{"error":"invalid_grant","error_description":"secret-token"}`, true},
+		{401, `{"error":"invalid_grant"}`, true},
+		{403, `{"error":"invalid_grant"}`, true},
+		{401, `{"error":"invalid_client"}`, false},
+		{400, `not JSON secret-token`, false},
+		{429, `{"error":"invalid_grant"}`, false},
+		{500, `{"error":"invalid_grant"}`, false},
+	} {
+		t.Run(fmt.Sprintf("%d-%s", tc.status, tc.body), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			_, err := Refresh(retrytest.Context(), NewHTTPClient(time.Second, true), Config{RefreshURL: srv.URL, AllowPrivateEndpoints: true}, "secret-token")
+			if err == nil || errors.Is(err, ErrReauthenticationRequired) != tc.permanent {
+				t.Fatalf("classification: %v", err)
+			}
+			if strings.Contains(err.Error(), "secret-token") {
+				t.Fatal("provider body leaked into error")
+			}
+		})
 	}
 }

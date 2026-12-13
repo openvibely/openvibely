@@ -3,7 +3,7 @@
 (function () {
     'use strict';
     if (window.openVibelyThreadCache) return;
-    const pages = new Map(), runs = new Map();
+    const pages = new Map(), runs = new Map(), prompts = new Map();
     // Only identifiers are kept for evicted active work; discovery must not
     // reload its output until the user opens it again. Reconcile on each scan.
     const suppressedThreads = new Set(), suppressedExecutions = new Set();
@@ -94,6 +94,11 @@
         }
     }
     function changed(run) {
+        prompts.forEach(record => {
+            if (record.scope.project_id !== run.project) return;
+            const item = record.items.find(item => item.id === run.id);
+            if (item) { delete item.preview; item.revision = (item.revision || 0) + 1; }
+        });
         if (run.views.size) run.time = Date.now();
         // Parsed rows belong to the old revision. Keep background updates as data,
         // never render into detached DOM or retain obsolete parsed transcripts.
@@ -229,7 +234,7 @@
     function sweep() {
         const groups = new Map(), displayed = displayedThread();
         function add(key) {
-            if (!groups.has(key)) groups.set(key, {key, pages: [], runs: [], strings: new Set(), bytes: 0, time: 0, pinned: key === displayed});
+            if (!groups.has(key)) groups.set(key, {key, pages: [], runs: [], prompts: [], strings: new Set(), bytes: 0, time: 0, pinned: key === displayed});
             return groups.get(key);
         }
         // Prune executions before counting page sources: pruning may invalidate
@@ -265,6 +270,14 @@
                 }));
             });
         });
+        prompts.forEach((entry, key) => {
+            const g = add(entry.threadKey);
+            g.pinned ||= entry.listeners.size > 0;
+            if (g.pinned) entry.time = Date.now();
+            g.time = Math.max(g.time, entry.time);
+            g.prompts.push(key);
+            g.bytes += JSON.stringify(entry.items).length * 2;
+        });
         groups.forEach(g => { g.strings.forEach(value => { g.bytes += (value || '').length * 2; }); });
         const idle = Array.from(groups.values()).filter(g => !g.pinned).sort((a,b) => a.time-b.time);
         let bytes = idle.reduce((sum,g) => sum+g.bytes, 0), count = idle.length;
@@ -276,6 +289,7 @@
                 pages.delete(id);
             });
             g.runs.forEach(key => { const run = runs.get(key); if (run) discard(run); });
+            g.prompts.forEach(key => { prompts.get(key)?.controller.abort(); prompts.delete(key); });
             bytes -= g.bytes; count--;
         });
     }
@@ -327,11 +341,12 @@
         discovery?.abort(); discovery = null;
         runs.forEach(run => { run.stream?.close(); run.views.forEach(view => { view.closed = true; view.readyState = 2; }); });
         runs.clear(); pages.clear();
+        prompts.forEach(entry => entry.controller.abort()); prompts.clear();
         window.releaseToolOutputState?.();
         suppressedThreads.clear(); suppressedExecutions.clear();
         clearTimeout(sweepTimer); sweepTimer = null;
     }
-    window.openVibelyThreadCache = {pages, runs, execution, sweep, discover, threadKey,
+    window.openVibelyThreadCache = {pages, runs, prompts, execution, sweep, discover, threadKey,
         source: key => runs.get(key), suppressReplay, clear};
     document.addEventListener('htmx:afterSwap', scheduleSweep);
     document.addEventListener('htmx:historyRestore', scheduleSweep);

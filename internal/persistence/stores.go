@@ -426,6 +426,8 @@ type OAuthConnectionStore interface {
 
 // LLMConfigStore persists model configurations.
 type LLMConfigStore interface {
+	MarkManagedGuestRevoked(ctx context.Context, id string, revision int64, token string) (bool, error)
+	ProviderConnectionStore
 	OAuthRefreshStore
 	OAuthConnectionStore
 
@@ -453,6 +455,7 @@ type LLMConfigStore interface {
 	ListVisionSelectionOptions(ctx context.Context) ([]models.LLMConfig, error)
 	ListWorkerCapacities(ctx context.Context) ([]models.LLMConfig, error)
 	OAuthProviderPresence(ctx context.Context) (OAuthProviderPresence, error)
+	SetDefault(ctx context.Context, id string) error
 	TransferDefaultAndDelete(ctx context.Context, deleteID string, newDefaultID string) error
 	Update(ctx context.Context, a *models.LLMConfig) error
 	UpdateCustomOAuthConnectionIfRevision(ctx context.Context, id string, expectedRevision int64, accessToken string, refreshToken string, expiresAt int64, stateJSON string) (bool, error)
@@ -629,6 +632,15 @@ type TaskPullRequestStore interface {
 
 // TaskStore persists tasks and their lifecycle state.
 type TaskStore interface {
+	GetTaskMove(ctx context.Context, taskID string) (*models.TaskMove, error)
+	BeginTaskMove(ctx context.Context, taskID, destination string) (*models.TaskMove, error)
+	FinishTaskMove(ctx context.Context, taskID, transferID, target string) error
+	RetireTaskMove(ctx context.Context, taskID, transferID string) error
+	AcknowledgeTaskMoveImport(ctx context.Context, taskID, transferID string) error
+	AbortTaskMove(ctx context.Context, taskID, transferID string) error
+	ImportTaskMove(ctx context.Context, snapshot models.TaskMoveSnapshot) (*models.TaskMoveImport, error)
+	ClaimTaskMoveFollowup(ctx context.Context, taskID, transferID string) (bool, error)
+	FinishTaskMoveImport(ctx context.Context, taskID, transferID, worktreePath, branch string) error
 	// IsPageConversation checks durable ownership, even if category was changed.
 	IsPageConversation(context.Context, string) (bool, error)
 	UpdatePreservingTitle(ctx context.Context, task *models.Task) error

@@ -1,0 +1,211 @@
+package components
+
+import templateui "github.com/openvibely/openvibely/web/templates"
+
+templ TaskServerSwitch(taskID, projectID string) {
+ <div id={ "task-server-switch-" + taskID } class="contents" data-task-server-switch data-task-id={ taskID } data-current-server={ composerDestinationServer(projectID) } data-current-server-name={ templateui.ProjectServerName(ctx, projectID) }>
+  <input type="hidden" name="server_id" value={ composerDestinationServer(projectID) }/>
+  <script>
+   (()=>{
+    // Polling morphs must retain the populated picker and its selected-server field.
+    // Full navigation still replaces them so listeners bind to the new form.
+    if(window.Idiomorph&&!window._taskServerPickerMorphBound){
+     window._taskServerPickerMorphBound=true;
+     const before=Idiomorph.defaults.callbacks.beforeNodeMorphed;
+     Idiomorph.defaults.callbacks.beforeNodeMorphed=(oldNode,newNode)=>{
+      if(oldNode.id&&oldNode.id===newNode.id&&oldNode.matches?.('[data-task-server-picker], [data-task-server-switch]'))return false;
+      return before?.(oldNode,newNode);
+     };
+    }
+    const localID=id=>String(id||'').replace(/^r-[a-f0-9]{16}-/,'');
+    // Send, move events and polling can all report a move before the panel swaps.
+    async function navigateMove(root,url,warning,restore){
+     if(!root.isConnected||root._followingMove)return;
+     root._followingMove=true;
+     if(restore)document.body.addEventListener('htmx:afterSwap',restore,{once:true});
+     let generation;
+     try{
+      const visited=new Set();
+      while(true){
+       if(visited.has(url))throw Error('Task redirect loop');
+       visited.add(url);
+       const navigation=window.openVibelyNavigate(url,undefined,undefined,false,{captureLocation:true});
+       // HTMX increments the generation synchronously when the request starts.
+       generation=window.openVibelyNavigationGeneration?.();
+       const result=await navigation;
+       if(!result?.redirectLocation)break;
+       if(generation!==window.openVibelyNavigationGeneration?.())return;
+       const path=JSON.parse(result.redirectLocation).path;
+       const match=path?.match(/^\/tasks\/((?:r-[a-f0-9]{16}-)?[a-f0-9]{32})\?tab=chat$/);
+       if(!match||localID(match[1])!==localID(root.dataset.taskId))throw Error('Invalid task redirect');
+       url=path;
+      }
+      restore?.();
+     }catch(error){
+      // A newer navigation owns the page. Ignore late move events on this outgoing panel.
+      if(error?.name==='AbortError'&&generation!==undefined&&generation!==window.openVibelyNavigationGeneration?.())return;
+      root._followingMove=false;
+      if(root.isConnected&&error?.name!=='AbortError')window.showToast?.(warning,'info');
+     }finally{
+      if(restore)document.body.removeEventListener('htmx:afterSwap',restore);
+     }
+    }
+    // Moves made in another window arrive through the existing task event stream.
+    // Resolve elements at delivery time; full navigation replaces the composer.
+    if(!window._taskMoveLocationBound){
+     window._taskMoveLocationBound=true;
+     const preserveDraft=(root,target)=>{
+      const form=root.closest('form');
+      window._taskThreadDrafts=window._taskThreadDrafts||{};
+      window._taskThreadDrafts['task-thread-draft-'+target]=form?.querySelector('textarea[name="message"]')?.value||'';
+      const scope=form?.getAttribute('data-attachment-state-key');
+      if(!scope)return;
+      const sourceKey=scope+'-pasted-text';
+      const targetKey='openvibely-task-thread-attachments-'+target+'-pasted-text';
+      window._ovPasteDrafts=window._ovPasteDrafts||{};
+      let pastes=window._ovPasteDrafts[sourceKey];
+      if(!pastes){try{pastes=JSON.parse(sessionStorage.getItem(sourceKey)||'[]');}catch(_){pastes=[];}}
+      const copied=Array.isArray(pastes)?pastes.map(item=>({...item})):[];
+      window._ovPasteDrafts[targetKey]=copied;
+      try{sessionStorage.setItem(targetKey,JSON.stringify(copied));}catch(_){}
+     };
+     // Capture again at cleanup: the outgoing composer stays editable while
+     // its replacement loads. Match the actual incoming view, so cancelled
+     // moves and navigation to other tasks cannot transfer the wrong draft.
+     const replacingDrafts=new WeakMap();
+     document.addEventListener('htmx:beforeSwap',event=>{
+      const detail=event.detail;
+      if(!detail?.shouldSwap||event.defaultPrevented||detail.target?.id!=='main-content')return;
+      const root=detail.target.querySelector('[data-task-server-switch]');
+      if(!root||root._handoffInFlight)return;
+      replacingDrafts.delete(root);
+      const incoming=new DOMParser().parseFromString(detail.serverResponse||'','text/html').querySelector('[data-task-server-switch]');
+      const target=incoming?.dataset.taskId;
+      if(target&&/^(?:r-[a-f0-9]{16}-)?[a-f0-9]{32}$/.test(target)&&target!==root.dataset.taskId&&localID(target)===localID(root.dataset.taskId))replacingDrafts.set(root,target);
+     });
+     document.body.addEventListener('htmx:beforeCleanupElement',event=>{
+      const element=event.detail?.elt;
+      const root=element?.matches?.('[data-task-server-switch]')?element:element?.querySelector?.('[data-task-server-switch]');
+      const target=root&&replacingDrafts.get(root);
+      if(!target)return;
+      replacingDrafts.delete(root);
+      preserveDraft(root,target);
+      // HTMX may initialize inserted scripts before cleaning the old form.
+      // Reconcile an already-mounted destination as well as its saved draft.
+      document.querySelectorAll('[data-task-server-switch]').forEach(current=>{
+       if(current===root||current.dataset.taskId!==target)return;
+       const form=current.closest('form'),input=form?.querySelector('textarea[name="message"]');
+       if(input){input.value=window._taskThreadDrafts['task-thread-draft-'+target];input.dispatchEvent(new Event('input',{bubbles:true}));}
+       form?._refreshPastedTextDraft?.();
+      });
+     });
+     // HX-Location is followed before afterRequest. Save the draft before
+     // HTMX mounts the destination, but never copy another task's composer.
+     document.body.addEventListener('htmx:beforeOnLoad',event=>{
+      const raw=event.detail?.xhr?.getResponseHeader?.('HX-Location');
+      if(!raw)return;
+      let path;try{path=JSON.parse(raw).path;}catch(_){return;}
+      const match=path?.match(/^\/tasks\/((?:r-[a-f0-9]{16}-)?[a-f0-9]{32})\?tab=chat$/);
+      const root=document.querySelector('[data-task-server-switch]');
+      if(match&&root&&!root._handoffInFlight&&match[1]!==root.dataset.taskId&&localID(match[1])===localID(root.dataset.taskId))preserveDraft(root,match[1]);
+     });
+     const follow=(target)=>{
+      const root=document.querySelector('[data-task-server-switch]');
+      // During a pending page change, the outgoing composer is still mounted.
+      if(window.openVibelyNavigationSelectionURL?.()||root?.closest('#settings-retained-workspace'))return;
+      if(!root||root._handoffInFlight||root._followingMove||target===root.dataset.taskId||localID(target)!==localID(root.dataset.taskId))return;
+      if(!/^(?:r-[a-f0-9]{16}-)?[a-f0-9]{32}$/.test(target))return;
+      preserveDraft(root,target);
+      navigateMove(root,'/tasks/'+encodeURIComponent(target)+'?tab=chat','The task moved. Reopen its conversation to continue.');
+     };
+     window.addEventListener('sse-task-event',event=>{
+      if(!event.detail?.task_moved||window.openVibelyNavigationSelectionURL?.())return;
+      const root=document.querySelector('[data-task-server-switch]');
+      if(root?.closest('#settings-retained-workspace'))return;
+      if(root&&event.detail.task_id===root.dataset.taskId&&!root._handoffInFlight&&!root._followingMove){
+       // Source-scoped subscribers see retirement, even when they do not
+       // subscribe to the destination project's import event.
+       window.htmx?.ajax('GET','/tasks/'+encodeURIComponent(root.dataset.taskId)+'/detail-status',{target:root,swap:'none'}).catch(()=>{});
+      }else follow(event.detail.task_id);
+     });
+     document.body.addEventListener('htmx:afterRequest',event=>{
+      const location=event.detail?.xhr?.getResponseHeader?.('X-Task-Location');
+      const match=location?.match(/^\/tasks\/([^?]+)\?tab=chat$/);
+      if(match)follow(decodeURIComponent(match[1]));
+     });
+    }
+    const root=document.querySelector('[data-task-server-switch]');if(!root||root._taskServerSwitchBound)return;root._taskServerSwitchBound=true;
+    const form=root.closest('form'),button=form?.querySelector('[data-composer-server]');if(!button)return;
+    const field=root.querySelector('[name="server_id"]'), options=button.parentElement.querySelector('.chat-custom-select-options');
+    const notify=message=>window.showToast?.(message,'info');
+    const current=root.dataset.currentServer,currentName=current==='local'?'Local':root.dataset.currentServerName||'Remote server';
+    const pendingKey='ov.task-handoff.'+root.dataset.taskId;let destination=current,servers=[],modelRequest=0,modelsReady=true,submittedText=null;
+    async function loadModels(){
+     const picker=form.querySelector('.chat-model-select'),field=form.querySelector('[name="agent_id"]');
+     if(!picker||!field)return;
+     const token=++modelRequest;modelsReady=false;
+     form.dataset.destinationModelsPending='true';form.dataset.handoffDestination=String(destination!==current);
+     form.dataset.modelProject=destination==='local'?'__all_projects__':'r-'+destination+'-__all_projects__';
+     window.ovModelPicker?.destinationLoading(picker);window.ovModelPicker?.close();
+     picker.disabled=true;field.value='default';picker.querySelector('.chat-custom-select-label').textContent='Loading models…';
+     form.querySelectorAll('[name="reasoning_effort"], [name="service_tier"]').forEach(input=>input.value='');
+     try{
+      const response=await fetch('/conversation/model-options?server_id='+encodeURIComponent(destination));
+      if(!response.ok)throw Error('Could not load destination models. Choose the server again to retry.');
+      const html=await response.text();if(token!==modelRequest||!root.isConnected)return;
+      picker.parentElement.querySelector('.chat-custom-select-options').innerHTML=html;
+      window._setChatCustomSelectValue?.(picker,'default');
+      window.ovModelPicker?.changed(picker);
+      if(destination===current)await window.ovModelPicker?.restore(picker);
+      modelsReady=true;form.dataset.destinationModelsPending='false';picker.disabled=false;
+     }catch(error){if(token===modelRequest){notify(error.message);}}
+    }
+
+    function label(){button.dataset.currentValue=destination;button.querySelector('.chat-custom-select-label').textContent=servers.find(s=>s.id===destination)?.name||currentName;field.value=destination;}
+    button.addEventListener('chat-select-change',event=>{destination=event.detail.value;label();loadModels();});
+    form.addEventListener('htmx:beforeRequest',event=>{
+     if(event.detail.elt!==form||destination===current)return;
+     if(!modelsReady){event.preventDefault();return;}
+     const input=form.querySelector('textarea[name="message"]');
+     event.detail.xhr._handoffGeneration=window.openVibelyNavigationGeneration?.();
+     submittedText=input?.value||'';button.disabled=true;root._handoffInFlight=true;
+     try{sessionStorage.setItem(pendingKey,JSON.stringify({destination,message:input?.value||''}));}catch(_){}
+     notify('Moving task and code to '+(servers.find(s=>s.id===destination)?.name||currentName)+'…');
+    });
+    form.addEventListener('htmx:afterRequest',event=>{
+     if(event.detail.elt!==form)return;button.disabled=false;root._handoffInFlight=false;
+     const xhr=event.detail.xhr,url=xhr?.getResponseHeader('X-Task-Handoff-URL');if(!url)return;
+     const accepted=xhr.getResponseHeader('X-Task-Handoff-Accepted')==='true';
+     const id=decodeURIComponent(url.split('/tasks/')[1].split('?')[0]);
+     const input=form.querySelector('textarea[name="message"]');
+     window._taskThreadDrafts=window._taskThreadDrafts||{};
+     window._taskThreadDrafts['task-thread-draft-'+id]=accepted&&input?.value===submittedText?'':input?.value||'';
+     if(accepted){try{sessionStorage.removeItem(pendingKey);}catch(_){} window._taskThreadDrafts['task-thread-draft-'+root.dataset.taskId]='';}
+     // Keep the acknowledgement and draft even if the user left during Send.
+     if(!root.isConnected|| (xhr._handoffGeneration!==undefined&&xhr._handoffGeneration!==window.openVibelyNavigationGeneration?.()))return;
+     const transcript=document.getElementById('task-thread-messages'),tracker=window._taskThreadPageTracker;
+     if(transcript){
+      window._taskThreadScrollStates=window._taskThreadScrollStates||{};
+      window._taskThreadScrollStates['task-thread-scroll-'+id]=tracker?.snapshot?.()||{scrollTop:transcript.scrollTop,userScrolledUp:true,pinned:false};
+      if(window._taskThreadFreshOpenTasks)delete window._taskThreadFreshOpenTasks[id];
+     }
+     const positions=Array.from(document.querySelectorAll('[id]')).filter(el=>el.scrollTop>0).map(el=>[el.id,el.scrollTop]);
+     const restore=()=>positions.forEach(([id,top])=>{const el=document.getElementById(id);if(el)el.scrollTop=top;});
+     navigateMove(root,url,'The task has moved, but its conversation could not be loaded. Reconnect and try again.',restore);
+    });
+    (async()=>{
+     const response=await fetch('/ui/project-catalog');if(!response.ok)throw Error('Could not load servers');
+     const doc=new DOMParser().parseFromString(await response.text(),'text/html');if(!root.isConnected)return;
+     servers=Array.from(doc.querySelectorAll('[data-project-catalog-servers] option'),item=>({id:item.value,name:item.textContent})).filter(s=>s.id!==current);
+     if(current!=='local')servers.unshift({id:'local',name:'Local'});
+     options.replaceChildren();for(const server of [{id:current,name:currentName},...servers]){const item=document.createElement('li');item.dataset.value=server.id;item.textContent=server.name;options.appendChild(item);}
+     button.parentElement.hidden=!servers.length;
+     try{const saved=JSON.parse(sessionStorage.getItem(pendingKey)||'null');if(saved&&servers.some(s=>s.id===saved.destination)){
+      destination=saved.destination;const input=form.querySelector('textarea[name="message"]');if(input&&!input.value){input.value=saved.message;input.dispatchEvent(new Event('input',{bubbles:true}));}loadModels();
+     }}catch(_){}
+     label();root.dataset.loaded='true';
+    })().catch(error=>notify(error.message));
+   })();
+  </script>
+ </div>
+}

@@ -624,3 +624,36 @@ func TestLiveWebSocketAccountUsageRevocation(t *testing.T) {
 	client.send(t, liveCommand{Op: "account_usage", ID: "denied"})
 	client.next(t, "denied", "error")
 }
+
+func TestLiveWebSocketProviderCatalogChanges(t *testing.T) {
+	tc, server := liveTestServer(t)
+	h, ctx := tc.handler, t.Context()
+	repo := h.llmConfigRepo
+	cfg := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "private-key", Model: "cached"}
+	p, err := repo.CreateProviderConnection(ctx, cfg, cfg.Name)
+	require.NoError(t, err)
+	cached := []models.DiscoveredModel{{ID: "cached", Visible: true}}
+	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, cached, "live"))
+	first, second := dialLive(t, server.URL), dialLive(t, server.URL)
+	changed, _ := h.providerCatalogWatch()
+	refresh := func(catalog []models.DiscoveredModel, failure error) {
+		h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) { return catalog, failure }
+		current, err := repo.GetProviderConnection(ctx, p.ID)
+		require.NoError(t, err)
+		h.refreshProviderForAction(ctx, *current)
+	}
+	refresh(cached, nil)
+	refresh(nil, fmt.Errorf("offline"))
+	refresh(nil, nil) // persistence rejects empty catalogs
+	select {
+	case <-changed:
+		t.Fatal("unchanged or failed discovery signalled a change")
+	default:
+	}
+	refresh([]models.DiscoveredModel{{ID: "new", Visible: true}}, nil)
+	_, revision := h.providerCatalogWatch()
+	require.NotEmpty(t, revision)
+	for _, client := range []*liveTestClient{first, second} {
+		require.Equal(t, revision, client.next(t, "", "provider_models_updated").Data)
+	}
+}
