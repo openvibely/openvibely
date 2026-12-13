@@ -5,22 +5,26 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
 const taskMoveTTL = 90 * time.Second
 
-// The source owns this reservation, in the same map used by explicit Delete.
+// Each server reserves its own task ID in the same map used by explicit Delete.
 // A retry can reuse a transfer ID, so each attempt gets a separate token.
 type taskMoveLease struct {
-	token  string
-	mu     sync.Mutex
-	timer  *time.Timer
-	active int
-	closed bool
+	token         string
+	importProject string
+	mu            sync.Mutex
+	timer         *time.Timer
+	active        int
+	closed        bool
 }
 
-func (h *Handler) acquireMove(id string, ttl time.Duration) (string, error) {
-	l := &taskMoveLease{token: generateSessionID()}
+func (h *Handler) acquireMove(id, importProject string, ttl time.Duration) (string, error) {
+	l := &taskMoveLease{token: generateSessionID(), importProject: importProject}
 	if _, busy := h.taskTransfers.LoadOrStore(id, l); busy {
 		return "", statusErr(http.StatusConflict, "A task transfer or deletion is in progress")
 	}
@@ -62,7 +66,7 @@ func (l *taskMoveLease) close(h *Handler, id string) {
 func (h *Handler) lockMoveLease(a taskMoveArgs) (*taskMoveLease, error) {
 	v, _ := h.taskTransfers.Load(a.TaskID)
 	l, ok := v.(*taskMoveLease)
-	if !ok || l.token != a.Lease {
+	if !ok || l.token != a.Lease || l.importProject != a.ImportProjectID {
 		return nil, statusErr(http.StatusConflict, "Transfer expired. Retry the server switch.")
 	}
 	l.mu.Lock()
@@ -73,7 +77,7 @@ func (h *Handler) lockMoveLease(a taskMoveArgs) (*taskMoveLease, error) {
 	return l, nil
 }
 
-// Keep the source reserved until an in-flight owner operation unwinds even
+// Keep the task reserved until an in-flight owner operation unwinds even
 // if its coordinator disconnects or cancels the request in the meantime.
 func (h *Handler) pinMove(a taskMoveArgs) (func(), error) {
 	l, err := h.lockMoveLease(a)
@@ -96,11 +100,32 @@ type moveGrant struct {
 	LeaseID string `remote:"raw"`
 }
 
-var actAcquireMove = defineAction("task.move.acquire", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (moveGrant, error) {
-	token, err := h.acquireMove(a.TaskID, taskMoveTTL)
+// An incoming task may not exist yet. Authorize its destination project and
+// reject a collision with a task belonging to a different project.
+func moveLeaseOwner(h *Handler, ctx context.Context, a taskMoveArgs) (string, authz.Permission, error) {
+	if a.ImportProjectID == "" {
+		return taskMoveOwner(h, ctx, a)
+	}
+	if !remoteid.IsEntityID(a.TaskID) {
+		return "", "", statusErr(http.StatusBadRequest, "Invalid incoming task ID")
+	}
+	return editProject(h, ctx, a.ImportProjectID)
+}
+
+var actAcquireMove = defineAction("task.move.acquire", moveLeaseOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (moveGrant, error) {
+	if a.ImportProjectID != "" {
+		task, err := h.taskRepo.GetByID(ctx, a.TaskID)
+		if err != nil {
+			return moveGrant{}, err
+		}
+		if task != nil && task.ProjectID != a.ImportProjectID {
+			return moveGrant{}, statusErr(http.StatusConflict, "Task belongs to a different project")
+		}
+	}
+	token, err := h.acquireMove(a.TaskID, a.ImportProjectID, taskMoveTTL)
 	return moveGrant{token}, err
 })
-var actRenewMove = defineAction("task.move.renew", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (struct{}, error) {
+var actRenewMove = defineAction("task.move.renew", moveLeaseOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (struct{}, error) {
 	l, err := h.lockMoveLease(a)
 	if err != nil {
 		return struct{}{}, err
@@ -109,7 +134,7 @@ var actRenewMove = defineAction("task.move.renew", taskMoveOwner, func(h *Handle
 	l.arm(h, a.TaskID, taskMoveTTL)
 	return struct{}{}, nil
 })
-var actReleaseMove = defineAction("task.move.release", taskMoveOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (struct{}, error) {
+var actReleaseMove = defineAction("task.move.release", moveLeaseOwner, func(h *Handler, ctx context.Context, a taskMoveArgs) (struct{}, error) {
 	l, err := h.lockMoveLease(a)
 	if err != nil {
 		return struct{}{}, err
@@ -122,7 +147,7 @@ var actReleaseMove = defineAction("task.move.release", taskMoveOwner, func(h *Ha
 func (h *Handler) reserveMove(ctx context.Context, id string, remoteSource bool) (context.Context, string, func(), error) {
 	a := taskMoveArgs{TaskID: id}
 	if !remoteSource {
-		token, err := h.acquireMove(id, 0)
+		token, err := h.acquireMove(id, "", 0)
 		if err != nil {
 			return ctx, "", nil, err
 		}
@@ -134,6 +159,10 @@ func (h *Handler) reserveMove(ctx context.Context, id string, remoteSource bool)
 			}
 		}, nil
 	}
+	return h.reserveExpiringMove(ctx, a)
+}
+
+func (h *Handler) reserveExpiringMove(ctx context.Context, a taskMoveArgs) (context.Context, string, func(), error) {
 	grant, err := actAcquireMove(h, ctx, a)
 	if err != nil {
 		return ctx, "", nil, err
