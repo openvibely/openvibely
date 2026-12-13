@@ -310,7 +310,7 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 		return threadSendResult{}, echo.NewHTTPError(http.StatusInternalServerError, "failed to check chat queue")
 	}
 
-	if activeChatExec != nil {
+	queue := func(activeID string) (threadSendResult, error) {
 		if h.threadInputRepo == nil {
 			return threadSendResult{}, echo.NewHTTPError(http.StatusInternalServerError, "chat input queue is unavailable")
 		}
@@ -318,7 +318,7 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 			BindActiveTurn:      true,
 			Scope:               models.ThreadInputScopeChat,
 			ProjectID:           projectID,
-			RunExecutionID:      activeChatExec.ID,
+			RunExecutionID:      activeID,
 			AgentConfigID:       agent.ID,
 			ReasoningEffort:     agent.ReasoningEffort,
 			ServiceTier:         agent.EffectiveServiceTier(),
@@ -349,6 +349,9 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 		}
 		h.promoteChatIfIdleAfterInsert(ctx, queued)
 		return threadSendResult{Queued: queued, Message: message}, nil
+	}
+	if activeChatExec != nil {
+		return queue(activeChatExec.ID)
 	}
 	// Create a task record for the chat message (required for execution tracking)
 	selectedAgentID := agent.ID
@@ -391,11 +394,15 @@ var actChatSend = defineAction("chat.send", func(h *Handler, ctx context.Context
 		Status:        execStatus,
 		PromptSent:    message,
 	}
-	if err := h.execRepo.Create(ctx, exec); err != nil {
-		applog.Infof("[handler] ChatSend error creating execution: %v", err)
-		if delErr := h.taskRepo.Delete(ctx, task.ID); delErr != nil {
+	if err := h.execRepo.Create(persistence.WithChatAdmission(ctx, projectID), exec); err != nil {
+		if delErr := h.taskRepo.Delete(context.WithoutCancel(ctx), task.ID); delErr != nil {
 			applog.Infof("[handler] ChatSend error cleaning up chat task=%s after execution create failure: %v", task.ID, delErr)
 		}
+		var busy *persistence.ChatBusyError
+		if errors.As(err, &busy) {
+			return queue(busy.ActiveID)
+		}
+		applog.Infof("[handler] ChatSend error creating execution: %v", err)
 		if cleanupErr := h.cleanupUnpublishedPendingAttachmentSession(ctx, sessionID); cleanupErr != nil {
 			applog.Infof("[handler] ChatSend error cleaning unpublished attachment session %s after execution create failure: %v", sessionID, cleanupErr)
 		}
