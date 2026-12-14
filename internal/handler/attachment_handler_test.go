@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -1419,6 +1420,20 @@ func TestTaskFilesTabIncludesGeneratedOutputs(t *testing.T) {
 	}
 }
 
+func assertTaskAttachmentLimitToast(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	var triggers struct {
+		Toast struct{ Message, Status string } `json:"openvibelyToast"`
+	}
+	header := rec.Header().Get("HX-Trigger")
+	if err := json.Unmarshal([]byte(header), &triggers); err != nil {
+		t.Fatalf("expected toast trigger, got %q: %v", header, err)
+	}
+	if triggers.Toast.Status != "failed" || triggers.Toast.Message != "You can upload up to 10 files at a time." {
+		t.Fatalf("unexpected file limit toast: %s", header)
+	}
+}
+
 func TestTaskAttachmentUploadRejectsTooManyFilesBeforePersistence(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	project := tc.CreateProject().Build()
@@ -1437,6 +1452,7 @@ func TestTaskAttachmentUploadRejectsTooManyFilesBeforePersistence(t *testing.T) 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for %d files, got %d; body=%s", len(files), rec.Code, rec.Body.String())
 	}
+	assertTaskAttachmentLimitToast(t, rec)
 	attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
 	if err != nil {
 		t.Fatalf("list attachments: %v", err)
@@ -1503,6 +1519,7 @@ func TestTaskCreateAndEditAttachmentFormsEnforceFileCountLimit(t *testing.T) {
 				t.Fatalf("get created task: %v", err)
 			}
 			if wantCode != http.StatusOK {
+				assertTaskAttachmentLimitToast(t, rec)
 				if task != nil {
 					t.Fatalf("expected no task created for rejected upload, got %s", task.ID)
 				}
@@ -1541,6 +1558,8 @@ func TestTaskCreateAndEditAttachmentFormsEnforceFileCountLimit(t *testing.T) {
 			wantAttachments := 0
 			if wantCode == http.StatusOK {
 				wantAttachments = count
+			} else {
+				assertTaskAttachmentLimitToast(t, rec)
 			}
 			if len(attachments) != wantAttachments {
 				t.Fatalf("expected %d attachments, got %d", wantAttachments, len(attachments))
