@@ -4258,7 +4258,7 @@ func TestAllProjectsAutomationRunToastPreservesWorkspace(t *testing.T) {
 }
 
 func TestAutomationPublicationBuilderAndHumanReview(t *testing.T) {
-	for _, change := range []string{"delete", "replace", "recipient", "account", "unchanged", "paused"} {
+	for _, change := range []string{"delete", "replace", "recipient", "account", "unchanged", "paused", "missing-target"} {
 		t.Run(change, func(t *testing.T) { testPublicationReviewLifecycle(t, change) })
 	}
 }
@@ -4328,9 +4328,8 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 		require.Equal(t, http.StatusOK, rec.Code)
 		return rec.Body.String()
 	}
-	pauseAndCheck := func() {
+	checkRejectOnly := func() {
 		t.Helper()
-		require.NoError(t, tc.handler.automationLifecycleSvc.Pause(ctx, project.ID, d.Automation.ID))
 		html := reviewHTML()
 		require.Contains(t, html, `value="reject"`)
 		require.NotContains(t, html, `data-publication-editor`)
@@ -4338,8 +4337,22 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 			require.NotContains(t, html, `value="`+op+`"`)
 		}
 	}
+	if change == "missing-target" {
+		require.NoError(t, tc.stores.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, nil))
+		checkRejectOnly()
+		for _, op := range []string{"approve", "edit", "regenerate"} {
+			require.Equal(t, http.StatusConflict, post(op, current.Publication.Revision))
+		}
+		unchanged, err := tc.handler.alertSvc.GetByID(ctx, project.ID, a.ID)
+		require.NoError(t, err)
+		require.Equal(t, models.AlertDecisionPending, unchanged.DecisionState)
+		require.Equal(t, current.Publication.Revision, unchanged.Publication.Revision)
+		require.Equal(t, http.StatusOK, post("reject", current.Publication.Revision))
+		return
+	}
 	if change == "paused" {
-		pauseAndCheck()
+		require.NoError(t, tc.handler.automationLifecycleSvc.Pause(ctx, project.ID, d.Automation.ID))
+		checkRejectOnly()
 		for _, op := range []string{"approve", "edit", "regenerate"} {
 			require.Equal(t, http.StatusConflict, post(op, current.Publication.Revision))
 		}
@@ -4357,7 +4370,8 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 	require.Equal(t, models.AlertDecisionApproved, approved.DecisionState)
 	require.Empty(t, approved.Publication.Attempts)
 	if change == "paused" {
-		pauseAndCheck()
+		require.NoError(t, tc.handler.automationLifecycleSvc.Pause(ctx, project.ID, d.Automation.ID))
+		checkRejectOnly()
 		require.Equal(t, http.StatusOK, post("reject", approved.Publication.Revision))
 		return
 	}

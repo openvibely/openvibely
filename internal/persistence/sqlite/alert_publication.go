@@ -113,19 +113,29 @@ func matchingReplyTarget(ctx context.Context, c sqlExecutor, a *models.Alert) (s
 	return id, err
 }
 
+// A fixed destination must still exist before offering draft actions or
+// admitting a rerun. Matching resolves the recipient separately for each finding.
+func publicationDestination(ctx context.Context, c sqlExecutor, project string, p *models.AlertPublication) (name, id, mode string, err error) {
+	err = c.QueryRowContext(ctx, `SELECT a.name, COALESCE(t.id,''), COALESCE(json_extract(n.config_json,'$.destination_mode'),'fixed')
+		FROM automations a JOIN automation_nodes n ON n.automation_id=a.id AND n.version_id=a.published_version_id AND n.project_id=a.project_id
+		LEFT JOIN channel_targets t ON t.project_id=a.project_id AND t.id=json_extract(n.config_json,'$.destination')
+		WHERE a.project_id=? AND a.id=? AND a.published_version_id=? AND a.lifecycle_state='active' AND n.id=? AND n.role='publish_to_channel'`,
+		project, p.AutomationID, p.VersionID, p.NodeID).Scan(&name, &id, &mode)
+	if err == nil && mode != "matching" && (mode != "fixed" || id == "") {
+		err = errReviewChanged
+	}
+	return
+}
+
 // Read the saved target and account configuration in the same SQLite snapshot.
-// Ignore polling cursors and other volatile channel state. No credentials leave this function.
 func loadPublicationTarget(ctx context.Context, c sqlExecutor, a *models.Alert, p *models.AlertPublication) error {
 	project := a.ProjectID
-	var id, mode string
-	err := c.QueryRowContext(ctx, `SELECT a.name,COALESCE(json_extract(n.config_json,'$.destination'),''),COALESCE(json_extract(n.config_json,'$.destination_mode'),'fixed')
-        FROM automations a JOIN automation_nodes n ON n.automation_id=a.id AND n.version_id=a.published_version_id AND n.project_id=a.project_id
-        WHERE a.project_id=? AND a.id=? AND a.published_version_id=? AND a.lifecycle_state='active' AND n.id=? AND n.role='publish_to_channel'`, project, p.AutomationID, p.VersionID, p.NodeID).Scan(&p.AutomationName, &id, &mode)
+	name, id, mode, err := publicationDestination(ctx, c, project, p)
 	if err != nil {
 		return err
 	}
-	switch mode {
-	case "matching":
+	p.AutomationName = name
+	if mode == "matching" {
 		id, err = matchingReplyTarget(ctx, c, a)
 		if err != nil {
 			return err
@@ -133,9 +143,6 @@ func loadPublicationTarget(ctx context.Context, c sqlExecutor, a *models.Alert, 
 		if p.Target.ID != "" && p.Target.ID != id {
 			return errReviewChanged
 		}
-	case "fixed":
-	default:
-		return errReviewChanged
 	}
 	t, err := scanChannelTarget(c.QueryRowContext(ctx, `SELECT id,project_id,platform,target_kind,name,target_id,thread_id,is_home,default_subject,created_at,updated_at FROM channel_targets WHERE project_id=? AND id=?`, project, id))
 	if err != nil {
@@ -346,6 +353,9 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 // next run and leaving other triggers (especially the inbox) untouched.
 func regeneratePublication(ctx context.Context, c *sql.Conn, a *models.Alert, reservation *persistence.ActiveLaneTaskAdmission) error {
 	p := a.Publication
+	if _, _, _, err := publicationDestination(ctx, c, a.ProjectID, p); err != nil {
+		return err
+	}
 	var input automationTaskAdmissionInput
 	err := c.QueryRowContext(ctx, `SELECT r.node_id,t.id,t.status,t.category,v.adapter_key
         FROM automation_definition_resources r JOIN tasks t ON t.id=r.resource_id AND t.project_id=r.project_id
@@ -540,8 +550,8 @@ func publicationSourceActive(ctx context.Context, c sqlExecutor, project string,
 }
 
 func (r *AlertRepo) PublicationSourceActive(ctx context.Context, a *models.Alert) bool {
-	active, err := publicationSourceActive(ctx, r.db, a.ProjectID, a.Publication)
-	return err == nil && active
+	_, _, _, err := publicationDestination(ctx, r.db, a.ProjectID, a.Publication)
+	return err == nil
 }
 
 // PublicationReviewCurrent checks the displayed review against a consistent
