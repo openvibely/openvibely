@@ -78,6 +78,8 @@ const (
 
 // AgenticOptions configures an agentic send with tool use.
 type AgenticOptions struct {
+	// ModelCapabilities supplies authenticated discovery metadata; nil uses the bundled catalog.
+	ModelCapabilities        *models.ModelSpec
 	preparedMessages         *requestjson.Field
 	preparedTools            *requestjson.Field
 	responseText             *streamdecode.Text
@@ -1417,7 +1419,7 @@ func ensureAnthropicAgenticRequestFits(messages []agenticMessage, tools []ToolDe
 		reserved = 8192
 	}
 	safe := window - reserved - max(1024, window/50)
-	if opts.AutoCompaction && SupportsNativeCompaction(opts.Model) {
+	if _, supported := opts.nativeCompactionStrategy(); opts.AutoCompaction && supported {
 		safe = CompactionBlockingLimit(window)
 	}
 	prepared := opts.preparedMessages
@@ -1530,7 +1532,7 @@ func (c *Client) sendAgenticTurnOnce(ctx context.Context, messages []agenticMess
 	}
 	tools = permitted
 	var nativeTools []any
-	compactionStrategy, nativeCompactionEnabled := NativeCompactionStrategy(opts.Model)
+	compactionStrategy, nativeCompactionEnabled := opts.nativeCompactionStrategy()
 	nativeCompactionEnabled = opts.AutoCompaction && nativeCompactionEnabled
 
 	// Build system prompt as content blocks with cache_control for prompt caching.
@@ -1563,7 +1565,7 @@ func (c *Client) sendAgenticTurnOnce(ctx context.Context, messages []agenticMess
 	if opts.compactOnly {
 		req.ToolChoice = map[string]string{"type": "none"}
 	}
-	if effort := NormalizeEffort(opts.Model, opts.Effort); effort != "" {
+	if effort := opts.normalizedEffort(); effort != "" {
 		req.OutputConfig = &outputConfig{Effort: effort}
 	}
 
@@ -1594,7 +1596,7 @@ func (c *Client) sendAgenticTurnOnce(ctx context.Context, messages []agenticMess
 	}
 
 	if opts.EnableThinking {
-		if requiresAdaptiveThinking(opts.Model) {
+		if opts.requiresAdaptiveThinking() {
 			// Current Claude 5 models only support adaptive thinking;
 			// fixed budget_tokens errors.
 			req.Thinking = &thinkingConfig{Type: "adaptive"}
@@ -1604,7 +1606,7 @@ func (c *Client) sendAgenticTurnOnce(ctx context.Context, messages []agenticMess
 				Type:         "enabled",
 				BudgetTokens: opts.BudgetTokens,
 			}
-		} else if usesAdaptiveThinking(opts.Model) {
+		} else if opts.usesAdaptiveThinking() {
 			// Adaptive: API decides thinking budget dynamically.
 			req.Thinking = &thinkingConfig{Type: "adaptive"}
 		} else {
@@ -2203,4 +2205,35 @@ func prepareAgenticMessages(messages []agenticMessage) (*requestjson.Field, erro
 		}
 	}
 	return requestjson.PrepareItems("messages", items)
+}
+
+func (o *AgenticOptions) nativeCompactionStrategy() (string, bool) {
+	if o.ModelCapabilities != nil {
+		s := o.ModelCapabilities
+		return s.NativeCompactionStrategy, s.SupportsNativeCompaction && s.NativeCompactionStrategy != ""
+	}
+	return NativeCompactionStrategy(o.Model)
+}
+func (o *AgenticOptions) normalizedEffort() string {
+	if o.ModelCapabilities != nil {
+		for _, e := range o.ModelCapabilities.ReasoningEfforts {
+			if e == o.Effort {
+				return e
+			}
+		}
+		return ""
+	}
+	return NormalizeEffort(o.Model, o.Effort)
+}
+func (o *AgenticOptions) requiresAdaptiveThinking() bool {
+	if o.ModelCapabilities != nil {
+		return o.ModelCapabilities.RequiresAdaptiveThinking
+	}
+	return requiresAdaptiveThinking(o.Model)
+}
+func (o *AgenticOptions) usesAdaptiveThinking() bool {
+	if o.ModelCapabilities != nil {
+		return o.ModelCapabilities.UsesAdaptiveThinking
+	}
+	return usesAdaptiveThinking(o.Model)
 }

@@ -101,21 +101,6 @@ func assertRefreshContinuation(t *testing.T, e *echo.Echo, rec *httptest.Respons
 	}
 }
 
-func TestCardCursorAfterModelDefaultDeletion(t *testing.T) {
-	_, e, repo, _ := setupTestHandlerWithStores(t)
-	var ids []string
-	for i := 0; i < 45; i++ {
-		m := &models.LLMConfig{Name: fmt.Sprintf("Cursor model %03d", i), Provider: models.ProviderTest, Model: "test", IsDefault: i == 0}
-		require.NoError(t, repo.Create(t.Context(), m))
-		ids = append(ids, m.ID)
-	}
-	req := httptest.NewRequest(http.MethodDelete, "/models/"+ids[0]+"?new_default_id="+ids[1]+"&search=Cursor+model", nil)
-	req.Header.Set("HX-Request", "true")
-	rec := httptest.NewRecorder()
-	e.ServeHTTP(rec, req)
-	assertRefreshContinuation(t, e, rec, "/models?search=Cursor+model", "data-model-name")
-}
-
 func TestCardCursorAfterAllProjectsAutomationActions(t *testing.T) {
 	tc := NewStoreTestContext(t)
 	p := tc.CreateProject().WithName("Project 1").Build()

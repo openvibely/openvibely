@@ -411,6 +411,13 @@ func (r *AutomationRepo) deleteAutomations(ctx context.Context, projectID string
 	if len(automationIDs) == 0 {
 		return nil, nil, errors.New("at least one automation is required")
 	}
+	var previews deletedTaskPreviews
+	var committed bool
+	defer func() {
+		if committed {
+			r.afterCommit(previews)
+		}
+	}()
 	conn, finishImmediate, err := beginImmediateConn(ctx, r.db)
 	if err != nil {
 		return nil, nil, err
@@ -493,6 +500,9 @@ func (r *AutomationRepo) deleteAutomations(ctx context.Context, projectID string
 		for _, id := range automationIDs {
 			deleteArgs = append(deleteArgs, id)
 		}
+		if err := previews.capture(ctx, conn, triggerTaskIDs); err != nil {
+			return nil, nil, err
+		}
 		deletedRows, err := conn.QueryContext(ctx, `DELETE FROM tasks AS task
 			WHERE `+analyticsProjectPredicate(ctx, "task.project_id", projectID)+` AND task.id IN (`+taskPlaceholders+`)
 			  AND NOT EXISTS (SELECT 1 FROM schedules schedule WHERE schedule.task_id = task.id)
@@ -512,8 +522,12 @@ func (r *AutomationRepo) deleteAutomations(ctx context.Context, projectID string
 				return nil, nil, err
 			}
 			deletedTasks = append(deletedTasks, task)
+			previews.ids = append(previews.ids, task.id)
 		}
-		if err := deletedRows.Close(); err != nil {
+		if err := deletedRows.Err(); err != nil {
+			return nil, nil, err
+		}
+		if err := previews.keepUnreferenced(ctx, conn); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -524,6 +538,7 @@ func (r *AutomationRepo) deleteAutomations(ctx context.Context, projectID string
 	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
 		return nil, nil, err
 	}
+	committed = true
 	if len(deletedTasks) > 0 {
 		requestDeletionCleanup(r.db)
 	}

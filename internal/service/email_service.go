@@ -1310,6 +1310,7 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 	handedOff := false
 	receiptRecorded := false
 	runChannelChatIngress(ctx, channelChatIngressOptions{
+		PromoteQueued:    s.queuedTurnPromoter,
 		Platform:         "email",
 		ProjectID:        projectID,
 		Message:          prompt,
@@ -1336,9 +1337,8 @@ func (s *EmailService) processIncomingMessageWithNormalizedSelfAddress(ctx conte
 		},
 		IncomingAttachmentsNeedVision: func() bool { return emailIncomingAttachmentsRequireVision(msg.Attachments) },
 		SavePendingAttachments:        s.saveChatAttachmentsToPendingSession,
-		FindActiveExecution: func(ctx context.Context, projectID string) (*models.Execution, error) {
-			return s.execRepo.FindLatestActiveEmailChatExecution(ctx, projectID, sessionKey)
-		},
+		// The project owns the queue. The email session only scopes history and replies.
+		FindActiveExecution: s.execRepo.FindLatestActiveChatExecution,
 		NewQueuedInput: func() *models.ThreadInput {
 			return &models.ThreadInput{EmailFrom: msg.FromAddress, EmailMessageID: msg.MessageID, EmailReferences: msg.References, EmailSubject: msg.Subject, EmailSessionKey: sessionKey}
 		},
@@ -1760,27 +1760,23 @@ func (s *EmailService) sendReply(ctx context.Context, cfg EmailRuntimeConfig, to
 	return nil
 }
 
-func (s *EmailService) sendNewEmail(ctx context.Context, to, subject, body string) error {
-	cfg, err := s.loadConfig(ctx)
-	if err != nil {
-		return err
-	}
-	if !cfg.Configured() {
-		return fmt.Errorf("email channel is not fully configured")
-	}
-	return s.sendMail(ctx, cfg, to, defaultOutboundEmailSubject(subject), body, "", "", "")
-}
-
 func (s *EmailService) SendOutboundMessage(ctx context.Context, to, subject, body string) SendMessageResult {
 	addr, err := netmail.ParseAddress(strings.TrimSpace(to))
 	if err != nil || addr == nil || strings.TrimSpace(addr.Address) == "" {
-		return SendMessageResult{OK: false, Platform: "email", Error: "invalid email recipient"}
+		return SendMessageResult{SafeToRetry: true, Platform: "email", Error: "invalid email recipient"}
 	}
 	to = persistence.NormalizeEmailAddress(addr.Address)
 	if strings.TrimSpace(body) == "" {
-		return SendMessageResult{OK: false, Platform: "email", Target: "email:" + to, Error: "message is required"}
+		return SendMessageResult{SafeToRetry: true, Platform: "email", Target: "email:" + to, Error: "message is required"}
 	}
-	if err := s.sendNewEmail(ctx, to, subject, body); err != nil {
+	cfg, err := s.loadConfig(ctx)
+	if err != nil {
+		return SendMessageResult{SafeToRetry: true, Platform: "email", Target: "email:" + to, Error: err.Error()}
+	}
+	if !cfg.Configured() {
+		return SendMessageResult{SafeToRetry: true, Platform: "email", Target: "email:" + to, Error: "email channel is not fully configured"}
+	}
+	if err := s.sendMail(ctx, cfg, to, defaultOutboundEmailSubject(subject), body, "", "", ""); err != nil {
 		return SendMessageResult{OK: false, Platform: "email", Target: "email:" + to, Error: err.Error()}
 	}
 	return SendMessageResult{OK: true, Platform: "email", Target: "email:" + to}

@@ -1294,6 +1294,12 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 			finalizeCtx = context.WithoutCancel(ctx)
 		}
 	}
+	// The start event triggers a refresh of queued Steer buttons. Bind their turn first.
+	if s.threadInputRepo != nil {
+		if err := s.threadInputRepo.BindPreExecutionQueuedTaskInputs(ctx, task.ID, exec.ID); err != nil {
+			applog.Infof("[agent-svc] ExecuteTaskWithAgent error binding pre-execution queued inputs: %v", err)
+		}
+	}
 	if s.broadcaster != nil {
 		s.broadcaster.Publish(events.TaskEvent{
 			Type:      events.TaskThreadExecutionStarted,
@@ -1303,11 +1309,6 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 			ExecID:    exec.ID,
 			Message:   task.Prompt,
 		})
-	}
-	if s.threadInputRepo != nil {
-		if err := s.threadInputRepo.BindPreExecutionQueuedTaskInputs(ctx, task.ID, exec.ID); err != nil {
-			applog.Infof("[agent-svc] ExecuteTaskWithAgent error binding pre-execution queued inputs: %v", err)
-		}
 	}
 	applog.Debugf("[agent-svc] ExecuteTaskWithAgent execution=%s created, calling LLM...", exec.ID)
 
@@ -1610,6 +1611,9 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 			mergedTools := llmcontracts.CompositeRuntimeTools(runtimeTools, ctxTools, taskActionTools)
 			if taskActionTools != nil && taskActionTools.HasDefinition("bash") {
 				mergedTools = llmcontracts.CompositeRuntimeTools(taskActionTools, runtimeTools, ctxTools)
+			}
+			if s.publicationTask(callCtx, &task) {
+				restrictPublicationTools(mergedTools)
 			}
 			callCtx = llmcontracts.WithRuntimeTools(callCtx, mergedTools)
 			if mergedTools != nil && mergedTools.SkipDefaultTools {

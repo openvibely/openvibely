@@ -706,7 +706,10 @@ func TestEmailPollOnceMixedBatchRetriesRealTaskCreationFailure(t *testing.T) {
 	llmSvc.SetLLMCaller(testutil.NewMockLLMCaller())
 	taskSvc := NewTaskService(taskRepo, attachmentRepo, nil)
 	svc := NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, db.Schedules, taskSvc, llmSvc, nil, emailAuthRepo, emailTaskContextRepo)
-	svc.SetChannelChatRunner(func(context.Context, ChannelChatRunRequest) {})
+	// Finish the first request so the second exercises task creation, not queueing.
+	svc.SetChannelChatRunner(func(ctx context.Context, req ChannelChatRunRequest) {
+		require.NoError(t, execRepo.Complete(ctx, req.ExecID, models.ExecCompleted, "done", "", 0, 0))
+	})
 	svc.SetEmailInboundReceiptRepo(db.EmailInboundReceipts)
 	client := newFakeEmailIMAPClient(
 		testIMAPMessageWithBody(1, "successful", "alice@example.com", "normal request"),
@@ -2113,6 +2116,7 @@ func TestEmailService_UsesOutboundResponseIDForCompletedHistory(t *testing.T) {
 	require.Len(t, runReq.ChatHistory, 1)
 	assert.Equal(t, priorExec.ID, runReq.ChatHistory[0].ID)
 
+	require.NoError(t, execRepo.Complete(ctx, runReq.ExecID, models.ExecCompleted, "done", "", 0, 0))
 	runReq = ChannelChatRunRequest{}
 	require.True(t, svc.ProcessIncoming(ctx, EmailInboundMessage{FromAddress: "alice@example.com", Subject: "Unknown Root", Body: "unknown bot response", MessageID: "<unknown-followup@example.com>", InReplyTo: "<foreign-bot-response@example.com>"}))
 
@@ -2121,7 +2125,7 @@ func TestEmailService_UsesOutboundResponseIDForCompletedHistory(t *testing.T) {
 	assert.Empty(t, runReq.ChatHistory)
 }
 
-func TestEmailService_UsesThreadScopedSessionForActiveChatAndHistory(t *testing.T) {
+func TestEmailService_QueuesBehindProjectChatAcrossSessions(t *testing.T) {
 	env := teststores.New(t)
 	ctx := context.Background()
 	settingsRepo := env.Settings
@@ -2159,15 +2163,26 @@ func TestEmailService_UsesThreadScopedSessionForActiveChatAndHistory(t *testing.
 	svc.SetThreadInputRepo(env.ThreadInputs)
 	var runReq ChannelChatRunRequest
 	svc.SetChannelChatRunner(func(_ context.Context, req ChannelChatRunRequest) { runReq = req })
-	svc.ProcessIncoming(ctx, EmailInboundMessage{FromAddress: "alice@example.com", Subject: "Other", Body: "continue other", MessageID: "<other-2@example.com>", References: "<other@example.com>"})
-
-	require.NotEmpty(t, runReq.ExecID)
-	require.Equal(t, "email:alice@example.com:<other@example.com>", runReq.ReplyContext.EmailSessionKey)
-	require.Len(t, runReq.ChatHistory, 1)
-	require.Equal(t, completedExec.ID, runReq.ChatHistory[0].ID)
+	web := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: project.ID, AgentConfigID: agent.ID, RunExecutionID: activeExec.ID, Content: "web first", Source: models.TaskOriginWeb}
+	require.NoError(t, env.ThreadInputs.CreateQueued(ctx, web))
+	require.True(t, svc.ProcessIncoming(ctx, EmailInboundMessage{FromAddress: "alice@example.com", Subject: "Other", Body: "continue other", MessageID: "<other-2@example.com>", References: "<other@example.com>"}))
+	require.Empty(t, runReq.ExecID)
 	pending, err := env.ThreadInputs.ListPendingForChat(ctx, project.ID)
 	require.NoError(t, err)
-	require.Empty(t, pending)
+	require.Len(t, pending, 2)
+	require.Equal(t, web.ID, pending[0].ID)
+	require.Equal(t, "email:alice@example.com:<other@example.com>", pending[1].EmailSessionKey)
+	require.Equal(t, "<other-2@example.com>", pending[1].EmailMessageID)
+
+	// The next email must also wait in the gap between completion and promotion.
+	require.NoError(t, execRepo.Complete(ctx, activeExec.ID, models.ExecCompleted, "done", "", 0, 0))
+	require.True(t, svc.ProcessIncoming(ctx, EmailInboundMessage{FromAddress: "alice@example.com", Subject: "New", Body: "new conversation", MessageID: "<new@example.com>"}))
+	require.Empty(t, runReq.ExecID)
+	pending, err = env.ThreadInputs.ListPendingForChat(ctx, project.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 3)
+	require.Equal(t, web.ID, pending[0].ID)
+	require.Equal(t, "<new@example.com>", pending[2].EmailMessageID)
 }
 
 func TestEmailService_SendResponsesDisabledSkipsReplies(t *testing.T) {
@@ -2404,9 +2419,11 @@ func TestEmailService_SendOutboundMessage_ValidationAndMissingConfig(t *testing.
 	invalid := svc.SendOutboundMessage(context.Background(), "not-an-email", "Subject", "body")
 	require.False(t, invalid.OK)
 	require.Contains(t, invalid.Error, "invalid email recipient")
+	require.True(t, invalid.SafeToRetry)
 	missing := svc.SendOutboundMessage(context.Background(), "person@example.com", "Subject", "body")
 	require.False(t, missing.OK)
 	require.Contains(t, missing.Error, "email channel is not fully configured")
+	require.True(t, missing.SafeToRetry)
 }
 
 func BenchmarkEmailServiceSettingsBurst(b *testing.B) {

@@ -118,7 +118,7 @@ func TestSharedProjectChatPickerInChrome(t *testing.T) {
  await wait(()=>document.getElementById('shared-chat-project')?.value==='` + remoteCopy + `' && document.getElementById('shared-chat-form').dataset.destinationModelsPending==='false');
  assert(document.getElementById('shared-chat-form-project-select').textContent.trim()==='Box','blank Chat did not remember remote');
  await fetch('/browser-result',{method:'POST',body:'pass'});
- }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)+' url='+location.href})}
+ }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)+' url='+location.href+' modelError='+document.querySelector('#shared-chat-form .chat-model-select')?._ovModelState?.error})}
  })();</script>`
 	result := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

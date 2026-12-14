@@ -99,6 +99,7 @@ var actModelSave = defineAction("model.save", func(h *Handler, ctx context.Conte
 	if setupKey != "" {
 		removeModelOAuthSetup(setupKey)
 	}
+	h.syncAccountUsage()
 	if h.workerSvc != nil {
 		h.workerSvc.DispatchNext()
 	}

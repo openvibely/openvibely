@@ -32,6 +32,12 @@ func TestBrowserFunctional_ChatDitherWaitsForComposer(t *testing.T) {
 		switch r.URL.Path {
 		case "/ui/project-catalog":
 			_ = layout.ProjectCatalog(projects, groupID).Render(ctx, w)
+		case "/tasks/new":
+			// Destination refreshes must keep the local copy available while
+			// the conversation lookup below is deliberately held.
+			if err := NewTaskContent(&models.Project{ID: groupID}, nil, nil, projects...).Render(ctx, w); err != nil {
+				t.Error(err)
+			}
 		case "/chat":
 			if r.Header.Get("HX-Request") == "true" {
 				select {

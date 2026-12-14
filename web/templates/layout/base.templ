@@ -145,7 +145,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						root.setAttribute('data-surface-style', prefs.surfaces === 'layered' ? 'layered' : 'default');
 						root.setAttribute('data-layout', prefs.layout === 'unified' ? 'unified' : 'floating');
 						root.setAttribute('data-surface-step', prefs.step === 'on' ? 'on' : 'off');
-						root.setAttribute('data-usage-meter-style', ['logos', 'circle-dots', 'circle-dots-number', 'fill', 'bars'].includes(prefs.meters) ? prefs.meters : 'logos');
+						root.setAttribute('data-usage-meter-style', ['logos', 'circle-dots', 'circle-dots-number', 'fill', 'bars'].includes(prefs.meters) ? prefs.meters : 'circle-dots');
 						root.setAttribute('data-tab-style', prefs.tabs === 'attached' ? 'attached' : 'detached');
 						root.setAttribute('data-thread-width', prefs.thread === 'full' ? 'full' : 'focused');
 						root.setAttribute('data-assistant-bubbles', prefs.bubbles === 'on' ? 'on' : 'off');
@@ -162,7 +162,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						layout: { key: 'openvibely.layout', attr: 'data-layout', values: ['floating', 'unified'] },
 						thread: { key: 'openvibely.threadWidth', attr: 'data-thread-width', values: ['focused', 'full'] },
 						step: { key: 'openvibely.surfaceStep', attr: 'data-surface-step', values: ['off', 'on'] },
-						meters: { key: 'openvibely.usageMeterStyle', attr: 'data-usage-meter-style', values: ['logos', 'circle-dots', 'circle-dots-number', 'fill', 'bars'] },
+						meters: { key: 'openvibely.usageMeterStyle', attr: 'data-usage-meter-style', values: ['circle-dots', 'logos', 'circle-dots-number', 'fill', 'bars'] },
 						tabs: { key: 'openvibely.tabStyle', attr: 'data-tab-style', values: ['detached', 'attached'] },
 						bubbles: { key: 'openvibely.assistantBubbles', attr: 'data-assistant-bubbles', values: ['off', 'on'] },
 						columns: { key: 'openvibely.boardColumns', attr: 'data-board-columns', values: ['tint', 'filled', 'inset', 'tintstrip'] }
@@ -247,7 +247,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 							var retained = entries.filter(function(entry) {
 								if (!entry || typeof entry.url !== 'string') return true;
 								try {
-									return new URL(entry.url, window.location.href).pathname !== '/models';
+									return !['/models', '/providers'].includes(new URL(entry.url, window.location.href).pathname);
 								} catch (_) {
 									return entry.url.split(/[?#]/, 1)[0] !== '/models';
 								}
@@ -277,6 +277,9 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 			<script defer src={ static.URL("kanban.js") }></script>
 			<script defer src={ static.URL("thread-output-window.js") }></script>
 			<script defer src={ static.URL("thread-navigation.js") }></script>
+            <link href={ static.URL("prompt-navigation.css") } rel="stylesheet"/>
+            <script defer src={ static.URL("prompt-history.js") }></script>
+            <script defer src={ static.URL("prompt-navigation.js") }></script>
 			<script defer src={ static.URL("chat-virtual-list.js") } data-chat-virtual-list></script>
 			<script defer src={ static.URL("thread-empty-stage.js") }></script>
 			<script>
@@ -304,6 +307,11 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 				button.onclick = function() { window.editPendingThreadInput(button); };
 				actions.appendChild(button);
 			};
+			window.setPendingInputPreview = function(preview, message) {
+                message = message || '';
+                preview.setAttribute('data-pending-input-original', message);
+                preview.textContent = message.replace(/[\u2028\u2029]/g, ' ');
+            };
 			window.editPendingThreadInput = async function(button) {
 				if (document.getElementById('pending-input-editor') || window._pendingInputEditorOpening) return;
 				var row = button.closest('[data-thread-input-id]');
@@ -512,7 +520,10 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						if (!response.ok) throw new Error(result.message || 'Failed to edit message');
 						var currentRow = document.getElementById('thread-input-' + inputID);
 						var currentPreview = currentRow && currentRow.querySelector('[data-pending-input-content]');
-						if (currentPreview) currentPreview.textContent = result.content;
+						if (currentPreview) {
+							window.setPendingInputPreview(currentPreview, result.content);
+							currentRow.dispatchEvent(new Event('pending-input-edited', {bubbles: true}));
+						}
                         released = true;
 						dialog.close();
 					} catch (err) {
@@ -621,6 +632,11 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 				</script>
 			}
 			<style>
+                /* OV uses opposite logo fills on light and dark surfaces. */
+                .ov-provider-icon-light { display: none; }
+                .ov-provider-icon-dark { display: inline; }
+                :root[data-theme="light"] .ov-provider-icon-light { display: inline; }
+                :root[data-theme="light"] .ov-provider-icon-dark { display: none; }
                 #kanban-board .card[hidden] { display: none !important; }
 				/* Disable DaisyUI button-pop animation on initial render.
 				   Without this, HTMX swaps cause all newly-inserted .btn elements
@@ -1089,6 +1105,16 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					background: var(--ov-loading-dot-color-soft);
 				}
 			}
+                /* An open action menu keeps its owning card hovered even when
+                   the menu backdrop takes the pointer away from the card. */
+                .card[class~="hover:border-primary/40"]:has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"])) {
+                    border-color: var(--fallback-p, oklch(var(--p) / .4));
+                }
+                .card[class~="hover:shadow-md"]:has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"])) {
+                    --tw-shadow: 0 4px 6px -1px rgb(0 0 0 / .1), 0 2px 4px -2px rgb(0 0 0 / .1);
+                    --tw-shadow-colored: 0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);
+                    box-shadow: var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow);
+                }
 				/* Ensure dropdown menus appear above other cards */
 				.card:has(.dropdown:focus-within),
 				.card:has(.dropdown:hover),
@@ -1728,7 +1754,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					border-color: #3f4981 !important;
 				}
 				[data-theme="light"] .hover\:border-primary\/40:hover,
-				[data-theme="light"] [class~="hover:border-primary/40"]:hover {
+				[data-theme="light"] [class~="hover:border-primary/40"]:is(:hover, :has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"]))) {
 					border-color: rgba(63, 73, 129, 0.4) !important;
 				}
 				[data-theme="light"]:not([data-ov-theme-layer="custom"]) .card .font-medium,
@@ -1796,15 +1822,260 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					border-color: var(--ov-l-accent-soft);
 				}
 
-					/* Selected Changes controls must not depend on daisyUI's color-mix()
-					   active fill, which older desktop WebKit cannot render. IDs keep
-					   this state above generic theme and hover button overrides. */
-					#diff-btn-inline.btn-active,
-					#diff-btn-split.btn-active,
-					#changes-split-settings [data-changes-mode].btn-active {
-						background: var(--ov-button-bg, #7480ff) !important;
-						border-color: var(--ov-button-bg, #7480ff) !important;
-						color: var(--ov-button-fg, #050617) !important;
+					/* Changes toolbar controls (Inline|Split, Submit Review, Merge split action,
+					   and action-settings mode toggle). Reuses existing native dark/light/custom
+					   palette tokens with plain hex/rgb fallbacks for older desktop WebKit. */
+					.ov-changes-toolbar-divider {
+						display: inline-block;
+						width: 1px;
+						height: 16px;
+						margin: 0 2px;
+						background: var(--ov-border-subtle, rgba(166, 173, 187, 0.2));
+						flex-shrink: 0;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) .ov-changes-toolbar-divider {
+						background: var(--ov-l-border, #E5E5E5);
+					}
+					@media (max-width: 640px) {
+						.ov-changes-toolbar-divider {
+							display: none;
+						}
+					}
+					.ov-changes-join {
+						border-radius: 6px;
+					}
+					.ov-changes-join > :first-child {
+						border-top-left-radius: 6px;
+						border-bottom-left-radius: 6px;
+					}
+					.ov-changes-join > :last-child {
+						border-top-right-radius: 6px;
+						border-bottom-right-radius: 6px;
+					}
+					#diff-btn-inline,
+					#diff-btn-split,
+					#changes-split-settings [data-changes-mode],
+					#composer-changes-split-settings [data-changes-mode],
+					[data-changes-settings] [data-changes-mode] {
+						height: 28px;
+						min-height: 28px;
+						padding: 0 11px;
+						font-size: 12px;
+						font-weight: 500;
+						border: 0 !important;
+						box-shadow: none !important;
+						transition: background-color 100ms ease, color 100ms ease, filter 100ms ease;
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #diff-btn-inline,
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #diff-btn-split,
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode],
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode],
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode] {
+						background: var(--ov-surface-code, #111418) !important;
+						color: rgba(166, 173, 187, 0.72) !important;
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #diff-btn-inline:hover:not(.btn-active),
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #diff-btn-split:hover:not(.btn-active),
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) {
+						background: var(--ov-menu-surface, #1D232A) !important;
+						color: #c9d0db !important;
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #diff-btn-inline.btn-active,
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #diff-btn-split.btn-active,
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode].btn-active,
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode].btn-active,
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode].btn-active {
+						background: #2f3540 !important;
+						color: #ffffff !important;
+						font-weight: 600;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-inline,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-split,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode],
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode],
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode] {
+						background: var(--ov-l-surface-active, #E8E8E8) !important;
+						color: var(--ov-l-text-muted, #616161) !important;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-inline:hover:not(.btn-active),
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-split:hover:not(.btn-active),
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) {
+						background: var(--ov-l-surface-hover, #F2F2F2) !important;
+						color: var(--ov-l-text, #3B3B3B) !important;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-inline.btn-active,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-split.btn-active,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode].btn-active,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode].btn-active,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode].btn-active {
+						background: var(--ov-l-border-contrast, #CCCCCC) !important;
+						color: var(--ov-l-text-strong, #1F1F1F) !important;
+						font-weight: 600;
+					}
+					#review-toolbar .ov-review-submit {
+						height: 28px;
+						min-height: 28px;
+						padding: 0 10px;
+						border-radius: 6px;
+						border: 0 !important;
+						box-shadow: none !important;
+						font-size: 12px;
+						font-weight: 600;
+						transition: background-color 100ms ease, color 100ms ease, filter 100ms ease;
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit {
+						background: #2f3540 !important;
+						color: #ffffff !important;
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit:hover:not(:disabled) {
+						background: #2f3540 !important;
+						filter: brightness(1.12);
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit:disabled {
+						background: var(--ov-surface-default-card, #191E24) !important;
+						color: rgba(166, 173, 187, 0.42) !important;
+						font-weight: 500;
+						opacity: 1 !important;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit {
+						background: var(--ov-l-border-contrast, #CCCCCC) !important;
+						color: var(--ov-l-text-strong, #1F1F1F) !important;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit:hover:not(:disabled) {
+						background: var(--ov-l-border-contrast, #CCCCCC) !important;
+						filter: brightness(0.94);
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit:disabled {
+						background: var(--ov-l-surface, #F5F5F5) !important;
+						color: var(--ov-l-text-dim, #767676) !important;
+						font-weight: 500;
+						opacity: 1 !important;
+					}
+					#review-toolbar .ov-review-count {
+						display: inline-flex;
+						align-items: center;
+						justify-content: center;
+						min-width: 17px;
+						height: 17px;
+						padding: 0 5px;
+						border-radius: 9999px;
+						background: rgba(255, 255, 255, 0.16);
+						color: inherit;
+						font-size: 11px;
+						font-weight: 600;
+						line-height: 1;
+					}
+					[data-theme="light"] #review-toolbar .ov-review-count {
+						background: rgba(31, 31, 31, 0.12);
+					}
+					#review-toolbar .ov-review-count[hidden] {
+						display: none !important;
+					}
+					[data-changes-split][data-composer-action="false"] .ov-changes-action-btn,
+					#changes-actions-dropdown .ov-changes-action-btn {
+						height: 28px;
+						min-height: 28px;
+						font-size: 12px;
+						font-weight: 600;
+						border: 0 !important;
+						box-shadow: none !important;
+						transition: background-color 100ms ease, color 100ms ease, filter 100ms ease, opacity 100ms ease;
+					}
+					#changes-actions-dropdown .ov-changes-action-btn {
+						border-radius: 6px;
+						padding: 0 11px;
+					}
+					[data-changes-split][data-composer-action="false"] .ov-changes-action-btn:is([data-changes-primary], [data-linked-pr-action]) {
+						padding: 0 11px;
+					}
+					[data-changes-split][data-composer-action="false"] .ov-changes-action-btn[data-changes-settings-toggle] {
+						width: 26px;
+						min-width: 26px;
+						padding: 0;
+						border-top-right-radius: 6px;
+						border-bottom-right-radius: 6px;
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"] .ov-changes-action-btn,
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-actions-dropdown .ov-changes-action-btn {
+						background: var(--ov-diff-add-fg, #559B70) !important;
+						color: var(--ov-surface-code, #111418) !important;
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"] .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled),
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-actions-dropdown .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled) {
+						background: var(--ov-diff-add-fg, #559B70) !important;
+						filter: brightness(1.08);
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn:is(:disabled, .btn-disabled) {
+						background: var(--ov-surface-default-card, #191E24) !important;
+						color: rgba(166, 173, 187, 0.42) !important;
+						font-weight: 500;
+						opacity: 1 !important;
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn[data-changes-settings-toggle]:not(:disabled) {
+						background: #2f3540 !important;
+						color: #ffffff !important;
+						opacity: 1 !important;
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn[data-changes-settings-toggle]:not(:disabled):is(:hover, [aria-expanded="true"]) {
+						background: #2f3540 !important;
+						filter: brightness(1.12);
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"] .ov-changes-action-btn,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-actions-dropdown .ov-changes-action-btn {
+						background: var(--ov-l-success, #2EA043) !important;
+						color: #FFFFFF !important;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"] .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled),
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-actions-dropdown .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled) {
+						background: var(--ov-l-success, #2EA043) !important;
+						filter: brightness(0.94);
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn:is(:disabled, .btn-disabled) {
+						background: var(--ov-l-surface, #F5F5F5) !important;
+						color: var(--ov-l-text-dim, #767676) !important;
+						font-weight: 500;
+						opacity: 1 !important;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn[data-changes-settings-toggle]:not(:disabled) {
+						background: var(--ov-l-border-contrast, #CCCCCC) !important;
+						color: var(--ov-l-text-strong, #1F1F1F) !important;
+						opacity: 1 !important;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn[data-changes-settings-toggle]:not(:disabled):is(:hover, [aria-expanded="true"]) {
+						background: var(--ov-l-border-contrast, #CCCCCC) !important;
+						filter: brightness(0.94);
+					}
+					#diff-btn-inline:focus-visible,
+					#diff-btn-split:focus-visible,
+					[data-changes-settings] [data-changes-mode]:focus-visible,
+					#review-toolbar .ov-review-submit:focus-visible,
+					.ov-changes-action-btn:focus-visible {
+						position: relative;
+						z-index: 1;
+						outline: 1px solid rgba(166, 173, 187, 0.5);
+						outline: 1px solid oklch(var(--bc) / .5);
+						outline-offset: 2px;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-inline:focus-visible,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-split:focus-visible,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode]:focus-visible,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit:focus-visible,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) .ov-changes-action-btn:focus-visible {
+						outline-color: rgba(31, 31, 31, 0.45);
+						outline-color: oklch(var(--bc) / .5);
+					}
+					@media (prefers-reduced-motion: reduce) {
+						#diff-btn-inline,
+						#diff-btn-split,
+						[data-changes-settings] [data-changes-mode],
+						#review-toolbar .ov-review-submit,
+						.ov-changes-action-btn {
+							transition: none;
+						}
 					}
 
 					/* --- Buttons --- */
@@ -2796,6 +3067,8 @@ html[data-ov-theme-layer="custom"] .diff-file-header[data-stuck="1"]:hover { bac
 [data-ov-theme-layer="custom"] body,
 [data-ov-theme-layer="custom"] .drawer-content,
 [data-ov-theme-layer="custom"] #main-content { background-color: var(--ov-content-bg) !important; color: var(--ov-text); }
+/* Soften Onyx assistant prose without fading tool controls or syntax colors. */
+html[data-color-theme="onyx"] .chat-stream-content { color: color-mix(in srgb, var(--ov-text) 90%, transparent); }
 [data-ov-theme-layer="custom"] [data-search-empty-state] { color: var(--ov-text); }
 [data-ov-theme-layer="custom"] [data-search-empty-state][class~="bg-base-200/60"] { background-color: var(--ov-surface); }
 [data-ov-theme-layer="custom"] [data-search-empty-state] p,
@@ -2839,7 +3112,7 @@ html #themes-container [data-theme-card][aria-pressed="false"]:hover { border-co
 [data-ov-theme-layer="custom"] .hover\:border-primary:hover,
 [data-ov-theme-layer="custom"] [class~="hover:border-primary"]:hover,
 [data-ov-theme-layer="custom"] .hover\:border-primary\/40:hover,
-[data-ov-theme-layer="custom"] [class~="hover:border-primary/40"]:hover{border-color:var(--ov-link)!important}
+[data-ov-theme-layer="custom"] [class~="hover:border-primary/40"]:is(:hover, :has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"]))){border-color:var(--ov-link)!important}
 [data-ov-theme-layer="custom"] .modal-box {
 background-color: var(--ov-surface-raised) !important;
 color: var(--ov-text) !important;
@@ -2911,7 +3184,7 @@ box-shadow: 0 1.25rem 3.5rem rgba(0, 0, 0, 0.45) !important;
 [data-ov-theme-layer="custom"] ::selection { background-color: var(--ov-selection-bg); color: var(--ov-text); }
 [data-ov-theme-layer="custom"] .menu a:hover,
 [data-ov-theme-layer="custom"] .menu summary:hover{background-color:var(--ov-hover-bg)!important}
-[data-ov-theme-layer="custom"] [data-search-card].cursor-pointer:hover{border-color:var(--ov-link)!important}
+[data-ov-theme-layer="custom"] [data-search-card].cursor-pointer:is(:hover, :has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"]))){border-color:var(--ov-link)!important}
 [data-ov-theme-layer="custom"] :focus-visible { outline-color: var(--ov-focus); }
 [data-ov-theme-layer="custom"] .chat-bubble-user-msg,[data-ov-theme-layer="custom"] .chat-bubble-assistant-msg{--chat-user-bg:var(--ov-surface-raised);--chat-user-border:var(--ov-subtle-border);background:var(--ov-surface-raised)!important;color:var(--ov-text)!important;border:1px solid var(--ov-subtle-border)!important;box-shadow:var(--ov-chat-surface-shadow)}[data-ov-theme-layer="custom"] .chat-input-container{background:var(--ov-surface-raised)!important;border:1px solid var(--ov-subtle-border)!important;box-shadow:var(--ov-chat-surface-shadow);color:var(--ov-text)!important}[data-ov-theme-layer="custom"] .chat-bubble-user-msg code,[data-ov-theme-layer="custom"] .chat-bubble-assistant-msg code,[data-ov-theme-layer="custom"] .chat-bubble-user-msg pre,[data-ov-theme-layer="custom"] .chat-bubble-assistant-msg pre{background:var(--ov-code-bg)!important;color:var(--ov-code-fg)!important;border-color:var(--ov-border)!important}[data-ov-theme-layer="custom"] .chat-bubble-user-msg pre code,[data-ov-theme-layer="custom"] .chat-bubble-assistant-msg pre code{background:transparent!important;border:none!important;color:inherit!important}
 [data-ov-theme-layer="custom"] .chat-markdown blockquote{border-left-color:var(--ov-subtle-border)!important;color:var(--ov-text-muted)!important}[data-ov-theme-layer="custom"] .chat-markdown hr,[data-ov-theme-layer="custom"] .chat-markdown th,[data-ov-theme-layer="custom"] .chat-markdown td{border-color:var(--ov-subtle-border)!important}[data-ov-theme-layer="custom"] .chat-markdown th{background:var(--ov-surface)!important}[data-ov-theme-layer="custom"] .stream-thinking summary{color:var(--ov-text-muted)!important}[data-ov-theme-layer="custom"] .stream-thinking[open] summary,[data-ov-theme-layer="custom"] .stream-thinking summary:hover{color:var(--ov-text)!important}[data-ov-theme-layer="custom"] .stream-thinking .stream-thinking-body{color:var(--ov-text-muted)!important}[data-ov-theme-layer="custom"] .stream-thinking summary:focus-visible{outline-color:var(--ov-focus)!important}[data-ov-theme-layer="custom"] .ov-loading-dots{--ov-loading-dot-color:var(--ov-button-bg);--ov-loading-dot-color-soft:var(--ov-selection-bg)}[data-ov-theme-layer="custom"] .ov-task-result-start-btn{color:var(--ov-link)!important}[data-ov-theme-layer="custom"] .ov-task-result-start-btn:hover:not(:disabled):not(.btn-disabled),[data-ov-theme-layer="custom"] .ov-task-result-start-btn:active:not(:disabled):not(.btn-disabled){background:var(--ov-hover-bg)!important;border-color:transparent!important}[data-ov-theme-layer="custom"] .ov-task-result-start-btn:focus-visible{outline-color:var(--ov-focus)!important;background:var(--ov-selection-bg)!important}[data-ov-theme-layer="custom"] .ov-task-result-start-btn:disabled,[data-ov-theme-layer="custom"] .ov-task-result-start-btn.btn-disabled{color:var(--ov-text-muted)!important}[data-ov-theme-layer="custom"] #selection-counter{background:var(--ov-button-bg)!important;color:var(--ov-button-fg)!important;border-color:var(--ov-button-hover-bg)!important}[data-ov-theme-layer="custom"] .stt-recording{background:var(--ov-diff-delete-bg)!important;animation-name:ov-stt-pulse-vscode}[data-ov-theme-layer="custom"] .stt-recording .stt-stop-icon{color:var(--ov-error)!important}@keyframes ov-stt-pulse-vscode{0%,100%{box-shadow:0 0 0 0 var(--ov-selection-bg)}50%{box-shadow:0 0 0 6px transparent}}[data-ov-theme-layer="custom"] .tabs-bordered,[data-ov-theme-layer="custom"] .tab{border-color:var(--ov-border)!important}[data-ov-theme-layer="custom"] .tab{color:var(--ov-text-muted)!important}[data-ov-theme-layer="custom"] .tab-active{color:var(--ov-text)!important;border-color:var(--ov-focus)!important}[data-ov-theme-layer="custom"] #image-gallery{--studio-side:var(--ov-surface);--studio-line:var(--ov-subtle-border);--studio-soft:var(--ov-hover-bg);--studio-focus:var(--ov-focus)}[data-ov-theme-layer="custom"] #image-gallery .image-gallery-shell{background:transparent!important;border:0!important;box-shadow:none!important;color:inherit!important}[data-ov-theme-layer="custom"] #image-gallery .image-gallery-viewer>[data-result-content]{background:var(--ov-surface)!important;color:var(--ov-text)!important}[data-ov-theme-layer="custom"] .toggle,[data-ov-theme-layer="custom"] .toggle:hover,[data-ov-theme-layer="custom"] .toggle:focus{--tglbg:var(--ov-input-bg)!important;background-color:var(--ov-border-strong)!important;border-color:var(--ov-border-strong)!important}[data-ov-theme-layer="custom"] .toggle:checked,[data-ov-theme-layer="custom"] .toggle[aria-checked="true"],[data-ov-theme-layer="custom"] .toggle:checked:hover,[data-ov-theme-layer="custom"] .toggle[aria-checked="true"]:hover,[data-ov-theme-layer="custom"] .toggle:checked:focus{--tglbg:var(--ov-input-bg)!important;background-color:var(--ov-button-bg)!important;border-color:var(--ov-button-bg)!important}[data-ov-theme-layer="custom"] .toggle:focus-visible{outline:1px solid var(--ov-text-muted)!important;outline-offset:2px}
@@ -2988,6 +3261,41 @@ box-shadow: 0 1.25rem 3.5rem rgba(0, 0, 0, 0.45) !important;
 --pf: var(--ov-daisy-primary);
 --pc: var(--ov-daisy-primary-content);
 }
+[data-ov-theme-layer="custom"] .ov-changes-toolbar-divider { background: var(--ov-subtle-border, var(--ov-border)); }
+[data-ov-theme-layer="custom"] #diff-btn-inline,
+[data-ov-theme-layer="custom"] #diff-btn-split,
+[data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode],
+[data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode],
+[data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode] { --ov-btn-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-fg: var(--ov-text-muted, var(--ov-text)); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; }
+[data-ov-theme-layer="custom"] #diff-btn-inline:hover:not(.btn-active),
+[data-ov-theme-layer="custom"] #diff-btn-split:hover:not(.btn-active),
+[data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
+[data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
+[data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) { filter: brightness(1.08); }
+[data-theme="light"][data-ov-theme-layer="custom"] #diff-btn-inline:hover:not(.btn-active),
+[data-theme="light"][data-ov-theme-layer="custom"] #diff-btn-split:hover:not(.btn-active),
+[data-theme="light"][data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
+[data-theme="light"][data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
+[data-theme="light"][data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) { filter: brightness(0.94); }
+[data-ov-theme-layer="custom"] #diff-btn-inline.btn-active,
+[data-ov-theme-layer="custom"] #diff-btn-split.btn-active,
+[data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode].btn-active,
+[data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode].btn-active,
+[data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode].btn-active { --ov-btn-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-fg: var(--ov-text); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; font-weight: 600; }
+[data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit { --ov-btn-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-fg: var(--ov-text); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; }
+[data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit:hover:not(:disabled) { filter: brightness(1.1); }
+[data-theme="light"][data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit:hover:not(:disabled) { filter: brightness(0.94); }
+[data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit:disabled { --ov-btn-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-fg: var(--ov-text-muted, var(--ov-text)); font-weight: 500; opacity: 0.72 !important; }
+[data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"] .ov-changes-action-btn,
+[data-ov-theme-layer="custom"] #changes-actions-dropdown .ov-changes-action-btn { --ov-btn-bg: var(--ov-success); --ov-btn-fg: var(--ov-success-foreground); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-success); --ov-btn-hover-fg: var(--ov-success-foreground); --ov-btn-hover-border: transparent; }
+[data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"] .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled),
+[data-ov-theme-layer="custom"] #changes-actions-dropdown .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled) { opacity: 0.9; }
+[data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn:is(:disabled, .btn-disabled) { --ov-btn-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-fg: var(--ov-text-muted, var(--ov-text)); font-weight: 500; opacity: 0.72 !important; }
+[data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn[data-changes-settings-toggle]:not(:disabled) { --ov-btn-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-fg: var(--ov-text); --ov-btn-hover-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-hover-fg: var(--ov-text); opacity: 1 !important; }
+[data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn[data-changes-settings-toggle]:not(:disabled):is(:hover, [aria-expanded="true"]) { filter: brightness(1.1); }
+[data-theme="light"][data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn[data-changes-settings-toggle]:not(:disabled):is(:hover, [aria-expanded="true"]) { filter: brightness(0.94); }
+[data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"] .ov-changes-split > [data-changes-settings-toggle]::before { background: var(--ov-success-foreground, var(--ov-content-bg)) !important; opacity: 0.28; }
+[data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-split > [data-changes-settings-toggle]::before { background: var(--ov-subtle-border, var(--ov-border)) !important; opacity: 1; }
 [data-ov-theme-layer="custom"] .chat-input-option-btn { color: var(--ov-text); }
 [data-ov-theme-layer="custom"] .chat-input-option-btn:focus-visible { outline-color: var(--ov-focus); }
 [data-ov-theme-layer="custom"] .chat-input-option-btn.chat-input-option-selected { border-color: var(--ov-focus) !important; box-shadow: inset 0 0 0 1px var(--ov-focus); }
@@ -3120,7 +3428,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					--shell-code: oklch(var(--b2));
 					--shell-row-selected: color-mix(in srgb, oklch(var(--bc)) 10%, transparent);
 					--shell-divider: oklch(var(--bc) / .08);
-					--rail-width: 64px;
+					--rail-width: 54px;
 					--task-list-width: 300px;
 					--shell-gap: 10px;
 					--shell-page-radius: 28px;
@@ -3151,8 +3459,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
                 html:root[data-surface-style="layered"] { --shell-chrome: var(--surface-layered-frame); --shell-page: var(--surface-layered-page); --shell-rail: var(--surface-layered-card); --board-card-bg: var(--surface-layered-card); --shell-divider: var(--shell-chrome); }
                 html:root[data-surface-style] { --ov-menu-surface: var(--board-card-bg); }
                 html:root[data-surface-style] #main-content :where(.bg-base-100):where(:not(.chat-input-container):not(.chat-bubble-user-msg):not(.chat-bubble-assistant-msg)) { background-color: var(--board-card-bg) !important; }
-                html:root[data-theme="dark"][data-theme-surfaces][data-surface-style="default"] #main-content :is(.card, .border-base-300):where(:not(:hover):not(:focus-visible):not(.border-primary):not(.task-selected):not(.chat-input-option-btn):not([aria-pressed="true"])) { border-color: var(--ov-surface-default-border, var(--shell-page)) !important; }
-                html:root[data-surface-style="layered"] #main-content .border-base-300:where(:not(:hover):not(:focus-visible):not(.border-primary)) { border-color: var(--ov-surface-layered-border, var(--shell-chrome)) !important; }
+                html:root[data-theme="dark"][data-theme-surfaces][data-surface-style="default"] #main-content :is(.card, .border-base-300):where(:not(:hover):not(:has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"]))):not(:focus-visible):not(.border-primary):not(.task-selected):not(.chat-input-option-btn):not([aria-pressed="true"])) { border-color: var(--ov-surface-default-border, var(--shell-page)) !important; }
+                html:root[data-surface-style="layered"] #main-content .border-base-300:where(:not(:hover):not(:has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"]))):not(:focus-visible):not(.border-primary)) { border-color: var(--ov-surface-layered-border, var(--shell-chrome)) !important; }
                 html:root[data-surface-style] #main-content { background-color: var(--shell-page) !important; }
 				html[data-shell-frame] body { background-color: var(--shell-chrome) !important; }
 				html[data-shell-frame] body > .drawer > .drawer-content {
@@ -3176,7 +3484,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame][data-layout="unified"] #task-list-panel { border-right: 1px solid var(--shell-divider); border-radius: var(--shell-page-radius) 0 0 0; }
 				html[data-shell-frame][data-layout="unified"]:not(.task-list-collapsed) #main-content { border-radius: 0; }
 				html[data-shell-frame][data-layout="floating"] #task-list-panel { margin-right: var(--shell-gap); border-radius: var(--shell-page-radius) var(--shell-page-radius) 0 0; }
-				html[data-shell-frame] .sidebar-aside { margin-bottom: 0; height: calc(100dvh - var(--project-titlebar-height, 46px)) !important; }
+				html[data-shell-frame] .sidebar-aside { margin-bottom: 0; height: calc(100dvh - var(--project-titlebar-height, 54px)) !important; }
 				html[data-shell-frame].task-list-collapsed #task-list-panel { display: none; }
 				#task-list-groups { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
                 /* Put sidebar scrollbars in the outer gutter, outside row backgrounds. */
@@ -3265,7 +3573,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				/* Web has no native window buttons: center the toggle above the icon rail. */
 				html[data-shell-frame][data-openvibely-runtime="web"] #task-list-header { left: calc((var(--rail-width) - 32px) / 2); width: calc(var(--task-list-width, 300px) + var(--rail-width) / 2 + 16px); }
 				/* GTK can place caption buttons on either side; reserve any occupied left space. */
-				html[data-shell-frame][data-native-linux-controls] #task-list-header { --task-list-header-left: max(calc((var(--rail-width) - 32px) / 2), calc(var(--native-controls-left, 0px) + 8px)); left: var(--task-list-header-left); }
+				html[data-shell-frame][data-native-linux-controls] #task-list-header { --task-list-header-left: max(calc((var(--rail-width) - 32px) / 2), calc(var(--native-controls-left, 0px) + min(var(--native-controls-left, 0px) * 8, 8px))); left: var(--task-list-header-left); }
 				html[data-shell-frame][data-native-linux-controls]:not(.task-list-collapsed) #task-list-header { width: calc(var(--rail-width) + var(--task-list-width, 300px) - var(--task-list-header-left)); }
 				#task-list-header button, #task-list-header a { --wails-draggable: no-drag; }
 								#task-list-search-toggle[aria-expanded="true"] { background: transparent; opacity: 1; }
@@ -3273,7 +3581,8 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html.task-list-collapsed .task-list-toggle-fill { fill: none; }
 				.task-list-brand { font-size: 14px; font-weight: 500; margin-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
 				.task-list-actions, .icon-action-group { display: flex; align-items: center; gap: 2px; }
-				html.task-list-collapsed #task-list-header { width: 40px; }
+				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar #task-list-header,
+				html.task-list-collapsed #task-list-header { width: 32px; }
 				html.task-list-collapsed #task-list-header .task-list-brand,
 				html.task-list-collapsed #task-list-header .task-list-actions { display: none; }
 				html[data-shell-frame] body > .drawer > .drawer-content > .navbar { display: none; }
@@ -3287,7 +3596,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-board-columns="tintstrip"] .kanban-column > :first-child { background-color: var(--board-column-bg); margin: 0 -0.75rem 0.75rem; padding: 0 0.75rem; height: 3.25rem; min-height: 3.25rem; border-radius: 0.5rem 0.5rem 0 0; }
 				html[data-board-columns="inset"] .kanban-column { background-color: var(--board-card-bg) !important; }
 				html[data-board-columns="inset"][data-surface-style] #main-content .kanban-column .card { background-color: var(--board-page-bg) !important; }
-				html[data-board-columns="inset"][data-surface-style] #main-content .kanban-column .card:not(:hover) { border-color: color-mix(in srgb, oklch(var(--b1)) 92%, oklch(var(--bc))); }
+				html[data-board-columns="inset"][data-surface-style] #main-content .kanban-column .card:not(:hover):not(:has([data-menu-dropdown][data-kanban-menu-open="true"])) { border-color: color-mix(in srgb, oklch(var(--b1)) 92%, oklch(var(--bc))); }
 				.board-columns-preview { --bcp-page: var(--board-page-bg); --bcp-frame: var(--board-column-bg, oklch(var(--b3))); --bcp-card: var(--board-card-bg); display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; height: 84px; padding: 6px; border-radius: 10px; background: var(--bcp-page); }
 				.bcp-col { display: flex; flex-direction: column; gap: 4px; padding: 4px; border-radius: 6px; background: var(--bcp-frame); }
 				.bcp-head { height: 6px; width: 55%; border-radius: 2px; background: oklch(var(--bc) / .3); }
@@ -3299,12 +3608,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				.board-columns-preview[data-preview="inset"] .bcp-card { background: var(--bcp-page); }
 
 				/* Compact icon rail */
-				html[data-shell-frame] .drawer-side { height: calc(100dvh - var(--project-titlebar-height, 46px)); z-index: auto; }
+				html[data-shell-frame] .drawer-side { height: calc(100dvh - var(--project-titlebar-height, 54px)); z-index: auto; }
 				html[data-shell-frame] .sidebar-aside.sidebar-collapsed,
 				html[data-shell-frame] body.sidebar-collapsed-pending .sidebar-aside {
-					width: calc(var(--rail-width) - 2 * var(--shell-gap)) !important;
-					height: calc(100dvh - var(--project-titlebar-height, 46px) - var(--shell-gap)) !important;
-					margin: 0 var(--shell-gap) var(--shell-gap);
+					width: var(--rail-width) !important;
+					height: calc(100dvh - var(--project-titlebar-height, 54px) - var(--shell-gap)) !important;
+					margin: 0 0 var(--shell-gap);
 					overflow: visible !important;
 					border: 0 !important;
 					border-radius: var(--shell-rail-radius);
@@ -3355,7 +3664,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame][data-layout="floating"] #desktop-project-titlebar { padding-left: calc(var(--rail-width) + var(--task-list-width, 300px) + var(--shell-gap)) !important; }
 				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar { padding-left: var(--rail-width) !important; }
 				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar[data-platform="darwin"] { padding-left: 128px !important; }
-				html[data-shell-frame][data-native-linux-controls].task-list-collapsed #desktop-project-titlebar { padding-left: max(var(--rail-width), calc(var(--native-controls-left, 0px) + 48px)) !important; }
+				html[data-shell-frame][data-native-linux-controls].task-list-collapsed #desktop-project-titlebar { padding-left: max(var(--rail-width), calc(var(--native-controls-left, 0px) + min(var(--native-controls-left, 0px) * 48, 48px))) !important; }
 				/* The web toggle occupies the rail, so collapsed detached tabs start at the page edge. */
 				html[data-shell-frame][data-openvibely-runtime="web"]:not([data-tab-style="attached"]).task-list-collapsed #desktop-project-titlebar { padding-left: var(--rail-width) !important; }
 				html[data-shell-frame].task-list-collapsed #desktop-project-titlebar[data-platform="darwin"] #task-list-header { left: 80px; }
@@ -3379,18 +3688,17 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				   macOS already reserves enough space for its left window controls. */
 				html[data-shell-frame][data-tab-style="attached"][data-layout="floating"]:not(.task-list-collapsed) #desktop-project-tabs,
 				html[data-shell-frame][data-tab-style="attached"].task-list-collapsed #desktop-project-titlebar:not([data-platform="darwin"]) #desktop-project-tabs { padding-left: calc(var(--shell-page-radius) + 10px); }
-				html[data-shell-frame][data-tab-style="attached"] #desktop-project-titlebar #project-selector-trigger { transform: translateY(-3px); }
-				/* Leave the same top breathing room for attached and detached desktop tabs. */
-				html[data-shell-frame][data-openvibely-runtime="desktop"][data-tab-style="attached"] #desktop-project-tabs { padding-top: 10px; }
-				html[data-shell-frame][data-openvibely-runtime="desktop"][data-tab-style="attached"] .desktop-project-tab [role="tab"] { padding-bottom: 10px; }
+				html[data-shell-frame][data-tab-style="attached"] #desktop-project-titlebar #project-selector-trigger { transform: translateY(-5px); }
+				/* Leave the same top breathing room for attached and detached tabs in the 54px bar. */
+				html[data-shell-frame][data-tab-style="attached"] #desktop-project-tabs { padding-top: 10px; }
+				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab [role="tab"] { padding-bottom: 10px; }
 				/* Keep inactive labels aligned, and draw the hover pill without
 				   asymmetric transparent borders that distort its rounded ends. */
-				html[data-shell-frame][data-openvibely-runtime="desktop"][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"]) [role="tab"] { height: calc(100% - 4px); align-self: flex-start; padding-bottom: 6px; }
+				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"]) [role="tab"] { height: calc(100% - 4px); align-self: flex-start; padding-bottom: 6px; }
 				html[data-shell-frame][data-tab-style="attached"] #desktop-project-tabs .desktop-project-tab:not([data-selected="true"]):hover [role="tab"] { height: 35px; width: calc(100% - 4px); align-self: flex-start; margin: -0.5px 2px 0; border: 0; padding: 0 38px 0 14px; border-radius: 999px; }
 				html[data-shell-frame][data-tab-style="attached"] #desktop-project-tabs .desktop-project-tab:not([data-selected="true"])[style*="--attached-tab-hover-clip"]:hover [role="tab"] { border-radius: 0; clip-path: var(--attached-tab-hover-clip); }
-				html[data-shell-frame][data-openvibely-runtime="desktop"][data-tab-style="attached"] .desktop-project-tab [data-close-project],
-				html[data-shell-frame][data-openvibely-runtime="desktop"][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"])::after { top: calc(50% - 5px); }
-				html[data-shell-frame][data-openvibely-runtime="desktop"][data-tab-style="attached"] #desktop-project-titlebar #project-selector-trigger { transform: translateY(-5px); }
+				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab [data-close-project],
+				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"])::after { top: calc(50% - 5px); }
 
 				#plugin-frame { border-radius: 28px 28px 0 0; }
 				#plugin-frame[style*="--superellipse-clip"] { border-radius: 0; clip-path: var(--superellipse-clip); }
@@ -3487,6 +3795,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				.ov-thread-empty-stage canvas { position: absolute; top: 0; left: 50%; transform: translateX(-50%); display: block; opacity: .55; }
 				.ov-thread-empty-stage[hidden] { display: none; }
 			</style>
+			<script src={ static.URL("page-navigation.js") }></script>
 			<script>
 					// Listen for system theme changes only while there is no persisted theme preference.
 					if (window.matchMedia) {
@@ -3960,10 +4269,23 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				options.setAttribute('aria-busy', mode === 'loading' ? 'true' : 'false');
 			}
 
+			function invalidateTaskCardMergeOptions(taskID) {
+				// A replacement card can share the pending request. Detach it before
+				// aborting so a newly opened menu always gets a fresh response.
+				const path = '/tasks/' + encodeURIComponent(taskID) + '/card/merge-options';
+				for (const [url, request] of taskCardMergeOptionRequests) {
+					if (url.split('?')[0] !== path) continue;
+					taskCardMergeOptionRequests.delete(url);
+					request.controller.abort();
+				}
+			}
+			window.invalidateTaskCardMergeOptions = invalidateTaskCardMergeOptions;
+
 			function taskCardMergeOptionsRequest(refreshURL) {
 				let request = taskCardMergeOptionRequests.get(refreshURL);
 				if (request) return request;
-				request = fetch(refreshURL, {credentials: 'same-origin', headers: {'HX-Request': 'true', 'HX-Current-URL': window.location.href}}).then(function(response) {
+				const controller = new AbortController();
+				const promise = fetch(refreshURL, {signal: controller.signal, credentials: 'same-origin', headers: {'HX-Request': 'true', 'HX-Current-URL': window.location.href}}).then(function(response) {
 					const redirectURL = response.headers.get('HX-Redirect');
 					if (redirectURL) {
 						const redirectError = new Error('Authentication redirect');
@@ -3974,11 +4296,12 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					if (!response.ok) throw new Error('HTTP ' + response.status);
 					return response.text();
 				});
+				request = {controller, promise};
 				taskCardMergeOptionRequests.set(refreshURL, request);
 				const clearRequest = function() {
 					if (taskCardMergeOptionRequests.get(refreshURL) === request) taskCardMergeOptionRequests.delete(refreshURL);
 				};
-				request.then(clearRequest, clearRequest);
+				promise.then(clearRequest, clearRequest);
 				return request;
 			}
 
@@ -3990,8 +4313,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				options.setAttribute('data-task-card-merge-options-loading', 'true');
 				options.classList.add('htmx-request');
 				setTaskCardMergeOptionsStatus(options, 'loading', dropdown, label);
-				taskCardMergeOptionsRequest(refreshURL).then(function(html) {
-					if (!options.isConnected) return;
+				const request = taskCardMergeOptionsRequest(refreshURL);
+				request.promise.then(function(html) {
+					if (!options.isConnected || request.controller.signal.aborted) return;
 					options.outerHTML = html;
 					htmx.process(dropdown);
 					if (dropdown.getAttribute('data-kanban-menu-open') === 'true') positionDropdownForViewport(label);
@@ -4000,6 +4324,14 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 					if (!options.isConnected) return;
 					options.removeAttribute('data-task-card-merge-options-loading');
 					options.classList.remove('htmx-request');
+					if (request.controller.signal.aborted) {
+						if (dropdown.getAttribute('data-kanban-menu-open') === 'true') {
+							loadTaskCardMergeOptions(dropdown, label);
+						} else {
+							setTaskCardMergeOptionsStatus(options, 'idle', dropdown, label);
+						}
+						return;
+					}
 					setTaskCardMergeOptionsStatus(options, 'error', dropdown, label);
 					if (dropdown.getAttribute('data-kanban-menu-open') === 'true') positionDropdownForViewport(label);
 				});
@@ -4446,10 +4778,16 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						}, 100);
 					}
 
-					function settleKanbanMove(generation, successful, xhr) {
+					function settleKanbanMove(generation, successful, xhr, liveAck) {
 						const transaction = kanbanMoveTransactions.get(generation);
 						if (!transaction) return;
 						kanbanMoveTransactions.delete(generation);
+						// The live board may already have a deferred update for this drop.
+						if (successful && liveAck) {
+							clearKanbanMoveProjection(generation, transaction.taskIDs);
+							window.dispatchEvent(new CustomEvent('kanban-refresh-unblocked'));
+							return;
+						}
 						pendingKanbanReconciliations.set(generation, {inFlight: false, timer: null, taskIDs: transaction.taskIDs.slice()});
 						if (!successful) clearKanbanMoveProjection(generation, transaction.taskIDs);
 						if (!successful && xhr && xhr.status === 400) {
@@ -4655,153 +4993,6 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 
 					clearSelection();
 				}
-
-                    // One owner for full-page fragment navigation, including sidebar links.
-                    let currentPageRequest = null;
-                    // Capture runs before HTMX restores cached history or starts a
-                    // cache-miss request. A late response must not replace history.
-                    if (window.addEventListener) window.addEventListener('popstate', function() {
-                        const previous = currentPageRequest;
-                        currentPageRequest = null;
-                        if (previous && previous.readyState !== 4) previous.abort();
-                    }, true);
-                    document.addEventListener('htmx:beforeRequest', function(event) {
-                        const detail = event.detail;
-                        if (event.defaultPrevented || !detail.target || detail.target.id !== 'main-content') return;
-                        const previous = currentPageRequest;
-                        currentPageRequest = detail.xhr;
-                        if (previous && previous !== detail.xhr && previous.readyState !== 4) previous.abort();
-                        const cached = window.showCachedThreadNavigation && window.showCachedThreadNavigation(detail);
-                        const path = new URL(detail.pathInfo?.finalRequestPath || detail.requestConfig?.path || '', location.href).pathname;
-                        if (!cached && detail.requestConfig?.verb === 'get' && /^\/tasks\/[^/]+$/.test(path)) {
-                            detail.target.setAttribute('data-page-loading', '');
-                        }
-                    });
-                    function clearPageLoading() {
-                        const main = document.getElementById('main-content');
-                        if (main) main.removeAttribute('data-page-loading');
-                    }
-                    document.addEventListener('htmx:beforeHistorySave', clearPageLoading);
-                    document.addEventListener('htmx:afterSwap', function(event) {
-                        if (event.detail.target && event.detail.target.id === 'main-content') {
-                            clearPageLoading();
-                        }
-                    });
-                    document.addEventListener('htmx:afterRequest', function(event) {
-                        if (event.detail.xhr === currentPageRequest && !event.detail.successful) {
-                            // Failed navigation leaves the existing page active.
-                            clearPageLoading();
-                        }
-                    });
-                    document.addEventListener('htmx:sendAbort', function(event) {
-                        if (event.detail.target && event.detail.target.id === 'main-content' && !currentPageRequest) clearPageLoading();
-                    });
-                    document.addEventListener('htmx:beforeSwap', function(event) {
-                        const detail = event.detail;
-                        if (detail.target && detail.target.id === 'main-content' && detail.xhr !== currentPageRequest) {
-                            detail.shouldSwap = false;
-                            event.preventDefault();
-                        }
-                    });
-					window.openVibelyNavigate = function(url, historyURL, signal, restoreWorkspace) {
-                        if (signal?.aborted) return Promise.reject(new DOMException('Navigation cancelled', 'AbortError'));
-						var source = document.createElement('a');
-						source.className = 'hidden';
-						source.setAttribute('aria-hidden', 'true');
-						source.setAttribute('tabindex', '-1');
-						source.setAttribute('href', url);
-						source.setAttribute('hx-get', url);
-						source.setAttribute('hx-target', '#main-content');
-						source.setAttribute('hx-swap', 'innerHTML');
-						source.setAttribute('hx-push-url', historyURL || 'true');
-						document.body.appendChild(source);
-                        let response = null;
-                        let navigationXHR = null;
-                        let workspaceUnavailable = false;
-                        // Restoring a tab must not strand the whole workspace on a
-                        // sleeping/deleted server's last-opened item. Stop HTMX before
-                        // it swaps a waiting page or follows the reconnect redirect.
-                        source.addEventListener('htmx:beforeOnLoad', function(event) {
-                            if (!restoreWorkspace) return;
-                            const xhr = event.detail.xhr;
-                            const waiting = xhr.status === 200 && xhr.responseText.includes('data-server-waiting') &&
-                                new DOMParser().parseFromString(xhr.responseText, 'text/html').querySelector('[data-server-waiting]');
-                            if (waiting || (xhr.status === 401 && xhr.getResponseHeader('HX-Redirect')?.startsWith('/servers?reconnect='))) {
-                                workspaceUnavailable = true;
-                                event.preventDefault();
-                            }
-                        });
-                        function cancelNavigation() { navigationXHR?.abort(); }
-                        function guardNavigation(event) {
-                            if (signal?.aborted && event.detail.xhr === navigationXHR) {
-                                event.detail.shouldSwap = false;
-                                event.preventDefault();
-                            }
-                        }
-                        source.addEventListener('htmx:beforeRequest', function(event) {
-                            navigationXHR = event.detail.xhr;
-                            if (signal?.aborted) event.preventDefault();
-                        });
-                        signal?.addEventListener('abort', cancelNavigation, {once: true});
-                        document.body.addEventListener('htmx:beforeSwap', guardNavigation);
-                        function cleanupNavigation() {
-                            signal?.removeEventListener('abort', cancelNavigation);
-                            document.body.removeEventListener('htmx:beforeSwap', guardNavigation);
-                            source.remove();
-                        }
-                        source.addEventListener('htmx:afterRequest', function(event) { response = event.detail.xhr; });
-						var request = htmx.ajax('GET', url, {
-							source: source,
-							target: '#main-content',
-							swap: 'innerHTML'
-						});
-						request.then(cleanupNavigation, cleanupNavigation);
-						return request.then(function() {
-                            if (signal?.aborted) throw new DOMException('Navigation cancelled', 'AbortError');
-                            if (workspaceUnavailable || !response || response.status < 200 || response.status >= 300) {
-                                const error = new Error('Navigation failed');
-                                error.workspaceUnavailable = workspaceUnavailable;
-                                error.status = response ? response.status : 0;
-                                throw error;
-                            }
-                        });
-					};
-
-					window.syncOpenVibelyPageTitle = function(root) {
-						if (!root) return;
-						var marker = root.matches && root.matches('[data-openvibely-page-title]')
-							? root
-							: root.querySelector && root.querySelector('[data-openvibely-page-title]');
-						if (!marker) return;
-						document.title = marker.getAttribute('data-openvibely-page-title');
-					};
-
-					function syncOpenVibelyTitleFromHTMX(event) {
-						var target = event && event.detail && event.detail.target;
-						if (!target) target = document.getElementById('main-content');
-						window.syncOpenVibelyPageTitle(target);
-					}
-
-					document.addEventListener('htmx:afterSwap', syncOpenVibelyTitleFromHTMX);
-					document.addEventListener('htmx:historyRestore', function(event) {
-						if (typeof resetKanbanInteractionForNavigation === 'function') resetKanbanInteractionForNavigation();
-						syncOpenVibelyTitleFromHTMX(event);
-					});
-					if (window.addEventListener) window.addEventListener('popstate', function() {
-						if (typeof resetKanbanInteractionForNavigation === 'function') resetKanbanInteractionForNavigation();
-					});
-
-					window.openVibelySubmitNavigate = function(form) {
-						if (!form || !window.htmx) return Promise.reject(new Error('HTMX navigation unavailable'));
-						var values = {};
-						new FormData(form).forEach(function(value, key) { values[key] = value; });
-						return htmx.ajax((form.getAttribute('method') || 'POST').toUpperCase(), form.getAttribute('action'), {
-							source: form,
-							target: '#main-content',
-							swap: 'innerHTML',
-							values: values
-						});
-					};
 
 				// Scroll position restoration for drop zones
 				// Interaction state is restored across the same authoritative kanban swaps.
@@ -5058,6 +5249,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						const detail = event.detail || {};
 						const source = detail.elt;
 						const xhr = detail.xhr;
+						// Acknowledgements have no afterSwap to release the interaction snapshot.
+						const liveAck = xhr?.status === 204 && detail.requestConfig?.headers?.['X-OpenVibely-Live-Board'] === '1';
+						if (liveAck && detail.target?.id === 'kanban-board') savedKanbanInteraction = null;
 						const reconciliationGeneration = source && parseInt(source.getAttribute('data-kanban-reconciliation-generation') || '', 10);
 						if (reconciliationGeneration) {
 							if (source.remove) source.remove();
@@ -5076,7 +5270,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						if (!generation) return;
 						if (source.remove) source.remove();
 						const successful = !!(detail.successful && xhr && xhr.status >= 200 && xhr.status < 300);
-						settleKanbanMove(generation, successful, xhr);
+						settleKanbanMove(generation, successful, xhr, liveAck);
 					});
 
 					// Restore surviving selections, menu focus, and scroll after authoritative board replacement.
@@ -5565,7 +5759,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 
 					// Use full title - CSS will handle wrapping
 					const displayTitle = title;
-					if (shouldSuppressDuplicateToast(displayTitle, status, taskId)) {
+					if (shouldSuppressDuplicateToast(displayTitle, status, toastKey || taskId)) {
 						return;
 					}
 

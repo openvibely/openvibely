@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/a-h/templ"
@@ -316,6 +318,34 @@ func taskStatusMayMerge(status models.TaskStatus) bool {
 	}
 }
 
+// Badge reads take no resource ID, so explicitly route them to each owner.
+func (h *Handler) boardBadgeContext(ctx context.Context, scope string, tasks []models.Task) context.Context {
+	if server, ok := remoteid.ServerOf(scope); ok {
+		return remote.WithServer(ctx, server)
+	}
+	if !models.IsAggregateProject(scope) {
+		return ctx
+	}
+	options := make(map[string]components.TaskBadgeOptions)
+	for i := range tasks {
+		server, ok := remoteid.ServerOf(tasks[i].ID)
+		if !ok {
+			continue
+		}
+		if _, loaded := options[server]; loaded {
+			continue
+		}
+		owner := remote.WithServer(ctx, server)
+		var badges components.TaskBadgeOptions
+		if h.llmConfigRepo != nil {
+			badges.Models, _ = h.llmConfigRepo.ListBadgeOptions(owner)
+		}
+		badges.Agents = h.listAgentDefinitions(owner)
+		options[server] = badges
+	}
+	return components.WithRemoteBadges(ctx, options)
+}
+
 func (h *Handler) renderKanbanBoard(c echo.Context, tasks []models.Task, projectID string, sortPrefs taskSortPreferences, llmModels []models.LLMConfig) error {
 	tasks = service.AttachSwarmChildren(tasks)
 	agentDefs := h.listAgentDefinitions(c.Request().Context())
@@ -334,6 +364,7 @@ func (h *Handler) renderTaskBoardRefresh(c echo.Context, projectID string, adjus
 		applog.Infof("[handler] renderTaskBoardRefresh error listing tasks project=%s: %v", projectID, err)
 		return err
 	}
+	c.SetRequest(c.Request().WithContext(h.boardBadgeContext(c.Request().Context(), projectID, tasks)))
 	agents, err := h.llmConfigRepo.ListBadgeOptions(c.Request().Context())
 	if err != nil {
 		applog.Infof("[handler] renderTaskBoardRefresh error listing LLM configs project=%s: %v", projectID, err)
@@ -366,6 +397,7 @@ func (h *Handler) ListTasks(c echo.Context) error {
 		}
 		tasks = service.AttachSwarmChildren(tasks)
 		applog.Debugf("[handler] ListTasks found %d tasks", len(tasks))
+		c.SetRequest(c.Request().WithContext(h.boardBadgeContext(c.Request().Context(), projectID, tasks)))
 		agents, _ := h.llmConfigRepo.ListBadgeOptions(c.Request().Context())
 		return h.renderKanbanBoard(c, tasks, projectID, sortPrefs, agents)
 	}
@@ -379,6 +411,16 @@ func (h *Handler) ListTasks(c echo.Context) error {
 		projectID = projects[0].ID
 	}
 
+	project, _ := h.projectSvc.GetByID(c.Request().Context(), projectID)
+	if virtual := h.virtualProject(c.Request().Context(), projectID); virtual != nil {
+		project = virtual
+	}
+	// Same-project navigation can reuse the browser's live task collection.
+	// First loads, project changes and disconnected clients still get complete HTML.
+	if isHTMX && projectID != "" && projectID == c.Request().Header.Get("X-OpenVibely-Live-Project") {
+		return render(c, http.StatusOK, pages.TasksContent(project, nil, nil, nil, sortPrefs.Backlog, sortPrefs.Completed))
+	}
+
 	tasks, err := h.taskSvc.ListBoardByProjectWithCategorySorts(c.Request().Context(), projectID, "", sortPrefs.Backlog, sortPrefs.Completed)
 	if err != nil {
 		applog.Infof("[handler] ListTasks error: %v", err)
@@ -387,10 +429,7 @@ func (h *Handler) ListTasks(c echo.Context) error {
 	tasks = service.AttachSwarmChildren(tasks)
 	applog.Debugf("[handler] ListTasks found %d tasks", len(tasks))
 
-	project, _ := h.projectSvc.GetByID(c.Request().Context(), projectID)
-	if virtual := h.virtualProject(c.Request().Context(), projectID); virtual != nil {
-		project = virtual
-	}
+	c.SetRequest(c.Request().WithContext(h.boardBadgeContext(c.Request().Context(), projectID, tasks)))
 	agents, _ := h.llmConfigRepo.ListBadgeOptions(c.Request().Context())
 	agentDefs := h.listAgentDefinitions(c.Request().Context())
 
@@ -483,13 +522,28 @@ func (h *Handler) renderNewTask(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	defaultID := ""
+	if project.DefaultAgentConfigID != nil {
+		defaultID = *project.DefaultAgentConfigID
+	}
+	agents, err = h.retainProviderModelOption(ctx, agents, defaultID)
+	if err != nil {
+		return err
+	}
 	if c.QueryParam("model_options") == "1" {
 		if models.IsAggregateProject(project.ID) {
 			return echo.NewHTTPError(http.StatusBadRequest, "Choose a destination project.")
 		}
-		defaultID := ""
-		if project.DefaultAgentConfigID != nil {
-			defaultID = *project.DefaultAgentConfigID
+		if currentID := c.QueryParam("current_id"); currentID != "" && currentID != "default" && currentID != "auto" {
+			owner, _ := remoteid.ServerOf(currentID)
+			server, _ := remoteid.ServerOf(project.ID)
+			if owner != server {
+				return echo.NewHTTPError(http.StatusBadRequest, "model belongs to a different server")
+			}
+			agents, err = h.retainProviderModelOption(ctx, agents, currentID)
+			if err != nil {
+				return err
+			}
 		}
 		return render(c, http.StatusOK, components.ComposerModelOptions(agents, defaultID))
 	}
@@ -983,6 +1037,13 @@ func (h *Handler) loadTaskDetailContentData(ctx context.Context, taskID string) 
 	executionMetrics, _ := h.execRepo.GetTaskExecutionMetrics(ctx, taskID)
 	schedules, _ := h.scheduleRepo.ListByTask(ctx, taskID)
 	agents, _ := h.llmConfigRepo.ListPickerOptions(ctx)
+	if task.AgentID != nil {
+		var retainErr error
+		agents, retainErr = h.retainProviderModelOption(ctx, agents, *task.AgentID)
+		if retainErr != nil {
+			applog.Infof("[handler] unable to load saved provider model: %v", retainErr)
+		}
+	}
 	attachments, _ := h.attachmentRepo.ListByTask(ctx, taskID)
 	generated, err := h.attachmentRepo.ListGeneratedFiles(ctx, task.ProjectID, taskID)
 	if err != nil {
@@ -1360,7 +1421,64 @@ func (h *Handler) resolveTaskMergeActionState(ctx context.Context, task *models.
 	return h.resolveTaskMergeActionStateForProject(ctx, task, project)
 }
 
+// Order snapshots on the task owner before reading Git state. SQLite updated_at
+// has second precision, and a merge and follow-up can happen in the same second.
+// Unix microseconds fit exactly in JS numbers. Keep consecutive reads monotonic.
+var lastMergeRevision atomic.Int64
+
+func nextMergeRevision() int64 {
+	for {
+		prev := lastMergeRevision.Load()
+		next := max(time.Now().UnixMicro(), prev+1)
+		if lastMergeRevision.CompareAndSwap(prev, next) {
+			return next
+		}
+	}
+}
+
+// Keep only recent public confirmation IDs to correlate in-flight notifications
+// with summary reads. Missing IDs never authorize a stale notification.
+type mergeConfirmations struct {
+	mu      sync.Mutex
+	entries [128]struct{ taskID, key string }
+	next    int
+}
+
+// Reserve the ID and revision together so a later summary can identify the
+// merge even while its review counts are still being prepared.
+func (m *mergeConfirmations) begin(taskID, key string) int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	revision := nextMergeRevision()
+	m.entries[m.next].taskID, m.entries[m.next].key = taskID, key
+	m.next = (m.next + 1) % len(m.entries)
+	return revision
+}
+
+func (m *mergeConfirmations) latest(taskID string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := 1; i <= len(m.entries); i++ {
+		e := m.entries[(m.next+len(m.entries)-i)%len(m.entries)]
+		if e.taskID == taskID {
+			return e.key
+		}
+	}
+	return ""
+}
+
 type taskChangesWorktreeState struct {
+	MergeConfirmation string `remote:"raw"`
+	// Remote summaries use the owner's snapshot, including any Git reconciliation
+	// that happened after the caller's initial task lookup.
+	MergeRevision     int64
+	MergeStatus       models.MergeStatus
+	MergeTargetBranch string
+	WorktreeBranch    string
+	WorktreePath      string
+	// Gob omits empty strings. Distinguish a cleared count from an older owner.
+	HasWorktreeSummary    bool
+	WorktreeSummary       string
 	UseWorktreeContent    bool
 	DiffOutput            string
 	FileStats             []service.WorktreeFileStat
@@ -1450,6 +1568,10 @@ func (h *Handler) resolveTaskMergeEligibility(ctx context.Context, task *models.
 // execution diffs. Endpoint handlers remain responsible only for request
 // parsing, review/PR loading, and rendering their specific fragments.
 func (h *Handler) resolveTaskChangesWorktreeState(ctx context.Context, task *models.Task) taskChangesWorktreeState {
+	return h.taskChangesState(ctx, task, false)
+}
+
+func (h *Handler) taskChangesState(ctx context.Context, task *models.Task, includeWorktreeSummary bool) taskChangesWorktreeState {
 	var state taskChangesWorktreeState
 	if task == nil {
 		return state
@@ -1475,6 +1597,21 @@ func (h *Handler) resolveTaskChangesWorktreeState(ctx context.Context, task *mod
 	}
 
 	mergeState := h.resolveTaskMergeActionState(ctx, task)
+	if includeWorktreeSummary {
+		// The Worktree panel compares committed branches only. The review below
+		// may include uncommitted edits or a saved diff from before integration.
+		state.HasWorktreeSummary = true
+		if task.MergeStatus == models.MergeStatusMerged {
+			state.MergeConfirmation = h.recentMerges.latest(task.ID)
+		}
+		if task.WorktreeBranch != "" && project != nil && project.RepoPath != "" {
+			target := task.MergeTargetBranch
+			if target == "" {
+				target = service.GetDefaultBranchContext(ctx, project.RepoPath)
+			}
+			state.WorktreeSummary = pages.WorktreeFileSummary(service.GetWorktreeFileStats(project.RepoPath, task.WorktreeBranch, target))
+		}
+	}
 	if !mergeState.UseWorktreeContent {
 		state.DiffOutput = preservedDiff()
 		return state
@@ -1624,19 +1761,8 @@ func (h *Handler) resolveTaskChangesFileMeta(ctx context.Context, task *models.T
 	return meta, true
 }
 
-// GetTaskChangesSummary returns authoritative counts without rendering diff cards.
-func (h *Handler) GetTaskChangesSummary(c echo.Context) error {
-	ctx := c.Request().Context()
-	projectID := h.mutationProjectID(c)
-	if projectID == "" {
-		return echo.NewHTTPError(http.StatusBadRequest, "project context is required")
-	}
-	task, err := h.requireTaskInRequestProject(ctx, c.Param("taskId"), projectID)
-	if err != nil {
-		return err
-	}
-	files := components.ParseDiffOutput(h.resolveTaskChangesDiffOutput(ctx, task))
-	insertions, deletions := 0, 0
+func diffCounts(output string) (count, insertions, deletions int) {
+	files := components.ParseDiffOutput(output)
 	for _, file := range files {
 		for _, hunk := range file.Hunks {
 			for _, line := range hunk.Lines {
@@ -1649,16 +1775,51 @@ func (h *Handler) GetTaskChangesSummary(c echo.Context) error {
 			}
 		}
 	}
+	return len(files), insertions, deletions
+}
+
+// GetTaskChangesSummary returns authoritative counts without rendering diff cards.
+func (h *Handler) GetTaskChangesSummary(c echo.Context) error {
+	ctx := c.Request().Context()
+	projectID := h.mutationProjectID(c)
+	if projectID == "" {
+		return echo.NewHTTPError(http.StatusBadRequest, "project context is required")
+	}
+	revision := nextMergeRevision()
+	task, err := h.requireTaskInRequestProject(ctx, c.Param("taskId"), projectID)
+	if err != nil {
+		return err
+	}
+	state := h.taskChangesState(ctx, task, true)
+	if _, remoteTask := remoteid.ServerOf(task.ID); remoteTask {
+		revision = state.MergeRevision
+		if revision != 0 {
+			task.MergeStatus, task.MergeTargetBranch = state.MergeStatus, state.MergeTargetBranch
+			task.WorktreeBranch, task.WorktreePath = state.WorktreeBranch, state.WorktreePath
+		}
+	}
+	files, insertions, deletions := diffCounts(state.DiffOutput)
 	metrics, err := h.execRepo.GetTaskExecutionMetrics(ctx, task.ID)
 	if err != nil {
 		return err
 	}
-	return c.JSON(http.StatusOK, map[string]any{
-		"title": task.Title, "files": len(files), "insertions": insertions, "deletions": deletions,
-		"review_comments": len(h.loadTaskReviewComments(ctx, task.ID)),
-		"action_revision": fmt.Sprintf("%s:%s:%s:%s", task.Status, task.MergeStatus, task.WorktreeBranch, task.WorktreePath),
-		"status":          task.Status, "duration": components.FormatDuration(metrics.LatestDurationMs),
-	})
+	summary := map[string]any{
+		"title": task.Title, "files": files, "insertions": insertions, "deletions": deletions,
+		"review_comments":    len(h.loadTaskReviewComments(ctx, task.ID)),
+		"merge_revision":     revision,
+		"merge_confirmation": state.MergeConfirmation,
+		"merge_status":       task.MergeStatus,
+		"target_branch":      task.MergeTargetBranch,
+		"has_worktree":       task.WorktreeBranch != "" || task.WorktreePath != "",
+		"worktree_branch":    task.WorktreeBranch,
+		"worktree_path":      task.WorktreePath,
+		"action_revision":    fmt.Sprintf("%s:%s:%s:%s", task.Status, task.MergeStatus, task.WorktreeBranch, task.WorktreePath),
+		"status":             task.Status, "duration": components.FormatDuration(metrics.LatestDurationMs),
+	}
+	if state.HasWorktreeSummary {
+		summary["worktree_summary"] = state.WorktreeSummary
+	}
+	return c.JSON(http.StatusOK, summary)
 }
 
 // GetTaskChanges returns just the changes tab content for fresh updates when switching tabs.
@@ -2034,6 +2195,12 @@ var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], func
 	return struct{}{}, nil
 })
 
+func liveTaskListRequest(c echo.Context) bool {
+	header := c.Request().Header
+	target := header.Get("HX-Target")
+	return (target == "kanban-board" || target == "task-list-groups") && header.Get("X-OpenVibely-Live-Board") == "1"
+}
+
 func (h *Handler) DeleteTask(c echo.Context) error {
 	taskID := c.Param("taskId")
 	applog.Infof("[handler] DeleteTask task=%s", taskID)
@@ -2054,13 +2221,16 @@ func (h *Handler) DeleteTask(c echo.Context) error {
 		return c.NoContent(http.StatusOK)
 	}
 
-	// Return the full kanban board for HTMX requests (consistent with other task operations)
+	// Keep the deletion trigger for other listeners, including project previews.
 	if isHTMX(c) {
 		trigger, err := json.Marshal(map[string]events.TaskEvent{"taskDeleted": {Type: events.TaskDeleted, TaskID: taskID, ProjectID: projectID}})
 		if err != nil {
 			return err
 		}
 		c.Response().Header().Set("HX-Trigger", string(trigger))
+		if liveTaskListRequest(c) {
+			return c.NoContent(http.StatusNoContent)
+		}
 		return h.renderTaskBoardRefresh(c, projectID, nil)
 	}
 	return c.Redirect(http.StatusSeeOther, "/tasks?project_id="+projectID)
@@ -2234,10 +2404,12 @@ func (h *Handler) CancelTask(c echo.Context) error {
 		return render(c, http.StatusOK, pages.UpcomingContent(upcoming, pulseProjectID))
 	}
 
-	// Return the full kanban board for HTMX requests
 	if isHTMX(c) {
 		if args.ComposerStop {
 			return render(c, http.StatusOK, components.ChatComposerActionButtonOOB("task-thread-form-primary-action", fmt.Sprintf("/tasks/%s/cancel?composer_stop=1", taskID), false, ""))
+		}
+		if liveTaskListRequest(c) {
+			return c.NoContent(http.StatusNoContent)
 		}
 		task, err := h.loadTask(c.Request().Context(), taskID)
 		if err != nil {
@@ -2279,6 +2451,16 @@ func (h *Handler) activeLaneTaskMoves(ctx context.Context, taskIDs []string, enc
 	return moves, nil
 }
 
+func (h *Handler) taskMoveResponse(c echo.Context, projectID string) error {
+	if !isHTMX(c) {
+		return c.NoContent(http.StatusOK)
+	}
+	if liveTaskListRequest(c) {
+		return c.NoContent(http.StatusNoContent)
+	}
+	return h.renderTaskBoardRefresh(c, projectID, nil)
+}
+
 func (h *Handler) UpdateTaskCategory(c echo.Context) error {
 	taskID := c.Param("taskId")
 	category := models.TaskCategory(c.FormValue("category"))
@@ -2295,10 +2477,7 @@ func (h *Handler) UpdateTaskCategory(c echo.Context) error {
 		return taskActivationError(c, err)
 	}
 	applog.Infof("[handler] UpdateTaskCategory success task=%s -> %s", taskID, category)
-	if isHTMX(c) {
-		return h.renderTaskBoardRefresh(c, projectID, nil)
-	}
-	return c.NoContent(http.StatusOK)
+	return h.taskMoveResponse(c, projectID)
 }
 
 func (h *Handler) MoveCompletedActiveToCompleted(c echo.Context) error {
@@ -2315,10 +2494,7 @@ func (h *Handler) UpdateTaskStatus(c echo.Context) error {
 		return taskActivationError(c, err)
 	}
 	applog.Infof("[handler] UpdateTaskStatus success task=%s -> %s", taskID, status)
-	if isHTMX(c) {
-		return h.renderTaskBoardRefresh(c, projectID, nil)
-	}
-	return c.NoContent(http.StatusOK)
+	return h.taskMoveResponse(c, projectID)
 }
 
 func (h *Handler) BatchUpdateTaskCategory(c echo.Context) error {
@@ -2337,10 +2513,7 @@ func (h *Handler) BatchUpdateTaskCategory(c echo.Context) error {
 	if _, err := actBatchCategory(h, c.Request().Context(), args); err != nil {
 		return taskActivationError(c, err)
 	}
-	if isHTMX(c) {
-		return h.renderTaskBoardRefresh(c, args.ProjectID, nil)
-	}
-	return c.NoContent(http.StatusOK)
+	return h.taskMoveResponse(c, args.ProjectID)
 }
 
 func (h *Handler) DeleteAllCompletedTasks(c echo.Context) error {
@@ -2365,10 +2538,7 @@ func (h *Handler) ReorderTask(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	if isHTMX(c) {
-		return h.renderTaskBoardRefresh(c, projectID, nil)
-	}
-	return c.NoContent(http.StatusOK)
+	return h.taskMoveResponse(c, projectID)
 }
 
 func (h *Handler) ExecuteBacklogTasks(c echo.Context) error {
@@ -2653,7 +2823,9 @@ func (h *Handler) SetBacklogSort(c echo.Context) error {
 	setTaskSortCookie(c, backlogSortCookieName, sortBy)
 	applog.Infof("[handler] SetBacklogSort cookie set: %s", sortBy)
 
-	// Return the full kanban board with the new sort order
+	if liveTaskListRequest(c) {
+		return c.NoContent(http.StatusNoContent)
+	}
 	if isHTMX(c) {
 		return h.renderTaskBoardRefresh(c, projectID, func(sortPrefs *taskSortPreferences) {
 			sortPrefs.Backlog = sortBy
@@ -2676,6 +2848,9 @@ func (h *Handler) SetCompletedSort(c echo.Context) error {
 	setTaskSortCookie(c, completedSortCookieName, sortBy)
 	applog.Infof("[handler] SetCompletedSort cookie set: %s", sortBy)
 
+	if liveTaskListRequest(c) {
+		return c.NoContent(http.StatusNoContent)
+	}
 	if isHTMX(c) {
 		return h.renderTaskBoardRefresh(c, projectID, func(sortPrefs *taskSortPreferences) {
 			sortPrefs.Completed = sortBy
@@ -2952,6 +3127,15 @@ func (h *Handler) processTaskThreadAttachments(ctx context.Context, sessionID, e
 func (h *Handler) TaskThreadSend(c echo.Context) error {
 	taskID := c.Param("taskId")
 	ctx := h.actionCtx(c)
+	if c.Get("newTaskThread") != true && c.FormValue("server_id") != "" {
+		server, _ := remoteid.ServerOf(taskID)
+		if server == "" {
+			server = "local"
+		}
+		if c.FormValue("server_id") != server {
+			return h.sendTaskOnServer(c)
+		}
+	}
 	if c.Get("newTaskThread") == true && c.Get(newTaskThreadForceReselectionContextKey) != true {
 		if agent, ok := c.Get(newTaskThreadSelectedAgentContextKey).(*models.LLMConfig); ok {
 			ctx = context.WithValue(ctx, selectedThreadAgentKey{}, agent)
@@ -2983,7 +3167,7 @@ func (h *Handler) TaskThreadSend(c echo.Context) error {
 		return render(c, http.StatusOK, templ.Join(components.TaskThreadQueuedFollowupResponse(out.Message, nil, out.Task.ProjectID, out.AuthorName), components.ChatComposerActionButtonOOB("task-thread-form-primary-action", fmt.Sprintf("/tasks/%s/cancel?composer_stop=1", taskID), false, "")))
 	}
 	if q := out.Queued; q != nil {
-		return render(c, http.StatusOK, components.ChatQueuedInputRowOOBForTask(q.ID, out.Message, fmt.Sprintf("/tasks/%s/thread/queued/%s/steer", taskID, q.ID), q.AttachmentSessionID != "", taskID, q.AuthorName))
+		return render(c, http.StatusOK, components.ChatQueuedInputRowOOBForTask(q.ID, out.Message, components.TaskQueuedSteerEndpoint(*q), q.AttachmentSessionID != "", taskID, q.RunExecutionID, q.AuthorName))
 	}
 	if c.Get("newTaskThread") == true {
 		c.Response().Header().Set("X-Created-Task-ID", taskID)
@@ -3397,6 +3581,13 @@ func (h *Handler) getTaskThread(c echo.Context, detail *taskDetailContentData, s
 		hasEarlier = false
 	}
 	agents, _ := h.llmConfigRepo.ListPickerOptions(ctx)
+	if task.AgentID != nil {
+		var retainErr error
+		agents, retainErr = h.retainProviderModelOption(ctx, agents, *task.AgentID)
+		if retainErr != nil {
+			applog.Infof("[handler] unable to load saved provider model: %v", retainErr)
+		}
+	}
 
 	chatAttachmentsByExec := h.loadMessageAttachmentsForTask(ctx, task, executions, "GetTaskThread")
 
@@ -3525,18 +3716,28 @@ func (h *Handler) TaskThreadPendingInputs(c echo.Context) error {
 	if taskID == "" {
 		return echo.NewHTTPError(http.StatusBadRequest, "task id required")
 	}
-	pendingInputs := []models.ThreadInput{}
+	return h.renderThreadPendingInputs(c, taskID, components.TaskQueuedSteerEndpoint)
+}
+
+func (h *Handler) renderThreadPendingInputs(c echo.Context, taskID string, steerEndpoint func(models.ThreadInput) string) error {
 	if h.threadInputRepo == nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "thread input queue is unavailable")
 	}
-	inputs, inputErr := h.threadInputRepo.ListPendingForTask(c.Request().Context(), taskID)
-	if inputErr != nil {
+	ctx := c.Request().Context()
+	inputs, err := h.threadInputRepo.ListPendingForTask(ctx, taskID)
+	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, "failed to load pending inputs")
 	}
-	pendingInputs = inputs
-	return render(c, http.StatusOK, components.ChatComposerQueuedInputRowsForTask(pendingInputs, func(input models.ThreadInput) string {
-		return fmt.Sprintf("/tasks/%s/thread/queued/%s/steer?expected_turn_id=%s", taskID, input.ID, input.RunExecutionID)
-	}, taskID))
+	if c.QueryParam("reconnect") == "1" {
+		active, err := h.activeConversationTaskExecution(ctx, taskID)
+		if err != nil {
+			return err
+		}
+		if active != nil {
+			c.Response().Header().Set("X-Active-Turn-ID", active.ID)
+		}
+	}
+	return render(c, http.StatusOK, components.ChatComposerQueuedInputRowsForTask(inputs, steerEndpoint, taskID))
 }
 
 func (h *Handler) loadTaskExecutionWindow(ctx context.Context, taskID, beforeExecID string, limit int) ([]models.Execution, bool, error) {

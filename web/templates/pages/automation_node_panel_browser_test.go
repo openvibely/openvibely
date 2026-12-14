@@ -11,6 +11,7 @@ import (
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/testutil/automationfixture"
 	"github.com/openvibely/openvibely/web/static"
 )
 
@@ -214,7 +215,8 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.evaluate(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));'closed'`)
 		b.waitFor("Escape restores graph focus", `String(document.getElementById('automation-node-panel').hidden && !document.querySelector('[data-automation-graph-panel]').inert && document.activeElement.dataset.nodeKey==='second')`, "true")
 		b.call("Page.navigate", map[string]any{"url": server.URL + "/preview?project_id=" + project.ID}, nil)
-		b.waitFor("preview ready", `String(!!document.querySelector('[data-automation-live-node]'))`, "true")
+		// Node markup arrives before the script that installs its keyboard handler.
+		b.waitFor("preview ready", `String(document.readyState==='complete' && !!document.querySelector('[data-automation-live-node]'))`, "true")
 		b.evaluate(`document.querySelector('[data-automation-live-node]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
 		b.waitFor("preview is read-only", `String(!document.getElementById('automation-node-panel').hidden && !document.getElementById('automation-node-panel').querySelector('input,textarea,select') && document.getElementById('automation-node-panel').textContent.includes('Review the code'))`, "true")
 		b.click("#automation-inspector-tab-schedule")
@@ -228,5 +230,85 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 		b.evaluate(`window.previousPreview = document.getElementById('automation-live'); window.openVibelyAutomationLiveRefresh('GET', '/preview?project_id=panel-project'); 'refreshing'`)
 		b.waitFor("preview refresh preserves selected node", `String(document.getElementById('automation-live') !== window.previousPreview && !document.getElementById('automation-node-panel').hidden && document.querySelector('[data-automation-live-node-detail="first"]').hidden === false)`, "true")
 
+	})
+}
+
+func TestBrowserFunctional_AutomationPublicationDestination(t *testing.T) {
+	t.Run("publish", func(t *testing.T) { testPublicationInboxPanel(t, false) })
+	t.Run("reconnect to implementation", func(t *testing.T) { testPublicationInboxPanel(t, true) })
+}
+
+func testPublicationInboxPanel(t *testing.T, implementation bool) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "publish-project", Name: "Publish"}
+	candidate := automationfixture.Publication()
+	for _, node := range candidate.Nodes {
+		if node.Role == "native_inbox" {
+			delete(node.Config, "prompt")
+			node.Config["model_config_id"] = "default"
+		}
+	}
+	page := models.AutomationBuilderPage{Source: "blank", OutboundTargets: []models.ChannelTarget{{ID: "saved-id", ProjectID: project.ID, Platform: "email", Name: "newsletter", TargetID: "news@example.org"}}}
+	candidate, err := service.NewAutomationDraftService(nil, nil).NormalizeCandidate(candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if implementation {
+		for i, node := range candidate.Nodes {
+			if node.Role == "publish_to_channel" {
+				candidate.Nodes[i] = models.AutomationDraftNode{Key: node.Key, Name: "Implementation", Type: models.AutomationNodeAgentTask, Role: "implementation", Config: map[string]any{}}
+			}
+		}
+		candidate, err = service.NewAutomationDraftService(nil, nil).NormalizeCandidate(candidate)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	page.Result.Candidate = candidate
+	page.YAML, _ = service.EncodeAutomationDraftYAML(candidate)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path != "/edit" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if err := AutomationBuilder([]models.Project{project}, project.ID, page).Render(r.Context(), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/edit?project_id="+project.ID, "publication-picker", func(b *composerFocusCDP) {
+		b.waitFor("builder ready", `String(document.readyState==='complete'&&typeof document.getElementById('automation-builder')?.hasUnsavedAutomationChanges==='function')`, "true")
+		if !implementation && b.evaluate(`String(document.querySelector('[data-node-key="inbox"]').textContent.includes('Model:'))`) != "false" {
+			t.Fatal("native publication inbox unexpectedly displays a model label")
+		}
+		b.evaluate(`document.querySelector('[data-node-key="inbox"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
+		b.waitFor("inbox inspector", `String(!!document.querySelector('[data-automation-node-detail="inbox"] [data-inspector-property="name"]'))`, "true")
+		hasPrompt := b.evaluate(`String(!!document.querySelector('[data-automation-node-detail="inbox"] [data-inspector-text="prompt"]'))`)
+		if hasPrompt != fmt.Sprint(implementation) {
+			t.Fatalf("prompt visibility = %s, want %t", hasPrompt, implementation)
+		}
+		if implementation {
+			b.click(`[data-automation-node-detail="inbox"] [data-inspector-text="prompt"]`)
+			b.evaluate(`document.querySelector('[data-inspector-editor-field="prompt"]').value='Process approved requests';'typed'`)
+			b.click(`[data-inspector-editor-form] button[type="submit"]`)
+			b.waitFor("prompt saved in draft", `JSON.parse(document.querySelector('[data-candidate-json]').value).nodes.find(n=>n.key==='inbox').config.prompt`, "Process approved requests")
+			return
+		}
+		if b.evaluate(`String(!!document.querySelector('[data-automation-node-detail="inbox"] [data-inspector-property="model_config_id"], [name="node_inbox_model_config_id"]'))`) != "false" {
+			t.Fatal("native publication inbox unexpectedly offers a model selector")
+		}
+		b.evaluate(`document.querySelector('[data-node-key="publish"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
+		b.click(`[data-automation-node-detail="publish"] [data-inspector-property="destination"]`)
+		b.evaluate(`var search=document.querySelector('#automation-property-picker input');search.value='newsletter';search.dispatchEvent(new Event('input',{bubbles:true}));search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'chosen'`)
+		b.waitFor("saved outbound target", `document.querySelector('[name="node_publish_destination"]').value`, "saved-id")
+		b.waitFor("fixed target saved", `String(document.querySelector('[data-candidate-json]').value.includes('saved-id'))`, "true")
+		b.click(`[data-automation-node-detail="publish"] [data-inspector-property="destination_mode"]`)
+		b.click(`#automation-property-picker button[data-value="matching"]`)
+		b.waitFor("fixed picker hidden", `String(document.querySelector('[data-automation-node-detail="publish"] [data-inspector-property="destination"]').hidden)`, "true")
+		b.evaluate(`document.querySelector('[data-automation-view-yaml]').click();'yaml'`)
+		b.waitFor("matching replaces fixed target in YAML", `String((v=>v.includes('matching')&&!v.includes('saved-id'))(document.querySelector('[data-automation-yaml-editor]').value))`, "true")
 	})
 }

@@ -22,7 +22,12 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	for i := 0; i < 24; i++ {
 		provider := models.ProviderOpenAI
 		model := "gpt-5.5"
-		if i >= 12 {
+		switch {
+		case i == 1:
+			model = "gpt-6-astra"
+		case i == 2:
+			model = "gpt-6.1-sol"
+		case i >= 12:
 			provider = models.ProviderAnthropic
 			model = "claude-opus-5-5"
 		}
@@ -74,7 +79,7 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
  try{
  let favoriteReads=0;const baseFetch=window.fetch.bind(window);
  window.fetch=async(url,options)=>{
-   if(url!=='/ui/model-favorites'||options)return baseFetch(url,options);
+   if(url!=='/ui/model-favorites'||options?.method)return baseFetch(url,options);
    favoriteReads++;
    try{const r=await baseFetch(url,options),data=await r.json();return {ok:r.ok,json:async()=>data};}
    finally{setTimeout(()=>favoriteReads--);}
@@ -135,6 +140,8 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	 // Active model m0 (OpenAI) is not favorited yet, so opening shows OpenAI with m0 selected.
 	 assert(panel.querySelector('.ov-mp-provider[data-provider="OpenAI"]').getAttribute('aria-selected')==='true','unfavorited active model opens on its provider tab');
 	 assert(panel.querySelector('.ov-mp-pick[data-model="m0"]').closest('.ov-mp-row').dataset.selected==='true','active model visible and marked selected');
+	 const openAIModels=[...panel.querySelectorAll('.ov-mp-pick')].map(button=>button.dataset.model);
+	 assert(openAIModels.slice(0,3).join(',')==='m2,m1,m0','provider models sort by displayed name with descending version numbers');
 	 const originalLeft=panel.getBoundingClientRect().left;
 	 const originalTriggerRect=trigger.getBoundingClientRect.bind(trigger);
 	 trigger.getBoundingClientRect=()=>{const r=originalTriggerRect();return {...r,left:r.left-2};};
@@ -188,7 +195,10 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	 const defaultIndex=menuRows.findIndex(e=>e.querySelector('[data-model="default"]'));
 	 assert(firstFavIndex===0&&firstFavIndex<autoIndex&&autoIndex<defaultIndex,'Favorites tab puts pinned models on top above Auto and Default');
 	 // Search across all providers.
-	 const search=panel.querySelector('input');search.value='Configuration 23';search.dispatchEvent(new Event('input'));
+	 const search=panel.querySelector('input');search.value='GPT';search.dispatchEvent(new Event('input'));
+	 const matchingModels=[...panel.querySelectorAll('.ov-mp-pick')].map(button=>button.dataset.model);
+	 assert(matchingModels.slice(0,3).join(',')==='m2,m1,m0','search results use descending version order');
+	 search.value='Configuration 23';search.dispatchEvent(new Event('input'));
 	 assert(panel.querySelectorAll('.ov-mp-pick').length===1,'search all providers');
 	 panel.querySelector('.ov-mp-pick').click();
 	 assert(!panel.hidden && trigger.dataset.currentValue==='m23','select keeps picker open');
@@ -236,7 +246,7 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	 // Default option lives in Favorites tab and exposes effective model effort.
 	 pinsBtn.click();
 	 const defaultRow=panel.querySelector('.ov-mp-pick[data-model=default]');
-	 assert(defaultRow.querySelector('.ov-mp-name').textContent==='Default'&&defaultRow.querySelector('.ov-mp-detail').textContent==='OpenAI · gpt-5.5','global default uses provider and model subtext');
+	 assert(defaultRow.querySelector('.ov-mp-name').textContent==='Default'&&defaultRow.querySelector('.ov-mp-detail').textContent==='gpt-5.5 · OpenAI','global default uses model and provider subtext');
 	 defaultRow.click();await trigger._ovModelState.ready;
 	 assert(trigger.dataset.currentValue==='default'&&!panel.querySelector('.ov-mp-effort').hidden,'global default exposes effort without changing selection');
 	 const defaultSlider=panel.querySelector('input[type=range]');defaultSlider.value='2';defaultSlider.dispatchEvent(new Event('input'));
@@ -244,7 +254,7 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	 trigger.scrollIntoView({block:'end'});await nextFrame();
 	 panel.querySelector('.ov-mp-provider[data-provider="OpenAI"]').click();
 	 for(let i=0;i<8;i++){
-	   const unpinned=panel.querySelector('.ov-mp-star[aria-pressed=false]');
+	   const unpinned=panel.querySelector('.ov-mp-star[aria-pressed=false]:not([data-id="m10"])');
 	   unpinned.click();
 	   const bounds=panel.getBoundingClientRect();
 	   assert(bounds.top>=8&&bounds.bottom<=innerHeight-8,'favorite growth keeps primary menu in viewport: '+JSON.stringify({top:bounds.top,bottom:bounds.bottom,height:innerHeight,trigger:trigger.getBoundingClientRect().top}));
@@ -255,6 +265,9 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	 window.ovModelPicker.close(false);localStorage.clear();trigger.click();await favoritesSettled();
 	 assert(panel.querySelector('.ov-mp-rail-btn[data-tab="pins"]').getAttribute('aria-selected')==='true','reopening with Default opens Favorites tab');
 	 assert(panel.querySelectorAll('.ov-mp-star[aria-pressed=true]').length===9,'favorites load from server after local storage is cleared');
+	 const favoriteOpenAIModels=[...panel.querySelectorAll('.ov-mp-star[aria-pressed=true]')]
+	   .map(star=>star.dataset.id).filter(id=>openAIModels.includes(id));
+	 assert(favoriteOpenAIModels.slice(0,3).join(',')==='m2,m1,m0','Favorites uses the same version order as the provider tab');
 	 // Select a favorited model (m0) and verify reopen opens on Favorites with m0 visible.
 	 panel.querySelector('.ov-mp-pick[data-model="m0"]').click();await trigger._ovModelState.ready;
 	 window.ovModelPicker.close(false);localStorage.setItem('openvibely-model-favorites',JSON.stringify({m10:true}));trigger.click();await favoritesSettled();
@@ -302,7 +315,7 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	 const holdNextFavorites=()=>new Promise(r=>{heldFavorites=r;});
 	 window.fetch=async(url,options)=>{
 	   const response=await originalFetch(url,options);
-	   if(url==='/ui/model-favorites'&&!options){
+	   if(url==='/ui/model-favorites'&&!options?.method){
 	     const saved=await response.json();saved.m13=true;
 	     return new Promise(resolve=>heldFavorites(()=>resolve(new Response(JSON.stringify(saved),{status:200}))));
 	   }
@@ -316,7 +329,27 @@ func TestBrowserFunctional_ConversationModelPicker(t *testing.T) {
 	 window.fetch=originalFetch;
 
 	 document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
-	 assert(panel.hidden,'escape closes unified picker in one press'); document.body.setAttribute('data-test-result','pass');
+	 assert(panel.hidden,'escape closes unified picker in one press');
+ // Two accounts from one provider must have distinct rail icons and model sets.
+ [...optionList.querySelectorAll('li[data-picker-provider="OpenAI"]')].forEach((li,i)=>{
+  li.dataset.pickerConnection=i<6?'personal':'work';li.dataset.pickerAccount=i<6?'Personal':'Work';
+  li.dataset.pickerName='GPT · '+li.dataset.pickerAccount;
+  li.dataset.pickerDisplayName='GPT Display '+i;
+ });
+ trigger.click();await favoritesSettled();
+ const personal=panel.querySelector('[data-provider="personal"]'),work=panel.querySelector('[data-provider="work"]');
+ assert(personal&&work&&personal.title==='OpenAI · Personal'&&work.title==='OpenAI · Work','separate named account icons');
+ work.click();await wait();
+ assert(panel.querySelectorAll('.ov-mp-pick').length===6,'work icon shows only work models');
+ assert([...panel.querySelectorAll('.ov-mp-pick')].every(b=>Number(b.dataset.model.slice(1))>=6),'personal account models excluded');
+ assert([...panel.querySelectorAll('.ov-mp-pick .ov-mp-name')].every(n=>/^GPT Display /.test(n.textContent)&&!n.textContent.includes('Work')),'model-only display headings');
+ assert([...panel.querySelectorAll('.ov-mp-pick .ov-mp-detail')].every(n=>n.textContent==='Work'),'connection name is the subtitle');
+ assert(!panel.querySelector('.ov-mp-empty'),'no redundant account heading');
+ window._setChatCustomSelectValue(trigger,'m6');
+ assert(trigger.querySelector('.chat-custom-select-label').textContent==='GPT Display 6','composer button uses model display name without account suffix');
+ panel.querySelector('[data-provider="Anthropic"]').click();await wait();
+ assert([...panel.querySelectorAll('.ov-mp-pick .ov-mp-detail')].every(n=>n.textContent==='Anthropic'),'unnamed connection uses provider subtitle');
+ document.body.setAttribute('data-test-result','pass');
  }catch(e){document.body.setAttribute('data-test-result','fail');document.body.setAttribute('data-test-error',e.stack);document.getElementById('browser-result').textContent=String(e);}
  })();</script></body></html>`)
 	}))
@@ -441,7 +474,7 @@ func TestBrowserFunctional_TaskModelPickerPersistence(t *testing.T) {
 	 search.value='';search.dispatchEvent(new Event('input'));
 	 panel.querySelector('.ov-mp-rail-btn[data-tab="pins"]').click();
 	 const defaultRow=panel.querySelector('.ov-mp-pick[data-model=default]');
-	 assert(defaultRow,'Favorites tab exposes the default option'); assert(defaultRow.querySelector('.ov-mp-name').textContent==='Default'&&defaultRow.querySelector('.ov-mp-detail').textContent==='OpenAI · gpt-5.5','project default uses provider and model subtext');
+	 assert(defaultRow,'Favorites tab exposes the default option'); assert(defaultRow.querySelector('.ov-mp-name').textContent==='Default'&&defaultRow.querySelector('.ov-mp-detail').textContent==='gpt-5.5 · OpenAI','project default uses model and provider subtext');
  defaultRow.click();await trigger._ovModelState.ready;
  assert(modelInput.value==='default'&&effort.value==='high'&&!panel.querySelector('.ov-mp-effort').hidden,'default keeps its selection and loads project model effort');
  const defaultSlider=panel.querySelector('input[type=range]');defaultSlider.value='1';defaultSlider.dispatchEvent(new Event('input'));defaultSlider.dispatchEvent(new Event('change'));
@@ -892,7 +925,7 @@ func TestBrowserFunctional_SharedChatDestinationModels(t *testing.T) {
  const saved=await fetch('/conversation/model-settings?project_id=r-1234567890abcdef-project').then(r=>r.json());
  assert(saved.agent_id==='default' && saved.writes===1,'explicit model choice saved once');
  window.fetch=(url,opts)=>String(url).startsWith('/conversation/model-settings')
-  ? Promise.resolve(new Response('unavailable',{status:503})) : originalFetch(url,opts);
+  ? Promise.resolve(new Response('unavailable',{status:503,headers:{'Retry-After':'121'}})) : originalFetch(url,opts);
  destination.dispatchEvent(new Event('change',{bubbles:true}));
  const retry=[...form.querySelectorAll('button')].find(b=>b.textContent.includes('Models unavailable — Retry'));
  for(let i=0;i<100&&retry.hidden;i++)await wait();
@@ -944,4 +977,55 @@ func TestBrowserFunctional_TaskDraftDoesNotSaveChatModel(t *testing.T) {
 	}))
 	defer srv.Close()
 	runHeadlessChromeCDPFixture(t, chrome, srv.URL, "task draft preference isolation", 1200, 900, 15*time.Second)
+}
+
+func TestBrowserFunctional_SavedHiddenAccountModel(t *testing.T) {
+	chrome := testChromePath(t)
+	personal := models.LLMConfig{ID: "personal", Name: "Personal", Provider: models.ProviderOpenAI, Model: "gpt-5.5", ProviderConnectionID: "personal-account", ProviderConnectionName: "Personal", DiscoveryVisible: true}
+	work := personal
+	work.ID = "work"
+	work.ProviderConnectionID = "work-account"
+	work.ProviderConnectionName = "Work"
+	work.DiscoveryVisible = false
+	var content bytes.Buffer
+	if err := ChatInputForm(ChatInputFormConfig{FormID: "chat-form", InputID: "message", TargetID: "messages", PostEndpoint: "/chat/send", ProjectID: "test", Agents: []models.LLMConfig{personal}, SelectedAgentID: "default", ShowModelSelector: true}).Render(t.Context(), &content); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/conversation/model-settings":
+			if r.Method != http.MethodGet {
+				t.Error("restoring a selection must not rewrite it")
+			}
+			fmt.Fprint(w, `{"agent_id":"work","reasoning_effort":"high"}`)
+			return
+		case "/conversation/model-options":
+			if r.URL.Query().Get("current_id") != "work" {
+				t.Error("must request the saved account identity")
+			}
+			if err := ComposerModelOptions([]models.LLMConfig{personal, work}, personal.ID).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+			return
+		case "/ui/model-favorites":
+			fmt.Fprint(w, `{"work":true}`)
+			return
+		}
+		fmt.Fprint(w, `<!doctype html><html><body data-test-result="pending"><script>localStorage.clear();window.htmx={process:function(){}};</script>`+content.String()+`<script>
+(async()=>{try{
+ const picker=document.getElementById('chat-form-agent-select');
+ await picker._ovModelState.ready;
+ if(picker._ovModelState.error)throw Error(picker._ovModelState.error);
+ if(document.querySelector('[name="agent_id"]').value!=='work')throw Error('silently switched to Personal');
+ const saved=picker.parentElement.querySelector('li[data-value="work"]');
+ if(!saved||saved.dataset.pickerAccount!=='Work'||saved.dataset.pickerHidden!=='true')throw Error('saved account metadata lost');
+ document.body.dataset.testResult='pass';
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack;}})();
+</script></body></html>`)
+	}))
+	defer srv.Close()
+	runHeadlessChromeCDPFixture(t, chrome, srv.URL, "saved hidden account model", 1200, 900, 15*time.Second)
 }

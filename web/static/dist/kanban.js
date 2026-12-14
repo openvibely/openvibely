@@ -42,20 +42,33 @@
     }
     function renderProgress(col) {
         if (!col) return;
-        const host = col.querySelector('[data-kanban-progress]'), batch = results.get(key(col));
-        if (!host || !batch) return;
+        const host = col.querySelector('[data-kanban-progress]');
+        if (!host) return;
+        const batchKey = key(col), batch = results.get(batchKey);
         let view = host.kanbanProgressView;
+        // Regrouping servers reuses the column under a different project ID.
+        if (view && view.batchKey !== batchKey) {
+            view.clear();
+            view = null;
+        }
+        if (!batch) return;
         if (!view || view.batch !== batch) {
             const status = textElement('span', '');
             const progress = document.createElement('progress');
             const button = textElement('button', '');
             button.className = 'btn btn-xs btn-ghost';
+            const clear = () => {
+                if (!batch.running && results.get(batchKey) === batch) results.delete(batchKey);
+                if (host.kanbanProgressView !== view) return;
+                host.replaceChildren();
+                host.kanbanProgressView = null;
+            };
             button.onclick = () => {
                 if (batch.running) { batch.stop = true; button.disabled = true; }
-                else { results.delete(key(col)); host.replaceChildren(); host.kanbanProgressView = null; }
+                else clear();
             };
             host.replaceChildren(button, status, progress);
-            view = host.kanbanProgressView = { batch, status, progress, button };
+            view = host.kanbanProgressView = { batchKey, batch, status, progress, button, clear };
         }
         view.status.textContent = (batch.stop && !batch.running ? 'Stopped · ' : '') + batch.label + ': ' + batch.done + '/' + batch.total + ' · ' + batch.success + ' succeeded · ' + batch.skipped + ' skipped · ' + batch.failed + ' failed';
         view.progress.hidden = !batch.running;
@@ -155,7 +168,7 @@
         let toast;
         try { toast = JSON.parse(response.headers.get('HX-Trigger') || '{}').openvibelyToast; } catch (_) {}
         if (!response.ok || toast && ['failed', 'error'].includes(toast.status)) throw new Error(toast && toast.message || 'Request failed (' + response.status + ')');
-        return { html, toast };
+        return { html, toast, status: response.status };
     }
     window.confirmDeleteAllTasks = () => {
         const pending = pendingDelete; pendingDelete = null;
@@ -178,6 +191,11 @@
         }
         const batch = { label: button.dataset.filterLabel || button.textContent.trim(), total: targets.length, done: 0, success: 0, skipped: 0, failed: 0, lines: [], running: true, stop: false };
         const batchKey = key(col);
+        // Batch fetches bypass the HTMX live-board request hook.
+        const useLiveBoard = () => ['delete', 'cancel', 'run'].includes(action) &&
+            window.openVibelyTasks?.scope === project &&
+            window.openVibelyTasks?.isLiveView?.(col.closest('#kanban-board'));
+        let acknowledged = true;
         results.set(batchKey, batch); window.kanbanBatchRunning = true;
         if (window.closeKanbanMenu) window.closeKanbanMenu(null, false);
         refresh();
@@ -204,7 +222,14 @@
                     if (skip) { batch.skipped++; batch.lines.push(task.title + ': ' + skip); }
                     else {
                         if (!git && action !== 'delete') path += '/' + action;
-                        const result = await request(path + '?project_id=' + encodeURIComponent(project), { method: action === 'delete' ? 'DELETE' : 'POST', headers: { 'HX-Request': 'true', 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(values) });
+                        const headers = { 'HX-Request': 'true', 'Content-Type': 'application/x-www-form-urlencoded' };
+                        const live = useLiveBoard();
+                        if (live) {
+                            headers['HX-Target'] = 'kanban-board';
+                            headers['X-OpenVibely-Live-Board'] = '1';
+                        }
+                        const result = await request(path + '?project_id=' + encodeURIComponent(project), { method: action === 'delete' ? 'DELETE' : 'POST', headers, body: new URLSearchParams(values) });
+                        if (!live || result.status !== 204) acknowledged = false;
                         batch.success++; batch.lines.push(task.title + ': ' + (result.toast ? result.toast.message : 'Done'));
                     }
                 } catch (error) { batch.failed++; if (!error.toastOnly) batch.lines.push(task.title + ': ' + error.message); if (['merge', 'squash', 'rebase'].includes(action)) batch.stop = true; }
@@ -213,8 +238,10 @@
         } finally {
             batch.running = false; window.kanbanBatchRunning = false;
             window.kanbanClearSelection(); refresh();
-            window.dispatchEvent(new CustomEvent('kanban-refresh-unblocked'));
-            if (currentColumn(batchKey) && window.htmx) refreshBoard(project);
+            // The HTML board can satisfy Run's refresh with a deferred task event.
+            const needsRefresh = window.dispatchEvent(new CustomEvent('kanban-refresh-unblocked', { cancelable: action === 'run' }));
+            if (needsRefresh && batch.skipped !== batch.total && currentColumn(batchKey) && window.htmx &&
+                (batch.failed || !acknowledged || !useLiveBoard())) refreshBoard(project);
         }
     };
     // HTMX queues overlapping requests with their target already resolved, so a refresh queued
@@ -232,15 +259,24 @@
             });
     }
     let searchTimer = 0;
-    function setSearchOpen(search, open) {
+    function setSearchOpen(search, open, focus = true) {
         const input = search.querySelector('[data-kanban-search-input]');
         if (!open && input.value.trim()) return false;
         search.dataset.open = String(open);
         search.querySelector('[data-kanban-search-toggle]').setAttribute('aria-expanded', String(open));
         input.tabIndex = open ? 0 : -1;
-        if (open) input.focus();
+        if (open && focus) input.focus();
         return true;
     }
+    document.addEventListener('openvibely:workspace-restored', event => {
+        const saved = event.detail?.boardSearch;
+        if (!saved || document.getElementById('tasks-page')?.dataset.projectId !== saved.projectID) return;
+        const search = document.querySelector('[data-kanban-search]');
+        if (!search) return;
+        search.querySelector('[data-kanban-search-input]').value = saved.query;
+        setSearchOpen(search, true, false);
+        refresh();
+    });
     document.addEventListener('mousedown', event => {
         const toggle = event.target.closest && event.target.closest('[data-kanban-search-toggle], [data-kanban-search-clear]');
         // Keep focus in the open input so the click handler, not focusout, decides whether to collapse.

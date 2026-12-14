@@ -429,11 +429,11 @@ templ automationDescribeModalFields(currentProjectID string, description string,
 	</form>
 }
 
-templ automationLiveNodeShape(node models.AutomationLiveNode) {
+templ automationLiveNodeShape(graph models.AutomationLiveGraph, node models.AutomationLiveNode) {
 	<g data-automation-live-node={ node.ID } data-node-key={ node.NodeKey } tabindex="0" role="button" aria-label={ automationLiveNodeAria(node) + ", open details" } class="automation-graph-focus cursor-pointer" transform={ fmt.Sprintf("translate(%.0f %.0f)", automationGraphLayoutX(node.PositionX), automationGraphLayoutY(node.PositionY)) }>
 		<rect width={ fmt.Sprintf("%.0f", automationGraphNodeWidth) } height={ fmt.Sprintf("%.0f", automationGraphNodeHeight) } rx="12" class={ automationLiveNodeClass(node.DisplayState) } data-ov-tooltip="Click to view node details" stroke-width="3"></rect>
 		<foreignObject x="0" y="0" width={ fmt.Sprintf("%.0f", automationGraphNodeWidth) } height={ fmt.Sprintf("%.0f", automationGraphNodeHeight) } class="pointer-events-none"><div xmlns="http://www.w3.org/1999/xhtml" class="automation-node-content"><strong>{ node.Name }</strong><span class={ automationStateTextClass(node.DisplayState) }>{ automationStateLabel(node.DisplayState) }</span>
-			if automationLiveNodeModelLabel(node) != "" {
+			if !livePublicationInboxNode(graph, node) && automationLiveNodeModelLabel(node) != "" {
 				<small>{ automationLiveNodeModelLabel(node) }</small>
 			} else {
 				<small>{ automationNodeCountLabel(node.Counts) }</small>
@@ -565,7 +565,7 @@ templ automationLiveContent(graph models.AutomationLiveGraph, currentProjectID s
 					}
                     for _, node := range graph.Nodes {
                         <g data-automation-node-hit>
-                            @automationLiveNodeShape(node)
+                            @automationLiveNodeShape(graph, node)
                         </g>
                     }
 					</svg>
@@ -953,8 +953,7 @@ func automationNodeCountLabel(c models.AutomationNodeCounts) string { values := 
 func automationLiveNodeAria(node models.AutomationLiveNode) string { return node.Name + ", " + automationStateLabel(node.DisplayState) + ", " + automationNodeCountLabel(node.Counts) }
 
 type automationLiveCardField struct { Key string; Label string; Value string }
-
-func automationLiveCardFields(node models.AutomationLiveNode) []automationLiveCardField {
+func automationLiveCardFields(graph models.AutomationLiveGraph, node models.AutomationLiveNode) []automationLiveCardField {
 	var config map[string]any
 	if json.Unmarshal([]byte(node.ConfigJSON), &config) != nil || len(config) == 0 { return nil }
 	keys := make([]string, 0, len(config))
@@ -969,6 +968,7 @@ func automationLiveCardFields(node models.AutomationLiveNode) []automationLiveCa
 		}
 		label := strings.Title(strings.ReplaceAll(key, "_", " "))
 		if key == "model_config_id" {
+			if livePublicationInboxNode(graph, node) { continue }
 			label = "Model"
 			value = automationLiveModelName(value, node.ModelLabel)
 		}
@@ -998,7 +998,7 @@ templ automationLiveDetailsPanel(graph models.AutomationLiveGraph, currentProjec
                         <a class="btn btn-outline btn-sm mb-4" href={ templ.URL(taskURL) } hx-get={ taskURL } hx-target="#main-content" hx-push-url="true" onclick="event.preventDefault(); event.stopImmediatePropagation(); window.openVibelyNavigate(this.getAttribute('href')); return false;" data-automation-node-task>Open task</a>
                     }
 					<dl class="grid grid-cols-1 gap-3 text-sm">
-						for _, field := range automationLiveCardFields(node) {
+						for _, field := range automationLiveCardFields(graph, node) {
 							<div data-inspector-live-field={ field.Key }><dt class="text-xs font-medium text-base-content/55">{ field.Label }</dt><dd class="mt-1 whitespace-pre-wrap break-words">{ field.Value }</dd></div>
 						}
 					</dl>
@@ -1050,7 +1050,9 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
                             <p class="mb-3 text-xs text-base-content/70" data-automation-vision-source={ node.Key }>{ notice }</p>
                         }
 						<label class="form-control"><span class="label-text">Display name</span><input class="input input-bordered" name={ "node_" + node.Key + "_name" } value={ node.Name } maxlength="200"/></label>
-						if automationDraftHasConfig(node, "prompt") {
+						if publicationInboxNode(page.Result.Candidate, node) {
+							<p class="text-sm mt-3">This inbox publishes approved messages without an agent.</p>
+						} else if automationDraftHasConfig(node, "prompt") {
 							<label class="form-control mt-3"><span class="label-text">Task prompt</span><textarea class="textarea textarea-bordered h-28" name={ "node_" + node.Key + "_prompt" } maxlength="20000">{ automationDraftStringConfig(node, "prompt") }</textarea></label>
 							<div class="mt-3 grid grid-cols-1 gap-3">
 									<label class="form-control"><span class="label-text">Primary Agent</span><select class="select select-bordered" name={ "node_" + node.Key + "_agent_ref" }><option value="" selected?={ automationDraftStringConfig(node, "agent_ref") == "" }>Default (no primary Agent)</option>
@@ -1076,13 +1078,13 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 								}
 								<label class="form-control"><span class="label-text">Priority</span><input type="number" min="1" max="4" class="input input-bordered" name={ "node_" + node.Key + "_priority" } value={ fmt.Sprintf("%d", automationDraftIntConfig(node, "priority")) }/></label>
 							</div>
-							}
-							if automationDraftSupportsModel(node) && !automationDraftHasConfig(node, "prompt") {
+							} else if automationDraftSupportsModel(node) {
+
 								<div class="mt-3">
 									@automationTaskModelSelector(node, page.Capabilities.Models)
 								</div>
 							}
-							if automationDraftSupportsGoal(node) {
+							if automationDraftSupportsGoal(node) && !publicationInboxNode(page.Result.Candidate, node) {
 								<label class="form-control mt-3"><span class="label-text">Task goal (optional)</span><textarea class="textarea textarea-bordered h-20" name={ "node_" + node.Key + "_goal" } maxlength="2000">{ automationDraftStringConfig(node, "goal") }</textarea></label>
 							}
 							if automationDraftHasConfig(node, "run_at") {
@@ -1091,6 +1093,25 @@ templ automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPr
 								}
 							</select></label><label class="form-control"><span class="label-text">Interval</span><input type="number" min="1" max="365" class="input input-bordered" name={ "node_" + node.Key + "_repeat_interval" } value={ fmt.Sprintf("%d", automationDraftIntConfig(node, "repeat_interval")) }/></label><label class="label cursor-pointer justify-start gap-3 col-span-2"><input type="checkbox" class="checkbox" name={ "node_" + node.Key + "_clear_context_on_start" } value="true" checked?={ !automationDraftHasConfig(node, "clear_context_on_start") || automationDraftBoolConfig(node, "clear_context_on_start") }/><span class="label-text">Clear context on start</span></label></div>
 						}
+							if node.Role == "publish_to_channel" {
+                                <label class="form-control mt-3">
+                                    <span class="label-text">Destination mode</span>
+                                    <select class="select select-bordered w-full" name={ "node_" + node.Key + "_destination_mode" }>
+                                        <option value="fixed" selected?={ node.Config["destination_mode"] != "matching" }>Fixed destination</option>
+                                        <option value="matching" selected?={ node.Config["destination_mode"] == "matching" }>Matching destination</option>
+                                    </select>
+                                </label>
+								<label class="form-control mt-3">
+									<span class="label-text">Outbound destination</span>
+									<select class="select select-bordered w-full" name={ "node_" + node.Key + "_destination" }>
+										<option value="">Choose a saved target</option>
+										for _, t := range page.OutboundTargets {
+											<option value={ t.ID } selected?={ node.Config["destination"] == t.ID }>{ t.Platform + " · " + t.Name + " · " + t.TargetKind + " " + t.TargetID + " " + t.ThreadID }</option>
+										}
+									</select>
+								</label>
+								<p class="mt-2 text-sm opacity-70">Fixed uses one saved target. Matching requires an exact saved recipient or thread. Other findings stay in Alerts for manual replies.</p>
+							}
 							if automationDraftHasConfig(node, "notification_type") {
 								<div class="mt-3 grid grid-cols-1 gap-3"><label class="form-control"><span class="label-text">Notification type</span><input class="input input-bordered" name={ "node_" + node.Key + "_notification_type" } value={ automationDraftStringConfig(node, "notification_type") } maxlength="100"/></label><label class="form-control"><span class="label-text">What needs review</span><textarea class="textarea textarea-bordered h-24" name={ "node_" + node.Key + "_instructions" } maxlength="2000">{ automationDraftStringConfig(node, "instructions") }</textarea></label></div>
 							}
@@ -1138,7 +1159,11 @@ templ AutomationBuilderContent(page models.AutomationBuilderPage, currentProject
 	@automationViewStateScript()
 	@automationNodePanelScript()
 	@automationYAMLSharedScript()
-	<div id="automation-builder" class="flex h-full min-w-0 max-w-full flex-col" data-selected-node={ page.SelectedNodeKey } data-focus-node={ fmt.Sprint(page.FocusNode) } data-automation-draft data-automation-yaml-builder data-automation-unsaved-changes={ fmt.Sprint(page.UnsavedChanges) }>
+	<div id="automation-builder" class="flex h-full min-w-0 max-w-full flex-col" data-selected-node={ page.SelectedNodeKey } data-focus-node={ fmt.Sprint(page.FocusNode) } data-automation-draft data-automation-yaml-builder data-automation-unsaved-changes={ fmt.Sprint(page.UnsavedChanges) }
+        if page.AutomationID == "" {
+            data-new-automation
+        }
+    >
 		<div class={ templ.KV("flex h-full min-h-0 shrink-0 flex-col", automationBuilderUsesEditShell(page)) } data-automation-builder-edit-pane>
 		@layout.PageTitle(page.Result.Candidate.Name)
 		if automationBuilderUsesEditShell(page) {
@@ -1292,6 +1317,7 @@ templ AutomationBuilderContent(page models.AutomationBuilderPage, currentProject
 							<option value="create_notification">Create notification</option>
 							<option value="human_approval">Human approval</option>
 							<option value="native_inbox">Approved inbox</option>
+							<option value="publish_to_channel">Publish to Channel</option>
 							<option value="native_implementation">Native implementation</option>
 							<option value="create_github_issue">Create GitHub issue</option>
 							<option value="human_assignment">Human assignment</option>
@@ -1334,7 +1360,7 @@ templ AutomationBuilderContent(page models.AutomationBuilderPage, currentProject
 								<g class="automation-draft-node automation-graph-focus cursor-grab active:cursor-grabbing" data-node-key={ node.Key } data-node-x={ fmt.Sprintf("%.0f", node.Position.X) } data-node-y={ fmt.Sprintf("%.0f", node.Position.Y) } data-default-x={ fmt.Sprintf("%.0f", automationDraftDefaultX(page.NodePalette, node.Key)) } data-default-y={ fmt.Sprintf("%.0f", automationDraftDefaultY(page.NodePalette, node.Key)) } transform={ fmt.Sprintf("translate(%.0f %.0f)", node.Position.X, node.Position.Y) } tabindex="0" role="group" aria-label={ node.Name + ", " + string(node.Type) + ", use Enter to open details or arrow keys to move" }>
 									<rect width={ fmt.Sprintf("%.0f", automationGraphNodeWidth) } height={ fmt.Sprintf("%.0f", automationGraphNodeHeight) } rx="12" class="automation-graph-node automation-graph-node--idle" data-ov-tooltip="Click to edit node details" stroke-width="2"></rect>
 										<foreignObject x="0" y="0" width={ fmt.Sprintf("%.0f", automationGraphNodeWidth) } height={ fmt.Sprintf("%.0f", automationGraphNodeHeight) } class="pointer-events-none"><div xmlns="http://www.w3.org/1999/xhtml" class="automation-node-content"><strong>{ node.Name }</strong><span>{ automationNodeTypeLabel(node.Type) }</span>
-											if automationDraftNodeModelLabel(node, page.Capabilities.Models) != "" {
+											if !publicationInboxNode(page.Result.Candidate, node) && automationDraftNodeModelLabel(node, page.Capabilities.Models) != "" {
 												<small>{ automationDraftNodeModelLabel(node, page.Capabilities.Models) }</small>
 											}
 										</div></foreignObject>									<circle cx="0" cy={ fmt.Sprintf("%.0f", automationGraphNodeHeight/2) } r="9" class="automation-connect-handle automation-connect-handle--input" data-connect-port={ node.Key } data-port-side="left" data-port-kind="input" tabindex="0" role="button" aria-label={ "Input for " + node.Name }></circle>
@@ -2208,6 +2234,14 @@ yamlViewport.scrollTop = 0;
 					builder.addEventListener('htmx:beforeCleanupElement', function(event) {
 						if (event.target === builder) { clearActiveConnection(); yamlThemeObserver.disconnect(); }
 					});
+                    function updateDestinationRow(section, node) {
+                        var row = section.querySelector('[data-inspector-property="destination"]');
+                        if (row) row.hidden = node.config.destination_mode === 'matching';
+                    }
+                    builder.querySelectorAll('[data-automation-node-detail]').forEach(function(section) {
+                        var node = nodeCandidate(section.dataset.automationNodeDetail);
+                        if (node && node.role === 'publish_to_channel') updateDestinationRow(section, node);
+                    });
                     function applyDetailField(event) {
                         var field = event.target, section = field.closest('[data-automation-node-detail], [data-automation-edge-detail]');
                         if (!section || !field.name) return;
@@ -2224,6 +2258,13 @@ yamlViewport.scrollTop = 0;
                                 if (property === 'priority' || property === 'repeat_interval') value = field.value !== '' && Number.isFinite(Number(value)) ? Number(value) : value;
                                 if (property === 'labels') value = value.split(/[,\n]/).map(function(label) { return label.trim(); }).filter(Boolean);
                                 node.config[property] = value;
+                                if (node.role === 'publish_to_channel' && property === 'destination_mode') {
+                                    if (value === 'matching') {
+                                        delete node.config.destination;
+                                        section.querySelector('[name="'+prefix+'destination"]').value = '';
+                                    }
+                                    updateDestinationRow(section, node);
+                                }
                             }
                         } else if (edge) {
                             if (property === 'label') edge.label = value;
@@ -2733,4 +2774,30 @@ func automationConnectionPath(x1, y1, x2, y2 float64) string {
  exit, entry := x1+8, x2-8
  reach := math.Max(35, math.Abs(entry-exit)*.48)
  return fmt.Sprintf("M%g %g L%g %g C%g %g %g %g %g %g L%g %g", x1,y1,exit,y1,exit+reach,y1,entry-reach,y2,entry,y2,x2,y2)
+}
+
+func publicationInboxNode(candidate models.AutomationDraftCandidate, node models.AutomationDraftNode) bool {
+    if node.Role == "native_inbox" {
+        for _, edge := range candidate.Edges {
+            if edge.From == node.Key && automationDraftNodeRole(candidate.Nodes, edge.To) == "publish_to_channel" {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+func livePublicationInboxNode(graph models.AutomationLiveGraph, node models.AutomationLiveNode) bool {
+    if node.Role != "native_inbox" {
+        return false
+    }
+    for _, edge := range graph.Edges {
+        if edge.SourceNodeID == node.ID {
+            _, target, ok := automationLiveEdgeNodes(graph.Nodes, edge.AutomationEdge)
+            if ok && target.Role == "publish_to_channel" {
+                return true
+            }
+        }
+    }
+    return false
 }

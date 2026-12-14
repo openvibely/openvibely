@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -62,7 +63,7 @@ const chatTaskContextQuery = `WITH RECURSIVE
 		SELECT t.id AS task_id, tree.id AS node_id, tree.parent, tree.key, tree.type, tree.value
 		FROM tasks t
 		JOIN json_tree(CASE WHEN json_valid(t.chain_config) THEN t.chain_config ELSE 'null' END) AS tree ON TRUE
-		WHERE t.project_id = ? AND t.category != 'chat' AND category != 'page_chat'
+		WHERE t.project_id = ? AND t.category != 'chat' AND t.category != 'page_chat'
 	),
 	chain_nodes(task_id, node_id) AS (
 		SELECT task_id, node_id
@@ -131,7 +132,7 @@ const chatTaskContextQuery = `WITH RECURSIVE
 		COALESCE(chain_projection.chain_config, '{}')
 	FROM tasks t
 	LEFT JOIN chain_projection ON chain_projection.task_id = t.id
-	WHERE t.project_id = ? AND t.category != 'chat' AND category != 'page_chat'
+	WHERE t.project_id = ? AND t.category != 'chat' AND t.category != 'page_chat'
 	ORDER BY t.display_order ASC, t.created_at ASC`
 
 const worktreeCleanupTaskSelectColumns = `id, project_id, status, worktree_path, worktree_branch, auto_merge_on_goal_achieved, merge_target_branch, merge_status`
@@ -157,7 +158,7 @@ const taskSelectColumnsWithGoal = `t.id, t.project_id, t.title, t.category, t.pr
 				EXISTS(SELECT 1 FROM task_goals g WHERE g.task_id = t.id AND g.status = 'achieved') AS goal_met,
 				EXISTS(SELECT 1 FROM task_pull_requests pr WHERE pr.task_id = t.id AND lower(trim(pr.pr_state)) = 'open') AS has_open_pull_request,
 				0 AS automation_capacity_queued,
-				0 AS worker_capacity_queued,
+				0 AS worker_capacity_queued, '' AS board_execution_id,
 				t.created_at, t.updated_at, t.completed_at`
 
 const BoardPromptPreviewCodePoints = 300
@@ -171,6 +172,7 @@ var taskBoardSelectColumnsWithGoal = fmt.Sprintf(`t.id, t.project_id, t.title, t
 					WHERE d.task_id = t.id AND d.execution_id IS NULL AND d.status IN ('pending', 'processing', 'submitted')) AS automation_capacity_queued,
 					(t.status = 'running' AND EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.status = 'queued' AND e.is_followup = 0 AND e.dispatch_id IS NULL)
 						AND NOT EXISTS(SELECT 1 FROM executions e WHERE e.task_id = t.id AND e.status = 'running')) AS worker_capacity_queued,
+                COALESCE((SELECT e.id FROM executions e WHERE e.task_id=t.id ORDER BY e.started_at DESC,e.rowid DESC LIMIT 1),'') AS board_execution_id,
 				t.created_at, t.updated_at, t.completed_at`, BoardPromptPreviewCodePoints)
 
 // taskReferenceSelectColumns contains only fields needed to resolve a terminal
@@ -189,6 +191,7 @@ var taskReferenceSelectColumns = fmt.Sprintf(`t.id, t.project_id, t.title, t.cat
 					WHERE d.task_id = t.id AND d.execution_id IS NULL AND d.status IN ('pending', 'processing', 'submitted')) AS automation_capacity_queued`, BoardPromptPreviewCodePoints)
 
 type TaskRepo struct {
+	thumbnailCleanup
 	db          *sql.DB
 	broadcaster *events.Broadcaster
 	executions  *ExecutionRepo
@@ -568,10 +571,17 @@ func (r *TaskRepo) ListByProjectWithCategorySorts(ctx context.Context, projectID
 	return r.listByProjectWithCategorySorts(ctx, taskSelectColumnsWithGoal, projectID, category, backlogSort, completedSort)
 }
 
+var boardReads atomic.Uint64
+
 // ListBoardByProjectWithCategorySorts returns the complete task metadata needed by
 // Kanban cards while projecting Prompt to a bounded Unicode-safe preview.
 func (r *TaskRepo) ListBoardByProjectWithCategorySorts(ctx context.Context, projectID string, category string, backlogSort string, completedSort string) ([]models.Task, error) {
-	return r.listByProjectWithCategorySorts(ctx, taskBoardSelectColumnsWithGoal, projectID, category, backlogSort, completedSort)
+	revision := boardReads.Add(1)
+	tasks, err := r.listByProjectWithCategorySorts(ctx, taskBoardSelectColumnsWithGoal, projectID, category, backlogSort, completedSort)
+	for i := range tasks {
+		tasks[i].BoardRevision = revision
+	}
+	return tasks, err
 }
 
 // ListTaskReferences returns the complete compact task reference catalog for one
@@ -612,7 +622,24 @@ func (r *TaskRepo) ListTaskReferences(ctx context.Context, projectID string) ([]
 	return references, nil
 }
 
+// GetBoardTaskForProject uses the same limited columns and visibility as the
+// board. A missing task also covers removal from this project.
+func (r *TaskRepo) GetBoardTaskForProject(ctx context.Context, projectID, taskID string) (*models.Task, error) {
+	if taskID == "" || projectID == "" || models.IsAggregateProject(projectID) {
+		return nil, fmt.Errorf("board read requires a task and its owning project")
+	}
+	revision := boardReads.Add(1)
+	rows, err := r.readTaskRows(ctx, taskBoardSelectColumnsWithGoal, projectID, "", "", "", taskID)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	rows[0].BoardRevision = revision
+	return &rows[0], nil
+}
 func (r *TaskRepo) listByProjectWithCategorySorts(ctx context.Context, selectColumns string, projectID string, category string, backlogSort string, completedSort string) ([]models.Task, error) {
+	return r.readTaskRows(ctx, selectColumns, projectID, category, backlogSort, completedSort, "")
+}
+func (r *TaskRepo) readTaskRows(ctx context.Context, selectColumns, projectID, category, backlogSort, completedSort, taskID string) ([]models.Task, error) {
 	query := `SELECT ` + selectColumns + `
 				 FROM tasks t WHERE t.project_id = ?`
 	args := []any{projectID}
@@ -626,6 +653,10 @@ func (r *TaskRepo) listByProjectWithCategorySorts(ctx context.Context, selectCol
 	}
 
 	query += " AND " + workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id")
+	if taskID != "" {
+		query += " AND t.id=? AND t.category NOT IN ('chat','page_chat') AND " + accessibleProjectPredicate(ctx, "t.project_id", false)
+		args = append(args, taskID)
+	}
 	// Fetch in stable default order and apply category-specific sorts in memory.
 	query += ` ORDER BY display_order ASC, created_at ASC`
 
@@ -639,7 +670,7 @@ func (r *TaskRepo) listByProjectWithCategorySorts(ctx context.Context, selectCol
 	for rows.Next() {
 		var t models.Task
 		if err := rows.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Category,
-			&t.Priority, &t.Status, &t.Prompt, &t.AgentID, &t.AgentDefinitionID, &t.Tag, &t.DisplayOrder, &t.ParentTaskID, &t.ChainConfig, &t.SwarmRole, &t.SwarmStatus, &t.SwarmConfig, &t.SwarmSequence, &t.WorktreePath, &t.WorktreeBranch, &t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.MergeTargetBranch, &t.MergeStatus, &t.BaseBranch, &t.BaseCommitSHA, &t.LineageDepth, &t.CreatedVia, &t.TelegramChatID, &t.HasGoal, &t.GoalMet, &t.HasOpenPullRequest, &t.AutomationCapacityQueued, &t.WorkerCapacityQueued, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt); err != nil {
+			&t.Priority, &t.Status, &t.Prompt, &t.AgentID, &t.AgentDefinitionID, &t.Tag, &t.DisplayOrder, &t.ParentTaskID, &t.ChainConfig, &t.SwarmRole, &t.SwarmStatus, &t.SwarmConfig, &t.SwarmSequence, &t.WorktreePath, &t.WorktreeBranch, &t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.MergeTargetBranch, &t.MergeStatus, &t.BaseBranch, &t.BaseCommitSHA, &t.LineageDepth, &t.CreatedVia, &t.TelegramChatID, &t.HasGoal, &t.GoalMet, &t.HasOpenPullRequest, &t.AutomationCapacityQueued, &t.WorkerCapacityQueued, &t.BoardExecutionID, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt); err != nil {
 			return nil, fmt.Errorf("scanning task: %w", err)
 		}
 		tasks = append(tasks, t)
@@ -663,6 +694,19 @@ func (r *TaskRepo) GetByIDForProject(ctx context.Context, projectID, id string) 
 	return r.getOne(ctx,
 		`SELECT `+taskSelectColumns+`
 			 FROM tasks WHERE project_id = ? AND id = ? AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id"), projectID, id)
+}
+
+// MissingFromProject confirms absence only within an existing project. Peer
+// reads authorize projectID, since a deleted task cannot itself be authorized.
+func (r *TaskRepo) MissingFromProject(ctx context.Context, projectID, candidateID string) (bool, error) {
+	if projectID == "" || models.IsAggregateProject(projectID) || candidateID == "" {
+		return false, nil
+	}
+	var missing bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM projects p WHERE p.id = ? AND NOT EXISTS (
+			SELECT 1 FROM tasks WHERE project_id = p.id AND id = ? AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")+`))`, projectID, candidateID).Scan(&missing)
+	return missing, err
 }
 
 // GetThreadRenderMetadata returns the compact task fields needed by recurring
@@ -780,6 +824,7 @@ func (r *TaskRepo) Create(ctx context.Context, t *models.Task) error {
 	})
 	if err == nil {
 		r.publishFirstPlannerParent(ctx)
+		r.invalidateBoard(ctx, t.ID)
 	}
 	return err
 }
@@ -822,6 +867,7 @@ func (r *TaskRepo) CreateWithGoalAndCallback(ctx context.Context, t *models.Task
 	})
 	if err == nil {
 		r.publishFirstPlannerParent(ctx)
+		r.invalidateBoard(ctx, t.ID)
 	}
 	return err
 }
@@ -849,11 +895,15 @@ func createTaskGoalWithExecutor(ctx context.Context, exec sqlExecutor, taskID st
 	return auditTaskGoalIdentity(ctx, exec, goal)
 }
 
+const inboxGoalClearedReason = "Goal removed from Approved Inbox configuration"
+
 func setTaskGoalWithExecutor(ctx context.Context, exec sqlExecutor, taskID, objective, reason string) error {
 	objective = strings.TrimSpace(objective)
 	var existingObjective string
-	err := exec.QueryRowContext(ctx, `SELECT objective FROM task_goals WHERE task_id = ?`, taskID).Scan(&existingObjective)
-	if err == nil && existingObjective == objective {
+	// Saving the same goal again can restore it after removal from the inbox.
+	var clearedByInbox bool
+	err := exec.QueryRowContext(ctx, `SELECT objective, status='cleared' AND reason=? FROM task_goals WHERE task_id = ?`, inboxGoalClearedReason, taskID).Scan(&existingObjective, &clearedByInbox)
+	if err == nil && existingObjective == objective && !clearedByInbox {
 		return nil
 	}
 	if err != nil && err != sql.ErrNoRows {
@@ -880,6 +930,11 @@ func setTaskGoalWithExecutor(ctx context.Context, exec sqlExecutor, taskID, obje
 }
 
 func (r *TaskRepo) createWithExecutor(ctx context.Context, exec sqlExecutor, t *models.Task) error {
+	return r.createWithID(ctx, exec, t, "")
+}
+
+// Only a verified handoff may supply an existing task identity.
+func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models.Task, id string) error {
 	if err := prepareFirstPlannerParent(ctx, exec, *t); err != nil {
 		return err
 	}
@@ -941,9 +996,9 @@ func (r *TaskRepo) createWithExecutor(ctx context.Context, exec sqlExecutor, t *
 	}
 	err = exec.QueryRowContext(ctx,
 		`INSERT INTO tasks (id, project_id, title, category, priority, status, prompt, agent_id, agent_definition_id, tag, display_order, parent_task_id, chain_config, swarm_role, swarm_status, swarm_config, swarm_sequence, worktree_path, worktree_branch, auto_merge, auto_merge_on_goal_achieved, merge_target_branch, merge_status, base_branch, base_commit_sha, lineage_depth, created_via, telegram_chat_id)
-			 VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 VALUES (COALESCE(NULLIF(?, ''), lower(hex(randomblob(16)))), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 RETURNING id, created_at, updated_at, completed_at`,
-		t.ProjectID, t.Title, t.Category, t.Priority, t.Status, t.Prompt, t.AgentID, t.AgentDefinitionID, t.Tag, displayOrder, t.ParentTaskID, t.ChainConfig, t.SwarmRole, t.SwarmStatus, defaultJSON(t.SwarmConfig), t.SwarmSequence, t.WorktreePath, t.WorktreeBranch, autoMerge, autoMergeOnGoalAchieved, t.MergeTargetBranch, t.MergeStatus, t.BaseBranch, t.BaseCommitSHA, t.LineageDepth, t.CreatedVia, t.TelegramChatID).
+		id, t.ProjectID, t.Title, t.Category, t.Priority, t.Status, t.Prompt, t.AgentID, t.AgentDefinitionID, t.Tag, displayOrder, t.ParentTaskID, t.ChainConfig, t.SwarmRole, t.SwarmStatus, defaultJSON(t.SwarmConfig), t.SwarmSequence, t.WorktreePath, t.WorktreeBranch, autoMerge, autoMergeOnGoalAchieved, t.MergeTargetBranch, t.MergeStatus, t.BaseBranch, t.BaseCommitSHA, t.LineageDepth, t.CreatedVia, t.TelegramChatID).
 		Scan(&t.ID, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed: tasks.project_id, tasks.title") {
@@ -986,6 +1041,17 @@ func (r *TaskRepo) createWithExecutor(ctx context.Context, exec sqlExecutor, t *
 	return nil
 }
 
+// Resolve the project after commit rather than trusting caller-supplied project IDs.
+func (r *TaskRepo) invalidateBoard(ctx context.Context, id string) {
+	if r.broadcaster == nil {
+		return
+	}
+	var project string
+	if err := r.db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=? AND category NOT IN ('chat','page_chat')`, id).Scan(&project); err == nil {
+		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id})
+	}
+}
+
 // UpdateDetailProperty changes only the selected metadata column, never execution state.
 func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value string) error {
 	var query string
@@ -1008,6 +1074,9 @@ func (r *TaskRepo) UpdateDetailProperty(ctx context.Context, id, field, value st
 		return fmt.Errorf("unsupported task property %q", field)
 	}
 	_, err := execBoundSQLite(ctx, r.db, query, value, id)
+	if err == nil {
+		r.invalidateBoard(ctx, id)
+	}
 	return err
 }
 
@@ -1021,7 +1090,12 @@ func (r *TaskRepo) UpdatePreservingTitle(ctx context.Context, t *models.Task) er
 	return r.updateTask(ctx, t, false)
 }
 
-func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle bool) error {
+func (r *TaskRepo) updateTask(ctx context.Context, t *models.Task, updateTitle bool) (result error) {
+	defer func() {
+		if result == nil {
+			r.invalidateBoard(ctx, t.ID)
+		}
+	}()
 	apply := func(exec func(context.Context, string, ...interface{}) (sql.Result, error)) error {
 		autoMerge := 0
 		if t.AutoMerge {
@@ -1089,83 +1163,11 @@ func (r *TaskRepo) MoveTasksToActiveLane(ctx context.Context, projectID string, 
 	if status != models.StatusPending && status != models.StatusRunning {
 		return nil, fmt.Errorf("invalid active lane status: %s", status)
 	}
-	admissions := make([]persistence.ActiveLaneTaskAdmission, 0, len(moves))
+	var admissions []persistence.ActiveLaneTaskAdmission
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
-		seen := make(map[string]struct{}, len(moves))
-		candidates := make([]models.Task, 0, len(moves))
-		for _, move := range moves {
-			if _, duplicate := seen[move.ID]; duplicate {
-				return fmt.Errorf("duplicate task in active lane move: %s", move.ID)
-			}
-			seen[move.ID] = struct{}{}
-			task, err := getTaskWithExecutor(ctx, exec, `SELECT `+taskSelectColumns+` FROM tasks WHERE id = ? AND `+editableProjectPredicate(ctx, "project_id", projectID), move.ID, projectID)
-			if err != nil {
-				return fmt.Errorf("loading active lane task %s: %w", move.ID, err)
-			}
-			if task == nil {
-				return fmt.Errorf("task not found in project: %s", move.ID)
-			}
-			if task.Category != move.ExpectedCategory || task.Status != move.ExpectedStatus {
-				return fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, move.ID)
-			}
-			if task.Category == models.CategoryActive && task.Status == status {
-				continue
-			}
-			var lifecycleOwned int
-			if err := exec.QueryRowContext(ctx, `SELECT EXISTS (
-				SELECT 1 FROM thread_inputs i
-				WHERE i.scope = 'task_thread' AND i.task_id = ? AND i.input_status = 'pending'
-				UNION ALL SELECT 1 FROM executions e
-				WHERE e.rowid = (SELECT latest.rowid FROM executions latest WHERE latest.task_id = ? ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)
-				  AND e.is_followup = 1 AND e.status IN ('failed','cancelled') AND TRIM(e.prompt_sent) <> ''
-				UNION ALL SELECT 1 FROM executions e
-				WHERE e.task_id = ? AND e.status IN ('queued','running')
-				UNION ALL SELECT 1 FROM automation_task_run_reservations r WHERE r.task_id = ?
-			)`, task.ID, task.ID, task.ID, task.ID).Scan(&lifecycleOwned); err != nil {
-				return fmt.Errorf("checking active lane lifecycle ownership for %s: %w", task.ID, err)
-			}
-			if task.SwarmRole == models.SwarmRoleParent || lifecycleOwned != 0 || task.Status == models.StatusQueued || task.Status == models.StatusRunning {
-				return fmt.Errorf("%w: %s", persistence.ErrActiveLaneLifecycleOwned, task.ID)
-			}
-			candidates = append(candidates, *task)
-		}
-		if len(candidates) == 0 {
-			return nil
-		}
-		var nextOrder int
-		if err := exec.QueryRowContext(ctx, activeBoardTailOrderQuery, projectID).Scan(&nextOrder); err != nil {
-			return fmt.Errorf("getting active tail order: %w", err)
-		}
-		for i := range candidates {
-			if models.IsAggregateProject(projectID) {
-				if err := exec.QueryRowContext(ctx, activeBoardTailOrderQuery, candidates[i].ProjectID).Scan(&nextOrder); err != nil {
-					return err
-				}
-			}
-			if _, err := exec.ExecContext(ctx, `UPDATE tasks
-				SET category = 'active', status = ?, display_order = ?, completed_at = NULL, updated_at = datetime('now')
-				WHERE id = ? AND project_id = ?`, status, nextOrder+i, candidates[i].ID, candidates[i].ProjectID); err != nil {
-				return fmt.Errorf("moving task %s to active lane: %w", candidates[i].ID, err)
-			}
-			candidates[i].Category = models.CategoryActive
-			candidates[i].Status = status
-			candidates[i].DisplayOrder = nextOrder + i
-			candidates[i].CompletedAt = nil
-			admission := persistence.ActiveLaneTaskAdmission{Task: candidates[i]}
-			if status == models.StatusRunning {
-				agentID := ""
-				if candidates[i].AgentID != nil {
-					agentID = *candidates[i].AgentID
-				}
-				execution := &models.Execution{TaskID: candidates[i].ID, AgentConfigID: agentID, Status: models.ExecQueued, PromptSent: candidates[i].Prompt, StartsNewContext: candidates[i].StartsNewContext}
-				if err := createExecutionWithExecutor(ctx, exec, execution); err != nil {
-					return fmt.Errorf("reserving active lane execution for %s: %w", candidates[i].ID, err)
-				}
-				admission.ExecutionID = execution.ID
-			}
-			admissions = append(admissions, admission)
-		}
-		return nil
+		var err error
+		admissions, err = moveTasksToActiveLaneTx(ctx, exec, projectID, moves, status)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -1175,6 +1177,85 @@ func (r *TaskRepo) MoveTasksToActiveLane(ctx context.Context, projectID string, 
 			task := admission.Task
 			r.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
 		}
+	}
+	return admissions, nil
+}
+
+func moveTasksToActiveLaneTx(ctx context.Context, exec sqlExecutor, projectID string, moves []persistence.ActiveLaneTaskMove, status models.TaskStatus) ([]persistence.ActiveLaneTaskAdmission, error) {
+	admissions := make([]persistence.ActiveLaneTaskAdmission, 0, len(moves))
+	seen := make(map[string]struct{}, len(moves))
+	candidates := make([]models.Task, 0, len(moves))
+	for _, move := range moves {
+		if _, duplicate := seen[move.ID]; duplicate {
+			return nil, fmt.Errorf("duplicate task in active lane move: %s", move.ID)
+		}
+		seen[move.ID] = struct{}{}
+		task, err := getTaskWithExecutor(ctx, exec, `SELECT `+taskSelectColumns+` FROM tasks WHERE id = ? AND `+editableProjectPredicate(ctx, "project_id", projectID), move.ID, projectID)
+		if err != nil {
+			return nil, fmt.Errorf("loading active lane task %s: %w", move.ID, err)
+		}
+		if task == nil {
+			return nil, fmt.Errorf("task not found in project: %s", move.ID)
+		}
+		if task.Category != move.ExpectedCategory || task.Status != move.ExpectedStatus {
+			return nil, fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, move.ID)
+		}
+		if task.Category == models.CategoryActive && task.Status == status {
+			continue
+		}
+		var lifecycleOwned int
+		if err := exec.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM thread_inputs i
+				WHERE i.scope = 'task_thread' AND i.task_id = ? AND i.input_status = 'pending'
+				UNION ALL SELECT 1 FROM executions e
+				WHERE e.rowid = (SELECT latest.rowid FROM executions latest WHERE latest.task_id = ? ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)
+				  AND e.is_followup = 1 AND e.status IN ('failed','cancelled') AND TRIM(e.prompt_sent) <> ''
+				UNION ALL SELECT 1 FROM executions e
+				WHERE e.task_id = ? AND e.status IN ('queued','running')
+				UNION ALL SELECT 1 FROM automation_task_run_reservations r WHERE r.task_id = ?
+			)`, task.ID, task.ID, task.ID, task.ID).Scan(&lifecycleOwned); err != nil {
+			return nil, fmt.Errorf("checking active lane lifecycle ownership for %s: %w", task.ID, err)
+		}
+		if task.SwarmRole == models.SwarmRoleParent || lifecycleOwned != 0 || task.Status == models.StatusQueued || task.Status == models.StatusRunning {
+			return nil, fmt.Errorf("%w: %s", persistence.ErrActiveLaneLifecycleOwned, task.ID)
+		}
+		candidates = append(candidates, *task)
+	}
+	if len(candidates) == 0 {
+		return admissions, nil
+	}
+	var nextOrder int
+	if err := exec.QueryRowContext(ctx, activeBoardTailOrderQuery, projectID).Scan(&nextOrder); err != nil {
+		return nil, fmt.Errorf("getting active tail order: %w", err)
+	}
+	for i := range candidates {
+		if models.IsAggregateProject(projectID) {
+			if err := exec.QueryRowContext(ctx, activeBoardTailOrderQuery, candidates[i].ProjectID).Scan(&nextOrder); err != nil {
+				return nil, err
+			}
+		}
+		if _, err := exec.ExecContext(ctx, `UPDATE tasks
+				SET category = 'active', status = ?, display_order = ?, completed_at = NULL, updated_at = datetime('now')
+				WHERE id = ? AND project_id = ?`, status, nextOrder+i, candidates[i].ID, candidates[i].ProjectID); err != nil {
+			return nil, fmt.Errorf("moving task %s to active lane: %w", candidates[i].ID, err)
+		}
+		candidates[i].Category = models.CategoryActive
+		candidates[i].Status = status
+		candidates[i].DisplayOrder = nextOrder + i
+		candidates[i].CompletedAt = nil
+		admission := persistence.ActiveLaneTaskAdmission{Task: candidates[i]}
+		if status == models.StatusRunning {
+			agentID := ""
+			if candidates[i].AgentID != nil {
+				agentID = *candidates[i].AgentID
+			}
+			execution := &models.Execution{TaskID: candidates[i].ID, AgentConfigID: agentID, Status: models.ExecQueued, PromptSent: candidates[i].Prompt, StartsNewContext: candidates[i].StartsNewContext}
+			if err := createExecutionWithExecutor(ctx, exec, execution); err != nil {
+				return nil, fmt.Errorf("reserving active lane execution for %s: %w", candidates[i].ID, err)
+			}
+			admission.ExecutionID = execution.ID
+		}
+		admissions = append(admissions, admission)
 	}
 	return admissions, nil
 }
@@ -1701,6 +1782,9 @@ func (r *TaskRepo) ClaimTaskForDispatch(ctx context.Context, id string) (*persis
 		}
 		return &persistence.TaskDispatchClaim{Task: *task, AutomationContext: automationContext}, false, nil
 	}
+	if err := bindPublicationProducer(ctx, conn, task, &automationContext); err != nil {
+		return nil, false, fmt.Errorf("loading publication task handoff: %w", err)
+	}
 	result, err := conn.ExecContext(ctx, `UPDATE tasks SET
 		status = 'running',
 		display_order = CASE WHEN category IN ('active', 'scheduled') THEN `+activeBoardTailOrderExpression+`
@@ -1829,7 +1913,13 @@ func (r *TaskRepo) ClaimReservedTaskForDispatch(ctx context.Context, id, executi
 		}
 		return &persistence.TaskDispatchClaim{Task: *task}, false, nil
 	}
-	automationContext, err := contextForTaskWithExecutor(ctx, conn, task.ProjectID, task.ID)
+	// A regenerated draft already has an execution-specific producer. Task
+	// history also includes previous notifications, which cannot authorize it.
+	automationContext, err := contextForExecutionWithExecutor(ctx, conn, task.ProjectID, executionID)
+	pinned := len(automationContext.Bindings) != 0
+	if err == nil && !pinned {
+		automationContext, err = contextForTaskWithExecutor(ctx, conn, task.ProjectID, task.ID)
+	}
 	if err != nil {
 		return nil, false, fmt.Errorf("loading preclaimed task Automation context: %w", err)
 	}
@@ -1848,7 +1938,11 @@ func (r *TaskRepo) ClaimReservedTaskForDispatch(ctx context.Context, id, executi
 		err := conn.QueryRowContext(ctx, `SELECT lifecycle_state FROM automations
 			WHERE project_id = ? AND id = ? AND published_version_id = ?`, task.ProjectID, binding.AutomationID, binding.VersionID).Scan(&lifecycle)
 		if errors.Is(err, sql.ErrNoRows) {
-			continue
+			if !pinned {
+				continue
+			}
+			// A replaced definition cannot authorize this reserved execution.
+			lifecycle, err = models.AutomationArchived, nil
 		}
 		if err != nil {
 			return nil, false, fmt.Errorf("loading preclaimed Automation lifecycle: %w", err)
@@ -1886,6 +1980,13 @@ func (r *TaskRepo) ClaimReservedTaskForDispatch(ctx context.Context, id, executi
 			return nil, false, err
 		}
 		return &persistence.TaskDispatchClaim{Task: *task, AutomationContext: automationContext}, false, nil
+	}
+	// Board moves into Running reserve an execution without a producer.
+	// Regeneration already pinned its producer and work item when queued.
+	if !pinned {
+		if err := bindPublicationProducer(ctx, conn, task, &automationContext); err != nil {
+			return nil, false, fmt.Errorf("loading publication task handoff: %w", err)
+		}
 	}
 	if err := conn.QueryRowContext(ctx, `SELECT starts_new_context FROM executions WHERE id = ?`, executionID).Scan(&task.StartsNewContext); err != nil {
 		return nil, false, err
@@ -2158,7 +2259,32 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 	}
 	defer cleanup()
 
-	where := `id = ?`
+	// Release the matching transfer lock inside the deletion transaction so any
+	// failure (including cleanup validation) restores the retryable transfer.
+	transferID, state, explicit := persistence.TaskDeletionTransfer(ctx, id)
+	if explicit && projectID == "" && category == "" && transferID != "" {
+		var release string
+		switch state {
+		case "preparing":
+			release = `DELETE FROM task_moves WHERE task_id=? AND id=? AND state='preparing' AND target_task_id=''`
+		case "receiving":
+			release = `DELETE FROM task_move_imports WHERE task_id=? AND transfer_id=? AND ready=0`
+		default:
+			return manifest, false, persistence.ErrTaskMoveChanged
+		}
+		result, releaseErr := tx.ExecContext(ctx, release, id, transferID)
+		if releaseErr != nil {
+			return manifest, false, releaseErr
+		}
+		n, releaseErr := result.RowsAffected()
+		if releaseErr != nil {
+			return manifest, false, releaseErr
+		}
+		if n != 1 {
+			return manifest, false, persistence.ErrTaskMoveChanged
+		}
+	}
+	where := `id = ? AND id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0)`
 	args := []any{id}
 	if projectID != "" || category != "" {
 		where += ` AND project_id = ? AND category = ?`
@@ -2175,6 +2301,9 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 		return manifest, false, fmt.Errorf("checking task for deletion: %w", err)
 	}
 	if exists == 0 {
+		if explicit {
+			return manifest, false, persistence.ErrTaskMoveChanged
+		}
 		if err = tx.Commit(); err != nil {
 			return manifest, false, fmt.Errorf("committing empty task deletion: %w", err)
 		}
@@ -2239,6 +2368,9 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 			WHERE other_ca.file_path = ca.file_path AND other_e.task_id <> e.task_id
 		  )`, &manifest.ExecutionAttachmentPaths, id); err != nil {
 		return manifest, false, fmt.Errorf("listing execution attachment paths for deletion: %w", err)
+	}
+	if err = readPaths(`SELECT f.file_path FROM generated_files f JOIN executions e ON e.id=f.execution_id WHERE e.task_id=?`, &manifest.GeneratedPreviewSources, id); err != nil {
+		return manifest, false, fmt.Errorf("listing generated previews: %w", err)
 	}
 	if err = readPaths(`
 		WITH owned_sessions(attachment_session_id) AS (
@@ -2321,6 +2453,10 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 			return manifest, false, fmt.Errorf("terminalizing swarm children for task deletion: %w", err)
 		}
 	}
+	children, err := r.detachedChildUpdates(ctx, tx, id)
+	if err != nil {
+		return manifest, false, err
+	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE `+where, args...)
 	if err != nil {
 		return manifest, false, fmt.Errorf("deleting task: %w", err)
@@ -2329,6 +2465,9 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 	if err != nil {
 		return manifest, false, fmt.Errorf("getting deleted task count: %w", err)
 	}
+	if explicit && rows != 1 {
+		return manifest, false, persistence.ErrTaskMoveChanged
+	}
 	if err = tx.Commit(); err != nil {
 		return manifest, false, fmt.Errorf("committing task deletion: %w", err)
 	}
@@ -2336,6 +2475,9 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 		requestDeletionCleanup(r.db)
 		if r.broadcaster != nil {
 			r.broadcaster.Publish(events.TaskEvent{Type: events.TaskDeleted, TaskID: id, ProjectID: deletedProjectID, TaskName: deletedTitle})
+			for _, child := range children {
+				r.broadcaster.Publish(child)
+			}
 		}
 	}
 	return manifest, rows > 0, nil
@@ -2353,26 +2495,77 @@ func isTaskDeletionUploadSessionID(sessionID string) bool {
 	return true
 }
 
+// Capture direct children before ON DELETE SET NULL erases the relationship.
+// Publish only after commit, using each child's own project for routing.
+func (r *TaskRepo) detachedChildUpdates(ctx context.Context, tx sqlExecutor, id string) ([]events.TaskEvent, error) {
+	if r.broadcaster == nil {
+		return nil, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id, project_id FROM tasks WHERE parent_task_id = ? AND category NOT IN ('chat','page_chat')`, id)
+	if err != nil {
+		return nil, fmt.Errorf("listing children for task deletion: %w", err)
+	}
+	defer rows.Close()
+	return scanChildUpdates(rows)
+}
+
+func scanChildUpdates(rows *sql.Rows) ([]events.TaskEvent, error) {
+	var children []events.TaskEvent
+	for rows.Next() {
+		ev := events.TaskEvent{Type: events.TaskProjectionChanged}
+		if err := rows.Scan(&ev.TaskID, &ev.ProjectID); err != nil {
+			return nil, err
+		}
+		children = append(children, ev)
+	}
+	return children, rows.Err()
+}
+
 func (r *TaskRepo) Delete(ctx context.Context, id string) error {
-	if _, slack := models.SlackIngressIdentityFromContext(ctx); slack {
-		err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+	_, slack := models.SlackIngressIdentityFromContext(ctx)
+	if !slack && r.broadcaster == nil {
+		_, err := execTaskDeletion(ctx, r.db, `DELETE FROM tasks WHERE id = ?`, id)
+		if err != nil {
+			return fmt.Errorf("deleting task: %w", err)
+		}
+		return nil
+	}
+	var children []events.TaskEvent
+	var project string
+	var deleted bool
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if slack {
 			if err := authorizeSlackTaskMutation(ctx, tx, id); err != nil {
 				return err
 			}
 			if err := auditSlackTaskDeletion(ctx, tx, id); err != nil {
 				return err
 			}
-			_, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE id=?`, id)
-			return err
-		})
-		if err == nil {
-			requestDeletionCleanup(r.db)
 		}
+		var err error
+		children, err = r.detachedChildUpdates(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRowContext(ctx, `DELETE FROM tasks WHERE id=? RETURNING project_id`, id).Scan(&project)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("deleting task: %w", err)
+		}
+		deleted = true
+		return nil
+	})
+	if err != nil || !deleted {
 		return err
 	}
-	_, err := execTaskDeletion(ctx, r.db, `DELETE FROM tasks WHERE id = ?`, id)
-	if err != nil {
-		return fmt.Errorf("deleting task: %w", err)
+	requestDeletionCleanup(r.db)
+	if r.broadcaster != nil {
+		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id})
+		for _, child := range children {
+			r.broadcaster.Publish(child)
+		}
 	}
 	return nil
 }
@@ -2419,13 +2612,61 @@ func (r *TaskRepo) FindBlockedChildByParent(ctx context.Context, parentTaskID st
 	return &t, nil
 }
 
-// DeleteBlockedChildrenByParent removes all blocked child tasks for the given parent task ID.
+// DeleteBlockedChildrenByParent follows only unstarted chain links. A protected
+// child keeps its own descendants, even when its parent is removed.
 func (r *TaskRepo) DeleteBlockedChildrenByParent(ctx context.Context, parentTaskID string) error {
-	_, err := execTaskDeletion(ctx, r.db,
-		`DELETE FROM tasks WHERE parent_task_id = ? AND status = ?`,
-		parentTaskID, models.StatusBlocked)
+	const chain = `WITH RECURSIVE chain(id, project_id) AS (
+     SELECT id, project_id FROM tasks WHERE id = ?1 AND swarm_role = ''
+     UNION
+     SELECT t.id, t.project_id FROM chain c
+     JOIN tasks t ON t.parent_task_id = c.id AND t.project_id = c.project_id
+     WHERE t.status = ?2 AND t.swarm_role = ''
+       AND NOT EXISTS (SELECT 1 FROM executions e WHERE e.task_id = t.id)
+ ), doomed AS MATERIALIZED (SELECT id FROM chain WHERE id <> ?1) `
+	var removed, detached []events.TaskEvent
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		// Capture surviving children before ON DELETE SET NULL clears their links.
+		if r.broadcaster != nil {
+			rows, err := tx.QueryContext(ctx, chain+`SELECT id, project_id FROM tasks
+        WHERE parent_task_id IN (SELECT id FROM doomed) AND id NOT IN (SELECT id FROM doomed)
+          AND category NOT IN ('chat','page_chat')`, parentTaskID, models.StatusBlocked)
+			if err != nil {
+				return err
+			}
+			detached, err = scanChildUpdates(rows)
+			rows.Close()
+			if err != nil {
+				return err
+			}
+		}
+		rows, err := tx.QueryContext(ctx, chain+`DELETE FROM tasks WHERE id IN (SELECT id FROM doomed)
+     RETURNING id, project_id, title`, parentTaskID, models.StatusBlocked)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			ev := events.TaskEvent{Type: events.TaskDeleted}
+			if err := rows.Scan(&ev.TaskID, &ev.ProjectID, &ev.TaskName); err != nil {
+				return err
+			}
+			removed = append(removed, ev)
+		}
+		return rows.Err()
+	})
 	if err != nil {
 		return fmt.Errorf("deleting blocked children: %w", err)
+	}
+	if len(removed) > 0 {
+		requestDeletionCleanup(r.db)
+	}
+	if r.broadcaster != nil {
+		for _, child := range removed {
+			r.broadcaster.Publish(child)
+		}
+		for _, child := range detached {
+			r.broadcaster.Publish(child)
+		}
 	}
 	return nil
 }
@@ -2800,6 +3041,9 @@ func (r *TaskRepo) MoveCompletedActiveToCompleted(ctx context.Context, projectID
 	if err != nil {
 		return 0, fmt.Errorf("getting rows affected: %w", err)
 	}
+	if rows > 0 && r.broadcaster != nil {
+		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: projectID})
+	}
 	return int(rows), nil
 }
 
@@ -2831,13 +3075,16 @@ func (r *TaskRepo) ListByCategory(ctx context.Context, category models.TaskCateg
 // Returns the number of tasks deleted.
 func (r *TaskRepo) DeleteAllCompleted(ctx context.Context, projectID string) (int, error) {
 	result, err := execTaskDeletion(ctx, r.db,
-		`DELETE FROM tasks WHERE category = 'completed' AND project_id = ?`, projectID)
+		`DELETE FROM tasks WHERE id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0) AND category = 'completed' AND project_id = ?`, projectID)
 	if err != nil {
 		return 0, fmt.Errorf("deleting completed tasks: %w", err)
 	}
 	rows, err := result.RowsAffected()
 	if err != nil {
 		return 0, fmt.Errorf("getting rows affected: %w", err)
+	}
+	if rows > 0 && r.broadcaster != nil {
+		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: projectID})
 	}
 	return int(rows), nil
 }
@@ -2846,13 +3093,16 @@ func (r *TaskRepo) DeleteAllCompleted(ctx context.Context, projectID string) (in
 // Returns the number of tasks deleted.
 func (r *TaskRepo) DeleteAllBacklog(ctx context.Context, projectID string) (int, error) {
 	result, err := execTaskDeletion(ctx, r.db,
-		`DELETE FROM tasks WHERE category = 'backlog' AND project_id = ?`, projectID)
+		`DELETE FROM tasks WHERE id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0) AND category = 'backlog' AND project_id = ?`, projectID)
 	if err != nil {
 		return 0, fmt.Errorf("deleting backlog tasks: %w", err)
 	}
 	rows, err := result.RowsAffected()
 	if err != nil {
 		return 0, fmt.Errorf("getting rows affected: %w", err)
+	}
+	if rows > 0 && r.broadcaster != nil {
+		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: projectID})
 	}
 	return int(rows), nil
 }
@@ -3183,6 +3433,7 @@ func (r *TaskRepo) UpdateAgentID(ctx context.Context, id, agentID string) error 
 	if err != nil {
 		return fmt.Errorf("updating task agent id: %w", err)
 	}
+	r.invalidateBoard(ctx, id)
 	return nil
 }
 
@@ -3194,6 +3445,7 @@ func (r *TaskRepo) UpdateWorktreeInfo(ctx context.Context, id, worktreePath, bra
 	if err != nil {
 		return fmt.Errorf("updating worktree info: %w", err)
 	}
+	r.invalidateBoard(ctx, id)
 	return nil
 }
 
@@ -3205,6 +3457,7 @@ func (r *TaskRepo) UpdateMergeStatus(ctx context.Context, id string, status mode
 	if err != nil {
 		return fmt.Errorf("updating merge status: %w", err)
 	}
+	r.invalidateBoard(ctx, id)
 	return nil
 }
 
@@ -3252,6 +3505,9 @@ func (r *TaskRepo) ClearActiveMergeConflictOwner(ctx context.Context, taskID str
 // preserve independently configured automatic merge flags, including concurrent edits.
 func (r *TaskRepo) UpdateMergeTargetBranch(ctx context.Context, id, targetBranch string) error {
 	_, err := execBoundSQLite(ctx, r.db, `UPDATE tasks SET merge_target_branch = ?, updated_at = datetime('now') WHERE id = ?`, targetBranch, id)
+	if err == nil {
+		r.invalidateBoard(ctx, id)
+	}
 	return err
 }
 
@@ -3263,7 +3519,12 @@ func (r *TaskRepo) UpdateAutoMerge(ctx context.Context, id string, autoMerge boo
 
 // UpdateAutoMergeSettings updates both independent automatic merge settings.
 // A nil goal setting preserves its current value for backward-compatible callers.
-func (r *TaskRepo) UpdateAutoMergeSettings(ctx context.Context, id string, autoMerge bool, autoMergeOnGoalAchieved *bool, targetBranch string) error {
+func (r *TaskRepo) UpdateAutoMergeSettings(ctx context.Context, id string, autoMerge bool, autoMergeOnGoalAchieved *bool, targetBranch string) (result error) {
+	defer func() {
+		if result == nil {
+			r.invalidateBoard(ctx, id)
+		}
+	}()
 	apply := func(exec func(context.Context, string, ...interface{}) (sql.Result, error)) error {
 		am := 0
 		if autoMerge {
@@ -3322,6 +3583,7 @@ func (r *TaskRepo) ClearWorktreeInfo(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("clearing worktree info: %w", err)
 	}
+	r.invalidateBoard(ctx, id)
 	return nil
 }
 
@@ -3329,7 +3591,7 @@ func (r *TaskRepo) ClearWorktreeInfo(ctx context.Context, id string) error {
 // the columns needed by periodic cleanup decisions.
 func (r *TaskRepo) ListWithWorktrees(ctx context.Context) ([]models.Task, error) {
 	query := `SELECT ` + worktreeCleanupTaskSelectColumns + `
-		 FROM tasks WHERE worktree_path != '' AND worktree_branch != ''
+		 FROM tasks WHERE id NOT IN (SELECT task_id FROM task_moves) AND id NOT IN (SELECT task_id FROM task_move_imports WHERE ready=0) AND worktree_path != '' AND worktree_branch != ''
 		 ORDER BY created_at ASC`
 
 	rows, err := r.db.QueryContext(ctx, query)

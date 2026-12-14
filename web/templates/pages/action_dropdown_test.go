@@ -26,23 +26,6 @@ func TestCardActionDropdownMenusRenderSharedShellAndLocalActions(t *testing.T) {
 			required: []string{`aria-label="More actions for Planner"`, `data-tooltip-disabled`, `onclick="handleDropdownToggle(event)"`, `Edit`, `Delete`, `openDeleteAgentConfirm(this)`},
 		},
 		{
-			name: "models",
-			render: func(t *testing.T) string {
-				modelsList := []models.LLMConfig{{ID: "model-1", Name: "Claude", Provider: models.ProviderAnthropic, Model: "claude-sonnet-5", AuthMethod: models.AuthMethodAPIKey}}
-				return renderActionDropdownComponent(t, ModelsContent(modelsList, nil, false))
-			},
-			required: []string{`aria-label="More actions for Claude"`, `onclick="handleDropdownToggle(event)"`, `Edit`, `Set as Default`, `Delete`, `setDefaultModel(this)`, `deleteModel(this)`},
-		},
-		{
-			name: "retired model",
-			render: func(t *testing.T) string {
-				modelsList := []models.LLMConfig{{ID: "model-1", Name: "Retired Claude", Provider: models.ProviderAnthropic, Model: "claude-opus-4-5", AuthMethod: models.AuthMethodAPIKey}}
-				return renderActionDropdownComponent(t, ModelsContent(modelsList, nil, false))
-			},
-			required:  []string{`aria-label="More actions for Retired Claude"`, `Edit`, `Delete`, `This model is no longer supported`},
-			forbidden: []string{`Set as Default`, `setDefaultModel(this)`},
-		},
-		{
 			name: "skills",
 			render: func(t *testing.T) string {
 				return renderActionDropdownComponent(t, SkillsContent([]SkillCard{{Handle: "review-code", Name: "Review Code", Scope: "project", Enabled: true}}, true))

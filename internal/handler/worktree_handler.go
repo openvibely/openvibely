@@ -2,14 +2,19 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/applog"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/components"
@@ -214,8 +219,10 @@ var actAutoMerge = defineAction("task.automerge", func(h *Handler, ctx context.C
 // mutationOutcome is how a worktree action's result is shown: a toast, then
 // either a refreshed View or a plain Code/Message response.
 type mutationOutcome struct {
-	Code    int
-	Message string
+	MergePublished bool              `json:",omitempty"` // Also understood by callers predating MergeEvent.
+	MergeEvent     *events.TaskEvent `json:",omitempty"`
+	Code           int
+	Message        string
 	// Toast is the toast status; without ToastAlways it shows only to HTMX.
 	Toast          string
 	ToastAlways    bool
@@ -506,6 +513,21 @@ func (h *Handler) parseBranchMutation(c echo.Context) (branchMutationArgs, error
 	return a, nil
 }
 
+// XHR reads response headers as bytes, so keep JSON ASCII-only. Escaping
+// UTF-16 code units also produces the JSON surrogate pair for emoji.
+func asciiJSONHeader(data []byte) string {
+	var header strings.Builder
+	header.Grow(len(data))
+	for _, unit := range utf16.Encode([]rune(string(data))) {
+		if unit < 0x80 {
+			header.WriteByte(byte(unit))
+		} else {
+			fmt.Fprintf(&header, `\u%04x`, unit)
+		}
+	}
+	return header.String()
+}
+
 // MergeTaskBranch manually merges a task's worktree branch to target.
 func (h *Handler) MergeTaskBranch(c echo.Context) error {
 	args, err := h.parseBranchMutation(c)
@@ -518,6 +540,31 @@ func (h *Handler) MergeTaskBranch(c echo.Context) error {
 	out, err := actMergeTaskBranch(h, c.Request().Context(), args)
 	if err != nil {
 		return err
+	}
+	// Both ends must support live merges. Older owners and clients still
+	// need the HTML fragment and HX-Trigger response.
+	mode := c.Request().Header.Get("X-OpenVibely-Live-Merge")
+	if (mode == "1" || mode == "0") && out.MergeEvent != nil && out.MergeEvent.Merge != nil {
+		c.Response().Header().Set("X-OpenVibely-Merge-Token", out.MergeEvent.Merge.ConfirmationKey)
+		c.Response().Header().Set("X-OpenVibely-Merge-Revision", fmt.Sprint(out.MergeEvent.Merge.MergeRevision))
+	}
+	if out.MergePublished && mode == "1" {
+		return c.NoContent(http.StatusNoContent)
+	}
+	if out.MergeEvent != nil && mode == "0" {
+		// Subscription pending. Deliver the same confirmation with caller-scoped
+		// IDs so a concurrent broadcast can be deduplicated in either order.
+		event := *out.MergeEvent
+		event.TaskID = args.TaskID
+		if server, ok := remoteid.ServerOf(args.TaskID); ok {
+			event.ProjectID = remoteid.ID(server, event.ProjectID)
+		}
+		trigger, err := json.Marshal(map[string]events.TaskEvent{"openvibelyMerge": event})
+		if err != nil {
+			return err
+		}
+		c.Response().Header().Set("HX-Trigger", asciiJSONHeader(trigger))
+		return c.NoContent(http.StatusNoContent)
 	}
 	return h.respondMutation(c, args.TaskID, out)
 }
@@ -623,15 +670,22 @@ var actMergeTaskBranch = defineAction("task.merge", ownBranchMutation, func(h *H
 	}
 
 	view := mutationView(a.FromTaskCard, a.FromChangesTab)
-	if result != nil && !result.Success && len(result.ConflictFiles) > 0 {
-		return failView(view, "Local merge has conflicts. Resolve conflicts or abort merge."), nil
+	if result == nil || !result.Success {
+		if result != nil && len(result.ConflictFiles) > 0 {
+			return failView(view, "Local merge has conflicts. Resolve conflicts or abort merge."), nil
+		}
+		return failText(http.StatusConflict, "Local merge failed"), nil
 	}
 	if targetBranch == "" {
 		targetBranch = "main"
 	}
-	// Changes actions return the refreshed panel. Emitting refreshChanges
-	// as well would fetch and swap that panel a second time, rebuilding its diffs.
+	published, err := h.publishTaskMerge(ctx, task.ID, project.RepoPath, a.MergeType, targetBranch)
+	if err != nil {
+		return failText(http.StatusInternalServerError, err.Error()), nil
+	}
 	return mutationOutcome{
+		MergePublished: published != nil,
+		MergeEvent:     published,
 		View:           view,
 		Message:        fmt.Sprintf("Merged locally into %s", targetBranch),
 		Toast:          "completed",
@@ -640,6 +694,40 @@ var actMergeTaskBranch = defineAction("task.merge", ownBranchMutation, func(h *H
 		RefreshChanges: !a.FromChangesTab,
 	}, nil
 })
+
+// publishTaskMerge runs on the owner after Git and the task status are committed.
+// The calling hub forwards this event with its own scoped task/project IDs.
+func (h *Handler) publishTaskMerge(ctx context.Context, taskID, repoPath, method, targetBranch string) (*events.TaskEvent, error) {
+	if h.broadcaster == nil {
+		return nil, nil
+	}
+	confirmation := persistence.NewID()
+	revision := h.recentMerges.begin(taskID, confirmation)
+	fresh, err := h.taskRepo.GetByID(ctx, taskID)
+	if err != nil || fresh == nil || fresh.MergeStatus != models.MergeStatusMerged {
+		return nil, errors.New("Git merge succeeded but the task's merge status could not be confirmed. Refresh before retrying.")
+	}
+	// Read the saved review directly. Rechecking live branch ancestry here can
+	// reset a squash to pending because its task commits are not ancestors.
+	review, _ := h.execRepo.GetLatestNonEmptyDiffOutput(ctx, fresh.ID)
+	files, added, removed := diffCounts(review)
+	published := &events.TaskEvent{
+		Type: events.TaskMerged, TaskID: fresh.ID, ProjectID: fresh.ProjectID, Status: string(fresh.Status),
+		Merge: &events.MergeNotification{
+			MergeRevision: revision, ConfirmationKey: confirmation, Method: method, TargetBranch: targetBranch,
+			HasWorktree:    new(fresh.WorktreeBranch != "" || fresh.WorktreePath != ""),
+			WorktreeBranch: fresh.WorktreeBranch, WorktreePath: fresh.WorktreePath,
+			Files: files, Insertions: added, Deletions: removed,
+		},
+	}
+	// Only squash can leave a branch diff: it does not integrate the task commits as ancestors.
+	if method == "squash" {
+		stats := service.GetWorktreeFileStats(repoPath, fresh.WorktreeBranch, targetBranch)
+		published.Merge.WorktreeSummary = pages.WorktreeFileSummary(stats)
+	}
+	h.broadcaster.Publish(*published)
+	return published, nil
+}
 
 // RebaseTaskBranch rebases a task's worktree branch onto its target branch.
 func (h *Handler) RebaseTaskBranch(c echo.Context) error {
@@ -1054,9 +1142,18 @@ var actResolveConflicts = defineAction("task.conflicts.resolve", ownConflict, fu
 		return out, nil
 	}
 
+	method, targetBranch := "merge", preflight.eligibility.TargetBranch
 	result, resolveErr := h.worktreeSvc.ResolveConflictsWithAIValidated(ctx, task, preflight.project.RepoPath, func() error {
-		_, err := h.revalidateTaskConflictRecovery(ctx, a.TaskID, task, preflight.project)
-		return err
+		eligibility, err := h.revalidateTaskConflictRecovery(ctx, a.TaskID, task, preflight.project)
+		if err != nil {
+			return err
+		}
+		targetBranch = eligibility.TargetBranch
+		// A retained squash conflict has no MERGE_HEAD. Check before the commit clears it.
+		if !service.HasActiveMerge(preflight.project.RepoPath) {
+			method = "squash"
+		}
+		return nil
 	})
 	if resolveErr != nil {
 		applog.Infof("[handler] ResolveTaskConflicts error: %v", resolveErr)
@@ -1077,7 +1174,11 @@ var actResolveConflicts = defineAction("task.conflicts.resolve", ownConflict, fu
 	}
 
 	out := mutationOutcome{View: mutationView(false, a.FromChangesTab)}
-	if result != nil && !result.Success {
+	if result != nil && result.Success {
+		if _, err := h.publishTaskMerge(ctx, task.ID, preflight.project.RepoPath, method, targetBranch); err != nil {
+			return failText(http.StatusInternalServerError, err.Error()), nil
+		}
+	} else if result != nil {
 		out.Toast = "failed"
 		out.Message = "AI could not resolve all conflicts. Resolve conflicts manually or abort the merge."
 		if result.ErrorMessage != "" {

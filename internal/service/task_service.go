@@ -14,6 +14,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/pkg/filecontent"
 )
 
 var ErrDuplicateTask = errors.New("task with this name already exists in this project")
@@ -28,6 +29,8 @@ var ErrActiveLaneLifecycleRouted = errors.New("task activation was routed to its
 var ErrTaskCancellationSuperseded = errors.New("task cancellation was superseded by a newer run")
 
 type TaskService struct {
+	reserveBulkDeletion               func(string) (func(), bool)
+	videoThumbnails                   filecontent.VideoThumbnails
 	computerSvc                       *ProjectComputerService
 	repo                              persistence.TaskStore
 	uploadsDir                        string
@@ -47,6 +50,28 @@ func NewTaskService(repo persistence.TaskStore, _ persistence.AttachmentStore, w
 		repo:      repo,
 		workerSvc: workerSvc,
 	}
+}
+
+func (s *TaskService) CancelVideoThumbnails(ids ...string) {
+	s.videoThumbnails.CancelTasks(ids...)
+}
+
+func (s *TaskService) VideoThumbnail(ctx context.Context, taskID, path string) ([]byte, error) {
+	return s.videoThumbnails.Get(ctx, taskID, path, func(work context.Context) error {
+		task, err := s.repo.GetThreadRenderMetadata(work, taskID)
+		if err != nil {
+			return err
+		}
+		if task == nil {
+			return ErrTaskNotFoundInProject
+		}
+		return nil
+	})
+}
+
+// SetBulkDeletionReservation coordinates board cleanup with active task transfers.
+func (s *TaskService) SetBulkDeletionReservation(reserve func(string) (func(), bool)) {
+	s.reserveBulkDeletion = reserve
 }
 
 func (s *TaskService) SetDeletionUploadsDir(uploadsDir string) {
@@ -263,6 +288,19 @@ func (s *TaskService) ListTaskReferences(ctx context.Context, projectID string) 
 		return references, nil
 	}
 	return s.repo.ListTaskReferences(ctx, projectID)
+}
+
+func (s *TaskService) BoardTask(ctx context.Context, projectID, id string) (*models.Task, error) {
+	t, err := s.repo.GetBoardTaskForProject(ctx, projectID, id)
+	if err != nil || t == nil {
+		return t, err
+	}
+	if moved, err := s.normalizeActiveTerminalTasks(ctx, []models.Task{*t}); err != nil {
+		return nil, err
+	} else if moved != 0 {
+		return s.repo.GetBoardTaskForProject(ctx, projectID, id)
+	}
+	return t, nil
 }
 
 func (s *TaskService) normalizeActiveTerminalTasks(ctx context.Context, tasks []models.Task) (int, error) {
@@ -804,10 +842,11 @@ func (s *TaskService) UpdateStatus(ctx context.Context, id string, status models
 	return nil
 }
 
-func (s *TaskService) Delete(ctx context.Context, id string) error {
+// DeleteWithResult reports whether the task was committed as deleted even
+// when a subsequent file or desktop cleanup operation failed.
+func (s *TaskService) DeleteWithResult(ctx context.Context, id string) (bool, error) {
 	applog.Infof("[task-svc] Delete id=%s", id)
-	_, err := s.deleteTask(ctx, id, "", "")
-	return err
+	return s.deleteTask(ctx, id, "", "")
 }
 
 // DeleteObservedTask skips tasks whose project, category, or status changed since selection.
@@ -862,7 +901,12 @@ func (s *TaskService) cleanupDeletionFiles(manifest persistence.TaskDeletionMani
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			applog.Infof("[task-svc] deletion cleanup error removing %s %s: %v", kind, path, err)
 			cleanupErrors = append(cleanupErrors, fmt.Errorf("removing %s %s: %w", kind, path, err))
+		} else {
+			filecontent.RemoveVideoThumbnail(path)
 		}
+	}
+	for _, path := range manifest.GeneratedPreviewSources {
+		filecontent.RemoveVideoThumbnail(path)
 	}
 	for _, path := range manifest.TaskAttachmentPaths {
 		removeFile("attachment", path)
@@ -887,6 +931,15 @@ func (s *TaskService) cleanupDeletionFiles(manifest persistence.TaskDeletionMani
 }
 
 func (s *TaskService) deleteTask(ctx context.Context, id, projectID string, category models.TaskCategory, observed ...*models.Task) (bool, error) {
+	// Category and observed-state deletes come from bulk actions. Reserve each
+	// task separately before touching its runtime or database state.
+	if projectID != "" && s.reserveBulkDeletion != nil {
+		release, ok := s.reserveBulkDeletion(id)
+		if !ok {
+			return false, nil
+		}
+		defer release()
+	}
 	computerProjectID := ""
 	if s.computerSvc != nil {
 		if task, err := s.repo.GetByID(ctx, id); err == nil && task != nil {
@@ -913,6 +966,7 @@ func (s *TaskService) deleteTask(ctx context.Context, id, projectID string, cate
 		return deleted, err
 	}
 
+	s.videoThumbnails.CancelTasks(id)
 	var computerCleanupErrors []error
 	if computerProjectID != "" {
 		for _, taskID := range append([]string{id}, manifest.SwarmChildTaskIDs...) {

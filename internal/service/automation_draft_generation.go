@@ -34,7 +34,8 @@ Supported custom nodes and configuration:
 - Task: type agent_task, role task. Its config owns a non-empty prompt, category must be exactly active or backlog, priority, and optional agent_ref selected only from the project capability snapshot. A Task may perform analysis, implementation, or other supported work. It may stand alone or connect to supported Task, action, or Outcome capabilities. Add a Task after a Schedule only when the user requests a genuinely separate follow-up step. When it is connected GitHub inbox -> Task -> Open pull request, it is a configuration-only projection for the distinct issue-linked Task created at runtime when the inbox handles an assigned issue; Save does not create that issue-specific Task. Its node name must make that projection explicit, for example "Runtime Model Support Tasks" or "Issue Task Configuration", rather than implying it is one stable implementation Task. Its category must be exactly active so human assignment starts implementation immediately; do not use another role or task type for that projection.
 - Create notification: type action, role create_notification. Its config has notification_type and instructions. notification_type must be a non-empty string of at most 100 characters. instructions must be a non-empty string of at most 2000 characters. Every Create notification MUST have exactly one outgoing edge to a Human approval node, even when approval is terminal and has no Outcome branches.
 - Human approval: type human_gate, role native_approval; config must be exactly approval_method native_alert.
-- Approved inbox: type trigger, role native_inbox. It is itself the scheduled Task and uses the same Schedule config fields. Its prompt must perform the complete approved-notification mailbox job. Process approved notifications owned by this same Automation in the current project; connected upstream producers are sources and context, not a graph-branch eligibility limit. Runtime eligibility uses durable project + Automation + notification ownership plus this current Native inbox execution, not content similarity, model-supplied metadata, graph versions, or stable node-key chains. Call list_alerts without project_id, using decision_state=approved, processing_state=unclaimed, implementation_task_linked=false, and bounded stable pagination. Do not pass read, type, or source so both read states remain eligible. The primary inbox query processes newly approved, unclaimed notifications; failed notifications require a separate recovery query. Inspect and claim results; create and link implementation Tasks; start each linked Task; and complete, fail, or release processing safely. Never search for or reuse a project ID from prior messages, examples, memory, tool output, the project snapshot, or the user description.
+- Publish to Channel: type action, role publish_to_channel, leave destination empty for human selection in the builder. Default destination_mode to fixed. Use matching only when requested to match individual responses to saved recipients or threads. Require Create notification → Human approval → approved edge → Approved inbox → Publish to Channel → Outcome. Never guess a target ID. This inbox runs natively and needs only a descriptive prompt. Never send from the producer.
+- Implementation Approved inbox: type trigger, role native_inbox. It is itself the scheduled Task and uses the same Schedule config fields. Its prompt must perform the complete approved-notification mailbox job. Process approved notifications owned by this same Automation in the current project; connected upstream producers are sources and context, not a graph-branch eligibility limit. Runtime eligibility uses durable project + Automation + notification ownership plus this current Native inbox execution, not content similarity, model-supplied metadata, graph versions, or stable node-key chains. Call list_alerts without project_id, using decision_state=approved, processing_state=unclaimed, implementation_task_linked=false, and bounded stable pagination. Do not pass read, type, or source so both read states remain eligible. The primary inbox query processes newly approved, unclaimed notifications; failed notifications require a separate recovery query. Inspect and claim results; create and link implementation Tasks; start each linked Task; and complete, fail, or release processing safely. Never search for or reuse a project ID from prior messages, examples, memory, tool output, the project snapshot, or the user description.
 - Native implementation: type agent_task, role implementation; config must be an empty object. It is a projection stage for the real implementation Task created by Approved inbox, not a stable Task created during Save.
 - Create GitHub issue: type action, role create_github_issue. Its config has instructions and labels. instructions must be a non-empty string of at most 2000 characters. labels must be an array of at most 10 non-empty plain strings of at most 100 characters without the openvibely: prefix. Never configure assignees.
 - Human assignment: type human_gate, role github_assignment; config must be exactly approval_method github_assignment.
@@ -47,7 +48,7 @@ Supported custom handoffs are deterministic capability connections, not fixed wo
 - A Schedule or Task may connect to ordinary Tasks, Create notification, Create GitHub issue, or an Outcome. A Task may fan out to several different supported targets, but may connect to at most one target of each action or Outcome kind. A Task may also stand alone.
 - Each ordinary Task may have at most one Task or Schedule source because a persisted task has one parent. Schedule -> Task is an explicit downstream handoff: the scheduled Task performs its own configured work first, then OpenVibely activates the separate connected Task after successful completion. Never compile or describe this edge as the Scheduler directly targeting the connected Task.
 - Create notification needs at least one Schedule or Task source and exactly one Human approval target. Human approval may be terminal or connect either or both approved/rejected results to Outcomes. Result edges use condition state approved or rejected, with at most one Outcome for each state. Multiple valid task producers may share one Create notification action.
-- Native mailbox family: Schedule or Task -> Create notification -> Human approval -> Approved inbox -> Implementation -> Outcome. Human approval may also connect its rejected result to one Outcome. The approved edge uses condition state approved and the rejected edge uses condition state rejected. Approved inbox is itself the scheduled Task; never add a separate Schedule before it. It needs exactly one Human approval source and exactly one Native implementation target. Native implementation needs exactly one Outcome target.
+- Native mailbox family: Schedule or Task -> Create notification -> Human approval -> Approved inbox -> Implementation -> Outcome. Human approval may also connect its rejected result to one Outcome. The approved edge uses condition state approved and the rejected edge uses condition state rejected. Approved inbox is itself the scheduled Task; never add a separate Schedule before it. It needs exactly one Human approval source and one target, either Native implementation or Publish to Channel. Native implementation needs exactly one Outcome target.
 - GitHub mailbox family: Schedule or Task -> Create GitHub issue -> Human assignment -> GitHub inbox -> Task -> Open pull request -> Human review -> Outcome. GitHub inbox is itself the scheduled mailbox Task; the downstream Task node is only the configuration/projection for issue-specific implementation Tasks that the inbox creates at runtime.
 - Never combine Native mailbox nodes and GitHub mailbox nodes in one custom graph. When the user requests a mailbox and human gate, choose the complete Native family or the complete GitHub family based on where approval occurs; do not mix approval, inbox, implementation, or review stages across families.
 - Create GitHub issue needs at least one Schedule or Task source and exactly one outgoing edge to Human assignment. Human assignment needs exactly one outgoing edge to GitHub inbox with condition state assigned.
@@ -111,6 +112,7 @@ func customAutomationDescriptionRoles() []string {
 		"native_inbox",
 		"open_pull_request",
 		"pull_request_review",
+		"publish_to_channel",
 		"task",
 	}
 }
@@ -191,7 +193,7 @@ func (s *AutomationDraftService) generateCandidateWithRepair(ctx context.Context
 	}
 	var issues []models.AutomationValidationIssue
 	if parseErr == nil {
-		issues = s.ValidateCandidateWithCapabilities(candidate, snapshot)
+		issues = validateGeneratedDraft(s, &candidate, snapshot)
 		if len(issues) == 0 {
 			return draftPreviewResult(candidate, nil), nil
 		}
@@ -217,11 +219,30 @@ func (s *AutomationDraftService) generateCandidateWithRepair(ctx context.Context
 	}
 	normalizeGeneratedTaskPriorities(&candidate)
 	normalizeGeneratedRequiredNativeApprovals(&candidate)
-	issues = s.ValidateCandidateWithCapabilities(candidate, snapshot)
+	issues = validateGeneratedDraft(s, &candidate, snapshot)
 	if len(issues) > 0 {
 		return nil, fmt.Errorf("automation generation repair failed: %s", issues[0].Message)
 	}
 	return draftPreviewResult(candidate, nil), nil
+}
+
+// Selecting the actual outbound destination belongs to the human in the builder.
+func validateGeneratedDraft(s *AutomationDraftService, c *models.AutomationDraftCandidate, snapshot models.AutomationCapabilitySnapshot) []models.AutomationValidationIssue {
+	for i, n := range c.Nodes {
+		if n.Role == "publish_to_channel" {
+			if n.Config == nil {
+				c.Nodes[i].Config = map[string]any{}
+			}
+			c.Nodes[i].Config["destination"] = ""
+		}
+	}
+	var issues []models.AutomationValidationIssue
+	for _, issue := range s.ValidateCandidateWithCapabilities(*c, snapshot) {
+		if issue.Code != "destination" {
+			issues = append(issues, issue)
+		}
+	}
+	return issues
 }
 
 func normalizeGeneratedRequiredNativeApprovals(candidate *models.AutomationDraftCandidate) {

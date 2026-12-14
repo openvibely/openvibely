@@ -166,6 +166,21 @@ func TestRemotePluginPageOwnerIsolation(t *testing.T) {
 	require.Contains(t, rec.Body.String(), analyzed.Result.ExecID)
 	require.NoError(t, owner.execRepo.Complete(context.Background(), started.ExecID, models.ExecCompleted, "Remote answer", "", 0, 0))
 	require.NoError(t, owner.taskRepo.UpdateStatus(context.Background(), started.TaskID, models.StatusCompleted))
+	for _, mode := range []string{"index", "window", "preview"} {
+		rec = promptNavigationResponse(t, h, models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID}), liveCommand{ProjectID: project, InstanceID: instance, Mode: mode, Anchor: func() string {
+			if mode == "index" {
+				return ""
+			}
+			return analyzed.Result.ExecID
+		}()})
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		if mode == "preview" {
+			require.Contains(t, rec.Body.String(), "Remote answer")
+		} else {
+			require.Contains(t, rec.Body.String(), analyzed.Result.ExecID)
+		}
+	}
+
 	// Folder uploads are transferred, installed and registered only by the owner.
 	work := t.TempDir()
 	entries, err = os.ReadDir(source)

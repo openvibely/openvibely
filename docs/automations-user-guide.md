@@ -8,7 +8,7 @@ Open `/automations`, select `New Automation`, and choose a starting point.
 
 | Starting Point | What It Does |
 |---|---|
-| `Template` | Starts from the maintained Native SDLC or GitHub SDLC topology. |
+| `Template` | Starts from Native SDLC or GitHub SDLC. |
 | `Describe` | Generates a browser-local design from a natural-language description for you to review. |
 | `Custom` | Opens the builder with an empty custom graph. |
 
@@ -33,7 +33,8 @@ In Graph, select `Add node`, choose a supported capability, and drag from one no
 | `Task` | Defines project work, optionally assigned to an Agent. |
 | `Create notification` | Creates a Native Alert notification when connected work runs. |
 | `Human approval` | Waits for a person to approve or reject the notification in Alerts. |
-| `Approved inbox` | Receives approved Native work and creates the next visible task. |
+| `Approved inbox` | Processes approved work on its schedule using the connected implementation or publication path. |
+| `Publish to Channel` | Sends approved messages to a fixed saved target or an exact saved reply destination. |
 | `Native implementation` | Performs approved implementation work inside OpenVibely. |
 | `Create GitHub issue` | Creates a supported GitHub issue handoff. |
 | `Human assignment` | Waits for the issue to be assigned in GitHub. |
@@ -41,6 +42,47 @@ In Graph, select `Add node`, choose a supported capability, and drag from one no
 | `Open pull request` | Opens or reuses the implementation pull request. |
 | `Human review` | Waits for the configured GitHub review state. |
 | `Outcome` | Marks the successful terminal result. |
+
+## Publish reviewed messages
+
+1. Save a destination in the project's **Channels** settings. Choose a target for X, Slack, Discord, Telegram or Email that the existing outbound router supports. Check the connected account and recipient before drafting. Thread IDs are supported for Slack and Discord channels and Telegram topics. Leave the thread field blank for direct messages, email and X.
+2. Choose **New Automation → Custom**. Build the approval path in Graph or paste a definition in YAML and switch back to Graph. Configure the source task and the **Approved Inbox** schedule.
+3. Open **Publish to Channel**, choose **Fixed destination** and select the saved target. Save and choose **Run now**, or wait for the schedule.
+4. In **Alerts**, inspect the publication. Verify the source task, account identifier or fingerprint, target, subject and exact public message. Check the evidence under **Private context**. Only the public body and applicable subject go to Channels.
+5. Choose **Approve publication** to queue that version. The next Approved Inbox run sends it. **Run now** also checks the inbox and can start a new drafting run. Review the attempt in Alerts and the outcome on the automation graph.
+
+**Edit draft** and **Save for review** replace the proposed copy and clear any queued approval. Review the saved version again. **Regenerate** is available only while a draft is pending review. It rejects the draft only after OpenVibely queues its source task again. If queueing fails, the draft stays pending. A queued task can still fail or produce no new proposal. Review any new proposal separately. **Reject** stops the proposal. Once delivery begins, editing and cancellation of that send are unavailable.
+
+For example, a weekly release summary can follow `Schedule → Create notification → Human approval → Approved Inbox → Publish to Channel → Outcome`. Connect the **approved** result to the inbox. The action uses `role: publish_to_channel` and `config: {destination: "<saved project target ID>"}`. Choose the destination in Graph after generating a workflow with Describe. Credentials stay in Channels. Duplicating the workflow copies its configuration, never its approvals.
+
+The scheduled task drafts the message and calls `create_notification` with the public text in `body`, private evidence in `message` and an optional subject in `metadata.subject`. The saved default subject or notification title supplies a missing subject. The review shows the saved text after trimming surrounding whitespace. The inbox and publication action run in Go without a model call or implementation task. You can omit `prompt` from the Approved Inbox configuration when it connects to Publish to Channel. If you omit `category` or `priority` on that inbox, OpenVibely defaults them to `scheduled` and `2` respectively. Saving also drops unused `goal`, `agent_ref`, and `model_config_id` values from that inbox. An implementation inbox still requires a prompt and validates any agent or model you select. A Native implementation approval can only authorize its existing implementation workflow.
+
+### Match individual replies
+
+Use **Matching destination** when each finding may have a different recipient. Set `config: {destination_mode: matching}` on **Publish to Channel** and omit `destination`. Existing graphs default to **Fixed destination**. The other nodes need no configuration changes.
+
+The source task calls `create_notification` once per finding. Put the suggested response in `body`, the context in `message` and the original public HTTP or HTTPS link in `metadata.original_url`. When the exact identifiers are known, include these string fields in `metadata`.
+
+| Field | Meaning |
+|---|---|
+| `platform` | Platform key as saved in Channels |
+| `target_kind` | `user` or `email` for a recipient, `channel` or `chat` for a thread |
+| `target_id` | Exact recipient, channel or chat ID |
+| `thread_id` | Exact thread ID, or an empty string for a direct recipient |
+
+At creation, OpenVibely checks for one matching saved target in the project. A matching reply requires the same review and approval as fixed publishing. Check the recipient and thread against the source before approving. The link is for human inspection only. OpenVibely cannot verify that the proposed identifiers belong to the linked conversation.
+
+Missing identifiers, ambiguous matches, account-wide posts and channels without a specific thread produce informational alerts. This also works when the project has no saved targets. Inspect the finding, use **Copy Response** and **Open Original** to reply manually, or **Dismiss** to mark it read and close it. **Open Original** appears only for a valid web link. These alerts never enter Approved Inbox, even if you add a matching target later.
+
+Publishing tasks restrict registered application tools that could bypass review. Other scheduled tasks use their ordinary permissions. A prompt asking for reports only does not enforce a permissions boundary.
+
+### Check delivery and recover
+
+- **Oversized X posts** must fit the 280 weighted character limit before approval. Choose **Edit draft**, shorten the message, and save it for fresh review. This also works for previously failed oversized posts when delivery never started and the original destination and account are still current.
+- **Unclaimed** on an approved publication means it is queued. Check the inbox recurrence and whether the automation is enabled. Replacing or deleting the graph invalidates outstanding reviews. Changes to the saved target or account configuration can require a new review even if only a credential was rotated.
+- **Claimed** means the attempt has started. An interrupted attempt stays protected against resending across restarts. After the 30-minute lease expires, startup or periodic maintenance marks the delivery unconfirmed, even if the automation was deleted or replaced. You can then delete the alert. Retry stays blocked because the provider may have accepted the message.
+- **Completed** records the destination, attempt time and any message ID returned by Channels. A provider URL appears as a link when available. Some providers return only success. Provider formatting, length and account restrictions still apply.
+- **Failed** includes a delivery explanation. If delivery definitely did not start, restore access to the reviewed account and choose **Retry on next inbox run** when offered. For changed content or destination, create a fresh proposal. If acceptance is uncertain, check the provider directly before considering any new proposal. The inbox never automatically repeats an uncertain send.
 
 ## YAML Schema
 
@@ -90,7 +132,7 @@ edges:
 
 Top-level metadata is `schema_version`, `name`, `description`, `automation_type`, `adapter_key`, `nodes`, `edges`, and optional `assumptions` and `warnings`. A node has `key`, `name`, `type`, `role`, `config`, and optional `position`. An edge has `key`, `from`, `to`, optional ports and label, and optional `condition`.
 
-Node types, roles, and configuration fields are constrained by the selected adapter. Task and schedule configuration supports prompts, optional goals, categories, priority, agent references, skills and source files where the selected node supports them, and recurrence settings. Maintained Native and GitHub SDLC templates are stored as canonical YAML and decoded through this same boundary when selected. Retained template nodes preserve their specialized runtime behavior; custom nodes use the existing Custom Automation capability rules. `position` is optional: omitted positions receive a deterministic preview layout during normalization. Moving a node in Graph mode writes its position to YAML; configuration changes made in the node panel also update the same browser-local definition.
+Node types, roles, and configuration fields are constrained by the selected adapter. Task and schedule configuration supports prompts, optional goals, categories, priority, agent references, skills and source files where the selected node supports them, and recurrence settings. Maintained templates are stored as canonical YAML and decoded through this same boundary when selected. Retained template nodes preserve their specialized runtime behavior; custom nodes use the existing Custom Automation capability rules. `position` is optional: omitted positions receive a deterministic preview layout during normalization. Moving a node in Graph mode writes its position to YAML; configuration changes made in the node panel also update the same browser-local definition.
 
 ## Validation and Save
 

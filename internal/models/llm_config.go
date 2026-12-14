@@ -33,6 +33,7 @@ type OAuthConnection struct {
 	RefreshToken        string      `json:"-" remote:"-"`
 	ExpiresAt           int64       `json:"oauth_expires_at,omitempty"`
 	AccountID           string      `json:"-"`
+	AccountType         string      `json:"account_type,omitempty"`
 	ProviderDisplayName string      `json:"-"`
 	PrincipalHash       string      `json:"-"`
 	PrincipalVerified   bool        `json:"-"`
@@ -57,6 +58,11 @@ type PendingModelOAuth struct {
 }
 
 type LLMConfig struct {
+	DiscoveryRevision      int64  `json:"discovery_revision,omitempty"`
+	DiscoveryVisible       bool   `json:"discovery_visible"`
+	ProviderConnectionID   string `json:"provider_connection_id,omitempty"`
+	ProviderConnectionName string `json:"provider_connection_name,omitempty"`
+	DiscoveredModelJSON    string `json:"discovered_model_json,omitempty" remote:"raw"`
 	// RemoteOAuthConnected reports owner status without exposing credentials. It is not persisted.
 	RemoteOAuthConnected *bool `json:"remote_oauth_connected,omitempty"`
 	// PendingOAuthConnection is an in-memory authorization applied atomically with an explicit model save.
@@ -108,6 +114,7 @@ type LLMConfig struct {
 	AuthHeaderName          string `json:"auth_header_name,omitempty"`
 	AuthHeaderValuePrefix   string `json:"auth_header_value_prefix,omitempty"`
 	ExtraHeadersJSON        string `json:"-" remote:"-"`
+	ModelCapabilitiesJSON   string `json:"model_capabilities_json,omitempty"`
 	ExtraBodyJSON           string `json:"extra_body_json,omitempty"`
 	DefaultMaxTokens        int    `json:"default_max_tokens,omitempty"`
 	ContextWindow           int    `json:"context_window,omitempty"`
@@ -194,13 +201,13 @@ func (c *LLMConfig) IsOpenAICompatibleAPIKey() bool {
 func (c *LLMConfig) IsCallableMixtureSlot() bool {
 	switch c.Provider {
 	case ProviderOpenAI:
-		return BuiltInModelSupportedForAuth(c.Provider, c.Model, c.AuthMethod) && (c.IsOpenAIAPIKey() || c.IsOpenAIOAuth())
+		return c.SupportedForConnection() && (c.IsOpenAIAPIKey() || c.IsOpenAIOAuth())
 	case ProviderAnthropic:
-		return BuiltInModelSupportedForAuth(c.Provider, c.Model, c.AuthMethod) && (c.IsAnthropicAPIKey() || c.IsOAuth())
+		return c.SupportedForConnection() && (c.IsAnthropicAPIKey() || c.IsOAuth())
 	case ProviderOpenAICompatible:
 		return c.IsOpenAICompatibleAPIKey() || c.IsOAuth()
 	case ProviderGemini:
-		return BuiltInModelSupportedForAuth(c.Provider, c.Model, c.AuthMethod) && (c.AuthMethod == AuthMethodAPIKey || c.IsOAuth())
+		return c.SupportedForConnection() && (c.AuthMethod == AuthMethodAPIKey || c.IsOAuth())
 	case ProviderOllama, ProviderTest:
 		return true
 	default:
@@ -246,4 +253,19 @@ func (c *LLMConfig) GetDefaultMaxTokens(fallback int) int {
 		return c.DefaultMaxTokens
 	}
 	return fallback
+}
+
+// IsManagedGuest identifies the server-owned guest bearer. It uses the existing
+// credential storage, but never participates in OAuth refresh or shared accounts.
+func (c LLMConfig) IsManagedGuest() bool {
+	return c.Provider == ProviderOpenAICompatible && c.PresetSlug == "openvibely" && c.AuthMethod == AuthMethodOAuth && c.OAuthScopes == "openvibely:guest"
+}
+
+// SupportsSharedOAuth limits shared credentials to built-in, trusted providers.
+func (c LLMConfig) SupportsSharedOAuth() bool {
+	if c.IsManagedGuest() {
+		return false
+	}
+	return c.Provider == ProviderOpenAI || c.Provider == ProviderAnthropic || c.Provider == ProviderGemini ||
+		(c.Provider == ProviderOpenAICompatible && c.PresetSlug == "openvibely" && c.BaseURL == "https://openvibely.ai/inference/v1")
 }

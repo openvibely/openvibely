@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/machinetype"
 	"github.com/openvibely/openvibely/internal/models"
@@ -25,6 +27,17 @@ import (
 // A subscription ID belongs to one view generation, not to an execution. Late
 // frames from an unsubscribed view can therefore never modify its replacement.
 type liveCommand struct {
+	TaskState     bool   `json:"task_state,omitempty"`
+	TaskOnly      bool   `json:"task_only,omitempty"` // Watch thread files independently of project notifications.
+	BacklogSort   string `json:"backlog_sort,omitempty"`
+	CompletedSort string `json:"completed_sort,omitempty"`
+	changed       chan struct{}
+	taskLoss      chan struct{}
+	updates       chan events.TaskEvent
+	resync        chan taskSortPreferences
+	AccessToken   string `json:"access_token,omitempty"`
+	Mode          string `json:"mode,omitempty"`
+	Anchor        string `json:"anchor,omitempty"`
 	// LocalOnly keeps server-to-server subscriptions from exporting imported events.
 	LocalOnly  bool   `json:"local_only,omitempty"`
 	InstanceID string `json:"instance_id,omitempty"`
@@ -38,6 +51,9 @@ type liveCommand struct {
 	ViewerID   string `json:"viewer_id,omitempty"`
 	ViewerMode string `json:"viewer_mode,omitempty"`
 	Native     bool   `json:"native,omitempty"`
+	// TaskProjectID identifies the previously subscribed thread's real project,
+	// even when ProjectID is an aggregate sidebar view.
+	TaskProjectID string `json:"task_project_id,omitempty"`
 	// Read carries an "op":"read" store call from a desktop/hub client.
 	Read *remote.Read `json:"read,omitempty"`
 	// Action carries an "op":"action" server action from a desktop/hub client.
@@ -92,6 +108,8 @@ func (h *Handler) liveEventVisible(ctx context.Context, cache liveProjectVisibil
 	}
 	var projectID, remoteUser string
 	switch event := frame.Data.(type) {
+	case taskPatch:
+		return event.visible(cache)
 	case events.TaskEvent:
 		if event.Type == events.AccountUsageUpdated {
 			// Global delivery is authorized by subscription admission and revocation.
@@ -139,6 +157,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 	if err := h.consumeNativeLiveTicket(c); err != nil {
 		return err
 	}
+	sortPrefs := getSortPreferences(c)
 	r := c.Request()
 	native := c.Get(nativeLiveContextKey) == true
 	// Proxies such as Traefik report ws/wss for upgraded requests. Browser
@@ -169,7 +188,11 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 	conn.SetReadLimit(8 << 20)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	socketAuth := h.newHostedSocketAuth(r)
 	authorized := func() bool {
+		if socketAuth != nil {
+			return socketAuth.valid()
+		}
 		if !h.authEnabled() {
 			return true
 		}
@@ -211,6 +234,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			return false
 		}
 	}
+	var boards remote.BoardSnapshots
 	reads := make(chan struct{}, 8)
 	commands := make(chan liveCommand, 16)
 	go func() {
@@ -219,6 +243,12 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			var cmd liveCommand
 			if wsjson.Read(ctx, conn, &cmd) != nil {
 				return
+			}
+			if cmd.Op == "reauth" {
+				if !socketAuth.renew(cmd.AccessToken) {
+					return
+				}
+				continue
 			}
 			if cmd.Op == "read" || cmd.Op == "action" {
 				// Reads answer on the shared queue; the slot limit pushes back on the
@@ -239,7 +269,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					switch {
 					case cmd.ID == "" || len(cmd.ID) > 128 || !authorized():
 					case cmd.Read != nil && h.remoteExecutor != nil:
-						result = h.remoteExecutor.Run(ctx, *cmd.Read)
+						result = h.remoteExecutor.RunWithBoards(ctx, *cmd.Read, &boards)
 					case cmd.Action != nil:
 						result = h.runRemoteAction(ctx, *cmd.Action)
 					}
@@ -322,10 +352,12 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			if !all && !projects[cmd.ProjectID] && !models.IsAggregateProject(cmd.ProjectID) {
 				continue
 			}
-			if !h.liveSubscriptionAllowed(ctx, cmd) {
+			if cmd.Op == "prompt_navigation" || !h.liveSubscriptionAllowed(ctx, cmd) {
 				subscription.stop()
 				delete(subscriptions, id)
 				writeFrame(liveFrame{ID: id, Event: "error", Data: "access blocked"})
+			} else if cmd.changed != nil {
+				cmd.invalidateTasks("task_access")
 			}
 		}
 		updateWatchProjects()
@@ -338,11 +370,20 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 	serversChanged, unwatchServers := h.remoteSessions.watch(principalUserID(ctx))
 	defer unwatchServers()
 	var repositorySnapshot map[string]models.ProjectAPIItem
-	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"version": h.buildIdentity.Version, "machine_type": machinetype.Local()}})
+	catalogChanged, catalogRevision := h.providerCatalogWatch()
+	writeFrame(liveFrame{Event: "ready", Data: map[string]string{"version": h.buildIdentity.Version, "machine_type": machinetype.Local(), "provider_catalog_revision": catalogRevision}})
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-catalogChanged:
+			if !authorized() {
+				return nil
+			}
+			catalogChanged, catalogRevision = h.providerCatalogWatch()
+			if !writeFrame(liveFrame{Event: "provider_models_updated", Data: catalogRevision}) {
+				return nil
+			}
 		case <-repositoryChanged:
 			if !authorized() {
 				return nil
@@ -398,6 +439,14 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			}
 			reauthorize([]service.AccessChange{{UserID: principal.UserID}})
 		case cmd := <-commands:
+			if cmd.Op == "live" || cmd.Op == "refresh_tasks" {
+				if !isValidBacklogSort(cmd.BacklogSort) {
+					cmd.BacklogSort = sortPrefs.Backlog
+				}
+				if !isValidCompletedSort(cmd.CompletedSort) {
+					cmd.CompletedSort = sortPrefs.Completed
+				}
+			}
 			if cmd.ID == "" || len(cmd.ID) > 128 {
 				return nil
 			}
@@ -409,6 +458,17 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				}
 				continue
 			}
+			if cmd.Op == "refresh_tasks" {
+				if sub := subscriptions[cmd.ID]; sub != nil && sub.command.resync != nil {
+					ch := sub.command.resync
+					select {
+					case <-ch:
+					default:
+					}
+					ch <- taskSortPreferences{Backlog: cmd.BacklogSort, Completed: cmd.CompletedSort}
+				}
+				continue
+			}
 			if _, exists := subscriptions[cmd.ID]; exists {
 				continue
 			}
@@ -416,7 +476,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "subscription limit reached"})
 				continue
 			}
-			if cmd.Op != "execution" && cmd.Op != "live" && cmd.Op != "computer" && cmd.Op != "account_usage" && cmd.Op != "page" {
+			if cmd.Op != "execution" && cmd.Op != "live" && cmd.Op != "computer" && cmd.Op != "account_usage" && cmd.Op != "page" && cmd.Op != "prompt_navigation" {
 				return nil
 			}
 			if !authorized() {
@@ -444,19 +504,29 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: map[string]string{"reconnect": "/servers?reconnect=" + url.QueryEscape(server)}})
 				continue
 			}
-			if cmd.Offset < 0 || !h.liveSubscriptionAllowed(ctx, cmd) {
+			if cmd.Offset < 0 || (cmd.Op != "prompt_navigation" && !h.admitLiveSubscription(ctx, &cmd)) {
 				updateWatchProjects()
-				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "subscription denied"})
+				reason := "subscription denied"
+				if cmd.Offset >= 0 && h.missingLiveTask(ctx, cmd) {
+					reason = "task_not_found"
+				}
+				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: reason})
 				continue
 			}
-			if models.IsAggregateProject(cmd.ProjectID) {
+			if cmd.Op != "prompt_navigation" && models.IsAggregateProject(cmd.ProjectID) {
 				if err := h.refreshLiveVisibility(ctx, visible); err != nil {
 					updateWatchProjects()
 					writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "subscription denied"})
 					continue
 				}
-			} else if cmd.Op != "account_usage" {
+			} else if cmd.Op != "account_usage" && cmd.Op != "prompt_navigation" {
 				visible[cmd.ProjectID] = true
+			}
+			if cmd.Op == "live" && cmd.TaskState && !cmd.LocalOnly && h.taskSvc != nil {
+				cmd.changed = make(chan struct{}, 1)
+				cmd.taskLoss = make(chan struct{}, 1)
+				cmd.updates = make(chan events.TaskEvent, 256)
+				cmd.resync = make(chan taskSortPreferences, 1)
 			}
 			subctx, stop := context.WithCancel(ctx)
 			subscription := &liveSubscription{stop: stop, command: cmd}
@@ -483,7 +553,19 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					f.subscription = subscription
 					return send(f)
 				}
-				if cmd.Op == "execution" {
+				if cmd.Op == "prompt_navigation" {
+					requestctx, cancelRequest := context.WithTimeout(subctx, 30*time.Second)
+					defer cancelRequest()
+					result, err := h.readPromptNavigation(requestctx, cmd)
+					if err != nil {
+						if subctx.Err() == nil {
+							applog.Infof("[prompt-navigation] request failed project=%s task=%s instance=%s mode=%s: %v", cmd.ProjectID, cmd.TaskID, cmd.InstanceID, cmd.Mode, err)
+							emit(liveFrame{Event: "error", Data: "Prompt request failed"})
+						}
+					} else {
+						emit(liveFrame{Event: "done", Data: result})
+					}
+				} else if cmd.Op == "execution" {
 					h.streamExecution(subctx, cmd, emit)
 				} else if cmd.Op == "page" {
 					h.streamPluginEvents(subctx, cmd, emit)
@@ -536,8 +618,47 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 	}
 }
 
+// A reconnect may refer to a task deleted while offline. Never infer deletion
+// from a rejected subscription. Ask the authorized owner for a positive result.
+func (h *Handler) missingLiveTask(ctx context.Context, cmd liveCommand) bool {
+	owner := cmd.TaskProjectID
+	if cmd.Op != "live" || (!cmd.TaskState && !cmd.TaskOnly) || cmd.LocalOnly || cmd.TaskID == "" || h.taskRepo == nil || h.projectRepo == nil {
+		return false
+	}
+	if owner == "" || models.IsAggregateProject(owner) {
+		return false
+	}
+	server, _ := remoteid.ServerOf(owner)
+	if taskServer, _ := remoteid.ServerOf(cmd.TaskID); taskServer != server {
+		return false
+	}
+	if server != "" && (!h.remoteSignedIn(ctx, server) || h.remoteDown(ctx, server)) {
+		return false
+	}
+	if owner != cmd.ProjectID && cmd.ProjectID != models.AllProjectsID {
+		shared := h.sharedProject(ctx, cmd.ProjectID)
+		if shared == nil || !sharedHasMember(shared, owner) {
+			return false
+		}
+	}
+	if h.projectAccessSvc != nil && h.projectAccessSvc.Require(ctx, owner, authz.View) != nil {
+		return false
+	}
+	missing, err := h.taskRepo.MissingFromProject(ctx, owner, cmd.TaskID)
+	return err == nil && missing
+}
+
 // Check project access and ownership at subscription admission and access changes.
 func (h *Handler) liveSubscriptionAllowed(ctx context.Context, cmd liveCommand) bool {
+	return h.admitLiveSubscription(ctx, &cmd)
+}
+
+// Keep the verified thread owner for peer recovery, even on the first subscription
+// when the browser has not yet learned which project owns the task.
+func (h *Handler) admitLiveSubscription(ctx context.Context, cmd *liveCommand) bool {
+	if cmd.TaskOnly && (cmd.Op != "live" || cmd.TaskID == "" || cmd.TaskState || cmd.LocalOnly) {
+		return false
+	}
 	if cmd.Op == "account_usage" {
 		if h.organizationSvc == nil {
 			return false
@@ -569,7 +690,13 @@ func (h *Handler) liveSubscriptionAllowed(ctx context.Context, cmd liveCommand) 
 			return false
 		}
 		task, err := h.taskRepo.GetByID(ctx, cmd.TaskID)
-		return err == nil && task != nil && (shared == nil || sharedHasMember(shared, task.ProjectID)) && (h.projectAccessSvc == nil || h.projectAccessSvc.Require(ctx, task.ProjectID, authz.View) == nil)
+		if err != nil || task == nil || (shared != nil && !sharedHasMember(shared, task.ProjectID)) || (h.projectAccessSvc != nil && h.projectAccessSvc.Require(ctx, task.ProjectID, authz.View) != nil) {
+			return false
+		}
+		if cmd.TaskOnly {
+			cmd.TaskProjectID = task.ProjectID
+		}
+		return true
 	}
 	permission := authz.View
 	if cmd.Op == "computer" {
@@ -614,7 +741,13 @@ func (h *Handler) liveSubscriptionAllowed(ctx context.Context, cmd liveCommand) 
 			return false
 		}
 		task, err := h.taskRepo.GetThreadRenderMetadata(ctx, taskID)
-		return err == nil && task != nil && task.ProjectID == cmd.ProjectID
+		if err != nil || task == nil || task.ProjectID != cmd.ProjectID {
+			return false
+		}
+		if cmd.TaskOnly {
+			cmd.TaskProjectID = task.ProjectID
+		}
+		return true
 	}
 
 	return cmd.Op == "live" || cmd.Op == "computer"
@@ -646,7 +779,10 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 	var taskMissed, chatMissed, fileMissed <-chan struct{}
 	var err error
 	load := liveMembers
-	members := load(ctx, h, cmd.ProjectID)
+	var members map[string]bool
+	if !cmd.TaskOnly {
+		members = load(ctx, h, cmd.ProjectID)
+	}
 	// Remote project lists can take seconds; reload them off the event loop so
 	// events keep flowing, filtered by the previous copies, meanwhile.
 	reloaded := make(chan map[string]bool, 1)
@@ -655,15 +791,28 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 		reloading = true
 		go func() { reloaded <- load(ctx, h, cmd.ProjectID) }()
 	}
+	var peerLoss chan struct{}
+	if server, remote := remoteid.ServerOf(cmd.TaskID); cmd.TaskOnly && remote {
+		if hub := h.remoteHub(); hub != nil {
+			peerLoss = make(chan struct{}, 1)
+			defer hub.WatchReconcile(principalUserID(ctx), server, peerLoss)()
+		}
+	}
 	var serversChanged <-chan struct{}
-	if models.IsSharedProjectID(cmd.ProjectID) {
+	if !cmd.TaskOnly && models.IsSharedProjectID(cmd.ProjectID) {
 		ch, unwatch := h.remoteSessions.watch(principalUserID(ctx))
 		defer unwatch()
 		serversChanged = ch
 	}
-	if h.broadcaster != nil {
+	if !cmd.TaskOnly && h.broadcaster != nil {
 		if cmd.Op == "account_usage" {
 			tasks, err = h.broadcaster.SubscribeAccountUsage()
+		} else if cmd.changed != nil || cmd.LocalOnly {
+			scope := cmd.ProjectID
+			if models.IsAggregateProject(scope) {
+				scope = ""
+			}
+			tasks, err = h.broadcaster.SubscribeTaskView(scope)
 		} else if models.IsAggregateProject(cmd.ProjectID) {
 			tasks, err = h.broadcaster.Subscribe()
 		} else {
@@ -676,7 +825,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 		defer h.broadcaster.Unsubscribe(tasks)
 		taskMissed = h.broadcaster.Missed(tasks)
 	}
-	if h.chatBroadcaster != nil && cmd.Op != "account_usage" {
+	if !cmd.TaskOnly && h.chatBroadcaster != nil && cmd.Op != "account_usage" {
 		// Repository tabs can cover multiple copies while Chat belongs to one
 		// concrete project. Receive those copies' events and filter below, just
 		// as for task events, instead of subscribing to the synthetic tab ID.
@@ -701,13 +850,29 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 		defer h.fileChangeBroadcaster.Unsubscribe(files)
 		fileMissed = h.fileChangeBroadcaster.Missed(files)
 	}
-	if !send(liveFrame{Event: "subscribed"}) {
+	subscribed := liveFrame{Event: "subscribed"}
+	if cmd.changed != nil {
+		subscribed.Data = map[string]bool{"task_state": true, "task_recovery": true}
+	}
+	if !send(subscribed) {
 		return
+	}
+	if cmd.changed != nil {
+		worker, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go h.streamTasks(worker, cmd, send)
 	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-peerLoss:
+			// A peer can lose the deletion while the browser stays connected. Only
+			// retire this thread if its authorized owner confirms the task is gone.
+			if h.missingLiveTask(ctx, cmd) {
+				send(liveFrame{Event: "error", Data: "task_not_found"})
+				return
+			}
 		case <-serversChanged:
 			if reloading {
 				stale = true
@@ -715,6 +880,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				reload()
 			}
 		case members = <-reloaded:
+			cmd.invalidateTasks("task_scope")
 			reloading = false
 			if stale {
 				stale = false
@@ -722,6 +888,11 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			}
 		case <-taskMissed:
 			discardLiveBacklog(tasks)
+			// The task worker owns recovery. Coalesce losses without changing sort preferences.
+			select {
+			case cmd.taskLoss <- struct{}{}:
+			default:
+			}
 			if !send(liveFrame{Event: "reconcile"}) {
 				return
 			}
@@ -743,6 +914,23 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				continue
 			}
 			if (ev.Type == events.AccountUsageUpdated && cmd.Op != "account_usage") || (models.IsSharedProjectID(cmd.ProjectID) && !members[ev.ProjectID]) {
+				continue
+			}
+			if ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx) {
+				if cmd.updates != nil && ev.TaskID != "" && ev.Type != events.TaskFilesChanged && strings.HasPrefix(string(ev.Type), "task_") {
+					select {
+					case cmd.updates <- ev:
+						if ev.Type == events.TaskMerged {
+							continue
+						}
+					default:
+						cmd.invalidateTasks("task_loss")
+					}
+				} else {
+					cmd.invalidateTasks(string(ev.Type))
+				}
+			}
+			if ev.Type == events.TaskProjectionChanged && !cmd.LocalOnly {
 				continue
 			}
 			if !send(liveFrame{Event: string(ev.Type), Data: ev}) {

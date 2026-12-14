@@ -349,6 +349,8 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				if got := browser.evaluate(`getComputedStyle(document.querySelector('[data-project-tab="p02"]').parentElement,'::after').width`); got != "2px" {
 					t.Fatal("missing background tab separator", got)
 				}
+				refreshDuringDrag := false
+				var beforeDrop func()
 				dragTab := func(id string, delta float64) {
 					browser.waitFor("tab motion settled", `String(document.querySelectorAll('.desktop-project-tab').length > 0 && Array.from(document.querySelectorAll('.desktop-project-tab')).every(t=>t.getAnimations().length===0))`, "true")
 					var p struct{ X, Y float64 }
@@ -357,10 +359,20 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					}
 					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": p.X, "y": p.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
 					for i := 1; i <= 10; i++ {
+						if refreshDuringDrag && (i == 1 || i == 6) {
+							// Live transport reconnection refreshes the catalog while
+							// the newly selected project's pointer is still held.
+							if got := browser.evaluate(`(function(){var tab=document.querySelector('[data-project-tab="` + id + `"]');window.openVibelyProjectTabsRender();return String(tab.isConnected);})()`); got != "true" {
+								t.Fatal("catalog refresh detached the pressed tab during drag")
+							}
+						}
 						browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": p.X + delta*float64(i)/10, "y": p.Y, "buttons": 1}, nil)
 					}
 					if got := browser.evaluate(`String(Math.abs(document.querySelector('[data-project-tab="` + id + `"]').getBoundingClientRect().left + 80 - ` + fmt.Sprint(p.X+delta) + `) < 2)`); got != "true" {
 						t.Fatal("dragged tab must follow pointer continuously", got)
+					}
+					if beforeDrop != nil {
+						beforeDrop()
 					}
 					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": p.X + delta, "y": p.Y, "button": "left", "buttons": 0, "clickCount": 1}, nil)
 				}
@@ -383,6 +395,41 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				}
 				dragTab("p00", -130)
 				browser.waitFor("drag left", `Array.from(document.querySelectorAll('[data-project-tab]')).filter(t=>t.dataset.projectTab!=='__all_projects__').slice(0,2).map(t=>t.dataset.projectTab).join(',')`, "p00,p01")
+				// Repeatedly press the inactive tab and drag it left, switching projects
+				// during each gesture (including revisits to cached project pages).
+				for i, id := range []string{"p01", "p00", "p01", "p00"} {
+					refreshDuringDrag = i > 0
+					dragTab(id, -130)
+					browser.waitFor("inactive tab dragged left", `document.querySelector('[data-project-tab]').dataset.projectTab`, id)
+					browser.waitFor("drag switches project", `new URLSearchParams(location.search).get('project_id')`, id)
+				}
+				// Catalog membership can change while the tab DOM is deliberately
+				// retained. Unavailable and newly available pins must keep their slots.
+				originalPins := browser.evaluate(`document.getElementById('desktop-project-titlebar').dataset.pinnedProjects`)
+				beforeDrop = func() {
+					browser.evaluate(`window.removedTabOption=document.querySelector('#project-selector option[value="p00"]');window.removedTabOption.remove();window.openVibelyProjectTabsRender(); 'removed'`)
+				}
+				dragTab("p01", -130)
+				browser.waitFor("unavailable pin and all other pins retained", `document.getElementById('desktop-project-titlebar').dataset.pinnedProjects`, originalPins)
+				browser.waitFor("unavailable tab hidden after release", `String(!document.querySelector('[data-project-tab="p00"]'))`, "true")
+				browser.waitFor("catalog removal navigation complete", `new URLSearchParams(location.search).get('project_id')`, "p01")
+				beforeDrop = func() {
+					browser.evaluate(`document.getElementById('project-selector').append(window.removedTabOption);window.openVibelyProjectTabsRender(); 'restored'`)
+				}
+				dragTab("p02", -130)
+				var expectedPins []string
+				if err := json.Unmarshal([]byte(originalPins), &expectedPins); err != nil {
+					t.Fatal(err)
+				}
+				expectedPins[1], expectedPins[2] = expectedPins[2], expectedPins[1]
+				expectedJSON, _ := json.Marshal(expectedPins)
+				browser.waitFor("newly available pin retained with reordered neighbors", `document.getElementById('desktop-project-titlebar').dataset.pinnedProjects`, string(expectedJSON))
+				browser.waitFor("catalog and tab order reconciled", `JSON.stringify(Array.from(document.querySelectorAll('[data-project-tab]')).map(tab=>tab.dataset.projectTab))`, string(expectedJSON))
+				browser.waitFor("catalog restoration navigation complete", `new URLSearchParams(location.search).get('project_id')`, "p02")
+				beforeDrop = nil
+				dragTab("p01", -130)
+				browser.waitFor("original pin order restored", `document.getElementById('desktop-project-titlebar').dataset.pinnedProjects`, originalPins)
+				browser.waitFor("restored pin navigation settled", `String(new URLSearchParams(location.search).get('project_id') === 'p01' && !window.openVibelyProtectedProjectID)`, "true")
 				// Drag the last tab into the + section without releasing the mouse.
 				browser.evaluate(`document.getElementById('desktop-project-tabs').scrollLeft = 100000; 'ready'`)
 				var wall struct{ X, Y float64 }
@@ -395,6 +442,9 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					t.Fatal("last tab must stop at its resting position", got)
 				}
 				browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": 1200, "y": wall.Y, "button": "left", "buttons": 0, "clickCount": 1}, nil)
+				// Pressing p23 starts navigation, whose completion scrolls it back into view.
+				// Finish that navigation before measuring and clicking p00.
+				browser.waitFor("wall drag navigation settled", `String(new URLSearchParams(location.search).get('project_id') === 'p23' && !window.openVibelyProtectedProjectID)`, "true")
 				browser.evaluate(`document.querySelector('[data-project-tab="p00"]').scrollIntoView({block:'nearest',inline:'start'}); 'ready'`)
 				browser.waitFor("wall drag settled", `String(Array.from(document.querySelectorAll(".desktop-project-tab")).every(t=>t.getAnimations().length===0))`, "true")
 				browser.click(`[data-project-tab="p00"]`)
@@ -722,7 +772,7 @@ func TestBrowserFunctional_CombinedTabMenuOpensEachCopysSettings(t *testing.T) {
 			return
 		}
 		ctx := layout.WithUIPreferences(layout.WithDesktopMode(context.Background(), true), layout.UIPreferences{PinnedProjectIDs: []string{"b", tab}})
-		ctx = layout.WithSharedProjects(ctx, []layout.SharedProject{{ID: tab, Name: "Foo", Members: []layout.SharedMember{{ID: "a", Name: "Foo", Machine: "This computer"}, {ID: remote, Name: "Foo", Machine: "Pi"}}}})
+		ctx = layout.WithSharedProjects(ctx, []layout.SharedProject{{ID: tab, Name: "Foo", Members: []layout.SharedMember{{ID: "a", Name: "Foo", Machine: "Local"}, {ID: remote, Name: "Foo", Machine: "Pi"}}}})
 		if err := layout.Base("Tasks", []models.Project{{ID: "a", Name: "Foo"}, {ID: "b", Name: "Bar"}}, "b").Render(ctx, w); err != nil {
 			t.Error(err)
 		}
@@ -735,7 +785,7 @@ func TestBrowserFunctional_CombinedTabMenuOpensEachCopysSettings(t *testing.T) {
 		}
 		visibleItems := `document.getElementById('project-tab-menu').matches(':popover-open') && Array.from(document.querySelectorAll('#project-tab-menu [role=menuitem]:not([hidden])')).map(i=>i.textContent).join('|')`
 		openMenu(tab)
-		b.waitFor("one item per copy", visibleItems, "Settings · This computer|Settings · Pi")
+		b.waitFor("one item per copy", visibleItems, "Settings · Local|Settings · Pi")
 		b.click(`[data-project-settings-copy="` + remote + `"]`)
 		b.waitFor("Pi copy settings", `document.getElementById('settings-project')?.textContent || ''`, "/projects/"+remote+"/edit")
 		openMenu("b")

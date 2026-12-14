@@ -6,19 +6,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 
-	"github.com/a-h/templ"
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/llm/contextlimits"
 	llmcustomauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	llmmixture "github.com/openvibely/openvibely/internal/llm/mixture"
 	llmprompt "github.com/openvibely/openvibely/internal/llm/prompt"
+	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/modeldiscovery"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -59,53 +60,6 @@ func modelCardListState(projectID string, filter persistence.ModelCardListFilter
 			"kind":        filter.Kind,
 		},
 	}
-}
-
-func (h *Handler) ListModels(c echo.Context) error {
-	c.Response().Header().Set("Cache-Control", "no-store")
-	ctx := c.Request().Context()
-	page := h.parseCardPageRequest(c)
-	ctx = c.Request().Context()
-	filter := modelCardListFilter(c, page)
-	agents, err := h.llmConfigRepo.ListCardsPageFiltered(ctx, page.PageSize+1, page.Offset, filter)
-	if err != nil {
-		applog.Infof("[handler] ListModels error: %v", err)
-		return err
-	}
-	agents, hasMore := finishCardPage(c, agents, page.PageSize)
-
-	// Build per-model worker utilization only for the rendered page.
-	modelWorkerStats := make(map[string]int, len(agents))
-	for _, agent := range agents {
-		modelWorkerStats[agent.ID] = h.workerSvc.ModelRunning(agent.ID)
-	}
-
-	// Model dialogs still need a compact option list for reassigning defaults and
-	// configuring mixtures. This is intentionally separate from the card page and
-	// never hydrates provider credentials or request payloads.
-	modelOptions, err := h.llmConfigRepo.ListModelCardOptions(ctx)
-	if err != nil {
-		applog.Infof("[handler] ListModels model options error: %v", err)
-		return err
-	}
-	oauthConnections, err := h.llmConfigRepo.ListOAuthConnections(ctx, "")
-	if err != nil {
-		applog.Infof("[handler] ListModels OAuth connections error: %v", err)
-		return err
-	}
-
-	currentProjectID, _ := h.getCurrentProjectID(c)
-	listState := modelCardListState(currentProjectID, filter)
-	return h.renderCardBrowserPage(
-		c,
-		currentProjectID,
-		page,
-		hasMore,
-		pages.ModelsContentPageWithOAuthConnectionsAndState(agents, modelOptions, oauthConnections, modelWorkerStats, h.desktopMode, hasMore, listState),
-		func(projects []models.Project, projectID string) templ.Component {
-			return pages.ModelsPageWithOAuthConnectionsAndState(projects, projectID, agents, modelOptions, oauthConnections, modelWorkerStats, h.desktopMode, hasMore, listState)
-		},
-	)
 }
 
 type modelEditDetails struct {
@@ -184,6 +138,9 @@ func (h *Handler) GetModelEditDetails(c echo.Context) error {
 			details.CustomAuthConfigJSON = config.CustomAuthConfigJSON
 		}
 	}
+	if config.Provider == models.ProviderOpenAICompatible && config.PresetSlug == "openvibely" {
+		details.ExtraBodyJSON = config.ExtraBodyJSON
+	}
 	if config.Provider == models.ProviderMixture {
 		details.MixtureConfigJSON = config.MixtureConfigJSON
 	}
@@ -233,6 +190,9 @@ func resolveProviderAndAuth(provider, anthropicAuthType, openaiAuthType, authMet
 }
 
 func resolveFormProviderAndAuth(c ownerForm) (models.LLMProvider, models.AuthMethod) {
+	if c.FormValue("provider") == "openai_compatible_openvibely" || c.FormValue("preset_slug") == "openvibely" {
+		return models.ProviderOpenAICompatible, models.AuthMethodOAuth
+	}
 	if c.FormValue("provider") == string(models.ProviderGemini) {
 		if c.FormValue("gemini_auth_type") == string(models.AuthMethodOAuth) {
 			return models.ProviderGemini, models.AuthMethodOAuth
@@ -248,7 +208,7 @@ func isKnownOpenAICompatibleUIProvider(provider string) bool {
 		return false
 	}
 	switch strings.TrimPrefix(provider, prefix) {
-	case "openrouter", "nvidia_nim", "vllm", "lm_studio", "sglang", "litellm", "deepinfra", "fireworks", "groq", "mistral", "cerebras", "together", "huggingface_router", "deepseek", "moonshot", "dashscope", "dashscope_intl", "alibaba_coding_plan", "zai_glm", "zai_coding_plan", "novita", "venice", "qianfan", "kilo_code", "arcee", "stepfun", "stepfun_step_plan", "gmi_cloud", "chutes", "tokenhub", "tokenhub_intl", "xiaomi_mimo", "inferrs", "ds4", "custom":
+	case "openvibely", "openrouter", "nvidia_nim", "vllm", "lm_studio", "sglang", "litellm", "deepinfra", "fireworks", "groq", "mistral", "cerebras", "together", "huggingface_router", "deepseek", "moonshot", "dashscope", "dashscope_intl", "alibaba_coding_plan", "zai_glm", "zai_coding_plan", "novita", "venice", "qianfan", "kilo_code", "arcee", "stepfun", "stepfun_step_plan", "gmi_cloud", "chutes", "tokenhub", "tokenhub_intl", "xiaomi_mimo", "inferrs", "ds4", "custom":
 		return true
 	default:
 		return false
@@ -296,10 +256,15 @@ func isLocalOrPrivateHost(host string) bool {
 	return ip.IsLoopback() || ip.IsPrivate()
 }
 
+type managedReasoningCapabilities = models.ReasoningCapabilities
+type managedTemperatureCapabilities = models.TemperatureCapabilities
+
 type openAICompatibleModelInfo struct {
-	ID              string `json:"id"`
-	ContextLength   int    `json:"context_length,omitempty"`
-	MaxOutputTokens int    `json:"max_output_tokens,omitempty"`
+	ID              string                          `json:"id"`
+	ContextLength   int                             `json:"context_length,omitempty"`
+	MaxOutputTokens int                             `json:"max_output_tokens,omitempty"`
+	Reasoning       *managedReasoningCapabilities   `json:"reasoning,omitempty"`
+	Temperature     *managedTemperatureCapabilities `json:"temperature,omitempty"`
 }
 
 type openAICompatibleModelsResponse struct {
@@ -346,6 +311,62 @@ func openAICompatibleModelsURLs(baseURL, modelsURL string) ([]string, error) {
 }
 
 func applyOpenAICompatibleForm(c ownerForm, agent *models.LLMConfig) error {
+	if c.FormValue("provider") == "openai_compatible_openvibely" || c.FormValue("preset_slug") == "openvibely" {
+		state := c.FormValue("managed_reasoning_state")
+		switch state {
+		case "", "pending", "supported", "unsupported":
+		default:
+			return fmt.Errorf("invalid managed reasoning state")
+		}
+		if err := applyManagedCapabilities(c, agent); err != nil {
+			return err
+		}
+		savedBody := agent.ExtraBodyJSON
+		configureManagedInference(agent)
+		if err := applyManagedTemperature(c, agent, savedBody); err != nil {
+			return err
+		}
+		if state == "unsupported" {
+			agent.ReasoningEffort = ""
+			return nil
+		}
+		// Hosted validates choices against model metadata; no local model-name rules.
+		agent.ReasoningEffort = strings.ToLower(strings.TrimSpace(c.FormValue("reasoning_effort")))
+		if len(agent.ReasoningEffort) > 64 {
+			return fmt.Errorf("invalid managed reasoning effort")
+		}
+		// Only our structured thinking selection is persisted, never arbitrary managed extras.
+		var previous struct {
+			Reasoning struct {
+				Enabled *bool `json:"enabled"`
+			} `json:"reasoning"`
+		}
+		_ = json.Unmarshal([]byte(savedBody), &previous)
+		enabled := previous.Reasoning.Enabled
+		if mode, present := formValueIfPresent(c, "managed_thinking"); present {
+			switch mode {
+			case "":
+				enabled = nil
+			case "enabled":
+				v := true
+				enabled = &v
+			case "disabled":
+				v := false
+				enabled = &v
+			default:
+				return fmt.Errorf("invalid thinking mode")
+			}
+		}
+		if enabled != nil {
+			extras := map[string]any{}
+			_ = json.Unmarshal([]byte(agent.ExtraBodyJSON), &extras)
+			extras["reasoning"] = map[string]any{"enabled": *enabled}
+			body, _ := json.Marshal(extras)
+			agent.ExtraBodyJSON = string(body)
+		}
+		return nil
+	}
+	agent.ModelCapabilitiesJSON = ""
 	baseURL, err := validateOpenAICompatibleBaseURL(c.FormValue("base_url"))
 	if err != nil {
 		return err
@@ -614,6 +635,7 @@ func validateCustomOAuthEndpoints(agent *models.LLMConfig, cfg llmcustomauth.Con
 }
 
 func clearOpenAICompatibleFields(agent *models.LLMConfig) {
+	agent.ModelCapabilitiesJSON = ""
 	agent.BaseURL = ""
 	agent.Transport = ""
 	agent.PresetSlug = ""
@@ -817,13 +839,17 @@ func validateBrowserRunnableModelSlug(agent *models.LLMConfig) error {
 			return persistence.ErrLLMConfigModelRequired
 		}
 	}
-	if !models.BuiltInModelSupportedForAuth(agent.Provider, agent.Model, agent.AuthMethod) {
+	if !agent.SupportedForConnection() {
 		return fmt.Errorf("model %q is no longer supported; select a supported model", agent.Model)
 	}
 	return nil
 }
 
 func (h *Handler) normalizeBrowserModelForm(ctx context.Context, c ownerForm, agent *models.LLMConfig, opts modelFormOptions) error {
+	if (c.FormValue("provider") == "openai_compatible_openvibely" || c.FormValue("preset_slug") == "openvibely") && (c.FormValue("managed_reasoning_state") == "pending" || c.FormValue("managed_temperature_state") == "pending") {
+		return fmt.Errorf("load the model list before saving; refresh to retry")
+	}
+
 	provider, authMethod := resolveFormProviderAndAuth(c)
 	if provider == models.ProviderOpenAICompatible && c.FormValue("custom_auth_method") == string(models.AuthMethodOAuth) {
 		authMethod = models.AuthMethodOAuth
@@ -836,7 +862,7 @@ func (h *Handler) normalizeBrowserModelForm(ctx context.Context, c ownerForm, ag
 	agent.Name = normalizedName
 	agent.Provider = provider
 	agent.AuthMethod = authMethod
-	if agent.AuthMethod == models.AuthMethodOAuth && (agent.Provider == models.ProviderOpenAI || agent.Provider == models.ProviderAnthropic || agent.Provider == models.ProviderGemini) {
+	if agent.AuthMethod == models.AuthMethodOAuth && (agent.SupportsSharedOAuth() || (provider == models.ProviderOpenAICompatible && c.FormValue("preset_slug") == "openvibely")) {
 		if connectionID, ok := formValueIfPresent(c, "oauth_connection_id"); ok {
 			if connectionID == "new" {
 				connectionID = ""
@@ -876,7 +902,7 @@ func (h *Handler) normalizeBrowserModelForm(ctx context.Context, c ownerForm, ag
 	if temp, err := strconv.ParseFloat(c.FormValue("temperature"), 64); err == nil {
 		agent.Temperature = temp
 	}
-	if !models.ModelSupportsTemperature(agent.Provider, agent.Model) {
+	if c.FormValue("provider") != "openai_compatible_openvibely" && c.FormValue("preset_slug") != "openvibely" && !models.ModelSupportsTemperature(agent.Provider, agent.Model) {
 		agent.Temperature = 0
 	}
 	agent.IsDefault = c.FormValue("is_default") == "on"
@@ -1247,10 +1273,12 @@ func (h *Handler) DisconnectModelOAuthConnection(c echo.Context) error {
 	if cfg == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "model not found")
 	}
-	if cfg.OAuthConnectionID == "" || cfg.AuthMethod != models.AuthMethodOAuth || (cfg.Provider != models.ProviderOpenAI && cfg.Provider != models.ProviderAnthropic && cfg.Provider != models.ProviderGemini) {
+	if cfg.OAuthConnectionID == "" || cfg.AuthMethod != models.AuthMethodOAuth || !cfg.SupportsSharedOAuth() {
 		return echo.NewHTTPError(http.StatusBadRequest, "model does not use a shared OAuth account")
 	}
-	disconnected, err := h.llmConfigRepo.DisconnectLinkedOAuthConnection(c.Request().Context(), cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, cfg.Provider)
+	applog.Infof("[provider-oauth] disconnect requested config=%s connection=%s revision=%d", cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision)
+	disconnected, err := h.disconnectAccount(c.Request().Context(), cfg)
+	applog.Infof("[provider-oauth] disconnect finished config=%s connection=%s applied=%t failed=%t", cfg.ID, cfg.OAuthConnectionID, disconnected, err != nil)
 	if err != nil {
 		return err
 	}
@@ -1258,6 +1286,9 @@ func (h *Handler) DisconnectModelOAuthConnection(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusConflict, "OAuth account changed; reload and try again")
 	}
 	h.syncAccountUsage()
+	if strings.Contains(c.Request().Header.Get("Accept"), "application/json") {
+		return c.JSON(http.StatusOK, map[string]bool{"saved": true})
+	}
 	if isHTMX(c) {
 		return h.renderRefreshedModels(c)
 	}
@@ -1278,12 +1309,11 @@ func (h *Handler) SetDefaultModel(c echo.Context) error {
 		applog.Infof("[handler] SetDefaultModel not found id=%s", id)
 		return echo.NewHTTPError(http.StatusNotFound, "agent not found")
 	}
-	if !models.BuiltInModelSupportedForAuth(agent.Provider, agent.Model, agent.AuthMethod) {
+	if !agent.SupportedForConnection() {
 		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("%s model %q is no longer supported; select a supported model", agent.Provider, agent.Model))
 	}
 
-	agent.IsDefault = true
-	if err := h.llmConfigRepo.Update(c.Request().Context(), agent); err != nil {
+	if err := h.llmConfigRepo.SetDefault(c.Request().Context(), agent.ID); err != nil {
 		applog.Infof("[handler] SetDefaultModel update error: %v", err)
 		return err
 	}
@@ -1361,7 +1391,7 @@ func (h *Handler) DeleteModel(c echo.Context) error {
 				applog.Infof("[handler] DeleteModel rejected: invalid new default id=%s", newDefaultID)
 				return echo.NewHTTPError(http.StatusBadRequest, "Invalid new default model selection.")
 			}
-			if !models.BuiltInModelSupportedForAuth(newDefault.Provider, newDefault.Model, newDefault.AuthMethod) {
+			if !newDefault.SupportedForConnection() {
 				return echo.NewHTTPError(http.StatusBadRequest, "This model is no longer supported. Select a supported model.")
 			}
 			if err := h.llmConfigRepo.TransferDefaultAndDelete(ctx, id, newDefaultID); err != nil {
@@ -1403,30 +1433,7 @@ func (h *Handler) syncAccountUsage() {
 	h.usageAnalyticsSvc.SyncSharedAccountUsage()
 }
 
-func (h *Handler) renderRefreshedModels(c echo.Context) error {
-	ctx := c.Request().Context()
-	page := h.parseCardPageRequest(c)
-	ctx = c.Request().Context()
-	filter := modelCardListFilter(c, page)
-	agents, err := h.llmConfigRepo.ListCardsPageFiltered(ctx, page.PageSize+1, page.Offset, filter)
-	if err != nil {
-		return err
-	}
-	agents, hasMore := finishCardPage(c, agents, page.PageSize)
-	modelOptions, err := h.llmConfigRepo.ListModelCardOptions(ctx)
-	if err != nil {
-		return err
-	}
-	oauthConnections, err := h.llmConfigRepo.ListOAuthConnections(ctx, "")
-	if err != nil {
-		return err
-	}
-	if page.IsFragment {
-		setCardPageResponse(c, hasMore)
-	}
-	projectID, _ := h.getCurrentProjectID(c)
-	return render(c, http.StatusOK, pages.ModelsContentPageWithOAuthConnectionsAndState(agents, modelOptions, oauthConnections, h.buildModelWorkerStats(agents), h.desktopMode, hasMore, modelCardListState(projectID, filter)))
-}
+func (h *Handler) renderRefreshedModels(c echo.Context) error { return h.ListProviders(c) }
 
 // buildModelWorkerStats returns a map of agent config ID -> running worker count.
 func (h *Handler) buildModelWorkerStats(agents []models.LLMConfig) map[string]int {
@@ -1532,6 +1539,16 @@ func (h *Handler) ListOpenAICompatibleAvailableModels(c echo.Context) error {
 			return c.JSON(http.StatusConflict, map[string]string{"error": "save endpoint changes and reconnect before discovering models"})
 		}
 	}
+	if connectionID := c.QueryParam("oauth_connection_id"); connectionID != "" {
+		if c.QueryParam("preset") != "openvibely" || configured != nil || c.Request().Header.Get(modelOAuthSetupHeader) != "" {
+			return echo.NewHTTPError(400, "Select one OpenVibely account.")
+		}
+		var err error
+		configured, err = h.managedModelForConnection(c.Request().Context(), connectionID)
+		if err != nil {
+			return err
+		}
+	}
 	if key := c.Request().Header.Get(modelOAuthSetupHeader); key != "" {
 		if configured != nil {
 			return echo.NewHTTPError(http.StatusBadRequest, "Use either a saved model or a sign-in session.")
@@ -1550,11 +1567,19 @@ func (h *Handler) ListOpenAICompatibleAvailableModels(c echo.Context) error {
 	if configured != nil {
 		baseURL, modelsURL = configured.BaseURL, configured.ModelsURL
 	}
+	if c.QueryParam("preset") == "openvibely" && configured == nil {
+		configured = &models.LLMConfig{Provider: models.ProviderOpenAICompatible}
+		configureManagedInference(configured)
+		baseURL, modelsURL = configured.BaseURL, configured.ModelsURL
+	}
 	urls, err := openAICompatibleModelsURLs(baseURL, modelsURL)
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 	}
 	apiKey := strings.TrimSpace(c.Request().Header.Get(openAICompatibleAPIKeyHeader))
+	if configured != nil && configured.PresetSlug == "openvibely" && configured.AuthMethod == models.AuthMethodAPIKey {
+		_, apiKey = managedinference.WorkspaceCredential()
+	}
 	requestPrivate := c.QueryParam("allow_private") == "1" || strings.EqualFold(c.QueryParam("allow_private"), "true")
 	if configured != nil {
 		cfg, parseErr := llmcustomauth.ParseConfig(configured.CustomAuthConfigJSON)
@@ -1709,16 +1734,23 @@ func (h *Handler) fetchOpenAICompatibleDiscoveryURL(ctx context.Context, client 
 }
 
 func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *models.LLMConfig, client *http.Client, tokenUsed string) error {
+	if agent != nil && agent.IsManagedGuest() {
+		fresh, err := managedinference.EnsureGuest(ctx, h.llmConfigRepo, *agent, client)
+		if err == nil {
+			*agent = fresh
+		}
+		return err
+	}
 	if agent == nil {
 		return fmt.Errorf("custom OAuth token cannot be refreshed")
 	}
 	tokens, err := llmcustomauth.CoordinatedRefreshDistributed(
 		ctx,
-		string(agent.Provider)+":"+agent.ID,
+		fmt.Sprintf("%s:%s:%s:%d", agent.Provider, agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision),
 		h.llmConfigRepo,
 		agent.ID,
 		func() (llmcustomauth.TokenSet, bool, error) {
-			current, loadErr := h.llmConfigRepo.GetByID(ctx, agent.ID)
+			current, loadErr := h.currentCustomOAuthConfig(ctx, *agent)
 			if loadErr != nil {
 				return llmcustomauth.TokenSet{}, false, loadErr
 			}
@@ -1733,7 +1765,7 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 			return llmcustomauth.TokenSet{}, false, nil
 		},
 		func() (llmcustomauth.TokenSet, error) {
-			current, loadErr := h.llmConfigRepo.GetByID(ctx, agent.ID)
+			current, loadErr := h.currentCustomOAuthConfig(ctx, *agent)
 			if loadErr != nil {
 				return llmcustomauth.TokenSet{}, loadErr
 			}
@@ -1741,6 +1773,7 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 				return llmcustomauth.TokenSet{}, fmt.Errorf("custom model configuration not found")
 			}
 			if strings.TrimSpace(current.OAuthRefreshToken) == "" {
+				applog.Infof("[provider-oauth] refresh unavailable config=%s connection=%s revision=%d reason=missing_refresh_token", current.ID, current.OAuthConnectionID, current.OAuthConfigRevision)
 				return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth token cannot be refreshed")
 			}
 			if tokenUsed != "" && current.OAuthAccessToken != "" && current.OAuthAccessToken != tokenUsed {
@@ -1753,26 +1786,40 @@ func (h *Handler) refreshCustomCompatibleOAuth(ctx context.Context, agent *model
 				return llmcustomauth.TokenSet{}, parseErr
 			}
 			safeClient := llmcustomauth.NewHTTPClient(client.Timeout, cfg.AllowPrivateEndpoints)
-			refreshed, refreshErr := llmcustomauth.Refresh(ctx, safeClient, cfg, current.OAuthRefreshToken, llmcustomauth.RefreshOptions{
-				ClientID: current.OAuthClientID, ClientSecret: current.OAuthClientSecret,
-			})
+			refreshed, refreshErr := llmcustomauth.RefreshForConfig(ctx, safeClient, cfg, *current, "handler")
 			if refreshErr != nil {
-				return llmcustomauth.TokenSet{}, refreshErr
+				return llmcustomauth.TokenSet{}, llmcustomauth.PersistRefreshFailure(ctx, h.llmConfigRepo, *current, refreshErr)
 			}
-			updated, persistErr := h.llmConfigRepo.UpdateCustomOAuthTokensIfRevision(
-				ctx, current.ID, current.OAuthConfigRevision,
-				refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAt,
-			)
+			var updated bool
+			var persistErr error
+			if current.OAuthConnectionID != "" {
+				updated, persistErr = h.llmConfigRepo.UpdateLinkedOAuthConnectionTokensIfRevision(ctx, current.ID, current.OAuthConnectionID, current.OAuthConfigRevision, current.Provider, refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAt)
+			} else {
+				updated, persistErr = h.llmConfigRepo.UpdateCustomOAuthTokensIfRevision(ctx, current.ID, current.OAuthConfigRevision, refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAt)
+			}
+			applog.Infof("[provider-oauth] persist refresh source=handler config=%s connection=%s revision=%d applied=%t persistence_failed=%t", current.ID, current.OAuthConnectionID, current.OAuthConfigRevision, updated, persistErr != nil)
 			if persistErr != nil {
 				return llmcustomauth.TokenSet{}, persistErr
 			}
 			if !updated {
 				return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth configuration changed during token refresh")
 			}
+			if err := llmcustomauth.PersistWorkspace(ctx, h.llmConfigRepo, *current, refreshed); err != nil {
+				return llmcustomauth.TokenSet{}, err
+			}
 			return refreshed, nil
 		},
 	)
 	if err != nil {
+		return err
+	}
+	if _, err := h.currentCustomOAuthConfig(ctx, *agent); err != nil {
+		return err
+	}
+	if err := h.saveManagedAccountID(ctx, agent, tokens.AccountID); err != nil {
+		return err
+	}
+	if err := h.saveManagedAccountEmail(ctx, agent, tokens.AccountEmail); err != nil {
 		return err
 	}
 	agent.OAuthAccessToken = tokens.AccessToken
@@ -1832,6 +1879,19 @@ func (h *Handler) currentCustomOAuthConfig(ctx context.Context, snapshot models.
 	if key, ok := ctx.Value(modelOAuthSetupContextKey{}).(string); ok && snapshot.ID == "" {
 		return h.modelOAuthSetupConfig(key, true, ctx)
 	}
+	if snapshot.ID == "" && snapshot.SupportsSharedOAuth() && snapshot.OAuthConnectionID != "" {
+		current, err := h.managedModelForConnection(ctx, snapshot.OAuthConnectionID)
+		if err != nil {
+			return nil, err
+		}
+		if current.OAuthConfigRevision != snapshot.OAuthConfigRevision {
+			return nil, fmt.Errorf("OpenVibely account changed; reload model discovery")
+		}
+		if current.OAuthNeedsReauth {
+			return nil, llmcustomauth.ErrReauthenticationRequired
+		}
+		return current, nil
+	}
 	current, err := h.llmConfigRepo.GetByID(ctx, snapshot.ID)
 	if err != nil {
 		return nil, err
@@ -1839,8 +1899,11 @@ func (h *Handler) currentCustomOAuthConfig(ctx context.Context, snapshot models.
 	if current == nil || current.Provider != models.ProviderOpenAICompatible || current.AuthMethod != models.AuthMethodOAuth {
 		return nil, fmt.Errorf("custom OAuth model configuration is no longer available")
 	}
-	if current.OAuthConfigRevision != snapshot.OAuthConfigRevision {
+	if current.OAuthConfigRevision != snapshot.OAuthConfigRevision || current.OAuthConnectionID != snapshot.OAuthConnectionID {
 		return nil, fmt.Errorf("custom OAuth configuration changed before model discovery")
+	}
+	if current.OAuthNeedsReauth {
+		return nil, llmcustomauth.ErrReauthenticationRequired
 	}
 	return current, nil
 }
@@ -1918,11 +1981,29 @@ func decodeOpenAICompatibleModels(body io.Reader) ([]openAICompatibleModelInfo, 
 		if id == "" {
 			continue
 		}
+		reasoning := decodeManagedReasoningCapabilities(item["reasoning"])
 		models = append(models, openAICompatibleModelInfo{
-			ID: id, ContextLength: limits.ContextLength, MaxOutputTokens: limits.MaxOutput,
+			Reasoning:   reasoning,
+			Temperature: decodeManagedTemperatureCapabilities(item["temperature"]),
+			ID:          id, ContextLength: limits.ContextLength, MaxOutputTokens: limits.MaxOutput,
 		})
 	}
 	return models, nil
+}
+
+func decodeManagedReasoningCapabilities(raw any) *managedReasoningCapabilities {
+	if raw == nil {
+		return nil
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var caps *managedReasoningCapabilities
+	if json.Unmarshal(data, &caps) != nil {
+		return nil
+	}
+	return caps
 }
 
 func enrichOpenAICompatibleModels(payload any, cfg llmcustomauth.Config) []openAICompatibleModelInfo {
@@ -1930,7 +2011,9 @@ func enrichOpenAICompatibleModels(payload any, cfg llmcustomauth.Config) []openA
 	for _, entry := range llmcustomauth.ExtractModels(payload, cfg) {
 		_, limits := service.ParseOpenAICompatibleModelEntry(entry.Metadata)
 		out = append(out, openAICompatibleModelInfo{
-			ID: entry.ID, ContextLength: limits.ContextLength, MaxOutputTokens: limits.MaxOutput,
+			Reasoning:   decodeManagedReasoningCapabilities(entry.Metadata["reasoning"]),
+			Temperature: decodeManagedTemperatureCapabilities(entry.Metadata["temperature"]),
+			ID:          entry.ID, ContextLength: limits.ContextLength, MaxOutputTokens: limits.MaxOutput,
 		})
 	}
 	return out
@@ -2024,5 +2107,81 @@ func (h *Handler) deleteModels(ctx context.Context, ids []string, checkOnly bool
 	if h.workerSvc != nil {
 		h.workerSvc.DispatchNext()
 	}
+	return nil
+}
+
+func decodeManagedTemperatureCapabilities(raw any) *managedTemperatureCapabilities {
+	if raw == nil {
+		return nil
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var caps *managedTemperatureCapabilities
+	if json.Unmarshal(data, &caps) != nil {
+		return nil
+	}
+	return caps
+}
+
+// Store only whether the discovered capability permits sending temperature.
+// The user's value remains in LLMConfig.Temperature.
+func applyManagedTemperature(c ownerForm, agent *models.LLMConfig, savedBody string) error {
+	var previous map[string]any
+	_ = json.Unmarshal([]byte(savedBody), &previous)
+	supported, known := previous["_ov_temperature_supported"].(bool)
+	switch c.FormValue("managed_temperature_state") {
+	case "unsupported":
+		supported, known = false, true
+	case "supported":
+		supported, known = true, true
+		v, err := strconv.ParseFloat(c.FormValue("temperature"), 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return fmt.Errorf("invalid managed temperature")
+		}
+		agent.Temperature = v
+	case "", "pending": // OAuth setup may precede discovery.
+	default:
+		return fmt.Errorf("invalid managed temperature state")
+	}
+	if known {
+		body, _ := json.Marshal(map[string]any{"_ov_temperature_supported": supported})
+		agent.ExtraBodyJSON = string(body)
+	}
+	return nil
+}
+
+func applyManagedCapabilities(c ownerForm, agent *models.LLMConfig) error {
+	raw := strings.TrimSpace(c.FormValue("model_capabilities_json"))
+	if raw == "" {
+		var saved models.ModelCapabilities
+		if json.Unmarshal([]byte(agent.ModelCapabilitiesJSON), &saved) != nil || saved.ModelID != agent.Model {
+			agent.ModelCapabilitiesJSON = ""
+		}
+		return nil
+	}
+	if len(raw) > 8192 {
+		return fmt.Errorf("model capabilities are too large")
+	}
+	var caps models.ModelCapabilities
+	if json.Unmarshal([]byte(raw), &caps) != nil || caps.ModelID == "" || caps.ModelID != strings.TrimSpace(c.FormValue("model")) {
+		return fmt.Errorf("invalid model capabilities for selected model")
+	}
+	if caps.Reasoning != nil {
+		if len(caps.Reasoning.SupportedEfforts) > 32 {
+			return fmt.Errorf("too many reasoning effort choices")
+		}
+		for _, effort := range caps.Reasoning.SupportedEfforts {
+			if effort == "" || len(effort) > 64 || strings.ContainsAny(effort, ",\r\n") {
+				return fmt.Errorf("invalid reasoning effort choice")
+			}
+		}
+	}
+	data, err := json.Marshal(caps)
+	if err != nil {
+		return err
+	}
+	agent.ModelCapabilitiesJSON = string(data)
 	return nil
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -42,7 +43,12 @@ func maintainedAutomationTemplateYAML(adapterKey string) (string, bool) {
 	}
 }
 
+func (s *AutomationDraftService) SetPublicationTargets(t persistence.ChannelTargetStore) {
+	s.targets = t
+}
+
 type AutomationDraftService struct {
+	targets      persistence.ChannelTargetStore
 	repo         persistence.AutomationStore
 	registry     *AutomationAdapterRegistry
 	capabilities *AutomationCapabilitySnapshotBuilder
@@ -100,7 +106,7 @@ func ApplyAutomationTemplateDefaultModel(candidate *models.AutomationDraftCandid
 	}
 	for i := range candidate.Nodes {
 		node := &candidate.Nodes[i]
-		if node.Type != models.AutomationNodeTrigger && node.Type != models.AutomationNodeAgentTask {
+		if !automationNodeUsesAgent(*candidate, *node) {
 			continue
 		}
 		if node.Config == nil {
@@ -218,6 +224,8 @@ func DefaultAutomationDraftNodeConfig(adapterKey, nodeKey string, nodeType model
 		config["model_config_id"] = automationDefaultModelConfigID
 	}
 	switch role {
+	case "publish_to_channel":
+		config["destination"] = ""
 	case "create_notification":
 		config["notification_type"] = "approval_request"
 		config["instructions"] = "Summarize the proposal that needs a human decision."
@@ -351,6 +359,19 @@ func (s *AutomationDraftService) NormalizeCandidate(candidate models.AutomationD
 		candidate.Edges[i].Label = strings.TrimSpace(candidate.Edges[i].Label)
 		if candidate.Edges[i].Condition == nil {
 			candidate.Edges[i].Condition = map[string]any{}
+		}
+	}
+	// Resolve the graph after trimming edge keys. Native publishing inboxes
+	// never run an agent, so imported selections must not reach the saved task.
+	for i, node := range candidate.Nodes {
+		if isPublicationInbox(candidate, node) {
+			candidate.Nodes[i].Config = publicationInboxConfig(node.Config)
+		} else if node.Role == "native_inbox" && automationTargetByRole(candidate, node.Key, "implementation") != nil {
+			// The builder and form handler use the prompt key to expose agent settings.
+			// A reconnected publishing inbox may never have had one.
+			if _, present := node.Config["prompt"]; !present {
+				node.Config["prompt"] = ""
+			}
 		}
 	}
 	candidate.Assumptions = normalizeDraftMessages(candidate.Assumptions)
@@ -524,7 +545,7 @@ func (s *AutomationDraftService) ValidateCandidate(candidate models.AutomationDr
 				issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "invalid_node", Message: "Node type is not supported by the graph editor."})
 				continue
 			}
-			issues = append(issues, validateCustomAutomationNodeConfig(node)...)
+			issues = append(issues, validateCustomAutomationNodeConfig(candidate, node)...)
 			continue
 		}
 		canonical, exists := canonicalNodes[node.Key]
@@ -536,7 +557,7 @@ func (s *AutomationDraftService) ValidateCandidate(candidate models.AutomationDr
 			if !flexibleTemplate {
 				issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "unsupported_topology", Message: "Custom graph nodes can be saved only when they use supported runtime capabilities."})
 			}
-			issues = append(issues, validateCustomAutomationNodeConfig(node)...)
+			issues = append(issues, validateCustomAutomationNodeConfig(candidate, node)...)
 			continue
 		}
 		if node.Type != models.AutomationNodeType(canonical.Type) || node.Role != canonical.Role {
@@ -945,7 +966,7 @@ func customAutomationHandoffSupported(from, to models.AutomationDraftNode) bool 
 			to.Type == models.AutomationNodeOutcome ||
 			to.Type == models.AutomationNodeAction && (to.Role == "create_notification" || to.Role == "create_github_issue" || to.Role == "open_pull_request")
 	}
-	return from.Type == models.AutomationNodeAction && from.Role == "create_notification" && to.Type == models.AutomationNodeHumanGate && to.Role == "native_approval" ||
+	return from.Role == "native_inbox" && to.Role == "publish_to_channel" || from.Role == "publish_to_channel" && to.Type == models.AutomationNodeOutcome || from.Type == models.AutomationNodeAction && from.Role == "create_notification" && to.Type == models.AutomationNodeHumanGate && to.Role == "native_approval" ||
 		from.Type == models.AutomationNodeHumanGate && from.Role == "native_approval" && (to.Type == models.AutomationNodeOutcome || to.Type == models.AutomationNodeTrigger && to.Role == "native_inbox") ||
 		from.Type == models.AutomationNodeTrigger && from.Role == "native_inbox" && to.Type == models.AutomationNodeAgentTask && to.Role == "implementation" ||
 		from.Type == models.AutomationNodeAgentTask && from.Role == "implementation" && to.Type == models.AutomationNodeOutcome ||
@@ -983,7 +1004,7 @@ func validateCustomAutomationTopology(candidate models.AutomationDraftCandidate)
 				issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "unsupported_capability", Message: "This Task role is not executable in custom automations yet."})
 			}
 		case models.AutomationNodeAction:
-			if node.Role != "create_notification" && node.Role != "create_github_issue" && node.Role != "open_pull_request" {
+			if node.Role != "publish_to_channel" && node.Role != "create_notification" && node.Role != "create_github_issue" && node.Role != "open_pull_request" {
 				issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "unsupported_capability", Message: "This action is not executable in custom automations yet."})
 			}
 		case models.AutomationNodeHumanGate:
@@ -1043,8 +1064,8 @@ func validateCustomAutomationTopology(candidate models.AutomationDraftCandidate)
 				if approvals != 1 || len(incoming[node.Key]) != 1 {
 					issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "native_inbox_source", Message: "An Approved inbox needs exactly one approved connection from Human approval."})
 				}
-				if len(outgoing[node.Key]) != 1 || nodes[outgoing[node.Key][0].To].Role != "implementation" {
-					issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "native_inbox_target", Message: "An Approved inbox needs exactly one Native implementation target."})
+				if len(outgoing[node.Key]) != 1 || (nodes[outgoing[node.Key][0].To].Role != "implementation" && nodes[outgoing[node.Key][0].To].Role != "publish_to_channel") {
+					issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "native_inbox_target", Message: "Connect Approved inbox to one Native implementation or Publish to Channel."})
 				}
 			} else if node.Role == "github_inbox" {
 				assignments := 0
@@ -1122,6 +1143,10 @@ func validateCustomAutomationTopology(candidate models.AutomationDraftCandidate)
 			}
 		case models.AutomationNodeAction:
 			switch node.Role {
+			case "publish_to_channel":
+				if len(incoming[node.Key]) != 1 || nodes[incoming[node.Key][0].From].Role != "native_inbox" || len(outgoing[node.Key]) != 1 || nodes[outgoing[node.Key][0].To].Type != models.AutomationNodeOutcome {
+					issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "publish_path", Message: "Connect one Approved inbox to Publish to Channel and then one Outcome."})
+				}
 			case "create_notification":
 				sources := 0
 				for _, edge := range incoming[node.Key] {
@@ -1230,7 +1255,30 @@ func validateCustomAutomationTopology(candidate models.AutomationDraftCandidate)
 	return issues
 }
 
-func validateCustomAutomationNodeConfig(node models.AutomationDraftNode) []models.AutomationValidationIssue {
+func isPublicationInbox(candidate models.AutomationDraftCandidate, node models.AutomationDraftNode) bool {
+	return node.Role == "native_inbox" && automationTargetByRole(candidate, node.Key, "publish_to_channel") != nil
+}
+
+// Normalize native inbox settings identically for raw YAML validation and save.
+// Preserve explicit schedule values for validation and discard agent-only settings.
+func publicationInboxConfig(config map[string]any) map[string]any {
+	out := map[string]any{"category": string(models.CategoryScheduled), "priority": 2}
+	maps.Copy(out, config)
+	// A bare YAML `prompt:` is equivalent to omitting the optional prompt.
+	if out["prompt"] == nil {
+		delete(out, "prompt")
+	}
+	delete(out, "goal")
+	delete(out, "agent_ref")
+	delete(out, "model_config_id")
+	return out
+}
+
+func automationNodeUsesAgent(candidate models.AutomationDraftCandidate, node models.AutomationDraftNode) bool {
+	return node.Type == models.AutomationNodeAgentTask || (node.Type == models.AutomationNodeTrigger && !isPublicationInbox(candidate, node))
+}
+
+func validateCustomAutomationNodeConfig(candidate models.AutomationDraftCandidate, node models.AutomationDraftNode) []models.AutomationValidationIssue {
 	allowed := map[string]bool{}
 	switch node.Type {
 	case models.AutomationNodeAgentTask:
@@ -1243,6 +1291,8 @@ func validateCustomAutomationNodeConfig(node models.AutomationDraftNode) []model
 		allowed = map[string]bool{"prompt": true, "goal": true, "category": true, "priority": true, "agent_ref": true, "model_config_id": true, "run_at": true, "repeat_type": true, "repeat_interval": true, "enabled": true, "clear_context_on_start": true}
 	case models.AutomationNodeAction:
 		switch node.Role {
+		case "publish_to_channel":
+			allowed = map[string]bool{"destination": true, "destination_mode": true}
 		case "create_notification":
 			allowed = map[string]bool{"notification_type": true, "instructions": true}
 		case "create_github_issue":
@@ -1263,7 +1313,7 @@ func validateCustomAutomationNodeConfig(node models.AutomationDraftNode) []model
 	case models.AutomationNodeAgentTask:
 		validRole = node.Role == "task" || node.Role == "github_inbox" || node.Role == "implementation"
 	case models.AutomationNodeAction:
-		validRole = node.Role == "create_notification" || node.Role == "create_github_issue" || node.Role == "open_pull_request"
+		validRole = node.Role == "publish_to_channel" || node.Role == "create_notification" || node.Role == "create_github_issue" || node.Role == "open_pull_request"
 	case models.AutomationNodeHumanGate:
 		validRole = node.Role == "native_approval" || node.Role == "github_assignment" || node.Role == "pull_request_review"
 	case models.AutomationNodeOutcome:
@@ -1300,8 +1350,13 @@ func validateCustomAutomationNodeConfig(node models.AutomationDraftNode) []model
 		issues = append(issues, validateAutomationTaskReferenceShape(node)...)
 	}
 	if node.Type == models.AutomationNodeTrigger {
+		publishing := isPublicationInbox(candidate, node)
+		if publishing {
+			node.Config = publicationInboxConfig(node.Config)
+		}
 		prompt, promptOK := node.Config["prompt"].(string)
-		if !promptOK || strings.TrimSpace(prompt) == "" {
+		_, supplied := node.Config["prompt"]
+		if supplied && !promptOK || strings.TrimSpace(prompt) == "" && !publishing {
 			issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "missing_prompt", Message: "Schedule nodes require a task prompt before saving."})
 		}
 		category, categoryOK := node.Config["category"].(string)
@@ -1312,7 +1367,9 @@ func validateCustomAutomationNodeConfig(node models.AutomationDraftNode) []model
 		if !priorityOK || priority < 1 || priority > 4 {
 			issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "priority", Message: "Schedule task priority must be between 1 and 4."})
 		}
-		issues = append(issues, validateAutomationTaskReferenceShape(node)...)
+		if !publishing {
+			issues = append(issues, validateAutomationTaskReferenceShape(node)...)
+		}
 		issues = append(issues, validateAutomationScheduleConfig(node)...)
 	}
 	if goal, present := node.Config["goal"]; present {
@@ -1358,6 +1415,23 @@ func validateAutomationScheduleConfig(node models.AutomationDraftNode) []models.
 
 func validateAutomationActionConfig(node models.AutomationDraftNode, role string) []models.AutomationValidationIssue {
 	var issues []models.AutomationValidationIssue
+	if role == "publish_to_channel" {
+		mode, specified := node.Config["destination_mode"]
+		if specified && mode != "fixed" && mode != "matching" {
+			return []models.AutomationValidationIssue{{NodeKey: node.Key, Code: "destination_mode", Message: "Choose fixed or matching delivery."}}
+		}
+		if mode == "matching" {
+			if v, present := node.Config["destination"]; present && v != "" {
+				return []models.AutomationValidationIssue{{NodeKey: node.Key, Code: "destination_mode", Message: "Remove the fixed destination for matching delivery."}}
+			}
+			return nil
+		}
+		id, _ := node.Config["destination"].(string)
+		if strings.TrimSpace(id) == "" || len(id) > 128 {
+			return []models.AutomationValidationIssue{{NodeKey: node.Key, Code: "destination", Message: "Select a saved outbound destination."}}
+		}
+		return nil
+	}
 	instructions, instructionsOK := node.Config["instructions"].(string)
 	if !instructionsOK || strings.TrimSpace(instructions) == "" || len(instructions) > 2000 {
 		issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "action_instructions", Message: "This action requires instructions of at most 2000 characters."})
@@ -1512,7 +1586,7 @@ func validateAutomationTaskReferenceShape(node models.AutomationDraftNode) []mod
 func validateAutomationCandidateAgentReferences(candidate models.AutomationDraftCandidate, available map[string]bool) []models.AutomationValidationIssue {
 	var issues []models.AutomationValidationIssue
 	for _, node := range candidate.Nodes {
-		if node.Type != models.AutomationNodeAgentTask && node.Type != models.AutomationNodeTrigger {
+		if !automationNodeUsesAgent(candidate, node) {
 			continue
 		}
 		agentRef, _ := node.Config["agent_ref"].(string)
@@ -1542,7 +1616,7 @@ func (s *AutomationDraftService) ValidateCandidateWithCapabilities(candidate mod
 	}
 	issues = append(issues, validateAutomationCandidateAgentReferences(candidate, agents)...)
 	for _, node := range candidate.Nodes {
-		if node.Type != models.AutomationNodeAgentTask && node.Type != models.AutomationNodeTrigger {
+		if !automationNodeUsesAgent(candidate, node) {
 			continue
 		}
 		modelConfigID := automationExplicitModelConfigID(node.Config["model_config_id"])
@@ -1556,7 +1630,7 @@ func (s *AutomationDraftService) ValidateCandidateWithCapabilities(candidate mod
 
 func automationCandidateHasAgentReferences(candidate models.AutomationDraftCandidate) bool {
 	for _, node := range candidate.Nodes {
-		if node.Type != models.AutomationNodeAgentTask && node.Type != models.AutomationNodeTrigger {
+		if !automationNodeUsesAgent(candidate, node) {
 			continue
 		}
 		ref, _ := node.Config["agent_ref"].(string)
@@ -1568,24 +1642,51 @@ func automationCandidateHasAgentReferences(candidate models.AutomationDraftCandi
 }
 
 func (s *AutomationDraftService) validateCandidateForProject(ctx context.Context, projectID string, candidate models.AutomationDraftCandidate) ([]models.AutomationValidationIssue, error) {
+	var issues []models.AutomationValidationIssue
 	if s.capabilities == nil {
-		issues := s.ValidateCandidate(candidate)
+		issues = s.ValidateCandidate(candidate)
 		for _, node := range candidate.Nodes {
-			if node.Type != models.AutomationNodeAgentTask && node.Type != models.AutomationNodeTrigger {
+			if !automationNodeUsesAgent(candidate, node) {
 				continue
 			}
 			if ref, _ := node.Config["agent_ref"].(string); strings.TrimSpace(ref) != "" {
 				issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "agent_ref", Message: "Agent selection cannot be resolved because project capabilities are unavailable."})
 			}
 		}
-		sortAutomationValidationIssues(issues)
-		return issues, nil
+	} else {
+		snapshot, err := s.capabilities.BuildForValidation(ctx, projectID, automationCandidateHasAgentReferences(candidate))
+		if err != nil {
+			return nil, err
+		}
+		issues = s.ValidateCandidateWithCapabilities(candidate, snapshot)
 	}
-	snapshot, err := s.capabilities.BuildForValidation(ctx, projectID, automationCandidateHasAgentReferences(candidate))
-	if err != nil {
-		return nil, err
+	for _, node := range candidate.Nodes {
+		if node.Role == "publish_to_channel" && node.Config["destination_mode"] != "matching" && node.Config["destination"] != "" {
+			if s.targets == nil {
+				issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "destination", Message: "Outbound targets unavailable."})
+				continue
+			}
+			targets, err := s.targets.ListByProject(ctx, projectID)
+			if err != nil {
+				return nil, err
+			}
+			found := false
+			for _, t := range targets {
+				if t.ProjectID == projectID && t.ID == node.Config["destination"] {
+					if err := t.ValidateAddress(); err != nil {
+						issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "destination", Message: err.Error()})
+					}
+					found = true
+					break
+				}
+			}
+			if !found {
+				issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "destination", Message: "Choose an existing outbound target in this project."})
+			}
+		}
 	}
-	return s.ValidateCandidateWithCapabilities(candidate, snapshot), nil
+	sortAutomationValidationIssues(issues)
+	return issues, nil
 }
 
 func sortAutomationValidationIssues(issues []models.AutomationValidationIssue) {

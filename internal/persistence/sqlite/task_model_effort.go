@@ -87,6 +87,7 @@ func (r *TaskRepo) TaskModelSettings(ctx context.Context, taskID, selectedID str
 	var out models.TaskModelSettings
 	err := r.db.QueryRowContext(ctx, `SELECT t.project_id,COALESCE(a.id,''),COALESCE(a.provider,''),COALESCE(a.model,''),
  COALESCE(a.reasoning_effort,''),COALESCE(a.service_tier,''),
+ COALESCE(a.preset_slug,''), COALESCE(a.model_capabilities_json,''), `+managedThinkingProjection("a.")+`,
  COALESCE(own.effort,inherited.effort,''),COALESCE(own.service_tier,inherited.service_tier,'')
  FROM tasks t
  LEFT JOIN projects p ON p.id=t.project_id
@@ -95,7 +96,7 @@ func (r *TaskRepo) TaskModelSettings(ctx context.Context, taskID, selectedID str
      (SELECT id FROM agent_configs ORDER BY is_default DESC,name ASC,id ASC LIMIT 1))
  WHEN ?='' THEN COALESCE(t.agent_id,p.default_agent_config_id,
      (SELECT id FROM agent_configs WHERE is_default=1 ORDER BY name,id LIMIT 1)) ELSE ? END`+taskOverrideJoins+` WHERE t.id=? AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id"), selectedID, selectedID, selectedID, taskID).Scan(
-		&out.ProjectID, &out.Config.ID, &out.Config.Provider, &out.Config.Model, &out.Config.ReasoningEffort, &out.Config.ServiceTier, &out.Effort, &out.ServiceTier)
+		&out.ProjectID, &out.Config.ID, &out.Config.Provider, &out.Config.Model, &out.Config.ReasoningEffort, &out.Config.ServiceTier, &out.Config.PresetSlug, &out.Config.ModelCapabilitiesJSON, &out.Config.ExtraBodyJSON, &out.Effort, &out.ServiceTier)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

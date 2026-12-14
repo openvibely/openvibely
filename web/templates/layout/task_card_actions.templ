@@ -9,6 +9,13 @@ templ TaskCardActionsScript() {
 				else card.removeAttribute('aria-busy');
 			}
 
+			function disableTaskCardMergeActions(taskID) {
+				window.invalidateTaskCardMergeOptions?.(taskID);
+				// The visible submenu is a copy. Disable its source too so reopening stays safe.
+				const id = CSS.escape(taskID);
+				document.querySelectorAll('[data-task-card-merge-action][data-task-id="'+id+'"]').forEach(button => { button.disabled = true; });
+			}
+
 			function taskCardActionResponseHasToast(xhr) {
 				if (!xhr || !xhr.getResponseHeader) return false;
 				return ['HX-Trigger', 'HX-Trigger-After-Swap', 'HX-Trigger-After-Settle'].some(function(header) {
@@ -48,6 +55,7 @@ templ TaskCardActionsScript() {
 				var mode = button.dataset.mergeType || '';
 				var endpoint = button.dataset.mergeEndpoint || '';
 				if (!taskID || !projectID || !mode || !endpoint) return;
+				if (button.hasAttribute('data-task-card-merge-action') && window.isTaskMergePending?.(taskID)) return;
 				var path = '/tasks/' + encodeURIComponent(taskID) + '/worktree/' + endpoint;
                 // Keep the viewing scope in the URL and the task owner in the form.
                 var selector = document.getElementById('project-selector');
@@ -68,6 +76,8 @@ templ TaskCardActionsScript() {
 
 			if (!window._taskCardActionHandlerAttached) {
 				window._taskCardActionHandlerAttached = true;
+				window.addEventListener('task-merged', event => disableTaskCardMergeActions(event.detail.task_id));
+				window.addEventListener('task-merge-acknowledged', event => disableTaskCardMergeActions(event.detail.task_id));
 				document.body.addEventListener('click', function(event) {
 					var button = event.target && event.target.closest ? event.target.closest('[data-task-card-merge-action], [data-task-card-pr-action]') : null;
 					if (!button || button.disabled) return;
@@ -78,13 +88,14 @@ templ TaskCardActionsScript() {
 					var request = window._taskCardActionRequest;
 					var config = event.detail && event.detail.requestConfig;
 					if (!request || !config || config.path !== request.path) return;
+					const liveMerge = event.detail.xhr?.status === 204 && request.path.split('?')[0].endsWith('/worktree/merge');
 					window._taskCardActionRequest = null;
 					setTaskCardActionBusy(request.taskID, false);
 					showTaskCardActionFallbackFailure(request, event.detail && event.detail.xhr);
 					window.dispatchEvent(new CustomEvent('kanban-refresh-unblocked'));
 					if (request.sidebar) {
-                        window.dispatchEvent(new CustomEvent('task-list-action-finished', {detail: {taskID: request.taskID}}));
-                    } else restoreTaskCardActionFocus(request.taskID);
+						window.dispatchEvent(new CustomEvent('task-list-action-finished', {detail: {taskID: request.taskID, liveMerge}}));
+					} else restoreTaskCardActionFocus(request.taskID);
 				});
 			}
 		</script>

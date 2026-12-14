@@ -453,6 +453,16 @@ func applyAutomationDraftFormValues(c echo.Context, candidate *models.Automation
 				node.Config["clear_context_on_start"] = c.FormValue(prefix+"clear_context_on_start") == "true"
 			}
 		}
+		if node.Role == "publish_to_channel" {
+			if mode, ok := automationDraftFormValue(c, prefix+"destination_mode"); ok {
+				node.Config["destination_mode"] = mode
+			}
+			if node.Config["destination_mode"] == "matching" {
+				delete(node.Config, "destination")
+			} else if v, ok := automationDraftFormValue(c, prefix+"destination"); ok {
+				node.Config["destination"] = v
+			}
+		}
 		_, hasNotificationType := node.Config["notification_type"]
 		if hasNotificationType || node.Role == "create_github_issue" || node.Role == "open_pull_request" {
 			if value, exists := automationDraftFormValue(c, prefix+"instructions"); exists {
@@ -571,6 +581,8 @@ func (h *Handler) applyAutomationBuilderAction(c echo.Context, candidate *models
 			nodeType, role = models.AutomationNodeTrigger, "native_inbox"
 			defaultAdapterKey = service.AutomationAdapterNativeSDLC
 			allowedResources = map[string]bool{"task": true, "schedule": true}
+		case "publish_to_channel":
+			nodeType, role = models.AutomationNodeAction, "publish_to_channel"
 		case "native_implementation":
 			nodeType, role = models.AutomationNodeAgentTask, "implementation"
 			defaultAdapterKey = service.AutomationAdapterNativeSDLC
@@ -868,6 +880,9 @@ func (h *Handler) renderAutomationBuilder(c echo.Context, page models.Automation
 	// unsaved preview (or a failed save), even after replacing the whole editor.
 	page.UnsavedChanges = page.UnsavedChanges || c.Request().Method == http.MethodPost
 	projectID, _ := h.automationBuilderProjectID(c)
+	if h.channelTargetRepo != nil && !models.IsAggregateProject(projectID) {
+		page.OutboundTargets, _ = h.channelTargetRepo.ListByProject(c.Request().Context(), projectID)
+	}
 	if !page.YAMLProvided && page.YAML == "" {
 		encodedYAML, err := service.EncodeAutomationDraftYAML(page.Result.Candidate)
 		if err != nil {

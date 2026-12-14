@@ -730,12 +730,21 @@ window.addEventListener('DOMContentLoaded', function() {
     if (activate) fail('Backlog menu still contains Activate All');
     var execute = menu.querySelector('[data-kanban-action="run"]');
     if (!execute) fail('Backlog menu is missing Run');
+    const fetchRun = window.fetch;
+    window.fetch = async function(url, options) {
+      const response = await fetchRun(url, options);
+      if (String(url).includes('/run?')) {
+        window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type: 'task_board_updated', project_id: document.getElementById('tasks-page').dataset.projectId}}));
+      }
+      return response;
+    };
     execute.click();
     await waitFor(function() {
       var pending = document.getElementById('task-bulk-pending');
       var failed = document.getElementById('task-bulk-failed');
       return pending && failed && pending.closest('.category-drop-zone[data-category="active"]') && failed.closest('.category-drop-zone[data-category="active"]') && !document.querySelector('.category-drop-zone[data-category="backlog"] #task-bulk-pending');
     }, 'authoritative board refresh');
+    await new Promise(resolve => setTimeout(resolve, 200));
     if (confirmationCalls.length !== 0) fail('Execute All opened a confirmation dialog');
     await report('pass', '');
   })().catch(function(error) { report('fail', String(error && error.stack || error)); });
@@ -824,10 +833,17 @@ window.addEventListener('DOMContentLoaded', function() {
 	requestMu.Lock()
 	defer requestMu.Unlock()
 	var executeRequests []string
+	downloads := 0
 	for _, request := range requestLog {
+		if strings.HasPrefix(request, "GET /tasks?") && strings.HasSuffix(request, " HX=true") {
+			downloads++
+		}
 		if strings.Contains(request, "/run?project_id=") {
 			executeRequests = append(executeRequests, request)
 		}
+	}
+	if downloads != 1 {
+		t.Fatalf("expected one coalesced board refresh, got %d: %v", downloads, requestLog)
 	}
 	if len(executeRequests) != 2 {
 		t.Fatalf("expected two Run requests, got %d: %v", len(executeRequests), executeRequests)

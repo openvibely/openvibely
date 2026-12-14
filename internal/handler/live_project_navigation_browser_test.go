@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/pages"
 	"github.com/stretchr/testify/require"
@@ -150,5 +152,280 @@ window.addEventListener('load',async()=>{
 		require.Equal(t, "pass", got)
 	case <-time.After(30 * time.Second):
 		t.Fatal("cached project navigation browser regression timed out")
+	}
+}
+
+func TestLiveWebSocketBrowserTaskLossSingleSnapshot(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+	stores.Stores.Tasks = reads
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	h, app := env.Handler, env.Echo
+	h.SetDesktopMode(true)
+	project := createProject(t, h, "Navigation")
+	task := createTask(t, h, project.ID, "Original", func(t *models.Task) { t.Category = models.CategoryBacklog })
+	for i := 0; i < 19; i++ {
+		createTask(t, h, project.ID, fmt.Sprintf("Task %d", i))
+	}
+	runner := `<script>
+(async()=>{
+ const wait=async predicate=>{const deadline=Date.now()+10000;while(!predicate()){
+   if(Date.now()>deadline)throw Error('timeout: '+predicate);
+   await new Promise(r=>setTimeout(r,25));
+ }};
+ try {
+   const state=window.openVibelyTasks;
+   await wait(()=>state.sequence && state.tasks.size===20);
+   let snapshots=0, loss=0, records=0;
+   window.addEventListener('live-task-state',e=>{
+     if(e.detail.snapshot) snapshots++;
+     records+=Object.keys(e.detail.tasks).length;
+   });
+   window.addEventListener('sse-live-connected',e=>{if(e.detail?.reconciliation) loss++;});
+   await fetch('/reset-reads',{method:'POST'});
+   await wait(()=>loss && snapshots);
+   await new Promise(r=>setTimeout(r,300));
+   if(snapshots!==1 || records!==20 || state.tasks.get('` + task.ID + `')?.title!=='Renamed')
+     throw Error(JSON.stringify({snapshots,records,loss}));
+   await fetch('/browser-result',{method:'POST',body:'pass'});
+ }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
+})();</script>`
+	app.POST("/reset-reads", func(c echo.Context) error {
+		reads.lists.Store(0)
+		task.Title = "Renamed"
+		if err := h.taskRepo.Update(c.Request().Context(), task); err != nil {
+			return err
+		}
+		// Overflow the project subscriber before the pending rename is flushed.
+		for i := 0; i < 2000; i++ {
+			b.Publish(events.TaskEvent{ProjectID: project.ID, TaskID: task.ID, Type: events.TaskProjectionChanged})
+		}
+		return c.NoContent(http.StatusNoContent)
+	})
+	runLiveBoardBrowser(t, chrome, app, project.ID, runner)
+	require.Equal(t, int32(1), reads.lists.Load())
+}
+
+func TestLiveWebSocketBrowserTaskNavigationKeepsProjectStream(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+	stores.Stores.Tasks = reads
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	h, app := env.Handler, env.Echo
+	h.SetDesktopMode(true)
+	project := createProject(t, h, "Navigation")
+	other := createProject(t, h, "Other")
+	createTask(t, h, other.ID, "Other task")
+	for i := 0; i < 20; i++ {
+		createTask(t, h, project.ID, fmt.Sprintf("Task %d", i))
+	}
+	runner := `<script>
+(async()=>{
+ const wait=async predicate=>{const deadline=Date.now()+10000;while(!predicate()){
+   if(Date.now()>deadline)throw Error('timeout: '+predicate);
+   await new Promise(r=>setTimeout(r,25));
+ }};
+ try {
+   const state=window.openVibelyTasks;
+   await wait(()=>state.sequence && state.tasks.size===20);
+   const selector=document.getElementById('project-selector');
+   const first=state.scope, second='` + other.ID + `';
+   const active=()=>document.querySelector('#task-list-groups [data-task-list-group="Active"]');
+   const closed=id=>JSON.parse(localStorage.getItem('openvibely.taskListGroups')||'{}')[id+':Active']?.closed;
+   async function switchProject(id,title){
+     selector.value=id;
+     const change=new CustomEvent('change',{bubbles:true,detail:{}});
+     selector.dispatchEvent(change);
+     await change.detail.navigation;
+     await wait(()=>state.scope===id && state.sequence && active()?.textContent.includes(title));
+   }
+   await wait(()=>active()?.open);
+   active().querySelector('summary').click();
+   await wait(()=>closed(first)===true);
+   await switchProject(second,'Other task');
+   if(!active().open) throw Error('second project inherited a collapsed Active group');
+   active().querySelector('summary').click();
+   await wait(()=>closed(second)===true);
+   active().querySelector('summary').click();
+   await wait(()=>closed(second)===false);
+   await switchProject(first,'Task 0');
+   if(active().open || !closed(first)) throw Error('first project lost its collapsed Active group');
+   active().querySelector('summary').click();
+   await wait(()=>closed(first)===false);
+   await fetch('/reset-reads',{method:'POST'});
+   const project=window._sidebarSSE;
+   const epoch=state.epoch;
+   let received=0;
+   window.addEventListener('live-task-state',e=>{received+=Object.keys(e.detail.tasks).length;});
+   for(const id of Array.from(state.tasks.keys()).slice(0,2)){
+     document.querySelector('.task-list-row[data-task-list-row="'+id+'"]').click();
+     await wait(()=>document.querySelector('#main-content #task-detail-content')?.dataset.taskId===id &&
+       window._taskSSE?.command.task_project_id===state.scope);
+     if(project!==window._sidebarSSE) throw Error('project stream restarted on task navigation');
+     if(window._taskSSE.command.task_id!==id) throw Error('wrong task subscription');
+   }
+   await window.openVibelyNavigate('/tasks?project_id='+encodeURIComponent(state.scope));
+   await wait(()=>state.isLiveView(document.querySelector('#kanban-board')) && !window._taskSSE);
+   if(document.querySelectorAll('#kanban-board .card[data-task-id]').length!==20) throw Error('missing cards on return');
+   if(project!==window._sidebarSSE || epoch!==state.epoch || received) throw Error('project restarted or received '+received+' task records');
+   await fetch('/browser-result',{method:'POST',body:'pass'});
+ }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
+})();</script>`
+	app.POST("/reset-reads", func(c echo.Context) error {
+		reads.lists.Store(0)
+		return c.NoContent(http.StatusNoContent)
+	})
+	runLiveBoardBrowser(t, chrome, app, project.ID, runner)
+	require.Zero(t, reads.lists.Load(), "navigation reloaded the board")
+}
+
+func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	h, app := env.Handler, env.Echo
+	h.SetDesktopMode(true)
+	project := createProject(t, h, "Swarm")
+	parent := createTask(t, h, project.ID, "Swarm", func(task *models.Task) {
+		task.SwarmRole = models.SwarmRoleParent
+		task.Category = models.CategoryBacklog
+	})
+	worker := createTask(t, h, project.ID, "Worker", func(task *models.Task) {
+		task.SwarmRole = models.SwarmRoleWorker
+		task.ParentTaskID = &parent.ID
+		task.Category = models.CategoryBacklog
+	})
+	app.POST("/test/worker", func(c echo.Context) error {
+		ctx := c.Request().Context()
+		if title := c.QueryParam("title"); title != "" {
+			worker.Title = title
+			return h.taskRepo.Update(ctx, worker)
+		}
+		return h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusRunning)
+	})
+	runner := `<script>
+(async()=>{
+ const details=()=>document.querySelector('#kanban-board .card details');
+ async function waitFor(text){
+   for(let i=0;i<400;i++){
+     if(window.openVibelyTasks?.sequence && details()?.textContent.includes(text)) return;
+     await new Promise(resolve=>setTimeout(resolve,25));
+   }
+   throw Error('missing swarm update: '+text);
+ }
+ try {
+   const initial=details();
+   function checkFocus(stage,selector='summary') {
+     if(document.activeElement!==details().querySelector(selector)) throw Error(stage+' lost focus on '+selector);
+   }
+   initial.querySelector('summary').focus();
+   checkFocus('initial render');
+   initial.querySelector('summary').click();
+   if(!initial.open || window.openVibelyTasks?.sequence) throw Error('expected expanded server-rendered list');
+   await fetch('/test/allow-snapshot',{method:'POST'});
+   await waitFor('Worker');
+   if(initial.isConnected || !details().open) throw Error('initial snapshot collapsed the list');
+   checkFocus('snapshot');
+   await fetch('/test/worker?title=Renamed',{method:'POST'});
+   await waitFor('Renamed');
+   if(!details().open) throw Error('worker rename collapsed the list');
+   checkFocus('rename');
+   await fetch('/test/worker',{method:'POST'});
+   await waitFor('1 running');
+   if(!details().open) throw Error('worker start collapsed the list');
+   checkFocus('start');
+   details().querySelector('summary').click();
+   await fetch('/test/worker?title=Changed',{method:'POST'});
+   await waitFor('Changed');
+   if(details().open) throw Error('worker update reopened a closed list');
+   checkFocus('closed list');
+   details().querySelector('summary').click();
+   details().querySelector('a').focus();
+   checkFocus('before link update','a');
+   await fetch('/test/worker?title=Final',{method:'POST'});
+   await waitFor('Final');
+   checkFocus('worker link update','a');
+   await fetch('/browser-result',{method:'POST',body:'pass'});
+ }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
+})();</script>`
+	// Let the user expand the HTTP card before the first live snapshot arrives.
+	ready := make(chan struct{})
+	gated := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/test/allow-snapshot":
+			close(ready)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case "/events/ws":
+			select {
+			case <-ready:
+			case <-r.Context().Done():
+				return
+			case <-time.After(10 * time.Second):
+				http.Error(w, "snapshot gate timed out", http.StatusRequestTimeout)
+				return
+			}
+		}
+		app.ServeHTTP(w, r)
+	})
+	runLiveBoardBrowser(t, chrome, gated, project.ID, runner)
+}
+
+func runLiveBoardBrowser(t *testing.T, chrome string, app http.Handler, projectID, runner string) {
+	t.Helper()
+	result := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/browser-result" {
+			body, _ := io.ReadAll(io.LimitReader(r.Body, 8000))
+			result <- string(body)
+			return
+		}
+		if r.URL.Path != "/tasks" || r.Header.Get("HX-Request") == "true" {
+			app.ServeHTTP(w, signedIn(r))
+			return
+		}
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, signedIn(r))
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
+	}))
+	defer server.Close()
+	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+"/tasks?project_id="+projectID)
+	require.NoError(t, startHandlerBrowserProcess(t, cmd))
+	defer stopHandlerBrowserProcess(t, cmd)
+	select {
+	case got := <-result:
+		require.Equal(t, "pass", got)
+	case <-time.After(45 * time.Second):
+		t.Fatal("browser timed out")
 	}
 }

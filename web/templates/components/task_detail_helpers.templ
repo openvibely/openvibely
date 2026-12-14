@@ -1,6 +1,8 @@
 package components
 
 import (
+ "github.com/openvibely/openvibely/web/templates/taskstate"
+	templateui "github.com/openvibely/openvibely/web/templates"
 	"fmt"
  "net/url"
 	"github.com/openvibely/openvibely/internal/models"
@@ -38,7 +40,7 @@ func taskThreadActiveTurnID(executions []models.Execution) string {
 	return queuedTurnID
 }
 
-func taskQueuedSteerEndpoint(input models.ThreadInput) string {
+func TaskQueuedSteerEndpoint(input models.ThreadInput) string {
 	return fmt.Sprintf("/tasks/%s/thread/queued/%s/steer?expected_turn_id=%s", input.TaskID, input.ID, input.RunExecutionID)
 }
 
@@ -47,36 +49,6 @@ func GetScheduleEditTime(s models.Schedule) string {
 		return s.NextRun.Local().Format("2006-01-02T15:04")
 	}
 	return s.RunAt.Local().Format("2006-01-02T15:04")
-}
-
-func ScheduleRepeatLabel(s models.Schedule) string {
-	unit := ""
-	switch s.RepeatType {
-	case models.RepeatSeconds:
-		if s.RepeatInterval == 1 {
-			unit = "second"
-		} else {
-			unit = "seconds"
-		}
-	case models.RepeatMinutes:
-		if s.RepeatInterval == 1 {
-			unit = "minute"
-		} else {
-			unit = "minutes"
-		}
-	case models.RepeatHours:
-		if s.RepeatInterval == 1 {
-			unit = "hour"
-		} else {
-			unit = "hours"
-		}
-	default:
-		return string(s.RepeatType)
-	}
-	if s.RepeatInterval == 1 {
-		return fmt.Sprintf("every %s", unit)
-	}
-	return fmt.Sprintf("every %d %s", s.RepeatInterval, unit)
 }
 
 func formatDuration(ms int64) string {
@@ -118,147 +90,6 @@ func FormatElapsedTime(startedAt time.Time) string {
 
 func FormatDuration(ms int64) string {
 	return formatDuration(ms)
-}
-
-func parseChainConfigForDisplay(task *models.Task) models.ChainConfiguration {
-	config, err := task.ParseChainConfig()
-	if err != nil {
-		return models.ChainConfiguration{Enabled: false}
-	}
-	return *config
-}
-
-// TaskChainConfigPage renders the task chaining configuration form for the task detail page
-templ TaskChainConfigPage(task *models.Task, agents []models.LLMConfig) {
-	<form
-		method="post"
-		hx-put={ fmt.Sprintf("/tasks/%s/chain", task.ID) }
-		hx-target="#task-detail-content"
-		hx-swap="outerHTML"
-	>
-		<div class="form-control mb-4">
-			<label class="label cursor-pointer justify-start gap-2">
-				<input
-					type="checkbox"
-					name="chain_enabled"
-					id={ fmt.Sprintf("chain-enabled-page-%s", task.ID) }
-					class="checkbox"
-					value="true"
-					if chainConfig := parseChainConfigForDisplay(task); chainConfig.Enabled {
-						checked
-					}
-					onchange="document.getElementById('chain-config-fields-page').classList.toggle('hidden', !this.checked)"
-				/>
-				<span class="label-text">Enable task chaining</span>
-			</label>
-		</div>
-		<div
-			id="chain-config-fields-page"
-			if chainConfig := parseChainConfigForDisplay(task); !chainConfig.Enabled {
-				class="hidden"
-			}
-		>
-			<div class="form-control mb-4">
-				<label class="label">
-					<span class="label-text">Trigger</span>
-				</label>
-				<select name="chain_trigger" class="select select-bordered">
-					<option
-						value="on_completion"
-						if chainConfig := parseChainConfigForDisplay(task); chainConfig.Trigger == "on_completion" || chainConfig.Trigger == "" {
-							selected
-						}
-					>On Task Completion</option>
-					<option
-						value="on_planning_complete"
-						if chainConfig := parseChainConfigForDisplay(task); chainConfig.Trigger == "on_planning_complete" {
-							selected
-						}
-					>On Planning Complete (Opus → Sonnet)</option>
-				</select>
-				<label class="label">
-					<span class="label-text-alt">When should the child task be created?</span>
-				</label>
-			</div>
-			<div class="form-control mb-4">
-				<label class="label">
-					<span class="label-text">Child Task Category</span>
-				</label>
-				<select name="chain_child_category" class="select select-bordered">
-					<option
-						value=""
-						if chainConfig := parseChainConfigForDisplay(task); chainConfig.ChildCategory == "" {
-							selected
-						}
-					>Same as parent</option>
-					<option
-						value="active"
-						if chainConfig := parseChainConfigForDisplay(task); chainConfig.ChildCategory == "active" {
-							selected
-						}
-					>Active (run immediately)</option>
-					<option
-						value="backlog"
-						if chainConfig := parseChainConfigForDisplay(task); chainConfig.ChildCategory == "backlog" {
-							selected
-						}
-					>Backlog</option>
-				</select>
-				<label class="label">
-					<span class="label-text-alt">Which category should the child task be placed in?</span>
-				</label>
-			</div>
-			<div class="form-control mb-4">
-				<label class="label">
-					<span class="label-text">Child Task Model</span>
-				</label>
-				<select name="chain_child_agent_id" class="select select-bordered">
-					<option
-						value=""
-						if chainConfig := parseChainConfigForDisplay(task); chainConfig.ChildAgentID == "" {
-							selected
-						}
-					>Use default model</option>
-					for _, agent := range agents {
-						<option
-							value={ agent.ID }
-							if chainConfig := parseChainConfigForDisplay(task); chainConfig.ChildAgentID == agent.ID {
-								selected
-							}
-						>
-							{ agent.Name }
-							if agent.IsDefault {
-								(Default)
-							}
-						</option>
-					}
-				</select>
-				<label class="label">
-					<span class="label-text-alt">Which model should execute the child task?</span>
-				</label>
-			</div>
-			<div class="form-control mb-4">
-				<label class="label">
-					<span class="label-text">Child Task Model Override</span>
-				</label>
-				<input
-					type="text"
-					name="chain_child_model"
-					value={ parseChainConfigForDisplay(task).ChildModel }
-					class="input input-bordered"
-					placeholder="e.g., sonnet, opus, haiku (leave empty to use model's default)"
-				/>
-				<label class="label">
-					<span class="label-text-alt">Optional: Override the model for the child task</span>
-				</label>
-			</div>
-		</div>
-		<div class="flex gap-2">
-			<button type="submit" class="btn btn-primary btn-sm">
-				Save Chaining Configuration
-			</button>
-		</div>
-	</form>
 }
 
 // TaskLatestDuration returns the duration of the most recent completed/failed execution.
@@ -349,6 +180,8 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 				if preservedExecIDs == nil {
 					data-transcript-hydrating="true"
 				}
+				data-prompt-project-id={ task.ProjectID }
+                data-prompt-instance-id={ threadSurface(ctx).InstanceID }
 				data-window-limit={ fmt.Sprintf("%d", windowLimit) }
 				data-earlier-url-base={ threadEndpoint(ctx, task, "", fmt.Sprintf("limit=%d", windowLimit)) }
 				data-scroll-intent-scope={ task.ID }
@@ -380,6 +213,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 			Agents:                 agents,
 			ShowModelSelector:      true,
 			ShowChangesSummary:     threadProjectID(ctx) == "",
+ AllowTaskServerMove: threadProjectID(ctx) == "" && task.SwarmRole == "" && task.ParentTaskID == nil,
 			TaskID:                 task.ID,
 			ProjectID:              task.ProjectID,
 			IsRunning:              TaskThreadHasActiveComposerStopState(task, executions),
@@ -516,7 +350,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 
 				if (Object.prototype.hasOwnProperty.call(window._taskThreadDrafts, key)) {
 					var restoreValue = window._taskThreadDrafts[key];
-					if (textarea.value !== restoreValue) textarea.value = restoreValue;
+					if (textarea.value !== restoreValue) { textarea.value = restoreValue; if (window.syncChatComposerHeight) window.syncChatComposerHeight(textarea); }
 				}
 				// DOM properties are not copied into HTMX's history cache, unlike data attributes.
 				textarea._taskDraftValue = textarea.value;
@@ -930,6 +764,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 }
 
 templ TaskThreadLiveEventsScript(taskID string) {
+	@templ.Raw("<script>" + templateui.HTTPClientJS + "</script>")
  <script type="text/javascript">
  window.taskThreadURL = function(taskID, suffix, query) {
   var view = document.getElementById('task-thread-view');
@@ -995,6 +830,8 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						window.removeEventListener('sse-task-event', window._taskThreadLiveHandlers[taskId]);
 					}
 					if (window._taskThreadQueuedSteerRequestHandlers[taskId]) {
+						window._taskThreadQueuedSteerRequestHandlers[taskId].cancel?.();
+						document.body.removeEventListener('htmx:afterProcessNode', window._taskThreadQueuedSteerRequestHandlers[taskId].mounted);
 						document.body.removeEventListener('htmx:beforeRequest', window._taskThreadQueuedSteerRequestHandlers[taskId].beforeRequest);
 						document.body.removeEventListener('htmx:afterRequest', window._taskThreadQueuedSteerRequestHandlers[taskId].afterRequest);
 						delete window._taskThreadQueuedSteerRequestHandlers[taskId];
@@ -1038,9 +875,101 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								badge.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.586-6.586a4 4 0 00-5.657-5.657L5.757 10.757a6 6 0 108.486 8.486L21 12.486"></path></svg><span>' + label + '</span>';
 								return badge;
 							}
-							function refreshPendingInputsIfVisible() {							var pendingContainer = currentPendingContainer();
+						var queuedSteer = '[data-input-mode="queued"] button[hx-post*="/steer"]';
+						var steerTurnID = '';
+						var queueLookup;
+						var queueRevision = 0;
+						function refreshPendingInputsIfVisible() {
+							var pendingContainer = currentPendingContainer();
 							if (!pendingContainer || !pendingContainer.querySelector('[data-thread-input-id]') || typeof htmx === 'undefined') return;
-							htmx.ajax('GET', window.taskThreadURL(taskId, '/pending-inputs'), {target: scopedPendingContainerSelector(), swap: 'outerHTML'});
+							reconcilePendingInputs(pendingContainer);
+						}
+						// Batch mounts from one render and serialize later batches behind the active lookup.
+						var steerLookup;
+						function cancelPendingLookups() {
+							if (steerLookup) steerLookup.abort();
+							if (queueLookup) queueLookup.abort();
+						}
+						function loadPendingInputs(url, signal) {
+							return window.openVibelyHTTP(url, {
+								signal: signal,
+								headers: {'HX-Request': 'true'},
+								read: async function(response) {
+									return {html: await response.text(), turnID: response.headers.get('X-Active-Turn-ID') || ''};
+								}
+							});
+						}
+						var steerSyncScheduled = false;
+						var steerSyncRunning = false;
+						function scheduleSteerSync() {
+							if (steerSyncScheduled) return;
+							steerSyncScheduled = true;
+							if (steerSyncRunning) return;
+							setTimeout(async function() {
+								steerSyncRunning = true;
+								try {
+									while (steerSyncScheduled) {
+										steerSyncScheduled = false;
+										var container = currentPendingContainer();
+										if (!container || window._taskThreadLiveHandlers[taskId] !== handler) return;
+										await syncQueuedSteerButtons(container, steerTurnID);
+									}
+								} finally {
+									steerSyncRunning = false;
+								}
+							}, 0);
+						}
+						// Include enabled buttons because queued messages can move to a new turn.
+						// A late queue response may belong to a different turn than the last start event.
+						async function syncQueuedSteerButtons(container, requestedTurnID) {
+							var buttons = container.querySelectorAll(queuedSteer);
+							if (!buttons.length) return;
+							steerLookup = new AbortController();
+							try {
+								var snapshot = await loadPendingInputs(window.taskThreadURL(taskId, '/pending-inputs'), steerLookup.signal);
+								var template = document.createElement('template');
+								template.innerHTML = snapshot.html;
+								// A newer start queued another lookup. Leave the buttons disabled for it.
+								if (requestedTurnID !== steerTurnID || window._taskThreadLiveHandlers[taskId] !== handler || container !== currentPendingContainer()) return;
+								var queue = template.content.querySelector(scopedPendingContainerSelector());
+								if (!queue) return;
+								// Only reconcile rows present when this lookup began. A delayed send
+								// response can mount an already promoted message after its applied event.
+								buttons.forEach(function(button) {
+									if (!container.contains(button)) return;
+									var displayed = button.closest('[data-thread-input-id]');
+									var row = template.content.getElementById(displayed.id);
+									if (!row) {
+										displayed.remove();
+										return;
+									}
+									if (!queue.contains(row) || row.dataset.taskId !== taskId || row.dataset.inputMode !== 'queued') return;
+									var next = row.querySelector('button[hx-post*="/steer"]:enabled');
+									if (!next || !matchesSteerTurn(next)) return;
+									var endpoint = next.getAttribute('hx-post');
+									if (!button.disabled && button.getAttribute('hx-post') === endpoint) return;
+									button.setAttribute('hx-post', endpoint);
+									button.disabled = false;
+									htmx.process(button);
+								});
+							} catch (err) {
+								if (!steerLookup.signal.aborted) console.warn('[task-thread] Could not refresh queued steering', err);
+							} finally {
+								steerLookup = null;
+							}
+						}
+						function matchesSteerTurn(button) {
+							var url = new URL(button.getAttribute('hx-post'), document.baseURI);
+							return !steerTurnID || url.searchParams.get('expected_turn_id') === steerTurnID;
+						}
+						function queuedSteerMounted(event) {
+							var button = event.target;
+							if (!steerTurnID || !button.matches(queuedSteer)) return;
+							var container = currentPendingContainer();
+							if (!container || !container.contains(button)) return;
+							if (!button.disabled && matchesSteerTurn(button)) return;
+							button.disabled = true;
+							scheduleSteerSync();
 						}
 						function refreshThreadComposerAction() {
 							if (typeof htmx === 'undefined' || !document.getElementById('task-thread-form-primary-action')) return;
@@ -1144,14 +1073,16 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							queuedRow.setAttribute('data-input-mode', 'queued');						queuedRow.setAttribute('data-tooltip-disabled', '');
 						var preview = document.createElement('div');
 						preview.className = 'min-w-0 flex-1 truncate';
-						preview.textContent = data.message || '';
+						window.setPendingInputPreview(preview, data.message);
 						preview.setAttribute('data-pending-input-content', '');
 						var actionWrap = document.createElement('div');
 						actionWrap.className = 'ml-auto flex shrink-0 items-center gap-2';
 						var steerBtn = document.createElement('button');
 						steerBtn.type = 'button';
+						steerBtn.disabled = !data.exec_id;
 						steerBtn.className = 'btn btn-ghost btn-xs h-6 min-h-0 rounded-md px-2 text-sm font-normal';
 						steerBtn.setAttribute('hx-post', window.taskThreadURL(taskId, '/queued/' + encodeURIComponent(data.pending_input_id) + '/steer', 'expected_turn_id=' + encodeURIComponent(data.exec_id || '')));
+						steerBtn.setAttribute('hx-params', 'none');
 						steerBtn.setAttribute('hx-target', '#thread-input-' + data.pending_input_id);
 						steerBtn.setAttribute('hx-swap', 'outerHTML');
 						steerBtn.setAttribute('data-tooltip-disabled', '');
@@ -1195,7 +1126,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							content.innerHTML = '<div class="text-xs font-semibold opacity-70">Steering pending</div>';
 							var preview = document.createElement('div');
 							preview.className = 'truncate';
-							preview.textContent = data.message || '';
+							window.setPendingInputPreview(preview, data.message);
 						preview.setAttribute('data-pending-input-content', '');
 							content.appendChild(preview);
 							var actionWrap = document.createElement('div');
@@ -1227,12 +1158,14 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							var data = window._pendingTaskThreadLiveEvents && window._pendingTaskThreadLiveEvents[taskId];
 							if (!data) return;
 							delete window._pendingTaskThreadLiveEvents[taskId];
-							ensureStreamingFragment(data);
+							// Replay the full event so the remounted composer also sees the start.
+							handler({detail: data});
 						}
 						function ensureStreamingFragment(data, attempt) {
 							attempt = attempt || 0;
 							if (!currentTaskThreadView()) return;
 							var messages = document.getElementById('task-thread-messages');
+                            if (messages && messages.hasAttribute('data-prompt-history')) { refreshThreadComposerAction(); return; }
 							if (!data || data.task_id !== taskId || !data.exec_id) return;
 							if (!messages) {
 								rememberPendingExecutionEvent(data);
@@ -1295,51 +1228,102 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						refreshPendingInputsIfVisible();
 						return;
 					}
-					if (data.type === 'task_thread_execution_started') {
-						refreshPendingInputsIfVisible();
-						ensureStreamingFragment(data);
-						return;
-					}
-							if (data.type === 'task_thread_input_applied') {
-								removePendingRow(data.pending_input_id);
-								refreshPendingInputsIfVisible();
-								ensureStreamingFragment(data);
+							var workerReady = data.type === 'task_thread_execution_running';
+							if (workerReady || data.type === 'task_thread_execution_started' || data.type === 'task_thread_input_applied') {
+								if (data.type === 'task_thread_input_applied') removePendingRow(data.pending_input_id);
+								queueRevision++;
+								if (data.exec_id && data.exec_id !== steerTurnID) {
+									if (steerLookup) steerLookup.abort();
+									steerTurnID = data.exec_id;
+								}
+								var container = currentPendingContainer();
+								var buttons = container && container.querySelectorAll(queuedSteer);
+								if (buttons && buttons.length) {
+									// Block clicks targeting the previous turn until the server confirms each row.
+									buttons.forEach(function(button) {
+										if (!matchesSteerTurn(button)) button.disabled = true;
+									});
+									scheduleSteerSync();
+								} else if (!workerReady) refreshPendingInputsIfVisible();
+								if (!workerReady) ensureStreamingFragment(data);
 								return;
 							}
 								if (data.type === 'task_thread_input_cancelled') {
+									queueRevision++;
 									removePendingRow(data.pending_input_id);
 									return;
 								}
 								if (data.type === 'task_thread_input_steered') {
+									queueRevision++;
 									renderSteeringRow(data);
 									return;
 								}
 								if (data.type === 'task_thread_input_queued') {
+									queueRevision++;
 									renderQueuedRow(data);
 								}				};
 						window._taskThreadLiveHandlers[taskId] = handler;
 						window.addEventListener('sse-task-event', handler);
 						window.addEventListener('sse-chat-live-event', chatHandler);
+						document.body.addEventListener('htmx:afterProcessNode', queuedSteerMounted);
 						document.body.addEventListener('htmx:beforeRequest', queuedSteerBeforeRequestHandler);
 						document.body.addEventListener('htmx:afterRequest', queuedSteerAfterRequestHandler);
 						window._taskThreadQueuedSteerRequestHandlers[taskId] = {
+							cancel: cancelPendingLookups,
+							mounted: queuedSteerMounted,
 							beforeRequest: queuedSteerBeforeRequestHandler,
 							afterRequest: queuedSteerAfterRequestHandler,
 						};
 						consumePendingExecutionEvent();
-					// On SSE reconnect (e.g. after tab blur/refocus), refresh the pending-inputs
-				// container so any steering rows missed while the tab was hidden are reconciled.
-				// The server query excludes prepared/in-flight steering (expected_turn_id=NULL),
-				// so stale "Steering pending" rows are cleanly replaced with current state.
+					// Status changes and reconnects share one queue snapshot, including the active turn.
+					async function reconcilePendingInputs(container) {
+						if (queueLookup) queueLookup.abort();
+						var lookup = new AbortController();
+						queueLookup = lookup;
+						// Local sends append a row before HTMX processes its Steer button.
+						// Invalidate the snapshot immediately, even without a live event.
+						function queueAppended(event) {
+							if (event.detail.target === container) queueRevision++;
+						}
+						function queueEdited(event) {
+							if (container.contains(event.target)) queueRevision++;
+						}
+						document.body.addEventListener('pending-input-edited', queueEdited);
+						document.body.addEventListener('htmx:oobAfterSwap', queueAppended);
+						try {
+							var url = window.taskThreadURL(taskId, '/pending-inputs', 'reconnect=1');
+							// A newer refresh supersedes this request. Live changes share one fresh snapshot.
+							while (container) {
+								var revision = queueRevision;
+								var snapshot = await loadPendingInputs(url, lookup.signal);
+								if (lookup.signal.aborted || window._taskThreadLiveHandlers[taskId] !== handler) return;
+								if (revision !== queueRevision || container !== currentPendingContainer()) {
+									container = currentPendingContainer();
+									continue;
+								}
+								if (steerLookup) steerLookup.abort();
+								steerTurnID = snapshot.turnID;
+								htmx.swap(container, snapshot.html, {swapStyle: 'outerHTML'});
+								return;
+							}
+						} catch (err) {
+							if (!lookup.signal.aborted) console.warn('[task-thread] Could not reconcile pending inputs', err);
+						} finally {
+							document.body.removeEventListener('pending-input-edited', queueEdited);
+							document.body.removeEventListener('htmx:oobAfterSwap', queueAppended);
+							if (lookup === queueLookup) queueLookup = null;
+						}
+					}
 					var reconnectHandler = function(event) {
 						var detail = event.detail || {};
 						if (!detail.reconnected || !currentTaskThreadView()) return;
 						var pendingContainer = currentPendingContainer();
 						if (pendingContainer && typeof htmx !== 'undefined') {
-							htmx.ajax('GET', window.taskThreadURL(taskId, '/pending-inputs'), {target: scopedPendingContainerSelector(), swap: 'outerHTML'});
+							reconcilePendingInputs(pendingContainer);
 						}
 						if (window.reconcileTaskThreadState) window.reconcileTaskThreadState(taskId);
-					};				window._taskThreadReconnectHandlers = window._taskThreadReconnectHandlers || {};
+					};
+					window._taskThreadReconnectHandlers = window._taskThreadReconnectHandlers || {};
 				if (window._taskThreadReconnectHandlers[taskId]) {
 					window.removeEventListener('sse-live-connected', window._taskThreadReconnectHandlers[taskId]);
 				}
@@ -1351,11 +1335,13 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						var target = event.detail && event.detail.target;
 						if (target && (target.id === 'main-content' || target.id === 'task-detail-content' || target.id === 'thread-content')) {
 							disposed = true;
+							cancelPendingLookups();
 							window.removeEventListener('sse-task-event', handler);
 							window.removeEventListener('sse-chat-live-event', chatHandler);
 							delete window._taskThreadLiveHandlers[taskId];
 								window.removeEventListener('sse-live-connected', reconnectHandler);
 								delete window._taskThreadReconnectHandlers[taskId];
+								document.body.removeEventListener('htmx:afterProcessNode', queuedSteerMounted);
 								document.body.removeEventListener('htmx:beforeRequest', queuedSteerBeforeRequestHandler);
 								document.body.removeEventListener('htmx:afterRequest', queuedSteerAfterRequestHandler);
 								delete window._taskThreadQueuedSteerRequestHandlers[taskId];
@@ -1384,13 +1370,7 @@ templ TaskThreadQueuedFollowupResponse(message string, attachments []models.Chat
 
 // RunningTaskCancelButton renders the shared cancellation control used by task surfaces.
 templ RunningTaskCancelButton(taskID string, label string, target string, swap string, class string) {
-	<button
-		class={ class }
-		hx-post={ fmt.Sprintf("/tasks/%s/cancel", taskID) }
-		hx-target={ target }
-		hx-swap={ swap }
-		hx-confirm="Cancel this running task?"
-	>{ label }</button>
+ @taskstate.CancelButton(taskID,label,target,swap,class)
 }
 
 // TaskExecutionHistory renders the bounded execution history section for polling updates.

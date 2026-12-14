@@ -13,7 +13,7 @@ import (
 // have a durable task ID and cannot supply an in-memory page binding.
 func TestQueueRoutingAcrossConversations(t *testing.T) {
 	for _, kind := range []string{"chat", "task", "page"} {
-		for _, action := range []string{"save", "close", "expire", "complete", "recover"} {
+		for _, action := range []string{"save", "close", "expire", "cancel", "complete", "recover"} {
 			t.Run(kind+"/"+action, func(t *testing.T) {
 				env := setupPluginPages(t)
 				ctx := t.Context()
@@ -49,10 +49,23 @@ func TestQueueRoutingAcrossConversations(t *testing.T) {
 				}
 				endpoint := "/thread-inputs/" + input.ID
 				headers := map[string]string{"Content-Type": "application/x-www-form-urlencoded"}
-				editing := action == "save" || action == "close" || action == "expire"
+				editing := action == "save" || action == "close" || action == "expire" || action == "cancel"
 				if editing {
 					response := env.do(t, http.MethodPost, endpoint+"/edit-hold", "", headers)
 					require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+				}
+				var nextInput *models.ThreadInput
+				if action == "cancel" {
+					if kind == "page" {
+						sendPageTest(t, env, env.inA, "next")
+						pending, err := env.h.threadInputRepo.ListPendingForTask(ctx, first.TaskID)
+						require.NoError(t, err)
+						require.Len(t, pending, 2)
+						nextInput = &pending[1]
+					} else {
+						nextInput = &models.ThreadInput{Scope: input.Scope, ProjectID: input.ProjectID, TaskID: input.TaskID, AgentConfigID: env.agent.ID, Content: "next"}
+						require.NoError(t, env.h.threadInputRepo.CreateQueued(ctx, nextInput))
+					}
 				}
 				require.NoError(t, env.h.execRepo.Complete(ctx, first.ExecID, models.ExecCompleted, "done", "", 0, 0))
 				require.NoError(t, env.h.taskRepo.UpdateStatus(ctx, first.TaskID, models.StatusCompleted))
@@ -74,6 +87,15 @@ func TestQueueRoutingAcrossConversations(t *testing.T) {
 				case "expire":
 					require.NoError(t, env.stores.Fixtures.SetInputEditHoldUntil(ctx, input.ID, time.Now().UTC().Add(-time.Second)))
 					env.h.RecoverExpiredInputEdits(ctx)
+				case "cancel":
+					// A second tab cancels the held head without releasing the editor first.
+					response := env.do(t, http.MethodPost, endpoint+"/cancel", "", headers)
+					require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+					stored, err := env.h.threadInputRepo.GetByID(ctx, input.ID)
+					require.NoError(t, err)
+					require.Equal(t, models.ThreadInputCancelled, stored.InputStatus)
+					input = nextInput
+					want = "next"
 				case "complete":
 					env.h.startNextQueuedTurnAfter(ctx, first, "")
 				case "recover":

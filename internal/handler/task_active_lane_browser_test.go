@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/pages"
@@ -156,7 +158,9 @@ func TestActiveLaneGroupedDragUsesRealHandlerPersistenceAndRollbackInChrome(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	tc := NewStoreTestContext(t)
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: b}), stores)
 	ctx := context.Background()
 	project := tc.CreateProject().WithName("Native Active lane persistence").Build()
 	model := tc.CreateLLMConfig().WithName("Native Active lane model").WithProvider(models.ProviderTest).WithModel("test-model").AsDefault().Build()
@@ -179,9 +183,9 @@ func TestActiveLaneGroupedDragUsesRealHandlerPersistenceAndRollbackInChrome(t *t
 	motion := make(chan string, 2)
 	result := make(chan string, 1)
 	runner := `<script>window.addEventListener('DOMContentLoaded',function(){
-	function wait(check){return new Promise(function(resolve,reject){var start=performance.now();(function poll(){try{if(check())return resolve()}catch(e){return reject(e)}if(performance.now()-start>8000)return reject(new Error('timeout'));setTimeout(poll,10)})()})}
+	function wait(check){return new Promise(function(resolve,reject){var start=performance.now();(function poll(){try{if(check())return resolve()}catch(e){return reject(e)}if(performance.now()-start>8000)return reject(new Error('timeout waiting for '+check));setTimeout(poll,10)})()})}
 	async function coords(phase,a,b){var ac=document.getElementById('task-'+a),bc=document.getElementById('task-'+b);ac.scrollIntoView({block:'center',inline:'center'});await new Promise(function(resolve){requestAnimationFrame(function(){requestAnimationFrame(resolve)})});bc.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,ctrlKey:true}));ac.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,ctrlKey:true}));await wait(function(){return ac.classList.contains('task-selected')&&bc.classList.contains('task-selected')});var ar=ac.getBoundingClientRect(),br=bc.getBoundingClientRect(),zr=document.querySelector('.task-drop-zone[data-status="running"]').getBoundingClientRect();await fetch('/native-ready?phase='+phase+'&fx='+(ar.left+12)+'&fy='+(ar.top+12)+'&sx='+(br.left+12)+'&sy='+(br.top+12)+'&dx='+(zr.left+zr.width/2)+'&dy='+(zr.top+Math.min(40,zr.height/2)),{method:'POST'});await wait(function(){return ac.classList.contains('dragging')&&bc.classList.contains('dragging')});await fetch('/native-motion?phase='+phase,{method:'POST'})}
-	(async function(){await wait(function(){return window.htmx&&document.getElementById('task-` + first.ID + `')});await coords('success','` + first.ID + `','` + second.ID + `');await wait(function(){var z=document.querySelector('.task-drop-zone[data-status="pending"]'),ids=Array.from(z.querySelectorAll(':scope > [data-task-id]')).map(function(c){return c.dataset.taskId});return ids.slice(-2).join(',')==='` + first.ID + `,` + second.ID + `'&&!document.querySelector('[data-kanban-move-generation]')});await htmx.ajax('GET','/tasks?project_id=` + project.ID + `',{target:'#kanban-board',swap:'outerHTML'});await wait(function(){return document.getElementById('task-` + first.ID + `').dataset.taskStatus==='running'});var queuedCard=document.getElementById('task-` + second.ID + `');queuedCard.scrollIntoView({block:'center'});await new Promise(function(resolve){requestAnimationFrame(resolve)});var cr=queuedCard.getBoundingClientRect(),zone=queuedCard.closest('.task-drop-zone'),zr=zone.getBoundingClientRect();var reorderPath='';document.body.addEventListener('htmx:beforeRequest',function(e){if(e.detail.requestConfig.path.includes('/tasks/` + second.ID + `/'))reorderPath=e.detail.requestConfig.path;});queuedCard.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,buttons:1,pointerId:99,clientX:cr.left+12,clientY:cr.top+12}));window.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,buttons:1,pointerId:99,clientX:zr.left+20,clientY:zr.top+10}));window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0,pointerId:99,clientX:zr.left+20,clientY:zr.top+10}));await wait(function(){return reorderPath!==''});if(new URL(reorderPath,location.href).pathname!=='/tasks/` + second.ID + `/reorder')throw Error('queued reorder changed lifecycle: '+reorderPath);await wait(function(){return !document.querySelector('.htmx-request')});window.beginKanbanMove(['` + failFirst.ID + `','` + failSecond.ID + `'],{category:'active',status:'running'},'PATCH','/tasks/batch-category',{task_ids:'` + failFirst.ID + `,` + failSecond.ID + `',category:'active',target_status:'running',project_id:'` + project.ID + `'},'forced failure');await wait(function(){return document.getElementById('task-` + failFirst.ID + `').dataset.taskCategory==='backlog'&&document.getElementById('task-` + failSecond.ID + `').dataset.taskCategory==='backlog'&&!document.querySelector('[data-kanban-move-generation]')});fetch('/browser-result?status=pass',{method:'POST'})})().catch(function(e){fetch('/browser-result?status=fail&message='+encodeURIComponent(e.stack||e),{method:'POST'})})});</script>`
+	(async function(){await wait(function(){return window.htmx&&window.openVibelyTasks?.sequence&&document.getElementById('task-` + first.ID + `')});const liveBoard=document.getElementById('kanban-board');await coords('success','` + first.ID + `','` + second.ID + `');await wait(function(){var z=document.querySelector('.task-drop-zone[data-status="pending"]'),ids=Array.from(z.querySelectorAll(':scope > [data-task-id]')).map(function(c){return c.dataset.taskId});return ids.slice(-2).join(',')==='` + first.ID + `,` + second.ID + `'&&!document.querySelector('[data-kanban-move-generation]')});if(!liveBoard.isConnected)throw Error('grouped drop replaced live board');await wait(function(){return document.getElementById('task-` + first.ID + `').dataset.taskStatus==='running'});var queuedCard=document.getElementById('task-` + second.ID + `');queuedCard.scrollIntoView({block:'center'});await new Promise(function(resolve){requestAnimationFrame(resolve)});var cr=queuedCard.getBoundingClientRect(),zone=queuedCard.closest('.task-drop-zone'),zr=zone.getBoundingClientRect();var reorderPath='';document.body.addEventListener('htmx:beforeRequest',function(e){if(e.detail.requestConfig.path.includes('/tasks/` + second.ID + `/'))reorderPath=e.detail.requestConfig.path;});queuedCard.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,buttons:1,pointerId:99,clientX:cr.left+12,clientY:cr.top+12}));window.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,buttons:1,pointerId:99,clientX:zr.left+20,clientY:zr.top+10}));window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0,pointerId:99,clientX:zr.left+20,clientY:zr.top+10}));await wait(function(){return reorderPath!==''});if(new URL(reorderPath,location.href).pathname!=='/tasks/` + second.ID + `/reorder')throw Error('queued reorder changed lifecycle: '+reorderPath);await wait(function(){return !document.querySelector('.htmx-request')});if(!liveBoard.isConnected)throw Error('reorder replaced live board');window.beginKanbanMove(['` + failFirst.ID + `','` + failSecond.ID + `'],{category:'active',status:'running'},'PATCH','/tasks/batch-category',{task_ids:'` + failFirst.ID + `,` + failSecond.ID + `',category:'active',target_status:'running',project_id:'` + project.ID + `'},'forced failure');await wait(function(){return document.getElementById('task-` + failFirst.ID + `').dataset.taskCategory==='backlog'&&document.getElementById('task-` + failSecond.ID + `').dataset.taskCategory==='backlog'&&!document.querySelector('[data-kanban-move-generation]')});fetch('/browser-result?status=pass',{method:'POST'})})().catch(function(e){fetch('/browser-result?status=fail&message='+encodeURIComponent(e.stack||e),{method:'POST'})})});</script>`
 	mux := http.NewServeMux()
 	mux.HandleFunc("/htmx-2.0.11.min.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript")
@@ -209,16 +213,18 @@ func TestActiveLaneGroupedDragUsesRealHandlerPersistenceAndRollbackInChrome(t *t
 			tc.echo.ServeHTTP(w, r)
 			return
 		}
-		tasks, loadErr := tc.handler.taskSvc.ListBoardByProjectWithCategorySorts(r.Context(), project.ID, "", "", "")
+		tasks, loadErr := tc.handler.taskSvc.ListBoardByProjectWithCategorySorts(r.Context(), project.ID, "", "created_asc", "")
 		if loadErr != nil {
 			http.Error(w, loadErr.Error(), 500)
 			return
 		}
 		var out bytes.Buffer
 		if r.Header.Get("HX-Request") != "" {
-			loadErr = components.KanbanBoard(tasks, project.ID, "", "", nil, nil).Render(r.Context(), &out)
+			loadErr = components.KanbanBoard(tasks, project.ID, "created_asc", "", nil, nil).Render(r.Context(), &out)
 		} else {
-			loadErr = pages.Tasks([]models.Project{*project}, project, tasks, nil, nil, "", "").Render(r.Context(), &out)
+			// Keep the initial and streamed backlog in the same order for the grouped drag.
+			http.SetCookie(w, &http.Cookie{Name: backlogSortCookieName, Value: "created_asc", Path: "/", HttpOnly: true})
+			loadErr = pages.Tasks([]models.Project{*project}, project, tasks, nil, nil, "created_asc", "").Render(r.Context(), &out)
 		}
 		if loadErr != nil {
 			http.Error(w, loadErr.Error(), 500)

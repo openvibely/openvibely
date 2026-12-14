@@ -43,6 +43,9 @@ func marshalCompletionsSnapshot(m CompletionsHistoryMessage) ([]byte, error) {
 		if m.ReasoningContent != "" {
 			fields["reasoning_content"] = m.ReasoningContent
 		}
+		if len(m.ReasoningDetails) > 0 {
+			fields["reasoning_details"] = m.ReasoningDetails
+		}
 		if len(m.ToolCalls) > 0 {
 			fields["tool_calls"] = m.ToolCalls
 		}

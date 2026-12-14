@@ -240,13 +240,14 @@ window.addEventListener('DOMContentLoaded', async function() {
   // Hold each mutation so navigation and progress interactions happen between results.
   const originalFetch = window.fetch, originalAjax = window.htmx.ajax;
   const releases = [];
-  let finalRefreshes = 0;
+  const finalRefreshes = [];
   window.fetch = (url, options) => String(url).includes('/worktree/')
     ? new Promise(resolve => releases.push(() => resolve(new Response('<div>done</div>', {status:200}))))
     : originalFetch(url, options);
   window.htmx.ajax = (method, url, options) => {
-    if (method === 'GET' && url === '/tasks?project_id=batch-project') finalRefreshes++;
-    return originalAjax(method, url, options);
+    const request = originalAjax(method, url, options);
+    if (method === 'GET' && url === '/tasks?project_id=batch-project') finalRefreshes.push(request);
+    return request;
   };
   const lifecycle = window.kanbanBatch(action('ff'), [
     {id:'one', title:'First'}, {id:'one', title:'Second'}, {id:'one', title:'Third'}
@@ -282,7 +283,9 @@ window.addEventListener('DOMContentLoaded', async function() {
   releases.shift()();
   await lifecycle;
   check(col('completed').querySelector('[data-kanban-progress]').textContent.includes('3/3'), 'returned board receives final progress');
-  check(finalRefreshes === 1, 'returned board receives authoritative completion refresh');
+  check(finalRefreshes.length === 1, 'returned board receives authoritative completion refresh');
+  // The batch resolves before its board refresh. Let it finish before mocking Bulk Run.
+  await finalRefreshes[0];
   const completedHost = col('completed').querySelector('[data-kanban-progress]');
   const dismiss = completedHost.querySelector('button');
   check(completedHost.firstElementChild === dismiss && dismiss.textContent === '×', 'dismiss x precedes completed status');
@@ -300,6 +303,30 @@ window.addEventListener('DOMContentLoaded', async function() {
   const deniedProgress=col('completed').querySelector('[data-kanban-progress]').textContent;
   check(deniedProgress.includes('1 failed')&&!deniedProgress.includes('Editor access required'),'bulk failure count without inline permission error');
   } finally {window.fetch=originalFetch;window.htmx.ajax=originalAjax;window.showToast=originalToast;}
+  const run = col('backlog').querySelector('[data-kanban-action="run"]');
+  const targets = ['first','second'].map(id => ({id, title:id, status:'pending'}));
+  const liveTasks = window.openVibelyTasks;
+  const board = document.getElementById('kanban-board');
+  let live = true, downloads = 0, status = 204;
+  const runs = [];
+  window.openVibelyTasks = {scope:'batch-project', isLiveView: element => live && element === board};
+  window.htmx.ajax = () => { downloads++; return Promise.resolve(); };
+  window.fetch = async (url, options) => {
+    runs.push([url, options.headers]);
+    return new Response(null, {status});
+  };
+  try {
+    await window.kanbanBatch(run, targets);
+    check(downloads === 0, 'acknowledged live runs must not download the board');
+    check(runs.length === 2 && runs.every(([url, headers], i) => url === '/tasks/'+targets[i].id+'/run?project_id=batch-project' &&
+      headers['HX-Target'] === 'kanban-board' && headers['X-OpenVibely-Live-Board'] === '1'), 'both runs use the live board');
+    status = 200;
+    await window.kanbanBatch(run, targets);
+    check(downloads === 1, 'unexpected run responses require reconciliation');
+    status = 204; live = false;
+    await window.kanbanBatch(run, targets);
+    check(downloads === 2, 'disconnected boards still refresh after running tasks');
+  } finally { window.openVibelyTasks = liveTasks; window.fetch = originalFetch; window.htmx.ajax = originalAjax; }
   await fetch('/result?status=pass', {method:'POST'});
  } catch(error) { await fetch('/result?status='+encodeURIComponent(error.stack), {method:'POST'}); }
 });

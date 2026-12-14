@@ -177,7 +177,8 @@ func TestBrowserFunctional_AppearanceSurfaceTreatment(t *testing.T) {
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL, "appearance-surfaces", func(b *composerFocusCDP) {
-		b.waitFor("appearance ready", `String(!!window.selectOpenVibelyDisplay)`, "true")
+		// Project tabs initialize on DOMContentLoaded, after the theme API exists.
+		b.waitFor("appearance ready", `String(document.readyState==='complete' && !!window.selectOpenVibelyDisplay)`, "true")
 		b.evaluate(`var surfaceSample=document.createElement('div');surfaceSample.innerHTML='<div class="card bg-base-100 border border-base-300">Card</div><button class="btn btn-primary">Run</button><span class="text-success">Success</span><span class="text-error">Error</span><span class="text-warning">Warning</span><span class="text-info">Info</span><code class="hljs"><span class="hljs-keyword">const</span></code>';document.getElementById('main-content').appendChild(surfaceSample); 'ready'`)
 		b.evaluate(`openVibelyThemes.apply('openvibely-dark');selectOpenVibelyDisplay('surfaces','default');var codeProbe=document.createElement('div');codeProbe.className='chat-bubble-assistant-msg';codeProbe.innerHTML='<pre>Code</pre>';document.getElementById('main-content').appendChild(codeProbe); 'ready'`)
 		b.waitFor("Dark default keeps page, frame and code contrast", `(()=>{const color=e=>getComputedStyle(e).backgroundColor;return JSON.stringify([color(document.getElementById('desktop-project-titlebar')),color(document.getElementById('main-content')),color(document.getElementById('task-list-panel')),color(codeProbe.firstElementChild)]);})()`, `["rgb(25, 30, 36)","rgb(21, 25, 30)","rgb(21, 25, 30)","rgb(17, 20, 24)"]`)
@@ -218,7 +219,7 @@ func TestBrowserFunctional_AppearanceSurfaceTreatment(t *testing.T) {
        if(color(p.querySelector('.dp-surface-card'))!==color(surfaceSample.firstElementChild))return 'default card preview differs';
       }
       const luminance=e=>{
-       const canvas=document.createElement('canvas');canvas.width=canvas.height=1;const ctx=canvas.getContext('2d');
+       const canvas=document.createElement('canvas');canvas.width=canvas.height=1;const ctx=canvas.getContext('2d',{willReadFrequently:true});
        ctx.fillStyle=color(e);ctx.fillRect(0,0,1,1);
        const rgb=Array.from(ctx.getImageData(0,0,1,1).data).slice(0,3).map(v=>{v/=255;return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4)});
        return rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722;
@@ -311,17 +312,40 @@ func TestBrowserFunctional_UsageMeterAppearance(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL, "usage-meter-appearance", func(b *composerFocusCDP) {
 		b.waitFor("meter and previews ready", `String(document.querySelectorAll('[data-meter-preview] svg').length===15&&document.querySelectorAll('.rail-account').length===1)`, "true")
-		b.waitFor("default logo rings", `String(document.documentElement.dataset.usageMeterStyle==='logos'&&!!document.querySelector('.rail-account svg path'))`, "true")
+		b.waitFor("default circle and dots", `String(document.documentElement.dataset.usageMeterStyle==='circle-dots'&&document.querySelectorAll('.rail-account svg')[0]?.querySelectorAll('circle').length===4)`, "true")
 		for _, style := range []string{"logos", "circle-dots", "circle-dots-number", "fill", "bars"} {
 			b.evaluate(`selectOpenVibelyDisplay('meters','` + style + `'); 'selected'`)
 			b.waitFor("saved and rendered meter style", `(()=>{const style='`+style+`';if(localStorage.getItem('openvibely.usageMeterStyle')!==style||document.documentElement.dataset.usageMeterStyle!==style)return 'preference';const svg=document.querySelector('.rail-account svg');if(svg.getBoundingClientRect().width!==28)return 'size';if(!svg.querySelector('g path'))return 'logo';if(style.startsWith('circle-dots')&&svg.querySelectorAll('circle').length!==4)return 'dots';if(style==='circle-dots-number'&&svg.querySelector('text')?.textContent!=='45')return 'weekly number';if(style==='fill'&&!svg.querySelector('clipPath'))return 'fill';if(style==='bars'&&svg.querySelectorAll('rect').length!==4)return 'bars';return 'ok'})()`, "ok")
 		}
 		b.evaluate(`window.meterReloadMarker=true; 'before reload'`)
-		b.call("Page.reload", map[string]any{}, nil)
+		b.reload()
 		b.waitFor("style survives reload", `String(!window.meterReloadMarker&&!!window.openVibelyThemes&&window.openVibelyDisplay?.get('meters')==='bars'&&document.querySelector('.rail-account svg')?.querySelectorAll('rect').length===4)`, "true")
 		for _, theme := range themes.Catalog() {
 			b.evaluate(`openVibelyThemes.apply('` + theme.ID + `'); 'theme'`)
-			b.waitFor("theme remaining allowance prominence", `(()=>{const light=document.documentElement.dataset.theme==='light';const svg=document.querySelector('.rail-account svg');const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');function brightness(token){const rect=document.createElementNS(svg.namespaceURI,'rect');rect.setAttribute('fill','var('+token+')');svg.append(rect);const color=getComputedStyle(rect).fill;rect.remove();ctx.fillStyle=light?'white':'black';ctx.fillRect(0,0,1,1);ctx.fillStyle=color;ctx.fillRect(0,0,1,1);const p=ctx.getImageData(0,0,1,1).data;return p[0]+p[1]+p[2]};const left=brightness('--ov-usage-remaining'),used=brightness('--ov-usage-used');return String(light?left<used:left>used)})()`, "true")
+			// SVG paint uses separate fill opacity for WebKit compatibility.
+			// Composite both properties, as the browser does when drawing the meter.
+			b.waitFor("theme remaining allowance prominence: "+theme.ID, `(()=>{
+                const light=document.documentElement.dataset.theme==='light';
+                const svg=document.querySelector('.rail-account svg');
+                const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
+                function brightness(token){
+                    const rect=document.createElementNS(svg.namespaceURI,'rect');
+                    rect.setAttribute('fill','var('+token+')');
+                    svg.append(rect);
+                    const style=getComputedStyle(rect),color=style.fill,opacity=Number(style.fillOpacity);
+                    rect.remove();
+                    ctx.globalAlpha=1;
+                    ctx.fillStyle=light?'white':'black';
+                    ctx.fillRect(0,0,1,1);
+                    ctx.globalAlpha=opacity;
+                    ctx.fillStyle=color;
+                    ctx.fillRect(0,0,1,1);
+                    const p=ctx.getImageData(0,0,1,1).data;
+                    return p[0]+p[1]+p[2];
+                }
+                const left=brightness('--ov-usage-remaining'),used=brightness('--ov-usage-used');
+                return String(light?left<used:left>used);
+            })()`, "true")
 		}
 		b.evaluate(`selectOpenVibelyDisplay('meters','logos');'reset'`)
 	})

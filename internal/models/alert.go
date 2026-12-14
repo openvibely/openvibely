@@ -18,6 +18,13 @@ const AlertScopeProject AlertScope = "project"
 // Runtime creation overwrites any model-supplied value at this key.
 const AlertAutomationProvenanceMetadataKey = "openvibely_automation_provenance"
 
+// AlertManualResponseKey is written by the server when no saved reply target matches.
+const AlertManualResponseKey = "openvibely_manual_response"
+
+func (a Alert) ManualResponse() bool {
+	return a.Publication == nil && a.Metadata[AlertManualResponseKey] == true && a.ProcessingState == AlertProcessingNotApplicable
+}
+
 type AlertDecisionState string
 
 const (
@@ -48,6 +55,7 @@ const (
 )
 
 type Alert struct {
+	Publication          *AlertPublication    `json:"publication,omitempty"`
 	ID                   string               `json:"id"`
 	ProjectID            string               `json:"project_id"`
 	Scope                AlertScope           `json:"scope"`
@@ -80,6 +88,7 @@ type Alert struct {
 // Full body text and structured metadata are intentionally available only from
 // Alert detail lookups.
 type AlertSummary struct {
+	IsPublication        bool                 `json:"is_publication,omitempty"`
 	ID                   string               `json:"id"`
 	ProjectID            string               `json:"project_id"`
 	Scope                AlertScope           `json:"scope"`
@@ -115,6 +124,7 @@ type AlertListFilter struct {
 	Sort                     string
 	ImplementationTaskLinked *bool
 	AutomationInboxBindings  []AutomationBinding
+	ImplementationInboxOnly  bool
 	Search                   string
 	Limit                    int
 	Offset                   int
@@ -127,4 +137,50 @@ type AlertImplementationTaskInput struct {
 	Priority int     `json:"priority"`
 	Tag      TaskTag `json:"tag"`
 	AgentID  string  `json:"agent_id,omitempty"`
+}
+
+// AlertPublication is server-owned. No tool-supplied metadata selects an action or destination.
+type AlertPublication struct {
+	ScheduledSource bool                 `json:"scheduled_source,omitempty"`
+	AutomationID    string               `json:"automation_id"`
+	AutomationName  string               `json:"automation_name"`
+	VersionID       string               `json:"version_id"`
+	InboxID         string               `json:"inbox_id"`
+	NodeID          string               `json:"node_id"`
+	Target          ChannelTarget        `json:"target"`
+	Account         string               `json:"account"`
+	Subject         string               `json:"subject"`
+	Revision        string               `json:"revision"`
+	ApprovedBy      string               `json:"approved_by,omitempty"`
+	Attempts        []PublicationAttempt `json:"attempts,omitempty"`
+}
+
+type PublicationAttempt struct {
+	InvocationID string     `json:"invocation_id,omitempty"`
+	ID           string     `json:"id"`
+	Started      time.Time  `json:"started"`
+	Finished     *time.Time `json:"finished,omitempty"`
+	MessageID    string     `json:"message_id,omitempty"`
+	Error        string     `json:"error,omitempty"`
+	Retryable    bool       `json:"retryable,omitempty"`
+}
+
+// CanRetryPublication requires the current failure to belong to the last send.
+// Requeueing clears the claim, so a later invalid review cannot reuse it.
+func (a Alert) CanRetryPublication() bool {
+	if a.Publication == nil || a.DecisionState != AlertDecisionApproved || a.ProcessingState != AlertProcessingFailed || a.Claimant == "" || len(a.Publication.Attempts) == 0 {
+		return false
+	}
+	attempts := a.Publication.Attempts
+	last := attempts[len(attempts)-1]
+	return last.ID == a.Claimant && last.Finished != nil && last.Retryable && last.MessageID == "" && last.Error != "" && last.Error == a.ProcessingError
+}
+
+// PublicationReviewOptions describes the actions available when rendering a draft.
+type PublicationReviewOptions struct {
+	SourceInactive    bool
+	TargetUnavailable bool
+	ReviewStale       bool
+	CanRecover        bool
+	ContentError      string
 }
