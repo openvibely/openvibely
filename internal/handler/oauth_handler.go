@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"github.com/openvibely/openvibely/internal/httpclient"
 	"github.com/openvibely/openvibely/internal/httpretry"
 	llmcustomauth "github.com/openvibely/openvibely/internal/llm/customauth"
+	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
 	geminiclient "github.com/openvibely/openvibely/pkg/gemini_client"
@@ -178,6 +180,9 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 		return echo.NewHTTPError(http.StatusBadRequest, "OAUTH_REDIRECT_MODE=hosted requires APP_BASE_URL")
 	}
 	usePublicCallback := shouldUsePublicOAuthCallback(redirectMode, publicBaseURL)
+	if agent.PresetSlug == "openvibely" {
+		usePublicCallback = false
+	}
 	geminiClient := geminiclient.BuiltInOAuthClient()
 	geminiAccountType := ""
 	if agent.Provider == models.ProviderGemini {
@@ -286,7 +291,7 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 	}
 	state := base64.RawURLEncoding.EncodeToString(stateBytes)
 
-	if agent.Provider == models.ProviderOpenAICompatible && setupID == "" {
+	if agent.Provider == models.ProviderOpenAICompatible && setupID == "" && agent.OAuthConnectionID == "" {
 		revision, advanced, revisionErr := h.llmConfigRepo.AdvanceCustomOAuthRevision(c.Request().Context(), agent.ID)
 		if revisionErr != nil {
 			return revisionErr
@@ -308,6 +313,9 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 	shutdownPreviousOAuthServer(oauthOwnerID)
 
 	modelsURL := h.modelsReturnURL(c, c.QueryParam("project_id"))
+	if agent.ProviderConnectionID != "" {
+		modelsURL = modelsReturnURLFromRequest(c.Request(), c.QueryParam("project_id"), h.buildAbsoluteURL(c, "/providers"))
+	}
 	// Redirect paths must match what the OAuth providers accept for their
 	// registered client IDs:
 	//   Anthropic: /callback   (matches http://localhost:<port>/callback pattern)
@@ -478,7 +486,7 @@ func (h *Handler) initiateOAuthForConfig(c echo.Context, agent *models.LLMConfig
 			}
 		}
 		c.Response().Header().Set("Cache-Control", "no-store")
-		return c.JSON(http.StatusOK, map[string]any{"session_id": setupID, "authorization_url": authURLFull, "opened": h.desktopMode, "connection_id": agent.OAuthConnectionID, "revision": fmt.Sprint(agent.OAuthConfigRevision)})
+		return c.JSON(http.StatusOK, map[string]any{"session_id": setupID, "authorization_url": authURLFull, "opened": h.desktopMode, "manual_callback": useLocalManualMode, "connection_id": agent.OAuthConnectionID, "revision": fmt.Sprint(agent.OAuthConfigRevision)})
 	}
 
 	applog.Infof("[handler] OAuthInitiate redirecting to OAuth for config=%s provider=%s callback=%s port=%d public_callback=%t", id, agent.Provider, redirectURI, portForLog, usePublicCallback)
@@ -698,6 +706,14 @@ func (h *Handler) completeOAuthFlow(state, code string) oauthCompletionResult {
 		}
 	}
 
+	if flow.SetupID == "" {
+		ctx := oauthActorContext(context.Background(), flow.ActorUserID)
+		if cfg, err := h.llmConfigRepo.GetByID(ctx, flow.ConfigID); err == nil && cfg != nil && cfg.ProviderConnectionID != "" {
+			if p, err := h.llmConfigRepo.GetProviderConnection(ctx, cfg.ProviderConnectionID); err == nil && p != nil {
+				h.refreshProviderLater(ctx, *p, true)
+			}
+		}
+	}
 	return oauthCompletionResult{
 		Outcome:   oauthCompletionSucceeded,
 		Flow:      flow,
@@ -931,6 +947,9 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 		return 0, fmt.Errorf("invalid custom OAuth token URL: %w", err)
 	}
 	customHTTPClient := llmcustomauth.NewHTTPClient(httpclient.OAuthTimeout, cfg.AllowPrivateEndpoints)
+	if h.managedAccountClient != nil && flow.TokenURL == managedinference.Origin+"/oauth/token" {
+		customHTTPClient = h.managedAccountClient
+	}
 	resp, err := httpretry.DoRequest(customHTTPClient, req)
 	if err != nil {
 		return 0, err
@@ -990,8 +1009,42 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 	if err := h.requireOAuthActor(context.Background(), flow.ActorUserID); err != nil {
 		return 0, err
 	}
+	if flow.TokenURL == "https://openvibely.ai/oauth/token" && tokens.WorkspacePresent {
+		if !llmcustomauth.ValidWorkspace(tokens.Workspace) {
+			return 0, fmt.Errorf("invalid hosted workspace destination")
+		}
+		customState.Workspace = tokens.Workspace
+		customState.WorkspaceActor = flow.ActorUserID
+	}
 	if flow.SetupID != "" {
-		return tokens.ExpiresAt, h.finishModelOAuthSetup(flow.SetupID, tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt, llmcustomauth.MarshalState(customState))
+		return tokens.ExpiresAt, h.finishModelOAuthSetup(flow.SetupID, tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt, llmcustomauth.MarshalState(customState), managedOAuthAccountID(flow.TokenURL, tokens.AccountID), managedOAuthAccountID(flow.TokenURL, tokens.AccountEmail), managedPrincipalHash(managedOAuthAccountID(flow.TokenURL, tokens.AccountID)))
+	}
+
+	if flow.ConnectionID != "" {
+		updated, err := h.llmConfigRepo.ReplaceLinkedOAuthConnectionWithProfileIfRevision(
+			oauthActorContext(context.Background(), flow.ActorUserID), flow.ConfigID, flow.ConnectionID, flow.ConfigRevision, flow.Provider,
+			tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt, managedOAuthAccountID(flow.TokenURL, tokens.AccountID), managedOAuthAccountID(flow.TokenURL, tokens.AccountEmail), managedPrincipalHash(managedOAuthAccountID(flow.TokenURL, tokens.AccountID)))
+		if err != nil {
+			return 0, err
+		}
+		if !updated {
+			return 0, fmt.Errorf("OpenVibely connection changed while authorization was in progress; reconnect")
+		}
+		if tokens.WorkspacePresent && flow.TokenURL == "https://openvibely.ai/oauth/token" {
+			ctx := oauthActorContext(context.Background(), flow.ActorUserID)
+			current, err := h.llmConfigRepo.GetByID(ctx, flow.ConfigID)
+			if err != nil {
+				return 0, err
+			}
+			if current != nil {
+				current.CustomAuthStateJSON = llmcustomauth.MarshalState(customState)
+				if err := llmcustomauth.PersistWorkspace(ctx, h.llmConfigRepo, *current, tokens); err != nil {
+					return 0, err
+				}
+			}
+		}
+		h.syncAccountUsage()
+		return tokens.ExpiresAt, nil
 	}
 
 	updated, err := h.llmConfigRepo.UpdateCustomOAuthConnectionIfRevision(
@@ -1004,6 +1057,16 @@ func (h *Handler) exchangeCustomOAuthCodeAndSaveTokens(flow *oauthPendingFlow, c
 	if !updated {
 		return 0, fmt.Errorf("custom OAuth configuration changed while authorization was in progress; reconnect using the current configuration")
 	}
+	if accountID := managedOAuthAccountID(flow.TokenURL, tokens.AccountID); accountID != "" {
+		updated, err := h.llmConfigRepo.UpdateOAuthAccountIDIfRevision(oauthActorContext(context.Background(), flow.ActorUserID), flow.ConfigID, flow.ConfigRevision, models.ProviderOpenAICompatible, accountID)
+		if err != nil {
+			return 0, err
+		}
+		if !updated {
+			return 0, fmt.Errorf("OpenVibely connection changed while saving account identity")
+		}
+	}
+	h.syncAccountUsage()
 	return tokens.ExpiresAt, nil
 }
 
@@ -1112,7 +1175,7 @@ func (h *Handler) ensureCustomOAuthFlowCurrent(ctx context.Context, flow *oauthP
 	}
 	if current == nil || current.Provider != models.ProviderOpenAICompatible ||
 		current.AuthMethod != models.AuthMethodOAuth ||
-		current.OAuthConfigRevision != flow.ConfigRevision {
+		current.OAuthConfigRevision != flow.ConfigRevision || current.OAuthConnectionID != flow.ConnectionID {
 		return fmt.Errorf("custom OAuth configuration changed while authorization was in progress; reconnect using the current configuration")
 	}
 	return nil
@@ -1392,4 +1455,20 @@ func parsePortOrDefault(u *url.URL, provider models.LLMProvider) int {
 		return 443
 	}
 	return 80
+}
+
+func managedPrincipalHash(accountID string) string {
+	accountID = strings.TrimSpace(accountID)
+	if accountID == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("openvibely\x00" + accountID))
+	return hex.EncodeToString(sum[:])
+}
+
+func managedOAuthAccountID(tokenURL, accountID string) string {
+	if tokenURL == managedinference.Origin+"/oauth/token" {
+		return accountID
+	}
+	return ""
 }

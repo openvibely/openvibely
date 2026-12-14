@@ -152,7 +152,7 @@ var unwrappedMethods = map[string]string{
 	"AgentMutations":       "FindAppliedByIdempotencyKey ListForExecution ListForTask",
 	"Alerts":               "SetAutomationRepo",
 	"Attachments":          "DeleteByTask GetAllFilePaths",
-	"Automations":          "AbandonQueuedDispatch BindThreadInput BindingsForWorkItemKey FinalizeExecutionProjection FindActivityResource GetCustomTaskHandoff ListByProject ListPortfolioCardsPage ListSavedByProject PublishResourceInvalidations RenewDispatchLease SetBroadcaster",
+	"Automations":          "AbandonQueuedDispatch BindThreadInput BindingsForWorkItemKey FinalizeExecutionProjection FindActivityResource GetCustomTaskHandoff ListByProject ListPortfolioCardsPage ListSavedByProject PublishResourceInvalidations RenewDispatchLease SetBroadcaster SetThumbnailCanceler",
 	"ChannelTargets":       "Delete DeleteForProject DeleteProjectExcept ListSendsByProject Upsert",
 	"ChatAttachments":      "GetAllFilePaths GetByID",
 	"DiscordAuth":          "Delete HasAnyAuthorizedUsers HasAnyAuthorizedUsersAnywhere IsAuthorizedForProject",
@@ -165,8 +165,9 @@ var unwrappedMethods = map[string]string{
 	"GitHubPRFeedback":     "RecordForwarded",
 	"Insights":             "GetKnowledge",
 	"Lifecycle":            "HasNewerTaskRun ListExecutionEvents ListExecutionsForTask",
-	"LLMConfigs":           "Count LinkOAuthConnection ListCards ListCardsPage UpdateCustomOAuthConnection UpdateOAuthTokens",
+	"LLMConfigs":           "BootstrapManagedGuest BootstrapManagedProvider Count LinkOAuthConnection ListCards ListCardsPage UpdateCustomOAuthConnection UpdateOAuthTokens", // Bootstrap is local-only during startup.
 	"OpenAIAsyncToolCalls": "CancelByExecution GetByExecutionCallID ListRecoverable",
+	"PagePlugins":          "SetThumbnailCanceler",
 	"Projects":             "Delete ListRepoRoots",
 	"ReviewComments":       "CountByTask",
 	"Schedules":            "ClaimCalendarOccurrence ListByTaskIDs MarkRan ReleaseCalendarOccurrence SuppressedOccurrence ToggleEnabled",
@@ -177,7 +178,7 @@ var unwrappedMethods = map[string]string{
 	"TaskCommitStats":      "ListProducedCommitStats",
 	"TaskGoals":            "Delete",
 	"TaskPullRequests":     "GetByIssueNumber SetBroadcaster",
-	"Tasks":                "CountRunningByProject CountRunningTotal CreateWithGoal DeleteAllBacklog DeleteAllChat DeleteAllCompleted ListByCategory ListByProjectWithSort SetExecutionRepo UpdateLineage",
+	"Tasks":                "CountRunningByProject CountRunningTotal CreateWithGoal DeleteAllBacklog DeleteAllChat DeleteAllCompleted ListByCategory ListByProjectWithSort SetExecutionRepo SetThumbnailCanceler UpdateLineage",
 	"TelegramAuth":         "Delete HasAnyAuthorizedUsers",
 	"TelegramUserProjects": "DeleteUserProject",
 	"ThreadInputs":         "ClaimQueuedForTaskExecution ListPendingSteering ListRecoverableQueuedTaskIDs RecordProviderSteering",
@@ -245,6 +246,22 @@ func TestPublishTagsSocketOwner(t *testing.T) {
 	}
 	if chat.RemoteUserID != "alice" || chat.ProjectID != remoteid.ID(server, "p1") {
 		t.Fatalf("chat = %+v", chat)
+	}
+}
+
+func TestMergeEventForwardedWithOwnerIDs(t *testing.T) {
+	var task events.TaskEvent
+	c := &Conn{hub: &Hub{OnTask: func(e events.TaskEvent) { task = e }}, userID: "alice", serverID: server}
+	c.publish(Frame{Event: "task_merged", Data: []byte(`{"type":"task_merged","project_id":"p1","task_id":"t1","merge":{"token":"test","method":"ff","target_branch":"main","files":2}}`)})
+	if task.Type != events.TaskMerged || task.RemoteUserID != "alice" || task.TaskID != remoteid.ID(server, "t1") || task.ProjectID != remoteid.ID(server, "p1") || task.Merge == nil || task.Merge.TargetBranch != "main" || task.Merge.Files != 2 {
+		t.Fatalf("forwarded merge: %+v", task)
+	}
+	if task.Merge.HasWorktree != nil {
+		t.Fatal("legacy notification acquired a worktree state")
+	}
+	c.publish(Frame{Event: "task_merged", Data: []byte(`{"type":"task_merged","project_id":"p1","task_id":"t1","merge":{"token":"cleanup","method":"merge","target_branch":"main","has_worktree":false}}`)})
+	if task.Merge == nil || task.Merge.HasWorktree == nil || *task.Merge.HasWorktree {
+		t.Fatal("forwarding dropped explicit worktree cleanup")
 	}
 }
 
@@ -445,5 +462,29 @@ func TestReadResultsDistinguishTextFromIDs(t *testing.T) {
 	config := modelsByID[remoteid.ID(server, hex)]
 	if config == nil || config.ID != remoteid.ID(server, hex) || config.Name != hex {
 		t.Fatalf("model map corrupted: %+v", modelsByID)
+	}
+}
+
+func TestPublicationStoreStaysLocal(t *testing.T) {
+	wrapped := Wrap(teststores.New(t).Stores, &Router{})
+	pub := wrapped.Alerts.(persistence.PublicationStore)
+	methods := reflect.TypeFor[persistence.PublicationStore]()
+	for i := 0; i < methods.NumMethod(); i++ {
+		name := methods.Method(i).Name
+		if _, ok := paramNames["Alerts"][name]; ok {
+			t.Errorf("Alerts.%s should not be exposed over RPC", name)
+		}
+	}
+	ctx := t.Context()
+	ids, err := pub.ReadyPublications(ctx, "project", models.AutomationBinding{})
+	if err != nil || len(ids) != 0 {
+		t.Fatalf("local ready publications = %v, %v", ids, err)
+	}
+	project := remoteid.ID(server, "project")
+	if _, err := pub.ReadyPublications(ctx, project, models.AutomationBinding{}); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("remote project lookup = %v", err)
+	}
+	if _, err := pub.BeginPublication(ctx, "project", remoteid.ID(server, "alert"), models.AutomationBinding{}); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("remote alert claim = %v", err)
 	}
 }

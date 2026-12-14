@@ -12,6 +12,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/stretchr/testify/require"
 )
@@ -24,9 +25,10 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
 	if chrome == "" {
 		t.Skip("Chrome unavailable")
 	}
-	h, app, _, stores := setupTestHandlerWithStores(t)
+	b := events.NewBroadcaster()
+	h, app, _, stores := setupTestHandlerWithStores(t, teststores.WithBroadcaster(b))
 	h.insightsSvc = service.NewInsightsService(stores.Insights, stores.Tasks, stores.Projects, stores.LLMConfigs)
-	h.broadcaster = events.NewBroadcaster()
+	h.broadcaster = b
 	h.SetAutomationServices(service.NewAutomationGraphService(stores.Automations), nil)
 	h.usageAnalyticsSvc = service.NewUsageAnalyticsService(stores.Usage, stores.LLMConfigs)
 	project := createProject(t, h, "Second browser project")
@@ -63,10 +65,22 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  await wait(()=>window.openVibelyNavigate && document.getElementById('kanban-board'));
  async function navigate(path, selector){window.openVibelyNavigate(path+'?project_id=__all_projects__');await wait(()=>location.pathname===path && document.querySelector(selector));assert(document.getElementById('project-selector').value==='__all_projects__','lost workspace: '+path);assert(!document.getElementById('all-projects-results'),'custom page rendered');}
  await navigate('/tasks','#kanban-board');
- assert(document.getElementById('kanban-board').innerText.includes('Cross project browser task'),'missing second project');
- assert(document.getElementById('kanban-board').innerText.includes('Other project task'),'missing default');
- await liveRefresh('#kanban-board','task_board_updated');
- const card=document.querySelector('#kanban-board [data-task-id="` + task.ID + `"]');
+ await wait(()=>window.openVibelyTasks?.sequence && window.openVibelyTasks.scope==='__all_projects__');
+ const board=document.getElementById('kanban-board');
+ const targetCard=()=>board.querySelector('.card[data-task-id="` + task.ID + `"]');
+ const otherCard=board.querySelector('.card[data-task-id="` + other.ID + `"]');
+ assert(targetCard()?.innerText.includes('Cross project browser task'),'missing second project');
+ assert(otherCard?.innerText.includes('Other project task'),'missing default');
+ const taskLink=()=>targetCard().querySelector('.task-card-title-link');
+ taskLink().focus();
+ assert(document.activeElement===taskLink(),'could not focus task title before rename');
+ const renamedTitle=targetCard().dataset.taskTitle+' renamed';
+ const rename=await fetch('/browser-rename',{method:'POST'});
+ assert(rename.ok,'task rename failed');
+ await wait(()=>targetCard()?.dataset.taskTitle===renamedTitle && targetCard().innerText.includes(renamedTitle));
+ assert(board.isConnected && board.contains(otherCard),'rename replaced the board or unrelated card');
+ const card=targetCard();
+ assert(document.activeElement===taskLink(),'live rename lost focus on the task title');
  for(const button of [card.querySelector('[hx-post$="/run"]'),card.querySelector('[hx-delete]')]) {
   const config=await new Promise((resolve,reject)=>{
    const timer=setTimeout(()=>reject(Error('No task-card request')),3000);
@@ -77,13 +91,15 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
   assert(scope==='__all_projects__','task-card mutation missing workspace: '+config.path+' params='+JSON.stringify(config.parameters));
  }
  assert(card,'native task card missing');
- const link=card.querySelector('a[href*="/tasks/"]');
- assert(link,'native task link missing');link.click();
+ assert(document.activeElement===taskLink(),'task title lost focus before navigation');
+ document.activeElement.click();
  await wait(()=>location.pathname==='/tasks/` + task.ID + `' && document.getElementById('task-detail-content'));
  assert(document.getElementById('project-selector').value==='__all_projects__','task switched workspace');
  const results=document.createElement('div');
  results.textContent='"Created task" (backlog) [TASK_ID:` + task.ID + `]\n"Edited task" (updated: title) [TASK_EDITED:` + task.ID + `]';
  document.body.appendChild(results);
+ // Details mounts before the thread that installs the task-link helpers.
+ await wait(()=>window.convertTaskLinksInMessage && window.convertTaskEditLinksInMessage);
  window.convertTaskLinksInMessage(results);window.convertTaskEditLinksInMessage(results);
  const resultLinks=results.querySelectorAll('a');
  assert(resultLinks.length===2,'task result links missing');
@@ -175,9 +191,10 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  assert(chainModels.value==='' && chainForm.elements.chain_child_model.value==='','chain editor restored stale values');
  document.getElementById('task-chain-editor').close();
 
- assert(document.getElementById('task-thread-form-agent-id').value==='default','old server model was retained');
+ assert(document.getElementById('task-thread-form-agent-id').value==='old-server-model','missing same-server selection was silently replaced');
+ assert(document.getElementById('task-thread-form').dataset.destinationModelChoiceRequired==='true','missing model did not require a choice');
  const detailModelRow=document.querySelector('[data-detail-property="agent_id"]');
- assert(detailModelRow.dataset.value==='default','Details retained the old model');
+ assert(detailModelRow.dataset.value==='old-server-model' && detailModelRow.textContent.includes('Saved model unavailable'),'Details did not identify the unavailable model');
  const detailModels=document.querySelector('#task-property-picker [data-options="agent_id"]');
  assert(detailModels.querySelectorAll('button').length===2,'Details retained old server options');
  assert(detailModels.querySelector('[data-value="destination-model"]'),'destination model missing from Details');
@@ -186,8 +203,8 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  detailModels.querySelector('[data-value="destination-model"]').click();
  assert(document.getElementById('task-thread-form-agent-id').value==='destination-model','Details did not update composer model');
  assert(document.getElementById('task-thread-form-agent-select').dataset.currentValue==='destination-model','composer label retained old model');
+ assert(document.getElementById('task-thread-form').dataset.destinationModelsPending==='false','explicit choice did not unblock submission');
 
- window.fetch=originalModelFetch;
  await wait(()=>document.getElementById('new-task-project').value==='` + project.ID + `');
  assert(projectRow.querySelector('[data-property-label]').textContent.trim()==='Second browser project · Local','project label did not update: '+JSON.stringify(projectRow.querySelector('[data-property-label]').textContent));
  assert(new FormData(document.getElementById('task-thread-form')).get('destination_project')==='` + project.ID + `','destination not submitted');
@@ -246,6 +263,7 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  await new Promise(resolve=>setTimeout(resolve,80));
  assert(resumedRequests.length===1,'cancelled send resumed on later selection');
  draftForm.removeEventListener('htmx:beforeRequest',captureSend);
+ window.fetch=originalModelFetch;
 
  for (const scope of ['` + project.ID + `','__all_projects__']) {
   window.openVibelyNavigate('/tasks/` + task.ID + `?project_id='+scope);
@@ -277,6 +295,20 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
 			case startTaskScope <- r.URL.Query().Get("project_id"):
 			default:
 				t.Error("unexpected additional Start Task request")
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.URL.Path == "/browser-rename" {
+			current, err := stores.Tasks.GetByID(r.Context(), task.ID)
+			if err != nil || current == nil {
+				http.Error(w, "task lookup failed", http.StatusInternalServerError)
+				return
+			}
+			current.Title += " renamed"
+			if err := stores.Tasks.Update(r.Context(), current); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
 			}
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -313,13 +345,13 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
 			defer stopHandlerBrowserProcess(t, cmd)
 			select {
 			case outcome := <-result:
+				require.Equal(t, "pass", outcome)
 				select {
 				case scope := <-startTaskScope:
 					require.Equal(t, "__all_projects__", scope, "Start Task lost scope")
 				default:
 					t.Fatal("Start Task did not send the expected category PATCH")
 				}
-				require.Equal(t, "pass", outcome)
 			case <-time.After(50 * time.Second):
 				t.Fatal("browser timed out")
 			}

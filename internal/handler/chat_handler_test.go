@@ -766,8 +766,8 @@ func TestHandler_ChatSend_NoModelsConfiguredHTMX(t *testing.T) {
 	if !strings.Contains(hxTrigger, noModelsConfiguredLinkURL) {
 		t.Fatalf("expected HX-Trigger to contain models link URL %q, got %q", noModelsConfiguredLinkURL, hxTrigger)
 	}
-	if !strings.Contains(hxTrigger, `"click_url":"/models"`) {
-		t.Fatalf("expected toast body to open Models, got %q", hxTrigger)
+	if !strings.Contains(hxTrigger, `"click_url":"/providers"`) {
+		t.Fatalf("expected toast body to open Providers, got %q", hxTrigger)
 	}
 	if !strings.Contains(hxTrigger, noModelsConfiguredLinkText) {
 		t.Fatalf("expected HX-Trigger to contain models link text %q, got %q", noModelsConfiguredLinkText, hxTrigger)
@@ -5465,4 +5465,70 @@ func TestHandler_ClearChatDesktopRestoresDestinationAwareDraft(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestTaskThreadQueuedSteerAfterWorkerCapacityWait(t *testing.T) {
+	h, e, configs := setupTestHandler(t)
+	ctx := t.Context()
+	h.workerSvc.Resize(1)
+	project := createProject(t, h, "Worker wait")
+	h.workerSvc.SetProjectRepo(h.projectRepo)
+	agent := createAgent(t, configs, func(a *models.LLMConfig) { a.Provider = models.ProviderTest })
+	h.workerSvc.SetLLMConfigRepo(h.llmConfigRepo)
+	task := &models.Task{ProjectID: project.ID, Title: "Waiting follow-up", Status: models.StatusCompleted, Category: models.CategoryCompleted, AgentID: &agent.ID}
+	require.NoError(t, h.taskRepo.Create(ctx, task))
+	h.broadcaster = events.NewBroadcaster()
+	sub, err := h.broadcaster.Subscribe()
+	require.NoError(t, err)
+	defer h.broadcaster.Unsubscribe(sub)
+	running := make(chan string, 1)
+	finish := make(chan struct{})
+	defer close(finish)
+	h.llmSvc.SetLLMCaller(llmCallerFunc(func(ctx context.Context, _ string, _ []models.Attachment, _ models.LLMConfig, id string, _ string) (string, string, int, error) {
+		select {
+		case running <- id:
+		default:
+		}
+		select {
+		case <-finish:
+		case <-ctx.Done():
+		}
+		return "done", "", 1, nil
+	}))
+	require.True(t, h.workerSvc.TryAcquireProjectSlot(project.ID))
+	release := sync.OnceFunc(func() { h.workerSvc.ReleaseProjectSlot(project.ID) })
+	defer release()
+	endpoint := "/tasks/" + task.ID + "/thread"
+	assertCode(t, postForm(e, endpoint, url.Values{"message": {"first"}}), http.StatusOK)
+	assertCode(t, postForm(e, endpoint, url.Values{"message": {"next"}}), http.StatusOK)
+	rows, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Empty(t, rows[0].RunExecutionID)
+	release()
+	var execID string
+	select {
+	case execID = <-running:
+	case <-time.After(5 * time.Second):
+		t.Fatal("follow-up did not start")
+	}
+	stored, err := h.threadInputRepo.GetByID(ctx, rows[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, execID, stored.RunExecutionID)
+	for {
+		select {
+		case ev := <-sub:
+			if ev.Type != events.TaskThreadExecutionRunning {
+				continue
+			}
+			require.Equal(t, task.ID, ev.TaskID)
+			require.Equal(t, execID, ev.ExecID)
+		case <-time.After(time.Second):
+			t.Fatal("missing running event")
+		}
+		break
+	}
+	rec := postForm(e, endpoint+"/queued/"+stored.ID+"/steer?expected_turn_id="+execID, nil)
+	assertCode(t, rec, http.StatusOK)
+	require.Contains(t, rec.Body.String(), `data-input-mode="steering"`)
 }

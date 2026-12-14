@@ -519,6 +519,8 @@ func (h *Handler) removeTaskAttachmentFileIfUnreferenced(ctx context.Context, ta
 	}
 	if err := taskAttachmentRemove(filePath); err != nil {
 		applog.Infof("[handler] %s error deleting file=%s: %v (continuing)", logScope, filePath, err)
+	} else {
+		filecontent.RemoveVideoThumbnail(filePath)
 	}
 }
 
@@ -591,7 +593,7 @@ func (h *Handler) DownloadTaskAttachment(c echo.Context) error {
 	}
 	c.Response().Header().Set("X-Content-Type-Options", "nosniff")
 	c.Response().Header().Set("Content-Security-Policy", "sandbox")
-	return serveFile(c, h.sourceFor(fileKindAttachment, attachment.ID, projectID, attachment.FilePath), attachment.FileName)
+	return h.serveStoredFile(c, fileReadArgs{Kind: fileKindAttachment, ID: attachment.ID, ProjectID: projectID}, storedFile{path: attachment.FilePath, name: attachment.FileName, media: attachment.MediaType, task: attachment.TaskID})
 }
 
 // saveDeferredTaskUploads publishes draft files before returning a non-running task.

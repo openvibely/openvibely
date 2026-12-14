@@ -80,6 +80,11 @@ templ TaskListPanelContentWithProjects(projectID string, groups []TaskListGroup,
 		<div class="task-list-empty">No tasks yet.</div>
 	}
 	for _, group := range groups {
+        @taskListGroup(projectID,group,names,menus,false)
+    }
+}
+
+templ taskListGroup(projectID string, group TaskListGroup, names map[string]string, menus []map[string]templ.Component, prototype bool) {
 		<details class="task-list-group" open?={ group.Label == "Active" || group.Label == "Completed" } data-task-list-group={ group.Label } data-task-list-project-scope={ projectID }>
 			<summary>
 				<span class="task-list-group-label">{ group.Label }</span>
@@ -89,6 +94,21 @@ templ TaskListPanelContentWithProjects(projectID string, groups []TaskListGroup,
 			<div class="task-list-scroll-wrap">
             <div class="task-list-rows">
 			for i, task := range group.Tasks {
+                @taskListEntry(projectID, task, i, names, menus)
+			}
+            </div>
+            <div class="task-list-scroll-rail" aria-hidden="true"><div class="task-list-scroll-thumb"></div></div>
+            </div>
+			if prototype || len(group.Tasks) > 3 {
+				<button type="button" class="task-list-more" data-task-list-more={ strconv.Itoa(len(group.Tasks)) }>Show more</button>
+                <button type="button" class="task-list-browse-controls task-list-done">
+                    <span>Show less</span>
+                </button>
+			}
+		</details>
+}
+
+templ taskListEntry(projectID string, task models.Task, i int, names map[string]string, menus []map[string]templ.Component) {
 				<a
 					class="task-list-row"
 					data-task-list-row={ task.ID }
@@ -101,6 +121,7 @@ templ TaskListPanelContentWithProjects(projectID string, groups []TaskListGroup,
 					data-task-list-age={ taskListAge(task.UpdatedAt) }
 					href={ templ.SafeURL(taskListRowURL(projectID, task)) }
 					hx-get={ taskListRowURL(projectID, task) }
+                    hx-sync="this:replace"
 					hx-target="#main-content"
 					hx-swap="innerHTML"
 					hx-push-url="true"
@@ -124,21 +145,10 @@ templ TaskListPanelContentWithProjects(projectID string, groups []TaskListGroup,
                         @menus[0][task.ID]
                     }
                 </template>
-			}
-            </div>
-            <div class="task-list-scroll-rail" aria-hidden="true"><div class="task-list-scroll-thumb"></div></div>
-            </div>
-			if len(group.Tasks) > 3 {
-				<button type="button" class="task-list-more" data-task-list-more={ strconv.Itoa(len(group.Tasks)) }>Show more</button>
-                <button type="button" class="task-list-browse-controls task-list-done">
-                    <span>Show less</span>
-                </button>
-			}
-		</details>
-	}
 }
 
 templ TaskListPanel(currentProjectID string) {
+    @liveTaskTemplates()
 	<aside id="task-list-panel" aria-label="Tasks">
         <div class="task-list-search-slot">
         <div class="task-list-search kanban-search" data-open="false">
@@ -151,10 +161,11 @@ templ TaskListPanel(currentProjectID string) {
 		<nav id="appearance-settings-nav" aria-label="Settings">
 			@SettingsLinks(currentProjectID)
 		</nav>
+        <template id="completed-task-icon">@taskstate.Icon(models.Task{Status: models.StatusCompleted})</template>
 		<div
 			id="task-list-groups"
 			hx-get={ fmt.Sprintf("/tasks/sidebar?project_id=%s", currentProjectID) }
-			hx-trigger="load, taskListRefresh from:body"
+			hx-trigger="taskListRefresh from:body"
 			hx-swap="innerHTML"
 			hx-sync="this:queue last"
 			hx-push-url="false"
@@ -202,17 +213,29 @@ templ TaskListPanel(currentProjectID string) {
             var root = document.documentElement;
             var inSettings = false;
             var retainedWorkspace = null;
-            var retainedScopeStale = false;
             var settingsPane = null;
-            var restoringWorkspace = false;
+            var savedWorkspaceURL = null;
             var retainedScroll = [];
+            var retainedBoardSearch = null;
             var taskView = null;
             var settingsRequest = null;
             function isSettingsURL(value) {
                 var path = new URL(value, location.href).pathname;
-                return /^\/(servers|themes|shortcuts|models|agents|skills|channels|organization|workers|settings\/workers|settings\/computer|settings\/updates|settings\/plugin-pages)(\/|$)/.test(path);
+                return /^\/(servers|themes|shortcuts|models|providers|agents|skills|channels|organization|workers|settings\/workers|settings\/computer|settings\/updates|settings\/plugin-pages)(\/|$)/.test(path);
             }
             window.isSettingsWorkspaceURL = isSettingsURL;
+            // A failed Settings load replaced the workspace. Keep its return URL
+            // and let Back fetch it instead of retaining the error screen.
+            function hasSettingsError(main) {
+                var error = (settingsPane || main)?.querySelector(':scope > [data-page-load-error]');
+                return !!error && isSettingsURL(error.dataset.pageLoadError);
+            }
+            function failedWorkspaceReturn(main) {
+                return savedWorkspaceURL && main.querySelector(':scope > [data-page-load-error]')?.dataset.pageLoadError === savedWorkspaceURL;
+            }
+            function showingSettings(main) {
+                return inSettings || hasSettingsError(main);
+            }
             // Keep the workspace connected: its drafts, live subscriptions and
             // virtual transcript remain owned by the original page.
             document.addEventListener('htmx:beforeSwap', function(event) {
@@ -220,7 +243,9 @@ templ TaskListPanel(currentProjectID string) {
                 if (!detail.shouldSwap || detail.target?.id !== 'main-content') return;
                 var url = detail.xhr?.responseURL;
                 if (!url || !isSettingsURL(url)) return;
-                var main = detail.target;
+                detail.target = settingsTarget(detail.target, url) || detail.target;
+            }, true);
+            function settingsTarget(main, url) {
                 var destinationProject = workspaceProject(url);
                 workspaceURL = workspaceURLs.get(destinationProject) || '/tasks?project_id=' + encodeURIComponent(destinationProject);
                 // A settings page reopened in another project must not retain
@@ -230,11 +255,8 @@ templ TaskListPanel(currentProjectID string) {
                 // retained Settings content reloads the frame, and disabling a
                 // page revokes that capability. Return through a fresh request.
                 if (!settingsPane && main.querySelector('#plugin-page-root')) return;
-                if (!settingsPane && inSettings) return;
+                if (!settingsPane && showingSettings(main)) return;
                 if (!settingsPane) {
-                    retainedScroll = [main].concat(Array.from(main.querySelectorAll('*'))).filter(function(el) {
-                        return el.scrollTop || el.scrollLeft;
-                    }).map(function(el) { return {el:el, top:el.scrollTop, left:el.scrollLeft}; });
                     retainedWorkspace = document.createElement('div');
                     retainedWorkspace.id = 'settings-retained-workspace';
                     retainedWorkspace.hidden = true;
@@ -247,46 +269,81 @@ templ TaskListPanel(currentProjectID string) {
                     main.appendChild(settingsPane);
                 }
                 main.classList.remove('htmx-swapping', 'htmx-settling');
-                detail.target = settingsPane;
-            }, true);
-            window.restoreSettingsWorkspace = function(push) {
-                if (!retainedWorkspace || !settingsPane) return false;
+                return settingsPane;
+            }
+            function restoreWorkspaceScroll(main, positions, generation) {
+                positions.forEach(function(position) {
+                    var el = document.getElementById(position.id);
+                    if (!el || !main.contains(el)) return;
+                    if (el.id === 'tab-changes' && el.querySelector('#changes-content [hx-trigger="load"]')) {
+                        // The task shell arrives before the diff. Restore once the
+                        // viewer has initialized its lazy file and line anchors.
+                        el.addEventListener('htmx:afterSettle', function() {
+                            // The viewer initializes in a body-level settle listener.
+                            requestAnimationFrame(function() {
+                                if (generation !== window.openVibelyNavigationGeneration() || !el.offsetHeight) return;
+                                el.scrollTop = position.top;
+                                el.scrollLeft = position.left;
+                                if (position.diff?.anchor) window._restoreDiffScroll?.(position.diff, true);
+                            });
+                        }, {once:true});
+                        return;
+                    }
+                    el.scrollTop = position.top;
+                    el.scrollLeft = position.left;
+                });
+            }
+            function hasWorkspaceDraft(workspace) {
+                // New Task owns unsent properties outside the composer as well as files.
+                if (workspace?.querySelector('#task-detail-content[data-task-id=""] [data-new-task-transcript]')) return true;
+                // Keep the draft on its original diff line until the reviewer saves or cancels.
+                if (workspace?.querySelector('#changes-content .review-comment-form')) return true;
+                var builder = workspace?.querySelector('#automation-builder');
+                return builder && (builder.hasAttribute('data-new-automation') || builder.hasUnsavedAutomationChanges?.());
+            }
+            // A draft cannot be reconstructed from its GET URL.
+            // Restore the live editor only when returning to its exact workspace.
+            function reloadWorkspace(url, push) {
                 if (settingsRequest && settingsRequest.readyState !== 4) settingsRequest.abort();
                 settingsRequest = null;
-                if (retainedScopeStale) {
-                    var source = document.createElement('a');
-                    source.hidden = true;
-                    source.setAttribute('hx-push-url', push ? workspaceURL : 'false');
-                    source.dataset.workspaceHistoryNavigation = 'true';
-                    document.body.appendChild(source);
-                    htmx.ajax('GET', workspaceURL, {source:source, target:'#main-content', swap:'innerHTML'}).finally(function() {
-                        source.remove();
-                    }).catch(function() {});
+                var sameWorkspace = savedWorkspaceURL === new URL(url, location.href).href;
+                if (sameWorkspace && hasWorkspaceDraft(retainedWorkspace)) {
+                    var main = document.getElementById('main-content');
+                    if (push) commitURL(url);
+                    htmx.swap(settingsPane, '', {swapStyle:'innerHTML', settleDelay:0});
+                    settingsPane.remove();
+                    retainedWorkspace.replaceWith(...retainedWorkspace.childNodes);
+                    retainedWorkspace = null;
+                    settingsPane = null;
+                    savedWorkspaceURL = null;
+                    window.syncAppearanceSettings();
+                    restoreWorkspaceScroll(main, retainedScroll, window.openVibelyNavigationGeneration());
+                    retainedScroll = [];
+                    window.syncOpenVibelyPageTitle?.(main);
+                    document.dispatchEvent(new CustomEvent('openvibely:workspace-restored'));
+                    window.dispatchEvent(new Event('resize'));
+                    document.body.dispatchEvent(new CustomEvent('htmx:afterSettle', {bubbles:true, detail:{target:main, elt:main}}));
                     return true;
                 }
-                var main = document.getElementById('main-content');
-                if (push) window.workspaceNavigation.commit(workspaceURL);
-                // HTMX owns cleanup for the outgoing Settings content only.
-                restoringWorkspace = true;
-                htmx.swap(settingsPane, '', {swapStyle: 'innerHTML', settleDelay: 0});
-                settingsPane.remove();
-                while (retainedWorkspace.firstChild) main.insertBefore(retainedWorkspace.firstChild, retainedWorkspace);
-                retainedWorkspace.remove();
-                retainedWorkspace = null;
-                settingsPane = null;
-                restoringWorkspace = false;
-                window.syncAppearanceSettings();
-                retainedScroll.forEach(function(position) {
-                    if (position.el.isConnected) {
-                        position.el.scrollTop = position.top;
-                        position.el.scrollLeft = position.left;
-                    }
-                });
-                retainedScroll = [];
-                window.dispatchEvent(new Event('resize'));
-                document.body.dispatchEvent(new CustomEvent('htmx:afterSettle', {bubbles:true, detail:{target:main, elt:main}}));
+                var source = document.createElement('a');
+                source.hidden = true;
+                source.setAttribute('hx-push-url', push ? url : 'false');
+                source.dataset.workspaceHistoryNavigation = 'true';
+                source.dataset.settingsReturn = 'true';
+                document.body.appendChild(source);
+                var positions = sameWorkspace ? retainedScroll : [];
+                var boardSearch = sameWorkspace ? retainedBoardSearch : null;
+                var request = htmx.ajax('GET', url, {source:source, target:'#main-content', swap:'innerHTML'});
+                var generation = window.openVibelyNavigationGeneration();
+                request.then(function() {
+                    if (generation !== window.openVibelyNavigationGeneration() || retainedWorkspace) return;
+                    var main = document.getElementById('main-content');
+                    if (main.querySelector('[data-page-load-error]')) return;
+                    restoreWorkspaceScroll(main, positions, generation);
+                    document.dispatchEvent(new CustomEvent('openvibely:workspace-restored', {detail:{boardSearch:boardSearch}}));
+                }).finally(function() { source.remove(); }).catch(function() {});
                 return true;
-            };
+            }
             // One history owner for mounted workspace views. Page-specific
             // controllers register how to display their local view, not another
             // popstate listener. Other destinations retain normal HTMX navigation.
@@ -304,26 +361,44 @@ templ TaskListPanel(currentProjectID string) {
                     source.setAttribute('hx-replace-url', 'false');
                     source.dataset.workspaceHistoryNavigation = push ? 'false' : 'true';
                     document.body.appendChild(source);
-                    htmx.ajax('GET', next.pathname + next.search, {source:source, target:'#main-content', swap:'innerHTML'}).finally(function() {
+                    htmx.ajax('GET', next.pathname + next.search + next.hash, {source:source, target:'#main-content', swap:'innerHTML'}).finally(function() {
                         source.remove();
                     }).catch(function() {});
                     return true;
                 }
                 var localTask = taskView && taskView.matches(next);
                 var stored = new URL(workspaceURL, location.href);
-                var retained = retainedWorkspace && (localTask || next.href === stored.href);
-                if (!retained && (!localTask || retainedWorkspace)) return false;
+                // A failed Settings entry can replace the live workspace before
+                // Retry succeeds. Its saved state still belongs to the original URL.
+                var savedReturn = savedWorkspaceURL === next.href && showingSettings(document.getElementById('main-content'));
+                var returning = next.href === stored.href && (retainedWorkspace || savedReturn);
+                if (returning || (retainedWorkspace && localTask)) return reloadWorkspace(next.pathname + next.search + next.hash, push);
+                if (!localTask) return false;
                 if (settingsRequest && settingsRequest.readyState !== 4) settingsRequest.abort();
-                if (retained && retainedScopeStale) return window.restoreSettingsWorkspace(push);
                 if (push) commitURL(next.href);
-                if (retained) window.restoreSettingsWorkspace(false);
-                if (localTask) taskView.show(next);
+                taskView.show(next);
                 if (window.syncAppearanceSettings) window.syncAppearanceSettings();
                 if (window.syncOpenVibelyPageTitle) window.syncOpenVibelyPageTitle(document.getElementById('main-content'));
                 return true;
             }
             window.workspaceNavigation = {
                 navigate: navigateWorkspace,
+                // Keep the draft mounted even if opening Settings fails.
+                settingsErrorTarget: function(main, url) {
+                    if (isSettingsURL(url) && hasWorkspaceDraft(main)) return settingsTarget(main, url);
+                },
+                forgetDeletedTask: function(id) {
+                    function matches(url) {
+                        return new URL(url, location.href).pathname === '/tasks/' + encodeURIComponent(id);
+                    }
+                    for (const [project, url] of workspaceURLs) {
+                        if (matches(url)) workspaceURLs.delete(project);
+                    }
+                    if (!matches(workspaceURL)) return;
+                    workspaceURL = '/tasks?project_id=' + encodeURIComponent(workspaceProject(workspaceURL));
+                    savedWorkspaceURL = null;
+                    if (settingsPane) window.syncAppearanceSettings();
+                },
                 back: function() { return retainedWorkspace ? navigateWorkspace(workspaceURL, true) : false; },
                 commit: commitURL,
                 registerTask: function(view) {
@@ -348,8 +423,6 @@ templ TaskListPanel(currentProjectID string) {
             }, true);
             document.addEventListener('htmx:beforeCleanupElement', function(event) {
                 if (event.detail.elt === retainedWorkspace) {
-                    retainedScroll = [];
-                    retainedScopeStale = false;
                     retainedWorkspace = null;
                     settingsPane = null;
                 }
@@ -358,7 +431,7 @@ templ TaskListPanel(currentProjectID string) {
             var inContextSidebar = false;
             var contextChanges = null;
             var wasCollapsed = false;
-            var workspaceURL = /^\/(servers|themes|shortcuts|models|agents|skills|channels|organization|workers|settings\/workers|settings\/computer|settings\/updates|settings\/plugin-pages)(\/|$)/.test(location.pathname) ? '/tasks' + location.search : location.pathname + location.search + location.hash;
+            var workspaceURL = /^\/(servers|themes|shortcuts|models|providers|agents|skills|channels|organization|workers|settings\/workers|settings\/computer|settings\/updates|settings\/plugin-pages)(\/|$)/.test(location.pathname) ? '/tasks' + location.search : location.pathname + location.search + location.hash;
             var workspaceURLs = new Map();
             function workspaceProject(value) {
                 return new URL(value, location.href).searchParams.get('project_id') || (document.getElementById('project-selector') || {}).value || '';
@@ -368,9 +441,25 @@ templ TaskListPanel(currentProjectID string) {
             // Update ownership only when content actually swaps or is restored.
             var mountedProject = workspaceProject(document.getElementById('task-list-groups').getAttribute('hx-get'));
             document.addEventListener('htmx:afterSwap', function(event) {
-                if (event.detail.target?.id !== 'main-content') return;
+                // Direct htmx.swap on connection errors has no request metadata.
+                var main = event.detail.target || event.target;
+                if (main?.id !== 'main-content') return;
                 var url = event.detail.xhr?.responseURL || (window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href);
                 mountedProject = workspaceProject(url);
+                // History can revisit Settings from a failed return without clicking Retry.
+                if (isSettingsURL(url) || failedWorkspaceReturn(main)) return;
+                var positions = retainedScroll;
+                var boardSearch = retainedBoardSearch;
+                savedWorkspaceURL = null;
+                retainedScroll = [];
+                retainedBoardSearch = null;
+                // Direct retries bypass reloadWorkspace's completion handler.
+                if (event.detail.xhr?._workspaceRetry) {
+                    restoreWorkspaceScroll(main, positions, window.openVibelyNavigationGeneration());
+                    if (boardSearch && main.querySelector('#tasks-page')) {
+                        document.dispatchEvent(new CustomEvent('openvibely:workspace-restored', {detail:{boardSearch:boardSearch}}));
+                    }
+                }
             });
             document.addEventListener('htmx:historyRestore', function() {
                 mountedProject = workspaceProject(location.href);
@@ -380,7 +469,6 @@ templ TaskListPanel(currentProjectID string) {
                 var url = new URL(workspaceURL, location.href);
                 // Keep item pages bound to their owner. Lists follow the grouped tab.
                 if (['/tasks', '/analytics', '/automations'].includes(url.pathname)) {
-                    if (retainedWorkspace && url.searchParams.get('project_id') !== next && url.pathname !== '/tasks') retainedScopeStale = true;
                     url.searchParams.set('project_id', next);
                     workspaceURL = url.pathname + url.search + url.hash;
                     workspaceURLs.set(next, workspaceURL);
@@ -401,11 +489,29 @@ templ TaskListPanel(currentProjectID string) {
             // Capture the outgoing workspace before cached thread navigation can
             // synchronously swap the DOM and change inSettings during this event.
             document.addEventListener('htmx:beforeRequest', function(e) {
+                if (e.detail.target?.id === 'main-content' && failedWorkspaceReturn(e.detail.target) && e.detail.elt?.closest('[data-page-load-error]')) {
+                    e.detail.xhr._workspaceRetry = true;
+                }
                 if (e.detail.target?.id === 'main-content' && isSettingsURL(e.detail.requestConfig?.path || location.href)) settingsRequest = e.detail.xhr;
-                if (e.detail.target && e.detail.target.id === 'main-content' && !inSettings) {
+                if (e.detail.target && e.detail.target.id === 'main-content' && !showingSettings(e.detail.target)) {
                     if (e.detail.elt?.dataset.workspaceHistoryNavigation !== 'true') {
                         workspaceURL = location.pathname + location.search + location.hash;
                         workspaceURLs.set(workspaceProject(workspaceURL), workspaceURL);
+                    }
+                    // The page loader hides the workspace before the swap, so
+                    // read the scroll offsets while the task is still visible.
+                    if (settingsRequest === e.detail.xhr && !settingsPane && !failedWorkspaceReturn(e.detail.target)) {
+                        savedWorkspaceURL = new URL(workspaceURL, location.href).href;
+                        var boardProject = e.detail.target.querySelector('#tasks-page')?.dataset.projectId;
+                        var query = e.detail.target.querySelector('[data-kanban-search-input]')?.value;
+                        retainedBoardSearch = boardProject && query?.trim() ? {projectID:boardProject, query:query} : null;
+                        retainedScroll = Array.from(e.detail.target.querySelectorAll('[id]')).filter(function(el) {
+                            return el.scrollTop || el.scrollLeft;
+                        }).map(function(el) {
+                            var position = {id:el.id, top:el.scrollTop, left:el.scrollLeft};
+                            if (el.id === 'tab-changes') position.diff = window._captureDiffScroll?.();
+                            return position;
+                        });
                     }
                     workspaceScroll = document.getElementById('main-content').scrollTop;
                     boardScroll.clear();
@@ -441,19 +547,20 @@ templ TaskListPanel(currentProjectID string) {
             }
             var lastSettingsVisit = '';
             window.syncAppearanceSettings = function() {
-                if (restoringWorkspace) return;
                 var appearance = !!document.getElementById('themes-container');
                 var workers = !!document.getElementById('worker-settings-content');
                 var changes = document.getElementById('tab-changes');
                 var reviewing = !settingsPane && !!changes && !changes.classList.contains('hidden');
                 root.classList.toggle('changes-explorer-active', reviewing);
                 if (window.syncChangesExplorer) window.syncChangesExplorer(reviewing);
-                var settings = appearance || workers || !!document.querySelector('#main-content #servers-container, #main-content #shortcuts-container, #main-content #models-container, #main-content #agents-container, #main-content #skills-container, #main-content #channels-container, #main-content #organization-container, #main-content #plugin-settings, #main-content #computer-settings-content, #main-content #update-settings-content');
+                var loadedSettings = appearance || workers || !!document.querySelector('#main-content #servers-container, #main-content #shortcuts-container, #main-content #providers-container, #main-content #agents-container, #main-content #skills-container, #main-content #channels-container, #main-content #organization-container, #main-content #plugin-settings, #main-content #computer-settings-content, #main-content #update-settings-content');
                 // Polling fragments also settle here. Only a change of destination
                 // may replace the preference shared with other browser tabs.
-                var settingsVisit = settings ? location.pathname + location.search + location.hash : '';
-                syncSettingsEntry(settings && settingsVisit !== lastSettingsVisit);
+                var settingsVisit = loadedSettings ? location.pathname + location.search + location.hash : '';
+                syncSettingsEntry(loadedSettings && settingsVisit !== lastSettingsVisit);
                 lastSettingsVisit = settingsVisit;
+                // Keep Settings navigation available without remembering a failed section.
+                var settings = loadedSettings || hasSettingsError(document.getElementById('main-content'));
                 var active = reviewing || settings;
                 if (active && !inContextSidebar) {
                     wasCollapsed = root.classList.contains('task-list-collapsed');
@@ -677,7 +784,10 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 layoutTaskPreviews();
 			}
 			function syncActiveRow() {
-				var m = window.location.pathname.match(/^\/tasks\/([^/]+)$/);
+				// Selection follows navigation intent even while uncached content loads.
+                var selectionURL = window.openVibelyNavigationSelectionURL?.();
+                var displayedURL = new URL(selectionURL || (window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href));
+				var m = displayedURL.pathname.match(/^\/tasks\/([^/]+)$/);
 				var id = m ? m[1] : '';
 				groups.querySelectorAll('[data-task-list-row]').forEach(function(row) {
 					if (row.getAttribute('data-task-list-row') === id) row.setAttribute('aria-current', 'page');
@@ -694,7 +804,6 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				e.preventDefault();
 				setCollapsed(!root.classList.contains('task-list-collapsed'));
 			});
-            var taskListNavigating = false;
             var taskListApple = /Mac|iPhone|iPad/.test(navigator.platform);
             groups.setAttribute('aria-keyshortcuts', taskListApple ? 'Meta+Shift+ArrowUp Meta+Shift+ArrowDown' : 'Control+Shift+ArrowUp Control+Shift+ArrowDown');
             document.addEventListener('keydown', async function(event) {
@@ -710,23 +819,28 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 });
                 if (!rows.length) return;
                 event.preventDefault();
-                if (taskListNavigating) return;
-                var displayedURL = new URL(window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href, location.href);
+                var selectionURL = window.openVibelyNavigationSelectionURL?.();
+                var displayedURL = new URL(selectionURL || (window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href), location.href);
                 var index = rows.findIndex(function(row) { return new URL(row.href).pathname === displayedURL.pathname; });
                 var next = index < 0 ? (event.code === 'ArrowDown' ? 0 : rows.length - 1) : index + (event.code === 'ArrowDown' ? 1 : -1);
                 if (next < 0 || next >= rows.length) return;
                 var builder = document.querySelector('[data-automation-yaml-builder]');
                 if (builder && builder.hasUnsavedAutomationChanges && builder.hasUnsavedAutomationChanges() &&
                     !window.confirm('Discard unsaved automation changes and leave this page?')) return;
-                taskListNavigating = true;
+                var generation = window.openVibelyNavigationGeneration();
                 try {
-                    await window.openVibelyNavigate(rows[next].href);
+                    var navigation = window.openVibelyNavigate(rows[next].href);
+                    // The shared owner includes clicks and history navigation, so
+                    // their cancellations cannot report a stale keyboard error.
+                    generation = window.openVibelyNavigationGeneration();
+                    await navigation;
+                    if (generation !== window.openVibelyNavigationGeneration()) return;
                     syncActiveRow();
                     var selected = groups.querySelector('[aria-current="page"]');
                     if (selected) window.openVibelyScrollIntoPanel(selected);
                 } catch (_) {
-                    if (window.showToast) window.showToast('Could not open task', 'error');
-                } finally { taskListNavigating = false; }
+                    if (generation === window.openVibelyNavigationGeneration() && window.showToast) window.showToast('Could not open task', 'error');
+                }
             });
 			searchInput.addEventListener('input', applySidebarSearch);
 			searchInput.addEventListener('keydown', function(e) { if (e.key === 'Escape') { e.preventDefault(); openSearch(false, true); document.getElementById('task-list-search-toggle').focus(); } });
@@ -907,7 +1021,8 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				}
 				var meta = document.createElement('div'); meta.className = 'task-list-hovercard-meta';
 				var state = icon ? (icon.getAttribute('aria-label') || '').replace(/^Task state:\s*/, '') : '';
-				meta.textContent = (state ? state + ' · ' : '') + 'Updated ' + (row.getAttribute('data-task-list-age') || '') + (row.getAttribute('data-task-list-age') === 'now' ? '' : ' ago');
+				const age = row.dataset.taskUpdated ? window.openVibelyTasks.age(Number(row.dataset.taskUpdated)) : row.dataset.taskListAge;
+                meta.textContent = (state ? state + ' · ' : '') + 'Updated ' + (age || '') + (age === 'now' ? '' : ' ago');
 				hoverCard.appendChild(meta);
 				hoverCard.hidden = false;
 				var r = row.getBoundingClientRect(), panelRect = panel.getBoundingClientRect();
@@ -915,6 +1030,12 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				hoverCard.style.left = Math.round(panelRect.right + 8) + 'px';
 				hoverCard.style.top = Math.round(top) + 'px';
 			}
+            window.addEventListener('task-list-titles-changed', function() {
+                if (searchMode === 'tasks' && searchInput.value.trim()) filter();
+                if (!hoverRow || hoverCard.hidden) return;
+                if (hoverRow.hidden || !hoverRow.isConnected) hideHoverCard();
+                else showHoverCard(hoverRow);
+            });
 			groups.addEventListener('mouseover', function(e) {
                 if (window.isDragging) { hideHoverCard(); return; }
 				var row = e.target.closest('[data-task-list-row]');
@@ -1143,6 +1264,27 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 else if (restoreFocus && contextRow && contextRow.isConnected) contextRow.focus({preventScroll: true});
                 flushDeferredRefresh();
             }
+            function scopeTaskMenuLinks(menu) {
+                if (window.openVibelyIsAggregateProject(currentProjectID())) {
+                    menu.querySelectorAll('a[hx-get]').forEach(function(link) {
+                        var url = link.getAttribute('hx-get') + '&project_id=' + encodeURIComponent(currentProjectID());
+                        link.setAttribute('hx-get', url); link.setAttribute('href', url);
+                    });
+                }
+            }
+            function showCompletedTaskMenu(menu) {
+                const template = menu?.querySelector('template[data-task-list-edit]');
+                if (!template) return;
+                const cancel = template.closest('li');
+                const edit = template.content.firstElementChild.cloneNode(true);
+                const focused = cancel.contains(document.activeElement);
+                cancel.replaceWith(edit);
+                if (menu === contextMenu) {
+                    scopeTaskMenuLinks(edit);
+                    htmx.process(edit);
+                    if (focused) edit.querySelector('a').focus({preventScroll:true});
+                }
+            }
             function openTaskContextMenu(row, x, y) {
                 var template = row.nextElementSibling;
                 if (!template || !template.matches('[data-task-list-menu]')) return;
@@ -1154,12 +1296,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 menu.replaceChildren(template.content.cloneNode(true));
                 // Keep ownership explicit even when browsing All projects or another task.
                 contextMenu.setAttribute('hx-vals', JSON.stringify({project_id: row.dataset.taskOwnerProject}));
-                if (window.openVibelyIsAggregateProject(currentProjectID())) {
-                    menu.querySelectorAll('a[hx-get]').forEach(function(link) {
-                        var url = link.getAttribute('hx-get') + '&project_id=' + encodeURIComponent(currentProjectID());
-                        link.setAttribute('hx-get', url); link.setAttribute('href', url);
-                    });
-                }
+                scopeTaskMenuLinks(menu);
                 contextMenu.dataset.contextX = x;
                 contextMenu.dataset.contextY = y;
                 htmx.process(contextMenu);
@@ -1207,7 +1344,10 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
             });
             groups.addEventListener('scroll', function() { closeTaskContextMenu(false); }, true);
             window.addEventListener('resize', function() { closeTaskContextMenu(false); });
-            window.addEventListener('task-list-action-finished', function() { closeTaskContextMenu(true); refreshSoon(0); });
+            window.addEventListener('task-list-action-finished', function(event) {
+                closeTaskContextMenu(true);
+                if (!event.detail?.liveMerge) refreshSoon(0);
+            });
             contextMenu.addEventListener('htmx:afterRequest', function(event) {
                 closeTaskContextMenu(true); refreshSoon(0);
             });
@@ -1216,7 +1356,42 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
             });
 
 			var refreshTimer = null, refreshAt = 0;
-			function refreshSoon(delay) {
+			function renderLiveList() {
+                const state = window.openVibelyTasks;
+                if (!state?.enabled || !state.sequence || state.scope !== currentProjectID()) return;
+                if (pressing || rowDrag || rowMovePending) { deferredRefresh = true; return; }
+                const openID = taskContextMenuOpen() && contextRow?.dataset.taskListRow;
+                const focus = document.activeElement?.closest('[data-task-list-row]')?.dataset.taskListRow;
+                groups.querySelectorAll('.task-list-group[data-browsing] .task-list-rows').forEach(rows => {
+                    browseScroll[taskListGroupKey(rows.closest('.task-list-group'))] = rows.scrollTop;
+                });
+                if (!state.render(groups, 'row')) return;
+                hideHoverCard();
+                restoreGroups(); filter(); syncActiveRow();
+                const row = id => groups.querySelector('[data-task-list-row="'+CSS.escape(id)+'"]');
+                if (focus) row(focus)?.focus({preventScroll:true});
+                if (openID && !groups.contains(contextRow)) {
+                    contextRow = row(openID);
+                    if (!contextRow) { closeTaskContextMenu(false); return; }
+                    contextMenu.__openVibelyMenuReturnFocus = contextRow;
+                    const menu = contextMenu.querySelector('ul');
+                    menu.replaceChildren(contextRow.nextElementSibling.content.cloneNode(true));
+                    scopeTaskMenuLinks(menu);
+                    htmx.process(menu);
+                    window.loadTaskCardMergeOptions(contextMenu, contextMenu.querySelector('[data-kanban-menu-trigger]'));
+                }
+            }
+            window.addEventListener('live-task-state', renderLiveList);
+            // An offline transport or a legacy server may never negotiate snapshots.
+            setTimeout(function() {
+                if (!window.openVibelyTasks?.enabled && !groups.children.length && groups.isConnected) refreshSoon(0);
+            }, window.openVibelyTasks ? 1200 : 0);
+            // A previous server version may not negotiate task_state.
+            groups.addEventListener('htmx:beforeRequest', event => {
+                if (event.detail.elt === groups && window.openVibelyTasks?.enabled) event.preventDefault();
+            });
+            function refreshSoon(delay) {
+                if (window.openVibelyTasks?.enabled) { renderLiveList(); return; }
 				var at = Date.now() + delay;
 				if (refreshTimer && refreshAt <= at) return;
 				clearTimeout(refreshTimer);
@@ -1227,10 +1402,12 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				var m = (groups.getAttribute('hx-get') || '').match(/project_id=([^&]+)/);
 				return m ? decodeURIComponent(m[1]) : '';
 			}
-            function applyTaskDeletion(data) {
+            function applyTaskDeletion(data, reconnectProject) {
                 if (!data || !data.task_id) return;
                 var id = data.task_id;
                 if (contextRow && contextRow.dataset.taskListRow === id) closeTaskContextMenu(false);
+                // Reconnect recovery already requests a fresh project snapshot.
+                if (!reconnectProject && !window.openVibelyTasks?.enabled) {
                 groups.querySelectorAll('[data-task-list-row]').forEach(function(row) {
                     if (row.dataset.taskListRow !== id) return;
                     var template = row.nextElementSibling;
@@ -1238,24 +1415,42 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                     row.remove();
                 });
                 lastListHTML = null;
+                listHTMLNormalized = false;
                 var card = document.getElementById('task-' + id);
                 if (card && card.closest('#kanban-board')) htmx.remove(card);
                 // Reconcile counts and empty groups without waiting for the live stream.
                 refreshSoon(0);
+                }
                 var cache = window.openVibelyThreadCache;
                 if (cache) cache.pages.forEach(function(page, key) {
                     if (page.threadKey === cache.threadKey(data.project_id, id)) cache.pages.delete(key);
                 });
+                window.workspaceNavigation.forgetDeletedTask(id);
                 var main = document.getElementById('main-content');
                 var detail = main && main.querySelector('#task-detail-content, #task-thread-view');
                 if (detail && detail.dataset.taskId === id) {
+                    var project = reconnectProject || currentProjectID() || data.project_id;
+                    var retained = detail.closest('#settings-retained-workspace');
+                    // Leave Settings and any in-flight navigation in control of the page.
+                    if (retained || window.openVibelyNavigationSelectionURL?.()) {
+                        if (retained) htmx.swap(retained, '', {swapStyle: 'innerHTML'});
+                        if (window._taskSSE?.command.task_id === id) window.openVibelyRetargetLiveEvents(project, '');
+                        return;
+                    }
+                    if (reconnectProject) {
+                        window.location.replace('/tasks?project_id=' + encodeURIComponent(project));
+                        return;
+                    }
                     // Clean up the deleted thread before navigation can cache it again.
                     htmx.swap(main, '<div class="p-6">This task has been deleted.</div>', {swapStyle: 'innerHTML'});
-                    window.openVibelyNavigate('/tasks?project_id=' + encodeURIComponent(currentProjectID() || data.project_id)).catch(function() {
+                    window.openVibelyNavigate('/tasks?project_id=' + encodeURIComponent(project)).catch(function() {
                         if (window.showToast) window.showToast('Task deleted. Unable to load the task list.', 'failed');
                     });
                 }
             }
+            window.workspaceNavigation.deletedOnReconnect = function(command) {
+                applyTaskDeletion({task_id: command.task_id, project_id: command.task_project_id}, command.project_id);
+            };
             document.body.addEventListener('taskDeleted', function(event) {
                 window.dispatchEvent(new CustomEvent('sse-task-event', {detail: event.detail}));
             });
@@ -1263,15 +1458,17 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 			window.addEventListener('sse-task-event', function(e) {
 				var data = e.detail || {};
                 if (data.type === 'task_deleted') { applyTaskDeletion(data); return; }
+                if (window.openVibelyTasks?.enabled) return;
 				if (listEvents.indexOf(data.type) === -1) return;
 				if (data.project_id && !window.openVibelyProjectInScope(data.project_id, currentProjectID())) return;
-				refreshSoon(300);
+				refreshSoon(data.task_moved ? 0 : 300);
 			});
-			window.addEventListener('sse-live-connected', function() { refreshSoon(300); });
+			window.addEventListener('sse-live-connected', function() { refreshSoon(groups.children.length ? 300 : 0); });
 
 			document.body.addEventListener('htmx:afterRequest', function(e) {
 				var cfg = e.detail && e.detail.requestConfig;
-				if (!cfg || !e.detail.successful || cfg.verb === 'get' || e.detail.target === groups) return;
+				if (window.openVibelyTasks?.enabled) return;
+                if (!cfg || !e.detail.successful || cfg.verb === 'get' || e.detail.target === groups) return;
 				if (!/^\/(tasks|thread-inputs|executions)\b/.test(cfg.path || '')) return;
 				refreshSoon(150);
 				setTimeout(function() { refreshSoon(0); }, 1500);
@@ -1279,6 +1476,62 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 
 			// Replacing a row between pointerdown and pointerup makes the browser drop the click.
 			var pressing = false, deferredRefresh = false, lastListHTML = null, focusedTaskRow = null;
+            var listHTMLNormalized = false;
+            function parseListHTML(html) {
+                const list = document.createElement('template');
+                list.innerHTML = html;
+                return list;
+            }
+            function setListIcon(container, taskID, {state, status}) {
+                const row = container.querySelector('[data-task-list-row="' + CSS.escape(taskID) + '"]');
+                if (!row) return false;
+                // A merge alone does not imply execution finished. Only correct a stale
+                // Running row when the owner explicitly confirmed completion.
+                const correctedRunning = status === 'completed' && row.dataset.taskStatus === 'running';
+                if (correctedRunning) {
+                    row.dataset.taskStatus = status;
+                    showCompletedTaskMenu(row.nextElementSibling?.content);
+                    if (row === contextRow && taskContextMenuOpen()) showCompletedTaskMenu(contextMenu);
+                }
+                if (row.dataset.taskStatus !== 'completed') return false;
+                const icon = row.querySelector('[data-task-state-icon]');
+                if (!icon || icon.dataset.taskState === state) return correctedRunning;
+                if (state === 'completed' && !correctedRunning && icon.dataset.taskState !== 'merged') return false;
+                if (container === groups && state === 'completed') delete row.dataset.taskMerge;
+                icon.replaceWith(document.getElementById(state + '-task-icon').content.cloneNode(true));
+                return true;
+            }
+            // Only protect responses already in flight. A later refresh can show new work.
+            const iconsDuringRefresh = new Map();
+            groups.addEventListener('htmx:beforeSend', function(event) {
+                if (event.detail.elt !== groups) return;
+                const xhr = event.detail.xhr;
+                iconsDuringRefresh.set(xhr, new Map());
+                xhr.addEventListener('loadend', () => iconsDuringRefresh.delete(xhr), {once:true});
+            });
+            function rememberListIcon(taskID, update) {
+                for (const icons of iconsDuringRefresh.values()) icons.set(taskID, update);
+                if (!lastListHTML) return;
+                // Mirror the live icon change without caching local search, focus or browsing state.
+                const list = parseListHTML(lastListHTML);
+                if (!setListIcon(list.content, taskID, update)) return;
+                lastListHTML = list.innerHTML;
+                listHTMLNormalized = true;
+            }
+            window.addEventListener('task-merged', function(event) {
+                if (window.openVibelyTasks?.enabled) return;
+                const {task_id: taskID, status} = event.detail;
+                const update = {state: 'merged', status};
+                setListIcon(groups, taskID, update);
+                rememberListIcon(taskID, update);
+            });
+            window.restorePendingTaskIcon = function(taskID) {
+                // The summary confirmed execution finished, even if an in-flight row still says Running.
+                const update = {state: 'completed', status: 'completed'};
+                if (setListIcon(groups, taskID, update) || iconsDuringRefresh.size) {
+                    rememberListIcon(taskID, update);
+                }
+            };
 			groups.addEventListener('pointerdown', function() { pressing = true; });
             function flushDeferredRefresh() {
                 if (!deferredRefresh || pressing || rowDrag || rowMovePending || taskContextMenuOpen()) return;
@@ -1300,13 +1553,27 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 			document.body.addEventListener('htmx:beforeSwap', function(e) {
 				// Actions also target the list with swap:none; only list refreshes carry list HTML.
 				if (e.detail.target !== groups || e.detail.elt !== groups) return;
+                if (window.openVibelyTasks?.enabled) { e.detail.shouldSwap = false; return; }
 				if (pressing || rowDrag || rowMovePending || taskContextMenuOpen()) { e.detail.shouldSwap = false; deferredRefresh = true; return; }
                 deferredRefresh = false;
-				if (e.detail.serverResponse === lastListHTML) { e.detail.shouldSwap = false; return; }
+                const icons = iconsDuringRefresh.get(e.detail.xhr);
+                const html = e.detail.serverResponse;
+                // Compare browser-serialized HTML whenever either side has a live icon update.
+                const list = (icons?.size || listHTMLNormalized) ? parseListHTML(html) : null;
+                let patched = false;
+                if (icons?.size) {
+                    for (const [id, update] of icons) {
+                        if (setListIcon(list.content, id, update)) patched = true;
+                    }
+                    if (patched) e.detail.serverResponse = list.innerHTML;
+                }
+                const unchanged = (listHTMLNormalized ? list.innerHTML : e.detail.serverResponse) === lastListHTML;
+                lastListHTML = e.detail.serverResponse;
+                listHTMLNormalized = patched;
+                if (unchanged) { e.detail.shouldSwap = false; return; }
                 groups.querySelectorAll('.task-list-group[data-browsing] .task-list-rows').forEach(function(rows) {
                     browseScroll[taskListGroupKey(rows.closest('.task-list-group'))] = rows.scrollTop;
                 });
-				lastListHTML = e.detail.serverResponse;
 				var focusedRow = document.activeElement && document.activeElement.closest && document.activeElement.closest('[data-task-list-row]');
 				focusedTaskRow = focusedRow && groups.contains(focusedRow) ? focusedRow.dataset.taskListRow : null;
 				hideHoverCard();
@@ -1319,8 +1586,13 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				focusedTaskRow = null;
 				if (row && (document.activeElement === document.body || !document.activeElement)) row.focus({preventScroll: true});
 			});
-			document.body.addEventListener('htmx:afterSettle', syncActiveRow);
-			window.addEventListener('popstate', syncActiveRow);
+			// Match the displayed content before the next paint, including cached
+            // previews and history restores, without waiting for network or settling.
+            ['htmx:afterSwap', 'htmx:pushedIntoHistory', 'htmx:replacedInHistory', 'htmx:historyRestore', 'htmx:afterSettle'].forEach(function(eventName) {
+                document.body.addEventListener(eventName, syncActiveRow);
+            });
+			document.addEventListener('openvibely-navigation-selection', syncActiveRow);
+            window.addEventListener('popstate', syncActiveRow);
 			window.addEventListener('resize', function() { setWidth(currentWidth(), false); });
 			function activeProjectID() {
 				var sel = document.getElementById('project-selector');
@@ -1332,7 +1604,8 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				if (!pid || pid === currentProjectID()) return;
 				clearTimeout(refreshTimer); refreshTimer = null;
 				groups.setAttribute('hx-get', '/tasks/sidebar?project_id=' + encodeURIComponent(pid));
-				if (window.htmx) { htmx.process(groups); htmx.trigger(groups, 'taskListRefresh'); }
+				if (window.openVibelyTasks?.enabled) renderLiveList();
+                else if (window.htmx) { htmx.process(groups); htmx.trigger(groups, 'taskListRefresh'); }
 			}
 			document.addEventListener('change', function(e) { if (e.target && e.target.id === 'project-selector') syncProject(); });
 			document.body.addEventListener('htmx:pushedIntoHistory', syncProject);
@@ -1451,16 +1724,16 @@ templ SettingsLinks(currentProjectID string) {
 	</a>
 <a
 		class="task-list-row"
-		data-nav-base="/models"
-		href={ templ.SafeURL(fmt.Sprintf("/models?project_id=%s", currentProjectID)) }
-		hx-get={ fmt.Sprintf("/models?project_id=%s", currentProjectID) }
+		data-nav-base="/providers"
+		href={ templ.SafeURL(fmt.Sprintf("/providers?project_id=%s", currentProjectID)) }
+		hx-get={ fmt.Sprintf("/providers?project_id=%s", currentProjectID) }
 		hx-target="#main-content"
 		hx-push-url="true"
 	>
 		<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
 			<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path>
 		</svg>
-		<span class="task-list-title">Models</span>
+		<span class="task-list-title">Providers</span>
 	</a>
 <a class="task-list-row"
                         data-nav-base="/organization"

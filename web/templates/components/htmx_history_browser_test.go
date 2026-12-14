@@ -36,21 +36,6 @@ func TestBrowserFunctional_HTMXHistoryNavigationAndTitlesInChrome(t *testing.T) 
 		t.Fatalf("pinned HTMX 2.0.11 fixture hash = %s, want %s", actualHash, htmx2011SHA256)
 	}
 
-	var renderedBase bytes.Buffer
-	if err := layout.Base("History fixture", nil, "").Render(context.Background(), &renderedBase); err != nil {
-		t.Fatalf("render base layout: %v", err)
-	}
-	baseHTML := renderedBase.String()
-	scriptStart := strings.Index(baseHTML, "window.openVibelyNavigate = function")
-	if scriptStart < 0 {
-		t.Fatal("rendered base layout is missing openVibelyNavigate")
-	}
-	scriptEnd := strings.Index(baseHTML[scriptStart:], "// Scroll position restoration for drop zones")
-	if scriptEnd < 0 {
-		t.Fatal("could not isolate the production HTMX navigation and title script")
-	}
-	productionScript := baseHTML[scriptStart : scriptStart+scriptEnd]
-
 	var historyMissRequests atomic.Int32
 	var ordinaryBetaRequests atomic.Int32
 	var fixtureServer *httptest.Server
@@ -72,7 +57,7 @@ func TestBrowserFunctional_HTMXHistoryNavigationAndTitlesInChrome(t *testing.T) 
 				}
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write([]byte(historyFixtureDocument(productionScript, "Alpha", "alpha", isRestore, !isRestore)))
+			_, _ = w.Write([]byte(historyFixtureDocument("Alpha", "alpha", isRestore, !isRestore)))
 		case "/beta":
 			if r.Header.Get("HX-History-Restore-Request") == "true" {
 				historyMissRequests.Add(1)
@@ -81,7 +66,7 @@ func TestBrowserFunctional_HTMXHistoryNavigationAndTitlesInChrome(t *testing.T) 
 					return
 				}
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				_, _ = w.Write([]byte(historyFixtureDocument(productionScript, "Beta", "beta", true, false)))
+				_, _ = w.Write([]byte(historyFixtureDocument("Beta", "beta", true, false)))
 				return
 			}
 			ordinaryBetaRequests.Add(1)
@@ -119,16 +104,6 @@ func TestBrowserFunctional_HTMXHistoryOptOutPreventsSecretSnapshotInChrome(t *te
 		t.Fatal("could not isolate the sensitive HTMX history cleanup script")
 	}
 	cleanupScript := baseHTML[cleanupStart : cleanupStart+cleanupEnd]
-	scriptStart := strings.Index(baseHTML, "window.openVibelyNavigate = function")
-	if scriptStart < 0 {
-		t.Fatal("rendered base layout is missing openVibelyNavigate")
-	}
-	scriptEnd := strings.Index(baseHTML[scriptStart:], "// Scroll position restoration for drop zones")
-	if scriptEnd < 0 {
-		t.Fatal("could not isolate the production HTMX navigation script")
-	}
-	productionScript := baseHTML[scriptStart : scriptStart+scriptEnd]
-
 	const secret = "custom-oauth-secret-must-not-enter-history"
 	runner := `<script>
 window.addEventListener('DOMContentLoaded', function() {
@@ -176,7 +151,7 @@ localStorage.setItem('htmx-history-cache', JSON.stringify([
   {url: '/models?edit=custom#oauth', content: '<div data-secret="%s">Models</div>', title: 'Models', scroll: 0},
   {url: '/retained', content: '<div>Retained</div>', title: 'Retained', scroll: 0}
 ]));
-</script><script>%s</script><script src="/htmx-2.0.11.min.js"></script><script>%s</script>%s</head><body data-test-result="pending"><main id="main-content"><div id="models-container" hx-history="false" data-secret="%s">Models</div></main></body></html>`, secret, cleanupScript, productionScript, runner, secret)
+</script><script>%s</script><script src="/htmx-2.0.11.min.js"></script><script src="/static/page-navigation.js"></script>%s</head><body data-test-result="pending"><main id="main-content"><div id="models-container" hx-history="false" data-secret="%s">Models</div></main></body></html>`, secret, cleanupScript, runner, secret)
 		case "/other":
 			_, _ = w.Write([]byte(`<div id="other-page">Other</div>`))
 		case "/htmx-2.0.11.min.js":
@@ -373,7 +348,7 @@ func testChromePath(t *testing.T) string {
 	return ""
 }
 
-func historyFixtureDocument(productionScript, title, page string, cacheMiss, runTest bool) string {
+func historyFixtureDocument(title, page string, cacheMiss, runTest bool) string {
 	testScript := ""
 	if runTest {
 		testScript = `<script>
@@ -440,7 +415,7 @@ window.addEventListener('DOMContentLoaded', function() {
 	}
 
 	return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>` + html.EscapeString(title) + ` - OpenVibely</title>` +
-		`<script src="/htmx-2.0.11.min.js"></script><script>` + productionScript + `</script>` + testScript + `</head><body>` +
+		`<script src="/htmx-2.0.11.min.js"></script><script src="/static/page-navigation.js"></script>` + testScript + `</head><body>` +
 		`<div id="history-shell" data-history-cache-miss="` + fmt.Sprintf("%t", cacheMiss) + `"><main id="main-content">` +
 		historyFixtureFragment(title, page) + `</main></div></body></html>`
 }

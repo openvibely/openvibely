@@ -103,9 +103,12 @@ func TestBrowserFunctional_ComposerFileDrops(t *testing.T) {
   failingTransfer.items.add(new File(['second'], 'second.txt', {type:'text/plain'}));
   input.dispatchEvent(new DragEvent('drop', {bubbles:true, cancelable:true, dataTransfer:failingTransfer}));
   await new Promise(resolve => setTimeout(resolve, 100));
-  assert(alerts.length === 1 && alerts[0].includes('Upload failed'), 'upload failure was not displayed');
-  assert(JSON.stringify(beforeRows) === JSON.stringify(Array.from(document.querySelectorAll('[data-pending-attachment]')).map(row => row.outerHTML)), 'failed upload changed composer previews');
-  assert(document.querySelector('input[name="attachment_session_id"]').value === 'drop-session', 'failed upload changed session');
+  var retry = document.querySelector('[data-attachment-retry]');
+  assert(retry && !retry.hidden, 'failed files cannot be retried');
+  assert(document.querySelectorAll('[data-pending-attachment]').length === 3, 'failed files missing');
+  assert(document.querySelector('[data-pending-attachment]').outerHTML === beforeRows[0], 'previous preview lost');
+  assert(!document.querySelector('input[name="attachment_session_id"]').value, 'partial upload available for submission');
+  document.querySelector('[data-clear-func]').click();
 
   // Some drag sources expose file items with an empty FileList. Include a
   // null item and URI metadata, and invalidate the store after dispatch to
@@ -127,7 +130,7 @@ func TestBrowserFunctional_ComposerFileDrops(t *testing.T) {
   itemTransfer.items = [];
   await new Promise(resolve => setTimeout(resolve, 100));
   assert(uploads.length === 2, 'file item fallback did not upload');
-  assert(document.querySelectorAll('[data-pending-attachment]').length === 2, 'PNG preview missing');
+  assert(document.querySelectorAll('[data-pending-attachment]').length === 1, 'PNG preview missing');
   var textOver = new DragEvent('dragover', {bubbles:true, cancelable:true, dataTransfer:text});
   input.dispatchEvent(textOver);
   assert(!textOver.defaultPrevented, 'text drag advertised as an attachment');

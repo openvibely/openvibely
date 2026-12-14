@@ -692,13 +692,13 @@ func (s *XService) ingestMention(ctx context.Context, projectID string, tweet XT
 			}
 			return nil
 		})
-		if err != nil {
-			handoffErr = err
-		}
+		// A busy first turn can retry the handoff as a queued input.
+		handoffErr = err
 		return alreadyHandedOff, err
 	}
 	runChannelChatIngress(ctx, channelChatIngressOptions{
-		Platform: "x", ProjectID: projectID, Message: text, Source: models.TaskOriginX, Surface: chatcontrol.SurfaceX, Start: s.now(),
+		PromoteQueued: s.queuedTurnPromoter,
+		Platform:      "x", ProjectID: projectID, Message: text, Source: models.TaskOriginX, Surface: chatcontrol.SurfaceX, Start: s.now(),
 		TaskRepo: s.taskRepo, ExecRepo: s.execRepo, ThreadInputRepo: s.threadInputRepo, LLMConfigRepo: s.llmConfigRepo,
 		ScheduleRepo: s.scheduleRepo, AgentRepo: s.agentRepo,
 		ProjectRepo: s.projectRepo, TaskSvc: s.taskSvc, ChatBroadcaster: s.chatBroadcaster,
@@ -709,6 +709,7 @@ func (s *XService) ingestMention(ctx context.Context, projectID string, tweet XT
 			if s.threadInputRepo == nil {
 				return false, fmt.Errorf("thread input repository is not configured")
 			}
+			taskID = ""
 			return completeWithHandoff(ctx, nil, func(tx persistence.Tx) error {
 				return s.threadInputRepo.CreateQueuedInTx(ctx, tx, input)
 			})
@@ -906,17 +907,17 @@ func (s *XService) runtimeTools(callerTaskID, projectID, accountID, userID, conv
 
 func (s *XService) SendOutboundMessage(ctx context.Context, targetID, threadID, text string) SendMessageResult {
 	if threadID != "" {
-		return sendMessageError("X outbound targets do not support thread IDs")
+		return beforeSendError("X outbound targets do not support thread IDs")
 	}
 	if targetID != "me" {
-		return sendMessageError("X outbound targets only support the authenticated account target x:me")
+		return beforeSendError("X outbound targets only support the authenticated account target x:me")
 	}
-	if xWeightedPostLength(text) > xMaxWeightedPostLength {
-		return sendMessageError("X posts are limited to 280 weighted characters")
+	if problem := outboundContentError("x", text); problem != "" {
+		return beforeSendError(problem)
 	}
 	id, err := s.api.Post(ctx, text, "")
 	if err != nil {
-		return sendMessageError(err.Error())
+		return SendMessageResult{Error: strings.TrimSpace(err.Error())}
 	}
 	return SendMessageResult{OK: true, Platform: "x", Target: "x:" + targetID, MessageID: id}
 }

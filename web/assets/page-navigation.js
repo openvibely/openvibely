@@ -1,0 +1,289 @@
+(function () {
+    // One owner for full-page fragment navigation, including sidebar links.
+    let currentPageRequest = null;
+    let pageNavigationGeneration = 0;
+    window.openVibelyNavigationGeneration = function() { return pageNavigationGeneration; };
+    let pendingSelectionURL = null;
+    window.openVibelyNavigationSelectionURL = function() { return pendingSelectionURL; };
+    function syncNavigationSelection(url) {
+        pendingSelectionURL = url;
+        document.dispatchEvent(new CustomEvent('openvibely-navigation-selection'));
+    }
+    ['htmx:pushedIntoHistory', 'htmx:replacedInHistory', 'htmx:historyRestore'].forEach(function(name) {
+        document.addEventListener(name, function() { syncNavigationSelection(null); });
+    });
+    // Capture runs before HTMX restores cached history or starts a
+    // cache-miss request. A late response must not replace history.
+    if (window.addEventListener) window.addEventListener('popstate', function() {
+        const previous = currentPageRequest;
+        currentPageRequest = null;
+        pageNavigationGeneration++;
+        syncNavigationSelection(null);
+        if (previous && previous.readyState !== 4) previous.abort();
+    }, true);
+    document.addEventListener('htmx:beforeRequest', function(event) {
+        const detail = event.detail;
+        if (event.defaultPrevented || !detail.target || detail.target.id !== 'main-content') return;
+        const previous = currentPageRequest;
+        currentPageRequest = detail.xhr;
+        pageNavigationGeneration++;
+        // Set intent before aborting the previous request or mounting a
+        // cached view. Only this request may subsequently settle it.
+        if (detail.requestConfig?.verb === 'get') {
+            syncNavigationSelection(new URL(detail.pathInfo?.finalRequestPath || detail.requestConfig.path, location.href).href);
+        }
+        if (previous && previous !== detail.xhr && previous.readyState !== 4) previous.abort();
+        const cached = window.showCachedThreadNavigation && window.showCachedThreadNavigation(detail);
+        if (!cached && detail.requestConfig?.verb === 'get') {
+            detail.target.setAttribute('data-page-loading', '');
+        }
+    });
+    // Only full-page GET requests get an error screen. Automatic moves and
+    // workspace restoration have their own recovery and draft handling.
+    function pageLoadError(detail) {
+        const {target, xhr, requestConfig} = detail;
+        if (target?.id !== 'main-content' || xhr !== currentPageRequest || requestConfig?.verb !== 'get' ||
+            xhr._ovOwnsRecovery || xhr.status === 401) return;
+        const url = new URL(detail.pathInfo?.finalRequestPath || requestConfig.path, location.href);
+        if (url.origin !== location.origin) return;
+        // HTMX stores the section separately from the GET request path.
+        if (detail.pathInfo?.anchor) url.hash = detail.pathInfo.anchor;
+        const id = url.pathname.match(/^\/tasks\/([^/]+)$/)?.[1];
+        const isTask = id && id !== 'new' && id !== 'sidebar';
+        const subject = isTask ? 'task' : 'page';
+        const title = isTask
+            ? document.querySelector('[data-task-list-row="' + CSS.escape(id) + '"] .task-list-title')?.textContent.trim()
+            : Array.from(document.querySelectorAll('a[data-nav-base]'))
+                .find(link => link.pathname === url.pathname || link.dataset.navBase === url.pathname)
+                ?.querySelector('.sidebar-text')?.textContent.trim()
+                || (url.pathname === '/servers' ? 'Servers settings' : '');
+        const panel = document.createElement('div');
+        panel.className = 'flex h-full flex-col items-center justify-center gap-3 text-center';
+        panel.setAttribute('role', 'alert');
+        panel.dataset.pageLoadError = url.href;
+        panel.innerHTML = `
+            <svg class="h-8 w-8 text-warning" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3ZM12 9v4m0 4h.01"/>
+            </svg>
+            <p class="font-medium"></p>
+            <p class="text-sm opacity-60"></p>
+            <button type="button" class="btn btn-ghost btn-sm" title="Retry loading this ${subject}" aria-label="Retry loading this ${subject}" hx-target="#main-content" hx-swap="innerHTML" hx-disabled-elt="this">
+                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                </svg>
+            </button>
+            <span class="text-xs opacity-50"></span>`;
+        const heading = panel.querySelector('p');
+        heading.textContent = title ? `Couldn’t load “${title}”` : `Couldn’t load this ${subject}`;
+        panel.dataset.openvibelyPageTitle = heading.textContent + ' - OpenVibely';
+        const retry = panel.querySelector('button');
+        const message = panel.querySelector('p + p');
+        if (xhr.status === 403 || xhr.status === 404) {
+            message.textContent = xhr.status === 403
+                ? `You don’t have permission to view this ${subject}.`
+                : isTask ? 'This task could not be found. It may have been deleted or moved.' : 'This page could not be found.';
+            retry.remove();
+        } else {
+            message.textContent = xhr.status
+                ? `The ${subject} is temporarily unavailable. Try again in a moment.`
+                : 'Couldn’t connect. Check your connection and try again.';
+            retry.setAttribute('hx-get', url.pathname + url.search + url.hash);
+            retry.setAttribute('hx-replace-url', 'true');
+        }
+        panel.querySelector('span').textContent = xhr.status ? `HTTP ${xhr.status}` : 'Connection failed';
+        return {html: panel.outerHTML, url, target: window.workspaceNavigation?.settingsErrorTarget?.(target, url) || target};
+    }
+    // HTMX 2.0.11 skips its history step on sendError/timeout. Keep its
+    // session cache and current path in sync before swapping in the error.
+    function commitTransportFailure(url) {
+        const path = url.pathname + url.search + url.hash;
+        const previous = location.pathname + location.search;
+        if (path === previous + location.hash || !htmx.config.historyEnabled) return;
+        const historyElt = document.querySelector('[hx-history-elt],[data-hx-history-elt]') || document.body;
+        if (htmx.config.historyCacheSize > 0 && !document.querySelector('[hx-history="false" i],[data-hx-history="false" i]')) {
+            htmx.trigger(document.body, 'htmx:beforeHistorySave', {path: previous, historyElt});
+            const clone = historyElt.cloneNode(true);
+            clone.querySelectorAll('.' + CSS.escape(htmx.config.requestClass)).forEach(el => el.classList.remove(htmx.config.requestClass));
+            clone.querySelectorAll('[data-disabled-by-htmx]').forEach(el => el.removeAttribute('disabled'));
+            const key = 'htmx-history-cache';
+            try {
+                const cache = JSON.parse(sessionStorage.getItem(key) || '[]').filter(item => item.url !== previous);
+                cache.push({url: previous, content: clone.innerHTML, title: document.title, scroll: window.scrollY});
+                sessionStorage.setItem(key, JSON.stringify(cache.slice(-htmx.config.historyCacheSize)));
+            } catch {
+                // On a quota failure let Back fetch the page instead of restoring stale content.
+                try { sessionStorage.removeItem(key); } catch {}
+            }
+        }
+        history.replaceState({htmx: true}, '', location.href);
+        history.pushState({htmx: true}, '', path);
+        try { sessionStorage.setItem('htmx-current-path-for-history', path); } catch {}
+        htmx.trigger(document.body, 'htmx:pushedIntoHistory', {path});
+    }
+    function showTransportFailure(event) {
+        const failure = pageLoadError(event.detail);
+        if (!failure) return;
+        commitTransportFailure(failure.url);
+        htmx.swap(failure.target, failure.html, {swapStyle: 'innerHTML'});
+    }
+    document.addEventListener('htmx:sendError', showTransportFailure);
+    document.addEventListener('htmx:timeout', showTransportFailure);
+    function clearPageLoading() {
+        const main = document.getElementById('main-content');
+        if (main) main.removeAttribute('data-page-loading');
+    }
+    document.addEventListener('htmx:beforeHistorySave', clearPageLoading);
+    document.addEventListener('htmx:afterSwap', function(event) {
+        if (event.detail.target && event.detail.target.id === 'main-content') {
+            clearPageLoading();
+        }
+    });
+    document.addEventListener('htmx:afterRequest', function(event) {
+        if (event.detail.xhr !== currentPageRequest) return;
+        // The request no longer owns selection. Follow the displayed page
+        // again, including later workspace/history changes. An aborted
+        // older request must not clear a newer request's selection.
+        syncNavigationSelection(null);
+        // Settings can retarget a successful swap to its own pane.
+        clearPageLoading();
+    });
+    document.addEventListener('htmx:sendAbort', function(event) {
+        if (event.detail.target && event.detail.target.id === 'main-content' && !currentPageRequest) clearPageLoading();
+    });
+    document.addEventListener('htmx:beforeSwap', function(event) {
+        const detail = event.detail;
+        if (detail.target && detail.target.id === 'main-content' && detail.xhr !== currentPageRequest) {
+            detail.shouldSwap = false;
+            event.preventDefault();
+            return;
+        }
+        if (detail.xhr?.status >= 400 && !event.defaultPrevented) {
+            const failure = pageLoadError(detail);
+            if (!failure) return;
+            detail.shouldSwap = true;
+            // Permission denials normally suppress swaps. A page navigation must
+            // replace the previous conversation even with HX-Reswap: none.
+            if (detail.xhr.status === 403) detail.swapOverride = 'innerHTML';
+            detail.target = failure.target;
+            detail.serverResponse = failure.html;
+            detail._ovPageLoadError = true;
+        }
+    });
+    window.openVibelyNavigate = function(url, historyURL, signal, restoreWorkspace, options) {
+        if (signal?.aborted) return Promise.reject(new DOMException('Navigation cancelled', 'AbortError'));
+        var source = document.createElement('a');
+        source.className = 'hidden';
+        source.setAttribute('aria-hidden', 'true');
+        source.setAttribute('tabindex', '-1');
+        source.setAttribute('href', url);
+        source.setAttribute('hx-get', url);
+        source.setAttribute('hx-target', '#main-content');
+        source.setAttribute('hx-swap', 'innerHTML');
+        source.setAttribute('hx-push-url', historyURL || 'true');
+        document.body.appendChild(source);
+        let response = null;
+        let navigationXHR = null;
+        let navigationAborted = false;
+        let redirectLocation = null;
+        source.addEventListener('htmx:sendAbort', function() { navigationAborted = true; });
+        let workspaceUnavailable = false;
+        // Restoring a tab must not strand the whole workspace on a
+        // sleeping/deleted server's last-opened item. Stop HTMX before
+        // it swaps a waiting page or follows the reconnect redirect.
+        source.addEventListener('htmx:beforeOnLoad', function(event) {
+            const xhr = event.detail.xhr;
+            // HTMX otherwise follows HX-Location outside this request's promise.
+            if (options?.captureLocation && xhr.status === 200) {
+                redirectLocation = xhr.getResponseHeader('HX-Location');
+                if (redirectLocation) event.preventDefault();
+            }
+            if (!restoreWorkspace) return;
+            const waiting = xhr.status === 200 && xhr.responseText.includes('data-server-waiting') &&
+                new DOMParser().parseFromString(xhr.responseText, 'text/html').querySelector('[data-server-waiting]');
+            if (waiting || (xhr.status === 401 && xhr.getResponseHeader('HX-Redirect')?.startsWith('/servers?reconnect='))) {
+                workspaceUnavailable = true;
+                event.preventDefault();
+            }
+        });
+        function cancelNavigation() { navigationXHR?.abort(); }
+        function guardNavigation(event) {
+            if (signal?.aborted && event.detail.xhr === navigationXHR) {
+                event.detail.shouldSwap = false;
+                event.preventDefault();
+            }
+        }
+        source.addEventListener('htmx:beforeRequest', function(event) {
+            navigationXHR = event.detail.xhr;
+            navigationXHR._ovOwnsRecovery = restoreWorkspace || options?.captureLocation || options?.preserveOnError;
+            if (signal?.aborted) event.preventDefault();
+        });
+        signal?.addEventListener('abort', cancelNavigation, {once: true});
+        document.body.addEventListener('htmx:beforeSwap', guardNavigation);
+        function cleanupNavigation() {
+            signal?.removeEventListener('abort', cancelNavigation);
+            document.body.removeEventListener('htmx:beforeSwap', guardNavigation);
+            source.remove();
+        }
+        source.addEventListener('htmx:afterRequest', function(event) { response = event.detail.xhr; });
+        var request = htmx.ajax('GET', url, {
+            source: source,
+            target: '#main-content',
+            swap: 'innerHTML'
+        });
+        request.then(cleanupNavigation, cleanupNavigation);
+        return request.then(function() {
+            if (signal?.aborted) throw new DOMException('Navigation cancelled', 'AbortError');
+            if (workspaceUnavailable || !response || response.status < 200 || response.status >= 300) {
+                const error = new Error('Navigation failed');
+                error.workspaceUnavailable = workspaceUnavailable;
+                error.status = response ? response.status : 0;
+                throw error;
+            }
+            if (redirectLocation) return {redirectLocation};
+        }, function(error) {
+            if (navigationAborted || signal?.aborted) throw new DOMException('Navigation cancelled', 'AbortError');
+            throw error;
+        });
+    };
+
+    // Project and conversation pickers roll back to the current page on failure.
+    window.openVibelyNavigateProject = function(url, restoreWorkspace = false) {
+        return window.openVibelyNavigate(url, undefined, undefined, restoreWorkspace, {preserveOnError: true});
+    };
+
+    window.syncOpenVibelyPageTitle = function(root) {
+        if (!root) return;
+        var marker = root.matches && root.matches('[data-openvibely-page-title]')
+            ? root
+            : root.querySelector && root.querySelector('[data-openvibely-page-title]');
+        if (!marker) return;
+        document.title = marker.getAttribute('data-openvibely-page-title');
+    };
+
+    function syncOpenVibelyTitleFromHTMX(event) {
+        var target = event && event.detail && event.detail.target;
+        if (!target) target = document.getElementById('main-content');
+        window.syncOpenVibelyPageTitle(target);
+    }
+
+    document.addEventListener('htmx:afterSwap', syncOpenVibelyTitleFromHTMX);
+    document.addEventListener('htmx:historyRestore', function(event) {
+        if (typeof resetKanbanInteractionForNavigation === 'function') resetKanbanInteractionForNavigation();
+        syncOpenVibelyTitleFromHTMX(event);
+    });
+    if (window.addEventListener) window.addEventListener('popstate', function() {
+        if (typeof resetKanbanInteractionForNavigation === 'function') resetKanbanInteractionForNavigation();
+    });
+
+    window.openVibelySubmitNavigate = function(form) {
+        if (!form || !window.htmx) return Promise.reject(new Error('HTMX navigation unavailable'));
+        var values = {};
+        new FormData(form).forEach(function(value, key) { values[key] = value; });
+        return htmx.ajax((form.getAttribute('method') || 'POST').toUpperCase(), form.getAttribute('action'), {
+            source: form,
+            target: '#main-content',
+            swap: 'innerHTML',
+            values: values
+        });
+    };
+})();

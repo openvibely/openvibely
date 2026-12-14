@@ -21,6 +21,9 @@ func TestTruncateToolSecondary(t *testing.T) {
 		{name: "normalizes whitespace and newlines", value: "  alpha\nbeta  ", max: 20, want: "alpha beta"},
 		{name: "at limit", value: "abcd", max: 4, want: "abcd"},
 		{name: "over limit", value: "abcdef", max: 3, want: "abc…"},
+		{name: "inside first rune", value: "🚀 launch", max: 3, want: "…"},
+		{name: "after complete rune", value: "a•b", max: 4, want: "a•…"},
+		{name: "inside rune", value: "a•b", max: 3, want: "a…"},
 		{name: "zero limit disables clipping", value: " alpha\nbeta ", max: 0, want: "alpha beta"},
 		{name: "negative limit disables clipping", value: " alpha\nbeta ", max: -1, want: "alpha beta"},
 	}

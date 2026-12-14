@@ -114,7 +114,9 @@ type ChatInputFormConfig struct {
 	TargetID               string
 	Agents                 []models.LLMConfig
 	ShowModelSelector      bool
-	ShowChangesSummary     bool // task workspace review card above attachments and pending inputs
+	AllowTaskServerMove bool
+ ProjectSetupID string
+ ShowChangesSummary     bool // task workspace review card above attachments and pending inputs
 	ShowModeSelector       bool
 	ChatMode               models.ChatMode // default when not persisted
 	TaskID                 string
@@ -182,7 +184,7 @@ func selectedAgentLabel(agentID string, agents []models.LLMConfig) string {
 	}
 	for _, agent := range agents {
 		if agent.ID == value {
-			return fmt.Sprintf("%s (%s)", agent.Name, agent.Model)
+			return pickerModelLabel(agent)
 		}
 	}
 	return "Auto"
@@ -373,7 +375,10 @@ templ ChatBubbleWithAttachments(role, content string, attachments []models.ChatA
 								</div>
 							</div>
 						} else if FilePreviewKind(att.FileName)=="video" {
-							<a href={ templ.SafeURL(MessageAttachmentDownloadURL(att, projectID)) } data-image-gallery-item="" data-media-kind="video" data-image-name={ att.FileName }><video muted preload="metadata" src={ templ.SafeURL(MessageAttachmentDownloadURL(att, projectID)) } style="max-height:240px;max-width:100%"></video><span>{ att.FileName }</span></a>
+							<a href={ templ.SafeURL(MessageAttachmentDownloadURL(att, projectID)) } class="thread-video-attachment" data-image-gallery-item="" data-media-kind="video" data-image-name={ att.FileName }>
+                                @VideoAttachmentThumbnail(MessageAttachmentDownloadURL(att, projectID))
+                                <span class="min-w-0"><span class="block text-sm break-all">{ att.FileName }</span><span class="block text-xs opacity-60">{ FormatFileSize(att.FileSize) }</span></span>
+                            </a>
 						} else {
 							<div class="flex items-center gap-2 text-xs opacity-90 mb-1.5">
 								@AttachmentFileIcon(att.FileName, att.MediaType)
@@ -1308,8 +1313,14 @@ templ ChatStreamingResumeInitScript() {
 	</script>
 }
 
-templ ChatQueuedInputRow(inputID, message, steerEndpoint string, hasAttachments bool, author ...string) {
-	@ChatQueuedInputRowForTask(inputID, message, steerEndpoint, hasAttachments, "", author...)
+// WebKit preserves Unicode line/paragraph separators even with white-space: nowrap.
+// Normalize only the preview; the original is retained for composer history.
+func pendingInputPreview(message string) string {
+	return strings.NewReplacer("\u2028", " ", "\u2029", " ").Replace(message)
+}
+
+templ ChatQueuedInputRow(inputID, message, steerEndpoint string, hasAttachments bool, turnID string, author ...string) {
+	@ChatQueuedInputRowForTask(inputID, message, steerEndpoint, hasAttachments, "", turnID, author...)
 }
 
 templ pendingAttachmentBadge(label, title string) {
@@ -1321,18 +1332,18 @@ templ pendingAttachmentBadge(label, title string) {
 	</div>
 }
 
-templ ChatQueuedInputRowForTask(inputID, message, steerEndpoint string, hasAttachments bool, taskID string, author ...string) {
+templ ChatQueuedInputRowForTask(inputID, message, steerEndpoint string, hasAttachments bool, taskID, turnID string, author ...string) {
 	<div id={ "thread-input-" + inputID } class="queued-input-row flex min-h-8 items-center gap-3 rounded-lg bg-base-300/45 px-3 py-1.5 text-sm text-base-content/80" data-thread-input-id={ inputID } data-task-id={ taskID } data-input-mode="queued" data-tooltip-disabled>
 		if templateui.MessageAuthorsEnabled(ctx) {
  <span class="text-xs font-semibold">{ chatAuthorLabel(ctx, "User", author) }</span>
  }
-		<div class="min-w-0 flex-1 truncate" data-pending-input-content>{ message }</div>
+		<div class="min-w-0 flex-1 truncate" data-pending-input-content data-pending-input-original={ message }>{ pendingInputPreview(message) }</div>
 		if hasAttachments {
 			@pendingAttachmentBadge("Attachments queued", "Attachments queued with this follow-up")
 		}
 		<div class="ml-auto flex shrink-0 items-center gap-2">
 			if steerEndpoint != "" {
-				<button type="button" class="btn btn-ghost btn-xs h-6 min-h-0 rounded-md px-2 text-sm font-normal" hx-post={ steerEndpoint } hx-target={ "#thread-input-" + inputID } hx-swap="outerHTML" data-tooltip-disabled aria-label="Convert queued follow-up to steering">Steer</button>
+				<button type="button" class="btn btn-ghost btn-xs h-6 min-h-0 rounded-md px-2 text-sm font-normal" disabled?={ turnID == "" } hx-post={ steerEndpoint } hx-params="none" hx-target={ "#thread-input-" + inputID } hx-swap="outerHTML" data-tooltip-disabled aria-label="Convert queued follow-up to steering">Steer</button>
 			}
 				<button type="button" class="btn btn-ghost btn-xs h-6 min-h-0 rounded-md px-2 text-sm font-normal" onclick="window.editPendingThreadInput(this)" data-tooltip-disabled aria-label="Edit message"><svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16.862 3.487a2.1 2.1 0 012.97 2.97L7.5 18.789 3 20l1.211-4.5L16.862 3.487zM15 5l3 3"></path></svg></button>
 			<button type="button" class="btn btn-ghost btn-xs h-6 min-h-0 rounded-md px-2 text-xs text-error" hx-post={ "/thread-inputs/" + inputID + "/cancel" } hx-target={ "#thread-input-" + inputID } hx-swap="outerHTML" data-tooltip-disabled aria-label="Cancel queued follow-up">
@@ -1344,13 +1355,13 @@ templ ChatQueuedInputRowForTask(inputID, message, steerEndpoint string, hasAttac
 	</div>
 }
 
-templ ChatQueuedInputRowOOB(inputID, message, steerEndpoint string, hasAttachments bool, author ...string) {
-	@ChatQueuedInputRowOOBForTask(inputID, message, steerEndpoint, hasAttachments, "", author...)
+templ ChatQueuedInputRowOOB(inputID, message, steerEndpoint string, hasAttachments bool, turnID string, author ...string) {
+	@ChatQueuedInputRowOOBForTask(inputID, message, steerEndpoint, hasAttachments, "", turnID, author...)
 }
 
-templ ChatQueuedInputRowOOBForTask(inputID, message, steerEndpoint string, hasAttachments bool, taskID string, author ...string) {
+templ ChatQueuedInputRowOOBForTask(inputID, message, steerEndpoint string, hasAttachments bool, taskID, turnID string, author ...string) {
 	<div id="pending-thread-inputs" data-task-id={ taskID } hx-swap-oob={ pendingInputsOOBTarget(taskID) }>
-		@ChatQueuedInputRowForTask(inputID, message, steerEndpoint, hasAttachments, taskID, author...)
+		@ChatQueuedInputRowForTask(inputID, message, steerEndpoint, hasAttachments, taskID, turnID, author...)
 	</div>
 }
 
@@ -1366,7 +1377,7 @@ templ ChatSteeringInputRowForTask(inputID, message string, hasAttachments bool, 
  { chatAuthorLabel(ctx, "User", author) } ·
  }
  Steering pending</div>
-			<div class="truncate" data-pending-input-content>{ message }</div>
+			<div class="truncate" data-pending-input-content data-pending-input-original={ message }>{ pendingInputPreview(message) }</div>
 		</div>
 		if hasAttachments {
 			@pendingAttachmentBadge("Attachments included", "Attachments included with this steering instruction")
@@ -1390,7 +1401,7 @@ templ ChatComposerQueuedInputRowsForTask(inputs []models.ThreadInput, steerEndpo
 	<div id="pending-thread-inputs" class="space-y-1.5" data-task-id={ taskID }>
 		for _, input := range inputs {
 			if input.InputMode == models.ThreadInputModeQueued && steerEndpointFor != nil {
-				@ChatQueuedInputRowForTask(input.ID, input.Content, steerEndpointFor(input), input.AttachmentSessionID != "", taskID, input.AuthorName)
+				@ChatQueuedInputRowForTask(input.ID, input.Content, steerEndpointFor(input), input.AttachmentSessionID != "", taskID, input.RunExecutionID, input.AuthorName)
 			} else if input.InputMode == models.ThreadInputModeSteering {
 				@chatPendingSteeringInputRowForTask(input, taskID)
 			}
@@ -1611,7 +1622,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 	<style>
         /* Match the composer split action's label gap and chevron right inset. */
         .chat-input-container :is(.chat-model-select, .chat-mode-select, .chat-project-select, [data-composer-server]) { column-gap:10px; padding-right:4px; }
-
+        .chat-input-container > div > textarea[name="message"] { display:block; min-height:4.265625rem; max-height:min(11.375rem, 35vh); overflow-y:hidden; }
 		.ov-paste-card { position:relative; display:flex; align-items:center; gap:10px; padding:8px 32px 8px 8px; width:260px; cursor:pointer; max-width:100%; border:1px solid oklch(var(--bc)/.14); border-radius:10px; }
 		.ov-paste-icon { display:flex; align-items:center; justify-content:center; flex-shrink:0; width:36px; height:40px; border-radius:8px; background:oklch(var(--bc)/.04); color:oklch(var(--bc)/.55); }
 		.ov-paste-copy { min-width:0; flex:1; }
@@ -1623,6 +1634,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 	<div class="chat-input-shadow-gutter w-full min-w-0 max-w-full mt-2">
 		<form
 			id={ config.FormID }
+            data-project-setup={ config.ProjectSetupID }
 			method="post"
 			novalidate
 			hx-post={ config.PostEndpoint }
@@ -1680,7 +1692,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			<!-- File Attachments Preview -->
 			<div id={ chatAttachmentPreviewID(config.FormID) } class="hidden border-b border-base-content/10 -mx-4 px-4 -mt-4 pt-2.5 pb-2.5 mb-3">
 				<div class="flex items-center justify-between mb-1.5">
-					<span class="text-xs font-medium opacity-70">Attached Files</span>
+					<span class="text-xs font-medium opacity-70" data-attachment-label role="status">Attached Files</span>
 					<button type="button" class="btn btn-ghost btn-xs text-xs" data-clear-func={ config.FormID + "ClearAttachments" }>Clear All</button>
 				</div>
 				<div id={ chatAttachmentListID(config.FormID) } class="space-y-1"></div>
@@ -1704,8 +1716,8 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			<!-- Bottom controls row -->
 			<div class="flex items-center justify-between gap-2 pt-2 min-w-0 max-w-full overflow-hidden">
 				<div data-composer-options class="flex items-center gap-1 min-w-0 flex-1">
-                    if config.ProjectDestinations != nil {
-                        <div class="relative inline-flex min-w-0" hidden?={ len(composerServers(ctx, config)) == 1 }>
+                    if config.ProjectDestinations != nil || config.AllowTaskServerMove {
+                        <div id={ config.FormID + "-server-picker-" + config.TaskID } data-task-server-picker?={ config.AllowTaskServerMove } class="relative inline-flex min-w-0" hidden?={ !config.AllowTaskServerMove && len(composerServers(ctx, config)) == 1 }>
                             <button type="button" data-composer-server class="chat-custom-select-btn btn btn-ghost btn-xs h-7 min-h-0 text-xs font-normal opacity-50 hover:opacity-100 rounded-lg flex items-center gap-1 px-2" data-placeholder="Select a server" aria-label="Select a server" aria-haspopup="listbox" aria-expanded="false"><span class="chat-custom-select-label truncate flex-1 min-w-0 pointer-events-none">Select a server</span><svg class="flex-shrink-0 pointer-events-none" xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg></button>
                             <ul class="chat-custom-select-options" style="display:none" aria-hidden="true">
                                 for _, group := range composerServers(ctx, config) {
@@ -1718,6 +1730,9 @@ templ ChatInputForm(config ChatInputFormConfig) {
                             </ul>
                         </div>
                     }
+ if config.AllowTaskServerMove && config.TaskID != "" {
+ @TaskServerSwitch(config.TaskID, config.ProjectID)
+ }
 					if len(config.ProjectChoices) > 0 || config.DestinationScope != "" {
 						<div class={ "relative min-w-0", templ.KV("inline-flex", models.IsAggregateProject(config.DestinationScope) || config.ProjectNavigateURL != "") } hidden?={ (config.ProjectNavigateURL != "" && len(config.ProjectChoices) <= 1) || (config.ProjectNavigateURL == "" && !models.IsAggregateProject(config.DestinationScope)) }>
 							<button
@@ -2161,7 +2176,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				if (li.dataset.value === currentValue) matchingLi = li;
 			});
 			var firstLi = optList.querySelector('li[data-value]');
-			var label = matchingLi ? (matchingLi.dataset.pickerName || matchingLi.textContent.trim()) : (btn.dataset.placeholder || (firstLi ? firstLi.textContent.trim() : ''));
+			var label = matchingLi ? (matchingLi.dataset.pickerDisplayName || matchingLi.dataset.pickerName || matchingLi.textContent.trim()) : (btn.dataset.placeholder || (firstLi ? firstLi.textContent.trim() : ''));
 			var labelEl = btn.querySelector('.chat-custom-select-label');
 			if (labelEl) labelEl.textContent = label;
 			if (!btn._chatCustomSelectBound) {
@@ -2186,7 +2201,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				if (li.dataset.value === value) matchingLi = li;
 			});
 			if (!matchingLi) return;
-			var label = (matchingLi.dataset.pickerName || matchingLi.textContent.trim());
+			var label = (matchingLi.dataset.pickerDisplayName || matchingLi.dataset.pickerName || matchingLi.textContent.trim());
 			var labelEl = btn.querySelector('.chat-custom-select-label');
 			if (labelEl) labelEl.textContent = label;
 			btn.dataset.currentValue = value;
@@ -2206,6 +2221,42 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			var formId = form.id;
 			var inputId = form.querySelector('textarea[name="message"]').id;
 			var messageInput = document.getElementById(inputId);
+			if (!window.syncChatComposerHeight) {
+				window.syncChatComposerHeight = function(el) {
+					if (!el || !el.isConnected) return;
+					if (!el.value) {
+						if (el.style.height) el.style.height = '';
+						if (el.style.overflowY && el.style.overflowY !== 'hidden') el.style.overflowY = 'hidden';
+						return;
+					}
+					if (el.clientWidth === 0) return;
+					var wrap = el.parentElement;
+					var prevWrapMin = wrap ? wrap.style.minHeight : '';
+					if (wrap) wrap.style.minHeight = wrap.getBoundingClientRect().height + 'px';
+					var prevScrollTop = el.scrollTop;
+					var prevMin = el.style.minHeight;
+					el.style.minHeight = '0px';
+					el.style.height = '0px';
+					var scrollH = el.scrollHeight;
+					el.style.minHeight = prevMin;
+					var style = getComputedStyle(el);
+					var minH = parseFloat(style.minHeight) || 0;
+					var maxH = parseFloat(style.maxHeight) || Infinity;
+					if (scrollH <= minH + 0.5) {
+						el.style.height = '';
+						el.style.overflowY = 'hidden';
+					} else {
+						var nextH = Math.min(scrollH, maxH);
+						el.style.height = nextH + 'px';
+						el.style.overflowY = scrollH > maxH + 1 ? 'auto' : 'hidden';
+						if (scrollH > maxH + 1) {
+							var atEnd = el.selectionStart === el.value.length && el.selectionEnd === el.value.length;
+							el.scrollTop = atEnd ? el.scrollHeight : prevScrollTop;
+						}
+					}
+					if (wrap) wrap.style.minHeight = prevWrapMin;
+				};
+			}
 			// Pasted text is draft content, kept separate from uploaded files.
 			var pasteScope = form.getAttribute('data-attachment-state-key');
 			var pasteKey = pasteScope ? pasteScope + '-pasted-text' : '';
@@ -2554,6 +2605,8 @@ templ ChatInputForm(config ChatInputFormConfig) {
 								pastedTextSnapshot: pastedTexts.map(function(item) { return { id: item.id, text: item.text }; }),
 								attachmentSessionID: sessionInput ? sessionInput.value : '',
 								modelID: fields.has('agent_id') ? fields.get('agent_id') : undefined,
+								effectiveModelKey: window.ovModelPicker?.modelKey(form.querySelector('.chat-model-select'), fields.get('agent_id')),
+								modelPreferencesReady: window.ovModelPicker?.preferencesReady(form.querySelector('.chat-model-select')),
 								reasoningEffort: fields.has('reasoning_effort') ? fields.get('reasoning_effort') : undefined,
  serviceTier: fields.has('service_tier') ? fields.get('service_tier') : undefined,
 								submitIntent: form.getAttribute('data-submit-intent') || 'normal'
@@ -2741,9 +2794,33 @@ templ ChatInputForm(config ChatInputFormConfig) {
 									}
 									if (typeof MutationObserver !== 'undefined') {
 										new MutationObserver(handleComposerStateMutation).observe(form, { childList: true, subtree: true });
+										var changeActivity = form.querySelector('#task-change-activity');
+										if (changeActivity) {
+											var changeActivityObserver = new MutationObserver(function() {
+												if (messageInput && (messageInput.value || messageInput.style.height) && window.syncChatComposerHeight) window.syncChatComposerHeight(messageInput);
+											});
+											changeActivityObserver.observe(changeActivity, { attributes: true, attributeFilter: ['hidden'] });
+											modifierAbort.signal.addEventListener('abort', function() { changeActivityObserver.disconnect(); }, { once: true });
+										}
 						}
+							if (typeof ResizeObserver !== 'undefined' && messageInput) {
+								var lastComposerWidth = messageInput.clientWidth;
+								var composerResizeObserver = new ResizeObserver(function() {
+									if (!messageInput.isConnected) { composerResizeObserver.disconnect(); return; }
+									var width = messageInput.clientWidth;
+									if (width === lastComposerWidth) return;
+									lastComposerWidth = width;
+									if (window.syncChatComposerHeight) window.syncChatComposerHeight(messageInput);
+								});
+								composerResizeObserver.observe(messageInput);
+								modifierAbort.signal.addEventListener('abort', function() { composerResizeObserver.disconnect(); }, { once: true });
+							}
+							window.addEventListener('resize', function() {
+								if (window.syncChatComposerHeight) window.syncChatComposerHeight(messageInput);
+							}, { signal: modifierAbort.signal });
 							clearExpectedTurnIDWhenIdle();
 							refreshPrimaryActionForInput();
+							if (window.syncChatComposerHeight) window.syncChatComposerHeight(messageInput);
 
 					var messageHistoryStorageKey = form.getAttribute('data-message-history-key') || '';
 					var messageHistoryLimit = 50;
@@ -2765,7 +2842,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					if (window.materializeVirtualChatRows) window.materializeVirtualChatRows(root, {renderLazy:false});
 					var entries = [];
 					root.querySelectorAll('.chat-bubble-user-msg .chat-bubble-inner > div:first-child, #pending-thread-inputs [data-pending-input-content]').forEach(function(node) {
-						var message = node.textContent || '';
+						var message = node.hasAttribute('data-pending-input-original') ? node.getAttribute('data-pending-input-original') : (node.textContent || '');
 						if (message.trim() && entries[entries.length - 1] !== message) entries.push(message);
 					});
 					return entries.slice(-messageHistoryLimit);
@@ -2906,9 +2983,17 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					return true;
 				}
 
-			var attachmentUploadQueue = Promise.resolve();
-			var attachmentUploadGeneration = 0;
-			var attachmentStateKey = form.getAttribute('data-attachment-state-key') || '';
+			var projectSelect = form.querySelector('[id$="-project-select"]');
+			var conversationNavigation = projectSelect?.dataset.projectNavigateUrl || "";
+            var retargetableDraft = projectSelect && !conversationNavigation;
+            // A conversation may outlive its current form. Only keep files in memory
+            // while uploading or awaiting an explicit retry. Never key by form ID.
+            var attachmentUploadGeneration = 0;
+            var attachmentStateKey = form.getAttribute('data-attachment-state-key') || '';
+            var uploads = window._conversationUploads ||= new Map();
+            var uploadKey = attachmentStateKey;
+            // Discard-on-leave forms must not share or retain files across mounts.
+            var uploadJobs = uploadKey ? uploads : new Map();
 			window._chatPendingAttachmentStates = window._chatPendingAttachmentStates || {};
 
 			function appendPendingAttachmentRow(targetList, attachment) {
@@ -2969,7 +3054,12 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					return { sessionID: sessionID, attachments: attachments, projectID: targetForm.dataset.attachmentProject || '' };
 				}
 
-				window.saveChatPendingAttachmentState = function(formOrID) {
+				function storeAttachments(key, state) {
+                    if (!key) return;
+                    window._chatPendingAttachmentStates[key] = state;
+                    try { sessionStorage.setItem(key, JSON.stringify(state)); } catch (_) {}
+                }
+                window.saveChatPendingAttachmentState = function(formOrID) {
 					var targetForm = typeof formOrID === 'string' ? document.getElementById(formOrID) : formOrID;
 					if (!targetForm) return null;
 					var key = targetForm.getAttribute('data-attachment-state-key') || '';
@@ -2978,8 +3068,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					if (!state) return null;
 					var targetSession = targetForm.querySelector('input[name="attachment_session_id"]');
 					if (targetSession) targetSession.setAttribute('value', state.sessionID);
-					window._chatPendingAttachmentStates[key] = state;
-					try { sessionStorage.setItem(key, JSON.stringify(state)); } catch (_) {}
+					storeAttachments(key, state);
 					return state;
 				};
 
@@ -2988,7 +3077,11 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					if (!targetForm) return false;
 					var key = targetForm.getAttribute('data-attachment-state-key') || '';
 					if (!key) return false;
-					var state = window._chatPendingAttachmentStates[key] || null;
+					if (uploads.has(key) && targetForm._renderConversationUpload) {
+                        targetForm._renderConversationUpload(uploads.get(key));
+                        return true;
+                    }
+                    var state = window._chatPendingAttachmentStates[key] || null;
 					if (!state) {
 						try {
 							var stored = sessionStorage.getItem(key);
@@ -3013,6 +3106,8 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			// Clear attachments function (registered on window for onclick handlers)
 				window[clearFuncName] = function() {
 					attachmentUploadGeneration++;
+                    uploadJobs.get(uploadKey)?.controller?.abort();
+                    uploadJobs.delete(uploadKey);
                     if (destinationAttachmentController) destinationAttachmentController.abort();
                     destinationAttachments = [];
                     attachmentRetry.hidden = true;
@@ -3030,23 +3125,63 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					}
 				};
 				window.restoreChatPendingAttachmentState(form);
+                function newUploadID() {
+                    return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+                }
                 var destinationAttachmentController = null;
+                var destinationUploadID;
                 var destinationAttachments = Array.from(listContainer ? listContainer.querySelectorAll('[data-pending-attachment]') : []).map(function(row) {
                     return {filename: row.dataset.pendingAttachmentFilename, size: Number(row.dataset.pendingAttachmentSize), media_type: row.dataset.pendingAttachmentMediaType,
                         session_id: row.dataset.pendingAttachmentSession || sessionInput.value};
                 });
+                // History snapshots may contain an inert copy of the old retry button.
+                preview?.querySelector('[data-attachment-retry]')?.remove();
                 var attachmentRetry = document.createElement('button');
+                attachmentRetry.dataset.attachmentRetry = '';
                 attachmentRetry.type = 'button';
                 attachmentRetry.className = 'btn btn-ghost btn-xs';
                 attachmentRetry.hidden = true;
                 attachmentRetry.textContent = 'Attachments unavailable — Retry';
-                attachmentRetry.addEventListener('click', transferDestinationAttachments);
+                attachmentRetry.addEventListener('click', function() {
+                    var job = uploadJobs.get(uploadKey);
+                    if (job) uploadFiles(job);
+                    else transferDestinationAttachments(true);
+                });
                 if (preview) preview.appendChild(attachmentRetry);
                 function setAttachmentsPending(pending) {
                     form.dataset.destinationAttachmentsPending = String(pending);
+                    var label = preview?.querySelector('[data-attachment-label]');
+                    if (label) label.textContent = pending && attachmentRetry.hidden ? 'Uploading…' : 'Attached Files';
                     var send = form.querySelector('button[type="submit"]');
-                    if (send) send.disabled = pending || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true';
+                    if (send) send.disabled = pending || form.dataset.modelCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true';
                 }
+                form._renderConversationUpload = function(job) {
+                    sessionInput.value = job.files.length ? '' : job.sessionID;
+                    sessionInput.setAttribute('value', sessionInput.value);
+                    form.dataset.attachmentProject = job.projectID;
+                    listContainer.replaceChildren();
+                    job.attachments.forEach(function(att) { appendPendingAttachmentRow(listContainer, att); });
+                    job.files.forEach(function(file) {
+                        appendPendingAttachmentRow(listContainer, {filename:file.name, size:file.size, media_type:file.type});
+                    });
+                    preview.classList.remove('hidden');
+                    attachmentRetry.hidden = !job.failed;
+                    setAttachmentsPending(job.files.length > 0);
+                };
+                if (uploadJobs.has(uploadKey)) {
+                    form._renderConversationUpload(uploadJobs.get(uploadKey));
+                } else if (form.dataset.destinationAttachmentsPending === 'true' && !retargetableDraft) {
+                    // A cached page can still show an upload that finished while away.
+                    setAttachmentsPending(false);
+                    if (!sessionInput.value) {
+                        listContainer.replaceChildren();
+                        preview.classList.add('hidden');
+                    }
+                }
+                // Settings and live updates can replace the primary button independently.
+                form.addEventListener('htmx:afterSwap', function() {
+                    if (form.dataset.destinationAttachmentsPending === 'true') setAttachmentsPending(true);
+                });
                 // This guard also covers task drafts that do not use Chat model preferences.
                 form.addEventListener('submit', function(event) {
                     if (form.dataset.destinationAttachmentsPending === 'true') {
@@ -3068,15 +3203,16 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     if (preview) preview.classList.remove('hidden');
                     transferDestinationAttachments();
                 }
-                async function transferDestinationAttachments() {
+                async function transferDestinationAttachments(retry) {
                     if (!destinationAttachments.length) return;
                     var generation = ++attachmentUploadGeneration;
                     if (destinationAttachmentController) destinationAttachmentController.abort();
                     var controller = destinationAttachmentController = new AbortController();
+                    if (!retry) destinationUploadID = newUploadID();
                     var entries = destinationAttachments.slice();
                     var destination = chosenProject();
-                    setAttachmentsPending(true);
                     attachmentRetry.hidden = true;
+                    setAttachmentsPending(true);
                     // Never submit the previous server's session, even while a transfer fails.
                     sessionInput.value = '';
                     sessionInput.setAttribute('value', '');
@@ -3092,6 +3228,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         }));
                         if (generation !== attachmentUploadGeneration) return;
                         var body = new FormData();
+                        body.append('upload_id', destinationUploadID);
                         files.forEach(function(file) { body.append('files', file); });
                         var response = await fetch('/chat/attachments?project_id=' + encodeURIComponent(destination), {method: 'POST', body: body, signal: controller.signal});
                         if (!response.ok) throw new Error('Could not upload attachments');
@@ -3110,6 +3247,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     } catch (error) {
                         if (generation !== attachmentUploadGeneration || !form.isConnected) return;
                         attachmentRetry.hidden = false;
+                        setAttachmentsPending(true);
                     }
                 }
 
@@ -3130,7 +3268,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				}
 			// Wire up the Clear All button
 			if (clearBtn) {
-				clearBtn.onclick = function() { window[clearFuncName](); };
+				clearBtn.addEventListener('click', window[clearFuncName]);
 			}
 
 						// Keyboard submission and message history navigation
@@ -3155,6 +3293,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							});
 								messageInput.addEventListener('input', function() {
 									refreshPrimaryActionForInput();
+									if (window.syncChatComposerHeight) window.syncChatComposerHeight(messageInput);
 									if (!suppressMessageHistoryInputReset) resetMessageHistoryNavigation();
 								});
 							}
@@ -3259,13 +3398,12 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				}
 
 			// Aggregate workspaces send to one chosen project; Send opens the picker until then.
-			var projectSelect = form.querySelector('[id$="-project-select"]');
 			var projectInput = projectSelect ? document.getElementById(projectSelect.getAttribute('data-project-input')) : null;
 			var serverSelect = form.querySelector('[data-composer-server]');
+            if (serverSelect && form.querySelector('[data-task-server-switch]')) window._initChatCustomSelect(serverSelect);
             var selectedServer = '';
             var recoveringDestination = false;
             var projectSendPending = false;
-			var conversationNavigation = projectSelect?.dataset.projectNavigateUrl || "";
 			var switchingConversation = false;
 			function chosenProject() { return projectInput ? projectInput.value : ''; }
 			function openProjectPicker() {
@@ -3274,7 +3412,31 @@ templ ChatInputForm(config ChatInputFormConfig) {
 			}
 			if (projectSelect && projectInput) {
 				if (window._initChatCustomSelect) window._initChatCustomSelect(projectSelect);
+                var setupServers = [];
+                var setupID = form.dataset.projectSetup;
+                var setupEnabled = setupID && setupID !== '__all_projects__';
+                function addMissingDestinations() {
+                    if (!setupEnabled) return;
+                    var projects = projectSelect.parentElement.querySelector('.chat-custom-select-options');
+                    var serverOptions = serverSelect?.parentElement.querySelector('.chat-custom-select-options');
+                    for (var server of setupServers) {
+                        if (serverOptions && !Array.from(serverOptions.children).some(item => item.dataset.value === server.id)) {
+                            var item = document.createElement('li'); item.dataset.value = server.id; item.textContent = server.name; serverOptions.appendChild(item);
+                        }
+                        if (!Array.from(projects.children).some(item => item.dataset.destinationServer === server.id)) {
+                            var item = document.createElement('li');
+                            item.dataset.value = 'r-' + server.id + '-__all_projects__';
+                            item.dataset.destinationServer = server.id; item.dataset.remote = 'true'; item.dataset.needsProject = 'true';
+                            item.textContent = server.name; projects.appendChild(item);
+                        }
+                    }
+                }
+                function missingDestination() {
+                    return Array.from(projectSelect.parentElement.querySelectorAll('li[data-value]')).find(item => item.dataset.value === projectInput.value && item.dataset.needsProject === 'true');
+                }
 				var syncProjectLabel = function() {
+                    addMissingDestinations();
+                    if (setupEnabled && !serverSelect) projectSelect.parentElement.hidden = projectSelect.parentElement.querySelectorAll('li[data-value]').length < 2;
                     if (serverSelect) {
                         var options = Array.from(projectSelect.parentElement.querySelectorAll('li[data-value]'));
                         var selected = options.find(function(option) { return option.dataset.value === projectInput.value; });
@@ -3313,7 +3475,8 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         recoveringDestination = false;
                         var current = projectSelect.parentElement.querySelector('li[data-value="' + CSS.escape(projectInput.value) + '"]');
                         if (!current || current.dataset.destinationServer !== selectedServer) {
-                            projectInput.value = '';
+                            var candidates = Array.from(projectSelect.parentElement.querySelectorAll('li[data-value]')).filter(item => item.dataset.destinationServer === selectedServer);
+                            projectInput.value = setupEnabled && candidates.length === 1 ? candidates[0].dataset.value : '';
                             projectInput.dispatchEvent(new Event('change', {bubbles:true}));
                         }
                         syncProjectLabel();
@@ -3336,7 +3499,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 function setDestinationPending(pending) {
                     form.dataset.destinationModelsPending = String(pending);
                     var send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
-                    if (send) send.disabled = pending || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true';
+                    if (send) send.disabled = pending || form.dataset.modelCatalogPending === 'true' || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true';
                 }
                 async function refreshProjectModels() {
                     var token = ++modelRequest;
@@ -3380,8 +3543,10 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					syncProjectLabel();
                     if (projectSelect.getAttribute('data-project-send-url')) refreshProjectModels();
 					// Re-stage attachments on the new owner without discarding the draft.
-                    if (uploadedForProject !== projectInput.value) transferDestinationAttachments();
-					uploadedForProject = projectInput.value;
+                    if (!missingDestination()) {
+                        if (uploadedForProject !== projectInput.value) transferDestinationAttachments();
+                        uploadedForProject = projectInput.value;
+                    }
 				});
                 var destinationStorageKey = projectSelect.dataset.destinationScope ? 'ov.composer.destination.' + projectSelect.dataset.destinationScope : '';
                 function usableDestination(value) {
@@ -3399,13 +3564,13 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         syncProjectLabel();
                         if (switchingConversation || destination === projectInput.value || !usableDestination(destination)) return;
                         switchingConversation = true;
-                        form.inert = true;
                         try {
-                            // Finish queued uploads before leaving their owning conversation.
-                            await attachmentUploadQueue;
                             if (!form.isConnected) return;
                             window.saveChatDraftState?.(form.closest('#chat-page-root'));
-                            await window.openVibelyNavigate(conversationNavigation + encodeURIComponent(destination));
+                            // Let navigation snapshot the unlocked composer before disabling it.
+                            const navigation = window.openVibelyNavigateProject(conversationNavigation + encodeURIComponent(destination));
+                            form.inert = true;
+                            await navigation;
                             if (destinationStorageKey) {
                                 try { localStorage.setItem(destinationStorageKey, destination); } catch (_) {}
                             }
@@ -3458,7 +3623,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 function setCatalogPending(pending) {
                     form.dataset.destinationCatalogPending = String(pending);
                     var send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
-                    if (send) send.disabled = pending || form.dataset.destinationOffline === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true';
+                    if (send) send.disabled = pending || form.dataset.modelCatalogPending === 'true' || form.dataset.destinationOffline === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true';
                 }
                 var explicitDestination = false;
                 projectSelect.addEventListener('chat-select-change', function() { explicitDestination = true; });
@@ -3492,6 +3657,12 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     var token = ++catalogRequest;
                     setCatalogPending(true);
                     try {
+                        if (setupEnabled) {
+                            var setupResponse = await fetch('/ui/project-catalog');
+                            if (!setupResponse.ok) throw Error('Destinations unavailable');
+                            var catalog = new DOMParser().parseFromString(await setupResponse.text(), 'text/html');
+                            setupServers = Array.from(catalog.querySelectorAll('[data-project-catalog-servers] option'), item => ({id:item.value, name:item.textContent}));
+                        }
                         var response = await fetch('/tasks/new?project_id=' + encodeURIComponent(window.openVibelyProjectPage?.(scope) || scope), {headers: {'HX-Request':'true'}});
                         if (token !== catalogRequest || !form.isConnected) return;
                         if (!response.ok) {
@@ -3510,6 +3681,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                             var sourceGroup = doc.querySelector('[data-composer-server]');
                             if (sourceGroup) serverSelect.parentElement.querySelector('.chat-custom-select-options').innerHTML = sourceGroup.parentElement.querySelector('.chat-custom-select-options').innerHTML;
                         }
+                        addMissingDestinations();
                         var available = Array.from(options.children).some(function(item) { return item.dataset.value === projectInput.value; });
                         var recoverDestination = form.id === 'task-thread-form' && !!projectInput.value && !available;
                         var offline = !!projectInput.value && !available && !recoverDestination;
@@ -3612,6 +3784,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                             projectInput.dispatchEvent(new Event('change', {bubbles:true}));
                         } else {
                             syncProjectLabel();
+                            form.dispatchEvent(new Event('composer-destination-catalog-updated'));
                             if (root) {
                                 var selected = Array.from(root.querySelectorAll('[data-options="destination_project"] button[data-value]')).find(function(item) { return item.dataset.value === next; });
                                 root.querySelector('[data-detail-property="destination_project"] [data-property-label]').textContent = selected ? selected.textContent.trim() : source.dataset.placeholder;
@@ -3669,70 +3842,80 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				return (bytes / Math.pow(k, i)).toFixed(1) + ' ' + sizes[i - 1];
 			}
 
-				async function uploadFiles(files, uploadGeneration) {
-					var existingAttachmentCount = listContainer ? listContainer.querySelectorAll('[data-pending-attachment]').length : 0;
-					if (existingAttachmentCount + files.length > 3) {
-						alert('Maximum 3 files allowed');
-						return;
-					}
-					var maxSize = 25 * 1024 * 1024;
-					for (var j = 0; j < files.length; j++) {
-						if (files[j].size > (/\.(mp4|m4v|mov|webm|ogv)$/i.test(files[j].name) ? 200 * 1024 * 1024 : maxSize)) {
-							alert('File "' + files[j].name + '" exceeds the upload size limit');
-							return;
-						}
-					}
-					var formData = new FormData();
-					if (sessionInput && sessionInput.value) formData.append('attachment_session_id', sessionInput.value);
-					files.forEach(function(file) { formData.append('files', file); });
-					try {
-						var uploadProjectId = projectSelect ? chosenProject() : (projectId || (document.getElementById('task-detail-content')?.dataset.projectId || ''));
-						if (projectSelect && !uploadProjectId) {
-							openProjectPicker();
-							return;
-						}
-						var response = await fetch('/chat/attachments' + (uploadProjectId ? '?project_id='+encodeURIComponent(uploadProjectId) : ''), {
-							method: 'POST',
-							body: formData
-						});
-						if (!response.ok) {
-							if (await window.openVibelyPermissionErrors?.fetch(response)) return;
-							var error = await response.text();
-							alert('Upload failed: ' + error);
-							return;
-						}
-						var result = await response.json();
-						if (uploadGeneration !== attachmentUploadGeneration) return;
-						if (sessionInput) sessionInput.value = result.session_id;
-						if (preview) preview.classList.remove('hidden');
-						result.attachments.forEach(function(att) {
-							appendPendingAttachmentRow(listContainer, att);
-						});
-						window.saveChatPendingAttachmentState(form);
-						// Auto-scroll to show the attachment preview after upload
-						requestAnimationFrame(function() {
-							// Use this composer's transcript, including embedded conversations.
-							var chatMessages = document.querySelector(form.getAttribute('hx-target'));
-							if (chatMessages && window.chatAutoScroll) {
-								window.chatAutoScroll.scrollToBottom(chatMessages, true);
-							}
-						});
-					} catch (error) {
-						console.error('Upload error:', error);
-						alert('Upload failed: ' + error.message);
-					}
-				}
-
-				function handleFiles(files) {
-					if (files.length === 0) return;
-                    if (projectSelect) { addDestinationAttachments(files); return; }
-					var filesToUpload = files.slice();
-					var uploadGeneration = attachmentUploadGeneration;
-					attachmentUploadQueue = attachmentUploadQueue.then(function() {
-						if (uploadGeneration !== attachmentUploadGeneration) return;
-						return uploadFiles(filesToUpload, uploadGeneration);
-					});
-				}
+            function renderUpload(job) {
+                // A delayed response can arrive on another page or after a remount.
+                var current = document.getElementById(formId);
+                if (current && (uploadKey ? current.dataset.attachmentStateKey === uploadKey : current === form)) {
+                    current._renderConversationUpload?.(job);
+                }
+            }
+            async function uploadFiles(job) {
+                if (job.controller) return;
+                job.controller = new AbortController();
+                job.failed = false;
+                renderUpload(job);
+                try {
+                    // Serialize drops so each batch appends to the previous batch's session.
+                    while (job.files.length) {
+                        // Files dropped during this request belong to the next batch,
+                        // even when a lost confirmation forces us to retry this one.
+                        job.batch ||= {id:newUploadID(), files:job.files.slice()};
+                        var files = job.batch.files;
+                        var body = new FormData();
+                        body.append('upload_id', job.batch.id);
+                        if (job.sessionID) body.append('attachment_session_id', job.sessionID);
+                        files.forEach(function(file) { body.append('files', file); });
+                        var url = '/chat/attachments' + (job.projectID ? '?project_id=' + encodeURIComponent(job.projectID) : '');
+                        var response = await fetch(url, {method:'POST', body:body, signal:job.controller.signal});
+                        if (uploadJobs.get(uploadKey) !== job) return;
+                        if (!response.ok) {
+                            await window.openVibelyPermissionErrors?.fetch(response);
+                            throw Error('Could not upload attachments');
+                        }
+                        var result = await response.json();
+                        if (uploadJobs.get(uploadKey) !== job) return;
+                        if (!result.session_id || !Array.isArray(result.attachments)) throw Error('Invalid upload response');
+                        job.sessionID = result.session_id;
+                        job.attachments.push(...result.attachments);
+                        job.files.splice(0, files.length);
+                        job.batch = null;
+                        storeAttachments(uploadKey, {sessionID:job.sessionID, projectID:job.projectID, attachments:job.attachments.slice()});
+                    }
+                    uploadJobs.delete(uploadKey);
+                    requestAnimationFrame(function() {
+                        if (!form.isConnected || form.closest('#settings-retained-workspace')) return;
+                        var chatMessages = document.querySelector(form.getAttribute('hx-target'));
+                        if (chatMessages && window.chatAutoScroll) window.chatAutoScroll.scrollToBottom(chatMessages, true);
+                    });
+                } catch (_) {
+                    if (uploadJobs.get(uploadKey) !== job) return;
+                    job.failed = true;
+                }
+                job.controller = null;
+                renderUpload(job);
+            }
+            function handleFiles(files) {
+                if (!files.length) return;
+                // New Task and retargetable drafts re-stage files when their owner changes.
+                if (retargetableDraft) { addDestinationAttachments(files); return; }
+                var project = projectSelect ? chosenProject() : (projectId || document.getElementById('task-detail-content')?.dataset.projectId || '');
+                if (projectSelect && !project) { openProjectPicker(); return; }
+                var job = uploadJobs.get(uploadKey);
+                if (!job) {
+                    var saved = readPendingAttachmentState(form);
+                    job = {projectID:project, sessionID:saved?.sessionID || '', attachments:saved?.attachments || [], files:[]};
+                }
+                if (job.attachments.length + job.files.length + files.length > 3) { alert('Maximum 3 files allowed'); return; }
+                for (var file of files) {
+                    if (file.size > (/\.(mp4|m4v|mov|webm|ogv)$/i.test(file.name) ? 200 : 25) * 1024 * 1024) {
+                        alert('File "' + file.name + '" exceeds the upload size limit'); return;
+                    }
+                }
+                uploadJobs.set(uploadKey, job);
+                job.files.push(...files);
+                if (job.controller) renderUpload(job);
+                else uploadFiles(job);
+            }
 
 			// File input handler
 			if (fileInput) {
@@ -4126,16 +4309,17 @@ templ ChatInputForm(config ChatInputFormConfig) {
 						var submittedMessage = request._chatSubmittedMessage || '';
 						var submittedAttachmentSession = request._chatSubmittedAttachmentSession || '';
 						var accepted = false;
+                        var handoffAccepted = request.getResponseHeader('X-Task-Handoff-Accepted') === 'true';
 						var replayAsNormal = false;
 						var createdTaskID = request.status >= 200 && request.status < 300 && request.getResponseHeader('X-Created-Task-ID');
 						// HX-Location returns before HTMX sets detail.successful.
-						if (event.detail.successful || createdTaskID) {
+						if (event.detail.successful || createdTaskID || handoffAccepted) {
 							var responseText = request.responseText || '';
 							// First-message creation redirects with an empty body, but explicitly
 							// acknowledges acceptance and supplies the new task's history scope.
 							if (createdTaskID) messageHistoryStorageKey = 'openvibely-task-thread-message-history-' + createdTaskID;
 							// Keep user draft intact for empty model-setup guard responses.
-							if (responseText.trim() !== '' || createdTaskID) {
+							if (responseText.trim() !== '' || createdTaskID || handoffAccepted) {
 								accepted = true;
                                 document.body.dispatchEvent(new Event('taskAttachmentsChanged'));
 								if (window.markChatSendScrollIntent) window.markChatSendScrollIntent(form);
@@ -4698,7 +4882,7 @@ templ ChatAutoScrollScript() {
 			// shouldAutoScroll: only the persisted flag governs auto-scroll. Once the
 			// user scrolls up they stay parked there until they themselves scroll back.
 				shouldAutoScroll: function() {
-					if (this.element && this.element.closest('[data-workspace-hidden="true"]')) return false;
+					if (this.element && (this.element.hasAttribute('data-prompt-history') || this.element.closest('[data-workspace-hidden="true"]'))) return false;
 					if (!this.element) return true;
 					// While the user is scrolling up, their scroll event may not have been
 					// processed yet; pinning now would undo it. Downward or undirected input
@@ -4957,6 +5141,8 @@ templ ChatAutoScrollScript() {
 
 			container.addEventListener('scroll', function() {
 				if (container.dataset.earlierAnchorRestoring === 'true') return;
+				// Hydration scrolls the hidden transcript; that is not a request for older messages.
+				if (container.hasAttribute('data-transcript-hydrating')) return;
 				if (container.scrollTop > 12) {
 					resetGestureForNewUserIntent();
 					return;
@@ -5261,7 +5447,7 @@ templ ChatAutoScrollScript() {
 
 				window.pruneChatExecutionWindow = function(containerOrID) {
 				var container = typeof containerOrID === 'string' ? document.getElementById(containerOrID) : containerOrID;
-				if (!container) return;
+				if (!container || container.hasAttribute('data-prompt-history')) return;
 				var limit = parseInt(container.getAttribute('data-window-limit') || '0', 10) || 0;
 				if (limit <= 0) return;
 				var pairs = Array.prototype.slice.call(container.querySelectorAll(':scope > [data-execution-pair="true"]'));
@@ -5355,7 +5541,7 @@ templ ChatAutoScrollScript() {
 					function update() {
 						if (!button.isConnected || !messages.isConnected || !window.chatAutoScroll) return;
 						var currentTracker = tracker();
-						var show = !window.chatAutoScroll.isNearBottom(messages) && (!currentTracker || !currentTracker.shouldAutoScroll());
+						var show = messages.hasAttribute('data-prompt-history') || (!window.chatAutoScroll.isNearBottom(messages) && (!currentTracker || !currentTracker.shouldAutoScroll()));
 						button.hidden = !show;
 						button.classList.toggle('hidden', !show);
 					}
@@ -5370,6 +5556,7 @@ templ ChatAutoScrollScript() {
 						});
 					}
 					function onClick() {
+						if (window.resumePromptHistoryLatest?.(messages)) return;
 						var currentTracker = tracker();
 						if (currentTracker && currentTracker.returnToLatest) currentTracker.returnToLatest(false);
 						else window.chatAutoScroll.scrollToBottom(messages, false);
@@ -8121,7 +8308,7 @@ templ ChatAmbiguousSteeringInputRowForTask(inputID, message string, taskID strin
 	<div id={ "thread-input-" + inputID } class="steering-input-row flex min-h-8 items-center gap-3 rounded-lg bg-warning/10 px-3 py-1.5 text-sm text-base-content/80" data-thread-input-id={ inputID } data-task-id={ taskID } data-input-mode="steering" data-tooltip-disabled>
 		<div class="min-w-0 flex-1">
 			<div class="text-xs font-semibold text-warning">Steering delivery uncertain</div>
-			<div class="truncate">{ message }</div>
+			<div class="truncate">{ pendingInputPreview(message) }</div>
 			<div class="text-xs opacity-60">The provider may or may not have received it. Discard it here, or resend it if needed.</div>
 		</div>
 		<div class="ml-auto flex shrink-0 items-center gap-2">
@@ -8152,11 +8339,11 @@ func pickerDefaultDetail(agents []models.LLMConfig, defaultID string) string {
 	if agent.ID == "" {
 		return ""
 	}
-	detail := pickerProvider(agent)
-	if agent.Model != "" {
-		detail += " · " + agent.Model
+	connection := strings.TrimSpace(agent.ProviderConnectionName)
+	if connection == "" {
+		connection = pickerProvider(agent)
 	}
-	return detail
+	return pickerModelLabel(agent) + " · " + connection
 }
 
 func chatAuthorLabel(ctx context.Context, role string, author []string) string {
@@ -8174,17 +8361,16 @@ templ ComposerModelOptions(agents []models.LLMConfig, defaultAgentID string) {
 								<li data-value="auto">Auto</li>
 								<li data-value="default" data-picker-effective-id={ pickerDefaultAgent(agents, defaultAgentID).ID } data-picker-detail={ pickerDefaultDetail(agents, defaultAgentID) }>Default</li>
 								for _, agent := range agents {
-									<li data-value={ agent.ID } data-picker-name={ agent.Name } data-picker-model={ agent.Model } data-picker-provider={ pickerProvider(agent) } data-picker-efforts={ pickerEfforts(agent) } data-picker-default={ pickerDefaultEffort(agent) } data-picker-fast={ fmt.Sprint(models.ModelSupportsFastMode(agent.Provider, agent.Model)) } data-picker-tier={ agent.EffectiveServiceTier() }>{ agent.Name } ({ agent.Model })</li>
+									<li data-value={ agent.ID } data-picker-name={ pickerModelName(agent) } data-picker-display-name={ pickerModelLabel(agent) } data-picker-connection={ agent.ProviderConnectionID } data-picker-account={ agent.ProviderConnectionName } data-picker-hidden={ fmt.Sprint(agent.ProviderConnectionID != "" && !agent.DiscoveryVisible) } data-picker-model={ agent.Model } data-picker-provider={ pickerProvider(agent) } data-picker-efforts={ pickerEfforts(agent) } data-picker-default={ pickerDefaultEffort(agent) } data-picker-fast={ fmt.Sprint(agent.SupportsFastMode()) } data-picker-tier={ agent.EffectiveServiceTier() }>{ pickerModelLabel(agent) }</li>
 								}
 }
 
 func composerDestinationLabel(ctx context.Context, project models.Project, serverOnly bool) string {
  if _, _, remote := remoteid.Split(project.ID); !remote {
   if serverOnly {
-   if i := strings.Index(project.Name, " · This computer"); i >= 0 { return "Local" + project.Name[i+len(" · This computer"):] }
+   if i := strings.Index(project.Name, " · Local"); i >= 0 { return "Local" + project.Name[i+len(" · Local"):] }
    return "Local"
   }
-  if strings.Contains(project.Name, " · This computer") { return strings.Replace(project.Name, " · This computer", " · Local", 1) }
   if strings.Contains(project.Name, " · Local") { return project.Name }
   return project.Name + " · Local"
  }

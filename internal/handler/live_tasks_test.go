@@ -1,0 +1,406 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/stretchr/testify/require"
+)
+
+type countingBoardStore struct {
+	persistence.TaskStore
+	lists, singles atomic.Int32
+}
+
+func (r *countingBoardStore) ListBoardByProjectWithCategorySorts(ctx context.Context, project, category, backlog, completed string) ([]models.Task, error) {
+	r.lists.Add(1)
+	return r.TaskStore.ListBoardByProjectWithCategorySorts(ctx, project, category, backlog, completed)
+}
+func (r *countingBoardStore) GetBoardTaskForProject(ctx context.Context, project, id string) (*models.Task, error) {
+	r.singles.Add(1)
+	return r.TaskStore.GetBoardTaskForProject(ctx, project, id)
+}
+
+func watchTaskState(t *testing.T, h *Handler, project string) (*liveTestClient, func() taskPatch) {
+	e := echo.New()
+	// Match the authenticated request context used by aggregate remote reads.
+	e.GET("/events/ws", func(c echo.Context) error {
+		r := c.Request()
+		c.SetRequest(r.WithContext(models.WithPrincipal(r.Context(), models.Principal{UserID: models.BootstrapUserID})))
+		return h.LiveWebSocket(c)
+	})
+	server := httptest.NewServer(e)
+	t.Cleanup(server.Close)
+	client := dialLive(t, server.URL)
+	client.conn.SetReadLimit(8 << 20)
+	client.send(t, liveCommand{Op: "live", ID: "view", ProjectID: project, TaskState: true})
+	var seq uint64
+	return client, func() taskPatch {
+		t.Helper()
+		f := client.next(t, "view", "task_state")
+		b, err := json.Marshal(f.Data)
+		require.NoError(t, err)
+		var wire struct {
+			Tasks map[string]map[string]json.RawMessage `json:"tasks"`
+		}
+		require.NoError(t, json.Unmarshal(b, &wire))
+		for _, fields := range wire.Tasks {
+			require.NotContains(t, fields, "row")
+			require.NotContains(t, fields, "card")
+		}
+		var patch taskPatch
+		require.NoError(t, json.Unmarshal(b, &patch))
+		seq++
+		require.Equal(t, seq, patch.Sequence)
+		require.Equal(t, project, patch.Scope)
+		return patch
+	}
+}
+
+func TestLiveTasksSnapshotAndMutations(t *testing.T) {
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+	stores.Stores.Tasks = reads
+	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: b}), stores)
+	ctx := context.Background()
+	repo := tc.taskRepo
+	other := createAutomationLiveBoardTask(t, ctx, repo, "default", "Unchanged", models.CategoryBacklog)
+	client, next := watchTaskState(t, tc.handler, "default")
+	first := next()
+	require.True(t, first.Snapshot)
+	require.Len(t, first.Tasks, 1)
+	require.Contains(t, first.Tasks[other.ID].Title, "Unchanged")
+	require.Equal(t, models.CategoryBacklog, first.Tasks[other.ID].Category)
+	task := createAutomationLiveBoardTask(t, ctx, repo, "default", "Added", models.CategoryBacklog)
+	added := next()
+	require.False(t, added.Snapshot)
+	require.Len(t, added.Tasks, 1)
+	require.Equal(t, "Added", added.Tasks[task.ID].Title)
+	before := reads.singles.Load()
+	task.Title = "Renamed"
+	require.NoError(t, repo.Update(ctx, task))
+	edit := next()
+	require.Equal(t, before+1, reads.singles.Load())
+	require.Equal(t, int32(1), reads.lists.Load())
+	require.Len(t, edit.Tasks, 1)
+	require.Greater(t, edit.Tasks[task.ID].Revision, added.Tasks[task.ID].Revision)
+	require.Contains(t, edit.Tasks[task.ID].Title, "Renamed")
+	require.Equal(t, models.CategoryBacklog, edit.Tasks[task.ID].Category)
+	require.NoError(t, repo.ReorderTaskRelative(ctx, task.ID, other.ID, true, "default"))
+	moved := next()
+	require.Empty(t, moved.Tasks)
+	require.NotEmpty(t, moved.Positions)
+	require.NoError(t, repo.UpdateCategory(ctx, task.ID, models.CategoryActive))
+	active := next()
+	require.Empty(t, active.Tasks)
+	require.Equal(t, models.CategoryActive, active.Positions[task.ID].Category)
+	require.Equal(t, "Queued", active.Positions[task.ID].StatusLabel)
+	require.NoError(t, repo.Delete(ctx, task.ID))
+	removed := next()
+	require.Equal(t, []string{task.ID}, removed.Removed)
+	require.Equal(t, int32(1), reads.lists.Load())
+	client.send(t, liveCommand{ID: "view", Op: "refresh_tasks", ProjectID: "different"})
+	snapshot := next()
+	require.True(t, snapshot.Snapshot)
+	require.Len(t, snapshot.Tasks, 1)
+	require.Contains(t, snapshot.Tasks, other.ID)
+}
+
+func TestLiveTasksModelChangeUpdatesOnlyAffectedCard(t *testing.T) {
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: b}), stores)
+	original := createAgent(t, tc.llmConfigRepo, func(a *models.LLMConfig) { a.Model = "original_model" })
+	selected := createAgent(t, tc.llmConfigRepo, func(a *models.LLMConfig) {
+		a.Name = "Selected model"
+		a.Provider = models.ProviderOpenAI
+		a.Model = "gpt-6.1-sol"
+	})
+	task := createTask(t, tc.handler, "default", "Change model", func(task *models.Task) { task.AgentID = &original.ID })
+	createAutomationLiveBoardTask(t, context.Background(), tc.taskRepo, "default", "Unchanged", models.CategoryBacklog)
+	_, next := watchTaskState(t, tc.handler, "default")
+	initial := next()
+	require.Len(t, initial.Tasks, 2)
+	require.Contains(t, initial.Tasks[task.ID].Model, original.Model)
+
+	req := httptest.NewRequest(http.MethodPost, "/conversation/model-settings?project_id=default&task_id="+task.ID, strings.NewReader(`{"agent_id":"`+selected.ID+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	tc.echo.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+
+	patch := next()
+	require.False(t, patch.Snapshot)
+	require.Len(t, patch.Tasks, 1)
+	require.Contains(t, patch.Tasks[task.ID].Model, selected.Model)
+	require.NotContains(t, patch.Tasks[task.ID].Model, original.Model)
+}
+
+func TestLiveTasksParentDeletionDetachesOnlyDirectChildren(t *testing.T) {
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+	stores.Stores.Tasks = reads
+	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: b}), stores)
+	makeTask := func(title string, parent *string) *models.Task {
+		return createTask(t, tc.handler, "default", title, func(task *models.Task) {
+			task.Category, task.Status, task.ParentTaskID = models.CategoryCompleted, models.StatusCompleted, parent
+		})
+	}
+	parent := makeTask("Parent", nil)
+	child := makeTask("Child", &parent.ID)
+	grandchild := makeTask("Grandchild", &child.ID)
+	_, next := watchTaskState(t, tc.handler, "default")
+	first := next()
+	require.Equal(t, parent.ID, first.Tasks[child.ID].Parent)
+	require.Equal(t, child.ID, first.Tasks[grandchild.ID].Parent)
+	_, deleted, err := tc.taskRepo.DeleteWithCleanupManifest(context.Background(), parent.ID, nil)
+	require.NoError(t, err)
+	require.True(t, deleted)
+	patch := next()
+	require.False(t, patch.Snapshot)
+	require.Equal(t, []string{parent.ID}, patch.Removed)
+	require.Len(t, patch.Tasks, 1)
+	require.Contains(t, patch.Tasks, child.ID)
+	require.Empty(t, patch.Tasks[child.ID].Parent)
+	require.Equal(t, int32(1), reads.lists.Load())
+}
+
+func TestLiveTasksDisablingChainRemovesBlockedChild(t *testing.T) {
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+	stores.Stores.Tasks = reads
+	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: b}), stores)
+	ctx := context.Background()
+	parent := createAutomationLiveBoardTask(t, ctx, tc.taskRepo, "default", "Parent", models.CategoryBacklog)
+	path := "/tasks/" + parent.ID + "/chain"
+	resp := tc.HTTP().Put(path).WithForm(url.Values{
+		"chain_enabled": {"true"}, "chain_trigger": {"on_completion"},
+		"chain_child_model": {"inherit"}, "chain_child_category": {"backlog"},
+	}).Execute()
+	require.Equal(t, http.StatusOK, resp.Code)
+	child, err := tc.taskRepo.FindBlockedChildByParent(ctx, parent.ID)
+	require.NoError(t, err)
+	require.NotNil(t, child)
+	resp = tc.HTTP().Put("/tasks/" + child.ID + "/chain").WithForm(url.Values{
+		"chain_enabled": {"true"}, "chain_trigger": {"on_completion"},
+		"chain_child_model": {"inherit"}, "chain_child_category": {"backlog"},
+	}).Execute()
+	require.Equal(t, http.StatusOK, resp.Code)
+	grandchild, err := tc.taskRepo.FindBlockedChildByParent(ctx, child.ID)
+	require.NoError(t, err)
+	require.NotNil(t, grandchild)
+	retained := createTask(t, tc.handler, "default", "Already completed", func(task *models.Task) {
+		task.Category, task.Status, task.ParentTaskID = models.CategoryCompleted, models.StatusCompleted, &child.ID
+	})
+	_, next := watchTaskState(t, tc.handler, "default")
+	first := next()
+	require.Equal(t, parent.ID, first.Tasks[child.ID].Parent)
+	require.Equal(t, child.ID, first.Tasks[grandchild.ID].Parent)
+	before := reads.lists.Load()
+
+	resp = tc.HTTP().Put(path).WithForm(url.Values{"chain_enabled": {"false"}}).Execute()
+	require.Equal(t, http.StatusOK, resp.Code)
+	patch := next()
+	require.False(t, patch.Snapshot)
+	if len(patch.Removed) == 0 {
+		// The parent update can be delivered before the child deletion commits.
+		require.Contains(t, patch.Tasks, parent.ID)
+		patch = next()
+		require.False(t, patch.Snapshot)
+	}
+	require.ElementsMatch(t, []string{child.ID, grandchild.ID}, patch.Removed)
+	require.Contains(t, patch.Tasks, retained.ID)
+	require.Empty(t, patch.Tasks[retained.ID].Parent)
+	require.Equal(t, before, reads.lists.Load())
+}
+
+func TestLiveBoardDeleteSkipsBoardRead(t *testing.T) {
+	for _, target := range []string{"kanban-board", "task-list-groups"} {
+		t.Run(target, func(t *testing.T) {
+			b := events.NewBroadcaster()
+			stores := teststores.New(t, teststores.WithBroadcaster(b))
+			reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+			stores.Stores.Tasks = reads
+			tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: b}), stores)
+			task := createAutomationLiveBoardTask(t, context.Background(), tc.taskRepo, "default", "Delete me", models.CategoryBacklog)
+			_, next := watchTaskState(t, tc.handler, "default")
+			require.Contains(t, next().Tasks, task.ID)
+			before := reads.lists.Load()
+			req := httptest.NewRequest(http.MethodDelete, "/tasks/"+task.ID, nil)
+			req.Header.Set("HX-Request", "true")
+			req.Header.Set("HX-Target", target)
+			req.Header.Set("X-OpenVibely-Live-Board", "1")
+			rec := httptest.NewRecorder()
+			tc.echo.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusNoContent, rec.Code)
+			require.Empty(t, rec.Body.String())
+			require.Contains(t, rec.Header().Get("HX-Trigger"), task.ID)
+			patch := next()
+			require.False(t, patch.Snapshot)
+			require.Equal(t, []string{task.ID}, patch.Removed)
+			require.Empty(t, patch.Tasks)
+			require.Equal(t, before, reads.lists.Load())
+		})
+	}
+}
+
+func TestLiveBoardCancelSkipsBoardRead(t *testing.T) {
+	for _, target := range []string{"kanban-board", "task-list-groups"} {
+		t.Run(target, func(t *testing.T) {
+			b := events.NewBroadcaster()
+			stores := teststores.New(t, teststores.WithBroadcaster(b))
+			reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+			stores.Stores.Tasks = reads
+			tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: b}), stores)
+			ctx := context.Background()
+			task := createAutomationLiveBoardTask(t, ctx, tc.taskRepo, "default", "Cancel me", models.CategoryActive)
+			require.NoError(t, stores.Fixtures.SetTaskStatus(ctx, task.ID, models.StatusRunning))
+			_, next := watchTaskState(t, tc.handler, "default")
+			require.Equal(t, models.StatusRunning, next().Tasks[task.ID].Status)
+			before := reads.lists.Load()
+			req := httptest.NewRequest(http.MethodPost, "/tasks/"+task.ID+"/cancel", nil)
+			req.Header.Set("HX-Request", "true")
+			req.Header.Set("HX-Target", target)
+			req.Header.Set("X-OpenVibely-Live-Board", "1")
+			rec := httptest.NewRecorder()
+			tc.echo.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusNoContent, rec.Code)
+			require.Empty(t, rec.Body.String())
+			patch := next()
+			require.False(t, patch.Snapshot)
+			require.Len(t, patch.Tasks, 1)
+			require.Equal(t, models.StatusCancelled, patch.Tasks[task.ID].Status)
+			require.Equal(t, before, reads.lists.Load())
+		})
+	}
+}
+
+func TestLiveTaskMovesSkipBoardRead(t *testing.T) {
+	for _, target := range []string{"kanban-board", "task-list-groups"} {
+		for _, op := range []string{"category", "reorder", "batch-category", "status"} {
+			if target == "task-list-groups" && (op == "batch-category" || op == "status") {
+				continue
+			}
+			t.Run(target+"/"+op, func(t *testing.T) {
+				b := events.NewBroadcaster()
+				stores := teststores.New(t, teststores.WithBroadcaster(b))
+				reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+				stores.Stores.Tasks = reads
+				tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: b}), stores)
+				ctx := context.Background()
+				first := createAutomationLiveBoardTask(t, ctx, tc.taskRepo, "default", "First", models.CategoryBacklog)
+				category := models.CategoryBacklog
+				if op == "status" {
+					category = models.CategoryActive
+				}
+				moved := createAutomationLiveBoardTask(t, ctx, tc.taskRepo, "default", "Moved", category)
+				if op == "status" {
+					require.NoError(t, stores.Fixtures.SetTaskStatus(ctx, moved.ID, models.StatusRunning))
+				}
+				_, next := watchTaskState(t, tc.handler, "default")
+				require.Len(t, next().Tasks, 2)
+				before := reads.lists.Load()
+				path := "/tasks/" + moved.ID + "/" + op
+				form := url.Values{"category": {"completed"}}
+				switch op {
+				case "status":
+					form = url.Values{"status": {"pending"}}
+				case "reorder":
+					form = url.Values{"before_task_id": {first.ID}}
+				case "batch-category":
+					path = "/tasks/batch-category"
+					form.Set("task_ids", moved.ID+","+first.ID)
+					form.Set("project_id", "default")
+				}
+				req := httptest.NewRequest(http.MethodPatch, path+"?project_id=default", strings.NewReader(form.Encode()))
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				req.Header.Set("HX-Request", "true")
+				req.Header.Set("HX-Target", target)
+				req.Header.Set("X-OpenVibely-Live-Board", "1")
+				rec := httptest.NewRecorder()
+				tc.echo.ServeHTTP(rec, req)
+				require.Equal(t, http.StatusNoContent, rec.Code)
+				require.Empty(t, rec.Body.String())
+				patch := next()
+				require.False(t, patch.Snapshot)
+				if op == "status" {
+					require.Contains(t, patch.Tasks, moved.ID)
+				} else {
+					require.Contains(t, patch.Positions, moved.ID)
+				}
+				require.Equal(t, before, reads.lists.Load())
+			})
+		}
+	}
+}
+
+func TestLiveBoardSortOnlySavesPreference(t *testing.T) {
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+	stores.Stores.Tasks = reads
+	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b}), stores)
+	for _, lane := range []string{"backlog", "completed"} {
+		t.Run(lane, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/tasks/"+lane+"/sort?project_id=default&sort=title_asc", nil)
+			req.Header.Set("HX-Request", "true")
+			req.Header.Set("HX-Target", "kanban-board")
+			req.Header.Set("X-OpenVibely-Live-Board", "1")
+			rec := httptest.NewRecorder()
+			tc.echo.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusNoContent, rec.Code)
+			require.Empty(t, rec.Body.String())
+			reload := httptest.NewRequest(http.MethodGet, "/tasks", nil)
+			for _, cookie := range rec.Result().Cookies() {
+				reload.AddCookie(cookie)
+			}
+			require.Equal(t, "title_asc", getSortPreference(tc.echo.NewContext(reload, httptest.NewRecorder()), lane+"_sort"))
+			require.Zero(t, reads.lists.Load())
+			require.Zero(t, reads.singles.Load())
+		})
+	}
+}
+
+func TestLiveBoardNavigationRequiresMatchingSnapshot(t *testing.T) {
+	stores := teststores.New(t)
+	reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+	stores.Stores.Tasks = reads
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{})
+	task := createTask(t, env.Handler, "default", "Board navigation")
+	for _, test := range []struct {
+		name, scope string
+		full        bool
+	}{
+		{"existing snapshot", "default", false},
+		{"another project", "other", true},
+		{"no live state", "", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/tasks?project_id=default", nil)
+			req.Header.Set("HX-Request", "true")
+			req.Header.Set("HX-Target", "main-content")
+			req.Header.Set("X-OpenVibely-Live-Project", test.scope)
+			rec := httptest.NewRecorder()
+			before := reads.lists.Load()
+			env.Echo.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.Contains(t, rec.Body.String(), `id="kanban-board"`)
+			require.Equal(t, test.full, strings.Contains(rec.Body.String(), task.ID))
+			require.Equal(t, test.full, reads.lists.Load() > before)
+		})
+	}
+}

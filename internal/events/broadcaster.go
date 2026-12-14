@@ -21,6 +21,7 @@ const (
 	TaskStatusChanged             TaskEventType = "task_status_changed"
 	TaskCategoryChanged           TaskEventType = "task_category_changed"
 	TaskThreadExecutionStarted    TaskEventType = "task_thread_execution_started"
+	TaskThreadExecutionRunning    TaskEventType = "task_thread_execution_running"
 	TaskThreadInputApplied        TaskEventType = "task_thread_input_applied"
 	TaskThreadInputQueued         TaskEventType = "task_thread_input_queued"
 	TaskThreadInputSteered        TaskEventType = "task_thread_input_steered"
@@ -32,6 +33,8 @@ const (
 	TaskGoalCleared               TaskEventType = "task_goal_cleared"
 	TaskGoalEvaluated             TaskEventType = "task_goal_evaluated"
 	TaskGoalFollowupQueued        TaskEventType = "task_goal_followup_queued"
+	TaskMerged                    TaskEventType = "task_merged"
+	TaskProjectionChanged         TaskEventType = "task_projection_changed"
 	TaskBoardUpdated              TaskEventType = "task_board_updated"
 	TaskDeleted                   TaskEventType = "task_deleted"
 	MixtureProgress               TaskEventType = "mixture_progress"
@@ -44,8 +47,28 @@ const (
 	AutomationResourceLinked      TaskEventType = "automation_resource_linked"
 )
 
+// MergeNotification identifies one completed merge. Counts describe the saved
+// review diff, which can differ from the live diff before integration.
+type MergeNotification struct {
+	MergeRevision int64 `json:"merge_revision,omitempty"`
+	// Public correlation key. Remote forwarding strips fields named *Token as credentials.
+	ConfirmationKey string `json:"token" remote:"raw"`
+	Method          string `json:"method"`
+	TargetBranch    string `json:"target_branch"`
+	// A nil value means the owner predates worktree identity. Explicit false means cleanup removed it.
+	HasWorktree     *bool  `json:"has_worktree,omitempty"`
+	WorktreeBranch  string `json:"worktree_branch"`
+	WorktreePath    string `json:"worktree_path"`
+	WorktreeSummary string `json:"worktree_summary"`
+	Files           int    `json:"files"`
+	Insertions      int    `json:"insertions"`
+	Deletions       int    `json:"deletions"`
+}
+
 // TaskEvent represents a task state change event
 type TaskEvent struct {
+	Merge *MergeNotification `json:"merge,omitempty"`
+
 	RemoteUserID        string        `json:"-"` // local owner of the remote socket that delivered the event
 	AlertSource         string        `json:"alert_source,omitempty"`
 	AlertTitle          string        `json:"alert_title,omitempty"`
@@ -54,6 +77,7 @@ type TaskEvent struct {
 	DependencyName      string        `json:"dependency_name,omitempty"`
 	Type                TaskEventType `json:"type"`
 	TaskID              string        `json:"task_id"`
+	TaskMoved           bool          `json:"task_moved,omitempty"`
 	TaskName            string        `json:"task_name,omitempty"`
 	ProjectID           string        `json:"project_id,omitempty"`
 	Status              string        `json:"status,omitempty"`
@@ -106,12 +130,18 @@ func NewBroadcasterWithLimit(limit int) *Broadcaster {
 // Subscribe adds a new subscriber and returns a channel for receiving events.
 // Returns ErrMaxSubscribers if the subscriber limit has been reached.
 func (b *Broadcaster) Subscribe() (Subscriber, error) {
-	return b.core.Subscribe()
+	return b.SubscribeProject("")
 }
 
 // SubscribeProject adds a subscriber that receives events for one project.
 // Returns ErrMaxSubscribers if the subscriber limit has been reached.
 func (b *Broadcaster) SubscribeProject(projectID string) (Subscriber, error) {
+	return b.core.subscribeFiltered(projectID, func(ev TaskEvent) bool { return ev.Type != TaskProjectionChanged })
+}
+
+// SubscribeTaskView includes read invalidations for task-list subscribers and
+// peer relays. They are not lifecycle transitions for execution consumers.
+func (b *Broadcaster) SubscribeTaskView(projectID string) (Subscriber, error) {
 	return b.core.SubscribeScoped(projectID)
 }
 

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -15,19 +14,12 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite/database"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
-
-func getDefaultProjectID(t *testing.T, db interface {
-	QueryRow(string, ...any) interface{ Scan(...any) error }
-}) string {
-	t.Helper()
-	// The migration seeds a default project
-	return "default"
-}
 
 func TestTaskRepo_ActiveMergeConflictOwnerIsProjectScoped(t *testing.T) {
 	db := testutil.NewTestDB(t)
@@ -702,16 +694,6 @@ type taskDetailActionMetadataFixture struct {
 	taskID      string
 }
 
-type taskDetailActionMetadataMetrics struct {
-	latency                    time.Duration
-	allocatedBytes             uint64
-	allocations                uint64
-	statementCount             int
-	taskTextBytesScanned       int
-	concurrentLightweightWait  time.Duration
-	concurrentLightweightWaits int64
-}
-
 func newTaskDetailActionMetadataFixture(tb testing.TB) *taskDetailActionMetadataFixture {
 	tb.Helper()
 	connections, err := database.NewReadWrite(filepath.Join(tb.TempDir(), "task-detail-actions-projection.db"))
@@ -752,95 +734,6 @@ func newTaskDetailActionMetadataFixture(tb testing.TB) *taskDetailActionMetadata
 func (fixture *taskDetailActionMetadataFixture) getDetailActionMetadata() error {
 	_, err := fixture.repo.GetDetailActionMetadata(context.Background(), fixture.taskID)
 	return err
-}
-
-func (fixture *taskDetailActionMetadataFixture) measure(t *testing.T, load func() error, taskTextBytesScanned int) taskDetailActionMetadataMetrics {
-	t.Helper()
-	for range 2 {
-		if err := load(); err != nil {
-			t.Fatalf("warm task detail action read: %v", err)
-		}
-	}
-
-	latencies := make([]time.Duration, 0, taskDetailActionPerformanceSamples)
-	allocatedBytes := make([]uint64, 0, taskDetailActionPerformanceSamples)
-	allocations := make([]uint64, 0, taskDetailActionPerformanceSamples)
-	concurrentWaits := make([]time.Duration, 0, taskDetailActionPerformanceSamples)
-	concurrentWaitCounts := make([]int64, 0, taskDetailActionPerformanceSamples)
-	for range taskDetailActionPerformanceSamples {
-		var before, after runtime.MemStats
-		runtime.ReadMemStats(&before)
-		startedAt := time.Now()
-		if err := load(); err != nil {
-			t.Fatalf("read task detail action metadata: %v", err)
-		}
-		latencies = append(latencies, time.Since(startedAt))
-		runtime.ReadMemStats(&after)
-		allocatedBytes = append(allocatedBytes, after.TotalAlloc-before.TotalAlloc)
-		allocations = append(allocations, after.Mallocs-before.Mallocs)
-		wait, waitCount := fixture.measureConcurrentLightweightRead(t, load)
-		concurrentWaits = append(concurrentWaits, wait)
-		concurrentWaitCounts = append(concurrentWaitCounts, waitCount)
-	}
-	slices.Sort(latencies)
-	slices.Sort(allocatedBytes)
-	slices.Sort(allocations)
-	slices.Sort(concurrentWaits)
-	slices.Sort(concurrentWaitCounts)
-	middle := taskDetailActionPerformanceSamples / 2
-	return taskDetailActionMetadataMetrics{
-		latency:                    latencies[middle],
-		allocatedBytes:             allocatedBytes[middle],
-		allocations:                allocations[middle],
-		statementCount:             1,
-		taskTextBytesScanned:       taskTextBytesScanned,
-		concurrentLightweightWait:  concurrentWaits[middle],
-		concurrentLightweightWaits: concurrentWaitCounts[middle],
-	}
-}
-
-func (fixture *taskDetailActionMetadataFixture) measureConcurrentLightweightRead(t *testing.T, load func() error) (time.Duration, int64) {
-	t.Helper()
-	loadStarted := make(chan struct{})
-	loadDone := make(chan error, 1)
-	go func() {
-		close(loadStarted)
-		loadDone <- load()
-	}()
-	<-loadStarted
-
-	deadline := time.Now().Add(time.Second)
-	for fixture.connections.Reader.Stats().InUse == 0 && time.Now().Before(deadline) {
-		runtime.Gosched()
-	}
-
-	const concurrentReaders = 8
-	ready := make(chan struct{}, concurrentReaders)
-	start := make(chan struct{})
-	readErrors := make(chan error, concurrentReaders)
-	for range concurrentReaders {
-		go func() {
-			ready <- struct{}{}
-			<-start
-			var projectID string
-			readErrors <- fixture.connections.Reader.QueryRowContext(context.Background(), `SELECT id FROM projects ORDER BY id LIMIT 1`).Scan(&projectID)
-		}()
-	}
-	for range concurrentReaders {
-		<-ready
-	}
-	before := fixture.connections.Reader.Stats()
-	close(start)
-	for range concurrentReaders {
-		if err := <-readErrors; err != nil {
-			t.Fatalf("concurrent lightweight project read: %v", err)
-		}
-	}
-	if err := <-loadDone; err != nil {
-		t.Fatalf("task detail action read with concurrent lightweight requests: %v", err)
-	}
-	after := fixture.connections.Reader.Stats()
-	return after.WaitDuration - before.WaitDuration, after.WaitCount - before.WaitCount
 }
 
 func BenchmarkTaskRepo_GetDetailActionMetadataProjection(b *testing.B) {
@@ -1358,14 +1251,6 @@ type activeAdmissionProductionFixture struct {
 	repo    *TaskRepo
 }
 
-type activeAdmissionPerformanceMetrics struct {
-	latency        time.Duration
-	allocatedBytes uint64
-	allocations    uint64
-	returnedRows   int
-	statementCount int
-}
-
 func TestTaskRepo_ListActivePendingAdmissionsQueryPlanUsesOrderIndex(t *testing.T) {
 	reader, writer, _ := testutil.NewFileBackedSplitStatementCountingTestDB(t)
 	unregister := RegisterDedicatedWriter(reader, writer)
@@ -1487,71 +1372,6 @@ func newActiveAdmissionProductionFixture(tb testing.TB, total int, mixed bool) *
 		counter: counter,
 		repo:    NewTaskRepo(reader, nil),
 	}
-}
-
-func measureActiveAdmissionLoad(t *testing.T, load func() ([]persistence.ActiveTaskAdmission, error), wantRows int) activeAdmissionPerformanceMetrics {
-	t.Helper()
-	for range 2 {
-		admissions, err := load()
-		if err != nil {
-			t.Fatalf("warm admission query: %v", err)
-		}
-		if len(admissions) != wantRows {
-			t.Fatalf("warm admission rows = %d, want %d", len(admissions), wantRows)
-		}
-	}
-
-	latencies := make([]time.Duration, 0, activeAdmissionPerformanceSamples)
-	allocatedBytes := make([]uint64, 0, activeAdmissionPerformanceSamples)
-	allocations := make([]uint64, 0, activeAdmissionPerformanceSamples)
-	for range activeAdmissionPerformanceSamples {
-		runtime.GC()
-		var before, after runtime.MemStats
-		runtime.ReadMemStats(&before)
-		startedAt := time.Now()
-		for range activeAdmissionMeasurementOperations {
-			admissions, err := load()
-			if err != nil {
-				t.Fatalf("admission query: %v", err)
-			}
-			if len(admissions) != wantRows {
-				t.Fatalf("admission rows = %d, want %d", len(admissions), wantRows)
-			}
-		}
-		latencies = append(latencies, time.Since(startedAt)/activeAdmissionMeasurementOperations)
-		runtime.ReadMemStats(&after)
-		allocatedBytes = append(allocatedBytes, (after.TotalAlloc-before.TotalAlloc)/activeAdmissionMeasurementOperations)
-		allocations = append(allocations, (after.Mallocs-before.Mallocs)/activeAdmissionMeasurementOperations)
-	}
-	slices.Sort(latencies)
-	slices.Sort(allocatedBytes)
-	slices.Sort(allocations)
-	middle := activeAdmissionPerformanceSamples / 2
-	return activeAdmissionPerformanceMetrics{
-		latency:        latencies[middle],
-		allocatedBytes: allocatedBytes[middle],
-		allocations:    allocations[middle],
-		returnedRows:   wantRows,
-	}
-}
-
-func countActiveAdmissionStatements(t *testing.T, fixture *activeAdmissionProductionFixture, wantRows int) int {
-	t.Helper()
-	fixture.counter.Reset()
-	fixture.counter.SetEnabled(true)
-	defer fixture.counter.SetEnabled(false)
-	admissions, err := fixture.repo.ListActivePendingAdmissions(context.Background())
-	if err != nil {
-		t.Fatalf("count admission statements: %v", err)
-	}
-	if len(admissions) != wantRows {
-		t.Fatalf("counted admission rows = %d, want %d", len(admissions), wantRows)
-	}
-	statements := fixture.counter.Statements()
-	if len(statements) != 1 {
-		t.Fatalf("admission statement count = %d, want one: %#v", len(statements), statements)
-	}
-	return len(statements)
 }
 
 // TestTaskRepo_ListByCategory_WithChainConfig verifies ListByCategory correctly
@@ -4107,6 +3927,10 @@ func TestTaskRepo_ListBoardByProjectWithCategorySorts_PreservesOrderingAndMetada
 			t.Fatalf("board task %d ID = %q, want ordered ID %q", i, boardTasks[i].ID, fullTasks[i].ID)
 		}
 		projected := boardTasks[i]
+		if projected.BoardRevision == 0 || projected.BoardRevision != boardTasks[0].BoardRevision {
+			t.Fatal("expected one owner revision per board read")
+		}
+		projected.BoardRevision = 0
 		projected.Prompt = fullTasks[i].Prompt
 		if !reflect.DeepEqual(projected, fullTasks[i]) {
 			t.Fatalf("board task %q metadata differs from full list\nboard: %#v\nfull: %#v", boardTasks[i].ID, projected, fullTasks[i])
@@ -5255,8 +5079,8 @@ func TestTaskRepoCoveragePriorityTagsWorktreeOriginsAndDescendants(t *testing.T)
 	if err != nil {
 		t.Fatalf("FindBlockedChildByParent after delete: %v", err)
 	}
-	if foundChild != nil {
-		t.Fatalf("blocked child still present: %#v", foundChild)
+	if foundChild == nil || foundChild.ID != child.ID || foundChild.SwarmRole != models.SwarmRoleWorker {
+		t.Fatalf("chain removal should preserve the blocked swarm worker: %#v", foundChild)
 	}
 }
 
@@ -5397,5 +5221,73 @@ func TestTaskRepo_ObservedDeletionSkipsCleanupAfterStatusChange(t *testing.T) {
 	_, deleted, err = repo.DeleteWithCleanupManifestIfObserved(ctx, current, func(persistence.TaskDeletionManifest) error { called = true; return nil })
 	if err != nil || !deleted || !called {
 		t.Fatalf("current deletion: deleted=%v cleanup=%v err=%v", deleted, called, err)
+	}
+}
+
+func TestDeleteBlockedChildrenStopsAtProtectedTasks(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	b := events.NewBroadcaster()
+	repo := NewTaskRepo(db, b)
+	add := func(title string, parent *string, status models.TaskStatus, role models.SwarmRole) string {
+		t.Helper()
+		task := &models.Task{ProjectID: "default", Title: title, Category: models.CategoryBacklog, Status: status, ParentTaskID: parent, SwarmRole: role}
+		if err := repo.Create(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+		return task.ID
+	}
+	root := add("root", nil, models.StatusPending, "")
+	child := add("child", &root, models.StatusBlocked, "")
+	grandchild := add("grandchild", &child, models.StatusBlocked, "")
+	reviewer := add("reviewer", &root, models.StatusBlocked, models.SwarmRoleReviewer)
+	running := add("running", &child, models.StatusRunning, "")
+	completed := add("completed", &child, models.StatusCompleted, "")
+	waiting := add("waiting", &completed, models.StatusBlocked, "")
+	prior := add("prior", &child, models.StatusBlocked, "")
+	if err := NewExecutionRepo(db).Create(ctx, &models.Execution{TaskID: prior, Status: models.ExecCompleted, PromptSent: "prior"}); err != nil {
+		t.Fatal(err)
+	}
+	updates, err := b.SubscribeTaskView("default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Unsubscribe(updates)
+	if err := repo.DeleteBlockedChildrenByParent(ctx, root); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]events.TaskEventType{
+		child: events.TaskDeleted, grandchild: events.TaskDeleted,
+		running: events.TaskProjectionChanged, completed: events.TaskProjectionChanged, prior: events.TaskProjectionChanged,
+	}
+	deletedNames := map[string]string{child: "child", grandchild: "grandchild"}
+	for len(updates) > 0 {
+		ev := <-updates
+		if ev.Type != want[ev.TaskID] || ev.ProjectID != "default" {
+			t.Errorf("unexpected chain event %s for %s in %s", ev.Type, ev.TaskID, ev.ProjectID)
+		}
+		if ev.Type == events.TaskDeleted && ev.TaskName != deletedNames[ev.TaskID] {
+			t.Errorf("wrong deleted task name %q", ev.TaskName)
+		}
+		delete(want, ev.TaskID)
+	}
+	if len(want) > 0 {
+		t.Errorf("missing chain events: %v", want)
+	}
+	for id, wantParent := range map[string]string{root: "", reviewer: root, running: "", completed: "", waiting: completed, prior: ""} {
+		task, err := repo.GetByID(ctx, id)
+		if err != nil || task == nil {
+			t.Errorf("lost protected task %s: %v", id, err)
+			continue
+		}
+		if wantParent == "" && task.ParentTaskID != nil || wantParent != "" && (task.ParentTaskID == nil || *task.ParentTaskID != wantParent) {
+			t.Errorf("wrong parent for %s", id)
+		}
+	}
+	for _, id := range []string{child, grandchild} {
+		var count int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM tasks WHERE id = ?`, id).Scan(&count); err != nil || count != 0 {
+			t.Errorf("waiting task %s left behind: %v", id, err)
+		}
 	}
 }

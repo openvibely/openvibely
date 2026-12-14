@@ -33,6 +33,7 @@ import (
 
 type UsageAnalyticsService struct {
 	sharedUsage             *SharedAccountUsage
+	managedAccountFetcher   accountUsageFetcher
 	projectAccess           *ProjectAccessService
 	organizations           persistence.OrganizationStore
 	authOff                 bool
@@ -113,10 +114,13 @@ func (s *UsageAnalyticsService) SetOAuthRefreshers(anthropicRefresh, openAIRefre
 }
 
 type UsageAccountDescriptor struct {
-	Key       string `json:"key"`
-	StableKey string `json:"stable_key"`
-	Provider  string `json:"provider"`
-	Identity  string `json:"identity,omitempty"`
+	ProviderConnectionID         string `json:"provider_connection_id,omitempty"`
+	IdentityProviderConnectionID string `json:"identity_provider_connection_id,omitempty"`
+	AccountIdentity              string `json:"account_identity,omitempty"`
+	Key                          string `json:"key"`
+	StableKey                    string `json:"stable_key"`
+	Provider                     string `json:"provider"`
+	Identity                     string `json:"identity,omitempty"`
 }
 
 func accountUsageProviderFallbackIdentity(provider models.LLMProvider) string {
@@ -133,8 +137,14 @@ func accountUsageProviderFallbackIdentity(provider models.LLMProvider) string {
 }
 
 func accountUsageDisplayIdentity(cfg models.LLMConfig) string {
+	if cfg.IsManagedGuest() {
+		return "Free guest"
+	}
 	if identity := strings.TrimSpace(cfg.OAuthProviderDisplayName); identity != "" {
 		return preferredAccountIdentity(identity)
+	}
+	if managedUsageConfig(cfg) {
+		return "OpenVibely account"
 	}
 	return accountUsageProviderFallbackIdentity(cfg.Provider)
 }
@@ -150,6 +160,9 @@ func accountUsageGroupDisplayIdentity(group []models.LLMConfig, labelsByConnecti
 	if len(credentialOwners) > 1 {
 		// The group may represent an organization with multiple user sign-ins.
 		// Until one connection supplies the usage snapshot, don't borrow a sibling's email.
+		if managedUsageConfig(group[0]) {
+			return "OpenVibely account"
+		}
 		return accountUsageProviderFallbackIdentity(group[0].Provider)
 	}
 	cfg := group[0]
@@ -231,13 +244,36 @@ func (s *UsageAnalyticsService) ListUsageAccounts(ctx context.Context) ([]UsageA
 	for _, connection := range connections {
 		labelsByConnectionID[connection.ID] = connection.Name
 	}
-	for _, provider := range []string{"openai", "anthropic", "gemini"} {
+	for _, provider := range accountUsageProviders {
 		for _, group := range accountUsageGroups(configs, provider) {
+			connectionID := ""
+			for _, cfg := range group {
+				if cfg.ProviderConnectionID != "" {
+					connectionID = cfg.ProviderConnectionID
+					break
+				}
+			}
+			// Usage groups can contain several sign-ins. Only attribute an identity
+			// to a card when the entire group belongs to that connection.
+			identityConnectionID := connectionID
+			for _, cfg := range group {
+				if cfg.ProviderConnectionID != connectionID {
+					identityConnectionID = ""
+					break
+				}
+			}
+			accountIdentity := ""
+			if identityConnectionID != "" && !group[0].IsManagedGuest() {
+				accountIdentity = strings.TrimSpace(group[0].OAuthProviderDisplayName)
+			}
 			result = append(result, UsageAccountDescriptor{
-				Key:       usageAccountGroupKey(group),
-				StableKey: usageAccountStableKey(group),
-				Provider:  provider,
-				Identity:  accountUsageGroupDisplayIdentity(group, labelsByConnectionID),
+				AccountIdentity:              accountIdentity,
+				IdentityProviderConnectionID: identityConnectionID,
+				ProviderConnectionID:         connectionID,
+				Key:                          usageAccountGroupKey(group),
+				StableKey:                    usageAccountStableKey(group),
+				Provider:                     provider,
+				Identity:                     accountUsageGroupDisplayIdentity(group, labelsByConnectionID),
 			})
 		}
 	}
@@ -259,7 +295,7 @@ func (s *UsageAnalyticsService) buildAnalyticsAccountLimitBase(ctx context.Conte
 		} else {
 			if filter.AccountGroupKey != "" {
 				var selected []models.LLMConfig
-				for _, provider := range []string{"openai", "anthropic", "gemini"} {
+				for _, provider := range accountUsageProviders {
 					for _, group := range accountUsageGroups(configs, provider) {
 						if usageAccountGroupKey(group) == filter.AccountGroupKey {
 							selected = group
@@ -715,7 +751,7 @@ func accountUsageGroups(configs []models.LLMConfig, provider string) [][]models.
 	// run concurrently; aliases and credential fallbacks retain their order.
 	var eligible []models.LLMConfig
 	for _, cfg := range configs {
-		if string(cfg.Provider) == provider && cfg.AuthMethod == models.AuthMethodOAuth && strings.TrimSpace(cfg.OAuthAccessToken) != "" {
+		if accountUsageProvider(cfg) == provider && accountUsageEligible(cfg) {
 			eligible = append(eligible, cfg)
 		}
 	}
@@ -757,7 +793,7 @@ func accountUsageGroups(configs []models.LLMConfig, provider string) [][]models.
 
 func (s *UsageAnalyticsService) oauthAccountPlaceholders(configs []models.LLMConfig, provider string) []models.AccountUsageView {
 	var accounts []models.AccountUsageView
-	for _, providerName := range []string{string(models.ProviderOpenAI), string(models.ProviderAnthropic), string(models.ProviderGemini)} {
+	for _, providerName := range accountUsageProviders {
 		if provider != "" && provider != providerName {
 			continue
 		}
@@ -767,7 +803,7 @@ func (s *UsageAnalyticsService) oauthAccountPlaceholders(configs []models.LLMCon
 			}
 			cfg := group[0]
 			accounts = append(accounts, models.AccountUsageView{
-				Provider:        string(cfg.Provider),
+				Provider:        accountUsageProvider(cfg),
 				AccountIdentity: accountUsageGroupDisplayIdentity(group, nil),
 				AccountID:       accountIDForConfig(cfg), AgentConfigID: cfg.ID,
 				Limits: []models.AccountLimitView{},
@@ -797,7 +833,7 @@ func mergeAccountUsageResults(existing []models.AccountUsageView, snapshots []mo
 	}
 	for _, snapshot := range snapshots {
 		cfg, ok := configForAccountUsageResult(snapshot, configsByID)
-		if !ok || cfg.AuthMethod != models.AuthMethodOAuth || strings.TrimSpace(cfg.OAuthAccessToken) == "" {
+		if !ok || !accountUsageEligible(cfg) {
 			continue
 		}
 		// Attribute the response only to a matching credential generation,
@@ -1006,6 +1042,8 @@ func accountViewFromResult(snapshot models.AccountUsageResult) models.AccountUsa
 	extraLimits := accountExtraLimitViews(snapshot)
 	limits := composeAccountLimits(primaryLimit, secondaryLimit, extraLimits)
 	view := models.AccountUsageView{
+		Guest: snapshot.Guest, GuestProviderID: snapshot.GuestProviderID, GuestStatus: snapshot.GuestStatus,
+		ManagedCredit:        snapshot.ManagedCredit,
 		Provider:             snapshot.Provider,
 		AccountIdentity:      accountUsageResultIdentity(snapshot),
 		AccountID:            snapshot.AccountID,
@@ -1118,7 +1156,10 @@ func accountUsageKey(provider, accountID, agentConfigID string) string {
 }
 
 func accountUsageCredentialOwnerKeyForConfig(cfg models.LLMConfig) string {
-	provider := string(cfg.Provider)
+	if cfg.IsManagedGuest() {
+		return "openvibely\x00guest\x00" + cfg.ProviderConnectionID
+	}
+	provider := accountUsageProvider(cfg)
 	if connectionID := strings.TrimSpace(cfg.OAuthConnectionID); connectionID != "" {
 		return provider + "\x00connection\x00" + connectionID
 	}
@@ -1126,7 +1167,13 @@ func accountUsageCredentialOwnerKeyForConfig(cfg models.LLMConfig) string {
 }
 
 func accountUsageKeyForConfig(cfg models.LLMConfig) string {
-	provider := string(cfg.Provider)
+	if cfg.IsManagedGuest() {
+		return "openvibely\x00guest\x00" + cfg.ProviderConnectionID
+	}
+	if managedUsageConfig(cfg) && cfg.AuthMethod == models.AuthMethodAPIKey {
+		return "openvibely\x00workspace"
+	}
+	provider := accountUsageProvider(cfg)
 	if strings.TrimSpace(cfg.OAuthAccountID) != "" {
 		return accountUsageKey(provider, cfg.OAuthAccountID, cfg.ID)
 	}
@@ -1148,6 +1195,9 @@ func accountUsageKeyForViewWithConfigs(view models.AccountUsageView, configsByID
 }
 
 func accountUsageMatchesConfigGeneration(snapshot models.AccountUsageResult, cfg models.LLMConfig) bool {
+	if managedUsageConfig(cfg) {
+		return snapshot.Provider == "openvibely" && snapshot.AgentConfigID == cfg.ID && snapshot.OAuthConfigRevision == cfg.OAuthConfigRevision && snapshot.OAuthConnectionID == cfg.OAuthConnectionID
+	}
 	return strings.TrimSpace(snapshot.OAuthConnectionID) != "" &&
 		strings.TrimSpace(snapshot.OAuthConnectionID) == strings.TrimSpace(cfg.OAuthConnectionID) &&
 		snapshot.OAuthConfigRevision == cfg.OAuthConfigRevision &&
@@ -1484,6 +1534,12 @@ func abandonAccountUsageOAuthCandidate(cfg models.LLMConfig) models.LLMConfig {
 }
 
 func (s *UsageAnalyticsService) fetchOAuthAccountUsage(ctx context.Context, cfg models.LLMConfig) (*models.AccountUsageResult, error) {
+	if managedUsageConfig(cfg) {
+		if s.managedAccountFetcher == nil {
+			return nil, fmt.Errorf("managed usage unavailable")
+		}
+		return s.managedAccountFetcher(ctx, cfg)
+	}
 	switch cfg.Provider {
 	case models.ProviderGemini:
 		return s.fetchGeminiOAuthUsage(ctx, cfg)
@@ -2352,7 +2408,7 @@ func shouldPersistUsageForProvider(agent models.LLMConfig) bool {
 	case models.ProviderAnthropic, models.ProviderOpenAI:
 		return agent.AuthMethod == models.AuthMethodOAuth || agent.AuthMethod == models.AuthMethodAPIKey || agent.APIKey != ""
 	case models.ProviderOpenAICompatible:
-		return agent.AuthMethod == models.AuthMethodAPIKey || agent.APIKey != ""
+		return agent.AuthMethod == models.AuthMethodOAuth || agent.AuthMethod == models.AuthMethodAPIKey || agent.APIKey != ""
 	case models.ProviderGemini:
 		return agent.AuthMethod == models.AuthMethodOAuth || agent.AuthMethod == models.AuthMethodAPIKey || agent.APIKey != ""
 	default:

@@ -53,6 +53,18 @@ func TestBrowserFunctional_PopoverCompatibility(t *testing.T) {
 					fmt.Fprint(w, `export const Window = {};`)
 					return
 				}
+				// Option requests are fragments, not full pages. Returning the page here
+				// duplicates fixture IDs inside the hidden model-options list.
+				if r.URL.Path == "/tasks/new" && r.URL.Query().Get("model_options") == "1" {
+					w.Header().Set("Content-Type", "text/html")
+					fmt.Fprint(w, `<li data-value="default">Default</li>`)
+					return
+				}
+				if r.URL.Path == "/tasks/new" && r.URL.Query().Get("agent_options") == "1" {
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprint(w, `[]`)
+					return
+				}
 				if r.URL.Path != "/tasks/new" && r.URL.Path != "/schedule" {
 					w.WriteHeader(204)
 					return
@@ -144,6 +156,7 @@ func TestBrowserFunctional_PopoverCompatibility(t *testing.T) {
 				}
 				b.evaluate(`document.querySelector('#generic-submenu-fixture').remove(); 'ok'`)
 				b.waitFor("task panel", `String(!!document.querySelector('[data-detail-property="priority"]'))`, "true")
+				b.waitFor("model options loaded", `String(document.getElementById('task-thread-form-agent-select')?.disabled === false)`, "true")
 				checkStableHover := func(selector, rootSelector, optionsSelector string) {
 					t.Helper()
 					result := b.evaluate(fmt.Sprintf(`(function(){var row=document.querySelector(%q),root=row.closest(%q);row.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));var original=root.querySelectorAll,calls=0;root.querySelectorAll=function(selector){if(selector===%q)calls++;return original.call(this,selector)};try{for(var i=0;i<10;i++)row.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));return String(calls)}finally{delete root.querySelectorAll}})()`, selector, rootSelector, optionsSelector))

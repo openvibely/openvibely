@@ -3,6 +3,7 @@ package pages
 import (
 	"encoding/base64"
 	"encoding/json"
+ "net/url"
 	"fmt"
 	"strings"
 
@@ -70,7 +71,7 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 		<div id="alerts-container" class="max-w-full min-w-0" data-search-container data-card-pagination-root data-card-pagination-replacement-managed="true" data-card-pagination-url={ CardListURL("alerts", state) } data-card-pagination-preserve-params="read,severity,decision_state,processing_state,implementation_task_linked,type,source,sort,search" data-card-pagination-list="#alerts-card-list" data-card-pagination-card-selector="[data-alert-id]" data-card-pagination-key="data-alert-id" data-card-pagination-page-size="20" data-card-pagination-has-more={ cardPaginationHasMoreAttribute(hasMore) }>
 		<div id="alerts-content"
 			hx-get={ CardListURL("alerts", state) }
-			hx-trigger="alertUpdate from:body"
+			hx-trigger="alertUpdate from:body, deferredAlertRefresh"
 			hx-target="#alerts-live-results"
 			hx-select="#alerts-live-results"
 			hx-select-oob="#alerts-page-header"
@@ -136,7 +137,7 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 					</div>
 				</div>
 			</div>
-			<div class="mb-4 rounded-box bg-base-200/60 px-4 py-3 text-sm text-base-content/70">			Showing notifications for the selected project only. Approval permits creation of an implementation task; it does not authorize merge, release, or deployment.
+			<div class="mb-4 rounded-box bg-base-200/60 px-4 py-3 text-sm text-base-content/70">			Showing notifications for the selected project only. Approving an implementation request permits task creation. Approving a publication queues the reviewed message for the next Approved Inbox run. Neither action authorizes merge, release, or deployment.
 		</div>
 				@CardListToolbar(collectionToolbarConfigWithState("alerts", state))
 				<div id="alerts-live-results" data-card-pagination-has-more={ cardPaginationHasMoreAttribute(hasMore) }>
@@ -250,7 +251,7 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 				});
 				container.alertDetailPromise = detail.then(async function(html) {
 					if (!container.isConnected) return;
-					if (html !== null) container.innerHTML = html;
+					if (html !== null) { container.innerHTML = html; if (window.htmx && window.htmx.process) window.htmx.process(container); }
 					await hydrateAlertMarkdown(container);
 					if (container.isConnected) container.dataset.alertDetailState = 'loaded';
 				}).catch(function() {
@@ -369,10 +370,38 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 				return candidates;
 			}
 
+			function editingPublication(root) {
+				return root.querySelector('details[data-alert-detail-url][open] details[data-publication-editor][open]');
+			}
+
+			// Also guard responses that were already in flight when editing began.
+			function deferLiveRefresh(event) {
+				var target = event.detail.target;
+				if (target.id !== 'alerts-live-results') return false;
+				var root = target.closest('#alerts-container');
+				if (!root || !editingPublication(root)) return false;
+				root.pendingAlertRefresh = true;
+				event.preventDefault();
+				return true;
+			}
+
+			function flushLiveRefresh(root) {
+				if (!root || !root.pendingAlertRefresh || editingPublication(root)) return;
+				root.pendingAlertRefresh = false;
+				htmx.trigger(root.querySelector('#alerts-content'), 'deferredAlertRefresh');
+			}
+
+			document.body.addEventListener('toggle', function(event) {
+				if (!event.target.open && event.target.matches('details[data-publication-editor], details[data-alert-detail-url]')) {
+					flushLiveRefresh(event.target.closest('#alerts-container'));
+				}
+			}, true);
+
 			document.body.addEventListener('htmx:beforeRequest', function(event) {
 				var detail = event.detail || {};
 				var target = detail.target;
 				if (!target || (target.id !== 'alerts-content' && target.id !== 'alerts-live-results')) return;
+				if (deferLiveRefresh(event)) return;
 				state.requestFocus = {xhr: detail.xhr, control: document.activeElement};
 			});
 
@@ -380,6 +409,7 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 				var target = event.detail && event.detail.target;
 				var root = document.getElementById('alerts-container');
 				if (!target || (target.id !== 'alerts-content' && target.id !== 'alerts-live-results') || !root) return;
+				if (deferLiveRefresh(event)) return;
 				var requestFocus = state.requestFocus;
 				var activeControl = requestFocus && requestFocus.xhr === event.detail.xhr ? requestFocus.control : document.activeElement;
 				state.requestFocus = null;
@@ -481,6 +511,8 @@ templ alertsContent(alerts []models.AlertSummary, currentProjectID string, unrea
 				var saved = state.settlingSwap;
 				if (!root || !saved || !event.detail || event.detail.xhr !== saved.xhr) return;
 				state.settlingSwap = null;
+				// Saving replaces the editor without firing a close toggle.
+				if (!saved.liveRefresh) flushLiveRefresh(root);
 				// A user may focus another control while a live refresh is settling.
 				// Preserve that newer choice. Full-content delete swaps still need
 				// their explicit next-row focus after HTMX restores the search input.
@@ -522,7 +554,8 @@ func alertMetadataJSON(alert models.Alert) string {
 }
 
 func alertSummaryInspectLabel(alert models.AlertSummary) string {
-	if alert.DecisionState == models.AlertDecisionNotRequired {
+	if alert.IsPublication {return "publication"}
+ if alert.DecisionState == models.AlertDecisionNotRequired {
 		return "alert"
 	}
 	return "notification"
@@ -535,16 +568,42 @@ func alertDetailInspectLabel(alert models.Alert) string {
 	return "notification"
 }
 
-// AlertDetail is the lazily loaded inspect fragment for a single notification.
+// AlertDetailWithState is the lazily loaded inspect fragment for a single notification.
 // It is the only alerts surface that renders the full body and structured
 // metadata, and it is fetched per-alert when a user opens the inspect panel.
-templ AlertDetail(alert models.Alert) {
+templ AlertDetailWithState(alert models.Alert,state CardListState, options models.PublicationReviewOptions) {
  if alert.Source == "account_usage" {
  if link, ok := alert.Metadata["usage_url"].(string); ok && strings.HasPrefix(link, "/analytics?") {
  <a class="btn btn-sm btn-outline mb-3" href={ templ.SafeURL(link) }>View account usage</a>
  }
  }
-	@alertDetailBody(alert)
+	if alert.Publication != nil {
+ @publicationReview(alert, *alert.Publication,state, options)
+ } else if alert.ManualResponse() {
+    <div class="space-y-3 text-sm [overflow-wrap:anywhere]" data-alert-detail-loaded>
+        <p>No exact saved reply destination. Respond manually if appropriate.</p>
+        <strong>Suggested response</strong>
+        <pre class="whitespace-pre-wrap break-words font-sans" dir="auto">{ alert.Body }</pre>
+        <span hidden data-alert-copy-text data-alert-copy-base64={ alertBodyBase64(alert.Body) }></span>
+        <div class="flex flex-wrap gap-2">
+            <button type="button" class="btn btn-sm btn-outline" data-alert-copy data-default-label="Copy Response" onclick="copyAlertDetails(this)"><span data-alert-copy-feedback aria-live="polite">Copy Response</span></button>
+            @originalConversation(alert)
+            if alert.DecisionState == models.AlertDecisionNotRequired {
+                <button class="btn btn-sm btn-ghost" hx-post={ CardListActionURL("alerts",fmt.Sprintf("/alerts/%s/dismiss",alert.ID),state) } hx-target="#alerts-content" hx-select="#alerts-content" hx-swap="outerHTML show:none">Dismiss</button>
+            }
+        </div>
+    </div>
+ } else {
+ @alertDetailBody(alert)
+ }
+}
+
+templ originalConversation(alert models.Alert) {
+    if raw,ok:=alert.Metadata["original_url"].(string); ok {
+        if u,err:=url.Parse(raw); err==nil && (u.Scheme=="https" || u.Scheme=="http") && u.Hostname()!="" && u.User==nil && !strings.Contains(raw, "\\") {
+            <a class="btn btn-sm btn-outline" href={ raw } target="_blank" rel="noopener noreferrer" title={ raw }>Open Original · { u.Hostname() }</a>
+        }
+    }
 }
 
 templ alertDetailBody(alert models.Alert) {
@@ -647,7 +706,7 @@ templ alertRow(alert models.AlertSummary, currentProjectID string, state CardLis
 						class="mt-3 rounded-box bg-base-200/50 p-3"
 						onclick="event.stopPropagation()"
 						ontoggle="loadAlertDetail(this)"
-						data-alert-detail-url={ fmt.Sprintf("/alerts/%s/details?project_id=%s", alert.ID, currentProjectID) }
+						data-alert-detail-url={ CardListActionURL("alerts", fmt.Sprintf("/alerts/%s/details", alert.ID), state) }
 					>
 						<summary class="cursor-pointer text-sm font-medium">Inspect { alertSummaryInspectLabel(alert) }</summary>
 						<div class="mt-3 min-w-0 max-w-full" data-alert-detail-container>
@@ -658,7 +717,7 @@ templ alertRow(alert models.AlertSummary, currentProjectID string, state CardLis
 						<span>Source: { alert.Source }</span>
 						<span class="mx-1">·</span>
 						<span>{ alert.CreatedAt.Local().Format("Jan 2, 2006 3:04 PM") }</span>
-						if alert.Claimant != "" {
+						if alert.Claimant != "" && !alert.IsPublication {
 							<span class="mx-1">·</span><span>Claimed by { alert.Claimant }</span>
 						}
 					</div>
@@ -671,7 +730,9 @@ templ alertRow(alert models.AlertSummary, currentProjectID string, state CardLis
  if alert.ImplementationTaskID != nil {
 						<button class="btn btn-link btn-xs mt-2 px-0" data-task-id={ *alert.ImplementationTaskID } onclick="event.stopPropagation(); openAlertTaskDialog(this.dataset.taskId)">View implementation task</button>
 					}
-					if alert.Source == "project_computer" && alert.DecisionState == models.AlertDecisionPending && alert.TaskID != nil {
+					if alert.IsPublication {
+ <p class="mt-2 text-sm font-medium">Publish to Channel · Inspect publication for review and delivery details</p>
+ } else if alert.Source == "project_computer" && alert.DecisionState == models.AlertDecisionPending && alert.TaskID != nil {
  <button class="btn btn-primary btn-sm" data-task-id={ *alert.TaskID } onclick="event.stopPropagation(); openAlertTaskDialog(this.dataset.taskId)">Review computer request</button>
  } else if alert.DecisionState == models.AlertDecisionPending {
 						<div class="mt-4 flex flex-wrap gap-2" onclick="event.stopPropagation()">
@@ -717,4 +778,90 @@ templ AlertBadge(count int) {
 	if count > 0 {
 		<span class="badge badge-error badge-sm inline-flex items-center">{ fmt.Sprintf("%d", count) }</span>
 	}
+}
+
+templ publicationReview(alert models.Alert, p models.AlertPublication, state CardListState, options models.PublicationReviewOptions) {
+	<div class="min-w-0 max-w-full space-y-3 text-sm [overflow-wrap:anywhere]" data-alert-detail-loaded>
+		<p class="font-semibold">{ p.AutomationName } · Publish to Channel</p>
+        @originalConversation(alert)
+		if alert.SourceTaskID != nil {
+			<button type="button" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-link btn-xs px-0 break-all" data-task-id={ *alert.SourceTaskID } onclick="openAlertTaskDialog(this.dataset.taskId)">Source task { *alert.SourceTaskID }</button>
+		}
+		<div class="rounded-box border border-base-300 p-3 space-y-2">
+			<p>
+				<strong>Destination</strong> { p.Target.Platform } · { p.Target.Name } · { p.Target.TargetKind } { p.Target.TargetID }
+				if p.Target.ThreadID != "" {
+					<span>· Thread { p.Target.ThreadID }</span>
+				}
+			</p>
+			<p class="break-all">Account { p.Account }</p>
+			<p><strong>Subject (where supported)</strong> <span class="whitespace-pre-wrap">{ p.Subject }</span></p>
+			<strong>Exact public message</strong>
+			<pre class="whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-sans" dir="auto">{ alert.Body }</pre>
+		</div>
+		if alert.Message != "" {
+			<div><strong>Private context</strong><p class="whitespace-pre-wrap">{ alert.Message }</p></div>
+		}
+		<p>Review · { string(alert.DecisionState) } / Delivery · { string(alert.ProcessingState) }</p>
+		if alert.ProcessingError != "" && (len(p.Attempts) == 0 || alert.ProcessingError != p.Attempts[len(p.Attempts)-1].Error) {
+			<p class="text-error">{ alert.ProcessingError }</p>
+		}
+		for _, attempt := range p.Attempts {
+			<div class="text-xs break-all">
+				<p>Started { attempt.Started.Local().Format("2006-01-02 15:04:05 MST") }</p>
+				if attempt.Finished != nil {
+					<p>Finished { attempt.Finished.Local().Format("2006-01-02 15:04:05 MST") }</p>
+				} else {
+					<p>Delivery in progress or interrupted. Check the provider. This attempt will never be resent automatically.</p>
+				}
+				if attempt.MessageID != "" {
+					if strings.HasPrefix(attempt.MessageID,"https://") {
+						<a class="link" href={ attempt.MessageID } target="_blank" rel="noopener noreferrer">View published message</a>
+					} else {
+						<p>Provider ID { attempt.MessageID }</p>
+					}
+				}
+				if attempt.Error != "" {
+					<p class="text-error">{ attempt.Error }</p>
+				}
+			</div>
+		}
+		if alert.DecisionState == models.AlertDecisionPending || options.CanRecover || alert.DecisionState == models.AlertDecisionApproved && alert.ProcessingState == models.AlertProcessingUnclaimed {
+			if options.ContentError != "" && options.ContentError != alert.ProcessingError {
+				<p class="text-error">{ options.ContentError }</p>
+			}
+			if !options.ReviewStale {
+				<p>Approval queues this exact message for the next Approved Inbox run. A manual automation run also checks the inbox.</p>
+			}
+			<form method="post" hx-post={ CardListActionURL("alerts", fmt.Sprintf("/alerts/%s/approve", alert.ID), state) } hx-target="#alerts-content" hx-select="#alerts-content" hx-swap="outerHTML show:none" class="flex flex-wrap gap-2" hx-on::response-error="this.querySelector('[role=alert]').hidden=false">
+				<input type="hidden" name="publication_revision" value={ p.Revision }/>
+				if alert.ProcessingState == models.AlertProcessingUnclaimed {
+					if !options.ReviewStale && alert.DecisionState == models.AlertDecisionPending && options.ContentError == "" {
+						<button name="publication_action" value="approve" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-success btn-sm">Approve publication</button>
+					}
+					<button name="publication_action" value="reject" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-error btn-outline btn-sm">Reject</button>
+					if !options.SourceInactive && alert.DecisionState == models.AlertDecisionPending && alert.SourceTaskID != nil {
+						<button name="publication_action" value="regenerate" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-outline btn-sm">Regenerate</button>
+					}
+				} else if options.CanRecover && options.ContentError == "" {
+					<button name="publication_action" value="retry" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-primary btn-sm">Retry on next inbox run</button>
+				}
+				<p hidden role="alert" class="text-error">Could not complete the request. Refresh Alerts and check the draft, destination and source task.</p>
+			</form>
+			if !options.TargetUnavailable && (alert.ProcessingState == models.AlertProcessingUnclaimed || options.CanRecover && options.ContentError != "") {
+				<details data-publication-editor class="w-full min-w-0" ontoggle="const approve=this.closest('[data-alert-detail-loaded]').querySelector('[value=approve]'); if(approve) approve.disabled=this.open">
+					<summary class="cursor-pointer font-medium">Edit draft</summary>
+					<form method="post" hx-post={ CardListActionURL("alerts", fmt.Sprintf("/alerts/%s/approve", alert.ID), state) } hx-target="#alerts-content" hx-select="#alerts-content" hx-swap="outerHTML show:none" hx-on::response-error="this.querySelector('[role=alert]').hidden=false">
+						<input type="hidden" name="publication_revision" value={ p.Revision }/>
+						<input type="hidden" name="publication_action" value="edit"/>
+						<p>Saving clears approval and requires fresh review.</p>
+						<label class="form-control">Subject<input class="input input-bordered w-full" name="subject" maxlength="250" value={ p.Subject }/></label>
+						<label class="form-control">Message<textarea class="textarea textarea-bordered w-full" rows="6" maxlength="20000" name="body">{ alert.Body }</textarea></label>
+						<button type="submit" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-primary btn-sm mt-2">Save for review</button>
+						<p hidden role="alert" class="text-error">Could not complete the request. Refresh Alerts and check the draft, destination and source task.</p>
+					</form>
+				</details>
+			}
+		}
+	</div>
 }

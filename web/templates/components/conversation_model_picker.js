@@ -32,8 +32,8 @@
   railTabs.setAttribute("aria-orientation", "vertical");
   railTabs.setAttribute("aria-label", "Favorites and providers");
   manageBtn.type = "button";
-  manageBtn.setAttribute("aria-label", "Manage models");
-  manageBtn.title = "Manage models";
+  manageBtn.setAttribute("aria-label", "Manage providers");
+  manageBtn.title = "Manage providers";
   railFooter.append(manageBtn);
   railInner.append(railTabs, railFooter);
   rail.append(railInner);
@@ -96,36 +96,35 @@
     favoriteWrites = Promise.resolve();
 
   const favoritesEndpoint = "/ui/model-favorites";
-  function favoritesURL() {
-    const url = new URL(favoritesEndpoint, location.href);
-    const form = active?.closest("form");
+  function modelProject(btn) {
+    const form = btn?.closest("form");
     const destination = form?.querySelector("[data-project-input]");
     const project =
       form?.elements.namedItem("destination_project")?.value ||
       form?.dataset.modelProject ||
-      form?.querySelector('[name="_project_id"]')?.value ||
       (destination &&
         document.getElementById(destination.dataset.projectInput)?.value) ||
-      active?.closest("[data-project-id]")?.dataset.projectId ||
+      form?.querySelector('[name="_project_id"]')?.value ||
+      btn?.closest("[data-project-id]")?.dataset.projectId ||
       "";
+    return project;
+  }
+  function favoritesURL() {
+    const url = new URL(favoritesEndpoint, location.href);
+    const project = modelProject(active);
     if (/^r-[a-f0-9]{16}-/.test(project))
       url.searchParams.set("project_id", project);
     return url.pathname + url.search;
   }
   async function requestFavorites(payload, endpoint = favoritesURL()) {
-    const response = await fetch(
-      endpoint,
-      payload
-        ? {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          }
-        : undefined,
-    );
-    if (!response.ok)
-      throw Error("Could not save favorites. Reopen the picker to retry.");
-    return response.json();
+    return window.openVibelyHTTP(endpoint, {
+      ...(payload && {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }),
+      read: response => response.json(),
+    }).catch(() => { throw Error("Could not save favorites. Reopen the picker to retry."); });
   }
   async function loadFavorites() {
     const token = ++favoritesLoadToken;
@@ -174,8 +173,12 @@
       (li) => ({
         id: li.dataset.value,
         name: li.dataset.pickerName || li.textContent.trim(),
+        displayName: li.dataset.pickerDisplayName || li.dataset.pickerModel || li.dataset.pickerName || li.textContent.trim(),
         model: li.dataset.pickerModel || "",
         provider: li.dataset.pickerProvider || "",
+        connection: li.dataset.pickerConnection || li.dataset.pickerProvider || "",
+        account: li.dataset.pickerAccount || "",
+        hidden: li.dataset.pickerHidden === "true",
         levels: (li.dataset.pickerEfforts || "").split(",").filter(Boolean),
         defaultEffort: li.dataset.pickerDefault || "",
         fast: li.dataset.pickerFast === "true",
@@ -195,13 +198,8 @@
     }
     return all;
   }
-  function sortModelsByName(models) {
-    return models.sort((a, b) => {
-      const byName = a.name.localeCompare(b.name, undefined, {
-        sensitivity: "base",
-      });
-      return byName || a.id.localeCompare(b.id);
-    });
+  function compareModelDisplayNames(a, b) {
+    return compareModelNames(a.displayName, b.displayName, a.id, b.id);
   }
   function state(btn) {
     return btn._ovModelState;
@@ -246,6 +244,8 @@
   }
   function settingsEndpoint(btn) {
     const form = btn.closest("form");
+    // Destination settings are a draft until this task is handed over.
+    if (form.dataset.handoffDestination === "true") return "";
     const destination = form.querySelector(
       '[data-project-send-url]:not([data-project-send-url=""])[data-project-input]',
     );
@@ -326,19 +326,45 @@
           service_tier: tiers[id] || "",
         };
     }
-    const response = await fetch(settingsEndpoint(btn), {
-      method: "POST",
+    await writeSettings(settingsEndpoint(btn), {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ agent_id: selected, import_only: true, overrides }),
-    });
-    if (!response.ok)
-      throw await settingsError(
-        response,
-        "Could not migrate model settings. Reopen the picker to retry.",
-      );
+    }, "Could not migrate model settings. Reopen the picker to retry.");
     try {
       keys.forEach((k) => localStorage.removeItem(k));
     } catch (_) {}
+  }
+  async function writeSettings(endpoint, options, fallback) {
+    try {
+      await window.openVibelyHTTP(endpoint, {
+        ...options,
+        method: "POST",
+        redirect: "error",
+        headers: {
+          ...options.headers,
+          "HX-Request": "true",
+          "HX-Current-URL": window.location.href.split("#")[0],
+        },
+        read: () => undefined,
+        readError: response => {
+          if (response.status === 401) {
+            const target = response.headers.get("HX-Redirect");
+            if (/^\/(?:login|auth\/sso\/start)(?:\?|$)/.test(target))
+              window.location.assign(target);
+          }
+          return settingsError(response, fallback);
+        },
+      });
+    } catch (error) {
+      throw error.toastOnly ? error : Error(fallback);
+    }
+  }
+  async function readSettings(url, fallback) {
+    try {
+      return await window.openVibelyHTTP(url, {read: response => response.json()});
+    } catch {
+      throw Error(fallback);
+    }
   }
   function save(btn) {
     const s = state(btn);
@@ -352,14 +378,7 @@
       reasoning_effort: field(btn).value,
       service_tier: tierField(btn)?.value || "",
     });
-    const request = () =>
-      fetch(endpoint, { method: "POST", body }).then(async (r) => {
-        if (!r.ok)
-          throw await settingsError(
-            r,
-            "Could not save model settings. Try again.",
-          );
-      });
+    const request = () => writeSettings(endpoint, {body}, "Could not save model settings. Try again.");
     s.pending = (s.pending || Promise.resolve()).catch(() => {}).then(request);
     s.pending.then(
       () => {
@@ -402,12 +421,21 @@
       if (initial) await importLegacyPreferences(btn);
       const url = new URL(endpoint, window.location.href);
       if (!initial) url.searchParams.set("agent_id", m.id);
-      const response = await fetch(url.pathname + url.search);
-      if (!response.ok)
-        throw Error("Could not load effort. Reopen the picker to retry.");
-      const data = await response.json();
+      const data = await readSettings(url.pathname + url.search, "Could not load effort. Reopen the picker to retry.");
       if (initial && data.agent_id !== undefined) {
-        const selected = options(btn).find((item) => item.id === data.agent_id);
+        let selected = options(btn).find((item) => item.id === data.agent_id);
+        if (!selected && data.agent_id && data.agent_id !== "auto" && data.agent_id !== "default") {
+          // A saved account/model can disappear from discovery without being
+          // deleted. Retrieve that exact identity rather than choosing a peer.
+          const params = catalogParams(btn, modelProject(btn));
+          params.set("current_id", data.agent_id);
+          const fragment = await fetchModelOptions(params, "Could not restore the saved model. Retry before sending.");
+          const entry = [...fragment.querySelectorAll("li")].find(li => li.dataset.value === data.agent_id);
+          if (token !== s.loadToken) return;
+          if (entry) btn.parentElement.querySelector(".chat-custom-select-options").append(entry);
+          selected = options(btn).find(item => item.id === data.agent_id);
+          if (!selected) throw Error("Saved model is unavailable. Choose a model before sending.");
+        }
         if (selected) {
           m = selected;
           if (token === s.loadToken) {
@@ -522,16 +550,30 @@
     row.setAttribute("data-picker-active", "");
   }
   function providers(all) {
-    return [
-      ...new Set(all.filter((m) => m.provider).map((m) => m.provider)),
-    ].sort();
+    const accounts = new Map();
+    all.filter((m) => m.provider && !m.hidden).forEach((m) => {
+      if (!accounts.has(m.connection)) accounts.set(m.connection, m);
+    });
+    return [...accounts.keys()].sort((a, b) => {
+      const left = accounts.get(a);
+      const right = accounts.get(b);
+      return (
+        left.provider.localeCompare(right.provider, "en", { sensitivity: "base" }) ||
+        (left.account || left.provider + " account").localeCompare(
+          right.account || right.provider + " account",
+          "en",
+          { sensitivity: "base", numeric: true },
+        ) ||
+        a.localeCompare(b, "en")
+      );
+    });
   }
   function initialTabForCurrentModel() {
     if (!active) return "pins";
     const all = options(active);
     const m = current(active);
     if (!m || !m.provider || favorites[m.id]) return "pins";
-    return providers(all).includes(m.provider) ? m.provider : "pins";
+    return providers(all).includes(m.connection) ? m.connection : "pins";
   }
   function scrollSelectedIntoView() {
     window.openVibelyScrollIntoPanel?.(railTabs.querySelector('.ov-mp-rail-btn[aria-selected="true"]'));
@@ -605,13 +647,13 @@
       String(m.id === active.dataset.currentValue),
     );
     const copy = el("span", "ov-mp-copy");
-    copy.append(el("span", "ov-mp-name", m.name));
-    if (m.provider || m.detail)
+    copy.append(el("span", "ov-mp-name", m.displayName || m.name));
+    if (m.account || m.provider || m.detail)
       copy.append(
         el(
           "span",
           "ov-mp-detail",
-          m.detail || m.provider + (m.model ? " · " + m.model : ""),
+          m.detail || m.account || m.provider,
         ),
       );
     pick.append(copy);
@@ -650,7 +692,17 @@
       iconsLoaded === hasIcons &&
       railTabs.children.length === listProviders.length + 1 &&
       existing.length === listProviders.length &&
-      existing.every((p, i) => p === listProviders[i]);
+      existing.every((p, i) => {
+        // Switching servers can replace every connection while keeping the
+        // same provider count. Only inspect accounts still in this catalog.
+        if (p !== listProviders[i]) return false;
+        const account = all.find((m) => m.connection === p);
+        if (!account) return false;
+        const title = account.account
+          ? account.provider + " · " + account.account
+          : account.provider;
+        return railTabs.querySelectorAll(".ov-mp-provider")[i].title === title;
+      });
     if (sameProviders) {
       syncRailSelection();
       return;
@@ -678,8 +730,10 @@
       b.setAttribute("role", "tab");
       b.dataset.tab = p;
       b.dataset.provider = p;
-      b.setAttribute("aria-label", p);
-      b.innerHTML = icons[p] || icons.__fallback || "";
+      const account = all.find((m) => m.connection === p);
+      b.title = account.account ? account.provider + " · " + account.account : account.provider;
+      b.setAttribute("aria-label", b.title);
+      b.innerHTML = icons[account.provider] || icons.__fallback || "";
       b.onpointerenter = (e) => {
         if (e.pointerType !== "touch" && !search.value.trim()) switchTab(p);
       };
@@ -692,26 +746,49 @@
   function renderList() {
     if (!active) return;
     const scroll = list.scrollTop,
-      all = options(active),
+      all = options(active).filter((m) => !m.hidden),
       q = search.value.trim().toLowerCase();
+    const focused = list.contains(document.activeElement)
+      ? document.activeElement
+      : null;
+    function restoreListPosition() {
+      list.scrollTop = scroll;
+      if (!focused) return;
+      const pick = focused.matches(".ov-mp-pick");
+      const id = pick ? focused.dataset.model : focused.dataset.id;
+      const replacement = [
+        ...list.querySelectorAll(pick ? ".ov-mp-pick" : ".ov-mp-star"),
+      ].find(
+        (button) =>
+          (pick ? button.dataset.model : button.dataset.id) === id &&
+          !button.disabled,
+      );
+      // Preserve the same action on the same model. If it disappeared, return
+      // to search rather than leaving keyboard focus on the page body.
+      (replacement || search).focus({ preventScroll: true });
+    }
     list.replaceChildren();
     clear.hidden = !q;
     if (q) {
       const matches = all.filter((m) =>
-        (m.name + " " + m.provider + " " + m.model + " " + m.detail)
+        (m.name + " " + m.displayName + " " + m.account + " " + m.provider + " " + m.model + " " + m.detail)
           .toLowerCase()
           .includes(q),
       );
-      matches.sort((a, b) => Number(!a.provider) - Number(!b.provider));
+      matches.sort((a, b) => {
+        if (a.provider && b.provider) return compareModelDisplayNames(a, b);
+        return Number(!a.provider) - Number(!b.provider);
+      });
       matches.forEach((m) => row(m, list));
       if (!matches.length)
         list.append(el("div", "ov-mp-empty", "No matching models"));
+      restoreListPosition();
       return;
     }
     if (activeTab === "pins") {
-      const fav = sortModelsByName(
-        all.filter((m) => m.provider && favorites[m.id]),
-      );
+      const fav = all
+        .filter((m) => m.provider && favorites[m.id])
+        .sort(compareModelDisplayNames);
       fav.forEach((m) => row(m, list));
       const defaults = all.filter((m) => !m.provider);
       if (defaults.length) {
@@ -721,21 +798,42 @@
       if (!list.children.length)
         list.append(el("div", "ov-mp-empty", "No pinned models yet"));
     } else {
-      const group = sortModelsByName(
-        all.filter((m) => m.provider === activeTab),
-      );
+      const group = all
+        .filter((m) => m.connection === activeTab)
+        .sort(compareModelDisplayNames);
       group.forEach((m) => row(m, list));
       if (!group.length)
         list.append(el("div", "ov-mp-empty", "No models for this provider"));
     }
-    list.scrollTop = scroll;
+    restoreListPosition();
+  }
+  function preserveControlFocus(container) {
+    const focused = container.contains(document.activeElement)
+      ? document.activeElement
+      : null;
+    const selector =
+      focused &&
+      ['input[type="range"]', ".ov-mp-reset", ".ov-mp-fast-toggle"].find(
+        (selector) => focused.matches(selector),
+      );
+    return () => {
+      if (!selector || panel.hidden) return;
+      const replacement = container.querySelector(selector);
+      const target =
+        replacement && !replacement.disabled && replacement.getClientRects().length
+          ? replacement
+          : search;
+      target.focus({ preventScroll: true });
+    };
   }
   function renderEffort() {
+    const restoreFocus = preserveControlFocus(effortBox);
     renderSpeed();
     effortBox.replaceChildren();
     const m = active && current(active);
     effortBox.hidden = !m?.levels.length;
     if (effortBox.hidden) {
+      restoreFocus();
       if (!panel.hidden) position();
       return;
     }
@@ -796,13 +894,18 @@
       ticks.append(el("span", "", v ? label(v) : "Default")),
     );
     effortBox.append(head, slider, ticks);
+    restoreFocus();
     if (!panel.hidden) position();
   }
   function renderSpeed() {
+    const restoreFocus = preserveControlFocus(speedBox);
     speedBox.replaceChildren();
     const m = active && current(active);
     speedBox.hidden = !m?.fast;
-    if (speedBox.hidden) return;
+    if (speedBox.hidden) {
+      restoreFocus();
+      return;
+    }
     const s = state(active),
       override = s.tiers[key(m)] || "";
     const rowEl = el("div", "ov-mp-speed-row"),
@@ -836,6 +939,7 @@
     actions.append(reset, toggle);
     rowEl.append(title, actions);
     speedBox.append(rowEl);
+    restoreFocus();
   }
   function render() {
     if (!active) return;
@@ -843,7 +947,7 @@
     renderList();
     renderEffort();
     status.textContent =
-      inlineSettingsError(state(active)) || favoritesError || "";
+      state(active).catalogError || inlineSettingsError(state(active)) || favoritesError || "";
     position();
   }
   function position() {
@@ -913,8 +1017,218 @@
       })
       .catch(() => {});
   }
+  // Settings retains the composer DOM, including its original model options.
+  // Refresh only the catalog so drafts and per-model preferences survive.
+  function refreshBackgroundCatalog(btn, {revision}) {
+    const project = modelProject(btn);
+    // The socket describes this server only. A remote destination owns its catalog.
+    if (!project || /^r-[a-f0-9]{16}-/.test(project)) return;
+    const previous = btn._ovCatalogUpdate;
+    if (revision !== undefined && previous?.project === project &&
+        previous.revision === revision && previous.applied) return;
+    previous?.observer?.disconnect();
+    const update = {project, revision, running: true};
+    btn._ovCatalogUpdate = update;
+    const currentUpdate = () => btn._ovCatalogUpdate === update &&
+      btn.isConnected && project === modelProject(btn);
+    function waitForEnable() {
+      update.observer = new MutationObserver(() => {
+        if (btn.disabled && currentUpdate()) return;
+        update.observer.disconnect();
+        if (currentUpdate()) attempt();
+      });
+      update.observer.observe(btn, {attributeFilter: ["disabled"]});
+    }
+    async function attempt() {
+      const pending = state(btn);
+      if (pending?.catalogLoading) await pending.catalogReady;
+      if (!currentUpdate()) return;
+      if (btn.disabled) return waitForEnable();
+      init(btn);
+      const loaded = state(btn).catalogError
+        ? await refreshModels(btn, true)
+        : await refreshModelCatalog(btn, project, true);
+      if (!currentUpdate()) return;
+      if (btn.disabled) return waitForEnable();
+      update.applied = !!loaded;
+      update.running = false;
+    }
+    attempt();
+  }
+  function refreshComposerModels(event) {
+    document.querySelectorAll(".chat-model-select").forEach((btn) => {
+      if (event.detail?.background) {
+        refreshBackgroundCatalog(btn, event.detail);
+        return;
+      }
+      // A task draft refreshes both pickers using its saved model and destination.
+      const refresh = new CustomEvent("composer-destination-catalog-updated", {
+        cancelable: true,
+        detail: { requireFresh: event.type === "openvibely:workspace-restored" || event.type === "openvibely:provider-models-updated" },
+      });
+      if (!btn.closest("form").dispatchEvent(refresh)) return;
+      btn._ovModelsStale = true;
+      refreshModels(btn, refresh.detail.requireFresh);
+    });
+  }
+  document.addEventListener("openvibely:workspace-restored", refreshComposerModels);
+  document.addEventListener("openvibely:guest-ready", refreshComposerModels);
+  document.addEventListener("openvibely:provider-models-updated", refreshComposerModels);
+  function updateCatalogSendLock(btn, locked) {
+    const form = btn.closest("form");
+    const s = state(btn);
+    const send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
+    const destinationBlocked = ["destinationModelsPending", "destinationAttachmentsPending", "destinationCatalogPending", "destinationOffline"]
+      .some(key => form.dataset[key] === "true");
+    if (locked) {
+      if (!form.dataset.modelCatalogPending)
+        s.sendDisabledBeforeRefresh = !!send?.disabled && !destinationBlocked;
+      form.dataset.modelCatalogPending = "true";
+    } else {
+      delete form.dataset.modelCatalogPending;
+    }
+    if (send) send.disabled = locked || destinationBlocked || s.sendDisabledBeforeRefresh;
+    if (!locked) delete s.sendDisabledBeforeRefresh;
+  }
+  function refreshModels(btn, requireFresh = false) {
+    const project = modelProject(btn);
+    const existing = state(btn);
+    if (existing?.catalogLoading && !requireFresh) return existing.catalogReady;
+    if (!project || (btn.disabled && !existing?.catalogLoading)) return;
+    init(btn);
+    const s = state(btn);
+    updateCatalogSendLock(btn, true);
+    if (active === btn) close(false);
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    btn.querySelector(".chat-custom-select-label").textContent = "Loading models…";
+    s.catalogLoading = true;
+    s.catalogError = "";
+    const ready = refreshModelCatalog(btn, project).finally(() => {
+      if (s.catalogReady !== ready) return;
+      s.catalogLoading = false;
+      btn.removeAttribute("aria-busy");
+      if (!btn.isConnected) return;
+      const sameDestination = project === modelProject(btn);
+      // Release this request's Send lock even if its destination is obsolete.
+      // The new destination owns its picker and any remaining loading flags.
+      if (!sameDestination) delete s.sendDisabledBeforeRefresh;
+      updateCatalogSendLock(btn, sameDestination && !!s.catalogError);
+      if (!sameDestination) return;
+      btn.disabled = false;
+      sync(btn);
+    });
+    s.catalogReady = ready;
+    return ready;
+  }
+  function catalogParams(btn, project) {
+    const remote = project.match(/^r-([a-f0-9]{16})-(.*)$/);
+    const owner = remote ? remote[2] : project;
+    const params = new URLSearchParams({server_id: remote ? remote[1] : "local"});
+    // The server owns the catalog. Only a concrete project has a project default.
+    if (owner !== "__all_projects__" && !/^__repo_[a-f0-9]{16}$/.test(owner))
+      params.set("project_id", project);
+    if (btn.dataset.currentValue) params.set("current_id", btn.dataset.currentValue);
+    return params;
+  }
+  async function fetchModelOptions(params, errorMessage, signal) {
+    try {
+      return await window.openVibelyHTTP("/conversation/model-options?" + params, {
+        signal, redirect: "error",
+        async read(response) {
+          // Even an empty catalog includes Auto and Default. Validate before replacing cached options.
+          const template = document.createElement("template");
+          template.innerHTML = await response.text();
+          const items = template.content.children;
+          if (response.redirected || items[0]?.dataset.value !== "auto" || items[1]?.dataset.value !== "default" ||
+              !Array.from(items).every(item => item.matches("li[data-value]"))) {
+            throw Object.assign(Error(errorMessage), {retryable: true});
+          }
+          return template.content;
+        },
+      });
+    } catch {
+      throw Error(errorMessage);
+    }
+  }
+  async function refreshModelCatalog(btn, project, background = false) {
+    const s = state(btn);
+    btn._ovCatalogController?.abort();
+    const controller = new AbortController();
+    btn._ovCatalogController = controller;
+    const token = (btn._ovCatalogToken || 0) + 1;
+    btn._ovCatalogToken = token;
+    const container = btn.parentElement.querySelector(
+      ".chat-custom-select-options",
+    );
+    try {
+      const requested = btn.dataset.currentValue;
+      const params = catalogParams(btn, project);
+      const incoming = await fetchModelOptions(params, "Could not refresh models. Reopen the picker to retry.", controller.signal);
+      if (
+        !btn.isConnected ||
+        token !== btn._ovCatalogToken ||
+        project !== modelProject(btn)
+      ) return;
+      const selected = btn.dataset.currentValue;
+      if (background && btn.disabled) return;
+      // A selection made during the fetch may need a retained, retired option.
+      if (background && selected !== requested) return refreshModelCatalog(btn, project, true);
+      const previousModel = current(btn);
+      container.replaceChildren(incoming);
+      btn.dispatchEvent(new CustomEvent("composer-model-options-updated", {
+        bubbles: true,
+        detail: options(btn).filter(model => !model.hidden),
+      }));
+      btn._ovModelsStale = false;
+      if (!current(btn)) {
+        btn.querySelector(".chat-custom-select-label").textContent = "Saved model unavailable — choose a model";
+        s.catalogError = "Selected model is missing from the refreshed list.";
+        if (background) {
+          updateCatalogSendLock(btn, true);
+          if (active === btn) render();
+          // The catalog loaded. Retrying cannot restore a deleted selection.
+          return true;
+        }
+        return;
+      }
+      const value = selected;
+      window._setChatCustomSelectValue(btn, value);
+      btn.closest("form").querySelector('[name="agent_id"]').value = value;
+      sync(btn);
+      const selectedModel = current(btn);
+      if (
+        selectedModel &&
+        (!previousModel || key(previousModel) !== key(selectedModel))
+      ) {
+        // Default can now resolve to another model, or the old selection may
+        // have been deleted. Load its overrides without changing the selection
+        // or saving empty defaults. The submit handler waits on this promise.
+        init(btn);
+        const s = state(btn);
+        s.initialLoad = false;
+        s.selectionPending = null;
+        s.failedSave = false;
+        s.ready = load(btn);
+      }
+      if (active === btn) render();
+      if (background) return true;
+      const loaded = s.loading ? await s.ready : null;
+      if (s.error || (settingsEndpoint(btn) && loaded === undefined)) return;
+      return loaded || {
+        effort: field(btn)?.value || "",
+        tier: tierField(btn)?.value || "",
+        modelID: value,
+      };
+    } catch (error) {
+      if (background || token !== btn._ovCatalogToken || project !== modelProject(btn)) return;
+      s.catalogError = error.message;
+      btn.querySelector(".chat-custom-select-label").textContent = "Models unavailable";
+      if (active === btn) status.textContent = error.message;
+    }
+  }
   function showModelPicker(btn) {
-    if (!ownerVisible(btn)) return;
+    if (!ownerVisible(btn) || btn.disabled) return;
     init(btn);
     active = btn;
     userSwitchedTab = false;
@@ -925,6 +1239,7 @@
     render();
     scrollSelectedIntoView();
     loadFavorites();
+    if (btn._ovModelsStale) refreshModels(btn);
     search.focus({ preventScroll: true });
     observeOwner();
     const s = state(btn);
@@ -937,6 +1252,16 @@
     }
   }
   window.ovModelPicker = {
+    preferencesReady(btn) {
+      const s = btn && state(btn);
+      // A catalog request alone does not invalidate loaded overrides; the
+      // captured model key detects any changed Default resolution separately.
+      return !!s && !s.initialLoad && !s.loading && !s.error;
+    },
+    modelKey(btn, modelID) {
+      const model = btn && options(btn).find((item) => item.id === modelID);
+      return model ? key(model) : "";
+    },
     init,
     save,
     close,
@@ -949,6 +1274,8 @@
     destinationLoading(btn) {
       init(btn);
       const s = state(btn);
+      if (s.catalogError && !s.catalogLoading) updateCatalogSendLock(btn, false);
+      s.catalogError = "";
       s.loadToken++;
       s.selectionPending = null;
       s.error = "";
@@ -965,6 +1292,10 @@
     changed(btn) {
       init(btn);
       const s = state(btn);
+      if (s.catalogError && !s.catalogLoading && !btn._ovModelsStale && current(btn)) {
+        s.catalogError = "";
+        updateCatalogSendLock(btn, false);
+      }
       s.loadToken++;
       s.initialLoad = false;
       s.loading = false;
@@ -977,13 +1308,15 @@
         s.selectionPending = btn.dataset.currentValue;
         s.ready = loadSelection(btn);
       } else save(btn);
+      // Refresh an open menu in place without resetting its search or tab.
+      if (active === btn) render();
     },
   };
   manageBtn.onclick = () => {
     const btn = active;
     close(false);
     const navLink = document.querySelector(
-      '#appearance-settings-nav [data-nav-base="/models"], [data-nav-base="/models"]',
+      '#appearance-settings-nav [data-nav-base="/providers"], [data-nav-base="/providers"]',
     );
     if (navLink) {
       navLink.click();
@@ -994,8 +1327,8 @@
       document.getElementById("project-selector")?.value ||
       "";
     const url = project
-      ? "/models?project_id=" + encodeURIComponent(project)
-      : "/models";
+      ? "/providers?project_id=" + encodeURIComponent(project)
+      : "/providers";
     window.location.assign(url);
   };
   panel.onpointerover = (e) => {
@@ -1159,7 +1492,7 @@
         return;
       }
       const s = state(btn);
-      if (!settingsEndpoint(btn)) return;
+      if (!settingsEndpoint(btn) && !s.catalogLoading && !s.catalogError) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       const submitter = e.submitter;
@@ -1183,12 +1516,26 @@
       // This attempt owns the captured snapshot while settings load. Do not
       // leave it on the form for a later Send if loading or saving fails.
       form._chatNextSubmissionPayload = null;
-      const waitingForEffort = s.loading && !capturedEffort;
-      const waitingForTier = s.loading && !capturedTier;
-      const ready = s.ready;
+      const catalogReady = s.catalogLoading ? s.catalogReady : null;
+      const catalogAtSubmit = s.catalogReady;
+      const catalogSelection = btn.dataset.currentValue;
+      const catalogProject = modelProject(btn);
+      const snapshotEndpoint = settingsEndpoint(btn);
+      const waitingForEffort = (s.loading || !!catalogReady) && !capturedEffort;
+      const waitingForTier = (s.loading || !!catalogReady) && !capturedTier;
+      const ready = catalogReady || s.ready;
       const pending = s.pending;
       Promise.resolve(ready)
         .then((loadedEffort) => {
+          if (s.catalogError) throw Error(s.catalogError);
+          if (
+            catalogReady && (
+              !loadedEffort || catalogReady !== s.catalogReady ||
+              catalogProject !== modelProject(btn) ||
+              (loadedEffort.modelID !== catalogSelection &&
+                options(btn).some((m) => m.id === catalogSelection))
+            )
+          ) throw Error("Model selection changed or could not refresh. Please retry sending.");
           if (waitingForEffort) {
             if (loadedEffort === undefined)
               throw Error("Could not load effort for the selected model.");
@@ -1199,12 +1546,40 @@
             payload.serviceTier = loadedEffort.tier;
           return pending;
         })
-        .then(() => {
+        .then(async () => {
+          // A steering fallback keeps its original message and model choice.
+          // Captures made during loading contain incomplete overrides, even
+          // if the catalog already identifies the new model. Default can also
+          // resolve to a different model after the capture.
+          const effectiveKey = window.ovModelPicker.modelKey(btn, payload.modelID);
+          if (
+            payload.fallbackFromSteer && (
+              payload.modelPreferencesReady === false ||
+              (payload.modelID === "default" && payload.effectiveModelKey !== effectiveKey)
+            )
+          ) {
+            if (!snapshotEndpoint || !effectiveKey)
+              throw Error("Could not resolve the selected model. Please retry sending.");
+            const url = new URL(snapshotEndpoint, window.location.href);
+            url.searchParams.set("agent_id", payload.modelID);
+            const preferences = await readSettings(url.pathname + url.search, "Could not load preferences for the selected model. Please retry sending.");
+            if (
+              catalogProject !== modelProject(btn) ||
+              effectiveKey !== window.ovModelPicker.modelKey(btn, payload.modelID) ||
+              s.catalogLoading || s.catalogError
+            ) throw Error("Model changed while loading preferences. Please retry sending.");
+            payload.reasoningEffort = preferences.reasoning_effort || "";
+            payload.serviceTier = preferences.service_tier || "";
+            payload.effectiveModelKey = effectiveKey;
+            payload.modelPreferencesReady = true;
+          }
           if (btn.dataset.currentValue === payload.modelID && s.error) {
             const error = Error(s.error);
             error.toastOnly = s.permissionError;
             throw error;
           }
+          if (s.catalogError || s.catalogLoading || catalogAtSubmit !== s.catalogReady)
+            throw Error("Model selection changed or could not refresh. Please retry sending.");
           if (!form.isConnected) return;
           const draft = message?.value;
           const draftAttachments = attachment?.value;

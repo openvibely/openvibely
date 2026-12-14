@@ -239,7 +239,7 @@ func TestSidebar_ProjectSelectorPreservesRouteMappingAndConfirmation(t *testing.
 		"/schedule",
 		"/agents",
 		"/skills",
-		"/models",
+		"/providers",
 		"/chat",
 		"/upcoming",
 		"/history",
@@ -298,7 +298,7 @@ func TestSidebar_NavigationHeadingHiddenAndLinksPreserved(t *testing.T) {
 		t.Fatal("insights navigation must render as top-level links, not a collapsible details menu")
 	}
 
-	for _, route := range []string{"models", "agents", "skills", "channels", "workers"} {
+	for _, route := range []string{"models", "providers", "agents", "skills", "channels", "workers"} {
 		if strings.Contains(html, `data-nav-base="/`+route+`"`) {
 			t.Errorf("configuration link %s remains in the rail", route)
 		}
@@ -768,11 +768,13 @@ func TestSidebar_ScopesAndRetargetsLiveEvents(t *testing.T) {
 	html := buf.String()
 
 	for _, want := range []string{
-		"function retargetLiveEvents(projectID, taskID)",
-		"JSON.stringify([projectID || '', taskID || ''])",
-		"window.openVibelyLive.live(projectID, taskID, liveSSEHandlers)",
-		"function currentTaskID()",
-		"if (scope === liveScope) return;",
+		"function retargetLiveEvents(projectID, taskID = currentTaskID(projectID))",
+		"project?.command.project_id !== projectID",
+		"window.openVibelyLive.live(projectID, '', liveSSEHandlers)",
+		"window.openVibelyLive.thread(projectID, taskID, threadHandlers)",
+		"function currentTaskID(projectID)",
+		"window.openVibelyProjectInScope(owner, projectID)",
+		"thread.command.task_id !== taskID",
 		"window.openVibelyRetargetLiveEvents(newProjectId, '');",
 		"if (target && target.id === 'main-content') retargetLiveEventsForCurrentLocation();",
 	} {

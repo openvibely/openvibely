@@ -190,7 +190,15 @@ func viewTask(h *Handler, ctx context.Context, taskID string) (string, authz.Per
 }
 
 func editTask(h *Handler, ctx context.Context, taskID string) (string, authz.Permission, error) {
-	return h.taskActionOwner(ctx, taskID, authz.Edit)
+	project, permission, err := h.taskActionOwner(ctx, taskID, authz.Edit)
+	if err != nil {
+		return project, permission, err
+	}
+	move, err := h.taskRepo.GetTaskMove(ctx, taskID)
+	if err == nil && move != nil {
+		err = statusErr(http.StatusConflict, "This task is moving or has moved. Use the server switch to continue at its destination.")
+	}
+	return project, permission, err
 }
 
 // editProject authorizes an action on a project the caller named; the project
@@ -208,11 +216,16 @@ func editProject(h *Handler, ctx context.Context, projectID string) (string, aut
 
 func init() {
 	registerAction("changes.state", viewTask, func(h *Handler, ctx context.Context, taskID string) (taskChangesWorktreeState, error) {
+		revision := nextMergeRevision()
 		task, err := h.taskSvc.GetByID(ctx, taskID)
 		if err != nil || task == nil {
 			return taskChangesWorktreeState{}, err
 		}
-		return h.resolveTaskChangesWorktreeState(ctx, task), nil
+		state := h.taskChangesState(ctx, task, true)
+		state.MergeRevision = revision
+		state.MergeStatus, state.MergeTargetBranch = task.MergeStatus, task.MergeTargetBranch
+		state.WorktreeBranch, state.WorktreePath = task.WorktreeBranch, task.WorktreePath
+		return state, nil
 	})
 	registerAction("changes.file", func(h *Handler, ctx context.Context, a changesFileArgs) (string, authz.Permission, error) {
 		return viewTask(h, ctx, a.TaskID)

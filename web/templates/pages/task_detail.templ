@@ -183,19 +183,24 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                         @TaskGoalPanel(task.ID, goal)
                         @TaskPromptPanel(task)
                         @TaskAutoMergePanel(task)
-						// Worktree information exists only after a worktree has been created.
-						if task.WorktreeBranch != "" || task.WorktreePath != "" {
-							<div
-								id="worktree-info-wrapper"
-								hx-get={ fmt.Sprintf("/tasks/%s/worktree", task.ID) }
-								hx-trigger="load"
-								hx-target="#worktree-info-wrapper"
-								hx-swap="innerHTML"
-							>
+						{{ hasWorktree := task.WorktreeBranch != "" || task.WorktreePath != "" }}
+						<div
+							id="worktree-info-wrapper"
+							hx-get={ fmt.Sprintf("/tasks/%s/worktree", task.ID) }
+							if hasWorktree {
+								hx-trigger="load, worktree-info-refresh"
+							} else {
+								hx-trigger="worktree-info-refresh"
+							}
+							hx-swap="innerHTML"
+						>
+							if hasWorktree {
 								@WorktreeInfoPanel(task, nil)
-							</div>
-
-						}
+							}
+						</div>
+						<template data-worktree-template>
+							@worktreeInfoPanel(&models.Task{ID: task.ID}, nil, true)
+						</template>
 						<!-- Delete Confirmation Modal -->
 						<dialog id="delete-task-modal" class="modal">
 							<div class="modal-box">
@@ -1816,7 +1821,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 					var changesContent = document.getElementById('changes-content');
 					if (!changesContent) return;
 					if (!_isChangesTabActive()) return;
-                    var state = changesContent._diffRefreshState || (changesContent._diffRefreshState = {pending:false, dirty:false});
+                    var state = changesContent._diffRefreshState || (changesContent._diffRefreshState = {pending:false, dirty:false, started:0, applied:0});
                     state.dirty = true;
                     if (_diffRefreshBlocked(changesContent)) {
                         _watchDeferredDiffRefresh(changesContent, state);
@@ -1830,6 +1835,8 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 
 				var taskId = changesContent.dataset.taskId;
 				if (taskId) {
+                    var refresh = ++state.started;
+                    var requestedMerge = changesContent._lastMerge;
 					// Fetch new HTML in the background WITHOUT touching the live DOM.
 					// Only swap if content actually changed — this prevents the viewport
 					// jumps caused by the old htmx.ajax() path which replaced innerHTML
@@ -1840,7 +1847,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						if (!resp.ok) throw new Error('HTTP ' + resp.status);
 						return resp.text();
 					}).then(function(html) {
-						if (!changesContent.isConnected) return;
+						if (!changesContent.isConnected || requestedMerge !== changesContent._lastMerge || refresh === state.staleRefresh) return;
                         if (!_isChangesTabActive()) { state.dirty = true; return; }
 						// Parse the response in a detached element to compute fingerprint
 						// without touching the live DOM at all.
@@ -1850,7 +1857,8 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						var newFp = _computeDiffFingerprint(offscreen);
 						// Compare the live viewer: initial HTMX loads can finish after page setup.
 						if (newFp && newFp === _computeDiffFingerprint(changesContent)) {
-							// Refresh independently changing controls without replacing file bodies.
+							state.applied = refresh;
+                            // Refresh independently changing controls without replacing file bodies.
                             var currentMetadata = changesContent.querySelector('[data-changes-metadata]');
                             var nextMetadata = offscreen.querySelector('[data-changes-metadata]');
                             if (currentMetadata && nextMetadata && currentMetadata.dataset.changesMetadata !== nextMetadata.dataset.changesMetadata) {
@@ -1885,6 +1893,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                             // The file index can reconcile visited layouts without constructing cards for unopened files.
                             if (window._reconcileDiffFiles) window._reconcileDiffFiles(oldViewer,offscreen.querySelector('#diff-viewer'));
                             changesContent.replaceChildren(...Array.from(offscreen.childNodes));
+                            state.applied = refresh;
 							if (typeof htmx !== 'undefined' && typeof htmx.process === 'function') {
 								htmx.process(changesContent);
 							}
@@ -2025,6 +2034,13 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						if (!detail.reconnected) return;
 						var taskId = _currentTaskIdFromPath();
 						if (!taskId) return;
+                        // The old fetch can outlive the connection and undo conflict cleanup.
+                        // Only invalidate the in-flight request, leaving the reconnect refresh intact.
+                        var state = document.getElementById('changes-content')?._diffRefreshState;
+                        if (state?.pending) {
+                            state.staleRefresh = state.started;
+                            state.dirty = true;
+                        }
                         if (_isChangesTabActive()) { _updateDiffViewer(); return; }
                         if (!_isChatTabActive()) return;
 						var threadContent = document.getElementById('thread-content');
@@ -2224,7 +2240,7 @@ templ TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, 
         <h3 class="text-sm font-semibold mt-4">Execution</h3>
         <div>
             <span class="text-sm opacity-60">Status:</span>
-            <span class={ "ml-2 badge badge-sm", components.StatusBadgeClass(task.Status) }>{ components.StatusLabelForTask(task.Status, task.Category) }</span>
+            <span data-live-execution-status class={ "ml-2 badge badge-sm", components.StatusBadgeClass(task.Status) }>{ components.StatusLabelForTask(task.Status, task.Category) }</span>
         </div>
 		if task.Status == models.StatusRunning && metrics.LatestStartedAt != nil {
 			<div>

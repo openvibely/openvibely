@@ -110,6 +110,8 @@ type ResponseError struct {
 	StatusCode int
 	Header     http.Header
 	Err        error
+	// NonRetryable preserves an explicit provider refusal to retry, even for 5xx.
+	NonRetryable bool
 }
 
 func (e *ResponseError) Error() string { return e.Err.Error() }
@@ -182,7 +184,7 @@ func IsRetryableError(err error) bool {
 	// in its message, such as a 429 telling the caller to wait for a timeout.
 	var responseErr *ResponseError
 	if errors.As(err, &responseErr) {
-		return IsRetryableStatus(responseErr.StatusCode)
+		return !responseErr.NonRetryable && IsRetryableStatus(responseErr.StatusCode)
 	}
 	if IsRetryableNetworkError(err) {
 		return true

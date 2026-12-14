@@ -72,7 +72,31 @@ func TestComposerDestinationModelOptions(t *testing.T) {
 	require.Equal(t, http.StatusOK, r.Code, r.Body.String())
 	require.Contains(t, r.Body.String(), lm.Name)
 	require.NotContains(t, r.Body.String(), rm.Name)
+
+	getCatalog := func(server, project string) *httptest.ResponseRecorder {
+		r := httptest.NewRecorder()
+		query := url.Values{"server_id": {server}}
+		if project != "" {
+			query.Set("project_id", project)
+		}
+		e.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/conversation/model-options?"+query.Encode(), nil))
+		return r
+	}
+	for _, projectID := range []string{"", remoteid.ID(sid, project.ID)} {
+		r = getCatalog(sid, projectID)
+		require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+		require.Contains(t, r.Body.String(), remoteid.ID(sid, rm.ID))
+		require.NotContains(t, r.Body.String(), lm.Name)
+	}
+	r = getCatalog("local", "")
+	require.Equal(t, http.StatusOK, r.Code, r.Body.String())
+	require.Contains(t, r.Body.String(), lm.Name)
+	require.NotContains(t, r.Body.String(), rm.Name)
 	hub.Close(models.BootstrapUserID, sid)
+	r = getCatalog(sid, "")
+	require.NotEqual(t, http.StatusOK, r.Code)
+	require.NotContains(t, r.Body.String(), lm.Name)
+
 	ar = getAgents(remoteid.ID(sid, project.ID))
 	require.NotEqual(t, http.StatusOK, ar.Code)
 	require.NotContains(t, ar.Body.String(), localAgent.Name)

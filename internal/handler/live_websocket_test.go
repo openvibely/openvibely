@@ -624,3 +624,101 @@ func TestLiveWebSocketAccountUsageRevocation(t *testing.T) {
 	client.send(t, liveCommand{Op: "account_usage", ID: "denied"})
 	client.next(t, "denied", "error")
 }
+
+func TestLiveWebSocketProviderCatalogChanges(t *testing.T) {
+	tc, server := liveTestServer(t)
+	h, ctx := tc.handler, t.Context()
+	repo := h.llmConfigRepo
+	cfg := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, AuthMethod: models.AuthMethodAPIKey, APIKey: "private-key", Model: "cached"}
+	p, err := repo.CreateProviderConnection(ctx, cfg, cfg.Name)
+	require.NoError(t, err)
+	cached := []models.DiscoveredModel{{ID: "cached", Visible: true}}
+	require.NoError(t, repo.SaveProviderCatalog(ctx, p.ID, cached, "live"))
+	first, second := dialLive(t, server.URL), dialLive(t, server.URL)
+	changed, _ := h.providerCatalogWatch()
+	refresh := func(catalog []models.DiscoveredModel, failure error) {
+		h.providerCatalogFetch = func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error) { return catalog, failure }
+		current, err := repo.GetProviderConnection(ctx, p.ID)
+		require.NoError(t, err)
+		h.refreshProviderForAction(ctx, *current)
+	}
+	refresh(cached, nil)
+	refresh(nil, fmt.Errorf("offline"))
+	refresh(nil, nil) // persistence rejects empty catalogs
+	select {
+	case <-changed:
+		t.Fatal("unchanged or failed discovery signalled a change")
+	default:
+	}
+	refresh([]models.DiscoveredModel{{ID: "new", Visible: true}}, nil)
+	_, revision := h.providerCatalogWatch()
+	require.NotEmpty(t, revision)
+	for _, client := range []*liveTestClient{first, second} {
+		require.Equal(t, revision, client.next(t, "", "provider_models_updated").Data)
+	}
+}
+
+func TestLiveWebSocketMissingTaskOnReconnect(t *testing.T) {
+	tc, server := liveTestServer(t)
+	project := createProject(t, tc.handler, "Reconnect")
+	task := createTask(t, tc.handler, project.ID, "Open thread")
+	cmd := liveCommand{Op: "live", ID: "thread", ProjectID: project.ID, TaskID: task.ID, TaskState: true}
+	first := dialLive(t, server.URL)
+	first.send(t, cmd)
+	first.next(t, cmd.ID, "subscribed")
+	first.conn.CloseNow()
+	cmd.TaskProjectID = project.ID
+	require.False(t, tc.handler.missingLiveTask(t.Context(), cmd))
+	require.NoError(t, tc.stores.Tasks.Delete(t.Context(), task.ID))
+	second := dialLive(t, server.URL)
+	second.send(t, cmd)
+	require.Equal(t, "task_not_found", second.next(t, cmd.ID, "error").Data)
+	cmd.ProjectID = models.AllProjectsID
+	second.send(t, cmd)
+	require.Equal(t, "task_not_found", second.next(t, cmd.ID, "error").Data)
+	cmd.ProjectID = "default"
+	second.send(t, cmd)
+	require.Equal(t, "subscription denied", second.next(t, cmd.ID, "error").Data)
+	cmd.ProjectID = project.ID
+	cmd.TaskProjectID = ""
+	second.send(t, cmd)
+	require.Equal(t, "subscription denied", second.next(t, cmd.ID, "error").Data)
+	cmd.TaskID = ""
+	second.send(t, cmd)
+	second.next(t, cmd.ID, "subscribed")
+}
+
+func TestMissingLiveTaskRequiresProjectAccess(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	tc.handler.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+	project := createProject(t, tc.handler, "Restricted")
+	cmd := liveCommand{Op: "live", TaskState: true, ProjectID: project.ID, TaskProjectID: project.ID, TaskID: "missing"}
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+	require.True(t, tc.handler.missingLiveTask(ctx, cmd))
+	require.False(t, tc.handler.missingLiveTask(models.WithPrincipal(ctx, models.Principal{UserID: "unknown"}), cmd))
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	require.False(t, tc.handler.missingLiveTask(cancelled, cmd))
+}
+
+func TestLiveWebSocketTaskOnlyKeepsProjectEventsSeparate(t *testing.T) {
+	tc, server := liveTestServer(t)
+	first := createRunningChatStreamExecution(t, tc, "")
+	second := createRunningChatStreamExecution(t, tc, "")
+	client := dialLive(t, server.URL)
+	client.send(t, liveCommand{Op: "live", ID: "project", ProjectID: "default", TaskState: true})
+	client.next(t, "project", "subscribed")
+	for _, id := range []string{first.TaskID, second.TaskID} {
+		client.send(t, liveCommand{Op: "live", ID: id, ProjectID: "default", TaskID: id, TaskOnly: true})
+		client.next(t, id, "subscribed")
+		require.Equal(t, 1, tc.handler.broadcaster.SubscriberCount())
+		require.Equal(t, 1, tc.handler.chatBroadcaster.SubscriberCount())
+		require.Eventually(t, func() bool { return tc.handler.fileChangeBroadcaster.SubscriberCount() == 1 }, time.Second, time.Millisecond)
+		tc.handler.fileChangeBroadcaster.Publish(events.FileChangeEvent{Type: events.FileModified, TaskID: id})
+		client.next(t, id, "file_modified")
+		client.send(t, liveCommand{Op: "unsubscribe", ID: id})
+	}
+	require.Eventually(t, func() bool { return tc.handler.fileChangeBroadcaster.SubscriberCount() == 0 }, time.Second, time.Millisecond)
+	tc.handler.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: "default", ExecID: second.ID})
+	client.next(t, "project", "chat_new_message")
+}

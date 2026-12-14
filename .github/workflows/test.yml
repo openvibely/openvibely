@@ -13,6 +13,7 @@ permissions:
 env:
   LINUX_DESKTOP_PACKAGES: >-
     pkg-config
+    ffmpeg
     libgtk-3-dev
     libwebkit2gtk-4.1-dev
     libgtk-4-dev
@@ -198,7 +199,7 @@ jobs:
       - name: Run component functional browser tests
         # Aggregate budget for sequential fixtures; each browser session keeps
         # its own timeout and reserves time for diagnostics and cleanup.
-        run: go test ./web/templates/components -run '^TestBrowserFunctional_' -count=1 -timeout 600s
+        run: go test ./web/templates/components -run '^TestBrowserFunctional_' -count=1 -timeout 20m -v
 
       - name: Run page functional browser tests
         # This is the aggregate budget for all sequential browser fixtures;
@@ -333,6 +334,10 @@ jobs:
         env:
           OPENVIBELY_RUN_NATIVE_UI: "1"
         run: go test -tags=openvibely_native_ui ./cmd/desktop -run '^TestDesktopAuthenticationInNativeWebView$' -count=1 -timeout=120s
+
+      - name: Test remote video thumbnail generation on Windows
+        if: runner.os == 'Windows'
+        run: go test ./internal/handler -run '^TestRemoteVideoThumbnail(Task|Cached)$' -count=1 -timeout=120s -v
 
       - name: Test native Windows storage isolation
         if: runner.os == 'Windows'

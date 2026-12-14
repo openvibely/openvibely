@@ -32,6 +32,8 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/handler"
 	"github.com/openvibely/openvibely/internal/lifecycle"
+	"github.com/openvibely/openvibely/internal/llm/customauth"
+	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/memory"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/pageplugins"
@@ -443,8 +445,14 @@ func stopUpdateCoordinatorChecks(coordinator updateCoordinatorStarter) {
 	}
 }
 
-// Options supplies optional platform integrations before HTTP serving starts.
+var defaultGuestHTTPClient = func() (*http.Client, error) {
+	return customauth.NewHTTPClient(10*time.Second, false), nil
+}
+
+// Options supplies optional integrations before HTTP serving starts.
 type Options struct {
+	// GuestHTTPClient overrides guest issuance and catalog discovery transport.
+	GuestHTTPClient     *http.Client
 	ProjectFolderPicker handler.ProjectFolderPicker
 	DesktopFileSaver    handler.DesktopFileSaver
 }
@@ -456,6 +464,22 @@ type Options struct {
 // The caller is responsible for calling Instance.Shutdown when done, or
 // listening for OS signals and calling it from a signal handler.
 func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instance, error) {
+	guestSetupDisabled := strings.EqualFold(strings.TrimSpace(os.Getenv("OPENVIBELY_DISABLE_GUEST_SETUP")), "true")
+	_, workspaceCredential := managedinference.WorkspaceCredential()
+	allowGuest := !guestSetupDisabled && cfg.AuthMode != auth.AuthModeHostedSSO && workspaceCredential == ""
+	var guestClient *http.Client
+	for _, option := range options {
+		if option.GuestHTTPClient != nil {
+			guestClient = option.GuestHTTPClient
+		}
+	}
+	if allowGuest && guestClient == nil {
+		var err error
+		guestClient, err = defaultGuestHTTPClient()
+		if err != nil {
+			return nil, err
+		}
+	}
 	startupPhase := time.Now()
 	logStartupPhase := func(name string) {
 		applog.Infof("[startup] %s elapsed=%s", name, time.Since(startupPhase))
@@ -712,6 +736,11 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	taskGoalSvc := service.NewTaskGoalService(taskGoalRepo, taskRepo, broadcaster)
 	taskGoalSvc.SetProjectAuthorization(projectAccessSvc, cfg.AuthMode == auth.AuthModeDisabled)
 	taskSvc := service.NewTaskService(taskRepo, attachmentRepo, workerSvc)
+	for _, store := range []any{localStores.Tasks, localStores.Automations, localStores.PagePlugins} {
+		if owner, ok := store.(interface{ SetThumbnailCanceler(func(...string)) }); ok {
+			owner.SetThumbnailCanceler(taskSvc.CancelVideoThumbnails)
+		}
+	}
 	projectSvc.SetTaskService(taskSvc)
 	taskSvc.SetDeletionUploadsDir(filepath.Join(cfg.AppDataDir, "uploads"))
 	taskSvc.SetAgentRepo(agentRepo)
@@ -726,6 +755,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	automationReconciler := service.NewAutomationReconciler(automationRepo, execRepo, workerSvc)
 	automationReconciler.SetUpdateWorkTracker(updateTracker)
 	alertSvc := service.NewAlertService(alertRepo, broadcaster)
+	automationReconciler.SetAlertService(alertSvc)
 	automationRegistry := service.NewAutomationAdapterRegistry()
 	automationRegistrationSvc := service.NewAutomationRegistrationService(automationRepo, automationRegistry)
 	automationGraphSvc := service.NewAutomationGraphService(automationRepo)
@@ -876,6 +906,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	slackSvc.SetSlackInboundReceiptRepo(stores.SlackInboundReceipts)
 	slackSvc.SetAgentRepo(agentRepo)
 	emailSvc := service.NewEmailService(settingsRepo, projectRepo, llmConfigRepo, taskRepo, execRepo, scheduleRepo, taskSvc, llmSvc, workerSvc, emailAuthRepo, emailTaskContextRepo)
+	automationDraftSvc.SetPublicationTargets(channelTargetRepo)
 	channelMessageRouter := service.NewChannelMessageRouter(channelTargetRepo, settingsRepo)
 	channelMessageRouter.SetProjectAuthorization(projectAccessSvc, cfg.AuthMode == auth.AuthModeDisabled)
 	xSettingValues, _ := settingsRepo.GetMany(context.Background(), []string{service.XSettingConsumerKey, service.XSettingConsumerSecret, service.XSettingAccessToken, service.XSettingAccessTokenSecret, service.XSettingPollIntervalSeconds})
@@ -1154,6 +1185,17 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 
 	// Start background services
 	srvCtx, srvCancel := context.WithCancel(ctx)
+	guestBootstrap := false
+	if bootstrap, ok := localStores.LLMConfigs.(interface {
+		BootstrapManagedProvider(context.Context, bool) error
+	}); ok {
+		if err := bootstrap.BootstrapManagedProvider(srvCtx, allowGuest); err != nil {
+			applog.Infof("OpenVibely provider setup: %v", err)
+		} else {
+			guestBootstrap = allowGuest
+		}
+	}
+
 	sharedAccountUsage := usageAnalyticsSvc.EnableSharedAccountUsage(srvCtx, func() {
 		// Global invalidation only; snapshots remain behind the admin-only API.
 		broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated})
@@ -1217,6 +1259,13 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 		}
 	}
 	h.SetUsageAnalyticsService(usageAnalyticsSvc)
+	var guestFirstAttempt <-chan struct{}
+	if guestBootstrap {
+		guestFirstAttempt = service.StartManagedGuest(srvCtx, localStores.LLMConfigs, guestClient, func() {
+			usageAnalyticsSvc.SyncSharedAccountUsage()
+			broadcaster.Publish(events.TaskEvent{Type: events.AccountUsageUpdated})
+		})
+	}
 	h.SetLiveLimits(cfg.LiveLimits)
 	h.SetChatBroadcaster(chatBroadcaster)
 	h.SetExecutionStreamHub(executionStreamHub)
@@ -1332,6 +1381,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	h.SetProjectAccessService(projectAccessSvc)
 	h.SetRemote(remoteHub, remoteExecutor)
 	h.StartRemoteRestore(srvCtx)
+	h.StartManagedRemotes(srvCtx)
 	h.SetRunIdentityStore(stores.RunIdentities)
 	e.Use(h.AuthMiddleware())
 	llmSvc.SetAgentRepo(agentRepo)
@@ -1374,6 +1424,17 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	local.start()
 	h.RegisterRoutes(e)
 
+	// Give the initial free connection a short splash-screen head start. Offline
+	// startup remains usable and the same attempt continues in the background.
+	if guestFirstAttempt != nil {
+		timer := time.NewTimer(750 * time.Millisecond)
+		select {
+		case <-guestFirstAttempt:
+		case <-timer.C:
+		case <-srvCtx.Done():
+		}
+		timer.Stop()
+	}
 	// Bind listener explicitly so we know the actual port before serving.
 	addr := fmt.Sprintf(":%s", cfg.Port)
 	ln, listenErr := net.Listen("tcp", addr)
@@ -1388,6 +1449,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	boundAddr := ln.Addr().String()
 
 	sharedAccountUsage.Start()
+	oauthRefreshSvc.SetAfterRefresh(h.RefreshProviderCatalogs)
 	oauthRefreshSvc.Start(srvCtx)
 	applog.Infof("starting server on %s", boundAddr)
 

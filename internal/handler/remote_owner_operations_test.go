@@ -206,8 +206,8 @@ func TestRemoteOwnerOperationsPreserveLocalState(t *testing.T) {
 			request.Header.Set("HX-Request", "true")
 			e.ServeHTTP(response, request)
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-			require.Contains(t, response.Body.String(), "HTTP local model")
-			require.Contains(t, response.Body.String(), accounts[0].ID)
+			require.Contains(t, response.Body.String(), "Add provider")
+			require.NotContains(t, response.Body.String(), "new_model_modal")
 			require.NotContains(t, response.Body.String(), remoteid.ID(sid, oauth.ID))
 			require.NotContains(t, response.Body.String(), "Remote connected model")
 			for _, account := range remoteAccounts {

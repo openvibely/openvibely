@@ -105,7 +105,7 @@ func TestBrowserFunctional_ChatComposerShortcutsInChrome(t *testing.T) {
   var pendingNormalXHR = null;
   function beginPendingNormalSend(initialDraft) {
     var chatForm = document.getElementById('chat-form');
-    pendingNormalXHR = {};
+    pendingNormalXHR = {status:200, getResponseHeader:function(){return null;}};
     chatForm.setAttribute('data-submit-intent', 'normal');
     idleInput.value = initialDraft;
     chatForm.dispatchEvent(new CustomEvent('htmx:beforeRequest', {bubbles:true, detail:{elt:chatForm, xhr:pendingNormalXHR}}));
@@ -745,7 +745,7 @@ func TestBrowserFunctional_ChatComposerImmediateModifierClickSteersInChrome(t *t
   var session = composer.querySelector('input[name="attachment_session_id"]');
   var apple = input.placeholder.includes('⌘+⏎ steers');
   var modifier = apple ? {metaKey:true} : {ctrlKey:true};
-  var pendingXHR = {};
+  var pendingXHR = {status:200, getResponseHeader:function(){return null;}};
 
   composer.setAttribute('data-submit-intent', 'normal');
   input.value = 'initial message';

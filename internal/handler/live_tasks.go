@@ -1,0 +1,374 @@
+package handler
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/applog"
+	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remoteid"
+
+	"github.com/openvibely/openvibely/web/templates/components"
+	"github.com/openvibely/openvibely/web/templates/layout"
+	"github.com/openvibely/openvibely/web/templates/taskstate"
+)
+
+// IDs from remote stores already include the owning server's namespace. Never
+// serialize the underlying model (it also contains private execution fields).
+// Fields excluded from JSON still participate in change detection.
+type liveTask struct {
+	Target       string              `json:"-"`
+	Branch       string              `json:"worktree_branch"`
+	AutoMerge    bool                `json:"-"`
+	GoalMerge    bool                `json:"-"`
+	StatusLabel  string              `json:"status_label"`
+	StatusClass  string              `json:"status_class"`
+	Project      string              `json:"project_id"`
+	Title        string              `json:"title"`
+	Status       models.TaskStatus   `json:"status"`
+	Category     models.TaskCategory `json:"category"`
+	Merge        models.MergeStatus  `json:"merge_status"`
+	Execution    string              `json:"-"`
+	Revision     uint64              `json:"revision"`
+	Prompt       string              `json:"prompt"`
+	Priority     int                 `json:"priority"`
+	Order        int                 `json:"order"`
+	Created      int64               `json:"created"`
+	Updated      int64               `json:"updated"`
+	Completed    int64               `json:"completed"`
+	Model        string              `json:"model,omitempty"`
+	Agent        string              `json:"agent,omitempty"`
+	Tag          string              `json:"tag,omitempty"`
+	Icon         string              `json:"icon"`
+	Parent       string              `json:"parent,omitempty"`
+	Chain        bool                `json:"chain,omitempty"`
+	Goal         bool                `json:"goal,omitempty"`
+	GoalMet      bool                `json:"goal_met,omitempty"`
+	Capacity     bool                `json:"capacity,omitempty"`
+	WorkerQueued bool                `json:"worker_queued,omitempty"`
+	Swarm        string              `json:"swarm,omitempty"`
+	SwarmIndex   int                 `json:"swarm_index,omitempty"`
+	Machine      string              `json:"machine,omitempty"`
+	ProjectName  string              `json:"project_name,omitempty"`
+}
+
+// Moves can also change the displayed status (e.g. Pending vs Queued).
+// The rest of the task is already held by the subscription and browser.
+type taskPosition struct {
+	Order       int                 `json:"order"`
+	Updated     int64               `json:"updated"`
+	Revision    uint64              `json:"revision"`
+	Category    models.TaskCategory `json:"category,omitempty"`
+	Completed   *int64              `json:"completed,omitempty"`
+	Icon        string              `json:"icon,omitempty"`
+	StatusLabel string              `json:"status_label,omitempty"`
+}
+
+func (pos taskPosition) apply(v liveTask) liveTask {
+	v.Order, v.Updated, v.Revision = pos.Order, pos.Updated, pos.Revision
+	if pos.Category != "" {
+		v.Category, v.Completed, v.Icon, v.StatusLabel = pos.Category, *pos.Completed, pos.Icon, pos.StatusLabel
+	}
+	return v
+}
+
+type taskPatch struct {
+	Merges        []events.TaskEvent      `json:"merges,omitempty"`
+	Scope         string                  `json:"scope"`
+	Sequence      uint64                  `json:"sequence"`
+	Snapshot      bool                    `json:"snapshot"`
+	Tasks         map[string]liveTask     `json:"tasks"`
+	Positions     map[string]taskPosition `json:"positions,omitempty"`
+	Removed       []string                `json:"removed,omitempty"`
+	BacklogSort   string                  `json:"backlog_sort,omitempty"`
+	CompletedSort string                  `json:"completed_sort,omitempty"`
+}
+
+// A subscription keeps only public task fields. A nil dirty set requests a
+// baseline (initial subscription, membership change or missed events).
+func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskSortPreferences, dirty map[string]string, previous map[string]liveTask) (taskPatch, error) {
+	p := taskPatch{Scope: scope, Snapshot: previous == nil, Tasks: map[string]liveTask{}}
+	ctx = withProjectLookups(ctx)
+	if !isValidBacklogSort(sorts.Backlog) {
+		sorts.Backlog = defaultBacklogSort
+	}
+	if !isValidCompletedSort(sorts.Completed) {
+		sorts.Completed = defaultCompletedSort
+	}
+	if p.Snapshot {
+		p.BacklogSort = sorts.Backlog
+		p.CompletedSort = sorts.Completed
+	}
+	var tasks []models.Task
+	if dirty == nil {
+		if models.IsSharedProjectID(scope) {
+			shared := h.sharedProject(ctx, scope)
+			if shared == nil {
+				return p, errors.New("shared project unavailable")
+			}
+			ctx = models.WithScopeProjects(ctx, sharedMemberIDs(shared))
+		}
+		var err error
+		tasks, err = h.taskSvc.ListBoardByProjectWithCategorySorts(ctx, scope, "", sorts.Backlog, sorts.Completed)
+		if err != nil {
+			return p, err
+		}
+	} else {
+		// The subscription filters shared-project membership before enqueueing.
+		for id, project := range dirty {
+			if !models.IsAggregateProject(scope) && project != scope {
+				continue
+			}
+			if owner, _ := remoteid.ServerOf(id); owner != "" {
+				if server, _ := remoteid.ServerOf(project); owner != server {
+					continue
+				}
+			}
+			t, err := h.taskSvc.BoardTask(ctx, project, id)
+			// Peer authorization also denies lookups of deleted tasks. A row
+			// that is no longer visible may only be removed from its own project.
+			if errors.Is(err, persistence.ErrProjectDenied) {
+				t = nil
+			} else if err != nil {
+				return p, err
+			}
+			if t != nil && t.ID == id && t.ProjectID == project {
+				tasks = append(tasks, *t)
+			} else if old, ok := previous[id]; ok && old.Project == project {
+				p.Removed = append(p.Removed, id)
+			}
+		}
+	}
+	names := map[string]string{}
+	if len(tasks) > 0 && models.IsAggregateProject(scope) {
+		projects, err := h.workspaceProjectOptions(ctx, scope)
+		if err != nil {
+			return p, err
+		}
+		for _, project := range projects {
+			names[project.ID] = project.Name
+		}
+	}
+	ctx = h.withTaskMachineContext(ctx)
+	var options components.TaskBadgeOptions
+	if len(tasks) > 0 {
+		ctx = h.boardBadgeContext(ctx, scope, tasks)
+		if h.llmConfigRepo != nil {
+			var err error
+			options.Models, err = h.llmConfigRepo.ListBadgeOptions(ctx)
+			if err != nil {
+				return p, err
+			}
+		}
+		options.Agents = h.listAgentDefinitions(ctx)
+	}
+	seen := map[string]bool{}
+	for _, t := range tasks {
+		if t.Category == "chat" || t.Category == "page_chat" {
+			continue
+		}
+		seen[t.ID] = true
+		v := liveTask{
+			Project:      t.ProjectID,
+			Title:        t.Title,
+			Status:       t.Status,
+			Category:     t.Category,
+			StatusLabel:  components.StatusLabelForTask(t.Status, t.Category),
+			StatusClass:  components.StatusBadgeClass(t.Status),
+			Target:       t.MergeTargetBranch,
+			Branch:       t.WorktreeBranch,
+			Merge:        t.MergeStatus,
+			AutoMerge:    t.AutoMerge,
+			GoalMerge:    t.AutoMergeOnGoalAchieved,
+			Revision:     t.BoardRevision,
+			Execution:    t.BoardExecutionID,
+			Prompt:       t.Prompt,
+			Priority:     t.Priority,
+			Order:        t.DisplayOrder,
+			Created:      t.CreatedAt.UnixMicro(),
+			Updated:      t.UpdatedAt.UnixMicro(),
+			Tag:          components.TagLabel(t.Tag),
+			Icon:         taskstate.Display(t).Key,
+			Goal:         t.HasGoal,
+			GoalMet:      t.GoalMet,
+			Capacity:     t.AutomationCapacityQueued,
+			WorkerQueued: t.WorkerCapacityQueued,
+			Swarm:        string(t.SwarmRole),
+			SwarmIndex:   t.SwarmSequence,
+			ProjectName:  names[t.ProjectID],
+		}
+		if t.CompletedAt != nil {
+			v.Completed = t.CompletedAt.UnixMicro()
+		}
+		if t.ParentTaskID != nil {
+			v.Parent = *t.ParentTaskID
+		}
+		if t.ChainConfig != "" {
+			cfg, err := t.ParseChainConfig()
+			v.Chain = err == nil && cfg.Enabled
+		}
+		if _, remote := remoteid.ServerOf(t.ProjectID); remote {
+			v.Machine = layout.TaskServerName(ctx, t.ProjectID)
+		}
+		v.Model, v.Agent = components.TaskBadgeLabels(ctx, t, options)
+		if old, ok := previous[t.ID]; ok {
+			old.Revision = v.Revision
+			if old == v {
+				continue
+			}
+			if old.Order != v.Order || old.Category != v.Category {
+				pos := taskPosition{Order: v.Order, Updated: v.Updated, Revision: v.Revision}
+				if old.Category != v.Category {
+					pos.Category, pos.Completed, pos.Icon, pos.StatusLabel = v.Category, &v.Completed, v.Icon, v.StatusLabel
+				}
+				if pos.apply(old) == v {
+					if p.Positions == nil {
+						p.Positions = map[string]taskPosition{}
+					}
+					p.Positions[t.ID] = pos
+					continue
+				}
+			}
+		}
+		p.Tasks[t.ID] = v
+	}
+	if dirty == nil {
+		for id := range previous {
+			if !seen[id] {
+				p.Removed = append(p.Removed, id)
+			}
+		}
+	}
+	return p, nil
+}
+
+func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(liveFrame) bool) {
+	if server, remote := remoteid.ServerOf(cmd.ProjectID); remote || models.IsAggregateProject(cmd.ProjectID) {
+		if hub := h.remoteHub(); hub != nil && !cmd.LocalOnly {
+			defer hub.WatchReconcile(principalUserID(ctx), server, cmd.changed)()
+		}
+	}
+	var last map[string]liveTask
+	var dirty map[string]string
+	var seq uint64
+	pending := map[string]events.TaskEvent{}
+	sorts := taskSortPreferences{Backlog: cmd.BacklogSort, Completed: cmd.CompletedSort}
+	for {
+		readCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		p, err := h.readTaskChanges(readCtx, cmd.ProjectID, sorts, dirty, last)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			applog.Infof("[live] task read unavailable project=%s: %v", cmd.ProjectID, err)
+			// Peers predating targeted reads still support board snapshots.
+			if dirty != nil {
+				dirty = nil
+				continue
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(3 * time.Second):
+			case sorts = <-cmd.resync:
+				last = nil
+			}
+			continue
+		}
+		if last == nil {
+			last = map[string]liveTask{}
+		}
+		for id, t := range p.Tasks {
+			last[id] = t
+		}
+		for _, id := range p.Removed {
+			delete(last, id)
+		}
+		for id, pos := range p.Positions {
+			last[id] = pos.apply(last[id])
+		}
+		for id, ev := range pending {
+			if task, ok := last[id]; ok && task.Project == ev.ProjectID && task.Merge == models.MergeStatusMerged {
+				p.Merges = append(p.Merges, ev)
+				p.Tasks[id] = task
+			}
+			delete(pending, id)
+		}
+		if p.Snapshot || len(p.Tasks)+len(p.Removed)+len(p.Positions) > 0 {
+			seq++
+			p.Sequence = seq
+			if !send(liveFrame{Event: "task_state", Data: p}) {
+				return
+			}
+		}
+		dirty = map[string]string{}
+		record := func(ev events.TaskEvent) {
+			if ev.Type == events.TaskMerged {
+				pending[ev.TaskID] = ev
+			}
+			if ev.ProjectID == "" || models.IsAggregateProject(ev.ProjectID) {
+				dirty = nil
+			} else if dirty != nil {
+				dirty[ev.TaskID] = ev.ProjectID
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-cmd.taskLoss:
+			last, dirty = nil, nil
+		case sorts = <-cmd.resync:
+			last = nil
+			dirty = nil
+		case ev := <-cmd.updates:
+			record(ev)
+		case <-cmd.changed:
+			dirty = nil
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(65 * time.Millisecond):
+		}
+	drain:
+		for {
+			select {
+			case <-cmd.taskLoss:
+				// Replace pending deltas with one snapshot even if a rename arrived first.
+				last, dirty = nil, nil
+			case sorts = <-cmd.resync:
+				last, dirty = nil, nil
+			case ev := <-cmd.updates:
+				record(ev)
+			case <-cmd.changed:
+				dirty = nil
+			default:
+				break drain
+			}
+		}
+	}
+}
+
+func (cmd liveCommand) invalidateTasks(kind string) {
+	if cmd.changed == nil || kind == string(events.TaskFilesChanged) || !strings.HasPrefix(kind, "task_") {
+		return
+	}
+	select {
+	case cmd.changed <- struct{}{}:
+	default:
+	}
+}
+
+func (p taskPatch) visible(cache liveProjectVisibility) bool {
+	for _, t := range p.Tasks {
+		if _, remote := remoteid.ServerOf(t.Project); !remote && !cache[t.Project] {
+			return false
+		}
+	}
+	return true
+}

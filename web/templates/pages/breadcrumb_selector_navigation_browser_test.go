@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,18 +25,6 @@ func TestBrowserFunctional_BreadcrumbSelectorsNavigateAndCleanUpAcrossHTMXHistor
 	if err != nil {
 		t.Fatalf("read pinned HTMX fixture: %v", err)
 	}
-
-	var base bytes.Buffer
-	if err := layout.Base("Breadcrumb navigation fixture", nil, "project-browser").Render(context.Background(), &base); err != nil {
-		t.Fatalf("render navigation helper: %v", err)
-	}
-	baseHTML := base.String()
-	navStart := strings.Index(baseHTML, "window.openVibelyNavigate = function")
-	navEnd := strings.Index(baseHTML[navStart:], "// Scroll position restoration for drop zones")
-	if navStart < 0 || navEnd < 0 {
-		t.Fatal("could not isolate production HTMX navigation and title helper")
-	}
-	navigationScript := baseHTML[navStart : navStart+navEnd]
 
 	renderTask := func(id, title string) string {
 		t.Helper()
@@ -288,7 +275,7 @@ window.addEventListener('DOMContentLoaded', function() {
 				_, _ = w.Write([]byte(fragment))
 				return
 			}
-			document := `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Task One - OpenVibely</title><script src="/htmx.js"></script><script>` + navigationScript + `</script>` + style + runner + `</head><body>` + panel.String() + `<nav><a data-nav-base="/tasks" href="/tasks?project_id=project-browser">Tasks</a><a data-nav-base="/automations" href="/automations?project_id=project-browser">Automations</a></nav><main id="main-content" hx-history-elt>` + fragment + `</main></body></html>`
+			document := `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Task One - OpenVibely</title><script src="/htmx.js"></script><script src="/static/page-navigation.js"></script>` + style + runner + `</head><body>` + panel.String() + `<nav><a data-nav-base="/tasks" href="/tasks?project_id=project-browser">Tasks</a><a data-nav-base="/automations" href="/automations?project_id=project-browser">Automations</a></nav><main id="main-content" hx-history-elt>` + fragment + `</main></body></html>`
 			_, _ = w.Write([]byte(document))
 		case "/tasks/task-two":
 			_, _ = w.Write([]byte(renderTask("task-two", "Task Two")))

@@ -20,7 +20,7 @@ templ TaskWorkspaceScript() {
         var tabNames = allTabNames.slice();
         var computerPermissionVersion = 0, computerPermissionStream = null, computerAllowed = null;
 		var selected = 'details', scrollState = null, returnFocus = null, composerFocus = null;
-		var summary = null, timer = null, pending = false, dirty = false, titleVersion = 0, actionRevision = null;
+		var summary = null, reviewComments = 0, timer = null, pending = false, dirty = false, titleVersion = 0, actionRevision = null;
 		function read(key) { try { return localStorage.getItem(key); } catch (_) { return null; } }
 		function store(key, value) { try { localStorage.setItem(key, value); } catch (_) {} }
 		var panelOpenKey = taskID ? 'task-inspector-open-' + taskID : null;
@@ -113,7 +113,7 @@ templ TaskWorkspaceScript() {
                     var content = changes.querySelector('#changes-content');
                     if (content.querySelector('#diff-viewer')) _updateDiffViewer();
                     else if (window.htmx) htmx.ajax('GET', content.getAttribute('hx-get'), {
-                        target: content, swap: 'innerHTML'
+                        source: content, target: content, swap: 'innerHTML'
                     }).catch(function() {});
                 }
 				if (push !== false) back.focus({preventScroll:true});
@@ -249,8 +249,8 @@ templ TaskWorkspaceScript() {
 			bar.querySelector('[data-change-additions]').hidden = summary.insertions === 0;
 			bar.querySelector('[data-change-deletions]').hidden = summary.deletions === 0;
 			var comments = bar.querySelector('[data-change-comments]');
-			comments.hidden = !summary.review_comments;
-			comments.textContent = summary.review_comments ? summary.review_comments.toLocaleString() + (summary.review_comments === 1 ? ' comment' : ' comments') : '';
+			comments.hidden = !reviewComments;
+			comments.textContent = reviewComments ? reviewComments.toLocaleString() + (reviewComments === 1 ? ' comment' : ' comments') : '';
 			var action = 'Review changes';
 			bar.querySelector('.task-change-summary').setAttribute('aria-label', action + ': ' + summary.files + ' files changed, ' + summary.insertions + ' lines added, ' + summary.deletions + ' lines removed');
 		}
@@ -275,18 +275,197 @@ templ TaskWorkspaceScript() {
         }
         on(document,'htmx:afterRequest',function(event){
             var config=event.detail && event.detail.requestConfig;
+            if (event.detail?.xhr?.status === 204 && config?.path?.split('?')[0] === '/tasks/'+taskID+'/worktree/merge') {
+                return;
+            }
             if (config && config.verb === 'post' && config.path.indexOf('/tasks/'+taskID+'/worktree/')===0) refreshComposerActions();
         });
-		function refreshSummary() {
+        // Share the merge marker with background diff fetches as well as HTMX requests.
+        var changesContent = changes.querySelector('#changes-content');
+        on(window, 'task-merge-acknowledged', function(event) {
+            if (event.detail.task_id !== taskID) return;
+            // Invalidate older control responses even if the broadcast is still in flight.
+            changesContent._lastMerge = event.detail;
+            actionRevision = null;
+            root.querySelectorAll('#merge-dropdown [data-task-worktree-merge-action]').forEach(button => { button.disabled = true; });
+        });
+        // A merge can invalidate composer, worktree or Changes HTML while a GET is in flight.
+        var actionRequests = new WeakMap();
+        var worktreeVersion = 0;
+        on(root, 'htmx:beforeRequest', function(event) {
+            var worktree = event.target.id === 'worktree-info-wrapper';
+            // Changes loads from the tab itself or its initial loading card on a direct visit.
+            var changesLoad = event.target.matches('#changes-content, #changes-content > [hx-get]');
+            if (worktree || changesLoad || event.target.id === 'composer-changes-action') {
+                actionRequests.set(event.detail.xhr, {
+                    merge: changesContent._lastMerge,
+                    panelVersion: worktree ? worktreeVersion : null,
+                    // Reconnect can refresh the diff without a task-merged event.
+                    refreshAtStart: changesLoad ? (changesContent._diffRefreshState?.started || 0) : null
+                });
+            }
+        });
+        on(root, 'htmx:beforeSwap', function(event) {
+            var request = actionRequests.get(event.detail.xhr);
+            if (request && (request.merge !== changesContent._lastMerge ||
+                (request.refreshAtStart !== null && changesContent._diffRefreshState?.applied > request.refreshAtStart) ||
+                (request.panelVersion !== null && request.panelVersion !== worktreeVersion))) {
+                event.detail.shouldSwap = false;
+                return;
+            }
+            var wrapper = event.detail.target;
+            if (wrapper.id === 'worktree-info-wrapper' && event.detail.shouldSwap && wrapper.querySelector('details[open]')) {
+                wrapper.addEventListener('htmx:afterSwap', function() {
+                    var details = wrapper.querySelector('details');
+                    if (details) details.open = true;
+                }, {once:true, signal:signal});
+            }
+        });
+        function updateWorktreeTarget(panel, branch) {
+            var target = panel?.querySelector('[data-worktree-target]');
+            if (!target || typeof branch !== 'string' || target.textContent === branch) return;
+            // Reconnect can change the target without a merge event. Only invalidate older panel HTML.
+            worktreeVersion++;
+            target.textContent = branch;
+            target.parentElement.hidden = !branch;
+            var dropdown = panel.querySelector('#merge-dropdown [role="button"]');
+            if (dropdown) dropdown.textContent = 'Merge to ' + (branch || 'main');
+        }
+        function updateWorktreeStats(panel, value) {
+            var stats = panel?.querySelector('[data-worktree-file-summary]');
+            if (!stats || typeof value !== 'string' || stats.textContent === value) return;
+            worktreeVersion++;
+            stats.textContent = value;
+            stats.hidden = !value;
+        }
+        function syncWorktree(value) {
+            const wrapper = root.querySelector('#worktree-info-wrapper');
+            if (!wrapper) return;
+            const info = wrapper.querySelector('#worktree-info-panel');
+            if (value.has_worktree === false) {
+                // A delayed panel response must not restore a deleted worktree.
+                worktreeVersion++;
+                wrapper.replaceChildren();
+                return;
+            }
+            const branch = value.worktree_branch, path = value.worktree_path;
+            const status = value.merge_status;
+            // A missed broadcast followed by new work can leave the panel pending
+            // across a reconnect, with its actions still disabled by the old 204.
+            const staleMergeLock = status === 'pending' && window.isTaskMergePending?.(taskID) === false &&
+                info?.querySelector('#merge-dropdown [data-task-worktree-merge-action]:disabled');
+            if (value.has_worktree === true && (staleMergeLock || info?.dataset.mergeStatus !== status ||
+                info?.querySelector('[data-worktree-branch]')?.textContent !== branch ||
+                (info?.querySelector('[data-worktree-path]')?.textContent || '') !== path)) {
+                worktreeVersion++;
+                const panel = root.querySelector('template[data-worktree-template]').content.firstElementChild.cloneNode(true);
+                panel.dataset.mergeStatus = status;
+                panel.querySelector('details').open = !!info?.querySelector('details[open]');
+                panel.querySelectorAll('[data-worktree-badge]').forEach(badge => {
+                    if (badge.dataset.worktreeBadge !== status) badge.remove();
+                });
+                panel.querySelector('[data-worktree-branch]').textContent = branch;
+                const location = panel.querySelector('[data-worktree-path]');
+                const cleanup = panel.querySelector('[data-worktree-cleanup]');
+                if (path) {
+                    location.textContent = path;
+                    cleanup.hidden = !status;
+                } else {
+                    location.parentElement.remove();
+                    cleanup.remove();
+                }
+                if (!branch || status !== 'conflict') panel.querySelectorAll('[data-worktree-conflict-action]').forEach(button => button.remove());
+                if (!branch || status === 'merged' || status === 'conflict') panel.querySelector('#merge-dropdown').remove();
+                updateWorktreeTarget(panel, value.target_branch);
+                updateWorktreeStats(panel, value.worktree_summary);
+                wrapper.replaceChildren(panel);
+                htmx.process(panel);
+                return;
+            }
+            updateWorktreeTarget(info, value.target_branch);
+            updateWorktreeStats(info, value.worktree_summary);
+            // Older servers omit worktree identity from the summary.
+            if (info && typeof status === 'string' && info.dataset.mergeStatus !== status) {
+                htmx.trigger(wrapper, 'worktree-info-refresh');
+            }
+        }
+        function clearChangesConflictControls() {
+            // Selection or a draft can defer the diff refresh. Retire conflict UI immediately.
+            var conflicts = changesContent.querySelectorAll('[data-merge-conflict-guidance], [data-changes-conflict]');
+            if (conflicts.length) {
+                conflicts.forEach(item => item.remove());
+                // Force the next metadata comparison to account for the removed controls.
+                changesContent.querySelector('[data-changes-metadata]').dataset.changesMetadata = '';
+            }
+        }
+        on(window, 'task-merged', function(event) {
+            var data = event.detail;
+            if (data.task_id !== taskID || !root.isConnected) return;
+            changesContent._lastMerge = data.merge;
+            actionRevision = null;
+            summary = data.merge;
+            renderSummary();
+            var panel = root.querySelector('#worktree-info-panel');
+            if (typeof data.merge.has_worktree === 'boolean') {
+                // Apply the worktree identity immediately, even during reconnect.
+                syncWorktree({...data.merge, merge_status:'merged'});
+            } else if (panel) {
+                // Older owners only send the merge result.
+                panel.querySelectorAll('#merge-dropdown, [data-worktree-conflict-action]').forEach(action => action.remove());
+                updateWorktreeTarget(panel, data.merge.target_branch);
+                updateWorktreeStats(panel, data.merge.worktree_summary ?? (data.merge.method === 'squash' ? null : ''));
+                panel.dataset.mergeStatus = 'merged';
+                var badge = panel.querySelector('summary .badge');
+                if (badge) {
+                    badge.textContent = 'Merged';
+                    badge.className = 'badge badge-sm badge-success';
+                    badge.hidden = false;
+                }
+                var cleanup = panel.querySelector('[data-worktree-cleanup]');
+                if (cleanup) cleanup.hidden = false;
+            }
+            clearChangesConflictControls();
+            // Merged tasks use the saved review diff. The viewer defers a
+            // refresh while reviewing and hidden tabs revalidate when opened.
+            if (!changes.classList.contains('hidden')) _updateDiffViewer();
+        });
+        function refreshSummary() {
 			timer = null;
 			if (!taskID || signal.aborted || !root.isConnected) return;
 			if (pending) { dirty = true; return; }
 			pending = true;
-			var requestedTitleVersion = titleVersion;
+			var requestedTitleVersion = titleVersion, requestedMerge = changesContent._lastMerge;
+            const confirmPendingMerge = window.captureTaskMergeConfirmation?.(taskID);
 			fetch('/tasks/' + encodeURIComponent(taskID) + '/changes/summary?project_id=' + encodeURIComponent(root.dataset.projectId), {signal:signal}).then(function(response) {
 				if (!response.ok) throw new Error('Summary unavailable');
 				return response.json();
-			}).then(function(value) { if (!signal.aborted) { summary = value; var revision=value.action_revision || value.status; if(actionRevision===null || revision!==actionRevision) refreshComposerActions(); actionRevision=revision; if (requestedTitleVersion === titleVersion) applyTitle(value.title); renderSummary(); } }).catch(function() {}).finally(function() {
+			}).then(function(value) {
+                if (signal.aborted) return;
+                if (requestedTitleVersion === titleVersion && !window.openVibelyTasks?.tasks.has(taskID)) applyTitle(value.title);
+                reviewComments = value.review_comments;
+                // A delayed merge can arrive during a newer follow-up summary. Keep the
+                // marker guard for events and HTTP acknowledgements from unversioned owners.
+                const lastMerge = changesContent._lastMerge;
+                const newerSummary = lastMerge?.merge_revision && value.merge_revision > lastMerge.merge_revision;
+                if ((requestedMerge === lastMerge || newerSummary) &&
+                    window.acceptMergeRevision?.(taskID, value.merge_revision, value.merge_status === 'merged' ? value.merge_confirmation : '') !== false) {
+                    if (value.merge_status === 'merged') confirmPendingMerge?.();
+                    if (!window.openVibelyTasks?.enabled && newerSummary && value.status === 'completed' && value.merge_status === 'pending') {
+                        window.restorePendingTaskIcon?.(taskID);
+                    }
+                    summary = value;
+                    var revision = value.action_revision || value.status;
+                    if (actionRevision === null || revision !== actionRevision) refreshComposerActions();
+                    actionRevision = revision;
+                    syncWorktree(value);
+                    if (value.merge_status === 'merged') {
+                        // The diff refresh may be waiting for the user to finish selecting text.
+                        window.ovChangesSplit?.syncMerged?.(changesContent);
+                        clearChangesConflictControls();
+                    }
+                }
+                renderSummary();
+            }).catch(function() {}).finally(function() {
 				pending = false;
 				if (dirty && !signal.aborted) { dirty = false; scheduleSummary(); }
 			});
@@ -308,7 +487,37 @@ templ TaskWorkspaceScript() {
 			}
 		});
 		on(window, 'sse-file-change-event', invalidation);
-		on(window, 'sse-task-event', invalidation);
+		function syncExecutionStatus(task) {
+            const metrics = root.querySelector('#task-detail-metrics');
+            if (!metrics || !task) return;
+            metrics.dataset.taskStatus = task.status;
+            const badge = metrics.querySelector('[data-live-execution-status]');
+            if (badge) {
+                badge.className = 'ml-2 badge badge-sm ' + task.status_class;
+                badge.textContent = task.status_label;
+            }
+        }
+        // Metrics may refresh independently for elapsed time. Keep the execution
+        // label and the final-diff transition on the same accepted task state.
+        on(document, 'htmx:afterSwap', () => syncExecutionStatus(window.openVibelyTasks?.tasks.get(taskID)));
+        function applyLiveTask(task, merges) {
+            if (!task || !root.isConnected) return;
+            titleVersion++;
+            applyTitle(task.title);
+            // The board projection owns execution and merge state. Git-only
+            // data and eligibility still come from the detailed endpoints.
+            syncExecutionStatus(task);
+            if (task.merge_status === 'merged') {
+                window.ovChangesSplit?.syncMerged?.(changesContent);
+                clearChangesConflictControls();
+            }
+            if (!merges?.some(m => m.task_id === taskID)) scheduleSummary();
+        }
+        on(window, 'live-task-state', event => applyLiveTask(event.detail.tasks[taskID], event.detail.merges));
+        applyLiveTask(window.openVibelyTasks?.tasks.get(taskID));
+        on(window, 'sse-task-event', function(event) {
+            if (!window.openVibelyTasks?.enabled || event.detail?.type === 'task_files_changed') invalidation(event);
+        });
 		on(window, 'sse-live-connected', scheduleSummary);
 		on(document, 'htmx:afterSettle', function(event) {
 			var target = event.detail && event.detail.target;

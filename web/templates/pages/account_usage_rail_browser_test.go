@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/themes"
@@ -18,7 +19,9 @@ func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	var mu sync.Mutex
 	var requests []string
-	var failed, denied, renamed bool
+	var failed, denied, renamed, needsReauth, noData bool
+	var failedProjection string
+	stamp := "2026-11-16T10:00:00Z"
 	initialLoading := true
 	resetGate := make(chan struct{})
 	var releaseReset sync.Once
@@ -31,11 +34,16 @@ func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
 		case "/api/analytics/usage":
 			mu.Lock()
 			fail, deny := failed, denied
+			projectionFailure := failedProjection
 			personalKey := "personal"
 			if renamed {
 				personalKey = "personal-renamed"
 			}
 			mu.Unlock()
+			if projectionFailure != "" && r.URL.Query().Get("projection") == projectionFailure {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
 			if deny {
 				w.WriteHeader(http.StatusForbidden)
 				return
@@ -51,6 +59,7 @@ func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
 			if r.URL.Query().Get("projection") == "snapshots" {
 				mu.Lock()
 				loading := initialLoading
+				reauth, empty, updatedAt := needsReauth, noData, stamp
 				mu.Unlock()
 				snapshots := map[string]any{}
 				for _, key := range []string{"personal", "work", "anthropic"} {
@@ -58,8 +67,8 @@ func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
 					if key != "personal" {
 						limits = append(limits, map[string]any{"limit_key": "five_hour", "label": "5-hour limit", "window_minutes": 300, "used_percent": 0})
 					}
-					snapshot := map[string]any{"refreshing": loading, "resets": map[string]any{"available_count": 1, "credits": []map[string]any{{"id": "grant", "title": "Provider grant", "status": "available", "usable": true}}}}
-					if !loading {
+					snapshot := map[string]any{"needs_reauth": reauth, "updated_at": updatedAt, "refreshing": loading, "resets": map[string]any{"available_count": 1, "credits": []map[string]any{{"id": "grant", "title": "Provider grant", "status": "available", "usable": true}}}}
+					if !loading && !empty {
 						snapshot["account_limits"] = []map[string]any{{"limits": limits, "updated_at": "2026-11-16T10:00:00Z"}}
 					}
 					if fail {
@@ -127,7 +136,8 @@ func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
 		b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `Object.defineProperty(AbortSignal, "timeout", { value: undefined, configurable: true })`}, nil)
 		b.reload()
 		b.waitFor("OpenAI meter on startup without AbortSignal.timeout", `String(typeof AbortSignal.timeout==='undefined' && !!document.querySelector('#rail-accounts .rail-account[data-key="personal"] svg'))`, "true")
-		b.waitFor("sorted account rings", `JSON.stringify([...document.querySelectorAll('.rail-account')].map(b=>[b.dataset.key,b.querySelectorAll('circle').length]))`, `[["personal",1],["work",2],["anthropic",2]]`)
+		b.evaluate(`openVibelyDisplay.set('meters','logos'); 'ring style'`)
+		b.waitFor("sorted account rings", `JSON.stringify([...document.querySelectorAll('.rail-account')].map(b=>[b.dataset.key,b.querySelectorAll('circle').length]))`, `[["anthropic",2],["personal",1],["work",2]]`)
 		b.waitFor("weekly ring shows 15 percent remaining", `(()=>{const svg=document.querySelector('[data-key="personal"] svg');return String(Math.round(100*svg.querySelector('path[stroke]').getTotalLength()/svg.querySelector('circle').getTotalLength()))})()`, "15")
 		b.waitFor("standard footer spacing", `String(Math.round(document.querySelector('#sidebar [data-settings-entry]').getBoundingClientRect().top-document.querySelector('.rail-account:last-child').getBoundingClientRect().bottom))`, "2")
 		b.click(`[data-key="personal"]`)
@@ -239,6 +249,92 @@ func TestBrowserFunctional_AccountUsageRail(t *testing.T) {
 		b.waitFor("malformed grants retain refresh control", `String(document.querySelector('#rail-account-popup [data-action="refresh"]')!==null)`, "true")
 		b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); 'escape'`)
 		b.waitFor("Escape restores account focus", `String(document.activeElement.dataset.key==='personal'&&!document.getElementById('rail-account-popup').matches(':popover-open'))`, "true")
+
+		// Reconnect is an overlay shared by every meter style. It must preserve
+		// logo geometry and never present cached usage as current.
+		mu.Lock()
+		failed = false
+		mu.Unlock()
+		for _, style := range []string{"logos", "circle-dots", "circle-dots-number", "fill", "bars"} {
+			b.evaluate(`openVibelyDisplay.set('meters','` + style + `'); document.body.dispatchEvent(new CustomEvent('accountUsageUpdated')); 'style'`)
+			b.waitFor("healthy meter "+style, `String(!openVibelyAccountRail.loading && document.querySelector('[data-key="personal"]').dataset.needsReauth==='false')`, "true")
+			b.evaluate(`window.beforeReconnectTransform=document.querySelector('[data-key="personal"] svg g').getAttribute('transform'); 'saved geometry'`)
+			mu.Lock()
+			needsReauth = true
+			mu.Unlock()
+			b.evaluate(`document.body.dispatchEvent(new CustomEvent('accountUsageUpdated')); 'revoked'`)
+			b.waitFor("reauth data arrived", `String(document.querySelector('[data-key="personal"]').dataset.needsReauth)`, "true")
+			b.waitFor("reconnect logo only "+style, `(()=>{const b=document.querySelector('[data-key="personal"]'),s=b.querySelector('svg');return String(b.dataset.needsReauth==='true' && s.children.length===1 && s.firstChild.tagName==='g' && s.firstChild.getAttribute('transform')===window.beforeReconnectTransform && getComputedStyle(b.querySelector('.rail-account-reauth-dot')).width==='7px' && b.getAttribute('aria-label').includes('Reconnect required'))})()`, "true")
+			b.evaluate(`document.querySelector('[data-key="personal"]').click(); 'reconnect popup'`)
+			b.waitFor("keyboard reconnect action "+style, `String(document.activeElement.dataset.action==='reconnect')`, "true")
+			b.waitFor("reconnect details "+style, `String(document.querySelector('#rail-account-popup a[href="/providers?project_id=project"]')!==null && document.querySelectorAll('#rail-account-popup [role="meter"]').length===0 && document.querySelector('#rail-account-popup').textContent.includes('Sign in again to continue.') && !document.querySelector('#rail-account-popup .rail-usage-limit, #rail-account-popup .rail-usage-footer, #rail-account-popup [data-action=refresh]'))`, "true")
+			b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); 'close'`)
+			mu.Lock()
+			needsReauth = false
+			failed = true
+			mu.Unlock()
+			b.evaluate(`document.body.dispatchEvent(new CustomEvent('accountUsageUpdated')); 'reconnected but usage failed'`)
+			b.waitFor("no premature usage graphics "+style, `String(!openVibelyAccountRail.loading && document.querySelector('[data-key="personal"]').dataset.needsReauth==='false' && document.querySelector('[data-key="personal"] svg').children.length===1)`, "true")
+			b.evaluate(`document.querySelector('[data-key="personal"]').click(); 'failed update popup'`)
+			b.waitFor("failed recovery offers retry "+style, `String(document.querySelector('#rail-account-popup [data-action="retry"]')!==null && !document.querySelector('#rail-account-popup .rail-usage-limit'))`, "true")
+			mu.Lock()
+			failed = false
+			mu.Unlock()
+			b.evaluate(`document.body.dispatchEvent(new CustomEvent('accountUsageUpdated')); 'waiting on fresh result'`)
+			b.waitFor("compact loading state "+style, `String(document.querySelector('#rail-account-popup [role="status"]')?.textContent==='Updating usage…' && !!document.querySelector('#rail-account-popup .loading-spinner') && !document.querySelector('#rail-account-popup .rail-usage-limit, #rail-account-popup .rail-usage-footer, #rail-account-popup [data-action="reconnect"]'))`, "true")
+			for _, projection := range []string{"accounts", "snapshots"} {
+				mu.Lock()
+				initialLoading = true
+				mu.Unlock()
+				b.evaluate(`document.body.dispatchEvent(new CustomEvent('accountUsageUpdated')); 'usage refresh in progress'`)
+				b.waitFor("refreshing snapshot "+style+projection, `String(!openVibelyAccountRail.loading && openVibelyAccountRail.accounts.every(a=>a.refreshing))`, "true")
+				mu.Lock()
+				failedProjection = projection
+				mu.Unlock()
+				b.evaluate(`document.body.dispatchEvent(new CustomEvent('accountUsageUpdated')); 'network failure'`)
+				b.waitFor("network failure exposes retry "+style+projection, `String(!openVibelyAccountRail.loading && !!document.querySelector('#rail-account-popup [data-action="retry"]') && !document.querySelector('#rail-account-popup .loading-spinner') && !!document.querySelector('[data-key="personal"]') && !document.querySelector('#rail-account-popup .rail-usage-limit'))`, "true")
+				mu.Lock()
+				failedProjection = ""
+				initialLoading = false
+				stamp = time.Now().UTC().Format(time.RFC3339Nano)
+				mu.Unlock()
+				b.evaluate(`document.querySelector('#rail-account-popup [data-action="retry"]').click(); 'retry usage'`)
+				b.waitFor("retry restores usage "+style+projection, `String(!!document.querySelector('#rail-account-popup [role="meter"]') && !document.querySelector('#rail-account-popup .loading-spinner'))`, "true")
+				b.waitFor("recovery focuses refresh instead of reset "+style+projection, `String(!!document.querySelector('#rail-account-popup [data-action="reset-grant"]') && document.activeElement.dataset.action==='refresh')`, "true")
+				// Restore recovery state for the next failure scenario.
+				mu.Lock()
+				needsReauth = true
+				mu.Unlock()
+				b.evaluate(`document.body.dispatchEvent(new CustomEvent('accountUsageUpdated')); 'reauth again'`)
+				b.waitFor("reconnect restored "+style+projection, `String(!openVibelyAccountRail.loading && !!document.querySelector('#rail-account-popup [data-action="reconnect"]'))`, "true")
+				mu.Lock()
+				needsReauth = false
+				mu.Unlock()
+			}
+			b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); 'close loading'`)
+			mu.Lock()
+			stamp = time.Now().UTC().Format(time.RFC3339Nano)
+			mu.Unlock()
+			b.evaluate(`document.body.dispatchEvent(new CustomEvent('accountUsageUpdated')); 'fresh result'`)
+			b.waitFor("fresh usage restores graphics "+style, `String(!openVibelyAccountRail.loading && document.querySelector('[data-key="personal"] svg').children.length>1)`, "true")
+			b.waitFor("fresh result does not reopen popup "+style, `String(document.getElementById('rail-account-popup').hidden)`, "true")
+			b.evaluate(`document.querySelector('[data-key="personal"]').click(); 'fresh popup'`)
+			b.waitFor("fresh usage restored in popup "+style, `String(!!document.querySelector('#rail-account-popup [role="meter"]') && !document.querySelector('#rail-account-popup .loading-spinner'))`, "true")
+			b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); 'close fresh popup'`)
+		}
+		mu.Lock()
+		needsReauth = true
+		noData = true
+		mu.Unlock()
+		b.evaluate(`document.body.dispatchEvent(new CustomEvent('accountUsageUpdated')); 'no cached usage'`)
+		b.waitFor("reconnect visible without cached data", `String(document.querySelectorAll('#rail-accounts [data-needs-reauth="true"]').length===3 && openVibelyAccountRail.accounts.every(a=>a.data===null))`, "true")
+		// The same compact state must hide cached balances and limits for every
+		// provider, while preserving the account-specific reconnect destination.
+		for _, provider := range []string{"openai", "anthropic", "gemini", "openvibely"} {
+			b.evaluate(`(()=>{const a=openVibelyAccountRail.accounts.find(a=>a.key==='personal');a.provider='` + provider + `';a.provider_connection_id='connection';a.data={plan_type:'Test plan',limits:[{label:'Cached limit',used_percent:100}],managed_credit:{included_micro_usd:123,purchased_micro_usd:456}};document.querySelector('[data-key="personal"]').click();return 'open'})()`)
+			b.waitFor("compact reconnect for "+provider, `String(document.querySelector('#rail-account-popup [data-action="reconnect"]').textContent==='Reconnect' && document.querySelector('#rail-account-popup [data-action="reconnect"]').getAttribute('href')==='/providers?project_id=project&guest_sign_in=connection' && !document.querySelector('#rail-account-popup .rail-usage-limit, #rail-account-popup .rail-usage-footer') && !document.querySelector('#rail-account-popup').textContent.includes('credit'))`, "true")
+			b.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); 'close provider'`)
+		}
 		mu.Lock()
 		denied = true
 		mu.Unlock()

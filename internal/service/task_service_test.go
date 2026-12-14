@@ -1542,7 +1542,9 @@ func TestTaskService_Delete_TerminalizesRetainedSwarmChildren(t *testing.T) {
 		workerSvc.cancelMu.Unlock()
 	}
 
-	require.NoError(t, svc.Delete(ctx, parent.ID))
+	deleted, deleteErr := svc.DeleteWithResult(ctx, parent.ID)
+	require.NoError(t, deleteErr)
+	require.True(t, deleted)
 
 	deletedParent, err := taskRepo.GetByID(ctx, parent.ID)
 	require.NoError(t, err)
@@ -1573,8 +1575,9 @@ func TestTaskService_Delete_PreservesAttachmentsWhenDurableDeleteFails(t *testin
 	err := env.Fixtures.FailTaskDeletion(ctx, task.ID, "injected delete failure")
 	require.NoError(t, err)
 
-	err = svc.Delete(ctx, task.ID)
+	deleted, err := svc.DeleteWithResult(ctx, task.ID)
 	require.ErrorContains(t, err, "injected delete failure")
+	require.False(t, deleted)
 	require.FileExists(t, path)
 	stored, err := taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, err)
@@ -1606,8 +1609,9 @@ func TestTaskService_Delete_RollsBackPendingSessionRetirementWhenDeleteFails(t *
 	err := env.Fixtures.FailTaskDeletion(ctx, task.ID, "injected pending delete failure")
 	require.NoError(t, err)
 
-	err = svc.Delete(ctx, task.ID)
+	deleted, err := svc.DeleteWithResult(ctx, task.ID)
 	require.ErrorContains(t, err, "injected pending delete failure")
+	require.False(t, deleted)
 	require.DirExists(t, sessionDir)
 	retired, err := threadInputRepo.IsAttachmentSessionRetired(ctx, sessionID)
 	require.NoError(t, err)
@@ -1648,7 +1652,9 @@ func TestTaskService_Delete_PreventsUploadMetadataRaceFromLeakingFile(t *testing
 		time.Sleep(25 * time.Millisecond)
 	})
 
-	require.NoError(t, svc.Delete(ctx, task.ID))
+	deleted, deleteErr := svc.DeleteWithResult(ctx, task.ID)
+	require.NoError(t, deleteErr)
+	require.True(t, deleted)
 	require.Error(t, <-insertResult, "metadata publication after deletion starts must fail")
 	require.NoFileExists(t, latePath)
 }
@@ -1682,7 +1688,9 @@ func TestTaskService_Delete_SerializesPendingPublicationAfterRetirement(t *testi
 	}
 	deleteResult := make(chan error, 1)
 	go func() {
-		deleteResult <- svc.Delete(ctx, task.ID)
+		deleted, err := svc.DeleteWithResult(ctx, task.ID)
+		assert.True(t, deleted)
+		deleteResult <- err
 	}()
 	<-cleanupPaused
 
@@ -1749,7 +1757,9 @@ func TestTaskService_Delete_RejectsPendingSessionOwnerAcquiredAfterCommitBeforeR
 		})
 	}
 
-	require.NoError(t, svc.Delete(ctx, deletedTask.ID))
+	deleted, deleteErr := svc.DeleteWithResult(ctx, deletedTask.ID)
+	require.NoError(t, deleteErr)
+	require.True(t, deleted)
 	require.ErrorContains(t, ownershipErr, "attachment session retired")
 	require.NoDirExists(t, sessionDir)
 	stored, err := taskRepo.GetByID(ctx, lateTask.ID)
@@ -1773,8 +1783,9 @@ func TestTaskService_Delete_RejectsUnsafePendingUploadSessionBeforeCancellation(
 	cancelled := false
 	workerSvc.RegisterCancel(task.ID, func() { cancelled = true })
 
-	err := svc.Delete(ctx, task.ID)
+	deleted, err := svc.DeleteWithResult(ctx, task.ID)
 	require.ErrorContains(t, err, "invalid pending attachment session")
+	require.False(t, deleted)
 	require.False(t, cancelled)
 	stored, getErr := taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, getErr)
@@ -1795,8 +1806,9 @@ func TestTaskService_Delete_RejectsPendingUploadsWithoutConfiguredRoot(t *testin
 	cancelled := false
 	workerSvc.RegisterCancel(task.ID, func() { cancelled = true })
 
-	err := svc.Delete(ctx, task.ID)
+	deleted, err := svc.DeleteWithResult(ctx, task.ID)
 	require.ErrorContains(t, err, "uploads directory is not configured")
+	require.False(t, deleted)
 	require.False(t, cancelled)
 	stored, getErr := taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, getErr)
@@ -1830,7 +1842,9 @@ func TestTaskService_Delete_PreservesFilesStillReferencedByAnotherTask(t *testin
 		}))
 	}
 
-	require.NoError(t, svc.Delete(ctx, first.ID))
+	deleted, deleteErr := svc.DeleteWithResult(ctx, first.ID)
+	require.NoError(t, deleteErr)
+	require.True(t, deleted)
 	require.FileExists(t, sharedPath)
 	require.DirExists(t, sharedDir)
 	stored, err := taskRepo.GetByID(ctx, second.ID)
@@ -1869,7 +1883,9 @@ func TestTaskService_Delete_PreservesExecutionLinkedSessionOwnedByAnotherProject
 		Content: "second", AttachmentSessionID: sharedSession,
 	}))
 
-	require.NoError(t, svc.Delete(ctx, first.ID))
+	deleted, deleteErr := svc.DeleteWithResult(ctx, first.ID)
+	require.NoError(t, deleteErr)
+	require.True(t, deleted)
 	require.DirExists(t, sharedDir)
 	stored, err := taskRepo.GetByID(ctx, second.ID)
 	require.NoError(t, err)
@@ -1889,8 +1905,9 @@ func TestTaskService_Delete_SurfacesPostDeleteAttachmentCleanupFailure(t *testin
 	require.NoError(t, os.WriteFile(filepath.Join(nonEmptyDirectory, "child"), []byte("content"), 0o600))
 	require.NoError(t, attachmentRepo.Create(ctx, &models.Attachment{TaskID: task.ID, FileName: "attachment.txt", FilePath: nonEmptyDirectory, MediaType: "text/plain", FileSize: 7}))
 
-	err := svc.Delete(ctx, task.ID)
+	deleted, err := svc.DeleteWithResult(ctx, task.ID)
 	require.ErrorContains(t, err, "task deleted but removing attachment")
+	require.True(t, deleted)
 	stored, getErr := taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, getErr)
 	require.Nil(t, stored)
@@ -1983,9 +2000,9 @@ func TestTaskService_Delete_DeletesAttachments(t *testing.T) {
 	}
 
 	// Delete the task
-	if err := svc.Delete(ctx, task.ID); err != nil {
-		t.Fatalf("Delete task: %v", err)
-	}
+	deleted, deleteErr := svc.DeleteWithResult(ctx, task.ID)
+	require.NoError(t, deleteErr)
+	require.True(t, deleted)
 	select {
 	case <-cancelled:
 	default:
@@ -4413,4 +4430,51 @@ func TestTaskService_RunTask_StoppingRejectionKeepsGoalPaused(t *testing.T) {
 	goal, err := goals.GetGoal(ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.TaskGoalStatusActive, goal.Status)
+}
+
+func TestTaskServiceBulkDeleteSkipsHandoff(t *testing.T) {
+	env := teststores.New(t)
+	ctx := context.Background()
+	task := &models.Task{ProjectID: "default", Title: "In-flight handoff", Category: models.CategoryCompleted, Status: models.StatusCompleted}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	_, err := env.Tasks.BeginTaskMove(ctx, task.ID, "cloud")
+	require.NoError(t, err)
+	ordinary := &models.Task{ProjectID: "default", Title: "Ordinary completed task", Category: models.CategoryCompleted, Status: models.StatusCompleted}
+	require.NoError(t, env.Tasks.Create(ctx, ordinary))
+	svc := NewTaskService(env.Tasks, env.Attachments, newTestWorkerService(t))
+	count, err := svc.DeleteAllCompleted(ctx, "default")
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+	kept, err := env.Tasks.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.NotNil(t, kept)
+}
+
+func TestTaskHandoffOrdinaryCleanupAfterRetirement(t *testing.T) {
+	env := teststores.New(t)
+	ctx := context.Background()
+	repo := createTestGitRepo(t)
+	project := &models.Project{Name: "handoff cleanup", RepoPath: repo}
+	require.NoError(t, env.Projects.Create(ctx, project))
+	task := &models.Task{ProjectID: project.ID, Title: "Moved task", Category: models.CategoryCompleted, Status: models.StatusCompleted, WorktreeBranch: "task/cleanup-handoff"}
+	require.NoError(t, env.Tasks.Create(ctx, task))
+	task.WorktreePath = filepath.Join(repo, ".worktrees", "task_"+task.ID)
+	runGitTest(t, repo, "worktree", "add", "-b", task.WorktreeBranch, task.WorktreePath, "HEAD")
+	require.NoError(t, env.Tasks.Update(ctx, task))
+	move, err := env.Tasks.BeginTaskMove(ctx, task.ID, "cloud")
+	require.NoError(t, err)
+	ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
+	require.NoError(t, ws.CleanupMergedWorktrees(ctx))
+	_, err = os.Stat(task.WorktreePath)
+	require.NoError(t, err)
+	require.NoError(t, env.Tasks.FinishTaskMove(ctx, task.ID, move.ID, task.ID))
+	count, err := ws.CleanupOrphanedWorktrees(ctx)
+	require.NoError(t, err)
+	require.Zero(t, count)
+	require.NoError(t, env.Tasks.RetireTaskMove(ctx, task.ID, move.ID))
+	count, err = ws.CleanupOrphanedWorktrees(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+	_, err = os.Stat(task.WorktreePath)
+	require.True(t, os.IsNotExist(err))
 }

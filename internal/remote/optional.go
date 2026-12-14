@@ -2,8 +2,10 @@ package remote
 
 import (
 	"context"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 // Optional store methods reached through type assertions. Remote calls name the
@@ -24,6 +26,7 @@ type replayStore interface {
 }
 
 func init() {
+	paramNames["Executions"]["ReadPromptNavigation"] = []string{"projectID", "taskID", "anchorID", "mode"}
 	paramNames["Executions"]["AppendEncodedReplayChanges"] = []string{"owner", "changes"}
 	paramNames["Lifecycle"]["AppendExecutionEvent"] = []string{"event"}
 	paramNames["Executions"]["StartStructuredOutput"] = []string{"id"}
@@ -174,4 +177,92 @@ func (s *ProjectStore) SubscribeRepositoryChanges() (<-chan struct{}, func()) {
 		return source.SubscribeRepositoryChanges()
 	}
 	return nil, func() {}
+}
+
+func (s *ExecutionStore) ReadPromptNavigation(ctx context.Context, projectID, taskID, anchorID, mode string) (page models.PromptNavigationPage, err error) {
+	if s.r.Remote(ctx, "Executions", "ReadPromptNavigation", []any{projectID, taskID, anchorID, mode}, nil, &page, &err) {
+		return
+	}
+	return s.local.(interface {
+		ReadPromptNavigation(context.Context, string, string, string, string) (models.PromptNavigationPage, error)
+	}).ReadPromptNavigation(ctx, projectID, taskID, anchorID, mode)
+}
+
+// Managed workspace metadata belongs to the local account connection. Never
+// forward its credential-conditional write to a selected remote server.
+func (s *LLMConfigStore) SaveManagedWorkspace(ctx context.Context, configID, connectionID, token, state string) error {
+	return s.local.(interface {
+		SaveManagedWorkspace(context.Context, string, string, string, string) error
+	}).SaveManagedWorkspace(ctx, configID, connectionID, token, state)
+}
+
+var _ persistence.PublicationStore = (*AlertStore)(nil)
+
+// Publication review and delivery stay on the project owner. Keep these
+// methods out of paramNames so the RPC executor cannot invoke them.
+func (s *AlertStore) localPublications(ctx context.Context, ids ...any) (persistence.PublicationStore, bool) {
+	if server, mixed := argServer(ids); mixed || server != "" || (len(ids) == 0 && contextServer(ctx) != "") {
+		return nil, false
+	}
+	store, ok := s.local.(persistence.PublicationStore)
+	return store, ok
+}
+
+func (s *AlertStore) ReviewPublication(ctx context.Context, project, id, revision, op, body, subject string, reservation *persistence.ActiveLaneTaskAdmission) error {
+	store, ok := s.localPublications(ctx, project, id)
+	if !ok {
+		return ErrUnsupported
+	}
+	return store.ReviewPublication(ctx, project, id, revision, op, body, subject, reservation)
+}
+
+func (s *AlertStore) ReconcileExpiredPublications(ctx context.Context, now time.Time) ([]*models.Alert, error) {
+	store, ok := s.localPublications(ctx)
+	if !ok {
+		return nil, ErrUnsupported
+	}
+	return store.ReconcileExpiredPublications(ctx, now)
+}
+
+func (s *AlertStore) ReadyPublications(ctx context.Context, project string, b models.AutomationBinding) ([]string, error) {
+	store, ok := s.localPublications(ctx, project)
+	if !ok {
+		return nil, ErrUnsupported
+	}
+	return store.ReadyPublications(ctx, project, b)
+}
+
+func (s *AlertStore) BeginPublication(ctx context.Context, project, id string, b models.AutomationBinding) (*models.Alert, error) {
+	store, ok := s.localPublications(ctx, project, id)
+	if !ok {
+		return nil, ErrUnsupported
+	}
+	return store.BeginPublication(ctx, project, id, b)
+}
+
+func (s *AlertStore) PublicationReviewAvailability(ctx context.Context, a *models.Alert) (sourceActive, editable, current bool) {
+	if a == nil {
+		return false, false, false
+	}
+	store, ok := s.localPublications(ctx, a.ProjectID, a.ID)
+	if !ok {
+		return false, false, false
+	}
+	return store.PublicationReviewAvailability(ctx, a)
+}
+
+func (s *AlertStore) PublicationStillCurrent(ctx context.Context, a *models.Alert) bool {
+	if a == nil {
+		return false
+	}
+	store, ok := s.localPublications(ctx, a.ProjectID, a.ID)
+	return ok && store.PublicationStillCurrent(ctx, a)
+}
+
+func (s *AlertStore) FinishPublication(ctx context.Context, project, id, claim, messageID, problem string, retryable bool) error {
+	store, ok := s.localPublications(ctx, project, id)
+	if !ok {
+		return ErrUnsupported
+	}
+	return store.FinishPublication(ctx, project, id, claim, messageID, problem, retryable)
 }

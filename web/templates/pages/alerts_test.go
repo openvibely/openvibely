@@ -8,8 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
 )
+
+func alertDetailForTest(alert models.Alert) templ.Component {
+	return AlertDetailWithState(alert, CardListState{ProjectID: alert.ProjectID}, models.PublicationReviewOptions{})
+}
 
 func TestAlertsContent_SystemUpdateShowsExactDockerDigestAndLiveProgress(t *testing.T) {
 	var buf bytes.Buffer
@@ -226,7 +231,7 @@ func TestAlertDetail_IncludesBodyAndMetadataForSelectedAlert(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if err := AlertDetail(alert).Render(context.Background(), &buf); err != nil {
+	if err := alertDetailForTest(alert).Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render alert detail: %v", err)
 	}
 	html := buf.String()
@@ -260,7 +265,7 @@ func TestAlertDetail_UsesSharedMarkdownSurfaceWithoutChangingCopySource(t *testi
 	}
 
 	var detail bytes.Buffer
-	if err := AlertDetail(alert).Render(context.Background(), &detail); err != nil {
+	if err := alertDetailForTest(alert).Render(context.Background(), &detail); err != nil {
 		t.Fatalf("render alert detail: %v", err)
 	}
 	detailHTML := detail.String()
@@ -309,7 +314,7 @@ func TestAlertDetail_UsesSharedMarkdownSurfaceWithoutChangingCopySource(t *testi
 func TestAlertDetail_EmptyAlertOmitsCopyControl(t *testing.T) {
 	alert := models.Alert{ID: "empty-body-1", Title: "No body", Message: "Summary only"}
 	var buf bytes.Buffer
-	if err := AlertDetail(alert).Render(context.Background(), &buf); err != nil {
+	if err := alertDetailForTest(alert).Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render alert detail: %v", err)
 	}
 	html := buf.String()
@@ -474,5 +479,47 @@ func TestAlertsContent_CardsConformToNarrowViewport(t *testing.T) {
 	}
 	if strings.Contains(html, "overflow-wrap-anywhere") {
 		t.Fatal("alerts should use Tailwind arbitrary overflow-wrap utility, not a non-existent class")
+	}
+}
+
+func TestPublicationReviewRetryAfterInvalidation(t *testing.T) {
+	now := time.Now()
+	attempt := models.PublicationAttempt{ID: "send", Finished: &now, Error: "Channel unavailable", Retryable: true}
+	a := models.Alert{ID: "draft", DecisionState: models.AlertDecisionApproved, ProcessingState: models.AlertProcessingFailed, Claimant: attempt.ID, ProcessingError: attempt.Error, Publication: &models.AlertPublication{Attempts: []models.PublicationAttempt{attempt}}}
+	render := func() string {
+		var buf bytes.Buffer
+		if err := publicationReview(a, *a.Publication, CardListState{}, models.PublicationReviewOptions{CanRecover: a.CanRetryPublication()}).Render(context.Background(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+	if html := render(); !strings.Contains(html, `value="retry"`) || strings.Count(html, attempt.Error) != 1 {
+		t.Fatalf("unexpected retryable failure: %s", html)
+	}
+	a.Claimant = ""
+	a.ProcessingError = "Review invalidated. Create a new proposal."
+	html := render()
+	if strings.Contains(html, `value="retry"`) || !strings.Contains(html, a.ProcessingError) || !strings.Contains(html, attempt.Error) {
+		t.Fatalf("unexpected invalidated review: %s", html)
+	}
+}
+
+func TestPublicationReviewInvalidContentRequiresEdit(t *testing.T) {
+	problem := "X posts are limited to 280 weighted characters."
+	for _, failed := range []bool{false, true} {
+		a := models.Alert{ID: "post", DecisionState: models.AlertDecisionPending, ProcessingState: models.AlertProcessingUnclaimed, Publication: &models.AlertPublication{}}
+		if failed {
+			a.DecisionState = models.AlertDecisionApproved
+			a.ProcessingState = models.AlertProcessingFailed
+			a.ProcessingError = "Nothing was sent."
+		}
+		var buf bytes.Buffer
+		if err := AlertDetailWithState(a, CardListState{}, models.PublicationReviewOptions{CanRecover: failed, ContentError: problem}).Render(t.Context(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		html := buf.String()
+		if !strings.Contains(html, problem) || !strings.Contains(html, `value="edit"`) || strings.Contains(html, `value="retry"`) || strings.Contains(html, `value="approve"`) {
+			t.Fatalf("unexpected review controls for oversized post (failed=%v)", failed)
+		}
 	}
 }

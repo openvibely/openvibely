@@ -306,7 +306,6 @@ type ExecutionStore interface {
 	FindActiveTaskExecution(ctx context.Context, taskID string, excludeExecID string) (*models.Execution, error)
 	FindActiveTaskThreadExecution(ctx context.Context, taskID string, excludeExecID string) (*models.Execution, error)
 	FindLatestActiveChatExecution(ctx context.Context, projectID string) (*models.Execution, error)
-	FindLatestActiveEmailChatExecution(ctx context.Context, projectID string, sessionKey string) (*models.Execution, error)
 	GetAPIChatStatusByID(ctx context.Context, id string) (*models.Execution, error)
 	GetAgentUsageByProject(ctx context.Context, projectID string, bounds ...string) ([]AgentUsage, error)
 	GetAnalyticsDashboard(ctx context.Context, filter AnalyticsDashboardFilter) (models.AnalyticsDashboard, error)
@@ -426,6 +425,8 @@ type OAuthConnectionStore interface {
 
 // LLMConfigStore persists model configurations.
 type LLMConfigStore interface {
+	MarkManagedGuestRevoked(ctx context.Context, id string, revision int64, token string) (bool, error)
+	ProviderConnectionStore
 	OAuthRefreshStore
 	OAuthConnectionStore
 
@@ -453,6 +454,7 @@ type LLMConfigStore interface {
 	ListVisionSelectionOptions(ctx context.Context) ([]models.LLMConfig, error)
 	ListWorkerCapacities(ctx context.Context) ([]models.LLMConfig, error)
 	OAuthProviderPresence(ctx context.Context) (OAuthProviderPresence, error)
+	SetDefault(ctx context.Context, id string) error
 	TransferDefaultAndDelete(ctx context.Context, deleteID string, newDefaultID string) error
 	Update(ctx context.Context, a *models.LLMConfig) error
 	UpdateCustomOAuthConnectionIfRevision(ctx context.Context, id string, expectedRevision int64, accessToken string, refreshToken string, expiresAt int64, stateJSON string) (bool, error)
@@ -629,6 +631,15 @@ type TaskPullRequestStore interface {
 
 // TaskStore persists tasks and their lifecycle state.
 type TaskStore interface {
+	GetTaskMove(ctx context.Context, taskID string) (*models.TaskMove, error)
+	BeginTaskMove(ctx context.Context, taskID, destination string) (*models.TaskMove, error)
+	FinishTaskMove(ctx context.Context, taskID, transferID, target string) error
+	RetireTaskMove(ctx context.Context, taskID, transferID string) error
+	AcknowledgeTaskMoveImport(ctx context.Context, taskID, transferID string) error
+	AbortTaskMove(ctx context.Context, taskID, transferID string) error
+	ImportTaskMove(ctx context.Context, snapshot models.TaskMoveSnapshot) (*models.TaskMoveImport, error)
+	ClaimTaskMoveFollowup(ctx context.Context, taskID, transferID string) (bool, error)
+	FinishTaskMoveImport(ctx context.Context, taskID, transferID, worktreePath, branch string) error
 	// IsPageConversation checks durable ownership, even if category was changed.
 	IsPageConversation(context.Context, string) (bool, error)
 	UpdatePreservingTitle(ctx context.Context, task *models.Task) error
@@ -672,12 +683,14 @@ type TaskStore interface {
 	GetByProjectAndTitle(ctx context.Context, projectID string, title string) (*models.Task, error)
 	GetDetailActionMetadata(ctx context.Context, id string) (*models.TaskDetailActionMetadata, error)
 	GetTaskForSwarmInspection(ctx context.Context, projectID string, taskID string, title string) (*models.Task, error)
+	MissingFromProject(ctx context.Context, projectID, candidateID string) (bool, error)
 	GetThreadRenderMetadata(ctx context.Context, id string) (*models.Task, error)
 	HasNonTerminalDescendants(ctx context.Context, parentID string) (bool, error)
 	HasPendingAutomationDispatch(ctx context.Context, taskID string) (bool, error)
 	ListActivePendingAdmissions(ctx context.Context) ([]ActiveTaskAdmission, error)
 	ListAutomationReusableTasks(ctx context.Context, projectID string, limit int) ([]models.Task, error)
 	ListBacklogByPriority(ctx context.Context, projectID string, priority int) ([]models.Task, error)
+	GetBoardTaskForProject(ctx context.Context, projectID, taskID string) (*models.Task, error)
 	ListBoardByProjectWithCategorySorts(ctx context.Context, projectID string, category string, backlogSort string, completedSort string) ([]models.Task, error)
 	ListBreadcrumbSelector(ctx context.Context, projectID string, search string, currentID string, scheduleOnly bool, limit int) ([]models.BreadcrumbSelectorItem, error)
 	ListByProject(ctx context.Context, projectID string, category string) ([]models.Task, error)

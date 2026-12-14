@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
+	llmcustomauth "github.com/openvibely/openvibely/internal/llm/customauth"
 	llmprompt "github.com/openvibely/openvibely/internal/llm/prompt"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
@@ -1185,7 +1186,7 @@ func TestCallDirectLifecycleHookKeepsAgentPromptDropsCodingFraming(t *testing.T)
 	if !strings.Contains(body, "SENTINEL_AGENT_PROMPT") {
 		t.Fatalf("lifecycle hook lost its agent prompt: %s", body)
 	}
-	if strings.Contains(body, "expert software engineer") {
+	if strings.Contains(body, "You are OpenVibely, a coding agent.") {
 		t.Fatalf("lifecycle hook must not receive the coding-agent system prompt: %s", body)
 	}
 }
@@ -1222,7 +1223,7 @@ func TestCallDirectNonLifecycleKeepsBothPrompts(t *testing.T) {
 
 	payload, _ := json.Marshal(gotBody)
 	body := string(payload)
-	for _, want := range []string{"SENTINEL_AGENT_PROMPT", "expert software engineer"} {
+	for _, want := range []string{"SENTINEL_AGENT_PROMPT", "You are OpenVibely, a coding agent."} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("ordinary direct call missing %q: %s", want, body)
 		}
@@ -1731,4 +1732,86 @@ func TestAdapterStep5ReasoningRequest(t *testing.T) {
 	_, body, err := compatibleRequestExtras(models.LLMConfig{Model: "step-5-preview", PresetSlug: "stepfun", ReasoningEffort: "max", ExtraBodyJSON: `{"reasoning_effort":"low"}`})
 	require.NoError(t, err)
 	require.Equal(t, "low", body["reasoning_effort"])
+}
+
+func TestOAuthRefreshRejectsAccountChange(t *testing.T) {
+	for _, change := range []string{"move", "reconnect"} {
+		t.Run(change, func(t *testing.T) {
+			env := teststores.New(t)
+			repo := env.Stores.LLMConfigs
+			ctx := context.Background()
+			cfg := models.LLMConfig{Name: "Managed", Model: "test", Provider: models.ProviderOpenAICompatible, PresetSlug: "openvibely", BaseURL: "https://openvibely.ai/inference/v1", AuthMethod: models.AuthMethodOAuth, OAuthAccessToken: "original"}
+			require.NoError(t, repo.Create(ctx, &cfg))
+			original := cfg
+			if change == "move" {
+				other := cfg
+				other.ID = ""
+				other.Name = "Other account"
+				other.OAuthConnectionID = ""
+				other.OAuthAccessToken = "replacement"
+				require.NoError(t, repo.Create(ctx, &other))
+				require.NoError(t, repo.MoveModelsToOAuthConnection(ctx, []string{cfg.ID}, other.OAuthConnectionID))
+			} else {
+				updated, err := repo.ReplaceLinkedOAuthConnectionWithProfileIfRevision(ctx, cfg.ID, cfg.OAuthConnectionID, cfg.OAuthConfigRevision, cfg.Provider, "replacement", "", 0, "different-account", "", "")
+				require.NoError(t, err)
+				require.True(t, updated)
+			}
+			adapter := NewWithConfigRepo(repo, nil, nil)
+			result, err := adapter.ensureFreshOAuth(ctx, original, true, "original")
+			require.ErrorContains(t, err, "configuration changed")
+			require.Equal(t, "original", result.OAuthAccessToken, "old request must not adopt a replacement account")
+			current, err := repo.GetByID(ctx, cfg.ID)
+			require.NoError(t, err)
+			require.Equal(t, "replacement", current.OAuthAccessToken)
+			// Ordinary token rotation within the same connection generation is reusable.
+			snapshot := *current
+			updated, err := repo.UpdateLinkedOAuthConnectionTokensIfRevision(ctx, cfg.ID, current.OAuthConnectionID, current.OAuthConfigRevision, current.Provider, "rotated", "", 0)
+			require.NoError(t, err)
+			require.True(t, updated)
+			result, err = adapter.ensureFreshOAuth(ctx, snapshot, true, "replacement")
+			require.NoError(t, err)
+			require.Equal(t, "rotated", result.OAuthAccessToken)
+		})
+	}
+}
+
+func TestInferenceRefreshPersistsReconnectState(t *testing.T) {
+	for _, permanent := range []bool{false, true} {
+		t.Run(fmt.Sprint(permanent), func(t *testing.T) {
+			env := teststores.New(t)
+			repo := env.Stores.LLMConfigs
+			ctx := context.Background()
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				w.WriteHeader(400)
+				if permanent {
+					_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
+				} else {
+					_, _ = w.Write([]byte(`{"error":"invalid_request"}`))
+				}
+			}))
+			defer srv.Close()
+			cfg := models.LLMConfig{Name: "Custom OAuth", Model: "test", Provider: models.ProviderOpenAICompatible, AuthMethod: models.AuthMethodOAuth, BaseURL: "https://example.com/v1", OAuthAccessToken: "old", OAuthRefreshToken: "refresh", CustomAuthConfigJSON: llmcustomauth.MarshalConfig(llmcustomauth.Config{RefreshURL: srv.URL, AllowPrivateEndpoints: true})}
+			require.NoError(t, repo.Create(ctx, &cfg))
+			adapter := NewWithConfigRepo(repo, nil, nil)
+			for i := 0; i < 2; i++ {
+				_, err := adapter.ensureFreshOAuth(ctx, cfg, true, "old")
+				require.Error(t, err)
+				if permanent {
+					require.ErrorIs(t, err, llmcustomauth.ErrReauthenticationRequired)
+				}
+			}
+			saved, err := repo.GetByID(ctx, cfg.ID)
+			require.NoError(t, err)
+			require.Equal(t, permanent, saved.OAuthNeedsReauth)
+			if permanent {
+				require.Equal(t, 1, calls)
+				_, err = adapter.currentOAuthAgent(ctx, cfg)
+				require.ErrorIs(t, err, llmcustomauth.ErrReauthenticationRequired)
+			} else {
+				require.Equal(t, 2, calls)
+			}
+		})
+	}
 }

@@ -207,32 +207,17 @@ func TestBaseProvidesCentralClientSidePageTitleAndHistorySynchronization(t *test
 	}
 	html := buf.String()
 
-	for _, expected := range []string{
-		"window.openVibelyNavigate = function",
-		"hx-push-url",
-		"window.syncOpenVibelyPageTitle = function",
-		"[data-openvibely-page-title]",
-		"document.title = marker.getAttribute('data-openvibely-page-title')",
-		"htmx:afterSwap",
-		"htmx:historyRestore",
-	} {
-		if !strings.Contains(html, expected) {
-			t.Errorf("base layout missing client-side title/history synchronization contract %q", expected)
-		}
+	if !strings.Contains(html, `src="`+static.URL("page-navigation.js")+`"`) {
+		t.Fatal("base layout missing page navigation asset")
 	}
+	asset, err := os.ReadFile("../../static/dist/page-navigation.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scriptBody := string(asset)
 	if strings.Contains(html, "history.pushState") {
-		t.Fatal("base layout and sidebar must use HTMX-managed navigation instead of manual history.pushState")
+		t.Fatal("base layout and sidebar must use centralized navigation")
 	}
-
-	start := strings.Index(html, "window.openVibelyNavigate = function")
-	if start < 0 {
-		t.Fatal("could not find rendered client-side navigation script")
-	}
-	end := strings.Index(html[start:], "// Scroll position restoration for drop zones")
-	if end < 0 {
-		t.Fatal("could not extract rendered client-side navigation and page title script")
-	}
-	scriptBody := html[start : start+end]
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is required to execute the rendered page title synchronization script")
@@ -242,7 +227,10 @@ const listeners = {};
 const ajaxCalls = [];
 let historyRoot;
 let navigationSource;
-global.window = {};
+// Only transport failures need a manual history entry. Normal page loads
+// and history restores must still leave history management to HTMX.
+global.history = { pushState() { throw new Error('unexpected manual history push'); } };
+global.window = {history: global.history};
 global.document = {
   title: 'Initial - OpenVibely',
   body: Object.assign(new EventTarget(), {
@@ -342,7 +330,7 @@ func TestBaseGlobalToastRendererPreservesDuplicateSuppressionAndLinks(t *testing
 		"now - timestamp > 5000",
 		"if (taskId && findVisibleTaskToast(taskId))",
 		"if (toastKey && findVisibleToastKey(toastKey))",
-		"if (shouldSuppressDuplicateToast(displayTitle, status, taskId))",
+		"if (shouldSuppressDuplicateToast(displayTitle, status, toastKey || taskId))",
 		"link.className = 'toast-action-link text-xs'",
 		"align-self: flex-start;",
 		".toast-notification .toast-action-link {",
@@ -378,8 +366,8 @@ func TestBasePurgesSensitiveHTMXHistoryBeforeHTMXLoads(t *testing.T) {
 	if htmx < 0 || cleanup > htmx || invocation > htmx {
 		t.Fatal("sensitive HTMX history cleanup must run before HTMX loads")
 	}
-	if !strings.Contains(html, "new URL(entry.url, window.location.href).pathname !== '/models'") {
-		t.Fatal("history cleanup must remove Models URLs including query and fragment variants")
+	if !strings.Contains(html, "!['/models', '/providers'].includes(new URL(entry.url, window.location.href).pathname)") {
+		t.Fatal("history cleanup must remove Models and Providers URLs including query and fragment variants")
 	}
 }
 
@@ -1388,7 +1376,7 @@ func TestLightTheme_UsesLightModernTokens(t *testing.T) {
 		"[data-theme=\"light\"] [class~=\"hover:border-primary\"]:hover {",
 		"border-color: #3f4981 !important;",
 		"[data-theme=\"light\"] .hover\\:border-primary\\/40:hover,",
-		"[data-theme=\"light\"] [class~=\"hover:border-primary/40\"]:hover {",
+		`[data-theme="light"] [class~="hover:border-primary/40"]:is(:hover, :has([data-menu-dropdown]:is([data-menu-open="true"], [data-kanban-menu-open="true"]))) {`,
 		"border-color: rgba(63, 73, 129, 0.4) !important;",
 		"[data-theme=\"light\"] .chat-input-container {",
 		"background-color: #FFFFFF;",

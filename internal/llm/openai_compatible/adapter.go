@@ -20,6 +20,7 @@ import (
 	llmprompt "github.com/openvibely/openvibely/internal/llm/prompt"
 	llmstream "github.com/openvibely/openvibely/internal/llm/stream"
 	llmusage "github.com/openvibely/openvibely/internal/llm/usage"
+	"github.com/openvibely/openvibely/internal/managedinference"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	conversation "github.com/openvibely/openvibely/internal/transcript"
@@ -70,6 +71,7 @@ func (a *Adapter) Call(ctx context.Context, req llmcontracts.AgentRequest, workD
 		ctx = context.WithValue(ctx, conversationRecorderKey{}, recorder)
 	}
 
+	req.Ctx = ctx
 	switch req.Operation {
 	case llmcontracts.OperationDirect:
 		output, usage, err := a.callDirect(ctx, req, workDir)
@@ -87,6 +89,9 @@ func (a *Adapter) Call(ctx context.Context, req llmcontracts.AgentRequest, workD
 }
 
 func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaiclient.Client, func(*http.Request, []byte) error, error) {
+	if agent.PresetSlug == "openvibely" && agent.AuthMethod == models.AuthMethodOAuth && agent.BaseURL != managedinference.Origin+"/inference/v1" {
+		return nil, nil, fmt.Errorf("invalid OpenVibely model endpoint")
+	}
 	if agent.AuthMethod == models.AuthMethodOAuth {
 		current, err := a.currentOAuthAgent(ctx, agent)
 		if err != nil {
@@ -105,8 +110,24 @@ func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaicl
 	var client *openaiclient.Client
 	switch agent.AuthMethod {
 	case models.AuthMethodAPIKey:
+		if agent.PresetSlug == "openvibely" {
+			origin, token := managedinference.WorkspaceCredential()
+			if token == "" || agent.BaseURL != origin+"/inference/v1" {
+				return nil, nil, fmt.Errorf("managed workspace credentials unavailable")
+			}
+			agent.APIKey = token
+		}
 		client = openaiclient.NewWithCompatibleAPIKey(strings.TrimSpace(agent.APIKey), agent.BaseURL, agent.GetAuthHeaderName(), agent.GetAuthHeaderValuePrefix())
 	case models.AuthMethodOAuth:
+		if agent.IsManagedGuest() {
+			agent, err = managedinference.EnsureGuest(ctx, a.configRepo, agent, llmcustomauth.NewHTTPClient(10*time.Second, false))
+			if err != nil {
+				return nil, nil, err
+			}
+			client = openaiclient.NewWithCompatibleOAuthToken(agent.OAuthAccessToken, "", agent.OAuthExpiresAt, agent.BaseURL)
+			a.setGuestRecovery(client, agent, llmcustomauth.NewHTTPClient(10*time.Second, false))
+			break
+		}
 		agent, err = a.ensureFreshOAuth(ctx, agent, false, "")
 		if err != nil {
 			return nil, nil, err
@@ -134,7 +155,11 @@ func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaicl
 		if _, err := llmcustomauth.ValidateEndpoint(agent.BaseURL, requestPrivate); err != nil {
 			return nil, nil, fmt.Errorf("invalid custom provider base URL: %w", err)
 		}
-		client.SetHTTPClient(llmcustomauth.NewModelHTTPClient(requestPrivate))
+		httpClient := llmcustomauth.NewModelHTTPClient(requestPrivate)
+		if agent.IsManagedGuest() {
+			httpClient = managedinference.GuestHTTPClient(httpClient, a.configRepo, agent)
+		}
+		client.SetHTTPClient(httpClient)
 	}
 	finalize := func(req *http.Request, body []byte) error {
 		if agent.AuthMethod == models.AuthMethodOAuth {
@@ -155,6 +180,22 @@ func (a *Adapter) client(ctx context.Context, agent models.LLMConfig) (*openaicl
 	return client, finalize, nil
 }
 
+// Guests use the same bounded request retry as OAuth accounts, but only issue
+// a replacement near expiration. Rejected tokens outside the renewal window
+// are not replaced.
+func (a *Adapter) setGuestRecovery(client *openaiclient.Client, agent models.LLMConfig, issuer *http.Client) {
+	client.SetOAuthUnauthorizedHandler(func(ctx context.Context, tokenUsed string) (openaiclient.OAuthTokens, bool, error) {
+		fresh, err := managedinference.EnsureGuest(ctx, a.configRepo, agent, issuer)
+		if err != nil {
+			return openaiclient.OAuthTokens{}, false, err
+		}
+		if fresh.OAuthAccessToken == tokenUsed {
+			return openaiclient.OAuthTokens{}, false, nil
+		}
+		return openaiclient.OAuthTokens{AccessToken: fresh.OAuthAccessToken, ExpiresAt: fresh.OAuthExpiresAt}, true, nil
+	})
+}
+
 func (a *Adapter) currentOAuthAgent(ctx context.Context, snapshot models.LLMConfig) (models.LLMConfig, error) {
 	if a.configRepo == nil {
 		return snapshot, fmt.Errorf("custom OAuth persistence is not configured")
@@ -166,8 +207,11 @@ func (a *Adapter) currentOAuthAgent(ctx context.Context, snapshot models.LLMConf
 	if current == nil || current.Provider != models.ProviderOpenAICompatible || current.AuthMethod != models.AuthMethodOAuth {
 		return snapshot, fmt.Errorf("custom OAuth model %q is no longer available", snapshot.Name)
 	}
-	if current.OAuthConfigRevision != snapshot.OAuthConfigRevision {
+	if current.OAuthConfigRevision != snapshot.OAuthConfigRevision || current.OAuthConnectionID != snapshot.OAuthConnectionID {
 		return snapshot, fmt.Errorf("custom OAuth configuration changed; reload the model before sending requests")
+	}
+	if current.OAuthNeedsReauth {
+		return snapshot, llmcustomauth.ErrReauthenticationRequired
 	}
 	return *current, nil
 }
@@ -194,6 +238,12 @@ func presetUsesPrivateEndpoints(preset string) bool {
 }
 
 func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, force bool, tokenUsed string) (models.LLMConfig, error) {
+	if agent.IsManagedGuest() {
+		return managedinference.EnsureGuest(ctx, a.configRepo, agent, llmcustomauth.NewHTTPClient(10*time.Second, false))
+	}
+	if agent.OAuthNeedsReauth {
+		return agent, llmcustomauth.ErrReauthenticationRequired
+	}
 	if a.configRepo == nil {
 		return agent, fmt.Errorf("custom OAuth persistence is not configured")
 	}
@@ -201,9 +251,10 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 		(agent.OAuthExpiresAt == 0 || agent.OAuthExpiresAt > time.Now().Add(5*time.Minute).UnixMilli()) {
 		return agent, nil
 	}
+	expected := agent
 	tokens, err := llmcustomauth.CoordinatedRefreshDistributed(
 		ctx,
-		string(agent.Provider)+":"+agent.ID,
+		fmt.Sprintf("%s:%s:%s:%d", agent.Provider, agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision),
 		a.configRepo,
 		agent.ID,
 		func() (llmcustomauth.TokenSet, bool, error) {
@@ -213,6 +264,12 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 			}
 			if current == nil {
 				return llmcustomauth.TokenSet{}, false, fmt.Errorf("custom OAuth model %q no longer exists", agent.Name)
+			}
+			if current.OAuthConnectionID != expected.OAuthConnectionID || current.OAuthConfigRevision != expected.OAuthConfigRevision || current.AuthMethod != expected.AuthMethod || current.Provider != expected.Provider {
+				return llmcustomauth.TokenSet{}, false, fmt.Errorf("custom OAuth configuration changed during token refresh")
+			}
+			if current.OAuthNeedsReauth {
+				return llmcustomauth.TokenSet{}, false, llmcustomauth.ErrReauthenticationRequired
 			}
 			if tokenUsed != "" && current.OAuthAccessToken != "" && current.OAuthAccessToken != tokenUsed {
 				return customTokenSet(*current), true, nil
@@ -231,7 +288,13 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 			if current == nil {
 				return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth model %q no longer exists", agent.Name)
 			}
+			if current.OAuthConnectionID != expected.OAuthConnectionID || current.OAuthConfigRevision != expected.OAuthConfigRevision || current.AuthMethod != expected.AuthMethod || current.Provider != expected.Provider {
+				return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth configuration changed during token refresh")
+			}
 			agent = *current
+			if agent.OAuthNeedsReauth {
+				return llmcustomauth.TokenSet{}, llmcustomauth.ErrReauthenticationRequired
+			}
 			if tokenUsed != "" && agent.OAuthAccessToken != "" && agent.OAuthAccessToken != tokenUsed {
 				return customTokenSet(agent), nil
 			}
@@ -240,6 +303,7 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 				return customTokenSet(agent), nil
 			}
 			if agent.OAuthRefreshToken == "" {
+				applog.Infof("[provider-oauth] refresh unavailable config=%s connection=%s revision=%d reason=missing_refresh_token", agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision)
 				if agent.OAuthAccessToken == "" {
 					return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth model %q is not connected", agent.Name)
 				}
@@ -250,26 +314,34 @@ func (a *Adapter) ensureFreshOAuth(ctx context.Context, agent models.LLMConfig, 
 				return llmcustomauth.TokenSet{}, parseErr
 			}
 			refreshClient := llmcustomauth.NewHTTPClient(httpclient.OAuthTimeout, cfg.AllowPrivateEndpoints)
-			refreshed, refreshErr := llmcustomauth.Refresh(ctx, refreshClient, cfg, agent.OAuthRefreshToken, llmcustomauth.RefreshOptions{
-				ClientID: agent.OAuthClientID, ClientSecret: agent.OAuthClientSecret,
-			})
+			refreshed, refreshErr := llmcustomauth.RefreshForConfig(ctx, refreshClient, cfg, agent, "inference")
 			if refreshErr != nil {
-				return llmcustomauth.TokenSet{}, refreshErr
+				return llmcustomauth.TokenSet{}, llmcustomauth.PersistRefreshFailure(ctx, a.configRepo, agent, refreshErr)
 			}
-			updated, persistErr := a.configRepo.UpdateCustomOAuthTokensIfRevision(
-				ctx, agent.ID, agent.OAuthConfigRevision,
-				refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAt,
-			)
+			var updated bool
+			var persistErr error
+			if agent.OAuthConnectionID != "" {
+				updated, persistErr = a.configRepo.UpdateLinkedOAuthConnectionTokensIfRevision(ctx, agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision, agent.Provider, refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAt)
+			} else {
+				updated, persistErr = a.configRepo.UpdateCustomOAuthTokensIfRevision(ctx, agent.ID, agent.OAuthConfigRevision, refreshed.AccessToken, refreshed.RefreshToken, refreshed.ExpiresAt)
+			}
+			applog.Infof("[provider-oauth] persist refresh source=inference config=%s connection=%s revision=%d applied=%t persistence_failed=%t", agent.ID, agent.OAuthConnectionID, agent.OAuthConfigRevision, updated, persistErr != nil)
 			if persistErr != nil {
 				return llmcustomauth.TokenSet{}, persistErr
 			}
 			if !updated {
 				return llmcustomauth.TokenSet{}, fmt.Errorf("custom OAuth configuration changed during token refresh")
 			}
+			if err := llmcustomauth.PersistWorkspace(ctx, a.configRepo, agent, refreshed); err != nil {
+				return llmcustomauth.TokenSet{}, err
+			}
 			return refreshed, nil
 		},
 	)
 	if err != nil {
+		return agent, err
+	}
+	if _, err := a.currentOAuthAgent(ctx, expected); err != nil {
 		return agent, err
 	}
 	agent.OAuthAccessToken = tokens.AccessToken
@@ -324,7 +396,7 @@ func (a *Adapter) callDirect(ctx context.Context, req llmcontracts.AgentRequest,
 		// coding-agent framing it has no use for.
 		systemPrompt = req.ProjectInstructions
 	default:
-		systemPrompt = llmprompt.BuildAgentSystemPrompt(req.ProjectInstructions, effectiveWorkDir(workDir))
+		systemPrompt = llmprompt.BuildCompatibleAgentSystemPromptWithTools(req.Agent.Model, req.ProjectInstructions, PromptToolNames(req), effectiveWorkDir(workDir))
 	}
 	if preserved, ok := llmcontracts.SummarySystemPromptFromContext(ctx); ok {
 		systemPrompt = preserved
@@ -332,6 +404,7 @@ func (a *Adapter) callDirect(ctx context.Context, req llmcontracts.AgentRequest,
 
 	contextWindow, maxOutput := compatibleResolvedLimits(req.Agent)
 	resp, err := client.SendCompletions(ctx, prompt, &openaiclient.CompletionsOptions{
+		ManagedInference:         req.Agent.PresetSlug == "openvibely",
 		OnText:                   llmcontracts.TextStreamFromContext(ctx),
 		OnReplayChanged:          a.replayChangesSaver(ctx, req.ExecID),
 		OnToolBoundarySteering:   llmcontracts.SteeringCallbackFromContext(ctx),
@@ -390,6 +463,7 @@ func (a *Adapter) callTaskStreaming(ctx context.Context, req llmcontracts.AgentR
 
 	contextWindow, maxOutput := compatibleResolvedLimits(req.Agent)
 	resp, err := client.SendCompletions(ctx, fullPrompt, &openaiclient.CompletionsOptions{
+		ManagedInference:         req.Agent.PresetSlug == "openvibely",
 		OnReplayChanged:          a.replayChangesSaver(ctx, req.ExecID),
 		OnToolBoundarySteering:   llmcontracts.SteeringCallbackFromContext(ctx),
 		ContinueFromHistory:      llmcontracts.HistoryContinuationFromContext(ctx),
@@ -397,7 +471,7 @@ func (a *Adapter) callTaskStreaming(ctx context.Context, req llmcontracts.AgentR
 		ContextWindow:            contextWindow,
 		MaxOutputTokens:          maxOutput,
 		Temperature:              compatibleTemperature(req.Agent),
-		System:                   llmprompt.BuildAgentSystemPrompt(req.ProjectInstructions, effectiveWorkDir(workDir)) + llmprompt.BuildTaskStatusInstructions(),
+		System:                   llmprompt.BuildCompatibleAgentSystemPromptWithTools(req.Agent.Model, req.ProjectInstructions, PromptToolNames(req), effectiveWorkDir(workDir)) + llmprompt.BuildTaskStatusInstructions(),
 		WorkDir:                  effectiveWorkDir(workDir),
 		OmitExecutionEnvironment: req.RawDirectPrompt || req.LifecycleHookCall,
 		DisableTools:             req.DisableTools,
@@ -442,7 +516,7 @@ func (a *Adapter) callChatStreaming(ctx context.Context, req llmcontracts.AgentR
 	}
 	client.SetPreparedCompletionsHistory(history[0])
 	rt := llmcontracts.RuntimeToolsFromContext(ctx)
-	systemPrompt := llmprompt.BuildChatSystemPrompt(req.Followup, req.ChatMode, req.ChatSystemContext, false)
+	systemPrompt := llmprompt.BuildCompatibleChatSystemPrompt(req.Agent.Model, req.Followup, req.ChatMode, req.ChatSystemContext, false, PromptToolNames(req)...)
 	if req.ChatMode == models.ChatModeOrchestrate && !req.Followup {
 		systemPrompt = llmprompt.ApplyChatActionToolMode(systemPrompt, rt.DefinitionNames())
 	}
@@ -458,6 +532,7 @@ func (a *Adapter) callChatStreaming(ctx context.Context, req llmcontracts.AgentR
 	disableTools := req.DisableTools || (!req.Followup && req.ChatMode != models.ChatModePlan && llmcontracts.RuntimeToolsFromContext(ctx) == nil)
 	contextWindow, maxOutput := compatibleResolvedLimits(req.Agent)
 	resp, err := client.SendCompletions(ctx, req.Message, &openaiclient.CompletionsOptions{
+		ManagedInference:       req.Agent.PresetSlug == "openvibely",
 		OnReplayChanged:        a.replayChangesSaver(ctx, req.ExecID),
 		OnToolBoundarySteering: llmcontracts.SteeringCallbackFromContext(ctx),
 		ContinueFromHistory:    llmcontracts.HistoryContinuationFromContext(ctx),
@@ -495,6 +570,16 @@ func (a *Adapter) callChatStreaming(ctx context.Context, req llmcontracts.AgentR
 }
 
 func compatibleTemperature(agent models.LLMConfig) float64 {
+	if agent.PresetSlug == "openvibely" {
+		var extras map[string]interface{}
+		_ = json.Unmarshal([]byte(agent.ExtraBodyJSON), &extras)
+		if supported, known := extras["_ov_temperature_supported"].(bool); known && !supported {
+			return openaiclient.OmittedTemperature()
+		}
+		// Preserve existing configurations before their first metadata refresh.
+		// Hosted strips temperature when unsupported by the selected model.
+		return agent.Temperature
+	}
 	// Kimi models use model-defined fixed temperatures. Detect the model rather
 	// than the preset so manually configured Moonshot endpoints behave correctly.
 	if isKimiModel(agent.Model) {
@@ -556,6 +641,28 @@ func compatibleRequestExtras(agent models.LLMConfig) (map[string]string, map[str
 	body, err := parseObjectJSON(agent.ExtraBodyJSON)
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse extra body JSON: %w", err)
+	}
+	if agent.PresetSlug == "openvibely" {
+		// Managed capabilities are supplied by Hosted. Bypass all model-name overrides.
+		delete(body, "_ov_temperature_supported")
+		delete(body, "temperature")
+		if body == nil {
+			body = make(map[string]interface{})
+		}
+		reasoning, _ := body["reasoning"].(map[string]interface{})
+		if reasoning == nil {
+			reasoning = make(map[string]interface{})
+		}
+		if caps := agent.ManagedCapabilities(); caps != nil && len(models.ConversationEfforts(agent)) == 0 {
+			// Saved conversation overrides must not re-enable effort after thinking is disabled.
+			delete(reasoning, "effort")
+		} else if effort := strings.TrimSpace(agent.ReasoningEffort); effort != "" {
+			reasoning["effort"] = effort
+		}
+		if len(reasoning) > 0 {
+			body["reasoning"] = reasoning
+		}
+		return headers, body, nil
 	}
 	if models.IsGigaChat4(agent.Model) {
 		if body == nil {
