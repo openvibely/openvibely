@@ -78,6 +78,7 @@ Publishing tasks restrict registered application tools that could bypass review.
 
 ### Check delivery and recover
 
+- **Oversized X posts** must fit the 280 weighted character limit before approval. Choose **Edit draft**, shorten the message, and save it for fresh review. This also works for previously failed oversized posts when delivery never started and the original destination and account are still current.
 - **Unclaimed** on an approved publication means it is queued. Check the inbox recurrence and whether the automation is enabled. Replacing or deleting the graph invalidates outstanding reviews. Changes to the saved target or account configuration can require a new review even if only a credential was rotated.
 - **Claimed** means the attempt has started. An interrupted attempt stays protected against resending across restarts. After the 30-minute lease expires, startup or periodic maintenance marks the delivery unconfirmed, even if the automation was deleted or replaced. You can then delete the alert. Retry stays blocked because the provider may have accepted the message.
 - **Completed** records the destination, attempt time and any message ID returned by Channels. A provider URL appears as a link when available. Some providers return only success. Provider formatting, length and account restrictions still apply.

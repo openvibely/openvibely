@@ -483,7 +483,7 @@ func TestPublicationReviewRetryAfterInvalidation(t *testing.T) {
 	a := models.Alert{ID: "draft", DecisionState: models.AlertDecisionApproved, ProcessingState: models.AlertProcessingFailed, Claimant: attempt.ID, ProcessingError: attempt.Error, Publication: &models.AlertPublication{Attempts: []models.PublicationAttempt{attempt}}}
 	render := func() string {
 		var buf bytes.Buffer
-		if err := publicationReview(a, *a.Publication, CardListState{}, a.CanRetryPublication()).Render(context.Background(), &buf); err != nil {
+		if err := publicationReview(a, *a.Publication, CardListState{}, a.CanRetryPublication(), "").Render(context.Background(), &buf); err != nil {
 			t.Fatal(err)
 		}
 		return buf.String()
@@ -496,5 +496,25 @@ func TestPublicationReviewRetryAfterInvalidation(t *testing.T) {
 	html := render()
 	if strings.Contains(html, `value="retry"`) || !strings.Contains(html, a.ProcessingError) || !strings.Contains(html, attempt.Error) {
 		t.Fatalf("unexpected invalidated review: %s", html)
+	}
+}
+
+func TestPublicationReviewInvalidContentRequiresEdit(t *testing.T) {
+	problem := "X posts are limited to 280 weighted characters."
+	for _, failed := range []bool{false, true} {
+		a := models.Alert{ID: "post", DecisionState: models.AlertDecisionPending, ProcessingState: models.AlertProcessingUnclaimed, Publication: &models.AlertPublication{}}
+		if failed {
+			a.DecisionState = models.AlertDecisionApproved
+			a.ProcessingState = models.AlertProcessingFailed
+			a.ProcessingError = "Nothing was sent."
+		}
+		var buf bytes.Buffer
+		if err := AlertDetailWithState(a, CardListState{}, failed, problem).Render(t.Context(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		html := buf.String()
+		if !strings.Contains(html, problem) || !strings.Contains(html, `value="edit"`) || strings.Contains(html, `value="retry"`) || strings.Contains(html, `value="approve"`) {
+			t.Fatalf("unexpected review controls for oversized post (failed=%v)", failed)
+		}
 	}
 }

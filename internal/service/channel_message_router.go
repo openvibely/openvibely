@@ -16,6 +16,14 @@ import (
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
+// outboundContentError returns only local validation messages safe for human review.
+func outboundContentError(platform, text string) string {
+	if platform == "x" && xWeightedPostLength(text) > xMaxWeightedPostLength {
+		return fmt.Sprintf("X posts are limited to %d weighted characters. Shorten the message before approval.", xMaxWeightedPostLength)
+	}
+	return ""
+}
+
 const SendMessageAllowExplicitTargetsSetting = "send_message_allow_explicit_targets"
 
 const (

@@ -265,7 +265,7 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 			return projectAudit(ctx, c, project, actor.UserID, "publication."+op, id, fmt.Sprintf(`{"revision":%q}`, p.Revision))
 		}
 		now := time.Now().UTC()
-		if op == "retry" && a.CanRetryPublication() && publicationCurrent(ctx, c, a) {
+		if (op == "retry" || op == "edit") && a.CanRetryPublication() && publicationCurrent(ctx, c, a) {
 			if err := requeuePublication(ctx, c, a); err != nil {
 				return err
 			}
@@ -273,7 +273,10 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 			a.ProcessingError = ""
 			a.Claimant = ""
 			a.ClaimedAt = nil
-			return audit()
+			if op == "retry" {
+				return audit()
+			}
+			// Continue to review in this transaction. No queued state is visible to the inbox.
 		}
 		if a.ProcessingState == models.AlertProcessingUnclaimed && a.DecisionState == models.AlertDecisionApproved && op != "approve" {
 			if err := returnPublicationForReview(ctx, c, a); err != nil {
