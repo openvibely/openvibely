@@ -1714,6 +1714,15 @@ func (r *TaskRepo) ClaimTaskForDispatch(ctx context.Context, id string) (*persis
 		}
 		return &persistence.TaskDispatchClaim{Task: *task, AutomationContext: automationContext}, false, nil
 	}
+	if automationContext.OriginTask && task.ParentTaskID != nil {
+		binding, found, err := publicationChildBinding(ctx, conn, task)
+		if err != nil {
+			return nil, false, fmt.Errorf("loading publication task handoff: %w", err)
+		}
+		if found {
+			automationContext.Bindings = []models.AutomationBinding{binding}
+		}
+	}
 	result, err := conn.ExecContext(ctx, `UPDATE tasks SET
 		status = 'running',
 		display_order = CASE WHEN category IN ('active', 'scheduled') THEN `+activeBoardTailOrderExpression+`

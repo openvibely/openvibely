@@ -961,3 +961,102 @@ func TestPublicationXAccountChanges(t *testing.T) {
 		})
 	}
 }
+
+func TestPublicationChainedDraftDispatch(t *testing.T) {
+	h := newAutomationSaveStoreHarness(t, "Publish worker")
+	ctx := context.Background()
+	project := h.project.ID
+	target := models.ChannelTarget{ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
+	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
+	c := automationfixture.Publication()
+	publicationTargetForTask(c, "draft").Config["destination"] = target.ID
+	saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: project, Source: "manual", CreatedVia: "web", Candidate: c})
+	require.NoError(t, err)
+	d := saved.Definition
+	svc := NewAlertService(h.stores.Alerts, nil)
+	router := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
+	mock := &publicationMock{}
+	router.SetEmailService(mock)
+	childID := automationResourceID(t, d, "draft", "task")
+	draftNode := automationNodeByKey(t, d, "draft").ID
+	handlers := BuildAlertRuntimeActionHandlers(AlertRuntimeOptions{ProjectID: project, CallerTaskID: childID, AlertSvc: svc})
+	var previousInvocation string
+	for round := 1; round <= 2; round++ {
+		worker := NewWorkerService(nil, 1, h.stores.Projects)
+		worker.SetTaskRepo(h.taskRepo)
+		worker.automationRepo = h.automationRepo
+		worker.llmSvc = &LLMService{taskRepo: h.taskRepo, automationRepo: h.automationRepo, taskSvc: NewTaskService(h.taskRepo, h.stores.Attachments, worker), alertSvc: svc, channelMessageRouter: router}
+		_, dispatches, err := h.lifecycle.RunNow(ctx, project, d.Automation.ID)
+		require.NoError(t, err)
+		require.Len(t, dispatches, 2)
+		var invocation string
+		for range dispatches {
+			leased, err := h.automationRepo.LeaseNextDispatch(ctx, "worker", time.Now().UTC(), time.Minute)
+			require.NoError(t, err)
+			require.NotNil(t, leased)
+			env, err := h.automationRepo.GetDispatchEnvelope(ctx, leased.ID)
+			require.NoError(t, err)
+			require.NoError(t, h.automationRepo.MarkDispatchQueued(ctx, leased.ID, "worker"))
+			claim, err := h.taskRepo.ClaimQueuedAutomationDispatch(ctx, leased.ID)
+			require.NoError(t, err)
+			runCtx := withPreparedAutomationExecution(WithAutomationContext(ctx, env.Context), claim.Execution.ID)
+			handled, err := worker.runNativeSchedule(runCtx, claim.Task)
+			require.NoError(t, err)
+			if !handled {
+				invocation = env.Context.Bindings[0].InvocationID
+				ok, err := worker.llmSvc.activatePublishedCustomAutomationChild(withAutomationExecution(runCtx, claim.Task.ID, claim.Execution.ID), claim.Task, "upstream result")
+				require.NoError(t, err)
+				require.True(t, ok)
+			}
+			require.NoError(t, h.automationRepo.CompleteDispatch(ctx, leased.ID, claim.Execution.ID, models.ExecCompleted, ""))
+		}
+		require.NotEmpty(t, invocation)
+		require.NotEqual(t, previousInvocation, invocation)
+		previousInvocation = invocation
+		require.Len(t, worker.Submitted(), 1)
+		require.Equal(t, childID, (<-worker.Submitted()).ID)
+		child, ok, err := h.taskRepo.ClaimTaskForDispatch(ctx, childID)
+		require.NoError(t, err)
+		require.True(t, ok)
+		exec := models.Execution{TaskID: childID, Status: models.ExecRunning, PromptSent: child.Task.Prompt}
+		require.NoError(t, h.stores.Executions.Create(ctx, &exec))
+		require.Len(t, child.AutomationContext.Bindings, 1)
+		binding := child.AutomationContext.Bindings[0]
+		_, _, err = h.automationRepo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
+			Context: child.AutomationContext, Binding: binding,
+			ActivityKey: "execution:" + exec.ID + ":run", ActivityType: "task_execution", ActivityStatus: models.AutomationActivityRunning,
+			Resources: []models.AutomationActivityResource{{ResourceType: "task", ResourceID: childID}, {ResourceType: "execution", ResourceID: exec.ID}},
+		})
+		require.NoError(t, err)
+		next := withAutomationExecution(WithAutomationContext(ctx, child.AutomationContext), childID, exec.ID)
+		_, err = handlers["create_notification"](next, json.RawMessage(`{"type":"publication","title":"draft","body":"Exact copy"}`))
+		require.NoError(t, err)
+		require.Equal(t, draftNode, binding.NodeID)
+		require.Equal(t, invocation, binding.InvocationID)
+		require.NotEmpty(t, binding.WorkItemID)
+		drafts, err := svc.ListByProject(ctx, project, 10)
+		require.NoError(t, err)
+		require.Len(t, drafts, round)
+		for _, draft := range drafts {
+			require.Equal(t, models.AlertDecisionPending, draft.DecisionState)
+			require.NotNil(t, draft.Publication)
+			require.Equal(t, childID, *draft.SourceTaskID)
+			require.Equal(t, d.Version.ID, draft.Publication.VersionID)
+			require.Empty(t, draft.Publication.ApprovedBy)
+		}
+		require.Empty(t, mock.calls)
+		require.NoError(t, h.stores.Executions.Complete(ctx, exec.ID, models.ExecCompleted, "ok", "", 1, 1))
+		require.NoError(t, h.taskRepo.UpdateStatus(ctx, childID, models.StatusCompleted))
+	}
+	// A later manual claim has no new handoff. Retain the ordinary task
+	// context instead of attributing it to the last scheduled invocation.
+	history, err := h.automationRepo.ContextForTask(ctx, project, childID)
+	require.NoError(t, err)
+	require.Greater(t, len(history.Bindings), 1)
+	require.NoError(t, h.taskRepo.UpdateStatus(ctx, childID, models.StatusPending))
+	manual, ok, err := h.taskRepo.ClaimTaskForDispatch(ctx, childID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.ElementsMatch(t, history.Bindings, manual.AutomationContext.Bindings)
+}

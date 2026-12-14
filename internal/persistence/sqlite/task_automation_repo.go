@@ -407,3 +407,46 @@ func (r *TaskRepo) claimAutomationDispatch(ctx context.Context, dispatchID, clai
 	}
 	return execution, nil
 }
+
+// A compiled child is reused across invocations. Its prompt and handoff are
+// written together by ActivateAutomationChainedTask. Only the latest successful
+// handoff owns the pending draft, even when its parent and older proposals are
+// also present in the task's history.
+func publicationChildBinding(ctx context.Context, exec sqlExecutor, task *models.Task) (models.AutomationBinding, bool, error) {
+	var b models.AutomationBinding
+	var nodeKey string
+	err := exec.QueryRowContext(ctx, `WITH latest AS (
+		SELECT a.*, ar.resource_id FROM automation_activity_resources ar
+		JOIN automation_activities a ON a.id = ar.activity_id
+		WHERE ar.resource_type = 'task' AND ar.resource_id = ? AND a.project_id = ?
+			AND (a.activity_type = 'task_execution' OR
+				(a.activity_type = 'task_handoff' AND ar.relation = 'child' AND a.status = 'completed'))
+		ORDER BY a.rowid DESC LIMIT 1
+	)
+	SELECT a.automation_id, a.version_id, a.node_id, COALESCE(a.invocation_id, ''), a.work_item_id, n.node_key
+	FROM latest a
+	JOIN automations au ON au.id = a.automation_id AND au.project_id = a.project_id AND au.published_version_id = a.version_id
+	JOIN automation_definition_resources r ON r.project_id = a.project_id AND r.automation_id = a.automation_id
+		AND r.version_id = a.version_id AND r.node_id = a.node_id AND r.resource_type = 'task' AND r.resource_id = a.resource_id
+	JOIN automation_nodes n ON n.id = a.node_id AND n.version_id = a.version_id
+	WHERE a.activity_type = 'task_handoff'`, task.ID, task.ProjectID).
+		Scan(&b.AutomationID, &b.VersionID, &b.NodeID, &b.InvocationID, &b.WorkItemID, &nodeKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return b, false, nil
+	}
+	if err != nil {
+		return b, false, err
+	}
+	if task.CreatedVia != persistence.AutomationCompilerTaskCreatedVia(b.AutomationID, nodeKey) {
+		return b, false, nil
+	}
+	_, _, inbox, found, err := alertHandoffNodeIDs(ctx, exec, task.ProjectID, b.AutomationID, b.VersionID, b.NodeID)
+	if err != nil || !found {
+		return b, false, err
+	}
+	_, err = automationTargetNodeIDByRole(ctx, exec, task.ProjectID, b.AutomationID, b.VersionID, inbox, "publish_to_channel")
+	if errors.Is(err, sql.ErrNoRows) {
+		return b, false, nil
+	}
+	return b, err == nil, err
+}
