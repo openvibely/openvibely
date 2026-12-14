@@ -12,6 +12,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/stretchr/testify/require"
 )
@@ -24,9 +25,10 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
 	if chrome == "" {
 		t.Skip("Chrome unavailable")
 	}
-	h, app, _, stores := setupTestHandlerWithStores(t)
+	b := events.NewBroadcaster()
+	h, app, _, stores := setupTestHandlerWithStores(t, teststores.WithBroadcaster(b))
 	h.insightsSvc = service.NewInsightsService(stores.Insights, stores.Tasks, stores.Projects, stores.LLMConfigs)
-	h.broadcaster = events.NewBroadcaster()
+	h.broadcaster = b
 	h.SetAutomationServices(service.NewAutomationGraphService(stores.Automations), nil)
 	h.usageAnalyticsSvc = service.NewUsageAnalyticsService(stores.Usage, stores.LLMConfigs)
 	project := createProject(t, h, "Second browser project")
@@ -63,10 +65,18 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  await wait(()=>window.openVibelyNavigate && document.getElementById('kanban-board'));
  async function navigate(path, selector){window.openVibelyNavigate(path+'?project_id=__all_projects__');await wait(()=>location.pathname===path && document.querySelector(selector));assert(document.getElementById('project-selector').value==='__all_projects__','lost workspace: '+path);assert(!document.getElementById('all-projects-results'),'custom page rendered');}
  await navigate('/tasks','#kanban-board');
- assert(document.getElementById('kanban-board').innerText.includes('Cross project browser task'),'missing second project');
- assert(document.getElementById('kanban-board').innerText.includes('Other project task'),'missing default');
- await liveRefresh('#kanban-board','task_board_updated');
- const card=document.querySelector('#kanban-board [data-task-id="` + task.ID + `"]');
+ await wait(()=>window.openVibelyTasks?.sequence && window.openVibelyTasks.scope==='__all_projects__');
+ const board=document.getElementById('kanban-board');
+ const targetCard=()=>board.querySelector('.card[data-task-id="` + task.ID + `"]');
+ const otherCard=board.querySelector('.card[data-task-id="` + other.ID + `"]');
+ assert(targetCard()?.innerText.includes('Cross project browser task'),'missing second project');
+ assert(otherCard?.innerText.includes('Other project task'),'missing default');
+ const renamedTitle=targetCard().dataset.taskTitle+' renamed';
+ const rename=await fetch('/browser-rename',{method:'POST'});
+ assert(rename.ok,'task rename failed');
+ await wait(()=>targetCard()?.dataset.taskTitle===renamedTitle && targetCard().innerText.includes(renamedTitle));
+ assert(board.isConnected && board.contains(otherCard),'rename replaced the board or unrelated card');
+ const card=targetCard();
  for(const button of [card.querySelector('[hx-post$="/run"]'),card.querySelector('[hx-delete]')]) {
   const config=await new Promise((resolve,reject)=>{
    const timer=setTimeout(()=>reject(Error('No task-card request')),3000);
@@ -283,6 +293,20 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if r.URL.Path == "/browser-rename" {
+			current, err := stores.Tasks.GetByID(r.Context(), task.ID)
+			if err != nil || current == nil {
+				http.Error(w, "task lookup failed", http.StatusInternalServerError)
+				return
+			}
+			current.Title += " renamed"
+			if err := stores.Tasks.Update(r.Context(), current); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if r.URL.Path == "/browser-publish" {
 			h.broadcaster.Publish(events.TaskEvent{Type: events.TaskEventType(r.URL.Query().Get("type")), ProjectID: r.URL.Query().Get("project")})
 			w.WriteHeader(http.StatusNoContent)
@@ -315,13 +339,13 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
 			defer stopHandlerBrowserProcess(t, cmd)
 			select {
 			case outcome := <-result:
+				require.Equal(t, "pass", outcome)
 				select {
 				case scope := <-startTaskScope:
 					require.Equal(t, "__all_projects__", scope, "Start Task lost scope")
 				default:
 					t.Fatal("Start Task did not send the expected category PATCH")
 				}
-				require.Equal(t, "pass", outcome)
 			case <-time.After(50 * time.Second):
 				t.Fatal("browser timed out")
 			}
