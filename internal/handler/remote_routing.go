@@ -100,11 +100,12 @@ func (h *Handler) remoteRouting(next echo.HandlerFunc) echo.HandlerFunc {
 			}
 			page := r.Method == http.MethodGet && (isHTMX(c) || strings.Contains(r.Header.Get("Accept"), "text/html"))
 			signedIn := h.remoteSignedIn(r.Context(), server)
+			offline := signedIn && h.remoteDown(r.Context(), server)
 			// The background sidebar request must never replace the main page.
-			if r.Method == http.MethodGet && r.URL.Path == "/plugin-pages/nav" && (!signedIn || h.remoteDown(r.Context(), server)) {
+			if r.Method == http.MethodGet && r.URL.Path == "/plugin-pages/nav" && (!signedIn || offline) {
 				return c.NoContent(http.StatusOK)
 			}
-			if page && (!signedIn && h.restoring() || signedIn && h.remoteDown(r.Context(), server)) {
+			if page && (!signedIn && h.restoring() || offline) {
 				return h.serverWaiting(c, server)
 			}
 			if !signedIn {
