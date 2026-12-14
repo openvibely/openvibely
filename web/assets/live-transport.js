@@ -92,6 +92,9 @@
         }
         return 'now';
     }
+    // Shared project labels include the machine and sometimes a folder suffix.
+    // Keep the original boundaries so repeated renames never rewrite a task title.
+    const machineTitles = new WeakMap();
     function projectBadges(parent, task, row, scope) {
         if (scope === '__all_projects__' && task.project_name) {
             const suffix = ' · ' + (task.machine || 'Local');
@@ -109,21 +112,40 @@
         badge.dataset.tip = task.machine;
         badge.setAttribute('aria-label', task.machine);
         badge.dataset.taskMachine = task.project_id.split('-')[1];
+        if (row && task.project_name) {
+            const machineLabel = ' · ' + task.machine;
+            const at = task.project_name.lastIndexOf(machineLabel);
+            const suffix = task.project_name.slice(at + machineLabel.length);
+            if (at >= 0 && (!suffix || suffix.startsWith(' ('))) {
+                machineTitles.set(badge, {prefix: task.title + ' ' + task.project_name.slice(0, at) + ' · ', suffix});
+            }
+        }
         syncMachineBadge(badge);
     }
     function syncMachineBadge(badge) {
         const icons = document.getElementById('live-machine-icons').content;
         const source = icons.querySelector('[data-server="'+CSS.escape(badge.dataset.taskMachine)+'"]') || icons.firstElementChild;
         const name = source.dataset.serverName;
+        let titleChanged = false;
         if (name && badge.dataset.tip !== name) {
             badge.dataset.tip = name;
             badge.setAttribute('aria-label', name);
+            const title = machineTitles.get(badge);
+            if (title) {
+                badge.parentElement.dataset.taskListTitle = title.prefix + name + title.suffix;
+                titleChanged = true;
+            }
         }
         const icon = source.firstElementChild;
         if (!icon.isEqualNode(badge.firstElementChild)) badge.replaceChildren(icon.cloneNode(true));
+        return titleChanged;
     }
     function refreshMachineBadges() {
-        document.querySelectorAll('[data-task-machine]').forEach(syncMachineBadge);
+        let changed = false;
+        for (const badge of document.querySelectorAll('[data-task-machine]')) {
+            if (syncMachineBadge(badge)) changed = true;
+        }
+        if (changed) window.dispatchEvent(new Event('task-list-titles-changed'));
     }
     window.addEventListener('openvibely-project-catalog-updated', refreshMachineBadges);
     // Name and icon edits can keep the same connection. Reuse the saved Settings response.

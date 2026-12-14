@@ -1030,6 +1030,12 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				hoverCard.style.left = Math.round(panelRect.right + 8) + 'px';
 				hoverCard.style.top = Math.round(top) + 'px';
 			}
+            window.addEventListener('task-list-titles-changed', function() {
+                if (searchMode === 'tasks' && searchInput.value.trim()) filter();
+                if (!hoverRow || hoverCard.hidden) return;
+                if (hoverRow.hidden || !hoverRow.isConnected) hideHoverCard();
+                else showHoverCard(hoverRow);
+            });
 			groups.addEventListener('mouseover', function(e) {
                 if (window.isDragging) { hideHoverCard(); return; }
 				var row = e.target.closest('[data-task-list-row]');
