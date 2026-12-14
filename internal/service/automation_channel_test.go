@@ -29,6 +29,8 @@ func TestPublicationCustomYAML(t *testing.T) {
 	inbox, ok := findDraftNode(c, "inbox")
 	require.True(t, ok)
 	delete(inbox.Config, "prompt")
+	delete(inbox.Config, "category")
+	delete(inbox.Config, "priority")
 	inbox.Config["agent_ref"] = "missing-agent"
 	inbox.Config["model_config_id"] = "missing-model"
 	doc, err := EncodeAutomationDraftYAML(c)
@@ -45,14 +47,43 @@ func TestPublicationCustomYAML(t *testing.T) {
 	original := save(c)
 	task, err := h.taskRepo.GetByID(ctx, automationResourceID(t, original, "inbox", "task"))
 	require.NoError(t, err)
+	require.Equal(t, models.CategoryScheduled, task.Category)
+	require.Equal(t, 2, task.Priority)
 	require.Nil(t, task.AgentID)
 	require.Nil(t, task.AgentDefinitionID)
 	reopened, err := s.LoadCurrentCandidate(ctx, h.project.ID, original.Automation.ID)
 	require.NoError(t, err)
 	reopened.Candidate.Name = "Copy of " + c.Name
+	copiedInbox, ok := findDraftNode(reopened.Candidate, "inbox")
+	require.True(t, ok)
+	delete(copiedInbox.Config, "category")
+	copiedInbox.Config["priority"] = 4
 	duplicate := save(reopened.Candidate)
 	require.NotEqual(t, original.Automation.ID, duplicate.Automation.ID)
+	copiedTask, err := h.taskRepo.GetByID(ctx, automationResourceID(t, duplicate, "inbox", "task"))
+	require.NoError(t, err)
+	require.Equal(t, models.CategoryScheduled, copiedTask.Category)
+	require.Equal(t, 4, copiedTask.Priority)
 	require.NotEqual(t, automationResourceID(t, original, "schedule", "task"), automationResourceID(t, duplicate, "schedule", "task"))
+}
+
+func TestPublicationInboxScheduleValidation(t *testing.T) {
+	s := NewAutomationDraftService(nil, NewAutomationAdapterRegistry())
+	c := scheduledPublication()
+	publicationTargetForTask(c, "schedule").Config["destination_mode"] = "matching"
+	inbox, _ := findDraftNode(c, "inbox")
+	inbox.Config["category"] = "active"
+	inbox.Config["priority"] = 0
+	schedule, _ := findDraftNode(c, "schedule")
+	delete(schedule.Config, "category")
+	delete(schedule.Config, "priority")
+	normalized, err := s.NormalizeCandidate(c)
+	require.NoError(t, err)
+	var issues []string
+	for _, issue := range s.ValidateCandidate(normalized) {
+		issues = append(issues, issue.NodeKey+"."+issue.Code)
+	}
+	require.ElementsMatch(t, []string{"inbox.category", "inbox.priority", "schedule.category", "schedule.priority"}, issues)
 }
 
 func TestPublicationInboxPromptRequirement(t *testing.T) {
