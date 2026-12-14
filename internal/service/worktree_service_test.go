@@ -5630,6 +5630,80 @@ func TestCleanupOrphanedWorktrees_SkipsDirtyOrUnmergedOrphanedWorktrees(t *testi
 	}
 }
 
+func TestCleanupMissingTaskWorktree(t *testing.T) {
+	for _, scenario := range []string{"removed", "unmerged", "after merge", "missing root", "dangling link", "external", "running", "keep"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := context.Background()
+			env := teststores.New(t)
+			ws := NewWorktreeService(env.Tasks, env.Projects, env.Settings)
+			repo := createTestGitRepo(t)
+			project := &models.Project{Name: "Missing checkout", RepoPath: repo}
+			if err := env.Projects.Create(ctx, project); err != nil {
+				t.Fatal(err)
+			}
+			task := &models.Task{ProjectID: project.ID, Title: "Keep this task", Category: models.CategoryCompleted, Status: models.StatusCompleted, MergeTargetBranch: GetDefaultBranch(repo)}
+			if scenario == "running" {
+				task.Status = models.StatusRunning
+			}
+			if err := env.Tasks.Create(ctx, task); err != nil {
+				t.Fatal(err)
+			}
+			path, branch, err := ws.SetupWorktree(ctx, task, repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "unmerged" {
+				runGitTest(t, path, "commit", "--allow-empty", "-m", "unmerged work")
+			}
+			tip := gitRevParseTest(t, repo, branch)
+			if err := os.RemoveAll(path); err != nil {
+				t.Fatal(err)
+			}
+			wantClear := false
+			switch scenario {
+			case "removed", "unmerged", "after merge":
+				wantClear = true
+			case "missing root":
+				if err := os.Remove(filepath.Dir(path)); err != nil {
+					t.Fatal(err)
+				}
+				wantClear = true
+			case "dangling link":
+				if err := os.Symlink(filepath.Join(repo, "missing"), path); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+			case "external":
+				path = TaskWorktreePath(t.TempDir(), task.ID)
+				if err := env.Tasks.UpdateWorktreeInfo(ctx, task.ID, path, branch); err != nil {
+					t.Fatal(err)
+				}
+			case "keep":
+				if err := env.Settings.Set(ctx, "worktree_cleanup", "keep"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "after merge" {
+				ws.reconcileVerifiedMergedTask(ctx, task.ID, project.ID, repo)
+			} else if err := ws.CleanupMergedWorktrees(ctx); err != nil {
+				t.Fatal(err)
+			}
+			stored, err := env.Tasks.GetByID(ctx, task.ID)
+			if err != nil || stored == nil || stored.Title != task.Title || stored.Status != task.Status {
+				t.Fatalf("task not preserved: %+v, %v", stored, err)
+			}
+			if got := gitRevParseTest(t, repo, branch); got != tip {
+				t.Fatalf("branch moved from %s to %s", tip, got)
+			}
+			if wantClear {
+				path, branch = "", ""
+			}
+			if stored.WorktreePath != path || stored.WorktreeBranch != branch {
+				t.Fatalf("worktree metadata = (%q, %q), want (%q, %q)", stored.WorktreePath, stored.WorktreeBranch, path, branch)
+			}
+		})
+	}
+}
+
 func TestCleanupMergedWorktreesSkipsExternalTaskPath(t *testing.T) {
 	ctx := context.Background()
 	env := teststores.New(t)
