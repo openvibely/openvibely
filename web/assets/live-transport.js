@@ -108,11 +108,30 @@
         badge.tabIndex = 0;
         badge.dataset.tip = task.machine;
         badge.setAttribute('aria-label', task.machine);
-        const icons = document.getElementById('live-machine-icons').content;
-        const server = task.project_id.split('-')[1];
-        const source = icons.querySelector('[data-server="'+CSS.escape(server)+'"]') || icons.firstElementChild;
-        badge.append(source.firstElementChild.cloneNode(true));
+        badge.dataset.taskMachine = task.project_id.split('-')[1];
+        syncMachineIcon(badge);
     }
+    function syncMachineIcon(badge) {
+        const icons = document.getElementById('live-machine-icons').content;
+        const source = icons.querySelector('[data-server="'+CSS.escape(badge.dataset.taskMachine)+'"]') || icons.firstElementChild;
+        const icon = source.firstElementChild;
+        if (!icon.isEqualNode(badge.firstElementChild)) badge.replaceChildren(icon.cloneNode(true));
+    }
+    function refreshMachineIcons() {
+        document.querySelectorAll('[data-task-machine]').forEach(syncMachineIcon);
+    }
+    window.addEventListener('openvibely-project-catalog-updated', refreshMachineIcons);
+    // Icon-only edits can keep the same connection. Reuse the resolved icons in the saved Settings response.
+    document.addEventListener('servers-saved', () => {
+        const icons = document.getElementById('live-machine-icons')?.content;
+        if (!icons) return;
+        for (const card of document.querySelectorAll('#servers-card-list [data-server-id]')) {
+            const source = icons.querySelector('[data-server="'+CSS.escape(card.dataset.serverId)+'"]');
+            const icon = card.querySelector('.server-card-icon svg');
+            if (source && icon) source.replaceChildren(icon.cloneNode(true));
+        }
+        refreshMachineIcons();
+    });
     function swarmDetails(card, children) {
         if (!children.length) return;
         const details = document.getElementById('live-swarm').content.firstElementChild.cloneNode(true);
