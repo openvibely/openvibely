@@ -53,6 +53,10 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 	remote := createProject(t, owner, "Foo")
 	setRepoURL(t, owner, remote.ID, repo)
 	remoteTask := createTask(t, owner, remote.ID, "Remote task")
+	var otherID string
+	if state == "open" {
+		otherID = createTask(t, owner, remote.ID, "Other task").ID
+	}
 
 	runner := `<script>
 (async()=>{
@@ -87,9 +91,9 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
    const rowSelector='.task-list-row[data-task-list-row="'+card.dataset.taskId+'"]';
    await waitFor(()=>document.querySelector(rowSelector+' .task-machine-badge svg'));
    const row=document.querySelector(rowSelector);
-   function checkIcon(icon){
+   function checkIcon(icon,name="Box"){
      if(!card.isConnected || !row.isConnected) throw Error('icon edit replaced a task');
-     if(!icon.isEqualNode(card.querySelector('[data-tip="Box"] svg'))) throw Error('wrong board server icon');
+     if(!icon.isEqualNode(card.querySelector('[data-tip="'+name+'"] svg'))) throw Error('wrong board server icon');
      if(!icon.isEqualNode(row.querySelector('.task-machine-badge svg'))) throw Error('wrong sidebar server icon');
    }
    checkIcon(expected);
@@ -100,12 +104,21 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
      auto.hidden=true;
      document.body.append(auto);
      document.body.dispatchEvent(new CustomEvent('servers-saved',{bubbles:true}));
-     checkIcon(autoIcon);
+     function checkRename(){
+       const badges=document.querySelectorAll('#kanban-board [data-task-machine], #task-list-groups [data-task-machine]');
+       if(badges.length!==4 || Array.from(badges).some(b=>b.dataset.tip!=='Mac Mini' || b.getAttribute('aria-label')!=='Mac Mini'))
+         throw Error('stale machine labels: '+Array.from(badges,b=>b.dataset.tip));
+       checkIcon(autoIcon,'Mac Mini');
+     }
+     checkRename();
      auto.remove();
+     await fetch('/edit-other',{method:'POST'});
+     await waitFor(()=>hasCard('Edited task'));
+     checkRename();
      const refreshed=new Promise(resolve=>window.addEventListener('openvibely-project-catalog-updated',resolve,{once:true}));
      window.dispatchEvent(new CustomEvent('openvibely-servers-changed'));
      await refreshed;
-     checkIcon(autoIcon);
+     checkRename();
    }
    const group=window.openVibelyProjectTab(local);
    if(sel.value!==group || !board.isConnected || !hasCard('Local task')) throw Error('board did not consolidate in place');
@@ -136,7 +149,7 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
      window.confirmDeleteAllTasks();
    }
    await waitFor(()=>!window.kanbanBatchRunning);
-   if(statuses.join(',')!=='204,204') throw Error('bulk '+action+' responses: '+statuses);
+   if(statuses.join(',')!==(open?'204,204,204':'204,204')) throw Error('bulk '+action+' responses: '+statuses);
    if(stop){
      await waitFor(()=>live.tasks.size===2 && Array.from(live.tasks.values()).every(t=>t.status==='cancelled') &&
        board.querySelectorAll('.card[data-task-status="cancelled"]').length===2);
@@ -161,9 +174,20 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 		case "/connect":
 			app.ServeHTTP(w, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Box"}, "icon": {"rocket"}, "url": {backend.URL}, "username": {"alice"}, "password": {"secret"}}))
 			return
+		case "/edit-other":
+			other, err := owner.taskRepo.GetByID(r.Context(), otherID)
+			if err != nil || other == nil {
+				http.Error(w, "task missing", http.StatusNotFound)
+				return
+			}
+			other.Title = "Edited task"
+			if err := owner.taskRepo.Update(r.Context(), other); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
+			return
 		case "/auto":
 			id := r.URL.Query().Get("id")
-			app.ServeHTTP(w, serversRequest(http.MethodPost, "/servers/"+id, url.Values{"name": {"Box"}, "icon": {""}, "url": {backend.URL}, "username": {"alice"}}))
+			app.ServeHTTP(w, serversRequest(http.MethodPost, "/servers/"+id, url.Values{"name": {"Mac Mini"}, "icon": {""}, "url": {backend.URL}, "username": {"alice"}}))
 			return
 		case "/browser-result":
 			body, _ := io.ReadAll(io.LimitReader(r.Body, 8000))
