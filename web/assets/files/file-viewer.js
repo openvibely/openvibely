@@ -227,6 +227,16 @@
  dialog.addEventListener('close',()=>{if(dialog.open)return;opening++;ticket++;controller?.abort();clear();title.textContent='File preview';download.hidden=true;download.removeAttribute('href');download.removeAttribute('download');items=[];group=null;if(opener?.isConnected){if(pointerOpened)opener.blur();else opener.focus({preventScroll:true});}opener=null});
  dialog.addEventListener('keydown',event=>{
   if(event.defaultPrevented||event.isComposing||event.altKey||event.metaKey||event.ctrlKey||event.target.closest('input,textarea,select,[contenteditable],[data-sheet-grid]'))return;
+  // Leave Space to native controls when focus moves off the dialog.
+  if(currentKind==='video'&&event.target===dialog&&event.key===' '&&!event.shiftKey){
+   event.preventDefault();
+   if(event.repeat)return;
+   const video=stage.querySelector('video');
+   if(!video)return;
+   if(video.paused)video.play().catch(()=>{});
+   else video.pause();
+   return;
+  }
   if(event.key==='Escape'){event.preventDefault();close();return}
   if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();show(index+(event.key==='ArrowRight'?1:-1));return}
   if(currentKind==='image'&&['+','=','-','0'].includes(event.key)){event.preventDefault();window.OVFileImage.key(event.key)}
