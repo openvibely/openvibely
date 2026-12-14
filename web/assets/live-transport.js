@@ -109,28 +109,35 @@
         badge.dataset.tip = task.machine;
         badge.setAttribute('aria-label', task.machine);
         badge.dataset.taskMachine = task.project_id.split('-')[1];
-        syncMachineIcon(badge);
+        syncMachineBadge(badge);
     }
-    function syncMachineIcon(badge) {
+    function syncMachineBadge(badge) {
         const icons = document.getElementById('live-machine-icons').content;
         const source = icons.querySelector('[data-server="'+CSS.escape(badge.dataset.taskMachine)+'"]') || icons.firstElementChild;
+        const name = source.dataset.serverName;
+        if (name && badge.dataset.tip !== name) {
+            badge.dataset.tip = name;
+            badge.setAttribute('aria-label', name);
+        }
         const icon = source.firstElementChild;
         if (!icon.isEqualNode(badge.firstElementChild)) badge.replaceChildren(icon.cloneNode(true));
     }
-    function refreshMachineIcons() {
-        document.querySelectorAll('[data-task-machine]').forEach(syncMachineIcon);
+    function refreshMachineBadges() {
+        document.querySelectorAll('[data-task-machine]').forEach(syncMachineBadge);
     }
-    window.addEventListener('openvibely-project-catalog-updated', refreshMachineIcons);
-    // Icon-only edits can keep the same connection. Reuse the resolved icons in the saved Settings response.
+    window.addEventListener('openvibely-project-catalog-updated', refreshMachineBadges);
+    // Name and icon edits can keep the same connection. Reuse the saved Settings response.
     document.addEventListener('servers-saved', () => {
         const icons = document.getElementById('live-machine-icons')?.content;
         if (!icons) return;
         for (const card of document.querySelectorAll('#servers-card-list [data-server-id]')) {
             const source = icons.querySelector('[data-server="'+CSS.escape(card.dataset.serverId)+'"]');
             const icon = card.querySelector('.server-card-icon svg');
-            if (source && icon) source.replaceChildren(icon.cloneNode(true));
+            if (!source) continue;
+            if (card.dataset.serverName) source.dataset.serverName = card.dataset.serverName;
+            if (icon) source.replaceChildren(icon.cloneNode(true));
         }
-        refreshMachineIcons();
+        refreshMachineBadges();
     });
     function swarmDetails(card, children) {
         if (!children.length) return;

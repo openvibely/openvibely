@@ -45,7 +45,7 @@ templ liveMachineIcons() {
 		<span>@MachineIcon("server")</span>
 		for _, server := range RemoteServers(ctx) {
 			{{ m := taskMachine(ctx, "r-"+server.ID+"-project") }}
-			<span data-server={ server.ID }>@ServerIcon(m.Icon, m.Kind)</span>
+			<span data-server={ server.ID } data-server-name={ server.Name }>@ServerIcon(m.Icon, m.Kind)</span>
 		}
 	</template>
 }
