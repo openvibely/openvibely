@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -21,14 +20,6 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence/sqlite/database"
 	"github.com/openvibely/openvibely/internal/testutil"
 )
-
-func getDefaultProjectID(t *testing.T, db interface {
-	QueryRow(string, ...any) interface{ Scan(...any) error }
-}) string {
-	t.Helper()
-	// The migration seeds a default project
-	return "default"
-}
 
 func TestTaskRepo_ActiveMergeConflictOwnerIsProjectScoped(t *testing.T) {
 	db := testutil.NewTestDB(t)
@@ -703,16 +694,6 @@ type taskDetailActionMetadataFixture struct {
 	taskID      string
 }
 
-type taskDetailActionMetadataMetrics struct {
-	latency                    time.Duration
-	allocatedBytes             uint64
-	allocations                uint64
-	statementCount             int
-	taskTextBytesScanned       int
-	concurrentLightweightWait  time.Duration
-	concurrentLightweightWaits int64
-}
-
 func newTaskDetailActionMetadataFixture(tb testing.TB) *taskDetailActionMetadataFixture {
 	tb.Helper()
 	connections, err := database.NewReadWrite(filepath.Join(tb.TempDir(), "task-detail-actions-projection.db"))
@@ -753,95 +734,6 @@ func newTaskDetailActionMetadataFixture(tb testing.TB) *taskDetailActionMetadata
 func (fixture *taskDetailActionMetadataFixture) getDetailActionMetadata() error {
 	_, err := fixture.repo.GetDetailActionMetadata(context.Background(), fixture.taskID)
 	return err
-}
-
-func (fixture *taskDetailActionMetadataFixture) measure(t *testing.T, load func() error, taskTextBytesScanned int) taskDetailActionMetadataMetrics {
-	t.Helper()
-	for range 2 {
-		if err := load(); err != nil {
-			t.Fatalf("warm task detail action read: %v", err)
-		}
-	}
-
-	latencies := make([]time.Duration, 0, taskDetailActionPerformanceSamples)
-	allocatedBytes := make([]uint64, 0, taskDetailActionPerformanceSamples)
-	allocations := make([]uint64, 0, taskDetailActionPerformanceSamples)
-	concurrentWaits := make([]time.Duration, 0, taskDetailActionPerformanceSamples)
-	concurrentWaitCounts := make([]int64, 0, taskDetailActionPerformanceSamples)
-	for range taskDetailActionPerformanceSamples {
-		var before, after runtime.MemStats
-		runtime.ReadMemStats(&before)
-		startedAt := time.Now()
-		if err := load(); err != nil {
-			t.Fatalf("read task detail action metadata: %v", err)
-		}
-		latencies = append(latencies, time.Since(startedAt))
-		runtime.ReadMemStats(&after)
-		allocatedBytes = append(allocatedBytes, after.TotalAlloc-before.TotalAlloc)
-		allocations = append(allocations, after.Mallocs-before.Mallocs)
-		wait, waitCount := fixture.measureConcurrentLightweightRead(t, load)
-		concurrentWaits = append(concurrentWaits, wait)
-		concurrentWaitCounts = append(concurrentWaitCounts, waitCount)
-	}
-	slices.Sort(latencies)
-	slices.Sort(allocatedBytes)
-	slices.Sort(allocations)
-	slices.Sort(concurrentWaits)
-	slices.Sort(concurrentWaitCounts)
-	middle := taskDetailActionPerformanceSamples / 2
-	return taskDetailActionMetadataMetrics{
-		latency:                    latencies[middle],
-		allocatedBytes:             allocatedBytes[middle],
-		allocations:                allocations[middle],
-		statementCount:             1,
-		taskTextBytesScanned:       taskTextBytesScanned,
-		concurrentLightweightWait:  concurrentWaits[middle],
-		concurrentLightweightWaits: concurrentWaitCounts[middle],
-	}
-}
-
-func (fixture *taskDetailActionMetadataFixture) measureConcurrentLightweightRead(t *testing.T, load func() error) (time.Duration, int64) {
-	t.Helper()
-	loadStarted := make(chan struct{})
-	loadDone := make(chan error, 1)
-	go func() {
-		close(loadStarted)
-		loadDone <- load()
-	}()
-	<-loadStarted
-
-	deadline := time.Now().Add(time.Second)
-	for fixture.connections.Reader.Stats().InUse == 0 && time.Now().Before(deadline) {
-		runtime.Gosched()
-	}
-
-	const concurrentReaders = 8
-	ready := make(chan struct{}, concurrentReaders)
-	start := make(chan struct{})
-	readErrors := make(chan error, concurrentReaders)
-	for range concurrentReaders {
-		go func() {
-			ready <- struct{}{}
-			<-start
-			var projectID string
-			readErrors <- fixture.connections.Reader.QueryRowContext(context.Background(), `SELECT id FROM projects ORDER BY id LIMIT 1`).Scan(&projectID)
-		}()
-	}
-	for range concurrentReaders {
-		<-ready
-	}
-	before := fixture.connections.Reader.Stats()
-	close(start)
-	for range concurrentReaders {
-		if err := <-readErrors; err != nil {
-			t.Fatalf("concurrent lightweight project read: %v", err)
-		}
-	}
-	if err := <-loadDone; err != nil {
-		t.Fatalf("task detail action read with concurrent lightweight requests: %v", err)
-	}
-	after := fixture.connections.Reader.Stats()
-	return after.WaitDuration - before.WaitDuration, after.WaitCount - before.WaitCount
 }
 
 func BenchmarkTaskRepo_GetDetailActionMetadataProjection(b *testing.B) {
@@ -1359,14 +1251,6 @@ type activeAdmissionProductionFixture struct {
 	repo    *TaskRepo
 }
 
-type activeAdmissionPerformanceMetrics struct {
-	latency        time.Duration
-	allocatedBytes uint64
-	allocations    uint64
-	returnedRows   int
-	statementCount int
-}
-
 func TestTaskRepo_ListActivePendingAdmissionsQueryPlanUsesOrderIndex(t *testing.T) {
 	reader, writer, _ := testutil.NewFileBackedSplitStatementCountingTestDB(t)
 	unregister := RegisterDedicatedWriter(reader, writer)
@@ -1488,71 +1372,6 @@ func newActiveAdmissionProductionFixture(tb testing.TB, total int, mixed bool) *
 		counter: counter,
 		repo:    NewTaskRepo(reader, nil),
 	}
-}
-
-func measureActiveAdmissionLoad(t *testing.T, load func() ([]persistence.ActiveTaskAdmission, error), wantRows int) activeAdmissionPerformanceMetrics {
-	t.Helper()
-	for range 2 {
-		admissions, err := load()
-		if err != nil {
-			t.Fatalf("warm admission query: %v", err)
-		}
-		if len(admissions) != wantRows {
-			t.Fatalf("warm admission rows = %d, want %d", len(admissions), wantRows)
-		}
-	}
-
-	latencies := make([]time.Duration, 0, activeAdmissionPerformanceSamples)
-	allocatedBytes := make([]uint64, 0, activeAdmissionPerformanceSamples)
-	allocations := make([]uint64, 0, activeAdmissionPerformanceSamples)
-	for range activeAdmissionPerformanceSamples {
-		runtime.GC()
-		var before, after runtime.MemStats
-		runtime.ReadMemStats(&before)
-		startedAt := time.Now()
-		for range activeAdmissionMeasurementOperations {
-			admissions, err := load()
-			if err != nil {
-				t.Fatalf("admission query: %v", err)
-			}
-			if len(admissions) != wantRows {
-				t.Fatalf("admission rows = %d, want %d", len(admissions), wantRows)
-			}
-		}
-		latencies = append(latencies, time.Since(startedAt)/activeAdmissionMeasurementOperations)
-		runtime.ReadMemStats(&after)
-		allocatedBytes = append(allocatedBytes, (after.TotalAlloc-before.TotalAlloc)/activeAdmissionMeasurementOperations)
-		allocations = append(allocations, (after.Mallocs-before.Mallocs)/activeAdmissionMeasurementOperations)
-	}
-	slices.Sort(latencies)
-	slices.Sort(allocatedBytes)
-	slices.Sort(allocations)
-	middle := activeAdmissionPerformanceSamples / 2
-	return activeAdmissionPerformanceMetrics{
-		latency:        latencies[middle],
-		allocatedBytes: allocatedBytes[middle],
-		allocations:    allocations[middle],
-		returnedRows:   wantRows,
-	}
-}
-
-func countActiveAdmissionStatements(t *testing.T, fixture *activeAdmissionProductionFixture, wantRows int) int {
-	t.Helper()
-	fixture.counter.Reset()
-	fixture.counter.SetEnabled(true)
-	defer fixture.counter.SetEnabled(false)
-	admissions, err := fixture.repo.ListActivePendingAdmissions(context.Background())
-	if err != nil {
-		t.Fatalf("count admission statements: %v", err)
-	}
-	if len(admissions) != wantRows {
-		t.Fatalf("counted admission rows = %d, want %d", len(admissions), wantRows)
-	}
-	statements := fixture.counter.Statements()
-	if len(statements) != 1 {
-		t.Fatalf("admission statement count = %d, want one: %#v", len(statements), statements)
-	}
-	return len(statements)
 }
 
 // TestTaskRepo_ListByCategory_WithChainConfig verifies ListByCategory correctly
