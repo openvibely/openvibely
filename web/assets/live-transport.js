@@ -218,7 +218,6 @@
         if (row) {
             el.dataset.taskListTitle = task.title + (task.project_name ? ' '+task.project_name : '');
             el.dataset.taskUpdated = task.updated;
-            el.dataset.taskListAge = age(task.updated);
             el.querySelector('.task-list-title').textContent = task.title;
             if (scope !== task.project_id) {
                 const url = '/tasks/'+encodeURIComponent(id)+'?from=tasks&project_id='+encodeURIComponent(scope);

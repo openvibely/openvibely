@@ -19,11 +19,12 @@ import (
 
 // IDs from remote stores already include the owning server's namespace. Never
 // serialize the underlying model (it also contains private execution fields).
+// Fields excluded from JSON still participate in change detection.
 type liveTask struct {
-	Target       string              `json:"target_branch"`
+	Target       string              `json:"-"`
 	Branch       string              `json:"worktree_branch"`
-	AutoMerge    bool                `json:"auto_merge"`
-	GoalMerge    bool                `json:"auto_merge_on_goal_achieved"`
+	AutoMerge    bool                `json:"-"`
+	GoalMerge    bool                `json:"-"`
 	StatusLabel  string              `json:"status_label"`
 	StatusClass  string              `json:"status_class"`
 	Project      string              `json:"project_id"`
@@ -31,7 +32,7 @@ type liveTask struct {
 	Status       models.TaskStatus   `json:"status"`
 	Category     models.TaskCategory `json:"category"`
 	Merge        models.MergeStatus  `json:"merge_status"`
-	Execution    string              `json:"exec_id"`
+	Execution    string              `json:"-"`
 	Revision     uint64              `json:"revision"`
 	Prompt       string              `json:"prompt"`
 	Priority     int                 `json:"priority"`
