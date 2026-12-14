@@ -79,7 +79,7 @@ Publishing tasks restrict registered application tools that could bypass review.
 ### Check delivery and recover
 
 - **Unclaimed** on an approved publication means it is queued. Check the inbox recurrence and whether the automation is enabled. Replacing or deleting the graph invalidates outstanding reviews. Changes to the saved target or account configuration can require a new review even if only a credential was rotated.
-- **Claimed** means the attempt has started. An interrupted attempt stays protected against resending across restarts. A later inbox run marks an expired attempt unconfirmed.
+- **Claimed** means the attempt has started. An interrupted attempt stays protected against resending across restarts. After the 30-minute lease expires, startup or periodic maintenance marks the delivery unconfirmed, even if the automation was deleted or replaced. You can then delete the alert. Retry stays blocked because the provider may have accepted the message.
 - **Completed** records the destination, attempt time and any message ID returned by Channels. A provider URL appears as a link when available. Some providers return only success. Provider formatting, length and account restrictions still apply.
 - **Failed** includes a delivery explanation. If delivery definitely did not start, restore access to the reviewed account and choose **Retry on next inbox run** when offered. For changed content or destination, create a fresh proposal. If acceptance is uncertain, check the provider directly before considering any new proposal. The inbox never automatically repeats an uncertain send.
 

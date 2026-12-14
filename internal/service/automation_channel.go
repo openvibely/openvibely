@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/openvibely/openvibely/internal/chatcontrol"
 	"github.com/openvibely/openvibely/internal/events"
@@ -19,6 +20,7 @@ import (
 // intentionally aren't exposed as general-purpose remote store RPCs or tools.
 type publicationStore interface {
 	ReviewPublication(context.Context, string, string, string, string, string, string, *persistence.ActiveLaneTaskAdmission) error
+	ReconcileExpiredPublications(context.Context, time.Time) ([]*models.Alert, error)
 	ReadyPublications(context.Context, string, models.AutomationBinding) ([]string, error)
 	BeginPublication(context.Context, string, string, models.AutomationBinding) (*models.Alert, error)
 	PublicationReviewCurrent(context.Context, *models.Alert) bool
@@ -114,6 +116,18 @@ func (w *WorkerService) runNativeSchedule(ctx context.Context, task models.Task)
 		return true, w.llmSvc.alertSvc.deliverPublications(ctx, w.llmSvc.channelMessageRouter, task.ProjectID, b)
 	}
 	return false, nil
+}
+
+func (s *AlertService) reconcileExpiredPublications(ctx context.Context, now time.Time) error {
+	store, err := s.publications()
+	if err != nil {
+		return err
+	}
+	recovered, err := store.ReconcileExpiredPublications(ctx, now)
+	for _, alert := range recovered {
+		s.publish(alert)
+	}
+	return err
 }
 
 func (s *AlertService) deliverPublications(ctx context.Context, router *ChannelMessageRouter, project string, b models.AutomationBinding) error {

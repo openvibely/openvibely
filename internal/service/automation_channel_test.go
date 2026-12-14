@@ -272,6 +272,20 @@ func TestPublicationLifecycle(t *testing.T) {
 	require.NoError(t, h.lifecycle.Delete(ctx, project, d.Automation.ID))
 	require.Error(t, review(pending, "approve"))
 	require.Equal(t, models.AlertDecisionDismissed, get(pending).DecisionState)
+	// Removing the original inbox must neither unlock an active attempt nor
+	// leave it permanently claimed once its lease expires.
+	require.NoError(t, svc.reconcileExpiredPublications(ctx, time.Now().UTC()))
+	require.Error(t, svc.Delete(ctx, project, claimed.ID))
+	require.NoError(t, svc.reconcileExpiredPublications(ctx, claimed.ClaimExpiresAt.Add(time.Second)))
+	recovered := get(claimed)
+	require.Equal(t, models.AlertProcessingFailed, recovered.ProcessingState)
+	require.Contains(t, recovered.ProcessingError, "unconfirmed")
+	require.False(t, recovered.CanRetryPublication())
+	require.Error(t, review(recovered, "retry"))
+	require.Len(t, recovered.Publication.Attempts, 1)
+	require.Equal(t, claimed.Claimant, recovered.Publication.Attempts[0].ID)
+	require.NotNil(t, recovered.Publication.Attempts[0].Finished)
+	require.NoError(t, svc.Delete(ctx, project, claimed.ID))
 	run()
 	require.Len(t, mock.calls, 3)
 }
@@ -384,6 +398,18 @@ func TestPublicationDeletionCancelsOutstandingWork(t *testing.T) {
 	check(inFlight, "active")
 	require.NoError(t, store.FinishPublication(ctx, project, inFlight, claimed.Claimant, "abc", "", false))
 	check(inFlight, "completed")
+
+	interrupted := draft(true)
+	lost, err := store.BeginPublication(ctx, project, interrupted, inbox)
+	require.NoError(t, err)
+	require.NotNil(t, lost)
+	require.NoError(t, svc.reconcileExpiredPublications(ctx, lost.ClaimExpiresAt.Add(time.Second)))
+	check(interrupted, "failed")
+	check(inFlight, "completed")
+	require.NoError(t, svc.deliverPublications(ctx, router, project, inbox))
+	require.Len(t, sender.calls, 1)
+	require.NoError(t, svc.Delete(ctx, project, interrupted))
+	check(interrupted, "cancelled")
 }
 
 func scheduledPublication() models.AutomationDraftCandidate {

@@ -16,6 +16,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
+var errClaimResolved = errors.New("publication claim no longer expired")
 var errPublicationMissing = fmt.Errorf("publication missing: %w", sql.ErrNoRows)
 var errNoReplyTarget = errors.New("no exact saved reply destination")
 var errReviewChanged = errors.New("publication changed or unavailable; review a fresh draft")
@@ -378,6 +379,56 @@ func regeneratePublication(ctx context.Context, c *sql.Conn, a *models.Alert, re
 	return nil
 }
 
+// ReconcileExpiredPublications runs independently of inboxes, which may have
+// been removed while a provider request was in flight.
+func (r *AlertRepo) ReconcileExpiredPublications(ctx context.Context, now time.Time) ([]*models.Alert, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT project_id, id, claimant FROM alerts
+		WHERE publication_json IS NOT NULL AND processing_state='claimed' AND claim_expires_at<=?
+		ORDER BY claim_expires_at, id LIMIT 100`, now.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type claim struct{ project, id, token string }
+	var claims []claim
+	for rows.Next() {
+		var item claim
+		if err := rows.Scan(&item.project, &item.id, &item.token); err != nil {
+			return nil, err
+		}
+		claims = append(claims, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	var recovered []*models.Alert
+	var failures error
+	for _, item := range claims {
+		if err := ctx.Err(); err != nil {
+			return recovered, errors.Join(failures, err)
+		}
+		var updated *models.Alert
+		err := r.publicationMutation(ctx, item.project, item.id, func(c *sql.Conn, a *models.Alert) error {
+			// The sender or another reconciler may already have finalized this attempt.
+			if a.ProcessingState != models.AlertProcessingClaimed || a.Claimant != item.token || a.ClaimExpiresAt == nil || a.ClaimExpiresAt.After(now) {
+				return errClaimResolved
+			}
+			updated = a
+			return interruptPublication(ctx, c, a)
+		})
+		switch {
+		case err == nil:
+			recovered = append(recovered, updated)
+		case errors.Is(err, errPublicationMissing), errors.Is(err, errClaimResolved):
+			continue
+		default:
+			failures = errors.Join(failures, err)
+		}
+	}
+	return recovered, failures
+}
+
 func (r *AlertRepo) ReadyPublications(ctx context.Context, project string, b models.AutomationBinding) ([]string, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT id FROM alerts WHERE project_id=? AND publication_json IS NOT NULL
         AND decision_state='approved' AND (processing_state='unclaimed' OR (processing_state='claimed' AND claim_expires_at<=?))
@@ -415,7 +466,7 @@ func (r *AlertRepo) BeginPublication(ctx context.Context, project, id string, b 
 		}
 		if a.ProcessingState == models.AlertProcessingClaimed {
 			if a.ClaimExpiresAt != nil && time.Now().After(*a.ClaimExpiresAt) {
-				return finishPublication(ctx, c, a, a.Claimant, "", "Delivery interrupted or unconfirmed. Check the provider. Retry is blocked.", false)
+				return interruptPublication(ctx, c, a)
 			}
 			return nil
 		}
@@ -482,6 +533,10 @@ func (r *AlertRepo) FinishPublication(ctx context.Context, project, id, claim, m
 	return r.publicationMutation(ctx, project, id, func(c *sql.Conn, a *models.Alert) error {
 		return finishPublication(ctx, c, a, claim, messageID, problem, retryable)
 	})
+}
+
+func interruptPublication(ctx context.Context, c *sql.Conn, a *models.Alert) error {
+	return finishPublication(ctx, c, a, a.Claimant, "", "Delivery interrupted or unconfirmed. Check the provider. Retry is blocked.", false)
 }
 
 func finishPublication(ctx context.Context, c *sql.Conn, a *models.Alert, claim, messageID, problem string, retryable bool) error {

@@ -19,6 +19,7 @@ type AutomationReconciler struct {
 	automationRepo      persistence.AutomationStore
 	executionRepo       persistence.ExecutionStore
 	workerSvc           *WorkerService
+	alertSvc            *AlertService
 	externalStateSvc    *AutomationExternalStateService
 	liveViewTracker     *AutomationLiveViewTracker
 	interval            time.Duration
@@ -31,6 +32,10 @@ type AutomationReconciler struct {
 
 func NewAutomationReconciler(automationRepo persistence.AutomationStore, executionRepo persistence.ExecutionStore, workerSvc *WorkerService) *AutomationReconciler {
 	return &AutomationReconciler{automationRepo: automationRepo, executionRepo: executionRepo, workerSvc: workerSvc, interval: 15 * time.Second, externalRefreshEach: 5 * time.Minute, liveViewWindow: time.Minute}
+}
+
+func (r *AutomationReconciler) SetAlertService(svc *AlertService) {
+	r.alertSvc = svc
 }
 
 func (r *AutomationReconciler) SetUpdateWorkTracker(tracker *update.WorkTracker) {
@@ -101,6 +106,11 @@ func (r *AutomationReconciler) ReconcileOnce(ctx context.Context) error {
 			return nil
 		}
 		defer done()
+	}
+	if r.alertSvc != nil {
+		if err := r.alertSvc.reconcileExpiredPublications(ctx, time.Now().UTC()); err != nil {
+			applog.Infof("[automation-reconciler] publication recovery failed: %v", err)
+		}
 	}
 	terminal, err := r.automationRepo.ListTerminalUnfinalizedDispatches(ctx, 100)
 	if err != nil {

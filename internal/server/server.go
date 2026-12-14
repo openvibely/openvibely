@@ -755,6 +755,7 @@ func Start(ctx context.Context, cfg *config.Config, options ...Options) (*Instan
 	automationReconciler := service.NewAutomationReconciler(automationRepo, execRepo, workerSvc)
 	automationReconciler.SetUpdateWorkTracker(updateTracker)
 	alertSvc := service.NewAlertService(alertRepo, broadcaster)
+	automationReconciler.SetAlertService(alertSvc)
 	automationRegistry := service.NewAutomationAdapterRegistry()
 	automationRegistrationSvc := service.NewAutomationRegistrationService(automationRepo, automationRegistry)
 	automationGraphSvc := service.NewAutomationGraphService(automationRepo)
