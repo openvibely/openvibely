@@ -106,7 +106,7 @@ func parseTaskAttachmentForm(c echo.Context, logScope string) (*multipart.Form, 
 			if count := len(form.File["files"]); count > maxTaskAttachmentFilesPerRequest {
 				_ = form.RemoveAll()
 				if isHTMX(c) {
-					setHTMXToast(c, fmt.Sprintf("You selected %d files, which exceeds the limit of %d per upload. No files were uploaded.", count, maxTaskAttachmentFilesPerRequest), "failed")
+					setHTMXToast(c, fmt.Sprintf("You selected %d files, which exceeds the limit of %d per upload.", count, maxTaskAttachmentFilesPerRequest), "failed")
 				}
 				return nil, echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("maximum %d files per upload", maxTaskAttachmentFilesPerRequest))
 			}

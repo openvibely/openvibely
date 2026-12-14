@@ -1429,7 +1429,7 @@ func assertTaskAttachmentLimitToast(t *testing.T, rec *httptest.ResponseRecorder
 	if err := json.Unmarshal([]byte(header), &triggers); err != nil {
 		t.Fatalf("expected toast trigger, got %q: %v", header, err)
 	}
-	want := fmt.Sprintf("You selected %d files, which exceeds the limit of 10 per upload. No files were uploaded.", count)
+	want := fmt.Sprintf("You selected %d files, which exceeds the limit of 10 per upload.", count)
 	if triggers.Toast.Status != "failed" || triggers.Toast.Message != want {
 		t.Fatalf("unexpected file limit toast: %s", header)
 	}
