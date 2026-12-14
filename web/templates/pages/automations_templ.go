@@ -3340,8 +3340,7 @@ func automationBuilderDetailsPanel(page models.AutomationBuilderPage, currentPro
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-				}
-				if automationDraftSupportsModel(node) && !automationDraftHasConfig(node, "prompt") {
+				} else if automationDraftSupportsModel(node) {
 					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 252, "<div class=\"mt-3\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
