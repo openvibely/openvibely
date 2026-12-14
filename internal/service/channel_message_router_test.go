@@ -764,3 +764,31 @@ func TestOutboundRetrySafety(t *testing.T) {
 	require.True(t, new(TelegramService).SendOutboundMessage(ctx, 123, 0, "text").SafeToRetry)
 	require.True(t, new(XService).SendOutboundMessage(ctx, "me", "", strings.Repeat("a", 281)).SafeToRetry)
 }
+
+func TestChannelMessageRouterRejectsUnsupportedThreads(t *testing.T) {
+	for _, tc := range []struct{ platform, kind, id string }{
+		{"slack", "user", "U12345"}, {"discord", "user", "123456789123456780"}, {"email", "email", "team@example.org"},
+	} {
+		t.Run(tc.platform, func(t *testing.T) {
+			ctx, env, _, _, _, _, _, project, router, slack, _, email, discord := setupChannelMessageRouterTest(t)
+			dest := models.ChannelTarget{ID: "legacy", ProjectID: project.ID, Platform: tc.platform, TargetKind: tc.kind, TargetID: tc.id, Name: "old", ThreadID: "123", Home: true}
+			_, err := NormalizeOutboundChannelTarget(dest)
+			require.ErrorContains(t, err, "do not support thread IDs")
+			require.NoError(t, env.Fixtures.SeedChannelTarget(ctx, dest))
+			for _, ref := range []string{tc.platform, tc.platform + ":#old"} {
+				result := router.Send(ctx, project.ID, SendMessageRequest{Target: ref, Message: "test"})
+				require.False(t, result.OK)
+				require.Contains(t, result.Error, "do not support thread IDs")
+			}
+			direct := ChannelTarget{Platform: tc.platform, TargetKind: tc.kind, TargetID: tc.id, ThreadID: "123"}
+			result := router.SendDirectTarget(ctx, project.ID, direct, SendMessageRequest{Message: "test"})
+			require.Contains(t, result.Error, "do not support thread IDs")
+			require.Empty(t, slack.userID)
+			require.Empty(t, discord.userID)
+			require.Empty(t, email.to)
+			direct.ThreadID = ""
+			result = router.SendDirectTarget(ctx, project.ID, direct, SendMessageRequest{Message: "test"})
+			require.True(t, result.OK, result.Error)
+		})
+	}
+}

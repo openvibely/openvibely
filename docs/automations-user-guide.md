@@ -45,7 +45,7 @@ In Graph, select `Add node`, choose a supported capability, and drag from one no
 
 ## Publish reviewed messages
 
-1. Save a destination in the project's **Channels** settings. Choose a target for X, Slack, Discord, Telegram or Email that the existing outbound router supports. Check the connected account and any thread or recipient before drafting.
+1. Save a destination in the project's **Channels** settings. Choose a target for X, Slack, Discord, Telegram or Email that the existing outbound router supports. Check the connected account and recipient before drafting. Thread IDs are supported for Slack and Discord channels and Telegram topics. Leave the thread field blank for direct messages, email and X.
 2. Choose **New Automation → Custom**. Build the approval path in Graph or paste a definition in YAML and switch back to Graph. Configure the source task and the **Approved Inbox** schedule.
 3. Open **Publish to Channel**, choose **Fixed destination** and select the saved target. Save and choose **Run now**, or wait for the schedule.
 4. In **Alerts**, inspect the publication. Verify the source task, account identifier or fingerprint, target, subject and exact public message. Check the evidence under **Private context**. Only the public body and applicable subject go to Channels.

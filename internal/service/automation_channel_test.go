@@ -116,6 +116,22 @@ func TestPublicationLifecycle(t *testing.T) {
 	_, err = svc.CreateActionable(source, &models.Alert{ProjectID: project, Title: "Wrong task", SourceTaskID: &wrong, Body: "copy"})
 	require.Error(t, err)
 	a := draft()
+	t.Run("legacy email thread", func(t *testing.T) {
+		invalid := target
+		invalid.ThreadID = "123"
+		require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{invalid}))
+		defer func() {
+			require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+		}()
+		issues, err := h.drafts.validateCandidateForProject(ctx, project, c)
+		require.NoError(t, err)
+		require.Len(t, issues, 1)
+		require.Equal(t, "destination", issues[0].Code)
+		require.Contains(t, issues[0].Message, "do not support thread IDs")
+		_, err = svc.CreateActionable(source, &models.Alert{ProjectID: project, Title: "Invalid thread", SourceTaskID: &task, Body: "draft"})
+		require.ErrorContains(t, err, "do not support thread IDs")
+		require.Error(t, review(a, "approve"))
+	})
 	require.Error(t, svc.SetDecision(ctx, project, a.ID, models.AlertDecisionApproved))
 	require.Error(t, svc.ReviewPublication(source, project, a.ID, a.Publication.Revision, "approve", "", ""))
 	require.Error(t, svc.ReviewPublication(human, "other", a.ID, a.Publication.Revision, "approve", "", ""))
