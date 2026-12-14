@@ -410,6 +410,12 @@ func TestSavedSharedProjectWaitsForItsOnlyServer(t *testing.T) {
 	require.Contains(t, page.Body.String(), "data-server-waiting")
 	require.Contains(t, page.Body.String(), "Connecting to Box")
 
+	nav := httptest.NewRecorder()
+	e.ServeHTTP(nav, serversRequest(http.MethodGet, "/plugin-pages/nav?project_id="+sharedID, nil))
+	require.Equal(t, http.StatusOK, nav.Code)
+	require.Empty(t, nav.Header().Get("HX-Redirect"))
+	require.Empty(t, nav.Body.String(), "the sidebar must not receive the workspace waiting screen")
+
 	box.setOffline(false)
 	require.Eventually(t, func() bool {
 		rec := get()
