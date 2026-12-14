@@ -1629,7 +1629,7 @@ func (s *AutomationDraftService) validateCandidateForProject(ctx context.Context
 			found := false
 			for _, t := range targets {
 				if t.ProjectID == projectID && t.ID == node.Config["destination"] {
-					if err := models.ValidateChannelThreadID(t.Platform, t.TargetKind, t.ThreadID); err != nil {
+					if err := t.ValidateAddress(); err != nil {
 						issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "destination", Message: err.Error()})
 					}
 					found = true

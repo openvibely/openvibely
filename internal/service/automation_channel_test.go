@@ -118,22 +118,32 @@ func TestPublicationLifecycle(t *testing.T) {
 	_, err = svc.CreateActionable(source, &models.Alert{ProjectID: project, Title: "Wrong task", SourceTaskID: &wrong, Body: "copy"})
 	require.Error(t, err)
 	a := draft()
-	t.Run("legacy email thread", func(t *testing.T) {
-		invalid := target
-		invalid.ThreadID = "123"
-		require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{invalid}))
-		defer func() {
-			require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
-		}()
-		issues, err := h.drafts.validateCandidateForProject(ctx, project, c)
-		require.NoError(t, err)
-		require.Len(t, issues, 1)
-		require.Equal(t, "destination", issues[0].Code)
-		require.Contains(t, issues[0].Message, "do not support thread IDs")
-		_, err = svc.CreateActionable(source, &models.Alert{ProjectID: project, Title: "Invalid thread", SourceTaskID: &task, Body: "draft"})
-		require.ErrorContains(t, err, "do not support thread IDs")
-		require.Error(t, review(a, "approve"))
-	})
+	invalidThread, zeroChat := target, target
+	invalidThread.ThreadID = "123"
+	zeroChat.Platform, zeroChat.TargetKind, zeroChat.TargetID = "telegram", "chat", "0"
+	for _, tc := range []struct {
+		name string
+		dest models.ChannelTarget
+		want string
+	}{
+		{"legacy email thread", invalidThread, "do not support thread IDs"},
+		{"legacy zero chat", zeroChat, "nonzero integer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{tc.dest}))
+			defer func() {
+				require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+			}()
+			issues, err := h.drafts.validateCandidateForProject(ctx, project, c)
+			require.NoError(t, err)
+			require.Len(t, issues, 1)
+			require.Equal(t, "destination", issues[0].Code)
+			require.Contains(t, issues[0].Message, tc.want)
+			_, err = svc.CreateActionable(source, &models.Alert{ProjectID: project, Title: "Invalid destination", SourceTaskID: &task, Body: "draft"})
+			require.ErrorContains(t, err, tc.want)
+			require.Error(t, review(a, "approve"))
+		})
+	}
 	require.Error(t, svc.SetDecision(ctx, project, a.ID, models.AlertDecisionApproved))
 	require.Error(t, svc.ReviewPublication(source, project, a.ID, a.Publication.Revision, "approve", "", ""))
 	require.Error(t, svc.ReviewPublication(human, "other", a.ID, a.Publication.Revision, "approve", "", ""))
@@ -749,12 +759,14 @@ func TestPublicationMatching(t *testing.T) {
 		{ID: "thread", ProjectID: project, Platform: "slack", TargetKind: "channel", Name: "thread", TargetID: "C123", ThreadID: "123.456"},
 		{ID: "channel", ProjectID: project, Platform: "slack", TargetKind: "channel", Name: "broad", TargetID: "C123", Home: true},
 		{ID: "recipient", ProjectID: project, Platform: "email", TargetKind: "email", Name: "recipient", TargetID: "team@example.org"},
+		{ID: "zero-chat", ProjectID: project, Platform: "telegram", TargetKind: "chat", Name: "zero-chat", TargetID: "0", ThreadID: "42"},
 		{ID: "zero", ProjectID: project, Platform: "telegram", TargetKind: "chat", Name: "zero", TargetID: "-100123", ThreadID: "0"},
 		{ID: "negative", ProjectID: project, Platform: "telegram", TargetKind: "chat", Name: "negative", TargetID: "-100123", ThreadID: "-1"},
 	}
 	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, targets))
 	for _, a := range []*models.Alert{
 		before,
+		propose("telegram", "chat", "0", "42"),
 		propose("telegram", "chat", "-100123", "0"),
 		propose("telegram", "chat", "-100123", "-1"),
 		propose("slack", "channel", "C123", ""),
