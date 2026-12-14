@@ -105,7 +105,7 @@ func ApplyAutomationTemplateDefaultModel(candidate *models.AutomationDraftCandid
 	}
 	for i := range candidate.Nodes {
 		node := &candidate.Nodes[i]
-		if node.Type != models.AutomationNodeTrigger && node.Type != models.AutomationNodeAgentTask {
+		if !automationNodeUsesAgent(*candidate, *node) {
 			continue
 		}
 		if node.Config == nil {
@@ -358,6 +358,14 @@ func (s *AutomationDraftService) NormalizeCandidate(candidate models.AutomationD
 		candidate.Edges[i].Label = strings.TrimSpace(candidate.Edges[i].Label)
 		if candidate.Edges[i].Condition == nil {
 			candidate.Edges[i].Condition = map[string]any{}
+		}
+	}
+	// Resolve the graph after trimming edge keys. Native publishing inboxes
+	// never run an agent, so imported selections must not reach the saved task.
+	for _, node := range candidate.Nodes {
+		if isPublicationInbox(candidate, node) {
+			delete(node.Config, "agent_ref")
+			delete(node.Config, "model_config_id")
 		}
 	}
 	candidate.Assumptions = normalizeDraftMessages(candidate.Assumptions)
@@ -1245,6 +1253,10 @@ func isPublicationInbox(candidate models.AutomationDraftCandidate, node models.A
 	return node.Role == "native_inbox" && automationTargetByRole(candidate, node.Key, "publish_to_channel") != nil
 }
 
+func automationNodeUsesAgent(candidate models.AutomationDraftCandidate, node models.AutomationDraftNode) bool {
+	return node.Type == models.AutomationNodeAgentTask || (node.Type == models.AutomationNodeTrigger && !isPublicationInbox(candidate, node))
+}
+
 func validateCustomAutomationNodeConfig(candidate models.AutomationDraftCandidate, node models.AutomationDraftNode) []models.AutomationValidationIssue {
 	allowed := map[string]bool{}
 	switch node.Type {
@@ -1330,7 +1342,9 @@ func validateCustomAutomationNodeConfig(candidate models.AutomationDraftCandidat
 		if !priorityOK || priority < 1 || priority > 4 {
 			issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "priority", Message: "Schedule task priority must be between 1 and 4."})
 		}
-		issues = append(issues, validateAutomationTaskReferenceShape(node)...)
+		if automationNodeUsesAgent(candidate, node) {
+			issues = append(issues, validateAutomationTaskReferenceShape(node)...)
+		}
 		issues = append(issues, validateAutomationScheduleConfig(node)...)
 	}
 	if goal, present := node.Config["goal"]; present {
@@ -1547,7 +1561,7 @@ func validateAutomationTaskReferenceShape(node models.AutomationDraftNode) []mod
 func validateAutomationCandidateAgentReferences(candidate models.AutomationDraftCandidate, available map[string]bool) []models.AutomationValidationIssue {
 	var issues []models.AutomationValidationIssue
 	for _, node := range candidate.Nodes {
-		if node.Type != models.AutomationNodeAgentTask && node.Type != models.AutomationNodeTrigger {
+		if !automationNodeUsesAgent(candidate, node) {
 			continue
 		}
 		agentRef, _ := node.Config["agent_ref"].(string)
@@ -1577,7 +1591,7 @@ func (s *AutomationDraftService) ValidateCandidateWithCapabilities(candidate mod
 	}
 	issues = append(issues, validateAutomationCandidateAgentReferences(candidate, agents)...)
 	for _, node := range candidate.Nodes {
-		if node.Type != models.AutomationNodeAgentTask && node.Type != models.AutomationNodeTrigger {
+		if !automationNodeUsesAgent(candidate, node) {
 			continue
 		}
 		modelConfigID := automationExplicitModelConfigID(node.Config["model_config_id"])
@@ -1591,7 +1605,7 @@ func (s *AutomationDraftService) ValidateCandidateWithCapabilities(candidate mod
 
 func automationCandidateHasAgentReferences(candidate models.AutomationDraftCandidate) bool {
 	for _, node := range candidate.Nodes {
-		if node.Type != models.AutomationNodeAgentTask && node.Type != models.AutomationNodeTrigger {
+		if !automationNodeUsesAgent(candidate, node) {
 			continue
 		}
 		ref, _ := node.Config["agent_ref"].(string)
@@ -1607,7 +1621,7 @@ func (s *AutomationDraftService) validateCandidateForProject(ctx context.Context
 	if s.capabilities == nil {
 		issues = s.ValidateCandidate(candidate)
 		for _, node := range candidate.Nodes {
-			if node.Type != models.AutomationNodeAgentTask && node.Type != models.AutomationNodeTrigger {
+			if !automationNodeUsesAgent(candidate, node) {
 				continue
 			}
 			if ref, _ := node.Config["agent_ref"].(string); strings.TrimSpace(ref) != "" {

@@ -29,17 +29,24 @@ func TestPublicationCustomYAML(t *testing.T) {
 	inbox, ok := findDraftNode(c, "inbox")
 	require.True(t, ok)
 	delete(inbox.Config, "prompt")
+	inbox.Config["agent_ref"] = "missing-agent"
+	inbox.Config["model_config_id"] = "missing-model"
 	doc, err := EncodeAutomationDraftYAML(c)
 	require.NoError(t, err)
 	c, err = DecodeAutomationDraftYAML([]byte(doc))
 	require.NoError(t, err)
-	require.Empty(t, s.ValidateCandidate(c))
+	require.Empty(t, s.ValidateCandidateWithCapabilities(c, models.AutomationCapabilitySnapshot{}))
+	require.False(t, automationCandidateHasAgentReferences(c))
 	save := func(c models.AutomationDraftCandidate) *models.AutomationDefinition {
 		saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: c})
 		require.NoError(t, err)
 		return saved.Definition
 	}
 	original := save(c)
+	task, err := h.taskRepo.GetByID(ctx, automationResourceID(t, original, "inbox", "task"))
+	require.NoError(t, err)
+	require.Nil(t, task.AgentID)
+	require.Nil(t, task.AgentDefinitionID)
 	reopened, err := s.LoadCurrentCandidate(ctx, h.project.ID, original.Automation.ID)
 	require.NoError(t, err)
 	reopened.Candidate.Name = "Copy of " + c.Name
@@ -64,6 +71,27 @@ func TestPublicationInboxPromptRequirement(t *testing.T) {
 	require.Len(t, issues, 1)
 	require.Equal(t, "custom_approved_inbox", issues[0].NodeKey)
 	require.Equal(t, "missing_prompt", issues[0].Code)
+}
+
+func TestPublicationInboxIgnoresOnlyNativeReferences(t *testing.T) {
+	s := NewAutomationDraftService(nil, NewAutomationAdapterRegistry())
+	c := scheduledPublication()
+	publicationTargetForTask(c, "schedule").Config["destination_mode"] = "matching"
+	impl := customNativeMailboxCandidate("Implementation")
+	c.Nodes = append(c.Nodes, impl.Nodes...)
+	c.Edges = append(c.Edges, impl.Edges...)
+	for _, node := range c.Nodes {
+		if node.Role == "native_inbox" {
+			node.Config["agent_ref"] = "missing-agent"
+			node.Config["model_config_id"] = "missing-model"
+		}
+	}
+	issues := s.ValidateCandidateWithCapabilities(c, models.AutomationCapabilitySnapshot{})
+	require.Len(t, issues, 2)
+	for _, issue := range issues {
+		require.Equal(t, "custom_approved_inbox", issue.NodeKey)
+	}
+	require.ElementsMatch(t, []string{"agent_ref", "model_config_id"}, []string{issues[0].Code, issues[1].Code})
 }
 
 type publicationMock struct {
