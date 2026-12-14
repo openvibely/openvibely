@@ -504,7 +504,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: map[string]string{"reconnect": "/servers?reconnect=" + url.QueryEscape(server)}})
 				continue
 			}
-			if cmd.Offset < 0 || (cmd.Op != "prompt_navigation" && !h.liveSubscriptionAllowed(ctx, cmd)) {
+			if cmd.Offset < 0 || (cmd.Op != "prompt_navigation" && !h.admitLiveSubscription(ctx, &cmd)) {
 				updateWatchProjects()
 				reason := "subscription denied"
 				if cmd.Offset >= 0 && h.missingLiveTask(ctx, cmd) {
@@ -650,6 +650,12 @@ func (h *Handler) missingLiveTask(ctx context.Context, cmd liveCommand) bool {
 
 // Check project access and ownership at subscription admission and access changes.
 func (h *Handler) liveSubscriptionAllowed(ctx context.Context, cmd liveCommand) bool {
+	return h.admitLiveSubscription(ctx, &cmd)
+}
+
+// Keep the verified thread owner for peer recovery, even on the first subscription
+// when the browser has not yet learned which project owns the task.
+func (h *Handler) admitLiveSubscription(ctx context.Context, cmd *liveCommand) bool {
 	if cmd.TaskOnly && (cmd.Op != "live" || cmd.TaskID == "" || cmd.TaskState || cmd.LocalOnly) {
 		return false
 	}
@@ -684,7 +690,13 @@ func (h *Handler) liveSubscriptionAllowed(ctx context.Context, cmd liveCommand) 
 			return false
 		}
 		task, err := h.taskRepo.GetByID(ctx, cmd.TaskID)
-		return err == nil && task != nil && (shared == nil || sharedHasMember(shared, task.ProjectID)) && (h.projectAccessSvc == nil || h.projectAccessSvc.Require(ctx, task.ProjectID, authz.View) == nil)
+		if err != nil || task == nil || (shared != nil && !sharedHasMember(shared, task.ProjectID)) || (h.projectAccessSvc != nil && h.projectAccessSvc.Require(ctx, task.ProjectID, authz.View) != nil) {
+			return false
+		}
+		if cmd.TaskOnly {
+			cmd.TaskProjectID = task.ProjectID
+		}
+		return true
 	}
 	permission := authz.View
 	if cmd.Op == "computer" {
@@ -729,7 +741,13 @@ func (h *Handler) liveSubscriptionAllowed(ctx context.Context, cmd liveCommand) 
 			return false
 		}
 		task, err := h.taskRepo.GetThreadRenderMetadata(ctx, taskID)
-		return err == nil && task != nil && task.ProjectID == cmd.ProjectID
+		if err != nil || task == nil || task.ProjectID != cmd.ProjectID {
+			return false
+		}
+		if cmd.TaskOnly {
+			cmd.TaskProjectID = task.ProjectID
+		}
+		return true
 	}
 
 	return cmd.Op == "live" || cmd.Op == "computer"
@@ -772,6 +790,13 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 	reload := func() {
 		reloading = true
 		go func() { reloaded <- load(ctx, h, cmd.ProjectID) }()
+	}
+	var peerLoss chan struct{}
+	if server, remote := remoteid.ServerOf(cmd.TaskID); cmd.TaskOnly && remote {
+		if hub := h.remoteHub(); hub != nil {
+			peerLoss = make(chan struct{}, 1)
+			defer hub.WatchReconcile(principalUserID(ctx), server, peerLoss)()
+		}
 	}
 	var serversChanged <-chan struct{}
 	if !cmd.TaskOnly && models.IsSharedProjectID(cmd.ProjectID) {
@@ -841,6 +866,13 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 		select {
 		case <-ctx.Done():
 			return
+		case <-peerLoss:
+			// A peer can lose the deletion while the browser stays connected. Only
+			// retire this thread if its authorized owner confirms the task is gone.
+			if h.missingLiveTask(ctx, cmd) {
+				send(liveFrame{Event: "error", Data: "task_not_found"})
+				return
+			}
 		case <-serversChanged:
 			if reloading {
 				stale = true
