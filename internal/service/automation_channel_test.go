@@ -111,6 +111,25 @@ func TestPublicationInboxIgnoresOnlyPublishingGoals(t *testing.T) {
 	}
 }
 
+func TestPublicationInboxReconnectedToImplementation(t *testing.T) {
+	h := newAutomationSaveStoreHarness(t, "Reconnect inbox")
+	c := customNativeMailboxCandidate("Reconnect inbox")
+	inbox, _ := findDraftNode(c, "custom_approved_inbox")
+	delete(inbox.Config, "prompt")
+	plan, candidate, err := h.compiler.PreviewSave(t.Context(), h.project.ID, c)
+	require.NoError(t, err)
+	require.Len(t, plan.Validation, 1)
+	require.Equal(t, "missing_prompt", plan.Validation[0].Code)
+	inbox, _ = findDraftNode(candidate, "custom_approved_inbox")
+	require.Equal(t, "", inbox.Config["prompt"])
+	inbox.Config["prompt"] = "Process approved requests"
+	saved, err := h.compiler.Save(t.Context(), AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
+	require.NoError(t, err)
+	task, err := h.taskRepo.GetByID(t.Context(), automationResourceID(t, saved.Definition, "custom_approved_inbox", "task"))
+	require.NoError(t, err)
+	require.Contains(t, task.Prompt, "Process approved requests")
+}
+
 func TestPublicationInboxPromptRequirement(t *testing.T) {
 	s := NewAutomationDraftService(nil, NewAutomationAdapterRegistry())
 	c := scheduledPublication()
