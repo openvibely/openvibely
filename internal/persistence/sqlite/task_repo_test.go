@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/persistence/sqlite/database"
@@ -5407,7 +5408,8 @@ func TestTaskRepo_ObservedDeletionSkipsCleanupAfterStatusChange(t *testing.T) {
 func TestDeleteBlockedChildrenStopsAtProtectedTasks(t *testing.T) {
 	db := testutil.NewTestDB(t)
 	ctx := context.Background()
-	repo := NewTaskRepo(db, nil)
+	b := events.NewBroadcaster()
+	repo := NewTaskRepo(db, b)
 	add := func(title string, parent *string, status models.TaskStatus, role models.SwarmRole) string {
 		t.Helper()
 		task := &models.Task{ProjectID: "default", Title: title, Category: models.CategoryBacklog, Status: status, ParentTaskID: parent, SwarmRole: role}
@@ -5427,8 +5429,31 @@ func TestDeleteBlockedChildrenStopsAtProtectedTasks(t *testing.T) {
 	if err := NewExecutionRepo(db).Create(ctx, &models.Execution{TaskID: prior, Status: models.ExecCompleted, PromptSent: "prior"}); err != nil {
 		t.Fatal(err)
 	}
+	updates, err := b.SubscribeTaskView("default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Unsubscribe(updates)
 	if err := repo.DeleteBlockedChildrenByParent(ctx, root); err != nil {
 		t.Fatal(err)
+	}
+	want := map[string]events.TaskEventType{
+		child: events.TaskDeleted, grandchild: events.TaskDeleted,
+		running: events.TaskProjectionChanged, completed: events.TaskProjectionChanged, prior: events.TaskProjectionChanged,
+	}
+	deletedNames := map[string]string{child: "child", grandchild: "grandchild"}
+	for len(updates) > 0 {
+		ev := <-updates
+		if ev.Type != want[ev.TaskID] || ev.ProjectID != "default" {
+			t.Errorf("unexpected chain event %s for %s in %s", ev.Type, ev.TaskID, ev.ProjectID)
+		}
+		if ev.Type == events.TaskDeleted && ev.TaskName != deletedNames[ev.TaskID] {
+			t.Errorf("wrong deleted task name %q", ev.TaskName)
+		}
+		delete(want, ev.TaskID)
+	}
+	if len(want) > 0 {
+		t.Errorf("missing chain events: %v", want)
 	}
 	for id, wantParent := range map[string]string{root: "", reviewer: root, running: "", completed: "", waiting: completed, prior: ""} {
 		task, err := repo.GetByID(ctx, id)
