@@ -215,7 +215,7 @@ func ReviewToolbar(taskID string, commentCount int) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "<div id=\"review-toolbar\" class=\"flex items-center gap-2\"><button class=\"btn btn-sm btn-success ov-review-submit gap-1.5\" hx-post=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "<div id=\"review-toolbar\" class=\"flex items-center gap-2\"><button class=\"btn btn-sm ov-review-submit gap-1.5\" hx-post=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

@@ -468,7 +468,7 @@ func TestTaskChangesWorktreeContent_ToolbarActionOrder(t *testing.T) {
 		}
 	}
 	if !strings.Contains(out, `class="btn join-item ov-changes-action-btn btn-sm" data-changes-primary`) {
-		t.Fatal("split primary action should use the monochrome Changes toolbar action class")
+		t.Fatal("split primary action should use the Changes toolbar action class")
 	}
 	if strings.Contains(out, `btn-primary btn-sm" data-changes-primary`) {
 		t.Fatal("split primary action should not use violet btn-primary")

@@ -77,9 +77,9 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
   .ov-changes-split { border-radius:6px; }
   .ov-changes-split.join > .join-item[data-changes-primary], .ov-changes-split.join > .join-item[data-linked-pr-action] { border-top-left-radius:6px !important;border-bottom-left-radius:6px !important; }
   .ov-changes-split.join > .join-item[data-changes-settings-toggle] { border-top-right-radius:6px !important;border-bottom-right-radius:6px !important; }
-  .ov-changes-split > .btn { transition:background-color 100ms ease, color 100ms ease, filter 100ms ease; }
+  .ov-changes-split > .btn { transition:background-color 100ms ease, color 100ms ease, filter 100ms ease, opacity 100ms ease; }
   .ov-changes-split > [data-changes-settings-toggle] { position:relative;border-left-width:0; }
-  .ov-changes-split > [data-changes-settings-toggle]::before { content:"";position:absolute;left:0;top:5px;bottom:5px;width:1px;background:rgba(31, 41, 55, 0.22);pointer-events:none; }
+  .ov-changes-split > [data-changes-settings-toggle]::before { content:"";position:absolute;left:0;top:5px;bottom:5px;width:1px;background:rgba(17, 20, 24, 0.24);pointer-events:none; }
   [data-theme="light"] .ov-changes-split > [data-changes-settings-toggle]::before { background:rgba(255, 255, 255, 0.22); }
   [data-changes-split][data-primary-disabled="true"] .ov-changes-split > [data-changes-settings-toggle]::before { top:4px;bottom:4px;background:var(--ov-border-subtle, rgba(166, 173, 187, 0.2)); }
   [data-theme="light"] [data-changes-split][data-primary-disabled="true"] .ov-changes-split > [data-changes-settings-toggle]::before { background:var(--ov-l-border-strong, #CECECE); }
