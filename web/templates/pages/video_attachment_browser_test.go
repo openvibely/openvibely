@@ -143,6 +143,16 @@ func TestBrowserFunctional_PublishedVideoTaskPreview(t *testing.T) {
 		b.waitFor("published frame", `String((()=>{const v=document.querySelector('#response a img');return !!v && v.naturalWidth===120 && v.loading==='lazy' && v.src.includes('thumbnail=1') && !document.querySelector('#response video') && v.getBoundingClientRect().width>0})())`, "true")
 		b.click("#response a img")
 		b.waitFor("full video starts at beginning", `String((()=>{const v=document.querySelector('#image-gallery[open] video[controls]');return !!v && v.readyState>=1 && v.currentTime===0})())`, "true")
+		b.evaluate(`window.clip=document.querySelector('#image-gallery video');clip.loop=true;'ready'`)
+		pressSpace := func() {
+			for _, event := range []string{"keyDown", "keyUp"} {
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": event, "key": " ", "code": "Space", "windowsVirtualKeyCode": 32}, nil)
+			}
+		}
+		pressSpace()
+		b.waitFor("Space starts playback without clicking the video", `String(!clip.paused && clip.currentTime>0)`, "true")
+		pressSpace()
+		b.waitFor("Space pauses playback", `String(clip.paused)`, "true")
 	})
 }
 
