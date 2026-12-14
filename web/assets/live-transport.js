@@ -257,6 +257,9 @@
             group.open = lane === 'active' || lane === 'completed';
             group.querySelector('.task-list-group-label').textContent = title;
             root.append(group);
+        } else if (group.dataset.taskListProjectScope !== scope) {
+            // Reused groups must restore and save preferences under the incoming project.
+            group.dataset.taskListProjectScope = scope;
         }
         const counter = group.querySelector('.task-list-count');
         if (counter.textContent !== String(count)) counter.textContent = count;

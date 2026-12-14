@@ -171,6 +171,8 @@ func TestLiveWebSocketBrowserTaskNavigationKeepsProjectStream(t *testing.T) {
 	h, app := env.Handler, env.Echo
 	h.SetDesktopMode(true)
 	project := createProject(t, h, "Navigation")
+	other := createProject(t, h, "Other")
+	createTask(t, h, other.ID, "Other task")
 	for i := 0; i < 20; i++ {
 		createTask(t, h, project.ID, fmt.Sprintf("Task %d", i))
 	}
@@ -183,6 +185,30 @@ func TestLiveWebSocketBrowserTaskNavigationKeepsProjectStream(t *testing.T) {
  try {
    const state=window.openVibelyTasks;
    await wait(()=>state.sequence && state.tasks.size===20);
+   const selector=document.getElementById('project-selector');
+   const first=state.scope, second='` + other.ID + `';
+   const active=()=>document.querySelector('#task-list-groups [data-task-list-group="Active"]');
+   const closed=id=>JSON.parse(localStorage.getItem('openvibely.taskListGroups')||'{}')[id+':Active']?.closed;
+   async function switchProject(id,title){
+     selector.value=id;
+     const change=new CustomEvent('change',{bubbles:true,detail:{}});
+     selector.dispatchEvent(change);
+     await change.detail.navigation;
+     await wait(()=>state.scope===id && state.sequence && active()?.textContent.includes(title));
+   }
+   await wait(()=>active()?.open);
+   active().querySelector('summary').click();
+   await wait(()=>closed(first)===true);
+   await switchProject(second,'Other task');
+   if(!active().open) throw Error('second project inherited a collapsed Active group');
+   active().querySelector('summary').click();
+   await wait(()=>closed(second)===true);
+   active().querySelector('summary').click();
+   await wait(()=>closed(second)===false);
+   await switchProject(first,'Task 0');
+   if(active().open || !closed(first)) throw Error('first project lost its collapsed Active group');
+   active().querySelector('summary').click();
+   await wait(()=>closed(first)===false);
    await fetch('/reset-reads',{method:'POST'});
    const project=window._sidebarSSE;
    const epoch=state.epoch;
