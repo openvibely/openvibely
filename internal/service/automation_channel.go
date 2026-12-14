@@ -23,6 +23,7 @@ type publicationStore interface {
 	ReconcileExpiredPublications(context.Context, time.Time) ([]*models.Alert, error)
 	ReadyPublications(context.Context, string, models.AutomationBinding) ([]string, error)
 	BeginPublication(context.Context, string, string, models.AutomationBinding) (*models.Alert, error)
+	PublicationSourceActive(context.Context, *models.Alert) bool
 	PublicationReviewCurrent(context.Context, *models.Alert) bool
 	PublicationStillCurrent(context.Context, *models.Alert) bool
 	FinishPublication(context.Context, string, string, string, string, string, bool) error
@@ -40,20 +41,22 @@ func (s *AlertService) publications() (publicationStore, error) {
 	return store, nil
 }
 
-// PublicationReviewOptions distinguishes a safe failure that needs editing
-// from one that can be retried unchanged.
-func (s *AlertService) PublicationReviewOptions(ctx context.Context, a *models.Alert) (canRecover bool, contentError string) {
+func (s *AlertService) PublicationReviewOptions(ctx context.Context, a *models.Alert) models.PublicationReviewOptions {
+	var options models.PublicationReviewOptions
 	if a == nil || a.Publication == nil {
-		return false, ""
+		return options
 	}
-	if a.CanRetryPublication() {
+	if a.ProcessingState == models.AlertProcessingUnclaimed {
 		store, err := s.publications()
-		canRecover = err == nil && store.PublicationReviewCurrent(ctx, a)
+		options.SourceInactive = err != nil || !store.PublicationSourceActive(ctx, a)
+	} else if a.CanRetryPublication() {
+		store, err := s.publications()
+		options.CanRecover = err == nil && store.PublicationReviewCurrent(ctx, a)
 	}
-	if canRecover || a.ProcessingState == models.AlertProcessingUnclaimed {
-		contentError = outboundContentError(a.Publication.Target.Platform, a.Body)
+	if options.CanRecover || a.ProcessingState == models.AlertProcessingUnclaimed {
+		options.ContentError = outboundContentError(a.Publication.Target.Platform, a.Body)
 	}
-	return canRecover, contentError
+	return options
 }
 
 func (s *AlertService) ReviewPublication(ctx context.Context, project, id, revision, op, body, subject string) error {

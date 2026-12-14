@@ -524,7 +524,7 @@ func AlertDetail(alert models.Alert) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = AlertDetailWithState(alert, CardListState{ProjectID: alert.ProjectID}, false, "").Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = AlertDetailWithState(alert, CardListState{ProjectID: alert.ProjectID}, models.PublicationReviewOptions{}).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -532,7 +532,7 @@ func AlertDetail(alert models.Alert) templ.Component {
 	})
 }
 
-func AlertDetailWithState(alert models.Alert, state CardListState, canRecover bool, contentError string) templ.Component {
+func AlertDetailWithState(alert models.Alert, state CardListState, options models.PublicationReviewOptions) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -571,7 +571,7 @@ func AlertDetailWithState(alert models.Alert, state CardListState, canRecover bo
 			}
 		}
 		if alert.Publication != nil {
-			templ_7745c5c3_Err = publicationReview(alert, *alert.Publication, state, canRecover, contentError).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = publicationReview(alert, *alert.Publication, state, options).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1533,7 +1533,7 @@ func AlertBadge(count int) templ.Component {
 	})
 }
 
-func publicationReview(alert models.Alert, p models.AlertPublication, state CardListState, canRecover bool, contentError string) templ.Component {
+func publicationReview(alert models.Alert, p models.AlertPublication, state CardListState, options models.PublicationReviewOptions) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -1894,16 +1894,16 @@ func publicationReview(alert models.Alert, p models.AlertPublication, state Card
 				return templ_7745c5c3_Err
 			}
 		}
-		if alert.DecisionState == models.AlertDecisionPending || canRecover || alert.DecisionState == models.AlertDecisionApproved && alert.ProcessingState == models.AlertProcessingUnclaimed {
-			if contentError != "" && contentError != alert.ProcessingError {
+		if alert.DecisionState == models.AlertDecisionPending || options.CanRecover || alert.DecisionState == models.AlertDecisionApproved && alert.ProcessingState == models.AlertProcessingUnclaimed {
+			if options.ContentError != "" && options.ContentError != alert.ProcessingError {
 				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 147, "<p class=\"text-error\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var93 string
-				templ_7745c5c3_Var93, templ_7745c5c3_Err = templ.JoinStringErrs(contentError)
+				templ_7745c5c3_Var93, templ_7745c5c3_Err = templ.JoinStringErrs(options.ContentError)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/alerts.templ`, Line: 834, Col: 40}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/alerts.templ`, Line: 834, Col: 48}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var93))
 				if templ_7745c5c3_Err != nil {
@@ -1914,123 +1914,133 @@ func publicationReview(alert models.Alert, p models.AlertPublication, state Card
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 149, " <p>Approval queues this exact message for the next Approved Inbox run. A manual automation run also checks the inbox.</p><form method=\"post\" hx-post=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 149, " ")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			if !options.SourceInactive {
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 150, "<p>Approval queues this exact message for the next Approved Inbox run. A manual automation run also checks the inbox.</p>")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 151, " <form method=\"post\" hx-post=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var94 string
 			templ_7745c5c3_Var94, templ_7745c5c3_Err = templruntime.NewAttributeExpression(CardListActionURL("alerts", fmt.Sprintf("/alerts/%s/approve", alert.ID), state)).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/alerts.templ`, Line: 837, Col: 112}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/alerts.templ`, Line: 839, Col: 112}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var94)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 150, "\" hx-target=\"#alerts-content\" hx-select=\"#alerts-content\" hx-swap=\"outerHTML show:none\" class=\"flex flex-wrap gap-2\" hx-on::response-error=\"this.querySelector('[role=alert]').hidden=false\"><input type=\"hidden\" name=\"publication_revision\" value=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 152, "\" hx-target=\"#alerts-content\" hx-select=\"#alerts-content\" hx-swap=\"outerHTML show:none\" class=\"flex flex-wrap gap-2\" hx-on::response-error=\"this.querySelector('[role=alert]').hidden=false\"><input type=\"hidden\" name=\"publication_revision\" value=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var95 string
 			templ_7745c5c3_Var95, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.Revision).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/alerts.templ`, Line: 838, Col: 71}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/alerts.templ`, Line: 840, Col: 71}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var95)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 151, "\"> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 153, "\"> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if alert.ProcessingState == models.AlertProcessingUnclaimed {
-				if alert.DecisionState == models.AlertDecisionPending && contentError == "" {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 152, "<button name=\"publication_action\" value=\"approve\" class=\"max-w-full h-auto whitespace-normal break-words py-2 btn btn-success btn-sm\">Approve publication</button>")
+				if !options.SourceInactive && alert.DecisionState == models.AlertDecisionPending && options.ContentError == "" {
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 154, "<button name=\"publication_action\" value=\"approve\" class=\"max-w-full h-auto whitespace-normal break-words py-2 btn btn-success btn-sm\">Approve publication</button>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 153, " <button name=\"publication_action\" value=\"reject\" class=\"max-w-full h-auto whitespace-normal break-words py-2 btn btn-error btn-outline btn-sm\">Reject</button> ")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 155, " <button name=\"publication_action\" value=\"reject\" class=\"max-w-full h-auto whitespace-normal break-words py-2 btn btn-error btn-outline btn-sm\">Reject</button> ")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				if alert.DecisionState == models.AlertDecisionPending && alert.SourceTaskID != nil {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 154, "<button name=\"publication_action\" value=\"regenerate\" class=\"max-w-full h-auto whitespace-normal break-words py-2 btn btn-outline btn-sm\">Regenerate</button>")
+				if !options.SourceInactive && alert.DecisionState == models.AlertDecisionPending && alert.SourceTaskID != nil {
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 156, "<button name=\"publication_action\" value=\"regenerate\" class=\"max-w-full h-auto whitespace-normal break-words py-2 btn btn-outline btn-sm\">Regenerate</button>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
-			} else if canRecover && contentError == "" {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 155, "<button name=\"publication_action\" value=\"retry\" class=\"max-w-full h-auto whitespace-normal break-words py-2 btn btn-primary btn-sm\">Retry on next inbox run</button>")
+			} else if options.CanRecover && options.ContentError == "" {
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 157, "<button name=\"publication_action\" value=\"retry\" class=\"max-w-full h-auto whitespace-normal break-words py-2 btn btn-primary btn-sm\">Retry on next inbox run</button>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 156, "<p hidden role=\"alert\" class=\"text-error\">Could not complete the request. Refresh Alerts and check the draft, destination and source task.</p></form>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 158, "<p hidden role=\"alert\" class=\"text-error\">Could not complete the request. Refresh Alerts and check the draft, destination and source task.</p></form>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			if alert.ProcessingState == models.AlertProcessingUnclaimed || canRecover && contentError != "" {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 157, "<details data-publication-editor class=\"w-full min-w-0\" ontoggle=\"const approve=this.closest('[data-alert-detail-loaded]').querySelector('[value=approve]'); if(approve) approve.disabled=this.open\"><summary class=\"cursor-pointer font-medium\">Edit draft</summary><form method=\"post\" hx-post=\"")
+			if !options.SourceInactive && (alert.ProcessingState == models.AlertProcessingUnclaimed || options.CanRecover && options.ContentError != "") {
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 159, "<details data-publication-editor class=\"w-full min-w-0\" ontoggle=\"const approve=this.closest('[data-alert-detail-loaded]').querySelector('[value=approve]'); if(approve) approve.disabled=this.open\"><summary class=\"cursor-pointer font-medium\">Edit draft</summary><form method=\"post\" hx-post=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var96 string
 				templ_7745c5c3_Var96, templ_7745c5c3_Err = templruntime.NewAttributeExpression(CardListActionURL("alerts", fmt.Sprintf("/alerts/%s/approve", alert.ID), state)).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/alerts.templ`, Line: 855, Col: 114}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/alerts.templ`, Line: 857, Col: 114}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var96)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 158, "\" hx-target=\"#alerts-content\" hx-select=\"#alerts-content\" hx-swap=\"outerHTML show:none\" hx-on::response-error=\"this.querySelector('[role=alert]').hidden=false\"><input type=\"hidden\" name=\"publication_revision\" value=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 160, "\" hx-target=\"#alerts-content\" hx-select=\"#alerts-content\" hx-swap=\"outerHTML show:none\" hx-on::response-error=\"this.querySelector('[role=alert]').hidden=false\"><input type=\"hidden\" name=\"publication_revision\" value=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var97 string
 				templ_7745c5c3_Var97, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.Revision).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/alerts.templ`, Line: 856, Col: 73}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/alerts.templ`, Line: 858, Col: 73}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var97)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 159, "\"> <input type=\"hidden\" name=\"publication_action\" value=\"edit\"><p>Saving clears approval and requires fresh review.</p><label class=\"form-control\">Subject<input class=\"input input-bordered w-full\" name=\"subject\" maxlength=\"250\" value=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 161, "\"> <input type=\"hidden\" name=\"publication_action\" value=\"edit\"><p>Saving clears approval and requires fresh review.</p><label class=\"form-control\">Subject<input class=\"input input-bordered w-full\" name=\"subject\" maxlength=\"250\" value=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var98 string
 				templ_7745c5c3_Var98, templ_7745c5c3_Err = templruntime.NewAttributeExpression(p.Subject).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/alerts.templ`, Line: 859, Col: 132}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/alerts.templ`, Line: 861, Col: 132}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var98)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 160, "\"></label> <label class=\"form-control\">Message<textarea class=\"textarea textarea-bordered w-full\" rows=\"6\" maxlength=\"20000\" name=\"body\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 162, "\"></label> <label class=\"form-control\">Message<textarea class=\"textarea textarea-bordered w-full\" rows=\"6\" maxlength=\"20000\" name=\"body\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var99 string
 				templ_7745c5c3_Var99, templ_7745c5c3_Err = templ.JoinStringErrs(alert.Body)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/alerts.templ`, Line: 860, Col: 144}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/alerts.templ`, Line: 862, Col: 144}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var99))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 161, "</textarea></label> <button type=\"submit\" class=\"max-w-full h-auto whitespace-normal break-words py-2 btn btn-primary btn-sm mt-2\">Save for review</button><p hidden role=\"alert\" class=\"text-error\">Could not complete the request. Refresh Alerts and check the draft, destination and source task.</p></form></details>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 163, "</textarea></label> <button type=\"submit\" class=\"max-w-full h-auto whitespace-normal break-words py-2 btn btn-primary btn-sm mt-2\">Save for review</button><p hidden role=\"alert\" class=\"text-error\">Could not complete the request. Refresh Alerts and check the draft, destination and source task.</p></form></details>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 162, "</div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 164, "</div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

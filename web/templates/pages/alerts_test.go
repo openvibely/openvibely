@@ -483,7 +483,7 @@ func TestPublicationReviewRetryAfterInvalidation(t *testing.T) {
 	a := models.Alert{ID: "draft", DecisionState: models.AlertDecisionApproved, ProcessingState: models.AlertProcessingFailed, Claimant: attempt.ID, ProcessingError: attempt.Error, Publication: &models.AlertPublication{Attempts: []models.PublicationAttempt{attempt}}}
 	render := func() string {
 		var buf bytes.Buffer
-		if err := publicationReview(a, *a.Publication, CardListState{}, a.CanRetryPublication(), "").Render(context.Background(), &buf); err != nil {
+		if err := publicationReview(a, *a.Publication, CardListState{}, models.PublicationReviewOptions{CanRecover: a.CanRetryPublication()}).Render(context.Background(), &buf); err != nil {
 			t.Fatal(err)
 		}
 		return buf.String()
@@ -509,7 +509,7 @@ func TestPublicationReviewInvalidContentRequiresEdit(t *testing.T) {
 			a.ProcessingError = "Nothing was sent."
 		}
 		var buf bytes.Buffer
-		if err := AlertDetailWithState(a, CardListState{}, failed, problem).Render(t.Context(), &buf); err != nil {
+		if err := AlertDetailWithState(a, CardListState{}, models.PublicationReviewOptions{CanRecover: failed, ContentError: problem}).Render(t.Context(), &buf); err != nil {
 			t.Fatal(err)
 		}
 		html := buf.String()
