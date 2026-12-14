@@ -421,7 +421,7 @@ func (r *ChannelMessageRouter) resolveTarget(ctx context.Context, projectID, raw
 		}
 		return resolvedMessageTarget{}, fmt.Errorf("Invalid %s target %q; call send_message with action=list", platform, ref)
 	}
-	if err := models.ValidateChannelThreadID(platform, threadID); err != nil {
+	if err := models.ValidateChannelThreadID(platform, models.DefaultChannelTargetKind(platform), threadID); err != nil {
 		return resolvedMessageTarget{}, err
 	}
 	if platform == "discord" && ref == "channel" {
@@ -480,6 +480,10 @@ func (r *ChannelMessageRouter) resolveTarget(ctx context.Context, projectID, raw
 	return resolvedMessageTarget{Platform: platform, TargetKind: models.DefaultChannelTargetKind(platform), TargetID: ref, ThreadID: threadID}, nil
 }
 func (r *ChannelMessageRouter) dispatch(ctx context.Context, req SendMessageRequest, target resolvedMessageTarget) SendMessageResult {
+	// Saved home and named targets can predate thread validation.
+	if err := models.ValidateChannelThreadID(target.Platform, target.TargetKind, target.ThreadID); err != nil {
+		return beforeSendError(err.Error())
+	}
 	switch target.Platform {
 	case "slack":
 		if r.slack == nil {
@@ -501,7 +505,6 @@ func (r *ChannelMessageRouter) dispatch(ctx context.Context, req SendMessageRequ
 		if err != nil {
 			return beforeSendError("telegram chat id must be an integer")
 		}
-		// Home and named targets may predate topic validation.
 		threadID, err := models.ParseTelegramThreadID(target.ThreadID)
 		if err != nil {
 			return beforeSendError(err.Error())
@@ -676,9 +679,9 @@ func NormalizeOutboundChannelTarget(target models.ChannelTarget) (models.Channel
 	case "x":
 		target.TargetKind = "account"
 		target.TargetID = strings.ToLower(target.TargetID)
-		if target.ThreadID != "" {
-			return target, fmt.Errorf("X outbound targets do not support thread IDs")
-		}
+	}
+	if err := models.ValidateChannelThreadID(target.Platform, target.TargetKind, target.ThreadID); err != nil {
+		return target, err
 	}
 	if target.TargetID == "" {
 		return target, fmt.Errorf("Target ID is required")
@@ -698,9 +701,6 @@ func NormalizeOutboundChannelTarget(target models.ChannelTarget) (models.Channel
 	}
 	if !isNativeTarget(target.Platform, target.TargetID) {
 		return target, fmt.Errorf("Invalid %s target %q", target.Platform, target.TargetID)
-	}
-	if err := models.ValidateChannelThreadID(target.Platform, target.ThreadID); err != nil {
-		return target, err
 	}
 	return target, nil
 }

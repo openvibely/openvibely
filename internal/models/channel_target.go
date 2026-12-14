@@ -21,12 +21,25 @@ func DefaultChannelTargetKind(platform string) string {
 	}
 }
 
-func ValidateChannelThreadID(platform, threadID string) error {
-	if platform != "telegram" {
+// ValidateChannelThreadID rejects threads the selected delivery method cannot address.
+func ValidateChannelThreadID(platform, kind, threadID string) error {
+	if threadID == "" {
 		return nil
 	}
-	_, err := ParseTelegramThreadID(threadID)
-	return err
+	switch platform {
+	case "telegram":
+		_, err := ParseTelegramThreadID(threadID)
+		return err
+	case "slack", "discord":
+		if kind == "user" {
+			return errors.New(platform + " direct messages do not support thread IDs")
+		}
+	case "email":
+		return errors.New("email outbound targets do not support thread IDs")
+	case "x":
+		return errors.New("X outbound targets do not support thread IDs")
+	}
+	return nil
 }
 
 // ParseTelegramThreadID reserves zero for an omitted topic. An explicit
