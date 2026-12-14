@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -175,6 +176,41 @@ func TestLiveTasksParentDeletionDetachesOnlyDirectChildren(t *testing.T) {
 	require.Contains(t, patch.Tasks, child.ID)
 	require.Empty(t, patch.Tasks[child.ID].Parent)
 	require.Equal(t, int32(1), reads.lists.Load())
+}
+
+func TestLiveTasksDisablingChainRemovesBlockedChild(t *testing.T) {
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+	stores.Stores.Tasks = reads
+	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: b}), stores)
+	ctx := context.Background()
+	parent := createAutomationLiveBoardTask(t, ctx, tc.taskRepo, "default", "Parent", models.CategoryBacklog)
+	path := "/tasks/" + parent.ID + "/chain"
+	resp := tc.HTTP().Put(path).WithForm(url.Values{
+		"chain_enabled": {"true"}, "chain_trigger": {"on_completion"},
+		"chain_child_model": {"inherit"}, "chain_child_category": {"backlog"},
+	}).Execute()
+	require.Equal(t, http.StatusOK, resp.Code)
+	child, err := tc.taskRepo.FindBlockedChildByParent(ctx, parent.ID)
+	require.NoError(t, err)
+	require.NotNil(t, child)
+	_, next := watchTaskState(t, tc.handler, "default")
+	require.Contains(t, next().Tasks, child.ID)
+	before := reads.lists.Load()
+
+	resp = tc.HTTP().Put(path).WithForm(url.Values{"chain_enabled": {"false"}}).Execute()
+	require.Equal(t, http.StatusOK, resp.Code)
+	patch := next()
+	require.False(t, patch.Snapshot)
+	if len(patch.Removed) == 0 {
+		// The parent update can be delivered before the child deletion commits.
+		require.Contains(t, patch.Tasks, parent.ID)
+		patch = next()
+		require.False(t, patch.Snapshot)
+	}
+	require.Equal(t, []string{child.ID}, patch.Removed)
+	require.Equal(t, before, reads.lists.Load())
 }
 
 func TestLiveBoardDeleteSkipsBoardRead(t *testing.T) {
