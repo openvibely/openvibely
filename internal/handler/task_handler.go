@@ -2445,6 +2445,16 @@ func (h *Handler) activeLaneTaskMoves(ctx context.Context, taskIDs []string, enc
 	return moves, nil
 }
 
+func (h *Handler) taskMoveResponse(c echo.Context, projectID string) error {
+	if !isHTMX(c) {
+		return c.NoContent(http.StatusOK)
+	}
+	if liveTaskListRequest(c) {
+		return c.NoContent(http.StatusNoContent)
+	}
+	return h.renderTaskBoardRefresh(c, projectID, nil)
+}
+
 func (h *Handler) UpdateTaskCategory(c echo.Context) error {
 	taskID := c.Param("taskId")
 	category := models.TaskCategory(c.FormValue("category"))
@@ -2461,10 +2471,7 @@ func (h *Handler) UpdateTaskCategory(c echo.Context) error {
 		return taskActivationError(c, err)
 	}
 	applog.Infof("[handler] UpdateTaskCategory success task=%s -> %s", taskID, category)
-	if isHTMX(c) {
-		return h.renderTaskBoardRefresh(c, projectID, nil)
-	}
-	return c.NoContent(http.StatusOK)
+	return h.taskMoveResponse(c, projectID)
 }
 
 func (h *Handler) MoveCompletedActiveToCompleted(c echo.Context) error {
@@ -2481,10 +2488,7 @@ func (h *Handler) UpdateTaskStatus(c echo.Context) error {
 		return taskActivationError(c, err)
 	}
 	applog.Infof("[handler] UpdateTaskStatus success task=%s -> %s", taskID, status)
-	if isHTMX(c) {
-		return h.renderTaskBoardRefresh(c, projectID, nil)
-	}
-	return c.NoContent(http.StatusOK)
+	return h.taskMoveResponse(c, projectID)
 }
 
 func (h *Handler) BatchUpdateTaskCategory(c echo.Context) error {
@@ -2503,10 +2507,7 @@ func (h *Handler) BatchUpdateTaskCategory(c echo.Context) error {
 	if _, err := actBatchCategory(h, c.Request().Context(), args); err != nil {
 		return taskActivationError(c, err)
 	}
-	if isHTMX(c) {
-		return h.renderTaskBoardRefresh(c, args.ProjectID, nil)
-	}
-	return c.NoContent(http.StatusOK)
+	return h.taskMoveResponse(c, args.ProjectID)
 }
 
 func (h *Handler) DeleteAllCompletedTasks(c echo.Context) error {
@@ -2531,10 +2532,7 @@ func (h *Handler) ReorderTask(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	if isHTMX(c) {
-		return h.renderTaskBoardRefresh(c, projectID, nil)
-	}
-	return c.NoContent(http.StatusOK)
+	return h.taskMoveResponse(c, projectID)
 }
 
 func (h *Handler) ExecuteBacklogTasks(c echo.Context) error {

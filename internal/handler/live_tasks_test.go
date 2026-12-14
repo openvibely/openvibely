@@ -273,3 +273,62 @@ func TestLiveBoardCancelSkipsBoardRead(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveTaskMovesSkipBoardRead(t *testing.T) {
+	for _, target := range []string{"kanban-board", "task-list-groups"} {
+		for _, op := range []string{"category", "reorder", "batch-category", "status"} {
+			if target == "task-list-groups" && (op == "batch-category" || op == "status") {
+				continue
+			}
+			t.Run(target+"/"+op, func(t *testing.T) {
+				b := events.NewBroadcaster()
+				stores := teststores.New(t, teststores.WithBroadcaster(b))
+				reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+				stores.Stores.Tasks = reads
+				tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: b}), stores)
+				ctx := context.Background()
+				first := createAutomationLiveBoardTask(t, ctx, tc.taskRepo, "default", "First", models.CategoryBacklog)
+				category := models.CategoryBacklog
+				if op == "status" {
+					category = models.CategoryActive
+				}
+				moved := createAutomationLiveBoardTask(t, ctx, tc.taskRepo, "default", "Moved", category)
+				if op == "status" {
+					require.NoError(t, stores.Fixtures.SetTaskStatus(ctx, moved.ID, models.StatusRunning))
+				}
+				_, next := watchTaskState(t, tc.handler, "default")
+				require.Len(t, next().Tasks, 2)
+				before := reads.lists.Load()
+				path := "/tasks/" + moved.ID + "/" + op
+				form := url.Values{"category": {"completed"}}
+				switch op {
+				case "status":
+					form = url.Values{"status": {"pending"}}
+				case "reorder":
+					form = url.Values{"before_task_id": {first.ID}}
+				case "batch-category":
+					path = "/tasks/batch-category"
+					form.Set("task_ids", moved.ID+","+first.ID)
+					form.Set("project_id", "default")
+				}
+				req := httptest.NewRequest(http.MethodPatch, path+"?project_id=default", strings.NewReader(form.Encode()))
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				req.Header.Set("HX-Request", "true")
+				req.Header.Set("HX-Target", target)
+				req.Header.Set("X-OpenVibely-Live-Board", "1")
+				rec := httptest.NewRecorder()
+				tc.echo.ServeHTTP(rec, req)
+				require.Equal(t, http.StatusNoContent, rec.Code)
+				require.Empty(t, rec.Body.String())
+				patch := next()
+				require.False(t, patch.Snapshot)
+				if op == "status" {
+					require.Contains(t, patch.Tasks, moved.ID)
+				} else {
+					require.Contains(t, patch.Positions, moved.ID)
+				}
+				require.Equal(t, before, reads.lists.Load())
+			})
+		}
+	}
+}
