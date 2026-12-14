@@ -2462,6 +2462,10 @@ func (r *TaskRepo) detachedChildUpdates(ctx context.Context, tx sqlExecutor, id 
 		return nil, fmt.Errorf("listing children for task deletion: %w", err)
 	}
 	defer rows.Close()
+	return scanChildUpdates(rows)
+}
+
+func scanChildUpdates(rows *sql.Rows) ([]events.TaskEvent, error) {
 	var children []events.TaskEvent
 	for rows.Next() {
 		ev := events.TaskEvent{Type: events.TaskProjectionChanged}
@@ -2566,11 +2570,32 @@ func (r *TaskRepo) FindBlockedChildByParent(ctx context.Context, parentTaskID st
 
 // DeleteBlockedChildrenByParent removes all blocked child tasks for the given parent task ID.
 func (r *TaskRepo) DeleteBlockedChildrenByParent(ctx context.Context, parentTaskID string) error {
-	_, err := execTaskDeletion(ctx, r.db,
-		`DELETE FROM tasks WHERE parent_task_id = ? AND status = ?`,
-		parentTaskID, models.StatusBlocked)
+	const query = `DELETE FROM tasks WHERE parent_task_id = ? AND status = ?`
+	if r.broadcaster == nil {
+		_, err := execTaskDeletion(ctx, r.db, query, parentTaskID, models.StatusBlocked)
+		if err != nil {
+			return fmt.Errorf("deleting blocked children: %w", err)
+		}
+		return nil
+	}
+	var removed []events.TaskEvent
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		rows, err := tx.QueryContext(ctx, query+` RETURNING id, project_id`, parentTaskID, models.StatusBlocked)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		removed, err = scanChildUpdates(rows)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("deleting blocked children: %w", err)
+	}
+	if len(removed) > 0 {
+		requestDeletionCleanup(r.db)
+		for _, child := range removed {
+			r.broadcaster.Publish(child)
+		}
 	}
 	return nil
 }
