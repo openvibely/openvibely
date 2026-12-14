@@ -1347,7 +1347,7 @@ func automationDescribeModalFields(currentProjectID string, description string, 
 	})
 }
 
-func automationLiveNodeShape(node models.AutomationLiveNode) templ.Component {
+func automationLiveNodeShape(graph models.AutomationLiveGraph, node models.AutomationLiveNode) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -1578,7 +1578,7 @@ func automationLiveNodeShape(node models.AutomationLiveNode) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		if automationLiveNodeModelLabel(node) != "" {
+		if !livePublicationInboxNode(graph, node) && automationLiveNodeModelLabel(node) != "" {
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 107, "<small>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
@@ -2164,7 +2164,7 @@ func automationLiveContent(graph models.AutomationLiveGraph, currentProjectID st
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = automationLiveNodeShape(node).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = automationLiveNodeShape(graph, node).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2477,7 +2477,7 @@ type automationLiveCardField struct {
 	Value string
 }
 
-func automationLiveCardFields(node models.AutomationLiveNode) []automationLiveCardField {
+func automationLiveCardFields(graph models.AutomationLiveGraph, node models.AutomationLiveNode) []automationLiveCardField {
 	var config map[string]any
 	if json.Unmarshal([]byte(node.ConfigJSON), &config) != nil || len(config) == 0 {
 		return nil
@@ -2501,6 +2501,9 @@ func automationLiveCardFields(node models.AutomationLiveNode) []automationLiveCa
 		}
 		label := strings.Title(strings.ReplaceAll(key, "_", " "))
 		if key == "model_config_id" {
+			if livePublicationInboxNode(graph, node) {
+				continue
+			}
 			label = "Model"
 			value = automationLiveModelName(value, node.ModelLabel)
 		}
@@ -2625,7 +2628,7 @@ func automationLiveDetailsPanel(graph models.AutomationLiveGraph, currentProject
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				for _, field := range automationLiveCardFields(node) {
+				for _, field := range automationLiveCardFields(graph, node) {
 					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 177, "<div data-inspector-live-field=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
@@ -5384,7 +5387,7 @@ func AutomationBuilderContent(page models.AutomationBuilderPage, currentProjectI
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				if automationDraftNodeModelLabel(node, page.Capabilities.Models) != "" {
+				if !publicationInboxNode(page.Result.Candidate, node) && automationDraftNodeModelLabel(node, page.Capabilities.Models) != "" {
 					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 449, "<small>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
@@ -6873,6 +6876,21 @@ func publicationInboxNode(candidate models.AutomationDraftCandidate, node models
 	if node.Role == "native_inbox" {
 		for _, edge := range candidate.Edges {
 			if edge.From == node.Key && automationDraftNodeRole(candidate.Nodes, edge.To) == "publish_to_channel" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func livePublicationInboxNode(graph models.AutomationLiveGraph, node models.AutomationLiveNode) bool {
+	if node.Role != "native_inbox" {
+		return false
+	}
+	for _, edge := range graph.Edges {
+		if edge.SourceNodeID == node.ID {
+			_, target, ok := automationLiveEdgeNodes(graph.Nodes, edge.AutomationEdge)
+			if ok && target.Role == "publish_to_channel" {
 				return true
 			}
 		}

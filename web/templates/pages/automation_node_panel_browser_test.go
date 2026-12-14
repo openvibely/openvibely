@@ -265,6 +265,9 @@ func TestBrowserFunctional_AutomationPublicationDestination(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/edit?project_id="+project.ID, "publication-picker", func(b *composerFocusCDP) {
 		b.waitFor("builder ready", `String(document.readyState==='complete'&&typeof document.getElementById('automation-builder')?.hasUnsavedAutomationChanges==='function')`, "true")
+		if b.evaluate(`String(document.querySelector('[data-node-key="inbox"]').textContent.includes('Model:'))`) != "false" {
+			t.Fatal("native publication inbox unexpectedly displays a model label")
+		}
 		b.evaluate(`document.querySelector('[data-node-key="inbox"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
 		b.waitFor("inbox inspector", `String(!!document.querySelector('[data-automation-node-detail="inbox"] [data-inspector-property="name"]'))`, "true")
 		if b.evaluate(`String(!!document.querySelector('[data-automation-node-detail="inbox"] [data-inspector-property="model_config_id"], [name="node_inbox_model_config_id"]'))`) != "false" {

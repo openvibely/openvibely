@@ -429,11 +429,11 @@ templ automationDescribeModalFields(currentProjectID string, description string,
 	</form>
 }
 
-templ automationLiveNodeShape(node models.AutomationLiveNode) {
+templ automationLiveNodeShape(graph models.AutomationLiveGraph, node models.AutomationLiveNode) {
 	<g data-automation-live-node={ node.ID } data-node-key={ node.NodeKey } tabindex="0" role="button" aria-label={ automationLiveNodeAria(node) + ", open details" } class="automation-graph-focus cursor-pointer" transform={ fmt.Sprintf("translate(%.0f %.0f)", automationGraphLayoutX(node.PositionX), automationGraphLayoutY(node.PositionY)) }>
 		<rect width={ fmt.Sprintf("%.0f", automationGraphNodeWidth) } height={ fmt.Sprintf("%.0f", automationGraphNodeHeight) } rx="12" class={ automationLiveNodeClass(node.DisplayState) } data-ov-tooltip="Click to view node details" stroke-width="3"></rect>
 		<foreignObject x="0" y="0" width={ fmt.Sprintf("%.0f", automationGraphNodeWidth) } height={ fmt.Sprintf("%.0f", automationGraphNodeHeight) } class="pointer-events-none"><div xmlns="http://www.w3.org/1999/xhtml" class="automation-node-content"><strong>{ node.Name }</strong><span class={ automationStateTextClass(node.DisplayState) }>{ automationStateLabel(node.DisplayState) }</span>
-			if automationLiveNodeModelLabel(node) != "" {
+			if !livePublicationInboxNode(graph, node) && automationLiveNodeModelLabel(node) != "" {
 				<small>{ automationLiveNodeModelLabel(node) }</small>
 			} else {
 				<small>{ automationNodeCountLabel(node.Counts) }</small>
@@ -565,7 +565,7 @@ templ automationLiveContent(graph models.AutomationLiveGraph, currentProjectID s
 					}
                     for _, node := range graph.Nodes {
                         <g data-automation-node-hit>
-                            @automationLiveNodeShape(node)
+                            @automationLiveNodeShape(graph, node)
                         </g>
                     }
 					</svg>
@@ -953,8 +953,7 @@ func automationNodeCountLabel(c models.AutomationNodeCounts) string { values := 
 func automationLiveNodeAria(node models.AutomationLiveNode) string { return node.Name + ", " + automationStateLabel(node.DisplayState) + ", " + automationNodeCountLabel(node.Counts) }
 
 type automationLiveCardField struct { Key string; Label string; Value string }
-
-func automationLiveCardFields(node models.AutomationLiveNode) []automationLiveCardField {
+func automationLiveCardFields(graph models.AutomationLiveGraph, node models.AutomationLiveNode) []automationLiveCardField {
 	var config map[string]any
 	if json.Unmarshal([]byte(node.ConfigJSON), &config) != nil || len(config) == 0 { return nil }
 	keys := make([]string, 0, len(config))
@@ -969,6 +968,7 @@ func automationLiveCardFields(node models.AutomationLiveNode) []automationLiveCa
 		}
 		label := strings.Title(strings.ReplaceAll(key, "_", " "))
 		if key == "model_config_id" {
+			if livePublicationInboxNode(graph, node) { continue }
 			label = "Model"
 			value = automationLiveModelName(value, node.ModelLabel)
 		}
@@ -998,7 +998,7 @@ templ automationLiveDetailsPanel(graph models.AutomationLiveGraph, currentProjec
                         <a class="btn btn-outline btn-sm mb-4" href={ templ.URL(taskURL) } hx-get={ taskURL } hx-target="#main-content" hx-push-url="true" onclick="event.preventDefault(); event.stopImmediatePropagation(); window.openVibelyNavigate(this.getAttribute('href')); return false;" data-automation-node-task>Open task</a>
                     }
 					<dl class="grid grid-cols-1 gap-3 text-sm">
-						for _, field := range automationLiveCardFields(node) {
+						for _, field := range automationLiveCardFields(graph, node) {
 							<div data-inspector-live-field={ field.Key }><dt class="text-xs font-medium text-base-content/55">{ field.Label }</dt><dd class="mt-1 whitespace-pre-wrap break-words">{ field.Value }</dd></div>
 						}
 					</dl>
@@ -1360,7 +1360,7 @@ templ AutomationBuilderContent(page models.AutomationBuilderPage, currentProject
 								<g class="automation-draft-node automation-graph-focus cursor-grab active:cursor-grabbing" data-node-key={ node.Key } data-node-x={ fmt.Sprintf("%.0f", node.Position.X) } data-node-y={ fmt.Sprintf("%.0f", node.Position.Y) } data-default-x={ fmt.Sprintf("%.0f", automationDraftDefaultX(page.NodePalette, node.Key)) } data-default-y={ fmt.Sprintf("%.0f", automationDraftDefaultY(page.NodePalette, node.Key)) } transform={ fmt.Sprintf("translate(%.0f %.0f)", node.Position.X, node.Position.Y) } tabindex="0" role="group" aria-label={ node.Name + ", " + string(node.Type) + ", use Enter to open details or arrow keys to move" }>
 									<rect width={ fmt.Sprintf("%.0f", automationGraphNodeWidth) } height={ fmt.Sprintf("%.0f", automationGraphNodeHeight) } rx="12" class="automation-graph-node automation-graph-node--idle" data-ov-tooltip="Click to edit node details" stroke-width="2"></rect>
 										<foreignObject x="0" y="0" width={ fmt.Sprintf("%.0f", automationGraphNodeWidth) } height={ fmt.Sprintf("%.0f", automationGraphNodeHeight) } class="pointer-events-none"><div xmlns="http://www.w3.org/1999/xhtml" class="automation-node-content"><strong>{ node.Name }</strong><span>{ automationNodeTypeLabel(node.Type) }</span>
-											if automationDraftNodeModelLabel(node, page.Capabilities.Models) != "" {
+											if !publicationInboxNode(page.Result.Candidate, node) && automationDraftNodeModelLabel(node, page.Capabilities.Models) != "" {
 												<small>{ automationDraftNodeModelLabel(node, page.Capabilities.Models) }</small>
 											}
 										</div></foreignObject>									<circle cx="0" cy={ fmt.Sprintf("%.0f", automationGraphNodeHeight/2) } r="9" class="automation-connect-handle automation-connect-handle--input" data-connect-port={ node.Key } data-port-side="left" data-port-kind="input" tabindex="0" role="button" aria-label={ "Input for " + node.Name }></circle>
@@ -2780,6 +2780,21 @@ func publicationInboxNode(candidate models.AutomationDraftCandidate, node models
     if node.Role == "native_inbox" {
         for _, edge := range candidate.Edges {
             if edge.From == node.Key && automationDraftNodeRole(candidate.Nodes, edge.To) == "publish_to_channel" {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+func livePublicationInboxNode(graph models.AutomationLiveGraph, node models.AutomationLiveNode) bool {
+    if node.Role != "native_inbox" {
+        return false
+    }
+    for _, edge := range graph.Edges {
+        if edge.SourceNodeID == node.ID {
+            _, target, ok := automationLiveEdgeNodes(graph.Nodes, edge.AutomationEdge)
+            if ok && target.Role == "publish_to_channel" {
                 return true
             }
         }
