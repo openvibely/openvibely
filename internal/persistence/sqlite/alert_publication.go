@@ -162,7 +162,7 @@ func loadPublicationAccount(ctx context.Context, c sqlExecutor, p *models.AlertP
 	t := p.Target
 	rows, err := c.QueryContext(ctx, `SELECT key,value FROM app_settings
         WHERE substr(key,1,length(?)+1)=? || '_' AND (key GLOB '*token*' OR key GLOB '*secret*' OR key GLOB '*account*'
-        OR key GLOB '*configuration_id' OR key GLOB '*address' OR key GLOB '*smtp*' OR key GLOB '*provider'
+        OR key GLOB '*address' OR key GLOB '*smtp*' OR key GLOB '*provider'
         OR key GLOB '*bot_user_id' OR key GLOB '*team_id' OR key GLOB '*client_id' OR key GLOB '*api_key' OR key GLOB '*consumer_key') ORDER BY key`, t.Platform, t.Platform)
 	if err != nil {
 		return err
@@ -175,10 +175,9 @@ func loadPublicationAccount(ctx context.Context, c sqlExecutor, p *models.AlertP
 		if err := rows.Scan(&key, &value); err != nil {
 			return err
 		}
-		// Save generations and Slack's Socket Mode and OAuth setup credentials
-		// do not identify the sending bot.
+		// Slack's Socket Mode and OAuth setup credentials do not identify the sending bot.
 		switch key {
-		case t.Platform + "_configuration_id", "slack_app_token", "slack_client_id", "slack_client_secret":
+		case "slack_app_token", "slack_client_id", "slack_client_secret":
 			continue
 		}
 		fmt.Fprintf(hash, "%q=%q\n", key, value)
@@ -295,7 +294,6 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 			if err := validatePublicationText(body, subject); err != nil {
 				return err
 			}
-			p.Account = "" // A new review always uses the current fingerprint format.
 			if err := loadPublicationTarget(ctx, c, a, p); err != nil {
 				return err
 			}
