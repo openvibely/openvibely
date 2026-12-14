@@ -4258,7 +4258,7 @@ func TestAllProjectsAutomationRunToastPreservesWorkspace(t *testing.T) {
 }
 
 func TestAutomationPublicationBuilderAndHumanReview(t *testing.T) {
-	for _, change := range []string{"delete", "replace", "recipient", "account", "unchanged", "paused", "missing-target"} {
+	for _, change := range []string{"delete", "replace", "recipient", "account", "unchanged", "paused", "missing-target", "removed-match", "changed-fixed"} {
 		t.Run(change, func(t *testing.T) { testPublicationReviewLifecycle(t, change) })
 	}
 }
@@ -4286,7 +4286,12 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 	require.Contains(t, opened.Body.String(), target.TargetID)
 	for _, node := range candidate.Nodes {
 		if node.Role == "publish_to_channel" {
-			node.Config["destination"] = target.ID
+			if change == "removed-match" {
+				node.Config["destination_mode"] = "matching"
+				delete(node.Config, "destination")
+			} else {
+				node.Config["destination"] = target.ID
+			}
 		}
 	}
 	saved, err := compiler.Save(ctx, service.AutomationSaveRequest{ProjectID: project.ID, Source: "manual", CreatedVia: "web", Candidate: candidate})
@@ -4306,7 +4311,7 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 	require.NotEmpty(t, taskID)
 	source := service.WithAutomationContext(ctx, models.AutomationContext{ProjectID: project.ID, Bindings: []models.AutomationBinding{{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: nodeID}}})
 	runtime := service.BuildAlertRuntimeActionHandlers(service.AlertRuntimeOptions{ProjectID: project.ID, CallerTaskID: taskID, AlertSvc: tc.handler.alertSvc})
-	result, err := runtime["create_notification"](source, json.RawMessage(`{"type":"publication","title":"Review","body":"Original","message":"Private context"}`))
+	result, err := runtime["create_notification"](source, json.RawMessage(`{"type":"publication","title":"Review","body":"Original","message":"Private context","metadata":{"platform":"email","target_kind":"email","target_id":"newsletter@example.org","thread_id":""}}`))
 	require.NoError(t, err)
 	var created struct {
 		Notification models.Alert `json:"notification"`
@@ -4336,6 +4341,33 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 		for _, op := range []string{"approve", "edit", "regenerate"} {
 			require.NotContains(t, html, `value="`+op+`"`)
 		}
+	}
+	if change == "removed-match" {
+		require.NoError(t, tc.stores.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, nil))
+		html := reviewHTML()
+		require.NotContains(t, html, `value="approve"`)
+		require.NotContains(t, html, `data-publication-editor`)
+		require.Contains(t, html, `value="regenerate"`)
+		require.Contains(t, html, `value="reject"`)
+		require.Equal(t, http.StatusConflict, post("approve", current.Publication.Revision))
+		require.Equal(t, http.StatusConflict, post("edit", current.Publication.Revision))
+		require.Equal(t, http.StatusOK, post("reject", current.Publication.Revision))
+		return
+	}
+	if change == "changed-fixed" {
+		target.TargetID = "updated@example.org"
+		require.NoError(t, tc.stores.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, []models.ChannelTarget{target}))
+		html := reviewHTML()
+		require.NotContains(t, html, `value="approve"`)
+		require.Contains(t, html, `data-publication-editor`)
+		require.Contains(t, html, `value="reject"`)
+		require.Equal(t, http.StatusConflict, post("approve", current.Publication.Revision))
+		require.Equal(t, http.StatusOK, post("edit", current.Publication.Revision))
+		require.Equal(t, http.StatusConflict, post("approve", current.Publication.Revision))
+		html = reviewHTML()
+		require.Contains(t, html, target.TargetID)
+		require.Contains(t, html, `value="approve"`)
+		return
 	}
 	if change == "missing-target" {
 		require.NoError(t, tc.stores.ChannelTargets.ReplaceProjectTargets(ctx, project.ID, nil))

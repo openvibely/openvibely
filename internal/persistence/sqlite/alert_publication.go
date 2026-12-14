@@ -549,20 +549,21 @@ func publicationSourceActive(ctx context.Context, c sqlExecutor, project string,
 	return active, err
 }
 
-func (r *AlertRepo) PublicationSourceActive(ctx context.Context, a *models.Alert) bool {
-	_, _, _, err := publicationDestination(ctx, r.db, a.ProjectID, a.Publication)
-	return err == nil
-}
-
-// PublicationReviewCurrent checks the displayed review against a consistent
-// snapshot of the automation, destination and account. Retry rechecks on write.
-func (r *AlertRepo) PublicationReviewCurrent(ctx context.Context, a *models.Alert) bool {
+// PublicationReviewAvailability mirrors the write checks in a single snapshot.
+// A new draft can use a changed fixed recipient, but approval requires the
+// exact reviewed revision. Matching can regenerate even without a current match.
+func (r *AlertRepo) PublicationReviewAvailability(ctx context.Context, a *models.Alert) (sourceActive, editable, current bool) {
 	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return false
+		return false, false, false
 	}
 	defer tx.Rollback()
-	return publicationCurrent(ctx, tx, a)
+	fresh := *a.Publication
+	if err := loadPublicationTarget(ctx, tx, a, &fresh); err != nil {
+		_, _, _, sourceErr := publicationDestination(ctx, tx, a.ProjectID, a.Publication)
+		return sourceErr == nil, false, false
+	}
+	return true, true, publicationRevisionMatches(a.Body, a.Publication, &fresh)
 }
 
 // Recheck after claim commit and the router's access checks. Never hold a

@@ -23,8 +23,7 @@ type publicationStore interface {
 	ReconcileExpiredPublications(context.Context, time.Time) ([]*models.Alert, error)
 	ReadyPublications(context.Context, string, models.AutomationBinding) ([]string, error)
 	BeginPublication(context.Context, string, string, models.AutomationBinding) (*models.Alert, error)
-	PublicationSourceActive(context.Context, *models.Alert) bool
-	PublicationReviewCurrent(context.Context, *models.Alert) bool
+	PublicationReviewAvailability(context.Context, *models.Alert) (sourceActive, editable, current bool)
 	PublicationStillCurrent(context.Context, *models.Alert) bool
 	FinishPublication(context.Context, string, string, string, string, string, bool) error
 }
@@ -46,14 +45,19 @@ func (s *AlertService) PublicationReviewOptions(ctx context.Context, a *models.A
 	if a == nil || a.Publication == nil {
 		return options
 	}
-	if a.ProcessingState == models.AlertProcessingUnclaimed {
-		store, err := s.publications()
-		options.SourceInactive = err != nil || !store.PublicationSourceActive(ctx, a)
-	} else if a.CanRetryPublication() {
-		store, err := s.publications()
-		options.CanRecover = err == nil && store.PublicationReviewCurrent(ctx, a)
+	unclaimed := a.ProcessingState == models.AlertProcessingUnclaimed
+	if !unclaimed && !a.CanRetryPublication() {
+		return options
 	}
-	if options.CanRecover || a.ProcessingState == models.AlertProcessingUnclaimed {
+	var active, editable, current bool
+	if store, err := s.publications(); err == nil {
+		active, editable, current = store.PublicationReviewAvailability(ctx, a)
+	}
+	options.SourceInactive = !active
+	options.TargetUnavailable = !editable
+	options.ReviewStale = !current
+	options.CanRecover = !unclaimed && current
+	if options.CanRecover || unclaimed {
 		options.ContentError = outboundContentError(a.Publication.Target.Platform, a.Body)
 	}
 	return options
