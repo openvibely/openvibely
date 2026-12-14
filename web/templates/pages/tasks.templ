@@ -249,6 +249,10 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
                         if (backgroundRefreshXHR) { backgroundRefreshXHR.abort(); backgroundRefreshXHR = null; }
                         projectID = next;
                         tasksPage.setAttribute('data-project-id', next);
+                        // Live regrouping keeps the columns mounted. Batch actions and drops read their scope here.
+                        tasksPage.querySelectorAll('#kanban-board [data-kanban-category], #kanban-board [data-drop-type]').forEach(function(element) {
+                            element.dataset.projectId = next;
+                        });
                         backgroundRefreshPath = '/tasks?project_id=' + encodeURIComponent(next) + '&refresh_source=sse';
                         tasksPage.closest('[data-tasks-view]').querySelectorAll('[href], [hx-get], [hx-post]').forEach(function(element) {
                             ['href', 'hx-get', 'hx-post'].forEach(function(attr) {
