@@ -113,6 +113,22 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 			e.DELETE("/tasks/:taskId", tc.handler.DeleteTask)
 			mux.Handle("/tasks/"+cancelled.ID, e)
 			mux.Handle("/tasks/"+sidebarTask.ID, e)
+			var optionLoads atomic.Int32
+			mux.HandleFunc("/tasks/"+failed.ID+"/card/merge-options", func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprintf(w, `<li data-options-load="%d"><button>Create PR</button></li>`, optionLoads.Add(1))
+			})
+			mux.HandleFunc("/rename-view", func(w http.ResponseWriter, r *http.Request) {
+				task, err := tc.taskRepo.GetByID(ctx, failed.ID)
+				if err == nil {
+					task.Title = "Renamed with menu open"
+					err = tc.taskRepo.Update(ctx, task)
+				}
+				if err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
+				w.WriteHeader(204)
+			})
 			mux.HandleFunc("/merge-view", func(w http.ResponseWriter, r *http.Request) {
 				if err := stores.Fixtures.SetTaskStatus(ctx, failed.ID, models.StatusCompleted); err != nil {
 					http.Error(w, err.Error(), 500)
@@ -538,6 +554,12 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       row().dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:90, clientY:120}));
       const menu = document.querySelector('[data-task-list-context-menu]');
       await waitFor(() => menu?.dataset.kanbanMenuOpen === 'true' && menu.querySelector('a[hx-get*="tab=details"]'), 'merged task menu');
+      await waitFor(() => menu.querySelector('[data-options-load]'), 'initial Git actions');
+      const initialLoad = menu.querySelector('[data-options-load]').dataset.optionsLoad;
+      await fetch('/rename-view', {method:'POST'});
+      await waitFor(() => row()?.textContent.includes('Renamed with menu open'), 'live sidebar rename');
+      await waitFor(() => menu.dataset.kanbanMenuOpen === 'true' &&
+          Number(menu.querySelector('[data-options-load]')?.dataset.optionsLoad) > Number(initialLoad), 'reload Git actions in open menu');
       const mergedSequence = store.sequence;
       await fetch('/follow-up-view', {method:'POST'});
       await waitFor(() => icon() === 'running' && store.sequence > mergedSequence, 'follow-up after merge');

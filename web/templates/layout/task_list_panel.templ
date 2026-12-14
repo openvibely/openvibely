@@ -1360,6 +1360,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                     menu.replaceChildren(contextRow.nextElementSibling.content.cloneNode(true));
                     scopeTaskMenuLinks(menu);
                     htmx.process(menu);
+                    window.loadTaskCardMergeOptions(contextMenu, contextMenu.querySelector('[data-kanban-menu-trigger]'));
                 }
             }
             window.addEventListener('live-task-state', renderLiveList);
