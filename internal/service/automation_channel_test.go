@@ -10,6 +10,7 @@ import (
 
 	llmcontracts "github.com/openvibely/openvibely/internal/llm/contracts"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/testutil/automationfixture"
 	"github.com/openvibely/openvibely/internal/testutil/storefixture"
 	"github.com/stretchr/testify/require"
@@ -529,8 +530,9 @@ func TestPublicationGenerationAndToolBoundaries(t *testing.T) {
 }
 
 func TestPublicationTaskRegeneration(t *testing.T) {
-	for _, scenario := range []string{"queue failure", "approved queue failure", "success"} {
+	for _, scenario := range []string{"queue failure", "approved queue failure", "success", "success with prior execution"} {
 		t.Run(scenario, func(t *testing.T) {
+			success := strings.HasPrefix(scenario, "success")
 			h := newAutomationSaveStoreHarness(t, "Regenerate draft")
 			ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
 			project := h.project.ID
@@ -543,7 +545,23 @@ func TestPublicationTaskRegeneration(t *testing.T) {
 			require.NoError(t, err)
 			d := saved.Definition
 			id := automationResourceID(t, d, "draft", "task")
-			src := WithAutomationContext(ctx, models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: automationNodeByKey(t, d, "draft").ID}}})
+			// The initial scheduled parent finished before the drafting task ran.
+			parentID := automationResourceID(t, d, "schedule", "task")
+			require.NoError(t, h.taskRepo.UpdateStatus(ctx, parentID, models.StatusCompleted))
+			require.NoError(t, h.taskRepo.UpdateStatus(ctx, id, models.StatusCompleted))
+			producer := models.AutomationBinding{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: automationNodeByKey(t, d, "draft").ID}
+			ac := models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{producer}}
+			if scenario == "success with prior execution" {
+				item, _, err := h.automationRepo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
+					Context: ac, Binding: producer, ActivityKey: "execution:prior:run", ActivityType: "task_execution", ActivityStatus: models.AutomationActivityCompleted,
+					Resources:   []models.AutomationActivityResource{{ResourceType: "task", ResourceID: id}},
+					WorkItemKey: "execution:prior:root", WorkItemKind: "task_execution", WorkItemTitle: "Prior draft",
+					EventKey: "execution:prior:entered", ToNodeID: producer.NodeID, Transition: models.AutomationTransitionEntered,
+				})
+				require.NoError(t, err)
+				ac.Bindings[0].WorkItemID = item.ID
+			}
+			src := WithAutomationContext(ctx, ac)
 			alerts := NewAlertService(h.stores.Alerts, nil)
 			worker := NewWorkerService(nil, 1, h.stores.Projects)
 			worker.SetTaskRepo(h.taskRepo)
@@ -551,20 +569,20 @@ func TestPublicationTaskRegeneration(t *testing.T) {
 			a, err := alerts.CreateActionable(src, &models.Alert{ProjectID: project, SourceTaskID: &id, Title: "Draft", Body: "original"})
 			require.NoError(t, err)
 			rev := a.Publication.Revision
-			if scenario == "approved queue failure" {
+			if scenario == "approved queue failure" || scenario == "success with prior execution" {
 				require.NoError(t, alerts.ReviewPublication(ctx, project, a.ID, rev, "approve", "", ""))
 			}
 			before, err := alerts.GetByID(ctx, project, a.ID)
 			require.NoError(t, err)
 			task, err := h.taskRepo.GetByID(ctx, id)
 			require.NoError(t, err)
-			if scenario != "success" {
+			if !success {
 				require.NoError(t, h.stores.Fixtures.FailExecutionCreation(ctx))
 			}
 			regen := func() error { return tasks.RegeneratePublication(ctx, alerts, a, rev) }
 			require.Error(t, tasks.RegeneratePublication(ctx, alerts, a, "stale"))
 			err = regen()
-			if scenario == "success" {
+			if success {
 				require.NoError(t, err)
 				require.Error(t, regen())
 			} else {
@@ -574,7 +592,7 @@ func TestPublicationTaskRegeneration(t *testing.T) {
 			require.NoError(t, err)
 			queue, err := h.taskRepo.ListReservedActiveLaneAdmissions(ctx)
 			require.NoError(t, err)
-			if scenario != "success" {
+			if !success {
 				require.Equal(t, before.DecisionState, current.DecisionState)
 				require.Equal(t, before.Publication, current.Publication)
 				require.Equal(t, before.Body, current.Body)
@@ -593,6 +611,40 @@ func TestPublicationTaskRegeneration(t *testing.T) {
 			require.Len(t, worker.Submitted(), 1)
 			require.Equal(t, id, (<-worker.Submitted()).ID)
 			require.Equal(t, queue[0].ExecutionID, worker.reserved[id])
+
+			repairs, err := h.automationRepo.ListExecutionProjectionRepairs(ctx, 100)
+			require.NoError(t, err)
+			require.Empty(t, repairs, "a pending activity is correct for a queued execution")
+
+			// Claim from the durable reservation, as a worker would after restart.
+			claim, admitted, err := h.taskRepo.ClaimReservedTaskForDispatch(ctx, id, queue[0].ExecutionID)
+			require.NoError(t, err)
+			require.True(t, admitted)
+			next := withAutomationExecution(WithAutomationContext(ctx, claim.AutomationContext), id, queue[0].ExecutionID)
+			handlers := BuildAlertRuntimeActionHandlers(AlertRuntimeOptions{ProjectID: project, CallerTaskID: id, AlertSvc: alerts})
+			_, err = handlers["create_notification"](next, json.RawMessage(`{"type":"publication","title":"Replacement","body":"Updated draft"}`))
+			require.NoError(t, err)
+			require.Len(t, claim.AutomationContext.Bindings, 1)
+			binding := claim.AutomationContext.Bindings[0]
+			require.NotEmpty(t, binding.WorkItemID)
+			require.NotEqual(t, ac.Bindings[0].WorkItemID, binding.WorkItemID)
+			require.Equal(t, producer.NodeID, binding.NodeID)
+			require.Equal(t, d.Version.ID, binding.VersionID)
+			drafts, err := alerts.ListByProject(ctx, project, 10)
+			require.NoError(t, err)
+			require.Len(t, drafts, 2)
+			for _, draft := range drafts {
+				if draft.ID == a.ID {
+					require.Equal(t, models.AlertDecisionRejected, draft.DecisionState)
+					continue
+				}
+				require.Equal(t, "Updated draft", draft.Body)
+				require.Equal(t, models.AlertDecisionPending, draft.DecisionState)
+				require.NotNil(t, draft.Publication)
+				require.Empty(t, draft.Publication.ApprovedBy)
+				require.Equal(t, d.Version.ID, draft.Publication.VersionID)
+				require.Equal(t, target.ID, draft.Publication.Target.ID)
+			}
 		})
 	}
 }

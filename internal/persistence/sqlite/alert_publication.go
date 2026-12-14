@@ -358,6 +358,20 @@ func regeneratePublication(ctx context.Context, c *sql.Conn, a *models.Alert, re
 		if len(admissions) != 1 || admissions[0].ExecutionID == "" {
 			return persistence.ErrAutomationTaskBusy
 		}
+		// Pin this execution to the producer before rejecting the old draft. The
+		// worker promotes this same task_execution activity when the run starts.
+		key := "execution:" + admissions[0].ExecutionID
+		binding := models.AutomationBinding{AutomationID: p.AutomationID, VersionID: p.VersionID, NodeID: input.triggerNodeID}
+		_, _, err = recordProjectionEventWithExecutor(ctx, c, persistence.AutomationProjectionEvent{
+			Context: models.AutomationContext{ProjectID: a.ProjectID}, Binding: binding,
+			WorkItemKey: key + ":root", WorkItemKind: "task_execution", WorkItemTitle: admissions[0].Task.Title,
+			ActivityKey: key + ":run", ActivityType: "task_execution", ActivityStatus: models.AutomationActivityPending,
+			Resources: []models.AutomationActivityResource{{ResourceType: "execution", ResourceID: admissions[0].ExecutionID}},
+			EventKey:  key + ":entered", ToNodeID: binding.NodeID, Transition: models.AutomationTransitionEntered,
+		})
+		if err != nil {
+			return err
+		}
 		*reservation = admissions[0]
 		return nil
 	}

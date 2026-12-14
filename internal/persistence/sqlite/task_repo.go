@@ -1842,7 +1842,13 @@ func (r *TaskRepo) ClaimReservedTaskForDispatch(ctx context.Context, id, executi
 		}
 		return &persistence.TaskDispatchClaim{Task: *task}, false, nil
 	}
-	automationContext, err := contextForTaskWithExecutor(ctx, conn, task.ProjectID, task.ID)
+	// A regenerated draft already has an execution-specific producer. Task
+	// history also includes previous notifications, which cannot authorize it.
+	automationContext, err := contextForExecutionWithExecutor(ctx, conn, task.ProjectID, executionID)
+	pinned := len(automationContext.Bindings) != 0
+	if err == nil && !pinned {
+		automationContext, err = contextForTaskWithExecutor(ctx, conn, task.ProjectID, task.ID)
+	}
 	if err != nil {
 		return nil, false, fmt.Errorf("loading preclaimed task Automation context: %w", err)
 	}
@@ -1861,7 +1867,11 @@ func (r *TaskRepo) ClaimReservedTaskForDispatch(ctx context.Context, id, executi
 		err := conn.QueryRowContext(ctx, `SELECT lifecycle_state FROM automations
 			WHERE project_id = ? AND id = ? AND published_version_id = ?`, task.ProjectID, binding.AutomationID, binding.VersionID).Scan(&lifecycle)
 		if errors.Is(err, sql.ErrNoRows) {
-			continue
+			if !pinned {
+				continue
+			}
+			// A replaced definition cannot authorize this reserved execution.
+			lifecycle, err = models.AutomationArchived, nil
 		}
 		if err != nil {
 			return nil, false, fmt.Errorf("loading preclaimed Automation lifecycle: %w", err)
