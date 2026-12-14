@@ -2817,7 +2817,9 @@ func (h *Handler) SetBacklogSort(c echo.Context) error {
 	setTaskSortCookie(c, backlogSortCookieName, sortBy)
 	applog.Infof("[handler] SetBacklogSort cookie set: %s", sortBy)
 
-	// Return the full kanban board with the new sort order
+	if liveTaskListRequest(c) {
+		return c.NoContent(http.StatusNoContent)
+	}
 	if isHTMX(c) {
 		return h.renderTaskBoardRefresh(c, projectID, func(sortPrefs *taskSortPreferences) {
 			sortPrefs.Backlog = sortBy
@@ -2840,6 +2842,9 @@ func (h *Handler) SetCompletedSort(c echo.Context) error {
 	setTaskSortCookie(c, completedSortCookieName, sortBy)
 	applog.Infof("[handler] SetCompletedSort cookie set: %s", sortBy)
 
+	if liveTaskListRequest(c) {
+		return c.NoContent(http.StatusNoContent)
+	}
 	if isHTMX(c) {
 		return h.renderTaskBoardRefresh(c, projectID, func(sortPrefs *taskSortPreferences) {
 			sortPrefs.Completed = sortBy

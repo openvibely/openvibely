@@ -108,6 +108,10 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 			mux.HandleFunc("/tasks/sidebar", muxSidebar)
 			e.PATCH("/tasks/batch-category", tc.handler.BatchUpdateTaskCategory)
 			mux.Handle("/tasks/batch-category", e)
+			e.POST("/tasks/backlog/sort", tc.handler.SetBacklogSort)
+			e.POST("/tasks/completed/sort", tc.handler.SetCompletedSort)
+			mux.Handle("/tasks/backlog/sort", e)
+			mux.Handle("/tasks/completed/sort", e)
 			e.POST("/tasks/:taskId/cancel", tc.handler.CancelTask)
 			mux.Handle("/tasks/"+failed.ID+"/cancel", e)
 			e.DELETE("/tasks/:taskId", tc.handler.DeleteTask)
@@ -491,6 +495,10 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
   var NativeWebSocket = window.WebSocket;
   window._taskBoardNamedFrames = 0;
   window.WebSocket = class extends NativeWebSocket {
+    send(data) {
+      if (JSON.parse(data).op === 'refresh_tasks') this.refreshes = (this.refreshes || 0) + 1;
+      super.send(data);
+    }
     constructor(url, protocols) {
       super(url, protocols);
       window.boardSocket = this;
@@ -527,6 +535,30 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       const originalCard = backlog.querySelector('[data-task-id]');
       const originalRow = document.querySelector('[data-task-list-row]');
       if (!originalRow || !originalCard) fail('missing sidebar or board snapshot');
+      const sortBoard = async (zone, choice) => {
+        const board = document.getElementById('kanban-board');
+        const epoch = store.epoch;
+        const refreshes = window.boardSocket.refreshes;
+        const lane = zone.dataset.category;
+        const button = board.querySelector('[hx-post*="/'+lane+'/sort"][hx-post*="sort='+choice+'"]');
+        const cards = Array.from(zone.querySelectorAll('.card[data-task-id]'));
+        const title = el => store.tasks.get(el.dataset.taskId).title;
+        cards.sort((a,b) => title(a).localeCompare(title(b)) * (choice === 'title_asc' ? 1 : -1));
+        let status;
+        button.addEventListener('htmx:afterRequest', event => {status = event.detail.xhr.status;}, {once:true});
+        button.click();
+        await waitFor(() => status, lane+' sort acknowledgement');
+        if (status !== 204) fail(lane+' sort returned '+status);
+        await waitFor(() => button.getAttribute('aria-pressed') === 'true' && store.sorts[lane] === choice, lane+' sort selection');
+        if (window.boardSocket.refreshes !== refreshes) fail(lane+' sort requested a snapshot');
+        const rowIDs = Array.from(document.querySelectorAll('[data-task-list-row]'), row => row.dataset.taskListRow);
+        const visibleIDs = cards.map(card => card.dataset.taskId).filter(id => rowIDs.includes(id));
+        if (visibleIDs.length < 2 || rowIDs.indexOf(visibleIDs[0]) > rowIDs.indexOf(visibleIDs[1])) fail(lane+' sidebar order');
+        if (!board.isConnected || epoch !== store.epoch || cards.length < 2 ||
+            cards.some((card,i) => card !== zone.querySelectorAll('.card[data-task-id]')[i])) fail(lane+' sort replaced or misordered cards');
+      };
+      await sortBoard(backlog, 'title_asc');
+      await sortBoard(backlog, 'title_desc');
       const stale = {scope:store.scope, sequence:store.sequence, snapshot:true, tasks:{}};
       await fetch('/foreign-event', {method:'POST'});
       await new Promise(function(resolve) { setTimeout(resolve, 700); });
@@ -570,6 +602,7 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       }));
       window.boardSocket.close();
       await reconnected;
+      if (store.sorts.backlog !== 'title_desc') fail('lost sort on reconnect');
       if (mergeCount !== 1 || icon() !== 'running') fail('reconnect replayed stale merge');
 
       const cards = document.querySelectorAll('.category-drop-zone[data-category="backlog"] .card[data-task-id]');
@@ -607,6 +640,7 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       }), 'remaining selected cards moved');
       if (!boardBeforeDelete.isConnected) fail('batch move replaced the entire board');
 
+      await sortBoard(completed, 'title_asc');
       const sidebarID = survivors.find(id => id !== child);
       const sidebarRow = () => document.querySelector('[data-task-list-row="'+sidebarID+'"]');
       await waitFor(sidebarRow, 'sidebar task after move');
