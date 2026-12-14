@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +25,7 @@ func TestSharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
 }
 
 func TestSharedTabDeletedTaskOnReconnectInChrome(t *testing.T) {
-	for _, page := range []string{"delete-local", "delete-remote"} {
+	for _, page := range []string{"delete-local", "delete-remote", "delete-local-settings", "delete-remote-settings"} {
 		t.Run(page, func(t *testing.T) { testSharedTabOffline(t, page) })
 	}
 }
@@ -133,7 +134,15 @@ func testSharedTabOffline(t *testing.T, page string) {
 	if deleting {
 		// Drop just the browser socket, keeping the peer connection alive.
 		head = `<head><script>window.WebSocket=class extends WebSocket {
-            send(data){ if(JSON.parse(data).op==='live') window.liveSocket=this; super.send(data); }
+            send(data){
+                const command=JSON.parse(data);
+                if(command.op==='live') {
+                    window.liveSocket=this;
+                    // Allow any pending fallback request to finish before the new snapshot.
+                    if(!command.task_id && location.pathname==='/servers')return setTimeout(()=>super.send(data),200);
+                }
+                super.send(data);
+            }
         };</script>`
 		runner = `<script>(async()=>{
             const wait=async predicate=>{const end=Date.now()+15000;while(!predicate()){
@@ -141,17 +150,42 @@ func testSharedTabOffline(t *testing.T, page string) {
             }};
             const text=()=>document.getElementById('task-list-groups').textContent;
             try {
+                const settings=` + strconv.FormatBool(strings.HasSuffix(page, "-settings")) + `;
+                if(settings && location.pathname==='/tasks')throw Error('unexpected page reload');
                 if(location.pathname!=='/tasks') {
                     await wait(()=>window._sidebarSSE?.command.task_project_id && text().includes('Second remote task'));
+                    const deletedID=window._sidebarSSE.command.task_id;
+                    let draft;
+                    if(settings){
+                        await wait(()=>document.readyState==='complete' && !document.querySelector('.htmx-settling'));
+                        document.querySelector('#appearance-settings-nav [data-nav-base="/servers"]').click();
+                        await wait(()=>location.pathname==='/servers' && document.querySelector('#settings-retained-workspace #task-detail-content') && window.openServerModal && !document.querySelector('.htmx-settling'));
+                        window.openServerModal();
+                        draft=document.querySelector('#server_name');
+                        draft.value='Draft machine';
+                        draft.dispatchEvent(new Event('input',{bubbles:true}));
+                    }
                     await new Promise(resolve=>{liveSocket.addEventListener('close',resolve,{once:true});liveSocket.close()});
                     if(!(await fetch('/erase',{method:'POST'})).ok)throw Error('delete failed');
-                    await wait(()=>location.pathname==='/tasks');
-                    return; // The new document checks its project subscription.
+                    if(!settings){
+                        await wait(()=>location.pathname==='/tasks');
+                        return; // The new document checks its project subscription.
+                    }
+                    await wait(()=>window._sidebarSSE?.command.task_id==='' && window.openVibelyTasks.sequence &&
+                        !window.openVibelyTasks.tasks.has(deletedID) && text().includes('Second remote task') &&
+                        !document.querySelector('#settings-retained-workspace #task-detail-content'));
+                    await fetch('/create-local',{method:'POST'});
+                    await wait(()=>Array.from(window.openVibelyTasks.tasks.values()).some(task=>task.title==='Fresh local task'));
+                    await wait(()=>text().includes('Fresh local task'));
+                    if(location.pathname!=='/servers'||!draft.isConnected||draft.value!=='Draft machine'||!draft.closest('dialog').open)throw Error('lost Settings draft');
+                    draft.closest('dialog').close();
+                    document.querySelector('[data-settings-back]').click();
+                    await wait(()=>location.pathname==='/tasks' && document.querySelector('#kanban-board'));
                 }
                 if(new URL(location.href).searchParams.get('project_id')!=='` + sharedID + `')throw Error('wrong scope');
                 await wait(()=>text().includes('Second remote task') && document.querySelector('#kanban-board'));
                 if(window._sidebarSSE.command.task_id)throw Error('deleted task still subscribed');
-                await fetch('/create-local',{method:'POST'});
+                if(!settings)await fetch('/create-local',{method:'POST'});
                 await wait(()=>text().includes('Fresh local task'));
                 await fetch('/browser-result',{method:'POST',body:'pass'});
             }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)+' url='+location.href})}
@@ -173,7 +207,7 @@ func testSharedTabOffline(t *testing.T, page string) {
 			return
 		case "/erase":
 			target, id := h, opened.ID
-			if page == "delete-remote" {
+			if strings.HasPrefix(page, "delete-remote") {
 				target, id = owner, remoteTask.ID
 			}
 			if _, err := actDeleteTask(target, ctx, TaskRef{TaskID: id}); err != nil {
@@ -211,9 +245,9 @@ func testSharedTabOffline(t *testing.T, page string) {
 	}))
 	defer server.Close()
 	path := "/tasks/new?project_id="
-	if page == "remote" || page == "delete-remote" {
+	if page == "remote" || strings.HasPrefix(page, "delete-remote") {
 		path = "/tasks/" + remoteid.ID(savedBoxID, remoteTask.ID) + "?from=tasks&project_id="
-	} else if page == "existing" || page == "delete-local" {
+	} else if page == "existing" || strings.HasPrefix(page, "delete-local") {
 		path = "/tasks/" + opened.ID + "?from=tasks&project_id="
 	}
 	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+path+url.QueryEscape(sharedID))

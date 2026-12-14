@@ -500,7 +500,11 @@
             if (frame.event === 'done' || frame.event === 'error') {
                 if (entry === window._sidebarSSE && taskState.enabled) {
                     taskState.begin('', false);
-                    document.querySelectorAll('#task-list-groups, #kanban-board').forEach(el => el.replaceChildren());
+                    document.querySelectorAll('#task-list-groups, #kanban-board').forEach(el => {
+                        // A fallback response may populate the empty list before resubscription.
+                        views.delete(el);
+                        el.replaceChildren();
+                    });
                 }
                 subscriptions.delete(frame.id);
                 entry.retry.dispose();

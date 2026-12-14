@@ -387,6 +387,18 @@ templ TaskListPanel(currentProjectID string) {
                 settingsErrorTarget: function(main, url) {
                     if (isSettingsURL(url) && hasWorkspaceDraft(main)) return settingsTarget(main, url);
                 },
+                forgetDeletedTask: function(id) {
+                    function matches(url) {
+                        return new URL(url, location.href).pathname === '/tasks/' + encodeURIComponent(id);
+                    }
+                    for (const [project, url] of workspaceURLs) {
+                        if (matches(url)) workspaceURLs.delete(project);
+                    }
+                    if (!matches(workspaceURL)) return;
+                    workspaceURL = '/tasks?project_id=' + encodeURIComponent(workspaceProject(workspaceURL));
+                    savedWorkspaceURL = null;
+                    if (settingsPane) window.syncAppearanceSettings();
+                },
                 back: function() { return retainedWorkspace ? navigateWorkspace(workspaceURL, true) : false; },
                 commit: commitURL,
                 registerTask: function(view) {
@@ -1384,11 +1396,12 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				var m = (groups.getAttribute('hx-get') || '').match(/project_id=([^&]+)/);
 				return m ? decodeURIComponent(m[1]) : '';
 			}
-            function applyTaskDeletion(data) {
+            function applyTaskDeletion(data, reconnectProject) {
                 if (!data || !data.task_id) return;
                 var id = data.task_id;
                 if (contextRow && contextRow.dataset.taskListRow === id) closeTaskContextMenu(false);
-                if (!window.openVibelyTasks?.enabled) {
+                // Reconnect recovery already requests a fresh project snapshot.
+                if (!reconnectProject && !window.openVibelyTasks?.enabled) {
                 groups.querySelectorAll('[data-task-list-row]').forEach(function(row) {
                     if (row.dataset.taskListRow !== id) return;
                     var template = row.nextElementSibling;
@@ -1406,18 +1419,32 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 if (cache) cache.pages.forEach(function(page, key) {
                     if (page.threadKey === cache.threadKey(data.project_id, id)) cache.pages.delete(key);
                 });
-                // The outgoing task stays mounted until the selected page arrives.
-                if (window.openVibelyNavigationSelectionURL?.()) return;
+                window.workspaceNavigation.forgetDeletedTask(id);
                 var main = document.getElementById('main-content');
                 var detail = main && main.querySelector('#task-detail-content, #task-thread-view');
-                if (detail && detail.dataset.taskId === id && !detail.closest('#settings-retained-workspace')) {
+                if (detail && detail.dataset.taskId === id) {
+                    var project = reconnectProject || currentProjectID() || data.project_id;
+                    var retained = detail.closest('#settings-retained-workspace');
+                    // Leave Settings and any in-flight navigation in control of the page.
+                    if (retained || window.openVibelyNavigationSelectionURL?.()) {
+                        if (retained) htmx.swap(retained, '', {swapStyle: 'innerHTML'});
+                        if (window._sidebarSSE?.command.task_id === id) window.openVibelyRetargetLiveEvents(project, '');
+                        return;
+                    }
+                    if (reconnectProject) {
+                        window.location.replace('/tasks?project_id=' + encodeURIComponent(project));
+                        return;
+                    }
                     // Clean up the deleted thread before navigation can cache it again.
                     htmx.swap(main, '<div class="p-6">This task has been deleted.</div>', {swapStyle: 'innerHTML'});
-                    window.openVibelyNavigate('/tasks?project_id=' + encodeURIComponent(currentProjectID() || data.project_id)).catch(function() {
+                    window.openVibelyNavigate('/tasks?project_id=' + encodeURIComponent(project)).catch(function() {
                         if (window.showToast) window.showToast('Task deleted. Unable to load the task list.', 'failed');
                     });
                 }
             }
+            window.workspaceNavigation.deletedOnReconnect = function(command) {
+                applyTaskDeletion({task_id: command.task_id, project_id: command.task_project_id}, command.project_id);
+            };
             document.body.addEventListener('taskDeleted', function(event) {
                 window.dispatchEvent(new CustomEvent('sse-task-event', {detail: event.detail}));
             });

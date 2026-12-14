@@ -202,7 +202,7 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 		b.evaluate(`window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_deleted',task_id:'first-thread',project_id:'first'}}));'deleted elsewhere'`)
 		b.waitFor("deletion did not interrupt settings", `String(!!document.querySelector('#settings-retained-workspace') && !window.openVibelyNavigationSelectionURL())`, "true")
 		b.evaluate(`document.querySelector('[data-settings-back]').click();'check deleted task'`)
-		b.waitFor("deleted task is not restored from memory", `String(!document.querySelector('#task-thread-view') && document.querySelector('[data-page-load-error]')?.textContent.includes('HTTP 404'))`, "true")
+		b.waitFor("Back opens the project board after deletion", `String(!document.querySelector('#task-thread-view') && !!document.querySelector('#kanban-board'))+'|'+location.pathname+location.search`, "true|/tasks?project_id=first")
 		threadDeleted.Store(false)
 	})
 	runComposerFocusCDP(t, chrome, server.URL+taskURL, "deletion-during-settings-navigation", func(b *composerFocusCDP) {
@@ -220,6 +220,7 @@ func TestBrowserFunctional_SettingsNavigation(t *testing.T) {
 			t.Fatalf("pending destination before and after deletion = %q, want /agents|/agents", selection)
 		}
 		b.waitFor("Settings wins over deletion", `String(location.pathname==='/agents' && !!document.getElementById('agents-container') && !window.openVibelyNavigationSelectionURL())`, "true")
+		b.waitFor("Back skips the task deleted during navigation", `document.querySelector('[data-settings-back]').getAttribute('href')`, "/tasks?project_id=first")
 	})
 	workspaceRequests.Store(0)
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks", "settings-navigation", func(b *composerFocusCDP) {
