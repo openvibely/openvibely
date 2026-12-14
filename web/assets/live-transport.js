@@ -311,9 +311,9 @@
             visible.add(id);
             lanes.get(lane).push([id,t,kids]);
         }
-        // A snapshot or worker update can replace the focused swarm control.
+        // A snapshot or live update can replace the focused title or swarm control.
         const focused = document.activeElement;
-        const focusedSwarm = !row && root.contains(focused) && focused.closest('.card-body > details')
+        const focusedTask = !row && root.contains(focused) && focused.matches('.task-card-title-link, .card-body > details summary, .card-body > details a')
             ? focused.closest('.card[data-task-id]')?.dataset.taskId : null;
         let initiallyExpanded;
         if (!old) {
@@ -394,10 +394,11 @@
                 window.htmx?.process(header);
             }
         }
-        if (focusedSwarm && document.activeElement === document.body) {
-            const list = slots.get(focusedSwarm)?.nodes[0].querySelector('.card-body > details');
-            const control = focused.matches('summary') ? list?.querySelector('summary')
-                : Array.from(list?.querySelectorAll('a') || []).find(link => link.href === focused.href);
+        if (focusedTask && document.activeElement === document.body) {
+            const card = slots.get(focusedTask)?.nodes[0];
+            const control = focused.matches('summary') ? card?.querySelector('.card-body > details summary')
+                : Array.from(card?.querySelectorAll('.task-card-title-link, .card-body > details a') || [])
+                    .find(link => link.href === focused.href);
             control?.focus({preventScroll:true});
         }
         views.set(root,{slots,sequence:state.sequence,epoch:state.epoch,sorts:state.sorts});

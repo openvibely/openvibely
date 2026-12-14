@@ -71,12 +71,16 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  const otherCard=board.querySelector('.card[data-task-id="` + other.ID + `"]');
  assert(targetCard()?.innerText.includes('Cross project browser task'),'missing second project');
  assert(otherCard?.innerText.includes('Other project task'),'missing default');
+ const taskLink=()=>targetCard().querySelector('.task-card-title-link');
+ taskLink().focus();
+ assert(document.activeElement===taskLink(),'could not focus task title before rename');
  const renamedTitle=targetCard().dataset.taskTitle+' renamed';
  const rename=await fetch('/browser-rename',{method:'POST'});
  assert(rename.ok,'task rename failed');
  await wait(()=>targetCard()?.dataset.taskTitle===renamedTitle && targetCard().innerText.includes(renamedTitle));
  assert(board.isConnected && board.contains(otherCard),'rename replaced the board or unrelated card');
  const card=targetCard();
+ assert(document.activeElement===taskLink(),'live rename lost focus on the task title');
  for(const button of [card.querySelector('[hx-post$="/run"]'),card.querySelector('[hx-delete]')]) {
   const config=await new Promise((resolve,reject)=>{
    const timer=setTimeout(()=>reject(Error('No task-card request')),3000);
@@ -87,8 +91,8 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
   assert(scope==='__all_projects__','task-card mutation missing workspace: '+config.path+' params='+JSON.stringify(config.parameters));
  }
  assert(card,'native task card missing');
- const link=card.querySelector('a[href*="/tasks/"]');
- assert(link,'native task link missing');link.click();
+ assert(document.activeElement===taskLink(),'task title lost focus before navigation');
+ document.activeElement.click();
  await wait(()=>location.pathname==='/tasks/` + task.ID + `' && document.getElementById('task-detail-content'));
  assert(document.getElementById('project-selector').value==='__all_projects__','task switched workspace');
  const results=document.createElement('div');
