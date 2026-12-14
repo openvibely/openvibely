@@ -30,7 +30,8 @@
             }
             if (patch.snapshot) {
                 this.epoch = {};
-                this.sorts = {backlog:patch.backlog_sort, completed:patch.completed_sort};
+                this.sorts = {backlog:sortOptions.backlog_sort || patch.backlog_sort,
+                    completed:sortOptions.completed_sort || patch.completed_sort};
                 for (const id of this.tasks.keys()) if (!Object.hasOwn(patch.tasks,id)) this.tasks.delete(id);
             }
             for (const id of patch.removed || []) this.tasks.delete(id);
@@ -239,7 +240,7 @@
         if (!state.enabled || !state.sequence || !root) return false;
         const row = field === 'row';
         const old = views.get(root);
-        if (old?.sequence === state.sequence && old.epoch === state.epoch) return false;
+        if (old?.sequence === state.sequence && old.epoch === state.epoch && old.sorts === state.sorts) return false;
         const slots = old?.slots || new Map();
         const lanes = new Map((row ? ['active','completed','backlog','scheduled'] : ['running','pending','backlog','completed']).map(key=>[key,[]]));
         const children = new Map();
@@ -306,6 +307,16 @@
                 prev=group;
             }
         } else {
+            if (old?.sorts !== state.sorts) {
+                for (const lane of ['backlog', 'completed']) {
+                    for (const button of root.querySelectorAll('[hx-post^="/tasks/'+lane+'/sort?"]')) {
+                        const value = new URL(button.getAttribute('hx-post'), location.href).searchParams.get('sort');
+                        const selected = value === state.sorts[lane];
+                        button.setAttribute('aria-pressed', String(selected));
+                        button.querySelector('[data-filter-check]').textContent = selected ? '✓' : '';
+                    }
+                }
+            }
             const header = root.querySelector('[data-kanban-category="active"] > div:first-child > div:last-child');
             const hasActive = lanes.get('running').length || lanes.get('pending').length;
             if (header && !hasActive && header.childElementCount) header.replaceChildren();
@@ -314,7 +325,7 @@
                 window.htmx?.process(header);
             }
         }
-        views.set(root,{slots,sequence:state.sequence,epoch:state.epoch});
+        views.set(root,{slots,sequence:state.sequence,epoch:state.epoch,sorts:state.sorts});
         return changed;
     }
     // Only opt out of replacement HTML for a board or sidebar rendered by this live subscription.
@@ -324,7 +335,8 @@
         const path = cfg.path.split('?')[0];
         const cancel = cfg.verb === 'post' && /^\/tasks\/[^/]+\/cancel$/.test(path);
         const move = cfg.verb === 'patch' && /^\/tasks\/(batch-category|[^/]+\/(category|status|reorder))$/.test(path);
-        if (cfg.verb !== 'delete' && !cancel && !move) return;
+        const sort = cfg.verb === 'post' && /^\/tasks\/(backlog|completed)\/sort$/.test(path);
+        if (cfg.verb !== 'delete' && !cancel && !move && !sort) return;
         if (!connected || !taskState.enabled || !taskState.sequence) return;
         if (views.get(cfg.target)?.epoch !== taskState.epoch) return;
         cfg.headers['X-OpenVibely-Live-Board'] = '1';
@@ -339,7 +351,10 @@
             const name = sort[1] + '_sort';
             sortOptions[name] = url.searchParams.get('sort');
             if (window._sidebarSSE) window._sidebarSSE.command[name] = sortOptions[name];
-            taskState.refresh();
+            if (!taskState.enabled || !taskState.sequence) return;
+            // Reorder both views without advancing the server's sequence or replacing task records.
+            taskState.sorts = {...taskState.sorts, [sort[1]]:sortOptions[name]};
+            window.dispatchEvent(new CustomEvent('live-task-state', {detail:{tasks:{}}}));
         }
     });
     var socket = null, nextID = 0, connected = false;

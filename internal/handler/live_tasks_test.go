@@ -347,3 +347,30 @@ func TestLiveTaskMovesSkipBoardRead(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveBoardSortOnlySavesPreference(t *testing.T) {
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+	stores.Stores.Tasks = reads
+	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b}), stores)
+	for _, lane := range []string{"backlog", "completed"} {
+		t.Run(lane, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/tasks/"+lane+"/sort?project_id=default&sort=title_asc", nil)
+			req.Header.Set("HX-Request", "true")
+			req.Header.Set("HX-Target", "kanban-board")
+			req.Header.Set("X-OpenVibely-Live-Board", "1")
+			rec := httptest.NewRecorder()
+			tc.echo.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusNoContent, rec.Code)
+			require.Empty(t, rec.Body.String())
+			reload := httptest.NewRequest(http.MethodGet, "/tasks", nil)
+			for _, cookie := range rec.Result().Cookies() {
+				reload.AddCookie(cookie)
+			}
+			require.Equal(t, "title_asc", getSortPreference(tc.echo.NewContext(reload, httptest.NewRecorder()), lane+"_sort"))
+			require.Zero(t, reads.lists.Load())
+			require.Zero(t, reads.singles.Load())
+		})
+	}
+}
