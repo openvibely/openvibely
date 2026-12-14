@@ -237,6 +237,12 @@ func TestBrowserFunctional_AutomationPublicationDestination(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "publish-project", Name: "Publish"}
 	candidate := automationfixture.Publication()
+	for _, node := range candidate.Nodes {
+		if node.Role == "native_inbox" {
+			delete(node.Config, "prompt")
+			node.Config["model_config_id"] = "default"
+		}
+	}
 	page := models.AutomationBuilderPage{Source: "blank", OutboundTargets: []models.ChannelTarget{{ID: "saved-id", ProjectID: project.ID, Platform: "email", Name: "newsletter", TargetID: "news@example.org"}}}
 	candidate, err := service.NewAutomationDraftService(nil, nil).NormalizeCandidate(candidate)
 	if err != nil {
@@ -259,6 +265,11 @@ func TestBrowserFunctional_AutomationPublicationDestination(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/edit?project_id="+project.ID, "publication-picker", func(b *composerFocusCDP) {
 		b.waitFor("builder ready", `String(document.readyState==='complete'&&typeof document.getElementById('automation-builder')?.hasUnsavedAutomationChanges==='function')`, "true")
+		b.evaluate(`document.querySelector('[data-node-key="inbox"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
+		b.waitFor("inbox inspector", `String(!!document.querySelector('[data-automation-node-detail="inbox"] [data-inspector-property="name"]'))`, "true")
+		if b.evaluate(`String(!!document.querySelector('[data-automation-node-detail="inbox"] [data-inspector-property="model_config_id"], [name="node_inbox_model_config_id"]'))`) != "false" {
+			t.Fatal("native publication inbox unexpectedly offers a model selector")
+		}
 		b.evaluate(`document.querySelector('[data-node-key="publish"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
 		b.click(`[data-automation-node-detail="publish"] [data-inspector-property="destination"]`)
 		b.evaluate(`var search=document.querySelector('#automation-property-picker input');search.value='newsletter';search.dispatchEvent(new Event('input',{bubbles:true}));search.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'chosen'`)
