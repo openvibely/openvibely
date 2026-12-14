@@ -111,6 +111,66 @@ func TestPublicationInboxIgnoresOnlyPublishingGoals(t *testing.T) {
 	}
 }
 
+func TestPublicationInboxClearsPreviousImplementationGoal(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		replace bool
+		want    models.TaskGoalStatus
+	}{
+		{"configured goal", false, models.TaskGoalStatusCleared},
+		{"independently replaced goal", true, models.TaskGoalStatusActive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			h := newAutomationSaveStoreHarness(t, "Switch inbox")
+			c := customNativeMailboxCandidate("Switch inbox")
+			const key = "custom_approved_inbox"
+			inbox, _ := findDraftNode(c, key)
+			inbox.Config["goal"] = "Finish all implementation requests"
+			req := AutomationSaveRequest{ProjectID: h.project.ID, Source: "manual", CreatedVia: "web", Candidate: c}
+			saved, err := h.compiler.Save(ctx, req)
+			require.NoError(t, err)
+			id := automationResourceID(t, saved.Definition, key, "task")
+			goals := h.stores.TaskGoals
+			original, err := goals.GetByTaskID(ctx, id)
+			require.NoError(t, err)
+			require.NotNil(t, original)
+			require.Equal(t, models.TaskGoalStatusActive, original.Status)
+			if tc.replace {
+				original = &models.TaskGoal{TaskID: id, GoalID: persistence.NewID(), Objective: "Manual goal", Status: models.TaskGoalStatusActive}
+				require.NoError(t, goals.CreateOrReplace(ctx, original))
+			}
+			req.AutomationID = saved.Definition.Automation.ID
+			delete(inbox.Config, "goal")
+			for i, n := range c.Nodes {
+				if n.Role == "implementation" {
+					c.Nodes[i] = models.AutomationDraftNode{Key: n.Key, Name: "Publish", Type: models.AutomationNodeAction, Role: "publish_to_channel", Config: map[string]any{"destination_mode": "matching"}}
+				}
+			}
+			updated, err := h.compiler.Save(ctx, req)
+			require.NoError(t, err)
+			require.Equal(t, id, automationResourceID(t, updated.Definition, key, "task"))
+			goal, err := goals.GetByTaskID(ctx, id)
+			require.NoError(t, err)
+			require.NotNil(t, goal)
+			require.Equal(t, original.GoalID, goal.GoalID)
+			require.Equal(t, tc.want, goal.Status)
+			if !tc.replace {
+				req.Candidate = customNativeMailboxCandidate(c.Name)
+				restored, _ := findDraftNode(req.Candidate, key)
+				restored.Config["goal"] = original.Objective
+				_, err = h.compiler.Save(ctx, req)
+				require.NoError(t, err)
+				goal, err = goals.GetByTaskID(ctx, id)
+				require.NoError(t, err)
+				require.NotNil(t, goal)
+				require.Equal(t, models.TaskGoalStatusActive, goal.Status)
+				require.Equal(t, original.Objective, goal.Objective)
+			}
+		})
+	}
+}
+
 func TestPublicationInboxReconnectedToImplementation(t *testing.T) {
 	h := newAutomationSaveStoreHarness(t, "Reconnect inbox")
 	c := customNativeMailboxCandidate("Reconnect inbox")
