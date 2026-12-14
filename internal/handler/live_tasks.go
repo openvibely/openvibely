@@ -319,6 +319,8 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 		select {
 		case <-ctx.Done():
 			return
+		case <-cmd.taskLoss:
+			last, dirty = nil, nil
 		case sorts = <-cmd.resync:
 			last = nil
 			dirty = nil
@@ -335,6 +337,11 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 	drain:
 		for {
 			select {
+			case <-cmd.taskLoss:
+				// Replace pending deltas with one snapshot even if a rename arrived first.
+				last, dirty = nil, nil
+			case sorts = <-cmd.resync:
+				last, dirty = nil, nil
 			case ev := <-cmd.updates:
 				record(ev)
 			case <-cmd.changed:

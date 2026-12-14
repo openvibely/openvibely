@@ -493,7 +493,7 @@
             }
             if (frame.event === 'servers_changed') window.dispatchEvent(new CustomEvent('openvibely-servers-changed'));
             if (frame.event === 'reconcile' || frame.event === 'servers_changed') {
-                taskState.refresh();
+                if (frame.event === 'servers_changed' || !window._sidebarSSE?.taskRecovery) taskState.refresh();
                 // Renew thread access after notification loss so the owner can confirm
                 // a missed deletion. Absence from the project snapshot isn't proof.
                 if (frame.event === 'reconcile') subscriptions.forEach(function (entry, id) {
@@ -518,7 +518,10 @@
                 return;
             }
             if (frame.event === 'subscribed') {
-                if (entry === window._sidebarSSE) taskState.begin(entry.command.project_id, !!frame.data?.task_state);
+                if (entry === window._sidebarSSE) {
+                    entry.taskRecovery = !!frame.data?.task_recovery;
+                    taskState.begin(entry.command.project_id, !!frame.data?.task_state);
+                }
                 // Computer admission precedes its fallible status read. Wait for the snapshot.
                 if (entry.command.op !== 'computer') entry.retry.success();
                 notify(entry, 'open', ''); return;

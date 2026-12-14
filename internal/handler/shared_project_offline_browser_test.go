@@ -185,7 +185,7 @@ func testSharedTabOffline(t *testing.T, page string) {
                     if(!(await fetch('/erase',{method:'POST'})).ok)throw Error('delete failed');
                     if(loss){
                         if(socket!==liveSocket || socket.readyState!==WebSocket.OPEN)throw Error('socket disconnected');
-                        socket.onmessage(new MessageEvent('message',{data:JSON.stringify({event:'reconcile'})}));
+                        await fetch('/overflow',{method:'POST'});
                     }
                     if(!settings){
                         await wait(()=>location.pathname==='/tasks');
@@ -233,6 +233,14 @@ func testSharedTabOffline(t *testing.T, page string) {
 			if _, err := actDeleteTask(target, ctx, TaskRef{TaskID: id}); err != nil {
 				http.Error(w, err.Error(), 500)
 				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case "/overflow":
+			// Exercise both halves of recovery: the server supplies the snapshot
+			// and the browser revalidates its thread on the reconciliation signal.
+			for i := 0; i < 2000; i++ {
+				h.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, TaskID: opened.ID, ProjectID: localProject.ID})
 			}
 			w.WriteHeader(http.StatusNoContent)
 			return
