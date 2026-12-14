@@ -27,7 +27,7 @@ func TestProjectTabsRegroupWhileServerModalOpen(t *testing.T) {
 	if chrome == "" {
 		t.Skip("Chrome unavailable")
 	}
-	for _, state := range []string{"open", "closed", "bulk-stop", "bulk-run", "bulk-merge-skipped"} {
+	for _, state := range []string{"open", "closed", "bulk-stop", "bulk-run", "bulk-merge-skipped", "bulk-results"} {
 		t.Run(state, func(t *testing.T) {
 			testProjectTabsRegroup(t, chrome, state)
 		})
@@ -85,6 +85,12 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
      card.dataset.taskTitle===title && live.tasks.get(card.dataset.taskId)?.title===title);
    await waitFor(()=>live.scope===local && hasCard('Local task'));
    if(hasCard('Remote task')) throw Error('remote task already present');
+   const progress=board.querySelector('[data-kanban-category="active"] [data-kanban-progress]');
+   if(location.hash==='#bulk-results'){
+     board.querySelector('[data-kanban-action="cancel"]').click();
+     await waitFor(()=>!window.kanbanBatchRunning && progress.textContent.includes('1 succeeded') &&
+       board.querySelector('.card[data-task-status="cancelled"]'));
+   }
    const dialog=document.createElement('dialog');
    dialog.id='server_modal';document.body.append(dialog);
    const open=location.hash==='#open';
@@ -142,6 +148,20 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
      if(element.dataset.projectId!==group) throw Error('column or drop zone retains old scope');
    }
    if(open) dialog.close();
+   if(location.hash==='#bulk-results'){
+     if(progress.textContent) throw Error('local result carried into consolidated board');
+     board.querySelector('[data-kanban-action="cancel"]').click();
+     await waitFor(()=>!window.kanbanBatchRunning && progress.textContent.includes('1 succeeded'));
+     progress.querySelector('[aria-label="Dismiss results"]').click();
+     if(progress.textContent) throw Error('failed to dismiss consolidated result');
+     const disconnected=await fetch('/disconnect',{method:'POST'});
+     if(!disconnected.ok) throw Error('failed to disconnect server');
+     window.dispatchEvent(new CustomEvent('openvibely-servers-changed'));
+     await waitFor(()=>live.scope===local && sel.value===local && !hasCard('Remote task') && hasCard('Local task'));
+     if(!progress.isConnected || progress.textContent) throw Error('old batch result returned after disconnect');
+     await fetch('/browser-result',{method:'POST',body:'pass'});
+     return;
+   }
    if(location.hash==='#bulk-merge-skipped'){
      const completed=board.querySelector('[data-kanban-category="completed"]');
      const merge=completed.querySelector('[data-kanban-action="merge"]');
@@ -200,6 +220,9 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 		case "/events/ws":
 			app.ServeHTTP(w, signedIn(r))
 			return
+		case "/disconnect":
+			app.ServeHTTP(w, serversRequest(http.MethodPost, "/servers/"+savedServerID(t, h)+"/disconnect", nil))
+			return
 		case "/connect":
 			app.ServeHTTP(w, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Box"}, "icon": {"rocket"}, "url": {backend.URL}, "username": {"alice"}, "password": {"secret"}}))
 			return
@@ -257,7 +280,7 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 		if state == "bulk-run" {
 			require.NotNil(t, remaining)
 			require.Equal(t, models.CategoryActive, remaining.Category)
-		} else if state == "bulk-stop" {
+		} else if state == "bulk-stop" || state == "bulk-results" {
 			require.NotNil(t, remaining)
 			require.Equal(t, models.StatusCancelled, remaining.Status)
 		} else {
@@ -268,7 +291,7 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 		if state == "bulk-run" {
 			require.NotNil(t, remaining)
 			require.Equal(t, models.CategoryActive, remaining.Category)
-		} else if state == "bulk-stop" {
+		} else if state == "bulk-stop" || state == "bulk-results" {
 			require.NotNil(t, remaining)
 			require.Equal(t, models.StatusCancelled, remaining.Status)
 		} else {

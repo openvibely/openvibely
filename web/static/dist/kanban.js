@@ -42,20 +42,33 @@
     }
     function renderProgress(col) {
         if (!col) return;
-        const host = col.querySelector('[data-kanban-progress]'), batch = results.get(key(col));
-        if (!host || !batch) return;
+        const host = col.querySelector('[data-kanban-progress]');
+        if (!host) return;
+        const batchKey = key(col), batch = results.get(batchKey);
         let view = host.kanbanProgressView;
+        // Regrouping servers reuses the column under a different project ID.
+        if (view && view.batchKey !== batchKey) {
+            view.clear();
+            view = null;
+        }
+        if (!batch) return;
         if (!view || view.batch !== batch) {
             const status = textElement('span', '');
             const progress = document.createElement('progress');
             const button = textElement('button', '');
             button.className = 'btn btn-xs btn-ghost';
+            const clear = () => {
+                if (!batch.running && results.get(batchKey) === batch) results.delete(batchKey);
+                if (host.kanbanProgressView !== view) return;
+                host.replaceChildren();
+                host.kanbanProgressView = null;
+            };
             button.onclick = () => {
                 if (batch.running) { batch.stop = true; button.disabled = true; }
-                else { results.delete(key(col)); host.replaceChildren(); host.kanbanProgressView = null; }
+                else clear();
             };
             host.replaceChildren(button, status, progress);
-            view = host.kanbanProgressView = { batch, status, progress, button };
+            view = host.kanbanProgressView = { batchKey, batch, status, progress, button, clear };
         }
         view.status.textContent = (batch.stop && !batch.running ? 'Stopped · ' : '') + batch.label + ': ' + batch.done + '/' + batch.total + ' · ' + batch.success + ' succeeded · ' + batch.skipped + ' skipped · ' + batch.failed + ' failed';
         view.progress.hidden = !batch.running;
