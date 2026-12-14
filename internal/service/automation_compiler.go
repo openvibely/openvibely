@@ -277,7 +277,7 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 		}
 		if existing := existingResources[node.Key+"\x00task"]; existing.ResourceID != "" {
 			taskWrite.ExistingTaskID = existing.ResourceID
-			if isPublicationInbox(candidate, node) {
+			if node.Role == "native_inbox" && taskWrite.Goal == "" {
 				// Only retire the old configured objective. The task may have
 				// received a different goal independently of the graph.
 				for _, previous := range current.Nodes {
