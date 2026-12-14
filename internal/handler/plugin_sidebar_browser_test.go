@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/web/static"
+	"github.com/openvibely/openvibely/web/templates/pages"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,6 +23,7 @@ func TestPluginSidebarLoadsEnabledPagesBrowser(t *testing.T) {
 		t.Skip("Chrome not installed")
 	}
 	env := setupPluginPages(t)
+	require.NoError(t, env.h.storeSavedServers(t.Context(), []pages.SavedServer{{ID: "0123456789abcdef", Name: "Signed out", URL: "http://localhost:3001", Enabled: true}}))
 	runner := `<script>(async function(){
  const wait=async(fn,label)=>{const until=Date.now()+6000;while(Date.now()<until){if(fn())return;await new Promise(r=>setTimeout(r,30));}throw Error(label);};
  try{

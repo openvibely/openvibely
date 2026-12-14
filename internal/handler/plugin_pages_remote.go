@@ -20,6 +20,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/pageplugins"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/components"
@@ -65,17 +66,41 @@ var actPluginNav = defineAction("page.nav", func(_ *Handler, _ context.Context, 
 
 func (h *Handler) pluginNavigation(ctx context.Context, projectID string) ([]pages.PluginNavEntry, error) {
 	ids := []string{projectID}
-	if models.IsAggregateProject(projectID) {
-		var err error
-		ids, err = h.cardActionProjects(ctx, projectID)
+	switch {
+	case projectID == models.AllProjectsID:
+		// Sidebar refreshes use the picker's connected servers. Bulk actions
+		// still require every enabled server to be available.
+		local, err := h.projectSvc.ListSelectorOptions(remote.WithServer(ctx, ""))
 		if err != nil {
 			return nil, err
 		}
+		ids = make([]string, 0, len(local))
+		for _, p := range local {
+			ids = append(ids, p.ID)
+		}
+		for _, server := range h.remoteServerGroups(ctx) {
+			for _, p := range server.Projects {
+				ids = append(ids, p.ID)
+			}
+		}
+	case models.IsSharedProjectID(projectID):
+		ids, _ = models.ScopeProjects(ctx)
 	}
 	var entries []pages.PluginNavEntry
 	for _, id := range ids {
+		server, isRemote := remoteid.ServerOf(id)
+		if isRemote && (!h.remoteSignedIn(ctx, server) || h.remoteDown(ctx, server)) {
+			continue
+		}
 		rows, err := actPluginNav(h, ctx, PluginRefArgs{ProjectID: id})
 		if err != nil {
+			// A server can disconnect after the project list was collected.
+			var reconnect reconnectError
+			var httpErr *echo.HTTPError
+			unavailable := errors.As(err, &httpErr) && (httpErr.Code == http.StatusBadGateway || httpErr.Code == http.StatusServiceUnavailable || httpErr.Code == http.StatusUnauthorized)
+			if isRemote && (errors.As(err, &reconnect) || unavailable || h.remoteDown(ctx, server)) {
+				continue
+			}
 			return nil, err
 		}
 		entries = append(entries, rows...)

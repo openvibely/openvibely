@@ -19,8 +19,27 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/pageplugins"
 	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/web/templates/pages"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPluginNavSkipsSignedOutServer(t *testing.T) {
+	env := setupPluginPages(t)
+	const sid = "0123456789abcdef"
+	require.NoError(t, env.h.storeSavedServers(t.Context(), []pages.SavedServer{{ID: sid, Name: "Signed out", URL: "http://localhost:3001", Enabled: true}}))
+	headers := map[string]string{"HX-Request": "true"}
+	nav := env.do(t, http.MethodGet, "/plugin-pages/nav?project_id="+models.AllProjectsID, "", headers)
+	require.Empty(t, nav.Header().Get("HX-Redirect"))
+	require.Equal(t, http.StatusOK, nav.Code)
+	require.Contains(t, nav.Body.String(), env.inA.ID)
+	require.Contains(t, nav.Body.String(), env.inB.ID)
+	project := remoteid.ID(sid, env.projA.ID)
+	nav = env.do(t, http.MethodGet, "/plugin-pages/nav?project_id="+project, "", headers)
+	require.Empty(t, nav.Header().Get("HX-Redirect"))
+	require.Empty(t, nav.Body.String())
+	page := env.do(t, http.MethodGet, "/p/"+remoteid.ID(sid, env.inA.ID)+"?project_id="+project, "", headers)
+	require.Equal(t, "/servers?reconnect="+sid, page.Header().Get("HX-Redirect"))
+}
 
 func TestRemotePluginPageOwnerIsolation(t *testing.T) {
 	h, e := setupHubHandler(t)
@@ -63,6 +82,10 @@ func TestRemotePluginPageOwnerIsolation(t *testing.T) {
 		e.ServeHTTP(r, req)
 		return r
 	}
+	require.Eventually(t, func() bool {
+		nav := request("GET", "/plugin-pages/nav?project_id="+models.AllProjectsID, "")
+		return nav.Code == http.StatusOK && strings.Contains(nav.Body.String(), instance)
+	}, 5*time.Second, 50*time.Millisecond)
 	rec = request("GET", "/plugin-pages/nav?project_id="+project, "")
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), instance)
