@@ -31,6 +31,7 @@ func TestPublicationCustomYAML(t *testing.T) {
 	delete(inbox.Config, "prompt")
 	delete(inbox.Config, "category")
 	delete(inbox.Config, "priority")
+	inbox.Config["goal"] = "Publish approved posts"
 	inbox.Config["agent_ref"] = "missing-agent"
 	inbox.Config["model_config_id"] = "missing-model"
 	doc, err := EncodeAutomationDraftYAML(c)
@@ -51,11 +52,15 @@ func TestPublicationCustomYAML(t *testing.T) {
 	require.Equal(t, 2, task.Priority)
 	require.Nil(t, task.AgentID)
 	require.Nil(t, task.AgentDefinitionID)
+	goal, err := h.stores.TaskGoals.GetByTaskID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Nil(t, goal)
 	reopened, err := s.LoadCurrentCandidate(ctx, h.project.ID, original.Automation.ID)
 	require.NoError(t, err)
 	reopened.Candidate.Name = "Copy of " + c.Name
 	copiedInbox, ok := findDraftNode(reopened.Candidate, "inbox")
 	require.True(t, ok)
+	require.NotContains(t, copiedInbox.Config, "goal")
 	delete(copiedInbox.Config, "category")
 	copiedInbox.Config["priority"] = 4
 	duplicate := save(reopened.Candidate)
@@ -84,6 +89,26 @@ func TestPublicationInboxScheduleValidation(t *testing.T) {
 		issues = append(issues, issue.NodeKey+"."+issue.Code)
 	}
 	require.ElementsMatch(t, []string{"inbox.category", "inbox.priority", "schedule.category", "schedule.priority"}, issues)
+}
+
+func TestPublicationInboxIgnoresOnlyPublishingGoals(t *testing.T) {
+	s := NewAutomationDraftService(nil, NewAutomationAdapterRegistry())
+	c := scheduledPublication()
+	publicationTargetForTask(c, "schedule").Config["destination_mode"] = "matching"
+	impl := customNativeMailboxCandidate("Implementation")
+	c.Nodes = append(c.Nodes, impl.Nodes...)
+	c.Edges = append(c.Edges, impl.Edges...)
+	for _, invalid := range []any{true, strings.Repeat("x", MaxTaskGoalLength+1)} {
+		for _, node := range c.Nodes {
+			if node.Role == "native_inbox" {
+				node.Config["goal"] = invalid
+			}
+		}
+		issues := s.ValidateCandidate(c)
+		require.Len(t, issues, 1)
+		require.Equal(t, "custom_approved_inbox", issues[0].NodeKey)
+		require.Equal(t, "goal", issues[0].Code)
+	}
 }
 
 func TestPublicationInboxPromptRequirement(t *testing.T) {
