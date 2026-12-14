@@ -27,7 +27,7 @@ func TestProjectTabsRegroupWhileServerModalOpen(t *testing.T) {
 	if chrome == "" {
 		t.Skip("Chrome unavailable")
 	}
-	for _, state := range []string{"open", "closed", "bulk-stop"} {
+	for _, state := range []string{"open", "closed", "bulk-stop", "bulk-run"} {
 		t.Run(state, func(t *testing.T) {
 			testProjectTabsRegroup(t, chrome, state)
 		})
@@ -49,10 +49,15 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 	const repo = "https://github.com/acme/foo.git"
 	local := createProject(t, h, "Foo")
 	setRepoURL(t, h, local.ID, repo)
-	localTask := createTask(t, h, local.ID, "Local task")
+	setup := func(task *models.Task) {
+		if state == "bulk-run" {
+			task.Category = models.CategoryBacklog
+		}
+	}
+	localTask := createTask(t, h, local.ID, "Local task", setup)
 	remote := createProject(t, owner, "Foo")
 	setRepoURL(t, owner, remote.ID, repo)
-	remoteTask := createTask(t, owner, remote.ID, "Remote task")
+	remoteTask := createTask(t, owner, remote.ID, "Remote task", setup)
 	var otherID string
 	if state == "open" {
 		otherID = createTask(t, owner, remote.ID, "Other task").ID
@@ -134,23 +139,28 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
    }
    if(open) dialog.close();
    const stop=location.hash==='#bulk-stop';
-   const action=stop?'cancel':'delete';
-   const button=board.querySelector('[data-kanban-category="active"] [data-kanban-action="'+action+'"]');
+   const run=location.hash==='#bulk-run';
+   const action=run?'run':stop?'cancel':'delete';
+   const category=run?'backlog':'active';
+   const button=board.querySelector('[data-kanban-category="'+category+'"] [data-kanban-action="'+action+'"]');
    await waitFor(()=>button && !button.disabled);
    const statuses=[], originalFetch=window.fetch;
    window.fetch=async (...args)=>{
      const response=await originalFetch(...args);
-     if(stop ? String(args[0]).includes('/cancel?') : args[1]?.method==='DELETE') statuses.push(response.status);
+     if(action==='delete' ? args[1]?.method==='DELETE' : String(args[0]).includes('/'+action+'?')) statuses.push(response.status);
      return response;
    };
    button.click();
-   if(!stop){
+   if(action==='delete'){
      await waitFor(()=>document.getElementById('delete_all_tasks_confirm_modal').open);
      window.confirmDeleteAllTasks();
    }
    await waitFor(()=>!window.kanbanBatchRunning);
    if(statuses.join(',')!==(open?'204,204,204':'204,204')) throw Error('bulk '+action+' responses: '+statuses);
-   if(stop){
+   if(run){
+     await waitFor(()=>live.tasks.size===2 && Array.from(live.tasks.values()).every(t=>t.category==='active') &&
+       board.querySelectorAll('[data-kanban-category="active"] .card[data-task-id]').length===2);
+   }else if(stop){
      await waitFor(()=>live.tasks.size===2 && Array.from(live.tasks.values()).every(t=>t.status==='cancelled') &&
        board.querySelectorAll('.card[data-task-status="cancelled"]').length===2);
    }else{
@@ -222,7 +232,10 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 		require.Zero(t, boardRefreshes.Load(), "live regroup fetched board HTML")
 		remaining, err := h.taskRepo.GetByID(t.Context(), localTask.ID)
 		require.NoError(t, err)
-		if state == "bulk-stop" {
+		if state == "bulk-run" {
+			require.NotNil(t, remaining)
+			require.Equal(t, models.CategoryActive, remaining.Category)
+		} else if state == "bulk-stop" {
 			require.NotNil(t, remaining)
 			require.Equal(t, models.StatusCancelled, remaining.Status)
 		} else {
@@ -230,7 +243,10 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 		}
 		remaining, err = owner.taskRepo.GetByID(t.Context(), remoteTask.ID)
 		require.NoError(t, err)
-		if state == "bulk-stop" {
+		if state == "bulk-run" {
+			require.NotNil(t, remaining)
+			require.Equal(t, models.CategoryActive, remaining.Category)
+		} else if state == "bulk-stop" {
 			require.NotNil(t, remaining)
 			require.Equal(t, models.StatusCancelled, remaining.Status)
 		} else {
