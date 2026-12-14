@@ -78,8 +78,35 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
    if(open) dialog.showModal();
    const response=await fetch('/connect',{method:'POST'});
    if(!response.ok) throw Error('server connection failed');
+   const parseServers=html=>new DOMParser().parseFromString(html,'text/html').getElementById('servers-card-list');
+   const saved=parseServers(await response.text());
+   const expected=saved.querySelector('.server-card-icon svg');
    window.dispatchEvent(new CustomEvent('openvibely-servers-changed'));
    await waitFor(()=>live.scope!==local && live.scope===sel.value && hasCard('Remote task'));
+   const card=board.querySelector('[data-task-title="Remote task"]');
+   const rowSelector='.task-list-row[data-task-list-row="'+card.dataset.taskId+'"]';
+   await waitFor(()=>document.querySelector(rowSelector+' .task-machine-badge svg'));
+   const row=document.querySelector(rowSelector);
+   function checkIcon(icon){
+     if(!card.isConnected || !row.isConnected) throw Error('icon edit replaced a task');
+     if(!icon.isEqualNode(card.querySelector('[data-tip="Box"] svg'))) throw Error('wrong board server icon');
+     if(!icon.isEqualNode(row.querySelector('.task-machine-badge svg'))) throw Error('wrong sidebar server icon');
+   }
+   checkIcon(expected);
+   if(open){
+     const auto=parseServers(await (await fetch('/auto?id='+saved.querySelector('[data-server-id]').dataset.serverId,{method:'POST'})).text());
+     const autoIcon=auto.querySelector('.server-card-icon svg');
+     if(autoIcon.isEqualNode(expected)) throw Error('Auto did not change the custom icon');
+     auto.hidden=true;
+     document.body.append(auto);
+     document.body.dispatchEvent(new CustomEvent('servers-saved',{bubbles:true}));
+     checkIcon(autoIcon);
+     auto.remove();
+     const refreshed=new Promise(resolve=>window.addEventListener('openvibely-project-catalog-updated',resolve,{once:true}));
+     window.dispatchEvent(new CustomEvent('openvibely-servers-changed'));
+     await refreshed;
+     checkIcon(autoIcon);
+   }
    const group=window.openVibelyProjectTab(local);
    if(sel.value!==group || !board.isConnected || !hasCard('Local task')) throw Error('board did not consolidate in place');
    if(dialog.open!==open || !dialog.isConnected) throw Error('modal state changed');
@@ -132,7 +159,11 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 			app.ServeHTTP(w, signedIn(r))
 			return
 		case "/connect":
-			app.ServeHTTP(w, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Box"}, "url": {backend.URL}, "username": {"alice"}, "password": {"secret"}}))
+			app.ServeHTTP(w, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Box"}, "icon": {"rocket"}, "url": {backend.URL}, "username": {"alice"}, "password": {"secret"}}))
+			return
+		case "/auto":
+			id := r.URL.Query().Get("id")
+			app.ServeHTTP(w, serversRequest(http.MethodPost, "/servers/"+id, url.Values{"name": {"Box"}, "icon": {""}, "url": {backend.URL}, "username": {"alice"}}))
 			return
 		case "/browser-result":
 			body, _ := io.ReadAll(io.LimitReader(r.Body, 8000))

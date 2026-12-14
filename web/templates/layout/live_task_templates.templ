@@ -37,6 +37,10 @@ templ liveTaskTemplates() {
 			@taskstate.Icon(state)
 		}
 	</template>
+	@liveMachineIcons()
+}
+
+templ liveMachineIcons() {
 	<template id="live-machine-icons">
 		<span>@MachineIcon("server")</span>
 		for _, server := range RemoteServers(ctx) {
