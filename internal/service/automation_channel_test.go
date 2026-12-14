@@ -117,10 +117,13 @@ func TestPublicationInboxClearsPreviousImplementationGoal(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		replace bool
+		twoStep bool
 		want    models.TaskGoalStatus
 	}{
-		{"configured goal", false, models.TaskGoalStatusCleared},
-		{"independently replaced goal", true, models.TaskGoalStatusActive},
+		{name: "configured goal", want: models.TaskGoalStatusCleared},
+		{name: "independently replaced goal", replace: true, want: models.TaskGoalStatusActive},
+		{name: "remove goal before switching", twoStep: true, want: models.TaskGoalStatusCleared},
+		{name: "preserve replacement across both saves", replace: true, twoStep: true, want: models.TaskGoalStatusActive},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -144,6 +147,15 @@ func TestPublicationInboxClearsPreviousImplementationGoal(t *testing.T) {
 			}
 			req.AutomationID = saved.Definition.Automation.ID
 			delete(inbox.Config, "goal")
+			if tc.twoStep {
+				_, err = h.compiler.Save(ctx, req)
+				require.NoError(t, err)
+				goal, err := goals.GetByTaskID(ctx, id)
+				require.NoError(t, err)
+				require.NotNil(t, goal)
+				require.Equal(t, original.GoalID, goal.GoalID)
+				require.Equal(t, tc.want, goal.Status)
+			}
 			for i, n := range c.Nodes {
 				if n.Role == "implementation" {
 					c.Nodes[i] = models.AutomationDraftNode{Key: n.Key, Name: "Publish", Type: models.AutomationNodeAction, Role: "publish_to_channel", Config: map[string]any{"destination_mode": "matching"}}

@@ -850,15 +850,15 @@ func createTaskGoalWithExecutor(ctx context.Context, exec sqlExecutor, taskID st
 	return auditTaskGoalIdentity(ctx, exec, goal)
 }
 
-const inboxGoalClearedReason = "Inbox switched to publishing"
+const inboxGoalClearedReason = "Goal removed from Approved Inbox configuration"
 
 func setTaskGoalWithExecutor(ctx context.Context, exec sqlExecutor, taskID, objective, reason string) error {
 	objective = strings.TrimSpace(objective)
 	var existingObjective string
-	// Switching back to implementation can explicitly restore the same goal.
-	var clearedForPublishing bool
-	err := exec.QueryRowContext(ctx, `SELECT objective, status='cleared' AND reason=? FROM task_goals WHERE task_id = ?`, inboxGoalClearedReason, taskID).Scan(&existingObjective, &clearedForPublishing)
-	if err == nil && existingObjective == objective && !clearedForPublishing {
+	// Saving the same goal again can restore it after removal from the inbox.
+	var clearedByInbox bool
+	err := exec.QueryRowContext(ctx, `SELECT objective, status='cleared' AND reason=? FROM task_goals WHERE task_id = ?`, inboxGoalClearedReason, taskID).Scan(&existingObjective, &clearedByInbox)
+	if err == nil && existingObjective == objective && !clearedByInbox {
 		return nil
 	}
 	if err != nil && err != sql.ErrNoRows {
