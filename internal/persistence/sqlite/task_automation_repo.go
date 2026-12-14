@@ -411,7 +411,10 @@ func (r *TaskRepo) claimAutomationDispatch(ctx context.Context, dispatchID, clai
 // Resolve the drafting node from the current definition. Only an unconsumed
 // handoff supplies an invocation and work item. A manual run leaves both IDs
 // empty so the worker creates a new root for the execution.
-func publicationChildBinding(ctx context.Context, exec sqlExecutor, task *models.Task) (models.AutomationBinding, bool, error) {
+func bindPublicationChild(ctx context.Context, exec sqlExecutor, task *models.Task, ac *models.AutomationContext) error {
+	if !ac.OriginTask || task.ParentTaskID == nil {
+		return nil
+	}
 	var b models.AutomationBinding
 	var nodeKey string
 	err := exec.QueryRowContext(ctx, `WITH latest AS (
@@ -432,21 +435,25 @@ func publicationChildBinding(ctx context.Context, exec sqlExecutor, task *models
 		AND au.lifecycle_state = 'active'`, task.ID, task.ProjectID, task.ID, task.ProjectID).
 		Scan(&b.AutomationID, &b.VersionID, &b.NodeID, &b.InvocationID, &b.WorkItemID, &nodeKey)
 	if errors.Is(err, sql.ErrNoRows) {
-		return b, false, nil
+		return nil
 	}
 	if err != nil {
-		return b, false, err
+		return err
 	}
 	if task.CreatedVia != persistence.AutomationCompilerTaskCreatedVia(b.AutomationID, nodeKey) {
-		return b, false, nil
+		return nil
 	}
 	_, _, inbox, found, err := alertHandoffNodeIDs(ctx, exec, task.ProjectID, b.AutomationID, b.VersionID, b.NodeID)
 	if err != nil || !found {
-		return b, false, err
+		return err
 	}
 	_, err = automationTargetNodeIDByRole(ctx, exec, task.ProjectID, b.AutomationID, b.VersionID, inbox, "publish_to_channel")
 	if errors.Is(err, sql.ErrNoRows) {
-		return b, false, nil
+		return nil
 	}
-	return b, err == nil, err
+	if err != nil {
+		return err
+	}
+	ac.Bindings = []models.AutomationBinding{b}
+	return nil
 }

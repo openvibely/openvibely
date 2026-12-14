@@ -1714,14 +1714,8 @@ func (r *TaskRepo) ClaimTaskForDispatch(ctx context.Context, id string) (*persis
 		}
 		return &persistence.TaskDispatchClaim{Task: *task, AutomationContext: automationContext}, false, nil
 	}
-	if automationContext.OriginTask && task.ParentTaskID != nil {
-		binding, found, err := publicationChildBinding(ctx, conn, task)
-		if err != nil {
-			return nil, false, fmt.Errorf("loading publication task handoff: %w", err)
-		}
-		if found {
-			automationContext.Bindings = []models.AutomationBinding{binding}
-		}
+	if err := bindPublicationChild(ctx, conn, task, &automationContext); err != nil {
+		return nil, false, fmt.Errorf("loading publication task handoff: %w", err)
 	}
 	result, err := conn.ExecContext(ctx, `UPDATE tasks SET
 		status = 'running',
@@ -1918,6 +1912,13 @@ func (r *TaskRepo) ClaimReservedTaskForDispatch(ctx context.Context, id, executi
 			return nil, false, err
 		}
 		return &persistence.TaskDispatchClaim{Task: *task, AutomationContext: automationContext}, false, nil
+	}
+	// Board moves into Running reserve an execution without a producer.
+	// Regeneration already pinned its producer and work item when queued.
+	if !pinned {
+		if err := bindPublicationChild(ctx, conn, task, &automationContext); err != nil {
+			return nil, false, fmt.Errorf("loading publication task handoff: %w", err)
+		}
 	}
 	if err := conn.QueryRowContext(ctx, `SELECT starts_new_context FROM executions WHERE id = ?`, executionID).Scan(&task.StartsNewContext); err != nil {
 		return nil, false, err
