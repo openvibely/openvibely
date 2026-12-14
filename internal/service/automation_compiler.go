@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -276,6 +277,23 @@ func (c *AutomationCompiler) Save(ctx context.Context, request AutomationSaveReq
 		}
 		if existing := existingResources[node.Key+"\x00task"]; existing.ResourceID != "" {
 			taskWrite.ExistingTaskID = existing.ResourceID
+			if node.Role == "native_inbox" && taskWrite.Goal == "" {
+				// Only retire the old configured objective. The task may have
+				// received a different goal independently of the graph.
+				for _, previous := range current.Nodes {
+					if previous.NodeKey != node.Key || previous.Role != "native_inbox" {
+						continue
+					}
+					var config struct {
+						Goal string `json:"goal"`
+					}
+					if err := json.Unmarshal([]byte(previous.ConfigJSON), &config); err != nil {
+						return nil, fmt.Errorf("reading previous inbox goal for %q: %w", node.Key, err)
+					}
+					taskWrite.ClearGoalMatch = strings.TrimSpace(config.Goal)
+					break
+				}
+			}
 		}
 		if automationNodeUsesCustomTopology(adapter, node.Key) {
 			taskWrite.ApplyTopology = true

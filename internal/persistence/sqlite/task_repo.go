@@ -895,11 +895,15 @@ func createTaskGoalWithExecutor(ctx context.Context, exec sqlExecutor, taskID st
 	return auditTaskGoalIdentity(ctx, exec, goal)
 }
 
+const inboxGoalClearedReason = "Goal removed from Approved Inbox configuration"
+
 func setTaskGoalWithExecutor(ctx context.Context, exec sqlExecutor, taskID, objective, reason string) error {
 	objective = strings.TrimSpace(objective)
 	var existingObjective string
-	err := exec.QueryRowContext(ctx, `SELECT objective FROM task_goals WHERE task_id = ?`, taskID).Scan(&existingObjective)
-	if err == nil && existingObjective == objective {
+	// Saving the same goal again can restore it after removal from the inbox.
+	var clearedByInbox bool
+	err := exec.QueryRowContext(ctx, `SELECT objective, status='cleared' AND reason=? FROM task_goals WHERE task_id = ?`, inboxGoalClearedReason, taskID).Scan(&existingObjective, &clearedByInbox)
+	if err == nil && existingObjective == objective && !clearedByInbox {
 		return nil
 	}
 	if err != nil && err != sql.ErrNoRows {
@@ -1159,83 +1163,11 @@ func (r *TaskRepo) MoveTasksToActiveLane(ctx context.Context, projectID string, 
 	if status != models.StatusPending && status != models.StatusRunning {
 		return nil, fmt.Errorf("invalid active lane status: %s", status)
 	}
-	admissions := make([]persistence.ActiveLaneTaskAdmission, 0, len(moves))
+	var admissions []persistence.ActiveLaneTaskAdmission
 	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
-		seen := make(map[string]struct{}, len(moves))
-		candidates := make([]models.Task, 0, len(moves))
-		for _, move := range moves {
-			if _, duplicate := seen[move.ID]; duplicate {
-				return fmt.Errorf("duplicate task in active lane move: %s", move.ID)
-			}
-			seen[move.ID] = struct{}{}
-			task, err := getTaskWithExecutor(ctx, exec, `SELECT `+taskSelectColumns+` FROM tasks WHERE id = ? AND `+editableProjectPredicate(ctx, "project_id", projectID), move.ID, projectID)
-			if err != nil {
-				return fmt.Errorf("loading active lane task %s: %w", move.ID, err)
-			}
-			if task == nil {
-				return fmt.Errorf("task not found in project: %s", move.ID)
-			}
-			if task.Category != move.ExpectedCategory || task.Status != move.ExpectedStatus {
-				return fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, move.ID)
-			}
-			if task.Category == models.CategoryActive && task.Status == status {
-				continue
-			}
-			var lifecycleOwned int
-			if err := exec.QueryRowContext(ctx, `SELECT EXISTS (
-				SELECT 1 FROM thread_inputs i
-				WHERE i.scope = 'task_thread' AND i.task_id = ? AND i.input_status = 'pending'
-				UNION ALL SELECT 1 FROM executions e
-				WHERE e.rowid = (SELECT latest.rowid FROM executions latest WHERE latest.task_id = ? ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)
-				  AND e.is_followup = 1 AND e.status IN ('failed','cancelled') AND TRIM(e.prompt_sent) <> ''
-				UNION ALL SELECT 1 FROM executions e
-				WHERE e.task_id = ? AND e.status IN ('queued','running')
-				UNION ALL SELECT 1 FROM automation_task_run_reservations r WHERE r.task_id = ?
-			)`, task.ID, task.ID, task.ID, task.ID).Scan(&lifecycleOwned); err != nil {
-				return fmt.Errorf("checking active lane lifecycle ownership for %s: %w", task.ID, err)
-			}
-			if task.SwarmRole == models.SwarmRoleParent || lifecycleOwned != 0 || task.Status == models.StatusQueued || task.Status == models.StatusRunning {
-				return fmt.Errorf("%w: %s", persistence.ErrActiveLaneLifecycleOwned, task.ID)
-			}
-			candidates = append(candidates, *task)
-		}
-		if len(candidates) == 0 {
-			return nil
-		}
-		var nextOrder int
-		if err := exec.QueryRowContext(ctx, activeBoardTailOrderQuery, projectID).Scan(&nextOrder); err != nil {
-			return fmt.Errorf("getting active tail order: %w", err)
-		}
-		for i := range candidates {
-			if models.IsAggregateProject(projectID) {
-				if err := exec.QueryRowContext(ctx, activeBoardTailOrderQuery, candidates[i].ProjectID).Scan(&nextOrder); err != nil {
-					return err
-				}
-			}
-			if _, err := exec.ExecContext(ctx, `UPDATE tasks
-				SET category = 'active', status = ?, display_order = ?, completed_at = NULL, updated_at = datetime('now')
-				WHERE id = ? AND project_id = ?`, status, nextOrder+i, candidates[i].ID, candidates[i].ProjectID); err != nil {
-				return fmt.Errorf("moving task %s to active lane: %w", candidates[i].ID, err)
-			}
-			candidates[i].Category = models.CategoryActive
-			candidates[i].Status = status
-			candidates[i].DisplayOrder = nextOrder + i
-			candidates[i].CompletedAt = nil
-			admission := persistence.ActiveLaneTaskAdmission{Task: candidates[i]}
-			if status == models.StatusRunning {
-				agentID := ""
-				if candidates[i].AgentID != nil {
-					agentID = *candidates[i].AgentID
-				}
-				execution := &models.Execution{TaskID: candidates[i].ID, AgentConfigID: agentID, Status: models.ExecQueued, PromptSent: candidates[i].Prompt, StartsNewContext: candidates[i].StartsNewContext}
-				if err := createExecutionWithExecutor(ctx, exec, execution); err != nil {
-					return fmt.Errorf("reserving active lane execution for %s: %w", candidates[i].ID, err)
-				}
-				admission.ExecutionID = execution.ID
-			}
-			admissions = append(admissions, admission)
-		}
-		return nil
+		var err error
+		admissions, err = moveTasksToActiveLaneTx(ctx, exec, projectID, moves, status)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -1245,6 +1177,85 @@ func (r *TaskRepo) MoveTasksToActiveLane(ctx context.Context, projectID string, 
 			task := admission.Task
 			r.broadcaster.Publish(events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: task.ID, TaskName: task.Title, ProjectID: task.ProjectID, Category: string(task.Category), Status: string(task.Status)})
 		}
+	}
+	return admissions, nil
+}
+
+func moveTasksToActiveLaneTx(ctx context.Context, exec sqlExecutor, projectID string, moves []persistence.ActiveLaneTaskMove, status models.TaskStatus) ([]persistence.ActiveLaneTaskAdmission, error) {
+	admissions := make([]persistence.ActiveLaneTaskAdmission, 0, len(moves))
+	seen := make(map[string]struct{}, len(moves))
+	candidates := make([]models.Task, 0, len(moves))
+	for _, move := range moves {
+		if _, duplicate := seen[move.ID]; duplicate {
+			return nil, fmt.Errorf("duplicate task in active lane move: %s", move.ID)
+		}
+		seen[move.ID] = struct{}{}
+		task, err := getTaskWithExecutor(ctx, exec, `SELECT `+taskSelectColumns+` FROM tasks WHERE id = ? AND `+editableProjectPredicate(ctx, "project_id", projectID), move.ID, projectID)
+		if err != nil {
+			return nil, fmt.Errorf("loading active lane task %s: %w", move.ID, err)
+		}
+		if task == nil {
+			return nil, fmt.Errorf("task not found in project: %s", move.ID)
+		}
+		if task.Category != move.ExpectedCategory || task.Status != move.ExpectedStatus {
+			return nil, fmt.Errorf("%w: %s", persistence.ErrActiveLaneTaskChanged, move.ID)
+		}
+		if task.Category == models.CategoryActive && task.Status == status {
+			continue
+		}
+		var lifecycleOwned int
+		if err := exec.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM thread_inputs i
+				WHERE i.scope = 'task_thread' AND i.task_id = ? AND i.input_status = 'pending'
+				UNION ALL SELECT 1 FROM executions e
+				WHERE e.rowid = (SELECT latest.rowid FROM executions latest WHERE latest.task_id = ? ORDER BY latest.started_at DESC, latest.rowid DESC LIMIT 1)
+				  AND e.is_followup = 1 AND e.status IN ('failed','cancelled') AND TRIM(e.prompt_sent) <> ''
+				UNION ALL SELECT 1 FROM executions e
+				WHERE e.task_id = ? AND e.status IN ('queued','running')
+				UNION ALL SELECT 1 FROM automation_task_run_reservations r WHERE r.task_id = ?
+			)`, task.ID, task.ID, task.ID, task.ID).Scan(&lifecycleOwned); err != nil {
+			return nil, fmt.Errorf("checking active lane lifecycle ownership for %s: %w", task.ID, err)
+		}
+		if task.SwarmRole == models.SwarmRoleParent || lifecycleOwned != 0 || task.Status == models.StatusQueued || task.Status == models.StatusRunning {
+			return nil, fmt.Errorf("%w: %s", persistence.ErrActiveLaneLifecycleOwned, task.ID)
+		}
+		candidates = append(candidates, *task)
+	}
+	if len(candidates) == 0 {
+		return admissions, nil
+	}
+	var nextOrder int
+	if err := exec.QueryRowContext(ctx, activeBoardTailOrderQuery, projectID).Scan(&nextOrder); err != nil {
+		return nil, fmt.Errorf("getting active tail order: %w", err)
+	}
+	for i := range candidates {
+		if models.IsAggregateProject(projectID) {
+			if err := exec.QueryRowContext(ctx, activeBoardTailOrderQuery, candidates[i].ProjectID).Scan(&nextOrder); err != nil {
+				return nil, err
+			}
+		}
+		if _, err := exec.ExecContext(ctx, `UPDATE tasks
+				SET category = 'active', status = ?, display_order = ?, completed_at = NULL, updated_at = datetime('now')
+				WHERE id = ? AND project_id = ?`, status, nextOrder+i, candidates[i].ID, candidates[i].ProjectID); err != nil {
+			return nil, fmt.Errorf("moving task %s to active lane: %w", candidates[i].ID, err)
+		}
+		candidates[i].Category = models.CategoryActive
+		candidates[i].Status = status
+		candidates[i].DisplayOrder = nextOrder + i
+		candidates[i].CompletedAt = nil
+		admission := persistence.ActiveLaneTaskAdmission{Task: candidates[i]}
+		if status == models.StatusRunning {
+			agentID := ""
+			if candidates[i].AgentID != nil {
+				agentID = *candidates[i].AgentID
+			}
+			execution := &models.Execution{TaskID: candidates[i].ID, AgentConfigID: agentID, Status: models.ExecQueued, PromptSent: candidates[i].Prompt, StartsNewContext: candidates[i].StartsNewContext}
+			if err := createExecutionWithExecutor(ctx, exec, execution); err != nil {
+				return nil, fmt.Errorf("reserving active lane execution for %s: %w", candidates[i].ID, err)
+			}
+			admission.ExecutionID = execution.ID
+		}
+		admissions = append(admissions, admission)
 	}
 	return admissions, nil
 }
@@ -1771,6 +1782,9 @@ func (r *TaskRepo) ClaimTaskForDispatch(ctx context.Context, id string) (*persis
 		}
 		return &persistence.TaskDispatchClaim{Task: *task, AutomationContext: automationContext}, false, nil
 	}
+	if err := bindPublicationProducer(ctx, conn, task, &automationContext); err != nil {
+		return nil, false, fmt.Errorf("loading publication task handoff: %w", err)
+	}
 	result, err := conn.ExecContext(ctx, `UPDATE tasks SET
 		status = 'running',
 		display_order = CASE WHEN category IN ('active', 'scheduled') THEN `+activeBoardTailOrderExpression+`
@@ -1899,7 +1913,13 @@ func (r *TaskRepo) ClaimReservedTaskForDispatch(ctx context.Context, id, executi
 		}
 		return &persistence.TaskDispatchClaim{Task: *task}, false, nil
 	}
-	automationContext, err := contextForTaskWithExecutor(ctx, conn, task.ProjectID, task.ID)
+	// A regenerated draft already has an execution-specific producer. Task
+	// history also includes previous notifications, which cannot authorize it.
+	automationContext, err := contextForExecutionWithExecutor(ctx, conn, task.ProjectID, executionID)
+	pinned := len(automationContext.Bindings) != 0
+	if err == nil && !pinned {
+		automationContext, err = contextForTaskWithExecutor(ctx, conn, task.ProjectID, task.ID)
+	}
 	if err != nil {
 		return nil, false, fmt.Errorf("loading preclaimed task Automation context: %w", err)
 	}
@@ -1918,7 +1938,11 @@ func (r *TaskRepo) ClaimReservedTaskForDispatch(ctx context.Context, id, executi
 		err := conn.QueryRowContext(ctx, `SELECT lifecycle_state FROM automations
 			WHERE project_id = ? AND id = ? AND published_version_id = ?`, task.ProjectID, binding.AutomationID, binding.VersionID).Scan(&lifecycle)
 		if errors.Is(err, sql.ErrNoRows) {
-			continue
+			if !pinned {
+				continue
+			}
+			// A replaced definition cannot authorize this reserved execution.
+			lifecycle, err = models.AutomationArchived, nil
 		}
 		if err != nil {
 			return nil, false, fmt.Errorf("loading preclaimed Automation lifecycle: %w", err)
@@ -1956,6 +1980,13 @@ func (r *TaskRepo) ClaimReservedTaskForDispatch(ctx context.Context, id, executi
 			return nil, false, err
 		}
 		return &persistence.TaskDispatchClaim{Task: *task, AutomationContext: automationContext}, false, nil
+	}
+	// Board moves into Running reserve an execution without a producer.
+	// Regeneration already pinned its producer and work item when queued.
+	if !pinned {
+		if err := bindPublicationProducer(ctx, conn, task, &automationContext); err != nil {
+			return nil, false, fmt.Errorf("loading publication task handoff: %w", err)
+		}
 	}
 	if err := conn.QueryRowContext(ctx, `SELECT starts_new_context FROM executions WHERE id = ?`, executionID).Scan(&task.StartsNewContext); err != nil {
 		return nil, false, err

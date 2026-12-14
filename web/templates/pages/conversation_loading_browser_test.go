@@ -132,7 +132,7 @@ func TestBrowserFunctional_ConversationRendererLazyLoading(t *testing.T) {
 				component = Alerts(nil, project.ID, summaries, 1)
 			}
 		case "/alerts/lazy-alert/details":
-			component = AlertDetail(models.Alert{ID: "lazy-alert", Body: "**Alert first**\n\n```go\nvar answer = 42\n```"})
+			component = alertDetailForTest(models.Alert{ID: "lazy-alert", Body: "**Alert first**\n\n```go\nvar answer = 42\n```"})
 		default:
 			w.WriteHeader(204)
 			return

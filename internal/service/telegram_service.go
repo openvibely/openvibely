@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/openvibely/openvibely/internal/applog"
@@ -1342,7 +1343,7 @@ func telegramStreamingDisplay(cleaned string, terminal bool) string {
 		return cleaned
 	}
 	if len(cleaned) > maxMessageLength-50 {
-		return cleaned[:maxMessageLength-50] + "\n\n⏳ _Generating..._"
+		return messagePrefix(cleaned, maxMessageLength-50) + "\n\n⏳ _Generating..._"
 	}
 	return cleaned + "\n\n⏳ _Generating..._"
 }
@@ -1843,16 +1844,30 @@ func escapeTelegramMarkdownV2(text string) string {
 	return telegramMarkdownV2Replacer.Replace(text)
 }
 
-func isTelegramRichFallbackError(err error) bool {
-	if err == nil {
+// A transport error can occur after delivery. Only an explicit Telegram
+// rejection permits a second request for the same message.
+func isTelegramFormattingRejection(err error) bool {
+	var apiErr *tgbotapi.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != http.StatusBadRequest {
 		return false
 	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "not found") ||
-		strings.Contains(msg, "method") ||
-		strings.Contains(msg, "rich_message") ||
-		strings.Contains(msg, "can't parse") ||
-		strings.Contains(msg, "bad request")
+	msg := strings.ToLower(apiErr.Message)
+	return strings.Contains(msg, "can't parse entities") || strings.Contains(msg, "can't parse message text") || strings.Contains(msg, "unsupported parse_mode")
+}
+
+func isTelegramRichFallbackError(err error) bool {
+	var apiErr *tgbotapi.Error
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	if apiErr.Code == http.StatusNotFound {
+		return true
+	}
+	if apiErr.Code != http.StatusBadRequest {
+		return false
+	}
+	msg := strings.ToLower(apiErr.Message)
+	return strings.Contains(msg, "method not found") || strings.Contains(msg, "rich_message") || isTelegramFormattingRejection(err)
 }
 
 func newTelegramRichDraftID() int {
@@ -1941,21 +1956,34 @@ func (s *TelegramService) sendMessage(ctx context.Context, chatID int64, text st
 	}
 }
 
-func (s *TelegramService) sendLegacyMessage(ctx context.Context, chatID int64, text string) bool {
-	delivered := true
-	for _, msg := range splitMessage(text, maxMessageLength) {
-		msgConfig := tgbotapi.NewMessage(chatID, escapeTelegramMarkdownV2(msg))
-		msgConfig.ParseMode = "MarkdownV2"
-		if _, err := s.sendConfig(msgConfig); err != nil {
-			applog.Infof("[telegram] error sending message with MarkdownV2: %v, retrying without formatting", err)
-			plainConfig := tgbotapi.NewMessage(chatID, msg)
-			if _, err := s.sendConfig(plainConfig); err != nil {
-				applog.Infof("[telegram] error sending message: %v", err)
-				delivered = false
+func (s *TelegramService) sendLegacyMessage(ctx context.Context, chatID int64, threadID int, text string) error {
+	send := func(msg, mode string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if threadID > 0 {
+			params := tgbotapi.Params{"chat_id": strconv.FormatInt(chatID, 10), "message_thread_id": strconv.Itoa(threadID), "text": msg}
+			if mode != "" {
+				params["parse_mode"] = mode
 			}
+			_, err := s.makeTelegramRequest("sendMessage", params)
+			return err
+		}
+		config := tgbotapi.NewMessage(chatID, msg)
+		config.ParseMode = mode
+		_, err := s.sendConfig(config)
+		return err
+	}
+	for _, msg := range splitMessage(text, maxMessageLength) {
+		err := send(escapeTelegramMarkdownV2(msg), "MarkdownV2")
+		if isTelegramFormattingRejection(err) {
+			err = send(msg, "")
+		}
+		if err != nil {
+			return err
 		}
 	}
-	return delivered
+	return nil
 }
 
 func (s *TelegramService) sendMessageToTarget(ctx context.Context, chatID int64, threadID int, text string) error {
@@ -1977,60 +2005,22 @@ func (s *TelegramService) sendMessageToTarget(ctx context.Context, chatID int64,
 		}
 	}
 
-	var firstErr error
-	messages := splitMessage(text, maxMessageLength)
-	for _, msg := range messages {
-		if threadID > 0 {
-			params := tgbotapi.Params{
-				"chat_id":           strconv.FormatInt(chatID, 10),
-				"text":              escapeTelegramMarkdownV2(msg),
-				"parse_mode":        "MarkdownV2",
-				"message_thread_id": strconv.Itoa(threadID),
-			}
-			if _, err := s.makeTelegramRequest("sendMessage", params); err != nil {
-				applog.Infof("[telegram] error sending threaded message with MarkdownV2: %v, retrying without formatting", err)
-				if firstErr == nil {
-					firstErr = err
-				}
-				plainParams := tgbotapi.Params{
-					"chat_id":           strconv.FormatInt(chatID, 10),
-					"text":              msg,
-					"message_thread_id": strconv.Itoa(threadID),
-				}
-				if _, err := s.makeTelegramRequest("sendMessage", plainParams); err != nil {
-					applog.Infof("[telegram] error sending threaded message: %v", err)
-					if firstErr == nil {
-						firstErr = err
-					}
-				}
-			}
-			continue
-		}
-		msgConfig := tgbotapi.NewMessage(chatID, escapeTelegramMarkdownV2(msg))
-		msgConfig.ParseMode = "MarkdownV2"
-		if _, err := s.sendConfig(msgConfig); err != nil {
-			applog.Infof("[telegram] error sending message with MarkdownV2: %v, retrying without formatting", err)
-			if firstErr == nil {
-				firstErr = err
-			}
-			plainConfig := tgbotapi.NewMessage(chatID, msg)
-			if _, err := s.sendConfig(plainConfig); err != nil {
-				applog.Infof("[telegram] error sending message: %v", err)
-				if firstErr == nil {
-					firstErr = err
-				}
-			}
-		}
-	}
-	return firstErr
+	return s.sendLegacyMessage(ctx, chatID, threadID, text)
 }
 
 func (s *TelegramService) SendOutboundMessage(ctx context.Context, chatID int64, threadID int, text string) SendMessageResult {
 	if chatID == 0 {
-		return SendMessageResult{OK: false, Platform: "telegram", Error: "telegram chat id is required"}
+		return SendMessageResult{SafeToRetry: true, Platform: "telegram", Error: "telegram chat id is required"}
 	}
 	if strings.TrimSpace(text) == "" {
-		return SendMessageResult{OK: false, Platform: "telegram", Target: formatResolvedMessageTarget("telegram", fmt.Sprintf("%d", chatID), threadIDString(threadID)), Error: "message is required"}
+		return SendMessageResult{SafeToRetry: true, Platform: "telegram", Target: formatResolvedMessageTarget("telegram", fmt.Sprintf("%d", chatID), threadIDString(threadID)), Error: "message is required"}
+	}
+	// Check before splitting. A failure on a later chunk cannot safely retry the whole message.
+	s.lifecycleMu.Lock()
+	configured := s.bot != nil || s.makeRequestFunc != nil || s.sendConfigFunc != nil || s.sendMessageFunc != nil
+	s.lifecycleMu.Unlock()
+	if !configured {
+		return SendMessageResult{SafeToRetry: true, Platform: "telegram", Target: formatResolvedMessageTarget("telegram", fmt.Sprintf("%d", chatID), threadIDString(threadID)), Error: "telegram bot is not configured"}
 	}
 	if err := s.sendMessageToTarget(ctx, chatID, threadID, text); err != nil {
 		return SendMessageResult{OK: false, Platform: "telegram", Target: formatResolvedMessageTarget("telegram", fmt.Sprintf("%d", chatID), threadIDString(threadID)), Error: err.Error()}
@@ -2063,7 +2053,7 @@ func (s *TelegramService) editMessage(ctx context.Context, chatID int64, message
 
 	legacyText := text
 	if len(legacyText) > maxMessageLength {
-		legacyText = legacyText[:maxMessageLength-3] + "..."
+		legacyText = messagePrefix(legacyText, maxMessageLength-3) + "..."
 	}
 	edit := tgbotapi.NewEditMessageText(chatID, messageID, escapeTelegramMarkdownV2(legacyText))
 	edit.ParseMode = "MarkdownV2"
@@ -2077,7 +2067,18 @@ func (s *TelegramService) editMessage(ctx context.Context, chatID int64, message
 	}
 }
 
-// splitMessage splits a message into chunks that fit Telegram's limit
+// messagePrefix keeps the byte budget without cutting through a UTF-8 character.
+func messagePrefix(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+	return text[:limit]
+}
+
+// splitMessage prefers line breaks for Telegram and Discord.
 func splitMessage(text string, maxLen int) []string {
 	if len(text) <= maxLen {
 		return []string{text}
@@ -2096,12 +2097,15 @@ func splitMessage(text string, maxLen int) []string {
 
 			// If single line is too long, split it
 			if len(line) > maxLen {
-				for i := 0; i < len(line); i += maxLen {
-					end := i + maxLen
-					if end > len(line) {
-						end = len(line)
+				for len(line) > 0 {
+					chunk := messagePrefix(line, maxLen)
+					if chunk == "" {
+						// A synthetic limit smaller than one rune must still make progress.
+						_, size := utf8.DecodeRuneInString(line)
+						chunk = line[:size]
 					}
-					messages = append(messages, line[i:end])
+					messages = append(messages, chunk)
+					line = line[len(chunk):]
 				}
 				continue
 			}
@@ -2291,8 +2295,10 @@ func (s *TelegramService) deliverTelegramChatFinal(ctx context.Context, chatID i
 				return
 			}
 			applog.Infof("[telegram] rich final send unavailable after a visible draft; falling back to legacy final send: %v", sendErr)
-			if s.sendLegacyMessage(ctx, chatID, text) {
+			if err := s.sendLegacyMessage(ctx, chatID, 0, text); err == nil {
 				s.clearTelegramChatPlaceholderAfterRichFinalSend(chatID, messageID)
+			} else {
+				applog.Infof("[telegram] legacy final send failed: %v", err)
 			}
 			return
 		}

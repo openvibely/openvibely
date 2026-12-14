@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -330,7 +331,7 @@ func (s *DiscordService) TestConnection(ctx context.Context) error {
 	}
 	botToken := strings.TrimSpace(s.getSetting(ctx, DiscordSettingBotToken))
 	if botToken == "" {
-		return fmt.Errorf("discord bot token is not configured")
+		return errDiscordBotTokenMissing
 	}
 	session, err := discordgo.New("Bot " + botToken)
 	if err != nil {
@@ -916,19 +917,21 @@ func (s *DiscordService) setActiveProject(ctx context.Context, userID, projectID
 	return nil
 }
 
+var errDiscordBotTokenMissing = errors.New("discord bot token is not configured")
+
 func (s *DiscordService) SendOutboundMessage(ctx context.Context, channelID, threadID, text string) SendMessageResult {
 	_ = ctx
 	channelID = strings.TrimSpace(channelID)
 	threadID = strings.TrimSpace(threadID)
 	if channelID == "" {
-		return SendMessageResult{OK: false, Platform: "discord", Error: "discord channel id is required"}
+		return SendMessageResult{SafeToRetry: true, Platform: "discord", Error: "discord channel id is required"}
 	}
 	if strings.TrimSpace(text) == "" {
-		return SendMessageResult{OK: false, Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), Error: "message is required"}
+		return SendMessageResult{SafeToRetry: true, Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), Error: "message is required"}
 	}
 	messageID, err := s.sendDiscordOutboundMessageWithID(channelID, threadID, text)
 	if err != nil {
-		return SendMessageResult{OK: false, Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), Error: err.Error()}
+		return SendMessageResult{SafeToRetry: errors.Is(err, errDiscordBotTokenMissing), Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), Error: err.Error()}
 	}
 	return SendMessageResult{OK: true, Platform: "discord", Target: formatResolvedMessageTarget("discord", channelID, threadID), MessageID: messageID}
 }
@@ -937,18 +940,19 @@ func (s *DiscordService) SendOutboundDirectMessage(ctx context.Context, userID, 
 	_ = ctx
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
-		return SendMessageResult{OK: false, Platform: "discord", Error: "discord user id is required"}
+		return SendMessageResult{SafeToRetry: true, Platform: "discord", Error: "discord user id is required"}
 	}
 	if strings.TrimSpace(text) == "" {
-		return SendMessageResult{OK: false, Platform: "discord", Target: formatResolvedMessageTarget("discord", userID, ""), Error: "message is required"}
+		return SendMessageResult{SafeToRetry: true, Platform: "discord", Target: formatResolvedMessageTarget("discord", userID, ""), Error: "message is required"}
 	}
 	channelID, err := s.openDiscordDirectMessage(userID)
 	if err != nil {
-		return SendMessageResult{OK: false, Platform: "discord", Target: formatResolvedMessageTarget("discord", userID, ""), Error: err.Error()}
+		// Opening the conversation never submits the message body.
+		return SendMessageResult{SafeToRetry: true, Platform: "discord", Target: formatResolvedMessageTarget("discord", userID, ""), Error: err.Error()}
 	}
 	messageID, err := s.sendDiscordMessageWithID(channelID, "", text)
 	if err != nil {
-		return SendMessageResult{OK: false, Platform: "discord", Target: formatResolvedMessageTarget("discord", userID, ""), Error: err.Error()}
+		return SendMessageResult{SafeToRetry: errors.Is(err, errDiscordBotTokenMissing), Platform: "discord", Target: formatResolvedMessageTarget("discord", userID, ""), Error: err.Error()}
 	}
 	return SendMessageResult{OK: true, Platform: "discord", Target: formatResolvedMessageTarget("discord", userID, ""), MessageID: messageID}
 }
@@ -967,7 +971,7 @@ func (s *DiscordService) openDiscordDirectMessage(userID string) (string, error)
 	if session == nil {
 		botToken := strings.TrimSpace(s.getSetting(context.Background(), DiscordSettingBotToken))
 		if botToken == "" {
-			return "", fmt.Errorf("discord bot token is not configured")
+			return "", errDiscordBotTokenMissing
 		}
 		var err error
 		session, err = discordgo.New("Bot " + botToken)
@@ -1011,7 +1015,7 @@ func (s *DiscordService) sendDiscordMessageWithID(channelID, messageID, text str
 	if session == nil {
 		botToken := strings.TrimSpace(s.getSetting(context.Background(), DiscordSettingBotToken))
 		if botToken == "" {
-			return "", fmt.Errorf("discord bot token is not configured")
+			return "", errDiscordBotTokenMissing
 		}
 		var err error
 		session, err = discordgo.New("Bot " + botToken)
@@ -1019,12 +1023,25 @@ func (s *DiscordService) sendDiscordMessageWithID(channelID, messageID, text str
 			return "", err
 		}
 	}
-	chunks := splitDiscordMessage(text)
+	// A timeout or gateway error can follow a successful POST. Disable the
+	// SDK's 502 replay and fall back only for an explicitly missing reference.
+	noReplay := discordgo.WithRestRetries(0)
+	messageID = strings.TrimSpace(messageID)
 	var firstID string
-	for _, chunk := range chunks {
-		msg, err := session.ChannelMessageSendReply(channelID, chunk, &discordgo.MessageReference{MessageID: messageID, ChannelID: channelID})
-		if err != nil {
-			msg, err = session.ChannelMessageSend(channelID, chunk)
+	for _, chunk := range splitDiscordMessage(text) {
+		var msg *discordgo.Message
+		var err error
+		if messageID != "" {
+			ref := &discordgo.MessageReference{MessageID: messageID, ChannelID: channelID}
+			msg, err = session.ChannelMessageSendReply(channelID, chunk, ref, noReplay)
+			var rejection *discordgo.RESTError
+			if errors.As(err, &rejection) && rejection.Response != nil && rejection.Response.StatusCode == http.StatusNotFound &&
+				rejection.Message != nil && rejection.Message.Code == discordgo.ErrCodeUnknownMessage {
+				messageID = ""
+			}
+		}
+		if messageID == "" {
+			msg, err = session.ChannelMessageSend(channelID, chunk, noReplay)
 		}
 		if err != nil {
 			return firstID, fmt.Errorf("send discord message: %w", err)
@@ -1047,7 +1064,7 @@ func (s *DiscordService) editOrSendDiscordMessage(channelID, editMessageID, repl
 		if session != nil {
 			chunk := text
 			if len(chunk) > discordMessageLimit {
-				chunk = chunk[:discordMessageLimit-3] + "..."
+				chunk = messagePrefix(chunk, discordMessageLimit-3) + "..."
 			}
 			if _, err := session.ChannelMessageEdit(channelID, editMessageID, chunk); err == nil {
 				return nil

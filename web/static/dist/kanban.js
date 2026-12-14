@@ -238,8 +238,9 @@
         } finally {
             batch.running = false; window.kanbanBatchRunning = false;
             window.kanbanClearSelection(); refresh();
-            window.dispatchEvent(new CustomEvent('kanban-refresh-unblocked'));
-            if (batch.skipped !== batch.total && currentColumn(batchKey) && window.htmx &&
+            // The HTML board can satisfy Run's refresh with a deferred task event.
+            const needsRefresh = window.dispatchEvent(new CustomEvent('kanban-refresh-unblocked', { cancelable: action === 'run' }));
+            if (needsRefresh && batch.skipped !== batch.total && currentColumn(batchKey) && window.htmx &&
                 (batch.failed || !acknowledged || !useLiveBoard())) refreshBoard(project);
         }
     };

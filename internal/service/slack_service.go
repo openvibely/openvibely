@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -537,7 +538,7 @@ func (s *SlackService) TestConnection(ctx context.Context) error {
 	}
 	botToken := strings.TrimSpace(s.resolveBotToken(ctx))
 	if botToken == "" {
-		return fmt.Errorf("slack bot token is not configured")
+		return errSlackBotTokenMissing
 	}
 	client := slack.New(botToken)
 	if _, err := client.AuthTestContext(ctx); err != nil {
@@ -1782,7 +1783,7 @@ func (s *SlackService) downloadSlackFiles(ctx context.Context, files []slackInco
 	}
 	botToken := strings.TrimSpace(s.resolveBotToken(ctx))
 	if botToken == "" {
-		return nil, fmt.Errorf("slack bot token is not configured")
+		return nil, errSlackBotTokenMissing
 	}
 	tmpDir, err := os.MkdirTemp("", "slack-attachment-*")
 	if err != nil {
@@ -1846,7 +1847,7 @@ func (s *SlackService) resolveSlackFileInfo(ctx context.Context, f slackIncoming
 		if optionalInfo && !forceInfo {
 			return f, nil
 		}
-		return f, fmt.Errorf("slack bot token is not configured")
+		return f, errSlackBotTokenMissing
 	}
 	info, _, _, err := client.GetFileInfoContext(ctx, strings.TrimSpace(f.ID), 0, 0)
 	if err != nil {
@@ -2022,7 +2023,7 @@ func (s *SlackService) downloadSlackPrivateFile(ctx context.Context, botToken, d
 		return fmt.Errorf("received empty download URL")
 	}
 	if strings.TrimSpace(botToken) == "" {
-		return fmt.Errorf("slack bot token is not configured")
+		return errSlackBotTokenMissing
 	}
 	client := s.httpClient
 	if client == nil {
@@ -2389,7 +2390,7 @@ func (s *SlackService) openSlackDirectMessage(userID string) (string, error) {
 	if client == nil {
 		botToken := strings.TrimSpace(s.resolveBotToken(context.Background()))
 		if botToken == "" {
-			return "", fmt.Errorf("slack bot token is not configured")
+			return "", errSlackBotTokenMissing
 		}
 		client = slack.New(botToken)
 	}
@@ -2417,7 +2418,7 @@ func (s *SlackService) postSlackMessage(channelID, threadTS, text string) (strin
 	if client == nil {
 		botToken := strings.TrimSpace(s.resolveBotToken(context.Background()))
 		if botToken == "" {
-			return "", fmt.Errorf("slack bot token is not configured")
+			return "", errSlackBotTokenMissing
 		}
 		client = slack.New(botToken)
 	}
@@ -2436,17 +2437,19 @@ func (s *SlackService) postSlackMessage(channelID, threadTS, text string) (strin
 	return ts, nil
 }
 
+var errSlackBotTokenMissing = errors.New("slack bot token is not configured")
+
 func (s *SlackService) SendOutboundMessage(ctx context.Context, channelID, threadTS, text string) SendMessageResult {
 	_ = ctx
 	if strings.TrimSpace(channelID) == "" {
-		return SendMessageResult{OK: false, Platform: "slack", Error: "slack channel id is required"}
+		return SendMessageResult{SafeToRetry: true, Platform: "slack", Error: "slack channel id is required"}
 	}
 	if strings.TrimSpace(text) == "" {
-		return SendMessageResult{OK: false, Platform: "slack", Target: formatResolvedMessageTarget("slack", channelID, threadTS), Error: "message is required"}
+		return SendMessageResult{SafeToRetry: true, Platform: "slack", Target: formatResolvedMessageTarget("slack", channelID, threadTS), Error: "message is required"}
 	}
 	messageID, err := s.postSlackMessage(channelID, threadTS, text)
 	if err != nil {
-		return SendMessageResult{OK: false, Platform: "slack", Target: formatResolvedMessageTarget("slack", channelID, threadTS), Error: err.Error()}
+		return SendMessageResult{SafeToRetry: errors.Is(err, errSlackBotTokenMissing), Platform: "slack", Target: formatResolvedMessageTarget("slack", channelID, threadTS), Error: err.Error()}
 	}
 	return SendMessageResult{OK: true, Platform: "slack", Target: formatResolvedMessageTarget("slack", channelID, threadTS), MessageID: messageID}
 }
@@ -2455,18 +2458,19 @@ func (s *SlackService) SendOutboundDirectMessage(ctx context.Context, userID, te
 	_ = ctx
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
-		return SendMessageResult{OK: false, Platform: "slack", Error: "slack user id is required"}
+		return SendMessageResult{SafeToRetry: true, Platform: "slack", Error: "slack user id is required"}
 	}
 	if strings.TrimSpace(text) == "" {
-		return SendMessageResult{OK: false, Platform: "slack", Target: formatResolvedMessageTarget("slack", userID, ""), Error: "message is required"}
+		return SendMessageResult{SafeToRetry: true, Platform: "slack", Target: formatResolvedMessageTarget("slack", userID, ""), Error: "message is required"}
 	}
 	channelID, err := s.openSlackDirectMessage(userID)
 	if err != nil {
-		return SendMessageResult{OK: false, Platform: "slack", Target: formatResolvedMessageTarget("slack", userID, ""), Error: err.Error()}
+		// Opening the conversation never submits the message body.
+		return SendMessageResult{SafeToRetry: true, Platform: "slack", Target: formatResolvedMessageTarget("slack", userID, ""), Error: err.Error()}
 	}
 	messageID, err := s.postSlackMessage(channelID, "", text)
 	if err != nil {
-		return SendMessageResult{OK: false, Platform: "slack", Target: formatResolvedMessageTarget("slack", userID, ""), Error: err.Error()}
+		return SendMessageResult{SafeToRetry: errors.Is(err, errSlackBotTokenMissing), Platform: "slack", Target: formatResolvedMessageTarget("slack", userID, ""), Error: err.Error()}
 	}
 	return SendMessageResult{OK: true, Platform: "slack", Target: formatResolvedMessageTarget("slack", userID, ""), MessageID: messageID}
 }

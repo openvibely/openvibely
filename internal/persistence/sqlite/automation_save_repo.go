@@ -395,6 +395,12 @@ func (r *AutomationRepo) SaveCurrentGraph(ctx context.Context, in persistence.Au
 				if err := setTaskGoalWithExecutor(ctx, conn, taskID, write.Goal, "set by Automation configuration"); err != nil {
 					return nil, nil, fmt.Errorf("saving goal for task node %q: %w", write.NodeKey, err)
 				}
+			} else if write.ClearGoalMatch != "" {
+				if _, err := conn.ExecContext(ctx, `UPDATE task_goals
+                    SET status='cleared', reason=?, updated_at=datetime('now')
+                    WHERE task_id=? AND objective=? AND status IN ('active','paused','blocked')`, inboxGoalClearedReason, taskID, write.ClearGoalMatch); err != nil {
+					return nil, nil, fmt.Errorf("clearing previous goal for inbox %q: %w", write.NodeKey, err)
+				}
 			}
 		}
 		if nodeID := nodeIDs[write.NodeKey]; nodeID != "" {

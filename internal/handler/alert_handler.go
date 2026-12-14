@@ -165,7 +165,9 @@ func (h *Handler) GetAlertDetail(c echo.Context) error {
 	if alert == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "notification not found")
 	}
-	return render(c, http.StatusOK, pages.AlertDetail(*alert))
+	options := h.alertSvc.PublicationReviewOptions(ctx, alert)
+	state := alertCardListState(currentProjectID, alertListFilter(c, h.parseCardPageRequest(c)))
+	return render(c, http.StatusOK, pages.AlertDetailWithState(*alert, state, options))
 }
 
 // alertSummaryFromAlert projects a full alert onto the bounded summary shape the
@@ -177,6 +179,7 @@ func alertSummaryFromAlert(a *models.Alert) models.AlertSummary {
 		Scope:                a.Scope,
 		TaskID:               a.TaskID,
 		ExecutionID:          a.ExecutionID,
+		IsPublication:        a.Publication != nil,
 		SourceTaskID:         a.SourceTaskID,
 		Type:                 a.Type,
 		Severity:             a.Severity,
@@ -231,7 +234,24 @@ func (h *Handler) renderAlertListRefresh(c echo.Context, projectID string, alert
 func (h *Handler) setAlertDecision(c echo.Context, state models.AlertDecisionState) error {
 	ctx := c.Request().Context()
 	projectID, _ := h.getCurrentProjectID(c)
-	if err := h.mutateAlert(ctx, alertMutationArgs{ProjectID: projectID, AlertID: c.Param("id"), Operation: "decision", State: state}); err != nil {
+	args := alertMutationArgs{ProjectID: projectID, AlertID: c.Param("id"), Operation: "decision", State: state}
+	if revision := c.FormValue("publication_revision"); revision != "" {
+		args.Operation = "publication"
+		args.Revision = revision
+		args.PublicationAction = c.FormValue("publication_action")
+		args.Body = c.FormValue("body")
+		args.Subject = c.FormValue("subject")
+		if state != models.AlertDecisionApproved || args.PublicationAction == "" {
+			return echo.NewHTTPError(http.StatusBadRequest, "invalid review")
+		}
+	}
+	if err := h.mutateAlert(ctx, args); err != nil {
+		if args.Operation == "publication" {
+			if args.PublicationAction == "regenerate" {
+				return echo.NewHTTPError(http.StatusConflict, "Could not queue regeneration. Any existing approval may still lead to delivery. Refresh Alerts to check the draft and retry.")
+			}
+			return echo.NewHTTPError(http.StatusConflict, "Publication unavailable or changed. Refresh Alerts and review the current version.")
+		}
 		applog.Infof("[handler] setAlertDecision project=%s alert=%s state=%s error=%v", projectID, c.Param("id"), state, err)
 		return echo.NewHTTPError(http.StatusNotFound, "notification not found or no longer pending")
 	}

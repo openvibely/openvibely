@@ -907,17 +907,17 @@ func (s *XService) runtimeTools(callerTaskID, projectID, accountID, userID, conv
 
 func (s *XService) SendOutboundMessage(ctx context.Context, targetID, threadID, text string) SendMessageResult {
 	if threadID != "" {
-		return sendMessageError("X outbound targets do not support thread IDs")
+		return beforeSendError("X outbound targets do not support thread IDs")
 	}
 	if targetID != "me" {
-		return sendMessageError("X outbound targets only support the authenticated account target x:me")
+		return beforeSendError("X outbound targets only support the authenticated account target x:me")
 	}
-	if xWeightedPostLength(text) > xMaxWeightedPostLength {
-		return sendMessageError("X posts are limited to 280 weighted characters")
+	if problem := outboundContentError("x", text); problem != "" {
+		return beforeSendError(problem)
 	}
 	id, err := s.api.Post(ctx, text, "")
 	if err != nil {
-		return sendMessageError(err.Error())
+		return SendMessageResult{Error: strings.TrimSpace(err.Error())}
 	}
 	return SendMessageResult{OK: true, Platform: "x", Target: "x:" + targetID, MessageID: id}
 }

@@ -1612,6 +1612,9 @@ func (s *LLMService) executeTaskWithAgent(ctx context.Context, task models.Task,
 			if taskActionTools != nil && taskActionTools.HasDefinition("bash") {
 				mergedTools = llmcontracts.CompositeRuntimeTools(taskActionTools, runtimeTools, ctxTools)
 			}
+			if s.publicationTask(callCtx, &task) {
+				restrictPublicationTools(mergedTools)
+			}
 			callCtx = llmcontracts.WithRuntimeTools(callCtx, mergedTools)
 			if mergedTools != nil && mergedTools.SkipDefaultTools {
 				projectInstructions = ""
