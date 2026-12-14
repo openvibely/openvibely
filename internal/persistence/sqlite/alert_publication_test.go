@@ -33,6 +33,11 @@ func TestPublicationRevisionIgnoresOnlyTargetTimestamps(t *testing.T) {
 }
 
 func TestPublicationRestartWithExpiredAttempt(t *testing.T) {
+	t.Run("inbox", func(t *testing.T) { testPublicationRestart(t, false) })
+	t.Run("maintenance without inbox", func(t *testing.T) { testPublicationRestart(t, true) })
+}
+
+func testPublicationRestart(t *testing.T, maintenance bool) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "restart.sqlite")
 	db, err := database.New(path)
@@ -61,9 +66,24 @@ func TestPublicationRestartWithExpiredAttempt(t *testing.T) {
 	ids, err := repo.ReadyPublications(ctx, project.ID, b)
 	require.NoError(t, err)
 	require.Equal(t, []string{a.ID}, ids)
-	claimed, err := repo.BeginPublication(ctx, project.ID, a.ID, b)
-	require.NoError(t, err)
-	require.Nil(t, claimed)
+	if maintenance {
+		ordinary := createApprovedClaimedAlertForTest(t, repo, project.ID, "implementation", "Work")
+		expireAlertClaimForTest(t, db, ordinary.ID)
+		recovered, err := repo.ReconcileExpiredPublications(ctx, time.Now())
+		require.NoError(t, err)
+		require.Len(t, recovered, 1)
+		require.Equal(t, a.ID, recovered[0].ID)
+		recovered, err = repo.ReconcileExpiredPublications(ctx, time.Now())
+		require.NoError(t, err)
+		require.Empty(t, recovered)
+		unchanged, err := repo.GetByIDForProject(ctx, project.ID, ordinary.ID)
+		require.NoError(t, err)
+		require.Equal(t, models.AlertProcessingClaimed, unchanged.ProcessingState)
+	} else {
+		claimed, err := repo.BeginPublication(ctx, project.ID, a.ID, b)
+		require.NoError(t, err)
+		require.Nil(t, claimed)
+	}
 	current, err := repo.GetByIDForProject(ctx, project.ID, a.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.AlertProcessingFailed, current.ProcessingState)
@@ -73,6 +93,7 @@ func TestPublicationRestartWithExpiredAttempt(t *testing.T) {
 	ids, err = repo.ReadyPublications(ctx, project.ID, b)
 	require.NoError(t, err)
 	require.Empty(t, ids)
+	require.NoError(t, repo.Delete(ctx, project.ID, a.ID))
 }
 
 func TestPublicationLegacyAccountFingerprint(t *testing.T) {
