@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -794,6 +795,41 @@ func TestPublicationXAccountChanges(t *testing.T) {
 	task := automationResourceID(t, d, "schedule", "task")
 	svc := NewAlertService(h.stores.Alerts, nil)
 	human := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	t.Run("oversized draft and previously approved post", func(t *testing.T) {
+		a, err := svc.CreateActionable(source, &models.Alert{ProjectID: project, SourceTaskID: &task, Title: "Draft", Body: strings.Repeat("x", 281)})
+		require.NoError(t, err)
+		rev := a.Publication.Revision
+		require.ErrorContains(t, svc.ReviewPublication(human, project, a.ID, rev, "approve", "", ""), "280 weighted characters")
+		// Simulate an approval saved before the service checked post length.
+		store, err := svc.publications()
+		require.NoError(t, err)
+		require.NoError(t, store.ReviewPublication(human, project, a.ID, rev, "approve", "", "", nil))
+		router := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
+		mock := &publicationMock{}
+		router.SetXService(mock)
+		run := func() { require.NoError(t, svc.deliverPublications(ctx, router, project, binding("inbox"))) }
+		run()
+		failed, err := svc.GetByID(ctx, project, a.ID)
+		require.NoError(t, err)
+		require.Contains(t, failed.ProcessingError, "280 weighted characters")
+		canRecover, problem := svc.PublicationReviewOptions(ctx, failed)
+		require.True(t, canRecover)
+		require.Equal(t, failed.ProcessingError, problem)
+		require.ErrorContains(t, svc.ReviewPublication(human, project, a.ID, rev, "retry", "", ""), "280 weighted characters")
+		valid := strings.Repeat("x", 280)
+		require.NoError(t, svc.ReviewPublication(human, project, a.ID, rev, "edit", valid, a.Publication.Subject))
+		edited, err := svc.GetByID(ctx, project, a.ID)
+		require.NoError(t, err)
+		require.Equal(t, models.AlertDecisionPending, edited.DecisionState)
+		require.Empty(t, edited.Publication.ApprovedBy)
+		require.Equal(t, failed.Publication.Attempts, edited.Publication.Attempts)
+		require.Error(t, svc.ReviewPublication(human, project, a.ID, rev, "approve", "", ""))
+		run()
+		require.Empty(t, mock.calls)
+		require.NoError(t, svc.ReviewPublication(human, project, a.ID, edited.Publication.Revision, "approve", "", ""))
+		run()
+		require.Equal(t, []string{"me||" + valid}, mock.calls)
+	})
 	for _, key := range []string{XSettingConfigurationID, XSettingAccountID, XSettingAccessToken, XSettingAccessTokenSecret, XSettingConsumerKey, XSettingConsumerSecret} {
 		t.Run(key, func(t *testing.T) {
 			require.NoError(t, h.stores.Settings.SetMany(ctx, map[string]string{XSettingAccountID: "account", XSettingConfigurationID: "generation", XSettingAccessToken: "token", XSettingAccessTokenSecret: "secret", XSettingConsumerKey: "key", XSettingConsumerSecret: "consumer-secret"}))

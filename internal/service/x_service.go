@@ -912,8 +912,8 @@ func (s *XService) SendOutboundMessage(ctx context.Context, targetID, threadID, 
 	if targetID != "me" {
 		return beforeSendError("X outbound targets only support the authenticated account target x:me")
 	}
-	if xWeightedPostLength(text) > xMaxWeightedPostLength {
-		return beforeSendError("X posts are limited to 280 weighted characters")
+	if problem := outboundContentError("x", text); problem != "" {
+		return beforeSendError(problem)
 	}
 	id, err := s.api.Post(ctx, text, "")
 	if err != nil {

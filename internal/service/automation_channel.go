@@ -40,12 +40,20 @@ func (s *AlertService) publications() (publicationStore, error) {
 	return store, nil
 }
 
-func (s *AlertService) CanRetryPublication(ctx context.Context, a *models.Alert) bool {
-	if a == nil || !a.CanRetryPublication() {
-		return false
+// PublicationReviewOptions distinguishes a safe failure that needs editing
+// from one that can be retried unchanged.
+func (s *AlertService) PublicationReviewOptions(ctx context.Context, a *models.Alert) (canRecover bool, contentError string) {
+	if a == nil || a.Publication == nil {
+		return false, ""
 	}
-	store, err := s.publications()
-	return err == nil && store.PublicationReviewCurrent(ctx, a)
+	if a.CanRetryPublication() {
+		store, err := s.publications()
+		canRecover = err == nil && store.PublicationReviewCurrent(ctx, a)
+	}
+	if canRecover || a.ProcessingState == models.AlertProcessingUnclaimed {
+		contentError = outboundContentError(a.Publication.Target.Platform, a.Body)
+	}
+	return canRecover, contentError
 }
 
 func (s *AlertService) ReviewPublication(ctx context.Context, project, id, revision, op, body, subject string) error {
@@ -59,6 +67,19 @@ func (s *AlertService) reviewPublication(ctx context.Context, project, id, revis
 	store, err := s.publications()
 	if err != nil {
 		return err
+	}
+	if op == "approve" || op == "retry" {
+		// The write transaction checks this same revision, including the body and target.
+		a, err := s.GetByID(ctx, project, id)
+		if err != nil {
+			return err
+		}
+		if a == nil || a.Publication == nil || a.Publication.Revision != revision {
+			return errors.New("publication changed or unavailable")
+		}
+		if problem := outboundContentError(a.Publication.Target.Platform, a.Body); problem != "" {
+			return errors.New(problem)
+		}
 	}
 	if err = store.ReviewPublication(ctx, project, id, revision, op, body, subject, reservation); err == nil {
 		s.publishProjectAlert(project, id)
@@ -157,7 +178,10 @@ func (s *AlertService) deliverPublications(ctx context.Context, router *ChannelM
 		retryable := false
 		result := SendMessageResult{}
 		reviewCtx := models.WithPrincipal(ctx, models.Principal{UserID: p.ApprovedBy})
-		switch {
+		// A queued approval may predate content validation at review time.
+		switch validation := outboundContentError(t.Platform, a.Body); {
+		case validation != "":
+			problem, retryable = validation, true
 		case ctx.Err() != nil || router == nil:
 			problem = "Delivery did not start. Check Channels and retry."
 			retryable = true
