@@ -240,13 +240,14 @@ window.addEventListener('DOMContentLoaded', async function() {
   // Hold each mutation so navigation and progress interactions happen between results.
   const originalFetch = window.fetch, originalAjax = window.htmx.ajax;
   const releases = [];
-  let finalRefreshes = 0;
+  const finalRefreshes = [];
   window.fetch = (url, options) => String(url).includes('/worktree/')
     ? new Promise(resolve => releases.push(() => resolve(new Response('<div>done</div>', {status:200}))))
     : originalFetch(url, options);
   window.htmx.ajax = (method, url, options) => {
-    if (method === 'GET' && url === '/tasks?project_id=batch-project') finalRefreshes++;
-    return originalAjax(method, url, options);
+    const request = originalAjax(method, url, options);
+    if (method === 'GET' && url === '/tasks?project_id=batch-project') finalRefreshes.push(request);
+    return request;
   };
   const lifecycle = window.kanbanBatch(action('ff'), [
     {id:'one', title:'First'}, {id:'one', title:'Second'}, {id:'one', title:'Third'}
@@ -282,7 +283,9 @@ window.addEventListener('DOMContentLoaded', async function() {
   releases.shift()();
   await lifecycle;
   check(col('completed').querySelector('[data-kanban-progress]').textContent.includes('3/3'), 'returned board receives final progress');
-  check(finalRefreshes === 1, 'returned board receives authoritative completion refresh');
+  check(finalRefreshes.length === 1, 'returned board receives authoritative completion refresh');
+  // The batch resolves before its board refresh. Let it finish before mocking Bulk Run.
+  await finalRefreshes[0];
   const completedHost = col('completed').querySelector('[data-kanban-progress]');
   const dismiss = completedHost.querySelector('button');
   check(completedHost.firstElementChild === dismiss && dismiss.textContent === '×', 'dismiss x precedes completed status');
