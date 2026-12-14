@@ -3174,6 +3174,9 @@ func (ws *WorktreeService) reconcileVerifiedMergedTask(ctx context.Context, task
 		if ws.GetCleanupPolicy(ctx) != "after_merge" {
 			return nil
 		}
+		if !matchesTaskWorktree(repoDir, fresh) {
+			return ws.clearMissingWorktreeInfoUnlocked(ctx, repoDir, fresh)
+		}
 		return ws.cleanupWorktreeUnlocked(ctx, fresh, repoDir, true)
 	})
 }
@@ -3356,6 +3359,18 @@ func (ws *WorktreeService) CleanupMergedWorktrees(ctx context.Context) error {
 			return err
 		}
 
+		if !matchesTaskWorktree(repoDir, &task) {
+			if missingTaskWorktree(repoDir, &task) {
+				err := ws.WithRepositoryMutation(repoDir, func() error {
+					return ws.clearMissingWorktreeInfoUnlocked(ctx, repoDir, &task)
+				})
+				if err != nil {
+					applog.Infof("[worktree] cleanup: failed to clear missing worktree for task %s: %v", task.ID, err)
+				}
+			}
+			continue
+		}
+
 		// Check if branch has been merged
 		if ws.isBranchTipMergedIntoTarget(repoDir, task.WorktreeBranch, targetBranch) {
 			applog.Infof("[worktree] cleanup: task %s branch %s is merged to %s, cleaning up",
@@ -3477,7 +3492,11 @@ func (ws *WorktreeService) CleanupOrphanedWorktrees(ctx context.Context) (int, e
 			// worktrees follow .worktrees/task_<taskID>_followup_<timestamp>. If
 			// the task still exists but metadata was stale or temporarily empty,
 			// treat the worktree as in-use.
-			if taskID, ok := taskIDFromWorktreePath(worktree.Path); ok && knownTaskIDs[taskID] {
+			taskID, ok := cleanupWorktreeTaskID(project.RepoPath, worktree.Path)
+			if !ok {
+				continue
+			}
+			if knownTaskIDs[taskID] {
 				applog.Debugf("[worktree] cleanup: skipping worktree at %s because task %s still exists", worktree.Path, taskID)
 				continue
 			}
@@ -3560,7 +3579,8 @@ func (ws *WorktreeService) cleanupOrphanedWorktree(ctx context.Context, project 
 		if knownPaths[filepath.Clean(candidate.Path)] {
 			return nil
 		}
-		if taskID, ok := taskIDFromWorktreePath(candidate.Path); ok && knownTaskIDs[taskID] {
+		taskID, ok := cleanupWorktreeTaskID(project.RepoPath, candidate.Path)
+		if !ok || knownTaskIDs[taskID] {
 			return nil
 		}
 		if _, ok := knownLineageBranches[candidate.Branch]; ok {
@@ -3613,19 +3633,69 @@ func (ws *WorktreeService) cleanupOrphanedWorktree(ctx context.Context, project 
 	return removed, err
 }
 
-func taskIDFromWorktreePath(worktreePath string) (string, bool) {
-	base := filepath.Base(strings.TrimSpace(worktreePath))
-	if !strings.HasPrefix(base, "task_") {
+var cleanupWorktreeName = regexp.MustCompile(`^task_([a-f0-9]{32})(_followup_[0-9]+)?$`)
+
+func matchesTaskWorktree(repoDir string, task *models.Task) bool {
+	id, ok := cleanupWorktreeTaskID(repoDir, task.WorktreePath)
+	return ok && id == task.ID
+}
+
+// A failed symlink resolution alone does not prove a worktree is gone.
+// Lstat distinguishes a missing directory from a dangling symlink.
+func missingTaskWorktree(repoDir string, task *models.Task) bool {
+	path := task.WorktreePath
+	match := cleanupWorktreeName.FindStringSubmatch(filepath.Base(path))
+	root := filepath.Join(repoDir, ".worktrees")
+	if match == nil || match[1] != task.ID || path != filepath.Join(root, match[0]) {
+		return false
+	}
+	if info, err := os.Stat(repoDir); err != nil || !info.IsDir() {
+		return false
+	}
+	info, err := os.Lstat(root)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	if !info.IsDir() {
+		return false
+	}
+	_, err = os.Lstat(path)
+	return os.IsNotExist(err)
+}
+
+// Recheck under the repository mutation lock in case a follow-up replaced the
+// checkout after the scan. Never run Git removal or branch deletion here.
+func (ws *WorktreeService) clearMissingWorktreeInfoUnlocked(ctx context.Context, repoDir string, task *models.Task) error {
+	fresh, err := ws.taskRepo.GetByID(ctx, task.ID)
+	if err != nil || fresh == nil {
+		return err
+	}
+	if fresh.ProjectID != task.ProjectID || fresh.WorktreePath != task.WorktreePath || fresh.WorktreeBranch != task.WorktreeBranch {
+		return nil
+	}
+	if fresh.Status == models.StatusRunning || fresh.Status == models.StatusPending || fresh.Status == models.StatusQueued || !missingTaskWorktree(repoDir, fresh) {
+		return nil
+	}
+	return ws.taskRepo.ClearWorktreeInfo(ctx, fresh.ID)
+}
+
+// Automatic cleanup only considers direct children of this repository's
+// .worktrees directory. Resolve repository aliases, but reject symlinks below it.
+func cleanupWorktreeTaskID(repoDir, worktreePath string) (string, bool) {
+	match := cleanupWorktreeName.FindStringSubmatch(filepath.Base(worktreePath))
+	parent := filepath.Dir(worktreePath)
+	if match == nil || filepath.Base(parent) != ".worktrees" {
 		return "", false
 	}
-	taskID := strings.TrimPrefix(base, "task_")
-	if idx := strings.Index(taskID, "_followup_"); idx >= 0 {
-		taskID = taskID[:idx]
-	}
-	if taskID == "" {
+	repo, err := filepath.EvalSymlinks(repoDir)
+	if err != nil {
 		return "", false
 	}
-	return taskID, true
+	resolved, err := filepath.EvalSymlinks(worktreePath)
+	if err != nil || resolved != filepath.Join(repo, ".worktrees", match[0]) {
+		return "", false
+	}
+	return match[1], true
 }
 
 func worktreeDirtyState(ctx context.Context, worktreePath string) (dirty bool, ok bool) {
