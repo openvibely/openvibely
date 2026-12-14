@@ -309,6 +309,49 @@ window.renderChatMarkdownAsync=function(text){
 		b.click("[data-sheet-grid] [data-row='3'][data-col='1']")
 		b.waitFor("original sparse cell address", `document.querySelector('[data-sheet-address]')?.textContent||''`, "B4")
 		b.waitFor("original sparse cell value", `document.querySelector('[data-sheet-value]')?.textContent||''`, "84")
+		b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('ready'))))`)
+		var drag [2]struct{ X, Y float64 }
+		points := b.evaluate(`JSON.stringify(['A2','B2'].map(label=>{
+			const r=document.querySelector('[data-sheet-grid] [aria-label="'+label+'"]').getBoundingClientRect();
+			return {X:r.left+r.width/2,Y:r.top+r.height/2};
+		}))`)
+		if err := json.Unmarshal([]byte(points), &drag); err != nil {
+			t.Fatalf("decode drag points: %v", err)
+		}
+		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": drag[0].X, "y": drag[0].Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
+		b.waitFor("drag starts at A2", `document.querySelector('[data-sheet-address]').textContent`, "A2")
+		b.evaluate(`(()=>{
+			const grid=document.querySelector('[data-sheet-grid]'), query=grid.querySelectorAll;
+			window.sheetPaints=0;
+			grid.querySelectorAll=function(selector){if(selector==='[data-row][data-col]')window.sheetPaints++;return query.call(this,selector)};
+			return 'counting';
+		})()`)
+		for dx := 1; dx <= 6; dx++ {
+			b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": drag[0].X + float64(dx), "y": drag[0].Y, "buttons": 1}, nil)
+		}
+		b.waitFor("unchanged drag endpoint avoids repaint", `String(window.sheetPaints)`, "0")
+		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": drag[1].X, "y": drag[1].Y, "buttons": 1}, nil)
+		b.waitFor("changed drag endpoint grows the range", `JSON.stringify([...document.querySelectorAll('[data-sheet-grid] [aria-selected=true]')].map(c=>c.getAttribute('aria-label')))`, `["A2","B2"]`)
+		b.waitFor("changed drag endpoint updates the value bar", `document.querySelector('[data-sheet-address]').textContent`, "B2")
+		b.evaluateAwait(`(()=>{
+			const grid=document.querySelector('[data-sheet-grid]');
+			grid.style.maxHeight='90px';
+			grid.scrollTop=40;
+			return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('ready'))));
+		})()`)
+		b.waitFor("drag endpoint is partially scrolled out", `String(document.querySelector('[data-sheet-grid]').scrollTop>28)`, "true")
+		var clipped struct{ X, Y float64 }
+		clippedPoint := b.evaluate(`(()=>{
+			const r=document.querySelector('[data-sheet-grid] [aria-label=B2]').getBoundingClientRect();
+			return JSON.stringify({X:r.left+r.width/2,Y:r.bottom-3});
+		})()`)
+		if err := json.Unmarshal([]byte(clippedPoint), &clipped); err != nil {
+			t.Fatalf("decode clipped drag point: %v", err)
+		}
+		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": clipped.X, "y": clipped.Y, "buttons": 1}, nil)
+		b.waitFor("unchanged but clipped endpoint is brought into view", `String(document.querySelector('[data-sheet-grid]').scrollTop)`, "28")
+		b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": drag[1].X, "y": drag[1].Y, "button": "left", "buttons": 0, "clickCount": 1}, nil)
+		b.evaluate(`const grid=document.querySelector('[data-sheet-grid]');delete grid.querySelectorAll;grid.style.maxHeight='';grid.scrollTop=0;delete window.sheetPaints;'clean'`)
 		b.click("[data-file-close]")
 		b.click("#unicode-sheet")
 		b.waitFor("BOM-less UTF-8 spreadsheet cells", `String(document.querySelector('[data-sheet-grid]')?.textContent.includes('Zürich') && document.querySelector('[data-sheet-grid]').textContent.includes('李雷'))`, "true")
