@@ -700,3 +700,25 @@ func TestMissingLiveTaskRequiresProjectAccess(t *testing.T) {
 	cancel()
 	require.False(t, tc.handler.missingLiveTask(cancelled, cmd))
 }
+
+func TestLiveWebSocketTaskOnlyKeepsProjectEventsSeparate(t *testing.T) {
+	tc, server := liveTestServer(t)
+	first := createRunningChatStreamExecution(t, tc, "")
+	second := createRunningChatStreamExecution(t, tc, "")
+	client := dialLive(t, server.URL)
+	client.send(t, liveCommand{Op: "live", ID: "project", ProjectID: "default", TaskState: true})
+	client.next(t, "project", "subscribed")
+	for _, id := range []string{first.TaskID, second.TaskID} {
+		client.send(t, liveCommand{Op: "live", ID: id, ProjectID: "default", TaskID: id, TaskOnly: true})
+		client.next(t, id, "subscribed")
+		require.Equal(t, 1, tc.handler.broadcaster.SubscriberCount())
+		require.Equal(t, 1, tc.handler.chatBroadcaster.SubscriberCount())
+		require.Eventually(t, func() bool { return tc.handler.fileChangeBroadcaster.SubscriberCount() == 1 }, time.Second, time.Millisecond)
+		tc.handler.fileChangeBroadcaster.Publish(events.FileChangeEvent{Type: events.FileModified, TaskID: id})
+		client.next(t, id, "file_modified")
+		client.send(t, liveCommand{Op: "unsubscribe", ID: id})
+	}
+	require.Eventually(t, func() bool { return tc.handler.fileChangeBroadcaster.SubscriberCount() == 0 }, time.Second, time.Millisecond)
+	tc.handler.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: "default", ExecID: second.ID})
+	client.next(t, "project", "chat_new_message")
+}

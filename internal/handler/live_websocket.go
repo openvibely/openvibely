@@ -28,6 +28,7 @@ import (
 // frames from an unsubscribed view can therefore never modify its replacement.
 type liveCommand struct {
 	TaskState     bool   `json:"task_state,omitempty"`
+	TaskOnly      bool   `json:"task_only,omitempty"` // Watch thread files independently of project notifications.
 	BacklogSort   string `json:"backlog_sort,omitempty"`
 	CompletedSort string `json:"completed_sort,omitempty"`
 	changed       chan struct{}
@@ -619,7 +620,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 // from a rejected subscription. Ask the authorized owner for a positive result.
 func (h *Handler) missingLiveTask(ctx context.Context, cmd liveCommand) bool {
 	owner := cmd.TaskProjectID
-	if cmd.Op != "live" || !cmd.TaskState || cmd.LocalOnly || cmd.TaskID == "" || h.taskRepo == nil || h.projectRepo == nil {
+	if cmd.Op != "live" || (!cmd.TaskState && !cmd.TaskOnly) || cmd.LocalOnly || cmd.TaskID == "" || h.taskRepo == nil || h.projectRepo == nil {
 		return false
 	}
 	if owner == "" || models.IsAggregateProject(owner) {
@@ -647,6 +648,9 @@ func (h *Handler) missingLiveTask(ctx context.Context, cmd liveCommand) bool {
 
 // Check project access and ownership at subscription admission and access changes.
 func (h *Handler) liveSubscriptionAllowed(ctx context.Context, cmd liveCommand) bool {
+	if cmd.TaskOnly && (cmd.Op != "live" || cmd.TaskID == "" || cmd.TaskState || cmd.LocalOnly) {
+		return false
+	}
 	if cmd.Op == "account_usage" {
 		if h.organizationSvc == nil {
 			return false
@@ -755,7 +759,10 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 	var taskMissed, chatMissed, fileMissed <-chan struct{}
 	var err error
 	load := liveMembers
-	members := load(ctx, h, cmd.ProjectID)
+	var members map[string]bool
+	if !cmd.TaskOnly {
+		members = load(ctx, h, cmd.ProjectID)
+	}
 	// Remote project lists can take seconds; reload them off the event loop so
 	// events keep flowing, filtered by the previous copies, meanwhile.
 	reloaded := make(chan map[string]bool, 1)
@@ -765,12 +772,12 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 		go func() { reloaded <- load(ctx, h, cmd.ProjectID) }()
 	}
 	var serversChanged <-chan struct{}
-	if models.IsSharedProjectID(cmd.ProjectID) {
+	if !cmd.TaskOnly && models.IsSharedProjectID(cmd.ProjectID) {
 		ch, unwatch := h.remoteSessions.watch(principalUserID(ctx))
 		defer unwatch()
 		serversChanged = ch
 	}
-	if h.broadcaster != nil {
+	if !cmd.TaskOnly && h.broadcaster != nil {
 		if cmd.Op == "account_usage" {
 			tasks, err = h.broadcaster.SubscribeAccountUsage()
 		} else if cmd.changed != nil || cmd.LocalOnly {
@@ -791,7 +798,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 		defer h.broadcaster.Unsubscribe(tasks)
 		taskMissed = h.broadcaster.Missed(tasks)
 	}
-	if h.chatBroadcaster != nil && cmd.Op != "account_usage" {
+	if !cmd.TaskOnly && h.chatBroadcaster != nil && cmd.Op != "account_usage" {
 		// Repository tabs can cover multiple copies while Chat belongs to one
 		// concrete project. Receive those copies' events and filter below, just
 		// as for task events, instead of subscribing to the synthetic tab ID.

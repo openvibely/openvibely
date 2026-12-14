@@ -1428,7 +1428,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                     // Leave Settings and any in-flight navigation in control of the page.
                     if (retained || window.openVibelyNavigationSelectionURL?.()) {
                         if (retained) htmx.swap(retained, '', {swapStyle: 'innerHTML'});
-                        if (window._sidebarSSE?.command.task_id === id) window.openVibelyRetargetLiveEvents(project, '');
+                        if (window._taskSSE?.command.task_id === id) window.openVibelyRetargetLiveEvents(project, '');
                         return;
                     }
                     if (reconnectProject) {

@@ -76,7 +76,7 @@ func testSharedTabOffline(t *testing.T, page string) {
  const originalURL=location.href;
  function checkOpenTask(){
    if(location.href!==originalURL || document.getElementById('task-detail-content')!==detail) throw Error('open task replaced');
-   if(window._sidebarSSE.command.task_id!==detail.dataset.taskId) throw Error('task subscription lost');
+   if(window._taskSSE?.command.task_id!==detail.dataset.taskId) throw Error('task subscription lost');
  }
  try {
  await wait(()=>text().includes('Remote shared task') && text().includes('Local shared task') && text().includes('Second remote task'));
@@ -99,7 +99,7 @@ func testSharedTabOffline(t *testing.T, page string) {
  if(detail){
    if(viewingRemote){
      await wait(()=>document.querySelector('[data-server-waiting]'));
-     if(window._sidebarSSE.command.task_id) throw Error('offline task resubscribed');
+     if(window._taskSSE?.command.task_id) throw Error('offline task resubscribed');
      if(!text().includes('Local shared task')) throw Error('local task gone while reconnecting');
    } else checkOpenTask();
    await fetch('/create-local',{method:'POST'});
@@ -120,7 +120,7 @@ func testSharedTabOffline(t *testing.T, page string) {
  await fetch('/box2?offline=0',{method:'POST'});
  await wait(()=>text().includes('Second remote task'),40000);
  if(viewingRemote){
-   await wait(()=>document.getElementById('task-detail-content')?.dataset.taskId === detail.dataset.taskId && window._sidebarSSE.command.task_id === detail.dataset.taskId,30000);
+   await wait(()=>document.getElementById('task-detail-content')?.dataset.taskId === detail.dataset.taskId && window._taskSSE?.command.task_id === detail.dataset.taskId,30000);
  } else {
    if(document.querySelector('textarea[name="message"]') !== draft || draft.value !== 'keep this draft') throw Error('draft replaced on reconnect');
    if(detail) checkOpenTask();
@@ -153,8 +153,8 @@ func testSharedTabOffline(t *testing.T, page string) {
                 const settings=` + strconv.FormatBool(strings.HasSuffix(page, "-settings")) + `;
                 if(settings && location.pathname==='/tasks')throw Error('unexpected page reload');
                 if(location.pathname!=='/tasks') {
-                    await wait(()=>window._sidebarSSE?.command.task_project_id && text().includes('Second remote task'));
-                    const deletedID=window._sidebarSSE.command.task_id;
+                    await wait(()=>window._taskSSE?.command.task_project_id && text().includes('Second remote task'));
+                    const deletedID=window._taskSSE?.command.task_id;
                     let draft;
                     if(settings){
                         await wait(()=>document.readyState==='complete' && !document.querySelector('.htmx-settling'));
@@ -171,7 +171,7 @@ func testSharedTabOffline(t *testing.T, page string) {
                         await wait(()=>location.pathname==='/tasks');
                         return; // The new document checks its project subscription.
                     }
-                    await wait(()=>window._sidebarSSE?.command.task_id==='' && window.openVibelyTasks.sequence &&
+                    await wait(()=>!window._taskSSE && window._sidebarSSE?.command.task_id==='' && window.openVibelyTasks.sequence &&
                         !window.openVibelyTasks.tasks.has(deletedID) && text().includes('Second remote task') &&
                         !document.querySelector('#settings-retained-workspace #task-detail-content'));
                     await fetch('/create-local',{method:'POST'});
@@ -184,7 +184,7 @@ func testSharedTabOffline(t *testing.T, page string) {
                 }
                 if(new URL(location.href).searchParams.get('project_id')!=='` + sharedID + `')throw Error('wrong scope');
                 await wait(()=>text().includes('Second remote task') && document.querySelector('#kanban-board'));
-                if(window._sidebarSSE.command.task_id)throw Error('deleted task still subscribed');
+                if(window._taskSSE?.command.task_id)throw Error('deleted task still subscribed');
                 if(!settings)await fetch('/create-local',{method:'POST'});
                 await wait(()=>text().includes('Fresh local task'));
                 await fetch('/browser-result',{method:'POST',body:'pass'});

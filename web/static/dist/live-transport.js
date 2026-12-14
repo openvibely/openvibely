@@ -353,6 +353,16 @@
     // Only opt out of replacement HTML for a board or sidebar rendered by this live subscription.
     document.addEventListener('htmx:configRequest', event => {
         const cfg = event.detail;
+        if (cfg?.verb === 'get' && cfg.target?.id === 'main-content') {
+            // The new board mounts from the same project snapshot as the sidebar.
+            const url = new URL(cfg.path, location.href);
+            if (url.origin === location.origin && url.pathname === '/tasks' &&
+                url.searchParams.get('project_id') === taskState.scope &&
+                taskState.isLiveView(document.getElementById('task-list-groups'))) {
+                cfg.headers['X-OpenVibely-Live-Project'] = taskState.scope;
+            }
+            return;
+        }
         if (!['kanban-board', 'task-list-groups'].includes(cfg?.target?.id)) return;
         const path = cfg.path.split('?')[0];
         const cancel = cfg.verb === 'post' && /^\/tasks\/[^/]+\/cancel$/.test(path);
@@ -613,6 +623,9 @@
         },
         accountUsage: function (handlers) {
             return subscribe({op: 'account_usage'}, handlers);
+        },
+        thread: function (projectID, taskID, handlers) {
+            return subscribe({op:'live', project_id:projectID, task_id:taskID, task_only:true}, handlers);
         },
         live: function (projectID, taskID, handlers) {
             // Notification scope is independent of execution subscriptions, which
