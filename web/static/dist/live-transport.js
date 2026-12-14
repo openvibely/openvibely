@@ -320,7 +320,9 @@
     // Only opt out of replacement HTML for a board or sidebar rendered by this live subscription.
     document.addEventListener('htmx:configRequest', event => {
         const cfg = event.detail;
-        if (cfg?.verb !== 'delete' || !['kanban-board', 'task-list-groups'].includes(cfg.target?.id)) return;
+        if (!['kanban-board', 'task-list-groups'].includes(cfg?.target?.id)) return;
+        const cancel = cfg.verb === 'post' && /^\/tasks\/[^/]+\/cancel$/.test(cfg.path);
+        if (cfg.verb !== 'delete' && !cancel) return;
         if (!connected || !taskState.enabled || !taskState.sequence) return;
         if (views.get(cfg.target)?.epoch !== taskState.epoch) return;
         cfg.headers['X-OpenVibely-Live-Board'] = '1';
