@@ -11,12 +11,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/stretchr/testify/require"
 )
 
 func TestSharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
+	t.Run("draft", func(t *testing.T) { testSharedTabOffline(t, false) })
+	t.Run("existing", func(t *testing.T) { testSharedTabOffline(t, true) })
+}
+
+func testSharedTabOffline(t *testing.T, existing bool) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("browser test")
 	}
@@ -25,12 +32,13 @@ func TestSharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
 		t.Skip("Chrome unavailable")
 	}
 	h, e := setupHubHandler(t)
+	h.broadcaster = events.NewBroadcaster()
 	backend, _, owner := fakeRemoteOV(t, "secret")
 	box := newSwitchableRemote(t, backend.URL)
 	const repo = "https://github.com/acme/foo.git"
 	localProject := createProject(t, h, "Foo")
 	setRepoURL(t, h, localProject.ID, repo)
-	createTask(t, h, localProject.ID, "Local shared task")
+	opened := createTask(t, h, localProject.ID, "Local shared task")
 	remoteProject := createProject(t, owner, "Foo")
 	setRepoURL(t, owner, remoteProject.ID, repo)
 	createTask(t, owner, remoteProject.ID, "Remote shared task")
@@ -54,35 +62,51 @@ func TestSharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
  (async function(){
  if (window.__offlineRunner) return; window.__offlineRunner = true;
  function wait(predicate,ms){return new Promise((resolve,reject)=>{let deadline=Date.now()+(ms||15000);(function poll(){if(predicate())return resolve();if(Date.now()>deadline)return reject(Error('timeout: '+predicate));setTimeout(poll,50)})();})}
- const text=()=>document.body.innerText;
+ const text=()=>document.getElementById('task-list-groups').textContent;
+ const detail=location.pathname==='/tasks/new' ? null : document.getElementById('task-detail-content');
+ const originalURL=location.href;
+ function checkOpenTask(){
+   if(location.href!==originalURL || document.getElementById('task-detail-content')!==detail) throw Error('open task replaced');
+   if(window._sidebarSSE.command.task_id!==detail.dataset.taskId) throw Error('task subscription lost');
+ }
  try {
  await wait(()=>text().includes('Remote shared task') && text().includes('Local shared task') && text().includes('Second remote task'));
  const draft=document.querySelector('textarea[name="message"]');
  draft.value='keep this draft';
- history.replaceState({},'', '/tasks/new?project_id=` + remoteID + `');
- const marker=document.createElement('span');marker.id='no-reload-marker';document.body.appendChild(marker);
- window.dispatchEvent(new Event('openvibely-servers-changed'));
- await wait(()=>new URL(location.href).searchParams.get('project_id') === '` + sharedID + `');
+ if (!detail) {
+   history.replaceState({},'', '/tasks/new?project_id=` + remoteID + `');
+   const marker=document.createElement('span');marker.id='no-reload-marker';document.body.appendChild(marker);
+   window.dispatchEvent(new Event('openvibely-servers-changed'));
+   await wait(()=>new URL(location.href).searchParams.get('project_id') === '` + sharedID + `');
+ }
  await fetch('/box?offline=1',{method:'POST'});
  await wait(()=>!text().includes('Remote shared task'),25000);
  if(!text().includes('Local shared task') || !text().includes('Second remote task')) throw Error('reachable tasks gone');
  if(new URL(location.href).searchParams.get('project_id') !== '` + sharedID + `') throw Error('group URL lost');
  await fetch('/box2?offline=1',{method:'POST'});
- await wait(()=>!text().includes('Second remote task') && new URL(location.href).searchParams.get('project_id') === '` + localProject.ID + `',25000);
- if(!text().includes('Local shared task')) throw Error('local task gone');
- const refreshed=await fetch(location.href).then(r=>r.text());
- const refreshedDoc=new DOMParser().parseFromString(refreshed,'text/html');
- if(!refreshedDoc.querySelector('#task-thread-form')) throw Error('refresh lost local workspace');
- const refreshedSidebar=await fetch('/tasks/sidebar'+location.search,{headers:{'HX-Request':'true'}}).then(r=>r.text());
- if(!refreshedSidebar.includes('Local shared task')) throw Error('refreshed sidebar lost local task');
- if(document.querySelector('textarea[name="message"]') !== draft || draft.value !== 'keep this draft') throw Error('draft replaced');
- if(!document.getElementById('no-reload-marker')) throw Error('page reloaded');
+ await wait(()=>!text().includes('Second remote task') && window.openVibelyTasks.scope === '` + localProject.ID + `',25000);
+ if(detail){
+   checkOpenTask();
+   await fetch('/create-local',{method:'POST'});
+   await wait(()=>text().includes('Fresh local task'));
+ } else {
+   if(new URL(location.href).searchParams.get('project_id') !== '` + localProject.ID + `') throw Error('local URL lost');
+   if(!text().includes('Local shared task')) throw Error('local task gone');
+   const refreshed=await fetch(location.href).then(r=>r.text());
+   const refreshedDoc=new DOMParser().parseFromString(refreshed,'text/html');
+   if(!refreshedDoc.querySelector('#task-thread-form')) throw Error('refresh lost local workspace');
+   const refreshedSidebar=await fetch('/tasks/sidebar'+location.search,{headers:{'HX-Request':'true'}}).then(r=>r.text());
+   if(!refreshedSidebar.includes('Local shared task')) throw Error('refreshed sidebar lost local task');
+   if(document.querySelector('textarea[name="message"]') !== draft || draft.value !== 'keep this draft') throw Error('draft replaced');
+   if(!document.getElementById('no-reload-marker')) throw Error('page reloaded');
+ }
  await fetch('/box?offline=0',{method:'POST'});
  await wait(()=>text().includes('Remote shared task') && new URL(location.href).searchParams.get('project_id') === '` + sharedID + `',40000);
  await fetch('/box2?offline=0',{method:'POST'});
  await wait(()=>text().includes('Second remote task'),40000);
  if(document.querySelector('textarea[name="message"]') !== draft || draft.value !== 'keep this draft') throw Error('draft replaced on reconnect');
- if(!document.getElementById('no-reload-marker')) throw Error('page reloaded');
+ if(detail) checkOpenTask();
+ else if(!document.getElementById('no-reload-marker')) throw Error('page reloaded');
  await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)+' url='+location.href})}
  })();</script>`
@@ -98,6 +122,11 @@ func TestSharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
 			case result <- string(body):
 			default:
 			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case "/create-local":
+			fresh := createTask(t, h, localProject.ID, "Fresh local task")
+			h.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, TaskID: fresh.ID, ProjectID: localProject.ID})
 			w.WriteHeader(http.StatusNoContent)
 			return
 		case "/box2":
@@ -123,7 +152,11 @@ func TestSharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
 		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
 	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+"/tasks/new?project_id="+url.QueryEscape(sharedID))
+	path := "/tasks/new?project_id="
+	if existing {
+		path = "/tasks/" + opened.ID + "?from=tasks&project_id="
+	}
+	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+path+url.QueryEscape(sharedID))
 	require.NoError(t, startHandlerBrowserProcess(t, cmd))
 	defer stopHandlerBrowserProcess(t, cmd)
 	select {
