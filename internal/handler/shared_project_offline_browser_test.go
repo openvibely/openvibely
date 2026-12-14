@@ -31,7 +31,7 @@ func TestSharedTabDeletedTaskOnReconnectInChrome(t *testing.T) {
 }
 
 func TestSharedTabDeletedTaskOnReconcileInChrome(t *testing.T) {
-	for _, page := range []string{"delete-local-loss", "delete-remote-loss", "delete-local-loss-settings", "delete-remote-loss-settings"} {
+	for _, page := range []string{"delete-local-loss", "delete-remote-loss", "delete-local-loss-settings", "delete-remote-loss-settings", "delete-remote-peer-loss", "delete-remote-peer-loss-settings"} {
 		t.Run(page, func(t *testing.T) { testSharedTabOffline(t, page) })
 	}
 }
@@ -48,6 +48,14 @@ func testSharedTabOffline(t *testing.T, page string) {
 	h, e := setupHubHandler(t)
 	h.broadcaster = events.NewBroadcaster()
 	backend, _, owner := fakeRemoteOV(t, "secret")
+	peerLoss := strings.Contains(page, "-peer-loss")
+	var otherID string
+	if peerLoss {
+		// Separate the peer feed from storage so the deletion has no ordinary event.
+		owner.broadcaster = events.NewBroadcaster()
+		h.remoteHub().OnTask = h.broadcaster.Publish
+		otherID = createProject(t, owner, "Other").ID
+	}
 	box := newSwitchableRemote(t, backend.URL)
 	const repo = "https://github.com/acme/foo.git"
 	localProject := createProject(t, h, "Foo")
@@ -157,6 +165,7 @@ func testSharedTabOffline(t *testing.T, page string) {
             const text=()=>document.getElementById('task-list-groups').textContent;
             try {
                 const loss=` + strconv.FormatBool(strings.Contains(page, "-loss")) + `;
+                const peerLoss=` + strconv.FormatBool(peerLoss) + `;
                 const settings=` + strconv.FormatBool(strings.HasSuffix(page, "-settings")) + `;
                 if(settings && location.pathname==='/tasks')throw Error('unexpected page reload');
                 if(location.pathname!=='/tasks') {
@@ -173,13 +182,13 @@ func testSharedTabOffline(t *testing.T, page string) {
                         draft.dispatchEvent(new Event('input',{bubbles:true}));
                     }
                     const socket=liveSocket;
-                    if(loss){
+                    if(loss && !peerLoss){
                         // Keep the connection and project updates, but lose the deletion event.
                         const receive=socket.onmessage;
                         socket.onmessage=event=>{
                             if(JSON.parse(event.data).event!=='task_deleted')receive.call(socket,event);
                         };
-                    }else{
+                    }else if(!loss){
                         await new Promise(resolve=>{socket.addEventListener('close',resolve,{once:true});socket.close()});
                     }
                     if(!(await fetch('/erase',{method:'POST'})).ok)throw Error('delete failed');
@@ -230,13 +239,27 @@ func testSharedTabOffline(t *testing.T, page string) {
 			if strings.HasPrefix(page, "delete-remote") {
 				target, id = owner, remoteTask.ID
 			}
-			if _, err := actDeleteTask(target, ctx, TaskRef{TaskID: id}); err != nil {
+			var err error
+			if peerLoss {
+				err = target.taskRepo.Delete(ctx, id)
+			} else {
+				_, err = actDeleteTask(target, ctx, TaskRef{TaskID: id})
+			}
+			if err != nil {
 				http.Error(w, err.Error(), 500)
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		case "/overflow":
+			if peerLoss {
+				// Overflow only the peer socket. Unrelated file events cannot refresh this board.
+				for range 5000 {
+					owner.broadcaster.Publish(events.TaskEvent{Type: events.TaskFilesChanged, ProjectID: otherID})
+				}
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			// Exercise both halves of recovery: the server supplies the snapshot
 			// and the browser revalidates its thread on the reconciliation signal.
 			for i := 0; i < 2000; i++ {
