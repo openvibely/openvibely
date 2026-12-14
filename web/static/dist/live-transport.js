@@ -289,9 +289,17 @@
             visible.add(id);
             lanes.get(lane).push([id,t,kids]);
         }
+        let initiallyExpanded;
         if (!old) {
             if (row) root.replaceChildren();
-            else root.querySelectorAll('.card[data-task-id],.category-drop-zone > .opacity-30').forEach(el=>el.remove());
+            else {
+                // The user may have expanded server-rendered cards before the first snapshot.
+                initiallyExpanded = new Set();
+                for (const list of root.querySelectorAll('.card[data-task-id] .card-body > details[open]')) {
+                    initiallyExpanded.add(list.closest('.card[data-task-id]').dataset.taskId);
+                }
+                root.querySelectorAll('.card[data-task-id],.category-drop-zone > .opacity-30').forEach(el=>el.remove());
+            }
         }
         let changed = !old;
         for (const [id,slot] of slots) if (!visible.has(id)) {
@@ -308,7 +316,7 @@
                 if (!slot || slot.task !== task || slot.lane !== lane || !root.contains(slot.nodes[0]) ||
                     kids.length !== slot.kids.length || kids.some((entry,i)=>entry[1] !== slot.kids[i][1])) {
                     const nodes = taskNodes(field,id,task,state.scope,lane,kids);
-                    if (kids.length && slot?.nodes[0].querySelector('.card-body > details[open]')) {
+                    if (kids.length && (initiallyExpanded?.has(id) || slot?.nodes[0].querySelector('.card-body > details[open]'))) {
                         nodes[0].querySelector('.card-body > details').open = true;
                     }
                     if (slot && cursor === slot.nodes[0]) cursor = slot.nodes.at(-1).nextElementSibling;

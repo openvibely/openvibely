@@ -337,9 +337,12 @@ func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {
    throw Error('missing swarm update: '+text);
  }
  try {
+   const initial=details();
+   initial.querySelector('summary').click();
+   if(!initial.open || window.openVibelyTasks?.sequence) throw Error('expected expanded server-rendered list');
+   await fetch('/test/allow-snapshot',{method:'POST'});
    await waitFor('Worker');
-   details().querySelector('summary').click();
-   if(!details().open) throw Error('worker list did not open');
+   if(initial.isConnected || !details().open) throw Error('initial snapshot collapsed the list');
    await fetch('/test/worker?title=Renamed',{method:'POST'});
    await waitFor('Renamed');
    if(!details().open) throw Error('worker rename collapsed the list');
@@ -353,7 +356,27 @@ func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {
    await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
 })();</script>`
-	runLiveBoardBrowser(t, chrome, app, project.ID, runner)
+	// Let the user expand the HTTP card before the first live snapshot arrives.
+	ready := make(chan struct{})
+	gated := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/test/allow-snapshot":
+			close(ready)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case "/events/ws":
+			select {
+			case <-ready:
+			case <-r.Context().Done():
+				return
+			case <-time.After(10 * time.Second):
+				http.Error(w, "snapshot gate timed out", http.StatusRequestTimeout)
+				return
+			}
+		}
+		app.ServeHTTP(w, r)
+	})
+	runLiveBoardBrowser(t, chrome, gated, project.ID, runner)
 }
 
 func runLiveBoardBrowser(t *testing.T, chrome string, app http.Handler, projectID, runner string) {
