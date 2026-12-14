@@ -1049,14 +1049,57 @@ func TestPublicationChainedDraftDispatch(t *testing.T) {
 		require.NoError(t, h.stores.Executions.Complete(ctx, exec.ID, models.ExecCompleted, "ok", "", 1, 1))
 		require.NoError(t, h.taskRepo.UpdateStatus(ctx, childID, models.StatusCompleted))
 	}
-	// A later manual claim has no new handoff. Retain the ordinary task
-	// context instead of attributing it to the last scheduled invocation.
-	history, err := h.automationRepo.ContextForTask(ctx, project, childID)
+	// Run the drafting task directly after two scheduled handoffs. The worker
+	// must start a new execution without reusing either invocation or draft.
+	prior, err := svc.ListByProject(ctx, project, 10)
 	require.NoError(t, err)
-	require.Greater(t, len(history.Bindings), 1)
-	require.NoError(t, h.taskRepo.UpdateStatus(ctx, childID, models.StatusPending))
+	human := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	require.NoError(t, svc.ReviewPublication(human, project, prior[0].ID, prior[0].Publication.Revision, "approve", "", ""))
+	worker := NewWorkerService(nil, 1, h.stores.Projects)
+	worker.SetTaskRepo(h.taskRepo)
+	tasks := NewTaskService(h.taskRepo, h.stores.Attachments, worker)
+	require.NoError(t, tasks.RunTask(ctx, childID))
+	require.Len(t, worker.Submitted(), 1)
 	manual, ok, err := h.taskRepo.ClaimTaskForDispatch(ctx, childID)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.ElementsMatch(t, history.Bindings, manual.AutomationContext.Bindings)
+	ac := manual.AutomationContext
+	require.Len(t, ac.Bindings, 1)
+	binding := ac.Bindings[0]
+	require.Equal(t, draftNode, binding.NodeID)
+	require.Equal(t, d.Version.ID, binding.VersionID)
+	require.Empty(t, binding.InvocationID)
+	require.Empty(t, binding.WorkItemID)
+	exec := models.Execution{TaskID: childID, Status: models.ExecRunning, PromptSent: manual.Task.Prompt}
+	require.NoError(t, h.stores.Executions.Create(ctx, &exec))
+	key := "execution:" + exec.ID
+	item, _, err := h.automationRepo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
+		Context: ac, Binding: binding, ActivityKey: key + ":run", ActivityType: "task_execution", ActivityStatus: models.AutomationActivityRunning,
+		Resources:   []models.AutomationActivityResource{{ResourceType: "task", ResourceID: childID}, {ResourceType: "execution", ResourceID: exec.ID}},
+		WorkItemKey: key + ":root", WorkItemKind: "task_execution", WorkItemTitle: manual.Task.Title,
+		EventKey: key + ":entered", ToNodeID: draftNode, Transition: models.AutomationTransitionEntered,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, item)
+	ac.Bindings[0].WorkItemID = item.ID
+	next := withAutomationExecution(WithAutomationContext(ctx, ac), childID, exec.ID)
+	_, err = handlers["create_notification"](next, json.RawMessage(`{"type":"publication","title":"Manual draft","body":"New copy"}`))
+	require.NoError(t, err)
+	drafts, err := svc.ListByProject(ctx, project, 10)
+	require.NoError(t, err)
+	require.Len(t, drafts, 3)
+	for _, draft := range drafts {
+		require.NotNil(t, draft.Publication)
+		switch draft.ID {
+		case prior[0].ID:
+			require.Equal(t, models.AlertDecisionApproved, draft.DecisionState)
+		case prior[1].ID:
+			require.Equal(t, models.AlertDecisionPending, draft.DecisionState)
+		default:
+			require.Equal(t, "New copy", draft.Body)
+			require.Equal(t, models.AlertDecisionPending, draft.DecisionState)
+			require.Empty(t, draft.Publication.ApprovedBy)
+		}
+	}
+	require.Empty(t, mock.calls)
 }

@@ -408,28 +408,28 @@ func (r *TaskRepo) claimAutomationDispatch(ctx context.Context, dispatchID, clai
 	return execution, nil
 }
 
-// A compiled child is reused across invocations. Its prompt and handoff are
-// written together by ActivateAutomationChainedTask. Only the latest successful
-// handoff owns the pending draft, even when its parent and older proposals are
-// also present in the task's history.
+// Resolve the drafting node from the current definition. Only an unconsumed
+// handoff supplies an invocation and work item. A manual run leaves both IDs
+// empty so the worker creates a new root for the execution.
 func publicationChildBinding(ctx context.Context, exec sqlExecutor, task *models.Task) (models.AutomationBinding, bool, error) {
 	var b models.AutomationBinding
 	var nodeKey string
 	err := exec.QueryRowContext(ctx, `WITH latest AS (
-		SELECT a.*, ar.resource_id FROM automation_activity_resources ar
+		SELECT a.* FROM automation_activity_resources ar
 		JOIN automation_activities a ON a.id = ar.activity_id
 		WHERE ar.resource_type = 'task' AND ar.resource_id = ? AND a.project_id = ?
 			AND (a.activity_type = 'task_execution' OR
 				(a.activity_type = 'task_handoff' AND ar.relation = 'child' AND a.status = 'completed'))
 		ORDER BY a.rowid DESC LIMIT 1
 	)
-	SELECT a.automation_id, a.version_id, a.node_id, COALESCE(a.invocation_id, ''), a.work_item_id, n.node_key
-	FROM latest a
-	JOIN automations au ON au.id = a.automation_id AND au.project_id = a.project_id AND au.published_version_id = a.version_id
-	JOIN automation_definition_resources r ON r.project_id = a.project_id AND r.automation_id = a.automation_id
-		AND r.version_id = a.version_id AND r.node_id = a.node_id AND r.resource_type = 'task' AND r.resource_id = a.resource_id
-	JOIN automation_nodes n ON n.id = a.node_id AND n.version_id = a.version_id
-	WHERE a.activity_type = 'task_handoff'`, task.ID, task.ProjectID).
+	SELECT r.automation_id, r.version_id, r.node_id, COALESCE(a.invocation_id, ''), COALESCE(a.work_item_id, ''), n.node_key
+	FROM automation_definition_resources r
+	JOIN automations au ON au.id = r.automation_id AND au.project_id = r.project_id AND au.published_version_id = r.version_id
+	JOIN automation_nodes n ON n.id = r.node_id AND n.version_id = r.version_id
+	LEFT JOIN latest a ON a.automation_id = r.automation_id AND a.version_id = r.version_id
+		AND a.node_id = r.node_id AND a.activity_type = 'task_handoff'
+	WHERE r.resource_type = 'task' AND r.resource_id = ? AND r.project_id = ? AND n.role = 'task'
+		AND au.lifecycle_state = 'active'`, task.ID, task.ProjectID, task.ID, task.ProjectID).
 		Scan(&b.AutomationID, &b.VersionID, &b.NodeID, &b.InvocationID, &b.WorkItemID, &nodeKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, false, nil
