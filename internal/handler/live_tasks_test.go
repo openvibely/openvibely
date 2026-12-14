@@ -146,3 +146,33 @@ func TestLiveTasksModelChangeUpdatesOnlyAffectedCard(t *testing.T) {
 	require.Contains(t, patch.Tasks[task.ID].Model, selected.Model)
 	require.NotContains(t, patch.Tasks[task.ID].Model, original.Model)
 }
+
+func TestLiveTasksParentDeletionDetachesOnlyDirectChildren(t *testing.T) {
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+	stores.Stores.Tasks = reads
+	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: b}), stores)
+	makeTask := func(title string, parent *string) *models.Task {
+		return createTask(t, tc.handler, "default", title, func(task *models.Task) {
+			task.Category, task.Status, task.ParentTaskID = models.CategoryCompleted, models.StatusCompleted, parent
+		})
+	}
+	parent := makeTask("Parent", nil)
+	child := makeTask("Child", &parent.ID)
+	grandchild := makeTask("Grandchild", &child.ID)
+	_, next := watchTaskState(t, tc.handler, "default")
+	first := next()
+	require.Equal(t, parent.ID, first.Tasks[child.ID].Parent)
+	require.Equal(t, child.ID, first.Tasks[grandchild.ID].Parent)
+	_, deleted, err := tc.taskRepo.DeleteWithCleanupManifest(context.Background(), parent.ID, nil)
+	require.NoError(t, err)
+	require.True(t, deleted)
+	patch := next()
+	require.False(t, patch.Snapshot)
+	require.Equal(t, []string{parent.ID}, patch.Removed)
+	require.Len(t, patch.Tasks, 1)
+	require.Contains(t, patch.Tasks, child.ID)
+	require.Empty(t, patch.Tasks[child.ID].Parent)
+	require.Equal(t, int32(1), reads.lists.Load())
+}

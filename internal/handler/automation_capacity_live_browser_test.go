@@ -84,7 +84,9 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 				t.Fatalf("terminalize cancelled fixture: %v", err)
 			}
 
-			createAutomationLiveBoardTask(t, ctx, tc.taskRepo, project.ID, "First survivor", models.CategoryBacklog)
+			createTask(t, tc.handler, project.ID, "First survivor", func(task *models.Task) {
+				task.Category, task.ParentTaskID = models.CategoryBacklog, &cancelled.ID
+			})
 			createAutomationLiveBoardTask(t, ctx, tc.taskRepo, project.ID, "Second survivor", models.CategoryBacklog)
 
 			var boardRefreshes atomic.Int32
@@ -556,8 +558,13 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       if (selection.size !== 3) fail('expected three selected backlog cards');
       const removed = '%s';
       const survivors = Array.from(selection).filter(id => id !== removed);
+      const child = survivors.find(id => store.tasks.get(id)?.parent === removed);
+      const childRow = () => document.querySelector('[data-task-list-row="'+child+'"]');
+      const chained = () => document.getElementById('task-'+child)?.textContent.includes('Chained');
+      if (!child || childRow() || !chained()) fail('expected a chained child hidden from the sidebar');
       await fetch('/delete-selected', {method:'POST'});
       await waitFor(() => !store.tasks.has(removed) && !document.getElementById('task-'+removed), 'selected task deletion');
+      await waitFor(() => childRow() && !chained(), 'detached child in sidebar and board');
       if (selection.size !== 2 || !survivors.every(id => selection.has(id) && document.getElementById('task-'+id)?.classList.contains('task-selected'))) fail('selection after deletion: '+Array.from(selection));
       const move = await fetch('/tasks/batch-category', {method:'PATCH', body:new URLSearchParams({task_ids:Array.from(selection).join(','), category:'completed', project_id:store.scope})});
       if (!move.ok) fail('batch move: '+await move.text());
