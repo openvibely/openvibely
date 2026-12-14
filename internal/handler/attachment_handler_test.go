@@ -1420,7 +1420,7 @@ func TestTaskFilesTabIncludesGeneratedOutputs(t *testing.T) {
 	}
 }
 
-func assertTaskAttachmentLimitToast(t *testing.T, rec *httptest.ResponseRecorder) {
+func assertTaskAttachmentLimitToast(t *testing.T, rec *httptest.ResponseRecorder, count int) {
 	t.Helper()
 	var triggers struct {
 		Toast struct{ Message, Status string } `json:"openvibelyToast"`
@@ -1429,7 +1429,8 @@ func assertTaskAttachmentLimitToast(t *testing.T, rec *httptest.ResponseRecorder
 	if err := json.Unmarshal([]byte(header), &triggers); err != nil {
 		t.Fatalf("expected toast trigger, got %q: %v", header, err)
 	}
-	if triggers.Toast.Status != "failed" || triggers.Toast.Message != "You can upload up to 10 files at a time." {
+	want := fmt.Sprintf("You selected %d files, which exceeds the limit of 10 per upload. No files were uploaded.", count)
+	if triggers.Toast.Status != "failed" || triggers.Toast.Message != want {
 		t.Fatalf("unexpected file limit toast: %s", header)
 	}
 }
@@ -1452,7 +1453,7 @@ func TestTaskAttachmentUploadRejectsTooManyFilesBeforePersistence(t *testing.T) 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for %d files, got %d; body=%s", len(files), rec.Code, rec.Body.String())
 	}
-	assertTaskAttachmentLimitToast(t, rec)
+	assertTaskAttachmentLimitToast(t, rec, len(files))
 	attachments, err := tc.attachmentRepo.ListByTask(context.Background(), task.ID)
 	if err != nil {
 		t.Fatalf("list attachments: %v", err)
@@ -1490,7 +1491,7 @@ func TestTaskAttachmentUploadAcceptsExactlyMaxFilesPerRequest(t *testing.T) {
 }
 
 func TestTaskCreateAndEditAttachmentFormsEnforceFileCountLimit(t *testing.T) {
-	for _, count := range []int{maxTaskAttachmentFilesPerRequest, maxTaskAttachmentFilesPerRequest + 1} {
+	for _, count := range []int{maxTaskAttachmentFilesPerRequest, maxTaskAttachmentFilesPerRequest + 1, maxTaskAttachmentFilesPerRequest + 5} {
 		var files []taskAttachmentTestFile
 		for i := 0; i < count; i++ {
 			files = append(files, taskAttachmentTestFile{name: fmt.Sprintf("file-%02d.txt", i), contentType: "text/plain", content: []byte("x")})
@@ -1519,7 +1520,7 @@ func TestTaskCreateAndEditAttachmentFormsEnforceFileCountLimit(t *testing.T) {
 				t.Fatalf("get created task: %v", err)
 			}
 			if wantCode != http.StatusOK {
-				assertTaskAttachmentLimitToast(t, rec)
+				assertTaskAttachmentLimitToast(t, rec, len(files))
 				if task != nil {
 					t.Fatalf("expected no task created for rejected upload, got %s", task.ID)
 				}
@@ -1559,7 +1560,7 @@ func TestTaskCreateAndEditAttachmentFormsEnforceFileCountLimit(t *testing.T) {
 			if wantCode == http.StatusOK {
 				wantAttachments = count
 			} else {
-				assertTaskAttachmentLimitToast(t, rec)
+				assertTaskAttachmentLimitToast(t, rec, len(files))
 			}
 			if len(attachments) != wantAttachments {
 				t.Fatalf("expected %d attachments, got %d", wantAttachments, len(attachments))
