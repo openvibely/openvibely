@@ -568,12 +568,9 @@ func alertDetailInspectLabel(alert models.Alert) string {
 	return "notification"
 }
 
-// AlertDetail is the lazily loaded inspect fragment for a single notification.
+// AlertDetailWithState is the lazily loaded inspect fragment for a single notification.
 // It is the only alerts surface that renders the full body and structured
 // metadata, and it is fetched per-alert when a user opens the inspect panel.
-templ AlertDetail(alert models.Alert) {
- @AlertDetailWithState(alert,CardListState{ProjectID:alert.ProjectID}, models.PublicationReviewOptions{})
-}
 templ AlertDetailWithState(alert models.Alert,state CardListState, options models.PublicationReviewOptions) {
  if alert.Source == "account_usage" {
  if link, ok := alert.Metadata["usage_url"].(string); ok && strings.HasPrefix(link, "/analytics?") {
