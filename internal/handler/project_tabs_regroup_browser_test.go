@@ -39,10 +39,10 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 	const repo = "https://github.com/acme/foo.git"
 	local := createProject(t, h, "Foo")
 	setRepoURL(t, h, local.ID, repo)
-	createTask(t, h, local.ID, "Local task")
+	localTask := createTask(t, h, local.ID, "Local task")
 	remote := createProject(t, owner, "Foo")
 	setRepoURL(t, owner, remote.ID, repo)
-	createTask(t, owner, remote.ID, "Remote task")
+	remoteTask := createTask(t, owner, remote.ID, "Remote task")
 
 	runner := `<script>
 (async()=>{
@@ -79,6 +79,16 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
    if(new URL(add.getAttribute('hx-get'),location.href).searchParams.get('project_id')!==group) throw Error('Add Task request retains old scope');
    const tabs=Array.from(document.querySelectorAll('[data-project-tab]')).map(x=>x.dataset.projectTab);
    if(tabs.includes(local)||tabs.filter(id=>id===group).length!==1) throw Error('duplicate tabs: '+JSON.stringify(tabs));
+   for(const element of board.querySelectorAll('[data-kanban-category], [data-drop-type]')) {
+     if(element.dataset.projectId!==group) throw Error('column or drop zone retains old scope');
+   }
+   if(open) dialog.close();
+   const remove=board.querySelector('[data-kanban-category="active"] [data-kanban-action="delete"]');
+   await waitFor(()=>remove && !remove.disabled);
+   remove.click();
+   await waitFor(()=>document.getElementById('delete_all_tasks_confirm_modal').open);
+   window.confirmDeleteAllTasks();
+   await waitFor(()=>!window.kanbanBatchRunning);
    await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
 })();
@@ -127,6 +137,12 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 	case outcome := <-result:
 		require.Equal(t, "pass", outcome)
 		require.Zero(t, boardRefreshes.Load(), "live regroup fetched board HTML")
+		remaining, err := h.taskRepo.GetByID(t.Context(), localTask.ID)
+		require.NoError(t, err)
+		require.Nil(t, remaining, "bulk delete missed the local task")
+		remaining, err = owner.taskRepo.GetByID(t.Context(), remoteTask.ID)
+		require.NoError(t, err)
+		require.Nil(t, remaining, "bulk delete missed the remote task")
 	case <-time.After(50 * time.Second):
 		t.Fatal("browser timed out")
 	}
