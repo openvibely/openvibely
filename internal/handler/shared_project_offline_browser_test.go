@@ -18,11 +18,12 @@ import (
 )
 
 func TestSharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
-	t.Run("draft", func(t *testing.T) { testSharedTabOffline(t, false) })
-	t.Run("existing", func(t *testing.T) { testSharedTabOffline(t, true) })
+	for _, page := range []string{"draft", "existing", "remote"} {
+		t.Run(page, func(t *testing.T) { testSharedTabOffline(t, page) })
+	}
 }
 
-func testSharedTabOffline(t *testing.T, existing bool) {
+func testSharedTabOffline(t *testing.T, page string) {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("browser test")
@@ -41,11 +42,12 @@ func testSharedTabOffline(t *testing.T, existing bool) {
 	opened := createTask(t, h, localProject.ID, "Local shared task")
 	remoteProject := createProject(t, owner, "Foo")
 	setRepoURL(t, owner, remoteProject.ID, repo)
-	createTask(t, owner, remoteProject.ID, "Remote shared task")
+	remoteTask := createTask(t, owner, remoteProject.ID, "Remote shared task")
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Box"}, "url": {box.URL}, "username": {"alice"}, "password": {"secret"}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-	remoteID := remoteid.ID(savedServerID(t, h), remoteProject.ID)
+	savedBoxID := savedServerID(t, h)
+	remoteID := remoteid.ID(savedBoxID, remoteProject.ID)
 	backend2, _, owner2 := fakeRemoteOV(t, "secret")
 	box2 := newSwitchableRemote(t, backend2.URL)
 	project2 := createProject(t, owner2, "Foo")
@@ -79,6 +81,8 @@ func testSharedTabOffline(t *testing.T, existing bool) {
    window.dispatchEvent(new Event('openvibely-servers-changed'));
    await wait(()=>new URL(location.href).searchParams.get('project_id') === '` + sharedID + `');
  }
+ const viewingRemote = detail?.dataset.projectId === '` + remoteID + `';
+ if(viewingRemote) checkOpenTask();
  await fetch('/box?offline=1',{method:'POST'});
  await wait(()=>!text().includes('Remote shared task'),25000);
  if(!text().includes('Local shared task') || !text().includes('Second remote task')) throw Error('reachable tasks gone');
@@ -86,7 +90,11 @@ func testSharedTabOffline(t *testing.T, existing bool) {
  await fetch('/box2?offline=1',{method:'POST'});
  await wait(()=>!text().includes('Second remote task') && window.openVibelyTasks.scope === '` + localProject.ID + `',25000);
  if(detail){
-   checkOpenTask();
+   if(viewingRemote){
+     await wait(()=>document.querySelector('[data-server-waiting]'));
+     if(window._sidebarSSE.command.task_id) throw Error('offline task resubscribed');
+     if(!text().includes('Local shared task')) throw Error('local task gone while reconnecting');
+   } else checkOpenTask();
    await fetch('/create-local',{method:'POST'});
    await wait(()=>text().includes('Fresh local task'));
  } else {
@@ -104,9 +112,13 @@ func testSharedTabOffline(t *testing.T, existing bool) {
  await wait(()=>text().includes('Remote shared task') && new URL(location.href).searchParams.get('project_id') === '` + sharedID + `',40000);
  await fetch('/box2?offline=0',{method:'POST'});
  await wait(()=>text().includes('Second remote task'),40000);
- if(document.querySelector('textarea[name="message"]') !== draft || draft.value !== 'keep this draft') throw Error('draft replaced on reconnect');
- if(detail) checkOpenTask();
- else if(!document.getElementById('no-reload-marker')) throw Error('page reloaded');
+ if(viewingRemote){
+   await wait(()=>document.getElementById('task-detail-content')?.dataset.taskId === detail.dataset.taskId && window._sidebarSSE.command.task_id === detail.dataset.taskId,30000);
+ } else {
+   if(document.querySelector('textarea[name="message"]') !== draft || draft.value !== 'keep this draft') throw Error('draft replaced on reconnect');
+   if(detail) checkOpenTask();
+   else if(!document.getElementById('no-reload-marker')) throw Error('page reloaded');
+ }
  await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)+' url='+location.href})}
  })();</script>`
@@ -153,7 +165,9 @@ func testSharedTabOffline(t *testing.T, existing bool) {
 	}))
 	defer server.Close()
 	path := "/tasks/new?project_id="
-	if existing {
+	if page == "remote" {
+		path = "/tasks/" + remoteid.ID(savedBoxID, remoteTask.ID) + "?from=tasks&project_id="
+	} else if page == "existing" {
 		path = "/tasks/" + opened.ID + "?from=tasks&project_id="
 	}
 	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+path+url.QueryEscape(sharedID))

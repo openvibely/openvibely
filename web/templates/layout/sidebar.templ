@@ -407,8 +407,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             if (generation !== projectSwitchGeneration) return false;
                             syncProjectSelectorFromURL();
                             if (window.openVibelyRetargetLiveEvents) {
-                                const task = location.pathname.match(/^\/tasks\/([^/]+)/);
-                                window.openVibelyRetargetLiveEvents(sel.value, task ? decodeURIComponent(task[1]) : '');
+                                window.openVibelyRetargetLiveEvents(sel.value);
                             }
                             if (window.showToast) window.showToast('Could not switch projects. Try again.', 'failed');
                             return false;
@@ -792,14 +791,11 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						}
 					}
 
-						function currentTaskID() {
-							var match = window.location.pathname.match(/^\/tasks\/([^\/]+)/);
-							if (!match || !match[1] || match[1] === 'new') return '';
-							try {
-								return decodeURIComponent(match[1]);
-							} catch (_) {
-								return '';
-							}
+						function currentTaskID(projectID) {
+                            // The waiting page retains the offline task URL without displaying its thread.
+                            const thread = document.querySelector('#main-content #task-detail-content');
+                            const owner = thread?.dataset.projectId;
+                            return owner && window.openVibelyProjectInScope(owner, projectID) ? thread.dataset.taskId || '' : '';
 						}
 
 						var liveSSEHandlers = {
@@ -861,7 +857,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 								}
 							};
 						var liveScope = '';
-                        function retargetLiveEvents(projectID, taskID) {
+                        function retargetLiveEvents(projectID, taskID = currentTaskID(projectID)) {
                             var scope = JSON.stringify([projectID || '', taskID || '']);
                             if (scope === liveScope) return;
                             liveScope = scope;
@@ -872,7 +868,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 
                         function retargetLiveEventsForCurrentLocation() {
 							var selected = projectSelector && projectSelector.value;
-                            retargetLiveEvents(selected, currentTaskID());
+                            retargetLiveEvents(selected);
 						}
 
 						window.openVibelyRetargetLiveEvents = retargetLiveEvents;
@@ -884,10 +880,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						document.addEventListener('htmx:historyRestore', retargetLiveEventsForCurrentLocation);
 						window.addEventListener('popstate', retargetLiveEventsForCurrentLocation);
                         window.addEventListener('openvibely-workspace-scope-changed', function(event) {
-                            const target = event.detail.projectID;
-                            const owner = document.getElementById('task-detail-content')?.dataset.projectId;
-                            // Keep the open task subscribed only while its owner belongs to this group.
-                            retargetLiveEvents(target, owner && window.openVibelyProjectInScope(owner, target) ? currentTaskID() : '');
+                            retargetLiveEvents(event.detail.projectID);
                         });
 					// Clean up on page unload
 					window.addEventListener('beforeunload', function() {
