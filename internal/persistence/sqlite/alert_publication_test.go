@@ -143,3 +143,24 @@ func TestPublicationLegacyAccountFingerprint(t *testing.T) {
 	require.NoError(t, loadPublicationAccount(ctx, db, &p))
 	require.NotEqual(t, original, p.Account)
 }
+
+func TestPublicationLegacySlackFingerprint(t *testing.T) {
+	ctx := t.Context()
+	db, err := database.New(filepath.Join(t.TempDir(), "slack.sqlite"))
+	require.NoError(t, err)
+	defer db.Close()
+	_, err = db.ExecContext(ctx, `INSERT INTO app_settings(key,value) VALUES ('slack_app_token','app'),('slack_bot_token','bot'),('slack_team_id','team')`)
+	require.NoError(t, err)
+	digest := sha256.Sum256([]byte(`"slack_app_token"="app"
+"slack_bot_token"="bot"
+"slack_team_id"="team"
+`))
+	original := fmt.Sprintf("team · %x", digest[:16])
+	p := models.AlertPublication{Target: models.ChannelTarget{Platform: "slack"}, Account: original}
+	require.NoError(t, loadPublicationAccount(ctx, db, &p))
+	require.Equal(t, original, p.Account)
+	_, err = db.ExecContext(ctx, `UPDATE app_settings SET value='changed' WHERE key='slack_bot_token'`)
+	require.NoError(t, err)
+	require.NoError(t, loadPublicationAccount(ctx, db, &p))
+	require.NotEqual(t, original, p.Account)
+}

@@ -797,6 +797,38 @@ func TestPublicationMatching(t *testing.T) {
 	current, err := svc.GetByID(ctx, project, stale.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.AlertProcessingFailed, current.ProcessingState)
+
+	t.Run("Slack sender verification", func(t *testing.T) {
+		for _, tc := range []struct {
+			key     string
+			deliver bool
+		}{
+			{SlackSettingAppToken, true},
+			{SlackSettingClientID, true},
+			{SlackSettingClientSecret, true},
+			{SlackSettingBotToken, false},
+			{SlackSettingBotUserID, false},
+			{SlackSettingTeamID, false},
+		} {
+			t.Run(tc.key, func(t *testing.T) {
+				require.NoError(t, h.stores.Settings.Set(ctx, tc.key, "original"))
+				post := propose("slack", "channel", "C123", targets[0].ThreadID)
+				approve(post)
+				before := len(mock.calls)
+				require.NoError(t, h.stores.Settings.Set(ctx, tc.key, "changed"))
+				run()
+				result, err := svc.GetByID(ctx, project, post.ID)
+				require.NoError(t, err)
+				if tc.deliver {
+					require.Equal(t, models.AlertProcessingCompleted, result.ProcessingState)
+					require.Equal(t, []string{"C123|123.457|Reply"}, mock.calls[before:])
+				} else {
+					require.Equal(t, models.AlertProcessingFailed, result.ProcessingState)
+					require.Len(t, mock.calls, before)
+				}
+			})
+		}
+	})
 }
 
 func TestPublicationAndImplementationInboxIsolation(t *testing.T) {

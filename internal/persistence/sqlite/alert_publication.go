@@ -168,11 +168,14 @@ func loadPublicationAccount(ctx context.Context, c sqlExecutor, p *models.AlertP
 		if err := rows.Scan(&key, &value); err != nil {
 			return err
 		}
-		// A configuration generation changes on every save, even for the same sender.
 		fmt.Fprintf(legacy, "%q=%q\n", key, value)
-		if key != t.Platform+"_configuration_id" {
-			fmt.Fprintf(hash, "%q=%q\n", key, value)
+		// Save generations and Slack's Socket Mode and OAuth setup credentials
+		// do not identify the sending bot. Keep them only for legacy reviews.
+		switch key {
+		case t.Platform + "_configuration_id", "slack_app_token", "slack_client_id", "slack_client_secret":
+			continue
 		}
+		fmt.Fprintf(hash, "%q=%q\n", key, value)
 		if value != "" && (key == t.Platform+"_bot_user_id" || key == t.Platform+"_account_id" || key == t.Platform+"_address" || key == t.Platform+"_team_id") {
 			label = value
 		}
