@@ -792,3 +792,41 @@ func TestChannelMessageRouterRejectsUnsupportedThreads(t *testing.T) {
 		})
 	}
 }
+
+func TestChannelMessageRouter_DirectMessageRetryBoundary(t *testing.T) {
+	for platform, user := range map[string]string{"slack": "U0AQYLJR14Y", "discord": "1518288288572641398"} {
+		t.Run(platform, func(t *testing.T) {
+			router := NewChannelMessageRouter(nil, nil)
+			target := ChannelTarget{ProjectID: "project", Platform: platform, TargetKind: "user", TargetID: user, Name: "recipient"}
+			opens, posts := 0, 0
+			open := func(id string) (string, error) {
+				require.Equal(t, user, id)
+				opens++
+				if opens == 1 {
+					return "", context.DeadlineExceeded
+				}
+				return "dm", nil
+			}
+			post := func(channel, thread, text string) (string, error) {
+				require.Equal(t, "dm", channel)
+				posts++
+				return "", context.DeadlineExceeded
+			}
+			router.SetSlackService(&SlackService{openConversationFn: open, postMessageFn: post})
+			router.SetDiscordService(&DiscordService{createDMChannelFunc: open, sendMessageFunc: post})
+			send := func() SendMessageResult {
+				return router.SendDirectTarget(t.Context(), target.ProjectID, target, SendMessageRequest{Message: "Reviewed reply"})
+			}
+			first := send()
+			require.False(t, first.OK)
+			require.Equal(t, 1, opens)
+			require.Zero(t, posts)
+			require.True(t, first.SafeToRetry)
+			retry := send()
+			require.False(t, retry.OK)
+			require.Equal(t, 2, opens)
+			require.Equal(t, 1, posts)
+			require.False(t, retry.SafeToRetry)
+		})
+	}
+}

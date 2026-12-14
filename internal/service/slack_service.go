@@ -2465,7 +2465,8 @@ func (s *SlackService) SendOutboundDirectMessage(ctx context.Context, userID, te
 	}
 	channelID, err := s.openSlackDirectMessage(userID)
 	if err != nil {
-		return SendMessageResult{SafeToRetry: errors.Is(err, errSlackBotTokenMissing), Platform: "slack", Target: formatResolvedMessageTarget("slack", userID, ""), Error: err.Error()}
+		// Opening the conversation never submits the message body.
+		return SendMessageResult{SafeToRetry: true, Platform: "slack", Target: formatResolvedMessageTarget("slack", userID, ""), Error: err.Error()}
 	}
 	messageID, err := s.postSlackMessage(channelID, "", text)
 	if err != nil {
