@@ -130,6 +130,22 @@ assert(output === finalOutput, 'content changed across frame/navigation boundary
 assert(subscription.readyState === 2 && sockets.length === 2 && socket.readyState === 1, 'completion replaced the shared connection');
 assert(timers.size === 0, 'unexpected timer left after recovery');
 `},
+		{name: "task_snapshot_recovery", script: `
+const socket=sockets[0];
+const project=window._sidebarSSE=openVibelyLive.live('project','',{taskState:true});
+frame(socket,{event:'ready'});
+const id=project.command.id;
+frame(socket,{id,event:'subscribed',data:{task_state:true}});
+socket.sent=[];
+frame(socket,{event:'reconcile'});
+assert(socket.sent.length===1 && socket.sent[0].op==='refresh_tasks','older server lost recovery fallback');
+frame(socket,{id,event:'subscribed',data:{task_state:true,task_recovery:true}});
+socket.sent=[];
+frame(socket,{event:'reconcile'});
+assert(socket.sent.length===0,'duplicate recovery request');
+frame(socket,{event:'servers_changed'});
+assert(socket.sent.length===1 && socket.sent[0].op==='refresh_tasks','server changes must still refresh');
+`},
 		{name: "thread_recovers_after_loss", script: `
 const socket=sockets[0];
 const project=openVibelyLive.live('project','',{});

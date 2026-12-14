@@ -155,6 +155,65 @@ window.addEventListener('load',async()=>{
 	}
 }
 
+func TestLiveWebSocketBrowserTaskLossSingleSnapshot(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+	stores.Stores.Tasks = reads
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	h, app := env.Handler, env.Echo
+	h.SetDesktopMode(true)
+	project := createProject(t, h, "Navigation")
+	task := createTask(t, h, project.ID, "Original", func(t *models.Task) { t.Category = models.CategoryBacklog })
+	for i := 0; i < 19; i++ {
+		createTask(t, h, project.ID, fmt.Sprintf("Task %d", i))
+	}
+	runner := `<script>
+(async()=>{
+ const wait=async predicate=>{const deadline=Date.now()+10000;while(!predicate()){
+   if(Date.now()>deadline)throw Error('timeout: '+predicate);
+   await new Promise(r=>setTimeout(r,25));
+ }};
+ try {
+   const state=window.openVibelyTasks;
+   await wait(()=>state.sequence && state.tasks.size===20);
+   let snapshots=0, loss=0, records=0;
+   window.addEventListener('live-task-state',e=>{
+     if(e.detail.snapshot) snapshots++;
+     records+=Object.keys(e.detail.tasks).length;
+   });
+   window.addEventListener('sse-live-connected',e=>{if(e.detail?.reconciliation) loss++;});
+   await fetch('/reset-reads',{method:'POST'});
+   await wait(()=>loss && snapshots);
+   await new Promise(r=>setTimeout(r,300));
+   if(snapshots!==1 || records!==20 || state.tasks.get('` + task.ID + `')?.title!=='Renamed')
+     throw Error(JSON.stringify({snapshots,records,loss}));
+   await fetch('/browser-result',{method:'POST',body:'pass'});
+ }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
+})();</script>`
+	app.POST("/reset-reads", func(c echo.Context) error {
+		reads.lists.Store(0)
+		task.Title = "Renamed"
+		if err := h.taskRepo.Update(c.Request().Context(), task); err != nil {
+			return err
+		}
+		// Overflow the project subscriber before the pending rename is flushed.
+		for i := 0; i < 2000; i++ {
+			b.Publish(events.TaskEvent{ProjectID: project.ID, TaskID: task.ID, Type: events.TaskProjectionChanged})
+		}
+		return c.NoContent(http.StatusNoContent)
+	})
+	runLiveBoardBrowser(t, chrome, app, project.ID, runner)
+	require.Equal(t, int32(1), reads.lists.Load())
+}
+
 func TestLiveWebSocketBrowserTaskNavigationKeepsProjectStream(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser regression")

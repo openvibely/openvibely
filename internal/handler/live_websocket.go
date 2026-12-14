@@ -32,6 +32,7 @@ type liveCommand struct {
 	BacklogSort   string `json:"backlog_sort,omitempty"`
 	CompletedSort string `json:"completed_sort,omitempty"`
 	changed       chan struct{}
+	taskLoss      chan struct{}
 	updates       chan events.TaskEvent
 	resync        chan taskSortPreferences
 	AccessToken   string `json:"access_token,omitempty"`
@@ -523,6 +524,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			}
 			if cmd.Op == "live" && cmd.TaskState && !cmd.LocalOnly && h.taskSvc != nil {
 				cmd.changed = make(chan struct{}, 1)
+				cmd.taskLoss = make(chan struct{}, 1)
 				cmd.updates = make(chan events.TaskEvent, 256)
 				cmd.resync = make(chan taskSortPreferences, 1)
 			}
@@ -825,7 +827,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 	}
 	subscribed := liveFrame{Event: "subscribed"}
 	if cmd.changed != nil {
-		subscribed.Data = map[string]bool{"task_state": true}
+		subscribed.Data = map[string]bool{"task_state": true, "task_recovery": true}
 	}
 	if !send(subscribed) {
 		return
@@ -854,7 +856,11 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			}
 		case <-taskMissed:
 			discardLiveBacklog(tasks)
-			cmd.invalidateTasks("task_loss")
+			// The task worker owns recovery. Coalesce losses without changing sort preferences.
+			select {
+			case cmd.taskLoss <- struct{}{}:
+			default:
+			}
 			if !send(liveFrame{Event: "reconcile"}) {
 				return
 			}
