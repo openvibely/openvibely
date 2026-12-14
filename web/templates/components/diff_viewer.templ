@@ -540,7 +540,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 
 			</div>
 			<div class="flex flex-wrap items-center gap-2 ml-auto">
-				<div class="join">
+				<div class="join ov-changes-join">
 					<button
 						class={ diffViewButtonClass("inline", initialView) }
 						id="diff-btn-inline"
@@ -556,6 +556,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 						Split
 					</button>
 				</div>
+				<span class="ov-changes-toolbar-divider" aria-hidden="true"></span>
                 @ReviewToolbar(taskID, len(reviewComments))
                 <div class="contents" data-changes-region="actions">
                     for _, action := range actions {
@@ -1040,15 +1041,21 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 				return String(filePath || '') + '::' + String(lineNum || '') + '::' + String(lineType || 'new');
 			}
 
-			function setReviewToolbarEnabled(hasComments) {
+			function setReviewToolbarEnabled(commentCountOrFlag) {
 				var toolbar = document.getElementById('review-toolbar');
 				if (!toolbar) return;
 				var submitBtn = toolbar.querySelector('button[hx-post]');
 				if (!submitBtn) return;
-				if (hasComments) {
+				var count = typeof commentCountOrFlag === 'number' ? commentCountOrFlag : (commentCountOrFlag ? 1 : 0);
+				if (count > 0) {
 					submitBtn.removeAttribute('disabled');
 				} else {
 					submitBtn.setAttribute('disabled', 'disabled');
+				}
+				var badge = submitBtn.querySelector('[data-review-comment-count]');
+				if (badge) {
+					badge.textContent = String(count);
+					badge.hidden = count <= 0;
 				}
 			}
 
@@ -1088,7 +1095,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 				viewer._diffReviewComments = grouped;
 				roots.forEach(function(root) { applyDiffReviewComments(root, grouped); });
 
-				setReviewToolbarEnabled(comments.length > 0);
+				setReviewToolbarEnabled(comments.length);
 			}
 
 			function refreshReviewComments(taskId) {
