@@ -1264,6 +1264,10 @@ func isPublicationInbox(candidate models.AutomationDraftCandidate, node models.A
 func publicationInboxConfig(config map[string]any) map[string]any {
 	out := map[string]any{"category": string(models.CategoryScheduled), "priority": 2}
 	maps.Copy(out, config)
+	// A bare YAML `prompt:` is equivalent to omitting the optional prompt.
+	if out["prompt"] == nil {
+		delete(out, "prompt")
+	}
 	delete(out, "goal")
 	delete(out, "agent_ref")
 	delete(out, "model_config_id")

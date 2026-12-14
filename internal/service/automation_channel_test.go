@@ -28,7 +28,7 @@ func TestPublicationCustomYAML(t *testing.T) {
 	publicationTargetForTask(c, "draft").Config["destination"] = target.ID
 	inbox, ok := findDraftNode(c, "inbox")
 	require.True(t, ok)
-	delete(inbox.Config, "prompt")
+	inbox.Config["prompt"] = nil
 	delete(inbox.Config, "category")
 	delete(inbox.Config, "priority")
 	inbox.Config["goal"] = "Publish approved posts"
@@ -36,7 +36,8 @@ func TestPublicationCustomYAML(t *testing.T) {
 	inbox.Config["model_config_id"] = "missing-model"
 	doc, err := EncodeAutomationDraftYAML(c)
 	require.NoError(t, err)
-	c, err = DecodeAutomationDraftYAML([]byte(doc))
+	require.Contains(t, doc, "prompt: null")
+	c, err = DecodeAutomationDraftYAML([]byte(strings.Replace(doc, "prompt: null", "prompt:", 1)))
 	require.NoError(t, err)
 	require.Empty(t, s.ValidateCandidateWithCapabilities(c, models.AutomationCapabilitySnapshot{}))
 	require.False(t, automationCandidateHasAgentReferences(c))
@@ -61,6 +62,7 @@ func TestPublicationCustomYAML(t *testing.T) {
 	copiedInbox, ok := findDraftNode(reopened.Candidate, "inbox")
 	require.True(t, ok)
 	require.NotContains(t, copiedInbox.Config, "goal")
+	require.NotContains(t, copiedInbox.Config, "prompt")
 	delete(copiedInbox.Config, "category")
 	copiedInbox.Config["priority"] = 4
 	duplicate := save(reopened.Candidate)
@@ -197,15 +199,17 @@ func TestPublicationInboxPromptRequirement(t *testing.T) {
 	impl := customNativeMailboxCandidate("Implementation")
 	c.Nodes = append(c.Nodes, impl.Nodes...)
 	c.Edges = append(c.Edges, impl.Edges...)
-	for _, n := range c.Nodes {
-		if n.Role == "native_inbox" {
-			n.Config["prompt"] = " "
+	for _, prompt := range []any{" ", nil} {
+		for _, n := range c.Nodes {
+			if n.Role == "native_inbox" {
+				n.Config["prompt"] = prompt
+			}
 		}
+		issues := s.ValidateCandidate(c)
+		require.Len(t, issues, 1)
+		require.Equal(t, "custom_approved_inbox", issues[0].NodeKey)
+		require.Equal(t, "missing_prompt", issues[0].Code)
 	}
-	issues := s.ValidateCandidate(c)
-	require.Len(t, issues, 1)
-	require.Equal(t, "custom_approved_inbox", issues[0].NodeKey)
-	require.Equal(t, "missing_prompt", issues[0].Code)
 }
 
 func TestPublicationInboxIgnoresOnlyNativeReferences(t *testing.T) {
