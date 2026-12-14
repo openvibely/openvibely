@@ -1955,7 +1955,7 @@ func publicationReview(alert models.Alert, p models.AlertPublication, state Card
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				if alert.SourceTaskID != nil {
+				if alert.DecisionState == models.AlertDecisionPending && alert.SourceTaskID != nil {
 					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 154, "<button name=\"publication_action\" value=\"regenerate\" class=\"max-w-full h-auto whitespace-normal break-words py-2 btn btn-outline btn-sm\">Regenerate</button>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
