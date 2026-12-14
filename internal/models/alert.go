@@ -178,7 +178,9 @@ func (a Alert) CanRetryPublication() bool {
 
 // PublicationReviewOptions describes the actions available when rendering a draft.
 type PublicationReviewOptions struct {
-	SourceInactive bool
-	CanRecover     bool
-	ContentError   string
+	SourceInactive    bool
+	TargetUnavailable bool
+	ReviewStale       bool
+	CanRecover        bool
+	ContentError      string
 }

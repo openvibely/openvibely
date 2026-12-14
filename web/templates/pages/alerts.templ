@@ -833,13 +833,13 @@ templ publicationReview(alert models.Alert, p models.AlertPublication, state Car
 			if options.ContentError != "" && options.ContentError != alert.ProcessingError {
 				<p class="text-error">{ options.ContentError }</p>
 			}
-			if !options.SourceInactive {
+			if !options.ReviewStale {
 				<p>Approval queues this exact message for the next Approved Inbox run. A manual automation run also checks the inbox.</p>
 			}
 			<form method="post" hx-post={ CardListActionURL("alerts", fmt.Sprintf("/alerts/%s/approve", alert.ID), state) } hx-target="#alerts-content" hx-select="#alerts-content" hx-swap="outerHTML show:none" class="flex flex-wrap gap-2" hx-on::response-error="this.querySelector('[role=alert]').hidden=false">
 				<input type="hidden" name="publication_revision" value={ p.Revision }/>
 				if alert.ProcessingState == models.AlertProcessingUnclaimed {
-					if !options.SourceInactive && alert.DecisionState == models.AlertDecisionPending && options.ContentError == "" {
+					if !options.ReviewStale && alert.DecisionState == models.AlertDecisionPending && options.ContentError == "" {
 						<button name="publication_action" value="approve" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-success btn-sm">Approve publication</button>
 					}
 					<button name="publication_action" value="reject" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-error btn-outline btn-sm">Reject</button>
@@ -851,7 +851,7 @@ templ publicationReview(alert models.Alert, p models.AlertPublication, state Car
 				}
 				<p hidden role="alert" class="text-error">Could not complete the request. Refresh Alerts and check the draft, destination and source task.</p>
 			</form>
-			if !options.SourceInactive && (alert.ProcessingState == models.AlertProcessingUnclaimed || options.CanRecover && options.ContentError != "") {
+			if !options.TargetUnavailable && (alert.ProcessingState == models.AlertProcessingUnclaimed || options.CanRecover && options.ContentError != "") {
 				<details data-publication-editor class="w-full min-w-0" ontoggle="const approve=this.closest('[data-alert-detail-loaded]').querySelector('[value=approve]'); if(approve) approve.disabled=this.open">
 					<summary class="cursor-pointer font-medium">Edit draft</summary>
 					<form method="post" hx-post={ CardListActionURL("alerts", fmt.Sprintf("/alerts/%s/approve", alert.ID), state) } hx-target="#alerts-content" hx-select="#alerts-content" hx-swap="outerHTML show:none" hx-on::response-error="this.querySelector('[role=alert]').hidden=false">
