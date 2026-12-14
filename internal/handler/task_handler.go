@@ -2209,13 +2209,16 @@ func (h *Handler) DeleteTask(c echo.Context) error {
 		return c.NoContent(http.StatusOK)
 	}
 
-	// Return the full kanban board for HTMX requests (consistent with other task operations)
+	// Keep the deletion trigger for other listeners, including project previews.
 	if isHTMX(c) {
 		trigger, err := json.Marshal(map[string]events.TaskEvent{"taskDeleted": {Type: events.TaskDeleted, TaskID: taskID, ProjectID: projectID}})
 		if err != nil {
 			return err
 		}
 		c.Response().Header().Set("HX-Trigger", string(trigger))
+		if c.Request().Header.Get("HX-Target") == "kanban-board" && c.Request().Header.Get("X-OpenVibely-Live-Board") == "1" {
+			return c.NoContent(http.StatusNoContent)
+		}
 		return h.renderTaskBoardRefresh(c, projectID, nil)
 	}
 	return c.Redirect(http.StatusSeeOther, "/tasks?project_id="+projectID)

@@ -108,13 +108,8 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 			mux.HandleFunc("/tasks/sidebar", muxSidebar)
 			e.PATCH("/tasks/batch-category", tc.handler.BatchUpdateTaskCategory)
 			mux.Handle("/tasks/batch-category", e)
-			mux.HandleFunc("/delete-selected", func(w http.ResponseWriter, r *http.Request) {
-				if err := tc.taskRepo.Delete(ctx, cancelled.ID); err != nil {
-					http.Error(w, err.Error(), 500)
-					return
-				}
-				w.WriteHeader(http.StatusNoContent)
-			})
+			e.DELETE("/tasks/:taskId", tc.handler.DeleteTask)
+			mux.Handle("/tasks/"+cancelled.ID, e)
 			mux.HandleFunc("/merge-view", func(w http.ResponseWriter, r *http.Request) {
 				if err := stores.Fixtures.SetTaskStatus(ctx, failed.ID, models.StatusCompleted); err != nil {
 					http.Error(w, err.Error(), 500)
@@ -562,9 +557,16 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       const childRow = () => document.querySelector('[data-task-list-row="'+child+'"]');
       const chained = () => document.getElementById('task-'+child)?.textContent.includes('Chained');
       if (!child || childRow() || !chained()) fail('expected a chained child hidden from the sidebar');
-      await fetch('/delete-selected', {method:'POST'});
+      const boardBeforeDelete = document.getElementById('kanban-board');
+      const deleteButton = document.getElementById('task-'+removed).querySelector('button[aria-label="Delete task"]');
+      let deleteStatus;
+      deleteButton.addEventListener('htmx:afterRequest', event => { deleteStatus = event.detail.xhr.status; }, {once:true});
+      deleteButton.click();
+      await waitFor(() => deleteStatus, 'board delete response');
+      if (deleteStatus !== 204) fail('expected live delete acknowledgement, got '+deleteStatus);
       await waitFor(() => !store.tasks.has(removed) && !document.getElementById('task-'+removed), 'selected task deletion');
       await waitFor(() => childRow() && !chained(), 'detached child in sidebar and board');
+      if (!boardBeforeDelete.isConnected) fail('delete replaced the entire board');
       if (selection.size !== 2 || !survivors.every(id => selection.has(id) && document.getElementById('task-'+id)?.classList.contains('task-selected'))) fail('selection after deletion: '+Array.from(selection));
       const move = await fetch('/tasks/batch-category', {method:'PATCH', body:new URLSearchParams({task_ids:Array.from(selection).join(','), category:'completed', project_id:store.scope})});
       if (!move.ok) fail('batch move: '+await move.text());

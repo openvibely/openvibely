@@ -317,6 +317,14 @@
         views.set(root,{slots,sequence:state.sequence,epoch:state.epoch});
         return changed;
     }
+    // Only opt out of replacement HTML for a board rendered by this live subscription.
+    document.addEventListener('htmx:configRequest', event => {
+        const cfg = event.detail;
+        if (cfg?.verb !== 'delete' || cfg.target?.id !== 'kanban-board') return;
+        if (!connected || !taskState.enabled || !taskState.sequence) return;
+        if (views.get(cfg.target)?.epoch !== taskState.epoch) return;
+        cfg.headers['X-OpenVibely-Live-Board'] = '1';
+    });
     const sortOptions = {};
     document.addEventListener('htmx:afterRequest', event => {
         const cfg = event.detail?.requestConfig;
