@@ -2609,13 +2609,19 @@ func (r *TaskRepo) DeleteBlockedChildrenByParent(ctx context.Context, parentTask
 			}
 		}
 		rows, err := tx.QueryContext(ctx, chain+`DELETE FROM tasks WHERE id IN (SELECT id FROM doomed)
-     RETURNING id, project_id`, parentTaskID, models.StatusBlocked)
+     RETURNING id, project_id, title`, parentTaskID, models.StatusBlocked)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
-		removed, err = scanChildUpdates(rows)
-		return err
+		for rows.Next() {
+			ev := events.TaskEvent{Type: events.TaskDeleted}
+			if err := rows.Scan(&ev.TaskID, &ev.ProjectID, &ev.TaskName); err != nil {
+				return err
+			}
+			removed = append(removed, ev)
+		}
+		return rows.Err()
 	})
 	if err != nil {
 		return fmt.Errorf("deleting blocked children: %w", err)
