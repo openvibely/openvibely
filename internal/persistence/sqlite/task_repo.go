@@ -2409,6 +2409,10 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 			return manifest, false, fmt.Errorf("terminalizing swarm children for task deletion: %w", err)
 		}
 	}
+	children, err := r.detachedChildUpdates(ctx, tx, id)
+	if err != nil {
+		return manifest, false, err
+	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE `+where, args...)
 	if err != nil {
 		return manifest, false, fmt.Errorf("deleting task: %w", err)
@@ -2427,6 +2431,9 @@ func (r *TaskRepo) deleteWithCleanupManifest(ctx context.Context, id, projectID,
 		requestDeletionCleanup(r.db)
 		if r.broadcaster != nil {
 			r.broadcaster.Publish(events.TaskEvent{Type: events.TaskDeleted, TaskID: id, ProjectID: deletedProjectID, TaskName: deletedTitle})
+			for _, child := range children {
+				r.broadcaster.Publish(child)
+			}
 		}
 	}
 	return manifest, rows > 0, nil
@@ -2444,40 +2451,73 @@ func isTaskDeletionUploadSessionID(sessionID string) bool {
 	return true
 }
 
-func (r *TaskRepo) Delete(ctx context.Context, id string) (result error) {
-	var project string
-	if r.broadcaster != nil {
-		defer func() {
-			if result == nil && project != "" {
-				r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id})
-			}
-		}()
+// Capture direct children before ON DELETE SET NULL erases the relationship.
+// Publish only after commit, using each child's own project for routing.
+func (r *TaskRepo) detachedChildUpdates(ctx context.Context, tx sqlExecutor, id string) ([]events.TaskEvent, error) {
+	if r.broadcaster == nil {
+		return nil, nil
 	}
-	if _, slack := models.SlackIngressIdentityFromContext(ctx); slack {
-		err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id, project_id FROM tasks WHERE parent_task_id = ? AND category NOT IN ('chat','page_chat')`, id)
+	if err != nil {
+		return nil, fmt.Errorf("listing children for task deletion: %w", err)
+	}
+	defer rows.Close()
+	var children []events.TaskEvent
+	for rows.Next() {
+		ev := events.TaskEvent{Type: events.TaskProjectionChanged}
+		if err := rows.Scan(&ev.TaskID, &ev.ProjectID); err != nil {
+			return nil, err
+		}
+		children = append(children, ev)
+	}
+	return children, rows.Err()
+}
+
+func (r *TaskRepo) Delete(ctx context.Context, id string) error {
+	_, slack := models.SlackIngressIdentityFromContext(ctx)
+	if !slack && r.broadcaster == nil {
+		_, err := execTaskDeletion(ctx, r.db, `DELETE FROM tasks WHERE id = ?`, id)
+		if err != nil {
+			return fmt.Errorf("deleting task: %w", err)
+		}
+		return nil
+	}
+	var children []events.TaskEvent
+	var project string
+	var deleted bool
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		if slack {
 			if err := authorizeSlackTaskMutation(ctx, tx, id); err != nil {
 				return err
 			}
 			if err := auditSlackTaskDeletion(ctx, tx, id); err != nil {
 				return err
 			}
-			if r.broadcaster != nil {
-				_ = tx.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, id).Scan(&project)
-			}
-			_, err := tx.ExecContext(ctx, `DELETE FROM tasks WHERE id=?`, id)
-			return err
-		})
-		if err == nil {
-			requestDeletionCleanup(r.db)
 		}
+		var err error
+		children, err = r.detachedChildUpdates(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		err = tx.QueryRowContext(ctx, `DELETE FROM tasks WHERE id=? RETURNING project_id`, id).Scan(&project)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("deleting task: %w", err)
+		}
+		deleted = true
+		return nil
+	})
+	if err != nil || !deleted {
 		return err
 	}
+	requestDeletionCleanup(r.db)
 	if r.broadcaster != nil {
-		_ = r.db.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, id).Scan(&project)
-	}
-	_, err := execTaskDeletion(ctx, r.db, `DELETE FROM tasks WHERE id = ?`, id)
-	if err != nil {
-		return fmt.Errorf("deleting task: %w", err)
+		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project, TaskID: id})
+		for _, child := range children {
+			r.broadcaster.Publish(child)
+		}
 	}
 	return nil
 }
