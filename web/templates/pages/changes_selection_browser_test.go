@@ -45,7 +45,7 @@ func TestBrowserFunctional_ChangesSelectionLegacyColors(t *testing.T) {
 				// Isolate styling from unrelated shell initialization; retain every inline
 				// style and both shipped stylesheets in their production cascade order.
 				html := regexp.MustCompile(`(?s)<script\b[^>]*>.*?</script>`).ReplaceAllString(page.String(), "")
-				fixture := `<div class="join"><button id="diff-btn-inline" class="btn btn-sm join-item btn-active">Inline</button><button id="diff-btn-split" class="btn btn-sm join-item">Split</button></div><div id="changes-split-settings"><div class="join"><button class="btn btn-sm join-item btn-active" data-changes-mode="pr">Pull request</button><button class="btn btn-sm join-item" data-changes-mode="local">Local merge</button></div></div>`
+				fixture := `<div class="join ov-changes-join"><button id="diff-btn-inline" class="btn btn-sm join-item btn-active">Inline</button><button id="diff-btn-split" class="btn btn-sm join-item">Split</button></div><div id="review-toolbar"><button class="btn btn-sm btn-success ov-review-submit">Submit Review</button></div><div id="changes-split-settings"><div class="join ov-changes-join"><button class="btn btn-sm join-item btn-active" data-changes-mode="pr">Pull request</button><button class="btn btn-sm join-item" data-changes-mode="local">Local merge</button></div></div><div data-changes-split data-composer-action="false" data-primary-disabled="false"><div class="join ov-changes-split"><button class="btn join-item ov-changes-action-btn btn-sm" data-changes-primary>Fast-forward</button><button class="btn join-item ov-changes-action-btn btn-sm" data-changes-settings-toggle>▾</button></div></div>`
 				html = strings.Replace(html, "</body>", fixture+"</body>", 1)
 				if legacy {
 					html = legacyCSS.Replace(html)
@@ -57,14 +57,24 @@ func TestBrowserFunctional_ChangesSelectionLegacyColors(t *testing.T) {
 			runComposerFocusCDP(t, chrome, server.URL, "changes-selection", func(b *composerFocusCDP) {
 				b.waitFor("fixture ready", `String(document.readyState === 'complete' && !!document.querySelector('#diff-btn-inline'))`, "true")
 				for _, theme := range []string{"dark", "light", "custom"} {
-					b.evaluate(fmt.Sprintf(`(function(){var root=document.documentElement;root.dataset.theme=%q;root.dataset.colorTheme='openvibely-'+%q;root.removeAttribute('data-ov-theme-layer');root.style.cssText='';if(%q==='custom'){root.dataset.ovThemeLayer='custom';root.style.cssText='--ov-button-bg:#2468ac;--ov-button-fg:#ffffff;--ov-surface-raised:#eeeeee;--ov-text:#111111;--ov-border:#888888;--ov-hover-bg:#dddddd';}return 'ok';})()`, theme, theme, theme))
+					b.evaluate(fmt.Sprintf(`(function(){var root=document.documentElement;root.dataset.theme=%q;root.dataset.colorTheme='openvibely-'+%q;root.removeAttribute('data-ov-theme-layer');root.style.cssText='';if(%q==='custom'){root.dataset.ovThemeLayer='custom';root.style.cssText='--ov-button-bg:#2468ac;--ov-button-fg:#ffffff;--ov-surface-raised:#eeeeee;--ov-content-bg:#ffffff;--ov-text:#111111;--ov-border:#888888;--ov-hover-bg:#dddddd;--ov-success:#228833;--ov-success-foreground:#ffffff';}return 'ok';})()`, theme, theme, theme))
 					for _, pair := range [][2]string{{"#diff-btn-inline", "#diff-btn-split"}, {`[data-changes-mode="pr"]`, `[data-changes-mode="local"]`}} {
 						for turn := 0; turn < 2; turn++ {
 							selected, other := pair[turn], pair[1-turn]
-							result := b.evaluate(fmt.Sprintf(`(function(){var selected=document.querySelector(%q),other=document.querySelector(%q);selected.classList.add('btn-active');other.classList.remove('btn-active');var a=getComputedStyle(selected),b=getComputedStyle(other);return String(a.backgroundColor!==b.backgroundColor && a.backgroundColor!=='rgba(0, 0, 0, 0)' && a.color!==a.backgroundColor);})()`, selected, other))
+							result := b.evaluate(fmt.Sprintf(`(function(){var selected=document.querySelector(%q),other=document.querySelector(%q);selected.classList.add('btn-active');other.classList.remove('btn-active');var a=getComputedStyle(selected),b=getComputedStyle(other);return String(a.backgroundColor!==b.backgroundColor && a.backgroundColor!=='rgba(0, 0, 0, 0)' && a.backgroundColor!=='rgb(116, 128, 255)' && a.color!==a.backgroundColor && a.borderTopWidth==='0px');})()`, selected, other))
 							if result != "true" {
-								t.Fatalf("%s selected %s has no visible highlight: %s", theme, selected, result)
+								t.Fatalf("%s selected %s has no visible borderless non-violet highlight: %s", theme, selected, result)
 							}
+						}
+					}
+					caretMatch := b.evaluate(`(function(){var split=document.querySelector('[data-changes-split]'),primary=split.querySelector('[data-changes-primary]'),caret=split.querySelector('[data-changes-settings-toggle]'),active=document.querySelector('#diff-btn-inline');active.classList.add('btn-active');split.dataset.primaryDisabled='true';primary.disabled=true;var a=getComputedStyle(active),c=getComputedStyle(caret);var ok=a.backgroundColor===c.backgroundColor && a.color===c.color;split.dataset.primaryDisabled='false';primary.disabled=false;return String(ok);})()`)
+					if caretMatch != "true" {
+						t.Fatalf("%s disabled-action settings caret should match active join button color", theme)
+					}
+					if theme == "custom" {
+						customHoverOK := b.evaluate(`(function(){var primary=document.querySelector('[data-changes-primary]'),review=document.querySelector('#review-toolbar .ov-review-submit');var p=getComputedStyle(primary),r=getComputedStyle(review);return String(p.getPropertyValue('--ov-btn-hover-border').trim()==='transparent' && p.getPropertyValue('--ov-btn-hover-bg').trim()==='#111111' && r.getPropertyValue('--ov-btn-hover-bg').trim()==='#228833');})()`)
+						if customHoverOK != "true" {
+							t.Fatalf("custom theme Changes hover tokens should not fall back to generic button hover")
 						}
 					}
 				}

@@ -1822,15 +1822,260 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					border-color: var(--ov-l-accent-soft);
 				}
 
-					/* Selected Changes controls must not depend on daisyUI's color-mix()
-					   active fill, which older desktop WebKit cannot render. IDs keep
-					   this state above generic theme and hover button overrides. */
-					#diff-btn-inline.btn-active,
-					#diff-btn-split.btn-active,
-					#changes-split-settings [data-changes-mode].btn-active {
-						background: var(--ov-button-bg, #7480ff) !important;
-						border-color: var(--ov-button-bg, #7480ff) !important;
-						color: var(--ov-button-fg, #050617) !important;
+					/* Changes toolbar controls (Inline|Split, Submit Review, Merge split action,
+					   and action-settings mode toggle). Reuses existing native dark/light/custom
+					   palette tokens with plain hex/rgb fallbacks for older desktop WebKit. */
+					.ov-changes-toolbar-divider {
+						display: inline-block;
+						width: 1px;
+						height: 16px;
+						margin: 0 2px;
+						background: var(--ov-border-subtle, rgba(166, 173, 187, 0.2));
+						flex-shrink: 0;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) .ov-changes-toolbar-divider {
+						background: var(--ov-l-border, #E5E5E5);
+					}
+					@media (max-width: 640px) {
+						.ov-changes-toolbar-divider {
+							display: none;
+						}
+					}
+					.ov-changes-join {
+						border-radius: 6px;
+					}
+					.ov-changes-join > :first-child {
+						border-top-left-radius: 6px;
+						border-bottom-left-radius: 6px;
+					}
+					.ov-changes-join > :last-child {
+						border-top-right-radius: 6px;
+						border-bottom-right-radius: 6px;
+					}
+					#diff-btn-inline,
+					#diff-btn-split,
+					#changes-split-settings [data-changes-mode],
+					#composer-changes-split-settings [data-changes-mode],
+					[data-changes-settings] [data-changes-mode] {
+						height: 28px;
+						min-height: 28px;
+						padding: 0 11px;
+						font-size: 12px;
+						font-weight: 500;
+						border: 0 !important;
+						box-shadow: none !important;
+						transition: background-color 100ms ease, color 100ms ease, filter 100ms ease;
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #diff-btn-inline,
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #diff-btn-split,
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode],
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode],
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode] {
+						background: var(--ov-surface-code, #111418) !important;
+						color: rgba(166, 173, 187, 0.72) !important;
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #diff-btn-inline:hover:not(.btn-active),
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #diff-btn-split:hover:not(.btn-active),
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) {
+						background: var(--ov-menu-surface, #1D232A) !important;
+						color: #c9d0db !important;
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #diff-btn-inline.btn-active,
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #diff-btn-split.btn-active,
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode].btn-active,
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode].btn-active,
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode].btn-active {
+						background: #2f3540 !important;
+						color: #ffffff !important;
+						font-weight: 600;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-inline,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-split,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode],
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode],
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode] {
+						background: var(--ov-l-surface-active, #E8E8E8) !important;
+						color: var(--ov-l-text-muted, #616161) !important;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-inline:hover:not(.btn-active),
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-split:hover:not(.btn-active),
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) {
+						background: var(--ov-l-surface-hover, #F2F2F2) !important;
+						color: var(--ov-l-text, #3B3B3B) !important;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-inline.btn-active,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-split.btn-active,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode].btn-active,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode].btn-active,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode].btn-active {
+						background: var(--ov-l-border-contrast, #CCCCCC) !important;
+						color: var(--ov-l-text-strong, #1F1F1F) !important;
+						font-weight: 600;
+					}
+					#review-toolbar .ov-review-submit {
+						height: 28px;
+						min-height: 28px;
+						padding: 0 10px;
+						border-radius: 6px;
+						border: 0 !important;
+						box-shadow: none !important;
+						font-size: 12px;
+						font-weight: 600;
+						transition: background-color 100ms ease, color 100ms ease, filter 100ms ease;
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit {
+						background: var(--ov-diff-add-fg, #559B70) !important;
+						color: var(--ov-surface-code, #111418) !important;
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit:hover:not(:disabled) {
+						background: var(--ov-diff-add-fg, #559B70) !important;
+						filter: brightness(1.08);
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit:disabled {
+						background: var(--ov-surface-default-card, #191E24) !important;
+						color: rgba(166, 173, 187, 0.42) !important;
+						font-weight: 500;
+						opacity: 1 !important;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit {
+						background: var(--ov-l-success, #2EA043) !important;
+						color: #FFFFFF !important;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit:hover:not(:disabled) {
+						background: var(--ov-l-success, #2EA043) !important;
+						filter: brightness(1.06);
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit:disabled {
+						background: var(--ov-l-surface, #F5F5F5) !important;
+						color: var(--ov-l-text-dim, #767676) !important;
+						font-weight: 500;
+						opacity: 1 !important;
+					}
+					#review-toolbar .ov-review-count {
+						display: inline-flex;
+						align-items: center;
+						justify-content: center;
+						min-width: 17px;
+						height: 17px;
+						padding: 0 5px;
+						border-radius: 9999px;
+						background: rgba(17, 20, 24, 0.16);
+						color: inherit;
+						font-size: 11px;
+						font-weight: 600;
+						line-height: 1;
+					}
+					[data-theme="light"] #review-toolbar .ov-review-count {
+						background: rgba(255, 255, 255, 0.22);
+					}
+					#review-toolbar .ov-review-count[hidden] {
+						display: none !important;
+					}
+					[data-changes-split][data-composer-action="false"] .ov-changes-action-btn,
+					#changes-actions-dropdown .ov-changes-action-btn {
+						height: 28px;
+						min-height: 28px;
+						font-size: 12px;
+						font-weight: 600;
+						border: 0 !important;
+						box-shadow: none !important;
+						transition: background-color 100ms ease, color 100ms ease, filter 100ms ease;
+					}
+					#changes-actions-dropdown .ov-changes-action-btn {
+						border-radius: 6px;
+						padding: 0 11px;
+					}
+					[data-changes-split][data-composer-action="false"] .ov-changes-action-btn:is([data-changes-primary], [data-linked-pr-action]) {
+						padding: 0 11px;
+					}
+					[data-changes-split][data-composer-action="false"] .ov-changes-action-btn[data-changes-settings-toggle] {
+						width: 26px;
+						min-width: 26px;
+						padding: 0;
+						border-top-right-radius: 6px;
+						border-bottom-right-radius: 6px;
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"] .ov-changes-action-btn,
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-actions-dropdown .ov-changes-action-btn {
+						background: #c9d0db !important;
+						color: #1f2937 !important;
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"] .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled),
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-actions-dropdown .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled) {
+						background: #c9d0db !important;
+						filter: brightness(1.06);
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn:is(:disabled, .btn-disabled) {
+						background: var(--ov-surface-default-card, #191E24) !important;
+						color: rgba(166, 173, 187, 0.42) !important;
+						font-weight: 500;
+						opacity: 1 !important;
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn[data-changes-settings-toggle]:not(:disabled) {
+						background: #2f3540 !important;
+						color: #ffffff !important;
+						opacity: 1 !important;
+					}
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn[data-changes-settings-toggle]:not(:disabled):is(:hover, [aria-expanded="true"]) {
+						background: #2f3540 !important;
+						filter: brightness(1.12);
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"] .ov-changes-action-btn,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-actions-dropdown .ov-changes-action-btn {
+						background: var(--ov-l-text-strong, #1F1F1F) !important;
+						color: #FFFFFF !important;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"] .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled),
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-actions-dropdown .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled) {
+						background: var(--ov-l-text-strong, #1F1F1F) !important;
+						filter: brightness(1.25);
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn:is(:disabled, .btn-disabled) {
+						background: var(--ov-l-surface, #F5F5F5) !important;
+						color: var(--ov-l-text-dim, #767676) !important;
+						font-weight: 500;
+						opacity: 1 !important;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn[data-changes-settings-toggle]:not(:disabled) {
+						background: var(--ov-l-border-contrast, #CCCCCC) !important;
+						color: var(--ov-l-text-strong, #1F1F1F) !important;
+						opacity: 1 !important;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn[data-changes-settings-toggle]:not(:disabled):is(:hover, [aria-expanded="true"]) {
+						background: var(--ov-l-border-contrast, #CCCCCC) !important;
+						filter: brightness(0.94);
+					}
+					#diff-btn-inline:focus-visible,
+					#diff-btn-split:focus-visible,
+					[data-changes-settings] [data-changes-mode]:focus-visible,
+					#review-toolbar .ov-review-submit:focus-visible,
+					.ov-changes-action-btn:focus-visible {
+						position: relative;
+						z-index: 1;
+						outline: 1px solid rgba(166, 173, 187, 0.5);
+						outline: 1px solid oklch(var(--bc) / .5);
+						outline-offset: 2px;
+					}
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-inline:focus-visible,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-split:focus-visible,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode]:focus-visible,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit:focus-visible,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) .ov-changes-action-btn:focus-visible {
+						outline-color: rgba(31, 31, 31, 0.45);
+						outline-color: oklch(var(--bc) / .5);
+					}
+					@media (prefers-reduced-motion: reduce) {
+						#diff-btn-inline,
+						#diff-btn-split,
+						[data-changes-settings] [data-changes-mode],
+						#review-toolbar .ov-review-submit,
+						.ov-changes-action-btn {
+							transition: none;
+						}
 					}
 
 					/* --- Buttons --- */
@@ -3016,6 +3261,40 @@ box-shadow: 0 1.25rem 3.5rem rgba(0, 0, 0, 0.45) !important;
 --pf: var(--ov-daisy-primary);
 --pc: var(--ov-daisy-primary-content);
 }
+[data-ov-theme-layer="custom"] .ov-changes-toolbar-divider { background: var(--ov-subtle-border, var(--ov-border)); }
+[data-ov-theme-layer="custom"] #diff-btn-inline,
+[data-ov-theme-layer="custom"] #diff-btn-split,
+[data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode],
+[data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode],
+[data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode] { --ov-btn-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-fg: var(--ov-text-muted, var(--ov-text)); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; }
+[data-ov-theme-layer="custom"] #diff-btn-inline:hover:not(.btn-active),
+[data-ov-theme-layer="custom"] #diff-btn-split:hover:not(.btn-active),
+[data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
+[data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
+[data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) { filter: brightness(1.08); }
+[data-theme="light"][data-ov-theme-layer="custom"] #diff-btn-inline:hover:not(.btn-active),
+[data-theme="light"][data-ov-theme-layer="custom"] #diff-btn-split:hover:not(.btn-active),
+[data-theme="light"][data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
+[data-theme="light"][data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
+[data-theme="light"][data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) { filter: brightness(0.94); }
+[data-ov-theme-layer="custom"] #diff-btn-inline.btn-active,
+[data-ov-theme-layer="custom"] #diff-btn-split.btn-active,
+[data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode].btn-active,
+[data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode].btn-active,
+[data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode].btn-active { --ov-btn-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-fg: var(--ov-text); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; font-weight: 600; }
+[data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit { --ov-btn-bg: var(--ov-success); --ov-btn-fg: var(--ov-success-foreground); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-success); --ov-btn-hover-fg: var(--ov-success-foreground); --ov-btn-hover-border: transparent; }
+[data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit:hover:not(:disabled) { opacity: 0.9; }
+[data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit:disabled { --ov-btn-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-fg: var(--ov-text-muted, var(--ov-text)); font-weight: 500; opacity: 0.72 !important; }
+[data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"] .ov-changes-action-btn,
+[data-ov-theme-layer="custom"] #changes-actions-dropdown .ov-changes-action-btn { --ov-btn-bg: var(--ov-text); --ov-btn-fg: var(--ov-content-bg, var(--ov-surface)); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-text); --ov-btn-hover-fg: var(--ov-content-bg, var(--ov-surface)); --ov-btn-hover-border: transparent; }
+[data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"] .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled),
+[data-ov-theme-layer="custom"] #changes-actions-dropdown .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled) { opacity: 0.88; }
+[data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn:is(:disabled, .btn-disabled) { --ov-btn-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-fg: var(--ov-text-muted, var(--ov-text)); font-weight: 500; opacity: 0.72 !important; }
+[data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn[data-changes-settings-toggle]:not(:disabled) { --ov-btn-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-fg: var(--ov-text); --ov-btn-hover-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-hover-fg: var(--ov-text); opacity: 1 !important; }
+[data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn[data-changes-settings-toggle]:not(:disabled):is(:hover, [aria-expanded="true"]) { filter: brightness(1.1); }
+[data-theme="light"][data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn[data-changes-settings-toggle]:not(:disabled):is(:hover, [aria-expanded="true"]) { filter: brightness(0.94); }
+[data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"] .ov-changes-split > [data-changes-settings-toggle]::before { background: var(--ov-content-bg, var(--ov-surface)) !important; opacity: 0.35; }
+[data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-split > [data-changes-settings-toggle]::before { background: var(--ov-subtle-border, var(--ov-border)) !important; opacity: 1; }
 [data-ov-theme-layer="custom"] .chat-input-option-btn { color: var(--ov-text); }
 [data-ov-theme-layer="custom"] .chat-input-option-btn:focus-visible { outline-color: var(--ov-focus); }
 [data-ov-theme-layer="custom"] .chat-input-option-btn.chat-input-option-selected { border-color: var(--ov-focus) !important; box-shadow: inset 0 0 0 1px var(--ov-focus); }
