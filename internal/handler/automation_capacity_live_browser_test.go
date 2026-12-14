@@ -108,6 +108,8 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 			mux.HandleFunc("/tasks/sidebar", muxSidebar)
 			e.PATCH("/tasks/batch-category", tc.handler.BatchUpdateTaskCategory)
 			mux.Handle("/tasks/batch-category", e)
+			e.POST("/tasks/:taskId/cancel", tc.handler.CancelTask)
+			mux.Handle("/tasks/"+failed.ID+"/cancel", e)
 			e.DELETE("/tasks/:taskId", tc.handler.DeleteTask)
 			mux.Handle("/tasks/"+cancelled.ID, e)
 			mux.Handle("/tasks/"+sidebarTask.ID, e)
@@ -586,6 +588,27 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       if (sidebarStatus !== 204) fail('expected live sidebar delete acknowledgement, got '+sidebarStatus);
       await waitFor(() => !store.tasks.has(sidebarID) && !sidebarRow() && !document.getElementById('task-'+sidebarID), 'sidebar and board removal');
       if (!boardBeforeDelete.isConnected || !childRow()) fail('sidebar delete disturbed remaining tasks');
+
+      const cancel = async (root, source) => {
+        const button = root.querySelector('[hx-post="/tasks/'+id+'/cancel"]');
+        if (!button) fail('missing '+source+' cancel');
+        let status;
+        button.addEventListener('htmx:afterRequest', event => { status = event.detail.xhr.status; }, {once:true});
+        button.click();
+        const dialog = document.getElementById('app_confirm_modal');
+        await waitFor(() => dialog.open, source+' cancel confirmation');
+        dialog.close('confirm');
+        await waitFor(() => status, source+' cancel response');
+        if (status !== 204) fail(source+' cancel returned '+status);
+        await waitFor(() => row()?.dataset.taskStatus === 'cancelled' && document.getElementById('task-'+id)?.dataset.taskStatus === 'cancelled', source+' cancelled row and card');
+        if (!boardBeforeDelete.isConnected) fail(source+' cancel replaced board');
+      };
+      await cancel(document.getElementById('task-'+id), 'board');
+      await fetch('/follow-up-view', {method:'POST'});
+      await waitFor(() => icon() === 'running', 'new running follow-up');
+      row().dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:90, clientY:120}));
+      await waitFor(() => menu.dataset.kanbanMenuOpen === 'true' && menu.querySelector('[hx-post$="/cancel"]'), 'sidebar cancel action');
+      await cancel(menu, 'sidebar');
       await report('pass', '');
     })().catch(function(error) { report('fail', String(error && error.stack || error)); });
   });

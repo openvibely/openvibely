@@ -2189,6 +2189,12 @@ var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], func
 	return struct{}{}, nil
 })
 
+func liveTaskListRequest(c echo.Context) bool {
+	header := c.Request().Header
+	target := header.Get("HX-Target")
+	return (target == "kanban-board" || target == "task-list-groups") && header.Get("X-OpenVibely-Live-Board") == "1"
+}
+
 func (h *Handler) DeleteTask(c echo.Context) error {
 	taskID := c.Param("taskId")
 	applog.Infof("[handler] DeleteTask task=%s", taskID)
@@ -2216,8 +2222,7 @@ func (h *Handler) DeleteTask(c echo.Context) error {
 			return err
 		}
 		c.Response().Header().Set("HX-Trigger", string(trigger))
-		target := c.Request().Header.Get("HX-Target")
-		if (target == "kanban-board" || target == "task-list-groups") && c.Request().Header.Get("X-OpenVibely-Live-Board") == "1" {
+		if liveTaskListRequest(c) {
 			return c.NoContent(http.StatusNoContent)
 		}
 		return h.renderTaskBoardRefresh(c, projectID, nil)
@@ -2393,10 +2398,12 @@ func (h *Handler) CancelTask(c echo.Context) error {
 		return render(c, http.StatusOK, pages.UpcomingContent(upcoming, pulseProjectID))
 	}
 
-	// Return the full kanban board for HTMX requests
 	if isHTMX(c) {
 		if args.ComposerStop {
 			return render(c, http.StatusOK, components.ChatComposerActionButtonOOB("task-thread-form-primary-action", fmt.Sprintf("/tasks/%s/cancel?composer_stop=1", taskID), false, ""))
+		}
+		if liveTaskListRequest(c) {
+			return c.NoContent(http.StatusNoContent)
 		}
 		task, err := h.loadTask(c.Request().Context(), taskID)
 		if err != nil {

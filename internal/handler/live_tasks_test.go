@@ -242,3 +242,34 @@ func TestLiveBoardDeleteSkipsBoardRead(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveBoardCancelSkipsBoardRead(t *testing.T) {
+	for _, target := range []string{"kanban-board", "task-list-groups"} {
+		t.Run(target, func(t *testing.T) {
+			b := events.NewBroadcaster()
+			stores := teststores.New(t, teststores.WithBroadcaster(b))
+			reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+			stores.Stores.Tasks = reads
+			tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: b}), stores)
+			ctx := context.Background()
+			task := createAutomationLiveBoardTask(t, ctx, tc.taskRepo, "default", "Cancel me", models.CategoryActive)
+			require.NoError(t, stores.Fixtures.SetTaskStatus(ctx, task.ID, models.StatusRunning))
+			_, next := watchTaskState(t, tc.handler, "default")
+			require.Equal(t, models.StatusRunning, next().Tasks[task.ID].Status)
+			before := reads.lists.Load()
+			req := httptest.NewRequest(http.MethodPost, "/tasks/"+task.ID+"/cancel", nil)
+			req.Header.Set("HX-Request", "true")
+			req.Header.Set("HX-Target", target)
+			req.Header.Set("X-OpenVibely-Live-Board", "1")
+			rec := httptest.NewRecorder()
+			tc.echo.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusNoContent, rec.Code)
+			require.Empty(t, rec.Body.String())
+			patch := next()
+			require.False(t, patch.Snapshot)
+			require.Len(t, patch.Tasks, 1)
+			require.Equal(t, models.StatusCancelled, patch.Tasks[task.ID].Status)
+			require.Equal(t, before, reads.lists.Load())
+		})
+	}
+}
