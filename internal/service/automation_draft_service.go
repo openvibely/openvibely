@@ -365,10 +365,7 @@ func (s *AutomationDraftService) NormalizeCandidate(candidate models.AutomationD
 	// never run an agent, so imported selections must not reach the saved task.
 	for i, node := range candidate.Nodes {
 		if isPublicationInbox(candidate, node) {
-			node.Config = publicationInboxDefaults(node.Config)
-			candidate.Nodes[i].Config = node.Config
-			delete(node.Config, "agent_ref")
-			delete(node.Config, "model_config_id")
+			candidate.Nodes[i].Config = publicationInboxConfig(node.Config)
 		}
 	}
 	candidate.Assumptions = normalizeDraftMessages(candidate.Assumptions)
@@ -1256,11 +1253,14 @@ func isPublicationInbox(candidate models.AutomationDraftCandidate, node models.A
 	return node.Role == "native_inbox" && automationTargetByRole(candidate, node.Key, "publish_to_channel") != nil
 }
 
-// Use the same hidden schedule defaults during raw YAML validation and save.
-// Explicit values, including invalid ones, must still reach validation.
-func publicationInboxDefaults(config map[string]any) map[string]any {
+// Normalize native inbox settings identically for raw YAML validation and save.
+// Preserve explicit schedule values for validation and discard agent-only settings.
+func publicationInboxConfig(config map[string]any) map[string]any {
 	out := map[string]any{"category": string(models.CategoryScheduled), "priority": 2}
 	maps.Copy(out, config)
+	delete(out, "goal")
+	delete(out, "agent_ref")
+	delete(out, "model_config_id")
 	return out
 }
 
@@ -1342,7 +1342,7 @@ func validateCustomAutomationNodeConfig(candidate models.AutomationDraftCandidat
 	if node.Type == models.AutomationNodeTrigger {
 		publishing := isPublicationInbox(candidate, node)
 		if publishing {
-			node.Config = publicationInboxDefaults(node.Config)
+			node.Config = publicationInboxConfig(node.Config)
 		}
 		prompt, promptOK := node.Config["prompt"].(string)
 		_, supplied := node.Config["prompt"]
