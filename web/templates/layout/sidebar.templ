@@ -543,6 +543,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             url.searchParams.set('project_id', target);
                             history.replaceState(history.state, '', url.pathname + url.search + url.hash);
                         }
+                        // Server membership can change while All Projects stays selected.
+                        if (window.openVibelyRefreshPluginNav) window.openVibelyRefreshPluginNav(target, true);
                         if (target === current) return;
                         // Navigation scope is independent of the mounted page's owner.
                         sel.value = target;
@@ -1261,11 +1263,12 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                     var path = event.detail.xhr && event.detail.xhr.responseURL;
                     if (path && new URL(path, location.href).searchParams.get('project_id') !== nav.dataset.pluginProject) event.detail.shouldSwap = false;
                 });
-                window.openVibelyRefreshPluginNav = function(projectID) {
-                    if (!window.htmx || nav.dataset.pluginProject === projectID) return;
+                window.openVibelyRefreshPluginNav = function(projectID, force) {
+                    var changed = nav.dataset.pluginProject !== projectID;
+                    if (!window.htmx || (!changed && !force)) return;
                     htmx.trigger(nav, 'htmx:abort');
                     nav.dataset.pluginProject = projectID;
-                    nav.replaceChildren();
+                    if (changed) nav.replaceChildren();
                     htmx.trigger(document.body, 'plugin-nav-refresh');
                 };
             })();

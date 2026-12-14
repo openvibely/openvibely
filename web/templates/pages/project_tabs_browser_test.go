@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1004,5 +1005,52 @@ func TestBrowserFunctional_AnalyticsScopePreservesInflightPreview(t *testing.T) 
 		b.evaluate(`document.querySelector('dialog[open]').close();'closed'`)
 		b.waitFor("new content", `String(!!document.getElementById('audit-new-scope'))`, "true")
 		b.waitFor("preview destroyed", `String(!document.querySelector('dialog[open]'))`, "true")
+	})
+}
+
+func TestBrowserFunctional_AllProjectsPluginNavServerChanges(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	projects := []models.Project{{ID: "local", Name: "Local"}}
+	var connected atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		ctx := r.Context()
+		w.Header().Set("Content-Type", "text/html")
+		switch r.URL.Path {
+		case "/tasks":
+			_ = layout.Base("Tasks", projects, models.AllProjectsID).Render(ctx, w)
+		case "/ui/project-catalog":
+			if connected.Load() {
+				ctx = layout.WithRemoteServers(ctx, []layout.RemoteServer{{ID: "1234567890abcdef", Name: "Remote", Projects: []layout.RemoteProject{{ID: "r-1234567890abcdef-one", Name: "One"}}}})
+			}
+			_ = layout.ProjectCatalog(projects, models.AllProjectsID).Render(ctx, w)
+		case "/plugin-pages/nav":
+			if r.URL.Query().Get("project_id") != models.AllProjectsID {
+				t.Errorf("unexpected sidebar scope: %s", r.URL)
+			}
+			fmt.Fprint(w, `<li id="local-page">Local</li>`)
+			if connected.Load() {
+				fmt.Fprint(w, `<li id="remote-page">Remote</li>`)
+			}
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id="+models.AllProjectsID, "plugin-server-changes", func(b *composerFocusCDP) {
+		b.waitFor("local pages loaded", `document.getElementById('plugin-pages-nav')?.textContent.trim() || ''`, "Local")
+		b.evaluate(`document.getElementById('main-content').innerHTML='<input id="draft" value="keep me">'; 'ready'`)
+		for _, online := range []bool{true, false} {
+			connected.Store(online)
+			b.evaluate(`window.dispatchEvent(new Event('openvibely-servers-changed')); 'sent'`)
+			want := "Local"
+			if online {
+				want += "Remote"
+			}
+			b.waitFor("sidebar reflects connected servers", `document.getElementById('plugin-pages-nav')?.textContent.trim() || ''`, want)
+			b.waitFor("workspace preserved", `String(location.search==='?project_id=__all_projects__' && document.getElementById('draft')?.value==='keep me')`, "true")
+		}
 	})
 }
