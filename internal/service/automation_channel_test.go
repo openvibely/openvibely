@@ -175,6 +175,28 @@ func TestPublicationLifecycle(t *testing.T) {
 	require.Contains(t, report[0].Message, "edited")
 	require.NotContains(t, report[0].Message, "evidence")
 	require.Equal(t, 1, nativeWorkCount(t, h.stores, storefixture.WorkItemMatch{AutomationID: d.Automation.ID, Key: "alert:" + a.ID, Status: "completed"}))
+	t.Run("saved defaults do not override approved recipient or subject", func(t *testing.T) {
+		sender := &publicationMock{}
+		router.SetEmailService(sender)
+		defer router.SetEmailService(mock)
+		defer func() {
+			require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+		}()
+		saved := target
+		saved.Home = true
+		saved.DefaultSubject = "Old default"
+		require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{saved}))
+		post := draft()
+		require.NoError(t, review(post, "approve"))
+		saved.Home = false
+		saved.DefaultSubject = "New default"
+		home := saved
+		home.ID, home.Name, home.TargetID, home.Home = "other", "other", "other@example.org", true
+		require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{saved, home}))
+		run()
+		require.Equal(t, []string{"team@example.org|Subject|exact copy"}, sender.calls)
+		require.Equal(t, models.AlertProcessingCompleted, get(post).ProcessingState)
+	})
 	t.Run("deleted between scan and claim", func(t *testing.T) {
 		for range 3 {
 			require.NoError(t, review(draft(), "approve"))

@@ -188,9 +188,10 @@ func loadPublicationAccount(ctx context.Context, c sqlExecutor, p *models.AlertP
 }
 
 func publicationRevision(body string, p *models.AlertPublication, nonce string) string {
-	// Saving an unchanged target refreshes its database timestamps. Keep
-	// them in the audit snapshot but exclude them from approval checks.
+	// The recipient and subject are already resolved. Keep routing defaults
+	// and database timestamps in the audit snapshot only.
 	target := p.Target
+	target.Home, target.DefaultSubject = false, ""
 	target.CreatedAt, target.UpdatedAt = time.Time{}, time.Time{}
 	return publicationRevisionWithTarget(body, p, nonce, target)
 }
@@ -215,8 +216,15 @@ func publicationRevisionMatches(body string, p, fresh *models.AlertPublication) 
 	if publicationRevision(body, fresh, nonce) != reviewed {
 		return false
 	}
-	// Older approvals included the timestamps in the original snapshot.
-	return reviewed == p.Revision || publicationRevisionWithTarget(body, p, nonce, p.Target) == p.Revision
+	if reviewed == p.Revision {
+		return true
+	}
+	// Verify older revisions against the original snapshot. Both older
+	// formats included defaults, and the first also included timestamps.
+	legacy := p.Target
+	legacy.CreatedAt, legacy.UpdatedAt = time.Time{}, time.Time{}
+	return publicationRevisionWithTarget(body, p, nonce, legacy) == p.Revision ||
+		publicationRevisionWithTarget(body, p, nonce, p.Target) == p.Revision
 }
 
 func (r *AlertRepo) publicationMutation(ctx context.Context, project, id string, fn func(*sql.Conn, *models.Alert) error) error {

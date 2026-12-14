@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestPublicationRevisionIgnoresOnlyTargetTimestamps(t *testing.T) {
+func TestPublicationRevisionIgnoresTargetDefaultsAndTimestamps(t *testing.T) {
 	now := time.Now().UTC()
 	p := models.AlertPublication{Target: models.ChannelTarget{ID: "topic", Platform: "telegram", TargetID: "-100123", ThreadID: "42", CreatedAt: now, UpdatedAt: now}}
 	legacy := p
@@ -30,6 +30,33 @@ func TestPublicationRevisionIgnoresOnlyTargetTimestamps(t *testing.T) {
 	p.Target.ThreadID = "43"
 	require.False(t, publicationRevisionMatches("body", &legacy, &p))
 	require.NotEqual(t, revision, publicationRevision("body", &p, "nonce"))
+}
+
+func TestPublicationReviewPreservesResolvedSubject(t *testing.T) {
+	now := time.Now().UTC()
+	original := models.AlertPublication{Subject: "Reviewed", Target: models.ChannelTarget{ID: "email", TargetID: "team@example.org", Home: true, DefaultSubject: "Original", CreatedAt: now, UpdatedAt: now}}
+	previous := original.Target
+	previous.CreatedAt, previous.UpdatedAt = time.Time{}, time.Time{}
+	for name, revision := range map[string]string{
+		"current":  publicationRevision("body", &original, "nonce"),
+		"previous": publicationRevisionWithTarget("body", &original, "nonce", previous),
+		"initial":  publicationRevisionWithTarget("body", &original, "nonce", original.Target),
+	} {
+		t.Run(name, func(t *testing.T) {
+			reviewed := original
+			reviewed.Revision = revision
+			fresh := reviewed
+			fresh.Target.Home = false
+			require.True(t, publicationRevisionMatches("body", &reviewed, &fresh))
+			fresh.Target.DefaultSubject = "Updated"
+			require.True(t, publicationRevisionMatches("body", &reviewed, &fresh))
+			fresh.Subject = "Changed"
+			require.False(t, publicationRevisionMatches("body", &reviewed, &fresh))
+			fresh.Subject = reviewed.Subject
+			fresh.Target.TargetID = "other@example.org"
+			require.False(t, publicationRevisionMatches("body", &reviewed, &fresh))
+		})
+	}
 }
 
 func TestPublicationRestartWithExpiredAttempt(t *testing.T) {
