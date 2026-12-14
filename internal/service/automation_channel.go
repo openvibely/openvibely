@@ -16,24 +16,8 @@ import (
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
 
-// External delivery and review must run on the project owner. These operations
-// intentionally aren't exposed as general-purpose remote store RPCs or tools.
-type publicationStore interface {
-	ReviewPublication(context.Context, string, string, string, string, string, string, *persistence.ActiveLaneTaskAdmission) error
-	ReconcileExpiredPublications(context.Context, time.Time) ([]*models.Alert, error)
-	ReadyPublications(context.Context, string, models.AutomationBinding) ([]string, error)
-	BeginPublication(context.Context, string, string, models.AutomationBinding) (*models.Alert, error)
-	PublicationReviewAvailability(context.Context, *models.Alert) (sourceActive, editable, current bool)
-	PublicationStillCurrent(context.Context, *models.Alert) bool
-	FinishPublication(context.Context, string, string, string, string, string, bool) error
-}
-
-func (s *AlertService) publications() (publicationStore, error) {
-	repo := s.alertRepo
-	if wrapped, ok := repo.(interface{ Local() persistence.AlertStore }); ok {
-		repo = wrapped.Local()
-	}
-	store, ok := repo.(publicationStore)
+func (s *AlertService) publications() (persistence.PublicationStore, error) {
+	store, ok := s.alertRepo.(persistence.PublicationStore)
 	if !ok {
 		return nil, errors.New("publication storage unavailable")
 	}
