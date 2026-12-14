@@ -543,8 +543,8 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                             url.searchParams.set('project_id', target);
                             history.replaceState(history.state, '', url.pathname + url.search + url.hash);
                         }
-                        // Server membership can change while All Projects stays selected.
-                        if (window.openVibelyRefreshPluginNav) window.openVibelyRefreshPluginNav(target, true);
+                        const needsPluginRefresh = target !== current || window.openVibelyIsAggregateProject(target) || /^r-[0-9a-f]{16}-/.test(target);
+                        if (needsPluginRefresh && window.openVibelyRefreshPluginNav) window.openVibelyRefreshPluginNav(target, true);
                         if (target === current) return;
                         // Navigation scope is independent of the mounted page's owner.
                         sel.value = target;
