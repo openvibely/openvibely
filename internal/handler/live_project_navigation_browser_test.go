@@ -228,14 +228,80 @@ func TestLiveWebSocketBrowserTaskNavigationKeepsProjectStream(t *testing.T) {
    await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
 })();</script>`
+	app.POST("/reset-reads", func(c echo.Context) error {
+		reads.lists.Store(0)
+		return c.NoContent(http.StatusNoContent)
+	})
+	runLiveBoardBrowser(t, chrome, app, project.ID, runner)
+	require.Zero(t, reads.lists.Load(), "navigation reloaded the board")
+}
+
+func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	h, app := env.Handler, env.Echo
+	h.SetDesktopMode(true)
+	project := createProject(t, h, "Swarm")
+	parent := createTask(t, h, project.ID, "Swarm", func(task *models.Task) {
+		task.SwarmRole = models.SwarmRoleParent
+		task.Category = models.CategoryBacklog
+	})
+	worker := createTask(t, h, project.ID, "Worker", func(task *models.Task) {
+		task.SwarmRole = models.SwarmRoleWorker
+		task.ParentTaskID = &parent.ID
+		task.Category = models.CategoryBacklog
+	})
+	app.POST("/test/worker", func(c echo.Context) error {
+		ctx := c.Request().Context()
+		if title := c.QueryParam("title"); title != "" {
+			worker.Title = title
+			return h.taskRepo.Update(ctx, worker)
+		}
+		return h.taskRepo.UpdateStatus(ctx, worker.ID, models.StatusRunning)
+	})
+	runner := `<script>
+(async()=>{
+ const details=()=>document.querySelector('#kanban-board .card details');
+ async function waitFor(text){
+   for(let i=0;i<400;i++){
+     if(window.openVibelyTasks?.sequence && details()?.textContent.includes(text)) return;
+     await new Promise(resolve=>setTimeout(resolve,25));
+   }
+   throw Error('missing swarm update: '+text);
+ }
+ try {
+   await waitFor('Worker');
+   details().querySelector('summary').click();
+   if(!details().open) throw Error('worker list did not open');
+   await fetch('/test/worker?title=Renamed',{method:'POST'});
+   await waitFor('Renamed');
+   if(!details().open) throw Error('worker rename collapsed the list');
+   await fetch('/test/worker',{method:'POST'});
+   await waitFor('1 running');
+   if(!details().open) throw Error('worker start collapsed the list');
+   details().querySelector('summary').click();
+   await fetch('/test/worker?title=Changed',{method:'POST'});
+   await waitFor('Changed');
+   if(details().open) throw Error('worker update reopened a closed list');
+   await fetch('/browser-result',{method:'POST',body:'pass'});
+ }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
+})();</script>`
+	runLiveBoardBrowser(t, chrome, app, project.ID, runner)
+}
+
+func runLiveBoardBrowser(t *testing.T, chrome string, app http.Handler, projectID, runner string) {
+	t.Helper()
 	result := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
-			return
-		}
-		if r.URL.Path == "/reset-reads" {
-			reads.lists.Store(0)
-			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		if r.URL.Path == "/browser-result" {
@@ -256,13 +322,12 @@ func TestLiveWebSocketBrowserTaskNavigationKeepsProjectStream(t *testing.T) {
 		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
 	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+"/tasks?project_id="+project.ID)
+	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+"/tasks?project_id="+projectID)
 	require.NoError(t, startHandlerBrowserProcess(t, cmd))
 	defer stopHandlerBrowserProcess(t, cmd)
 	select {
 	case got := <-result:
 		require.Equal(t, "pass", got)
-		require.Zero(t, reads.lists.Load(), "navigation reloaded the board")
 	case <-time.After(45 * time.Second):
 		t.Fatal("browser timed out")
 	}

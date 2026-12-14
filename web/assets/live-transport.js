@@ -308,6 +308,9 @@
                 if (!slot || slot.task !== task || slot.lane !== lane || !root.contains(slot.nodes[0]) ||
                     kids.length !== slot.kids.length || kids.some((entry,i)=>entry[1] !== slot.kids[i][1])) {
                     const nodes = taskNodes(field,id,task,state.scope,lane,kids);
+                    if (kids.length && slot?.nodes[0].querySelector('.card-body > details[open]')) {
+                        nodes[0].querySelector('.card-body > details').open = true;
+                    }
                     if (slot && cursor === slot.nodes[0]) cursor = slot.nodes.at(-1).nextElementSibling;
                     slot?.nodes.forEach(node=>node.remove());
                     slots.set(id,slot={task,lane,kids,nodes});
