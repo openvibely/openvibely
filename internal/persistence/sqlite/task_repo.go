@@ -696,6 +696,19 @@ func (r *TaskRepo) GetByIDForProject(ctx context.Context, projectID, id string) 
 			 FROM tasks WHERE project_id = ? AND id = ? AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id"), projectID, id)
 }
 
+// MissingFromProject confirms absence only within an existing project. Peer
+// reads authorize projectID, since a deleted task cannot itself be authorized.
+func (r *TaskRepo) MissingFromProject(ctx context.Context, projectID, candidateID string) (bool, error) {
+	if projectID == "" || models.IsAggregateProject(projectID) || candidateID == "" {
+		return false, nil
+	}
+	var missing bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM projects p WHERE p.id = ? AND NOT EXISTS (
+			SELECT 1 FROM tasks WHERE project_id = p.id AND id = ? AND `+workspaceChatPredicate(ctx, "project_id", "chat_owner_user_id")+`))`, projectID, candidateID).Scan(&missing)
+	return missing, err
+}
+
 // GetThreadRenderMetadata returns the compact task fields needed by recurring
 // task-thread polling. The returned Task is intentionally incomplete and must
 // not be used for full detail/edit rendering or full-record persistence.

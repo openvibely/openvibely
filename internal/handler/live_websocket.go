@@ -49,6 +49,9 @@ type liveCommand struct {
 	ViewerID   string `json:"viewer_id,omitempty"`
 	ViewerMode string `json:"viewer_mode,omitempty"`
 	Native     bool   `json:"native,omitempty"`
+	// TaskProjectID identifies the previously subscribed thread's real project,
+	// even when ProjectID is an aggregate sidebar view.
+	TaskProjectID string `json:"task_project_id,omitempty"`
 	// Read carries an "op":"read" store call from a desktop/hub client.
 	Read *remote.Read `json:"read,omitempty"`
 	// Action carries an "op":"action" server action from a desktop/hub client.
@@ -501,7 +504,11 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			}
 			if cmd.Offset < 0 || (cmd.Op != "prompt_navigation" && !h.liveSubscriptionAllowed(ctx, cmd)) {
 				updateWatchProjects()
-				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "subscription denied"})
+				reason := "subscription denied"
+				if cmd.Offset >= 0 && h.missingLiveTask(ctx, cmd) {
+					reason = "task_not_found"
+				}
+				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: reason})
 				continue
 			}
 			if cmd.Op != "prompt_navigation" && models.IsAggregateProject(cmd.ProjectID) {
@@ -606,6 +613,36 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			}
 		}
 	}
+}
+
+// A reconnect may refer to a task deleted while offline. Never infer deletion
+// from a rejected subscription. Ask the authorized owner for a positive result.
+func (h *Handler) missingLiveTask(ctx context.Context, cmd liveCommand) bool {
+	owner := cmd.TaskProjectID
+	if cmd.Op != "live" || !cmd.TaskState || cmd.LocalOnly || cmd.TaskID == "" || h.taskRepo == nil || h.projectRepo == nil {
+		return false
+	}
+	if owner == "" || models.IsAggregateProject(owner) {
+		return false
+	}
+	server, _ := remoteid.ServerOf(owner)
+	if taskServer, _ := remoteid.ServerOf(cmd.TaskID); taskServer != server {
+		return false
+	}
+	if server != "" && (!h.remoteSignedIn(ctx, server) || h.remoteDown(ctx, server)) {
+		return false
+	}
+	if owner != cmd.ProjectID && cmd.ProjectID != models.AllProjectsID {
+		shared := h.sharedProject(ctx, cmd.ProjectID)
+		if shared == nil || !sharedHasMember(shared, owner) {
+			return false
+		}
+	}
+	if h.projectAccessSvc != nil && h.projectAccessSvc.Require(ctx, owner, authz.View) != nil {
+		return false
+	}
+	missing, err := h.taskRepo.MissingFromProject(ctx, owner, cmd.TaskID)
+	return err == nil && missing
 }
 
 // Check project access and ownership at subscription admission and access changes.

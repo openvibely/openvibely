@@ -107,7 +107,7 @@ var readMethods = map[string]map[string]bool{
 		"CountBacklogByPriority": true, "CountByProjectAndCategory": true, "CountPendingByProject": true,
 		"CountPendingForProject": true, "CountProjectStatus": true, "FilterNonChatTaskIDs": true,
 		"FindBlockedChildByParent": true, "FindChainChildByParent": true, "FindSwarmChildByRole": true, "GetByID": true, "GetByIDForProject": true, "GetByProjectAndTitle": true, "GetDetailActionMetadata": true,
-		"GetTaskForSwarmInspection": true, "GetThreadRenderMetadata": true, "HasNonTerminalDescendants": true,
+		"GetTaskForSwarmInspection": true, "GetThreadRenderMetadata": true, "MissingFromProject": true, "HasNonTerminalDescendants": true,
 		"HasPendingAutomationDispatch": true, "IsPageConversation": true, "ListActivePendingAdmissions": true,
 		"ListAutomationReusableTasks": true, "ListBacklogByPriority": true, "GetBoardTaskForProject": true, "ListBoardByProjectWithCategorySorts": true, "ListBreadcrumbSelector": true, "ListByProject": true, "ListByProjectWithCategorySorts": true,
 		"ListByTags": true, "ListChatContextByProject": true, "ListReservedActiveLaneAdmissions": true,

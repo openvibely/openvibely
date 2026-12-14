@@ -23,6 +23,12 @@ func TestSharedTabDropsOfflineMachineTasksInChrome(t *testing.T) {
 	}
 }
 
+func TestSharedTabDeletedTaskOnReconnectInChrome(t *testing.T) {
+	for _, page := range []string{"delete-local", "delete-remote"} {
+		t.Run(page, func(t *testing.T) { testSharedTabOffline(t, page) })
+	}
+}
+
 func testSharedTabOffline(t *testing.T, page string) {
 	t.Helper()
 	if testing.Short() {
@@ -122,6 +128,35 @@ func testSharedTabOffline(t *testing.T, page string) {
  await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)+' url='+location.href})}
  })();</script>`
+	head := "<head>"
+	deleting := strings.HasPrefix(page, "delete-")
+	if deleting {
+		// Drop just the browser socket, keeping the peer connection alive.
+		head = `<head><script>window.WebSocket=class extends WebSocket {
+            send(data){ if(JSON.parse(data).op==='live') window.liveSocket=this; super.send(data); }
+        };</script>`
+		runner = `<script>(async()=>{
+            const wait=async predicate=>{const end=Date.now()+15000;while(!predicate()){
+                if(Date.now()>end) throw Error('timeout: '+predicate);await new Promise(r=>setTimeout(r,50));
+            }};
+            const text=()=>document.getElementById('task-list-groups').textContent;
+            try {
+                if(location.pathname!=='/tasks') {
+                    await wait(()=>window._sidebarSSE?.command.task_project_id && text().includes('Second remote task'));
+                    await new Promise(resolve=>{liveSocket.addEventListener('close',resolve,{once:true});liveSocket.close()});
+                    if(!(await fetch('/erase',{method:'POST'})).ok)throw Error('delete failed');
+                    await wait(()=>location.pathname==='/tasks');
+                    return; // The new document checks its project subscription.
+                }
+                if(new URL(location.href).searchParams.get('project_id')!=='` + sharedID + `')throw Error('wrong scope');
+                await wait(()=>text().includes('Second remote task') && document.querySelector('#kanban-board'));
+                if(window._sidebarSSE.command.task_id)throw Error('deleted task still subscribed');
+                await fetch('/create-local',{method:'POST'});
+                await wait(()=>text().includes('Fresh local task'));
+                await fetch('/browser-result',{method:'POST',body:'pass'});
+            }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)+' url='+location.href})}
+        })();</script>`
+	}
 	result := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -133,6 +168,17 @@ func testSharedTabOffline(t *testing.T, page string) {
 			select {
 			case result <- string(body):
 			default:
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case "/erase":
+			target, id := h, opened.ID
+			if page == "delete-remote" {
+				target, id = owner, remoteTask.ID
+			}
+			if _, err := actDeleteTask(target, ctx, TaskRef{TaskID: id}); err != nil {
+				http.Error(w, err.Error(), 500)
+				return
 			}
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -161,13 +207,13 @@ func testSharedTabOffline(t *testing.T, page string) {
 			}
 		}
 		w.WriteHeader(rec.Code)
-		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
+		_, _ = io.WriteString(w, strings.Replace(strings.Replace(rec.Body.String(), "<head>", head, 1), "</body>", runner+"</body>", 1))
 	}))
 	defer server.Close()
 	path := "/tasks/new?project_id="
-	if page == "remote" {
+	if page == "remote" || page == "delete-remote" {
 		path = "/tasks/" + remoteid.ID(savedBoxID, remoteTask.ID) + "?from=tasks&project_id="
-	} else if page == "existing" {
+	} else if page == "existing" || page == "delete-local" {
 		path = "/tasks/" + opened.ID + "?from=tasks&project_id="
 	}
 	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+path+url.QueryEscape(sharedID))

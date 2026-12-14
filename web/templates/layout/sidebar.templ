@@ -801,7 +801,12 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						var liveSSEHandlers = {
                                 taskState: true,
 								onopen: function() {
-									mergeLive = true;
+									// Only retry a previously admitted thread with its concrete owner.
+                                    const command = window._sidebarSSE?.command;
+                                    if (command?.task_id && command.task_id === currentTaskID(command.project_id)) {
+                                        command.task_project_id = document.querySelector('#main-content #task-detail-content').dataset.projectId;
+                                    }
+                                    mergeLive = true;
                                     console.log('[SSE-Live] Connected to shared live events');
 									window._tabVisibility.dispatchSSEEvent('sse-live-connected', {
 										reconnected: liveSSEHasConnected
@@ -814,6 +819,12 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 									console.error('[SSE-Live] Connection error:', err);
 								},
 								listeners: {
+                                    error: function(event) {
+                                        const command = window._sidebarSSE?.command;
+                                        if (event.data !== 'task_not_found' || !command?.task_project_id ||
+                                            command.project_id !== projectSelector?.value || command.task_id !== currentTaskID(command.project_id)) return;
+                                        window.location.replace('/tasks?project_id=' + encodeURIComponent(command.project_id));
+                                    },
                                     'plugin_pages_changed': handleLiveEvent,
                                     'task_merged': handleLiveEvent,
                                 'task_deleted': handleLiveEvent,
