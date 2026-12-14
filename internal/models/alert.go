@@ -175,3 +175,10 @@ func (a Alert) CanRetryPublication() bool {
 	last := attempts[len(attempts)-1]
 	return last.ID == a.Claimant && last.Finished != nil && last.Retryable && last.MessageID == "" && last.Error != "" && last.Error == a.ProcessingError
 }
+
+// PublicationReviewOptions describes the actions available when rendering a draft.
+type PublicationReviewOptions struct {
+	SourceInactive bool
+	CanRecover     bool
+	ContentError   string
+}

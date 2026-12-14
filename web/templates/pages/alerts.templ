@@ -572,16 +572,16 @@ func alertDetailInspectLabel(alert models.Alert) string {
 // It is the only alerts surface that renders the full body and structured
 // metadata, and it is fetched per-alert when a user opens the inspect panel.
 templ AlertDetail(alert models.Alert) {
- @AlertDetailWithState(alert,CardListState{ProjectID:alert.ProjectID}, false, "")
+ @AlertDetailWithState(alert,CardListState{ProjectID:alert.ProjectID}, models.PublicationReviewOptions{})
 }
-templ AlertDetailWithState(alert models.Alert,state CardListState, canRecover bool, contentError string) {
+templ AlertDetailWithState(alert models.Alert,state CardListState, options models.PublicationReviewOptions) {
  if alert.Source == "account_usage" {
  if link, ok := alert.Metadata["usage_url"].(string); ok && strings.HasPrefix(link, "/analytics?") {
  <a class="btn btn-sm btn-outline mb-3" href={ templ.SafeURL(link) }>View account usage</a>
  }
  }
 	if alert.Publication != nil {
- @publicationReview(alert, *alert.Publication,state, canRecover, contentError)
+ @publicationReview(alert, *alert.Publication,state, options)
  } else if alert.ManualResponse() {
     <div class="space-y-3 text-sm [overflow-wrap:anywhere]" data-alert-detail-loaded>
         <p>No exact saved reply destination. Respond manually if appropriate.</p>
@@ -783,7 +783,7 @@ templ AlertBadge(count int) {
 	}
 }
 
-templ publicationReview(alert models.Alert, p models.AlertPublication, state CardListState, canRecover bool, contentError string) {
+templ publicationReview(alert models.Alert, p models.AlertPublication, state CardListState, options models.PublicationReviewOptions) {
 	<div class="min-w-0 max-w-full space-y-3 text-sm [overflow-wrap:anywhere]" data-alert-detail-loaded>
 		<p class="font-semibold">{ p.AutomationName } · Publish to Channel</p>
         @originalConversation(alert)
@@ -829,27 +829,29 @@ templ publicationReview(alert models.Alert, p models.AlertPublication, state Car
 				}
 			</div>
 		}
-		if alert.DecisionState == models.AlertDecisionPending || canRecover || alert.DecisionState == models.AlertDecisionApproved && alert.ProcessingState == models.AlertProcessingUnclaimed {
-			if contentError != "" && contentError != alert.ProcessingError {
-				<p class="text-error">{ contentError }</p>
+		if alert.DecisionState == models.AlertDecisionPending || options.CanRecover || alert.DecisionState == models.AlertDecisionApproved && alert.ProcessingState == models.AlertProcessingUnclaimed {
+			if options.ContentError != "" && options.ContentError != alert.ProcessingError {
+				<p class="text-error">{ options.ContentError }</p>
 			}
-			<p>Approval queues this exact message for the next Approved Inbox run. A manual automation run also checks the inbox.</p>
+			if !options.SourceInactive {
+				<p>Approval queues this exact message for the next Approved Inbox run. A manual automation run also checks the inbox.</p>
+			}
 			<form method="post" hx-post={ CardListActionURL("alerts", fmt.Sprintf("/alerts/%s/approve", alert.ID), state) } hx-target="#alerts-content" hx-select="#alerts-content" hx-swap="outerHTML show:none" class="flex flex-wrap gap-2" hx-on::response-error="this.querySelector('[role=alert]').hidden=false">
 				<input type="hidden" name="publication_revision" value={ p.Revision }/>
 				if alert.ProcessingState == models.AlertProcessingUnclaimed {
-					if alert.DecisionState == models.AlertDecisionPending && contentError == "" {
+					if !options.SourceInactive && alert.DecisionState == models.AlertDecisionPending && options.ContentError == "" {
 						<button name="publication_action" value="approve" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-success btn-sm">Approve publication</button>
 					}
 					<button name="publication_action" value="reject" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-error btn-outline btn-sm">Reject</button>
-					if alert.DecisionState == models.AlertDecisionPending && alert.SourceTaskID != nil {
+					if !options.SourceInactive && alert.DecisionState == models.AlertDecisionPending && alert.SourceTaskID != nil {
 						<button name="publication_action" value="regenerate" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-outline btn-sm">Regenerate</button>
 					}
-				} else if canRecover && contentError == "" {
+				} else if options.CanRecover && options.ContentError == "" {
 					<button name="publication_action" value="retry" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-primary btn-sm">Retry on next inbox run</button>
 				}
 				<p hidden role="alert" class="text-error">Could not complete the request. Refresh Alerts and check the draft, destination and source task.</p>
 			</form>
-			if alert.ProcessingState == models.AlertProcessingUnclaimed || canRecover && contentError != "" {
+			if !options.SourceInactive && (alert.ProcessingState == models.AlertProcessingUnclaimed || options.CanRecover && options.ContentError != "") {
 				<details data-publication-editor class="w-full min-w-0" ontoggle="const approve=this.closest('[data-alert-detail-loaded]').querySelector('[value=approve]'); if(approve) approve.disabled=this.open">
 					<summary class="cursor-pointer font-medium">Edit draft</summary>
 					<form method="post" hx-post={ CardListActionURL("alerts", fmt.Sprintf("/alerts/%s/approve", alert.ID), state) } hx-target="#alerts-content" hx-select="#alerts-content" hx-swap="outerHTML show:none" hx-on::response-error="this.querySelector('[role=alert]').hidden=false">

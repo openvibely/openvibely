@@ -4258,7 +4258,7 @@ func TestAllProjectsAutomationRunToastPreservesWorkspace(t *testing.T) {
 }
 
 func TestAutomationPublicationBuilderAndHumanReview(t *testing.T) {
-	for _, change := range []string{"delete", "replace", "recipient", "account", "unchanged"} {
+	for _, change := range []string{"delete", "replace", "recipient", "account", "unchanged", "paused"} {
 		t.Run(change, func(t *testing.T) { testPublicationReviewLifecycle(t, change) })
 	}
 }
@@ -4328,6 +4328,26 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 		require.Equal(t, http.StatusOK, rec.Code)
 		return rec.Body.String()
 	}
+	pauseAndCheck := func() {
+		t.Helper()
+		require.NoError(t, tc.handler.automationLifecycleSvc.Pause(ctx, project.ID, d.Automation.ID))
+		html := reviewHTML()
+		require.Contains(t, html, `value="reject"`)
+		require.NotContains(t, html, `data-publication-editor`)
+		for _, op := range []string{"approve", "edit", "regenerate"} {
+			require.NotContains(t, html, `value="`+op+`"`)
+		}
+	}
+	if change == "paused" {
+		pauseAndCheck()
+		for _, op := range []string{"approve", "edit", "regenerate"} {
+			require.Equal(t, http.StatusConflict, post(op, current.Publication.Revision))
+		}
+		require.NoError(t, tc.handler.automationLifecycleSvc.Resume(ctx, project.ID, d.Automation.ID))
+		html := reviewHTML()
+		require.Contains(t, html, `value="approve"`)
+		require.Contains(t, html, `data-publication-editor`)
+	}
 	require.Contains(t, reviewHTML(), `value="regenerate"`)
 	require.Equal(t, http.StatusOK, post("approve", current.Publication.Revision))
 	require.NotContains(t, reviewHTML(), `value="regenerate"`)
@@ -4336,6 +4356,11 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 	require.NoError(t, err)
 	require.Equal(t, models.AlertDecisionApproved, approved.DecisionState)
 	require.Empty(t, approved.Publication.Attempts)
+	if change == "paused" {
+		pauseAndCheck()
+		require.Equal(t, http.StatusOK, post("reject", approved.Publication.Revision))
+		return
+	}
 	store := tc.stores.Alerts.(interface {
 		BeginPublication(context.Context, string, string, models.AutomationBinding) (*models.Alert, error)
 		FinishPublication(context.Context, string, string, string, string, string, bool) error

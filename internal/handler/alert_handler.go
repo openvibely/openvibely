@@ -165,9 +165,9 @@ func (h *Handler) GetAlertDetail(c echo.Context) error {
 	if alert == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "notification not found")
 	}
-	canRecover, contentError := h.alertSvc.PublicationReviewOptions(ctx, alert)
+	options := h.alertSvc.PublicationReviewOptions(ctx, alert)
 	state := alertCardListState(currentProjectID, alertListFilter(c, h.parseCardPageRequest(c)))
-	return render(c, http.StatusOK, pages.AlertDetailWithState(*alert, state, canRecover, contentError))
+	return render(c, http.StatusOK, pages.AlertDetailWithState(*alert, state, options))
 }
 
 // alertSummaryFromAlert projects a full alert onto the bounded summary shape the

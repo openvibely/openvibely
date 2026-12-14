@@ -505,8 +505,7 @@ func (r *AlertRepo) BeginPublication(ctx context.Context, project, id string, b 
 		if err := c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM automation_artifact_mailbox_owners WHERE project_id=? AND automation_id=? AND artifact_type='alert' AND artifact_id=?)`, project, b.AutomationID, id).Scan(&owned); err != nil || !owned {
 			return errReviewChanged
 		}
-		var active bool
-		if err := c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM automations WHERE project_id=? AND id=? AND published_version_id=? AND lifecycle_state='active')`, project, p.AutomationID, p.VersionID).Scan(&active); err != nil || !active {
+		if active, err := publicationSourceActive(ctx, c, project, p); err != nil || !active {
 			return err
 		}
 		if !publicationCurrent(ctx, c, a) {
@@ -532,6 +531,17 @@ func (r *AlertRepo) BeginPublication(ctx context.Context, project, id string, b 
 		return nil, err
 	}
 	return claimed, nil
+}
+
+func publicationSourceActive(ctx context.Context, c sqlExecutor, project string, p *models.AlertPublication) (bool, error) {
+	var active bool
+	err := c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM automations WHERE project_id=? AND id=? AND published_version_id=? AND lifecycle_state='active')`, project, p.AutomationID, p.VersionID).Scan(&active)
+	return active, err
+}
+
+func (r *AlertRepo) PublicationSourceActive(ctx context.Context, a *models.Alert) bool {
+	active, err := publicationSourceActive(ctx, r.db, a.ProjectID, a.Publication)
+	return err == nil && active
 }
 
 // PublicationReviewCurrent checks the displayed review against a consistent
