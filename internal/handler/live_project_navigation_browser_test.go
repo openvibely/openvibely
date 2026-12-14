@@ -338,21 +338,36 @@ func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {
  }
  try {
    const initial=details();
+   function checkFocus(stage,selector='summary') {
+     if(document.activeElement!==details().querySelector(selector)) throw Error(stage+' lost focus on '+selector);
+   }
+   initial.querySelector('summary').focus();
+   checkFocus('initial render');
    initial.querySelector('summary').click();
    if(!initial.open || window.openVibelyTasks?.sequence) throw Error('expected expanded server-rendered list');
    await fetch('/test/allow-snapshot',{method:'POST'});
    await waitFor('Worker');
    if(initial.isConnected || !details().open) throw Error('initial snapshot collapsed the list');
+   checkFocus('snapshot');
    await fetch('/test/worker?title=Renamed',{method:'POST'});
    await waitFor('Renamed');
    if(!details().open) throw Error('worker rename collapsed the list');
+   checkFocus('rename');
    await fetch('/test/worker',{method:'POST'});
    await waitFor('1 running');
    if(!details().open) throw Error('worker start collapsed the list');
+   checkFocus('start');
    details().querySelector('summary').click();
    await fetch('/test/worker?title=Changed',{method:'POST'});
    await waitFor('Changed');
    if(details().open) throw Error('worker update reopened a closed list');
+   checkFocus('closed list');
+   details().querySelector('summary').click();
+   details().querySelector('a').focus();
+   checkFocus('before link update','a');
+   await fetch('/test/worker?title=Final',{method:'POST'});
+   await waitFor('Final');
+   checkFocus('worker link update','a');
    await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
 })();</script>`
