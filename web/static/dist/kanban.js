@@ -155,7 +155,7 @@
         let toast;
         try { toast = JSON.parse(response.headers.get('HX-Trigger') || '{}').openvibelyToast; } catch (_) {}
         if (!response.ok || toast && ['failed', 'error'].includes(toast.status)) throw new Error(toast && toast.message || 'Request failed (' + response.status + ')');
-        return { html, toast };
+        return { html, toast, status: response.status };
     }
     window.confirmDeleteAllTasks = () => {
         const pending = pendingDelete; pendingDelete = null;
@@ -178,6 +178,10 @@
         }
         const batch = { label: button.dataset.filterLabel || button.textContent.trim(), total: targets.length, done: 0, success: 0, skipped: 0, failed: 0, lines: [], running: true, stop: false };
         const batchKey = key(col);
+        // Batch fetches bypass the HTMX live-board request hook.
+        const liveDelete = () => action === 'delete' && window.openVibelyTasks?.scope === project &&
+            window.openVibelyTasks?.isLiveView?.(col.closest('#kanban-board'));
+        let acknowledged = true;
         results.set(batchKey, batch); window.kanbanBatchRunning = true;
         if (window.closeKanbanMenu) window.closeKanbanMenu(null, false);
         refresh();
@@ -204,7 +208,14 @@
                     if (skip) { batch.skipped++; batch.lines.push(task.title + ': ' + skip); }
                     else {
                         if (!git && action !== 'delete') path += '/' + action;
-                        const result = await request(path + '?project_id=' + encodeURIComponent(project), { method: action === 'delete' ? 'DELETE' : 'POST', headers: { 'HX-Request': 'true', 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(values) });
+                        const headers = { 'HX-Request': 'true', 'Content-Type': 'application/x-www-form-urlencoded' };
+                        const live = liveDelete();
+                        if (live) {
+                            headers['HX-Target'] = 'kanban-board';
+                            headers['X-OpenVibely-Live-Board'] = '1';
+                        }
+                        const result = await request(path + '?project_id=' + encodeURIComponent(project), { method: action === 'delete' ? 'DELETE' : 'POST', headers, body: new URLSearchParams(values) });
+                        if (!live || result.status !== 204) acknowledged = false;
                         batch.success++; batch.lines.push(task.title + ': ' + (result.toast ? result.toast.message : 'Done'));
                     }
                 } catch (error) { batch.failed++; if (!error.toastOnly) batch.lines.push(task.title + ': ' + error.message); if (['merge', 'squash', 'rebase'].includes(action)) batch.stop = true; }
@@ -214,7 +225,7 @@
             batch.running = false; window.kanbanBatchRunning = false;
             window.kanbanClearSelection(); refresh();
             window.dispatchEvent(new CustomEvent('kanban-refresh-unblocked'));
-            if (currentColumn(batchKey) && window.htmx) refreshBoard(project);
+            if (currentColumn(batchKey) && window.htmx && (batch.failed || !acknowledged || !liveDelete())) refreshBoard(project);
         }
     };
     // HTMX queues overlapping requests with their target already resolved, so a refresh queued

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/remote"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/stretchr/testify/require"
 )
@@ -32,10 +34,17 @@ func TestProjectTabsRegroupWhileServerModalOpen(t *testing.T) {
 }
 
 func testProjectTabsRegroup(t *testing.T, chrome, state string) {
-	h, app := setupHubHandler(t)
+	b := events.NewBroadcaster()
+	hub := &remote.Hub{OnTask: b.Publish}
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, remote.Wrap(stores.Stores, &remote.Router{Hub: hub}), testHandlerOptions{broadcaster: b})
+	h, app := env.Handler, env.Echo
+	h.SetRemote(hub, nil)
+	t.Cleanup(hub.Shutdown)
 	h.SetDesktopMode(true)
-	h.broadcaster = events.NewBroadcaster()
-	backend, _, owner := fakeRemoteOV(t, "secret")
+	peerEvents := events.NewBroadcaster()
+	backend, _, owner := fakeRemoteOV(t, "secret", teststores.WithBroadcaster(peerEvents))
+	owner.broadcaster = peerEvents
 	const repo = "https://github.com/acme/foo.git"
 	local := createProject(t, h, "Foo")
 	setRepoURL(t, h, local.ID, repo)
@@ -85,10 +94,19 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
    if(open) dialog.close();
    const remove=board.querySelector('[data-kanban-category="active"] [data-kanban-action="delete"]');
    await waitFor(()=>remove && !remove.disabled);
+   const deletes=[], originalFetch=window.fetch;
+   window.fetch=async (...args)=>{
+     const response=await originalFetch(...args);
+     if(args[1]?.method==='DELETE') deletes.push(response.status);
+     return response;
+   };
    remove.click();
    await waitFor(()=>document.getElementById('delete_all_tasks_confirm_modal').open);
    window.confirmDeleteAllTasks();
    await waitFor(()=>!window.kanbanBatchRunning);
+   if(deletes.join(',')!=='204,204') throw Error('bulk delete responses: '+deletes);
+   await waitFor(()=>!live.tasks.size && !board.querySelector('.card[data-task-id]'));
+   if(!board.isConnected) throw Error('bulk delete replaced the board');
    await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
 })();
@@ -115,7 +133,7 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		case "/tasks":
-			if r.URL.Query().Get("refresh_source") == "sse" {
+			if r.Header.Get("HX-Request") == "true" {
 				boardRefreshes.Add(1)
 			}
 		}
