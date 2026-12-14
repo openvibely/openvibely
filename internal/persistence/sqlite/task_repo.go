@@ -1714,7 +1714,7 @@ func (r *TaskRepo) ClaimTaskForDispatch(ctx context.Context, id string) (*persis
 		}
 		return &persistence.TaskDispatchClaim{Task: *task, AutomationContext: automationContext}, false, nil
 	}
-	if err := bindPublicationChild(ctx, conn, task, &automationContext); err != nil {
+	if err := bindPublicationProducer(ctx, conn, task, &automationContext); err != nil {
 		return nil, false, fmt.Errorf("loading publication task handoff: %w", err)
 	}
 	result, err := conn.ExecContext(ctx, `UPDATE tasks SET
@@ -1916,7 +1916,7 @@ func (r *TaskRepo) ClaimReservedTaskForDispatch(ctx context.Context, id, executi
 	// Board moves into Running reserve an execution without a producer.
 	// Regeneration already pinned its producer and work item when queued.
 	if !pinned {
-		if err := bindPublicationChild(ctx, conn, task, &automationContext); err != nil {
+		if err := bindPublicationProducer(ctx, conn, task, &automationContext); err != nil {
 			return nil, false, fmt.Errorf("loading publication task handoff: %w", err)
 		}
 	}
