@@ -214,27 +214,31 @@ func TestLiveTasksDisablingChainRemovesBlockedChild(t *testing.T) {
 }
 
 func TestLiveBoardDeleteSkipsBoardRead(t *testing.T) {
-	b := events.NewBroadcaster()
-	stores := teststores.New(t, teststores.WithBroadcaster(b))
-	reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
-	stores.Stores.Tasks = reads
-	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: b}), stores)
-	task := createAutomationLiveBoardTask(t, context.Background(), tc.taskRepo, "default", "Delete me", models.CategoryBacklog)
-	_, next := watchTaskState(t, tc.handler, "default")
-	require.Contains(t, next().Tasks, task.ID)
-	before := reads.lists.Load()
-	req := httptest.NewRequest(http.MethodDelete, "/tasks/"+task.ID, nil)
-	req.Header.Set("HX-Request", "true")
-	req.Header.Set("HX-Target", "kanban-board")
-	req.Header.Set("X-OpenVibely-Live-Board", "1")
-	rec := httptest.NewRecorder()
-	tc.echo.ServeHTTP(rec, req)
-	require.Equal(t, http.StatusNoContent, rec.Code)
-	require.Empty(t, rec.Body.String())
-	require.Contains(t, rec.Header().Get("HX-Trigger"), task.ID)
-	patch := next()
-	require.False(t, patch.Snapshot)
-	require.Equal(t, []string{task.ID}, patch.Removed)
-	require.Empty(t, patch.Tasks)
-	require.Equal(t, before, reads.lists.Load())
+	for _, target := range []string{"kanban-board", "task-list-groups"} {
+		t.Run(target, func(t *testing.T) {
+			b := events.NewBroadcaster()
+			stores := teststores.New(t, teststores.WithBroadcaster(b))
+			reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+			stores.Stores.Tasks = reads
+			tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{taskGoals: true, broadcaster: b}), stores)
+			task := createAutomationLiveBoardTask(t, context.Background(), tc.taskRepo, "default", "Delete me", models.CategoryBacklog)
+			_, next := watchTaskState(t, tc.handler, "default")
+			require.Contains(t, next().Tasks, task.ID)
+			before := reads.lists.Load()
+			req := httptest.NewRequest(http.MethodDelete, "/tasks/"+task.ID, nil)
+			req.Header.Set("HX-Request", "true")
+			req.Header.Set("HX-Target", target)
+			req.Header.Set("X-OpenVibely-Live-Board", "1")
+			rec := httptest.NewRecorder()
+			tc.echo.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusNoContent, rec.Code)
+			require.Empty(t, rec.Body.String())
+			require.Contains(t, rec.Header().Get("HX-Trigger"), task.ID)
+			patch := next()
+			require.False(t, patch.Snapshot)
+			require.Equal(t, []string{task.ID}, patch.Removed)
+			require.Empty(t, patch.Tasks)
+			require.Equal(t, before, reads.lists.Load())
+		})
+	}
 }

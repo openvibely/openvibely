@@ -87,7 +87,7 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 			createTask(t, tc.handler, project.ID, "First survivor", func(task *models.Task) {
 				task.Category, task.ParentTaskID = models.CategoryBacklog, &cancelled.ID
 			})
-			createAutomationLiveBoardTask(t, ctx, tc.taskRepo, project.ID, "Second survivor", models.CategoryBacklog)
+			sidebarTask := createAutomationLiveBoardTask(t, ctx, tc.taskRepo, project.ID, "Second survivor", models.CategoryBacklog)
 
 			var boardRefreshes atomic.Int32
 			muxSidebar := func(w http.ResponseWriter, r *http.Request) {
@@ -110,6 +110,7 @@ func TestAutomationClaimsRefreshCapacityQueuedBoardThroughLiveEventsInChrome(t *
 			mux.Handle("/tasks/batch-category", e)
 			e.DELETE("/tasks/:taskId", tc.handler.DeleteTask)
 			mux.Handle("/tasks/"+cancelled.ID, e)
+			mux.Handle("/tasks/"+sidebarTask.ID, e)
 			mux.HandleFunc("/merge-view", func(w http.ResponseWriter, r *http.Request) {
 				if err := stores.Fixtures.SetTaskStatus(ctx, failed.ID, models.StatusCompleted); err != nil {
 					http.Error(w, err.Error(), 500)
@@ -571,6 +572,20 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       const move = await fetch('/tasks/batch-category', {method:'PATCH', body:new URLSearchParams({task_ids:Array.from(selection).join(','), category:'completed', project_id:store.scope})});
       if (!move.ok) fail('batch move: '+await move.text());
       await waitFor(() => survivors.every(id => document.getElementById('task-'+id)?.dataset.taskCategory === 'completed'), 'remaining selected cards moved');
+
+      const sidebarID = survivors.find(id => id !== child);
+      const sidebarRow = () => document.querySelector('[data-task-list-row="'+sidebarID+'"]');
+      await waitFor(sidebarRow, 'sidebar task after move');
+      sidebarRow().dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:90, clientY:120}));
+      const sidebarDelete = () => menu.querySelector('[hx-delete="/tasks/'+sidebarID+'"]');
+      await waitFor(sidebarDelete, 'sidebar delete button');
+      let sidebarStatus;
+      sidebarDelete().addEventListener('htmx:afterRequest', event => { sidebarStatus = event.detail.xhr.status; }, {once:true});
+      sidebarDelete().click();
+      await waitFor(() => sidebarStatus, 'sidebar delete response');
+      if (sidebarStatus !== 204) fail('expected live sidebar delete acknowledgement, got '+sidebarStatus);
+      await waitFor(() => !store.tasks.has(sidebarID) && !sidebarRow() && !document.getElementById('task-'+sidebarID), 'sidebar and board removal');
+      if (!boardBeforeDelete.isConnected || !childRow()) fail('sidebar delete disturbed remaining tasks');
       await report('pass', '');
     })().catch(function(error) { report('fail', String(error && error.stack || error)); });
   });

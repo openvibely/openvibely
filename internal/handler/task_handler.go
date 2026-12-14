@@ -2216,7 +2216,8 @@ func (h *Handler) DeleteTask(c echo.Context) error {
 			return err
 		}
 		c.Response().Header().Set("HX-Trigger", string(trigger))
-		if c.Request().Header.Get("HX-Target") == "kanban-board" && c.Request().Header.Get("X-OpenVibely-Live-Board") == "1" {
+		target := c.Request().Header.Get("HX-Target")
+		if (target == "kanban-board" || target == "task-list-groups") && c.Request().Header.Get("X-OpenVibely-Live-Board") == "1" {
 			return c.NoContent(http.StatusNoContent)
 		}
 		return h.renderTaskBoardRefresh(c, projectID, nil)
