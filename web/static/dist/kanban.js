@@ -226,7 +226,8 @@
             batch.running = false; window.kanbanBatchRunning = false;
             window.kanbanClearSelection(); refresh();
             window.dispatchEvent(new CustomEvent('kanban-refresh-unblocked'));
-            if (currentColumn(batchKey) && window.htmx && (batch.failed || !acknowledged || !useLiveBoard())) refreshBoard(project);
+            if (batch.skipped !== batch.total && currentColumn(batchKey) && window.htmx &&
+                (batch.failed || !acknowledged || !useLiveBoard())) refreshBoard(project);
         }
     };
     // HTMX queues overlapping requests with their target already resolved, so a refresh queued
