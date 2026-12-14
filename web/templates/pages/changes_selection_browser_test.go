@@ -45,7 +45,7 @@ func TestBrowserFunctional_ChangesSelectionLegacyColors(t *testing.T) {
 				// Isolate styling from unrelated shell initialization; retain every inline
 				// style and both shipped stylesheets in their production cascade order.
 				html := regexp.MustCompile(`(?s)<script\b[^>]*>.*?</script>`).ReplaceAllString(page.String(), "")
-				fixture := `<div class="join ov-changes-join"><button id="diff-btn-inline" class="btn btn-sm join-item btn-active">Inline</button><button id="diff-btn-split" class="btn btn-sm join-item">Split</button></div><div id="review-toolbar"><button class="btn btn-sm btn-success ov-review-submit">Submit Review</button></div><div id="changes-split-settings"><div class="join ov-changes-join"><button class="btn btn-sm join-item btn-active" data-changes-mode="pr">Pull request</button><button class="btn btn-sm join-item" data-changes-mode="local">Local merge</button></div></div><div data-changes-split data-composer-action="false" data-primary-disabled="false"><div class="join ov-changes-split"><button class="btn join-item ov-changes-action-btn btn-sm" data-changes-primary>Fast-forward</button><button class="btn join-item ov-changes-action-btn btn-sm" data-changes-settings-toggle>▾</button></div></div>`
+				fixture := `<div class="join ov-changes-join"><button id="diff-btn-inline" class="btn btn-sm join-item btn-active">Inline</button><button id="diff-btn-split" class="btn btn-sm join-item">Split</button></div><div id="review-toolbar"><button class="btn btn-sm ov-review-submit">Submit Review</button></div><div id="changes-split-settings"><div class="join ov-changes-join"><button class="btn btn-sm join-item btn-active" data-changes-mode="pr">Pull request</button><button class="btn btn-sm join-item" data-changes-mode="local">Local merge</button></div></div><div data-changes-split data-composer-action="false" data-primary-disabled="false"><div class="join ov-changes-split"><button class="btn join-item ov-changes-action-btn btn-sm" data-changes-primary>Fast-forward</button><button class="btn join-item ov-changes-action-btn btn-sm" data-changes-settings-toggle>▾</button></div></div>`
 				html = strings.Replace(html, "</body>", fixture+"</body>", 1)
 				if legacy {
 					html = legacyCSS.Replace(html)
@@ -71,8 +71,18 @@ func TestBrowserFunctional_ChangesSelectionLegacyColors(t *testing.T) {
 					if caretMatch != "true" {
 						t.Fatalf("%s disabled-action settings caret should match active join button color", theme)
 					}
+					expectedPrimary, expectedReview := "rgb(85, 155, 112)", "rgb(47, 53, 64)"
+					if theme == "light" {
+						expectedPrimary, expectedReview = "rgb(46, 160, 67)", "rgb(204, 204, 204)"
+					} else if theme == "custom" {
+						expectedPrimary, expectedReview = "rgb(34, 136, 51)", "rgb(221, 221, 221)"
+					}
+					ctaColorsOK := b.evaluate(fmt.Sprintf(`(function(){var primary=document.querySelector('[data-changes-primary]'),review=document.querySelector('#review-toolbar .ov-review-submit');return String(getComputedStyle(primary).backgroundColor===%q && getComputedStyle(review).backgroundColor===%q);})()`, expectedPrimary, expectedReview))
+					if ctaColorsOK != "true" {
+						t.Fatalf("%s CTA colors should use green merge primary (%s) and neutral Submit Review (%s)", theme, expectedPrimary, expectedReview)
+					}
 					if theme == "custom" {
-						customHoverOK := b.evaluate(`(function(){var primary=document.querySelector('[data-changes-primary]'),review=document.querySelector('#review-toolbar .ov-review-submit');var p=getComputedStyle(primary),r=getComputedStyle(review);return String(p.getPropertyValue('--ov-btn-hover-border').trim()==='transparent' && p.getPropertyValue('--ov-btn-hover-bg').trim()==='#111111' && r.getPropertyValue('--ov-btn-hover-bg').trim()==='#228833');})()`)
+						customHoverOK := b.evaluate(`(function(){var primary=document.querySelector('[data-changes-primary]'),review=document.querySelector('#review-toolbar .ov-review-submit');var p=getComputedStyle(primary),r=getComputedStyle(review);return String(p.getPropertyValue('--ov-btn-hover-border').trim()==='transparent' && p.getPropertyValue('--ov-btn-hover-bg').trim()==='#228833' && r.getPropertyValue('--ov-btn-hover-bg').trim()==='#dddddd');})()`)
 						if customHoverOK != "true" {
 							t.Fatalf("custom theme Changes hover tokens should not fall back to generic button hover")
 						}

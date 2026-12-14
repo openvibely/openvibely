@@ -47,7 +47,7 @@ templ ReviewCommentList(comments []models.ReviewComment, taskID string, projectI
 templ ReviewToolbar(taskID string, commentCount int) {
 	<div id="review-toolbar" class="flex items-center gap-2">
 		<button
-			class="btn btn-sm btn-success ov-review-submit gap-1.5"
+			class="btn btn-sm ov-review-submit gap-1.5"
 			hx-post={ fmt.Sprintf("/tasks/%s/reviews/submit", taskID) }
 			hx-confirm="Submit review? This will send all comments to the AI agent and reactivate the task."
 			if commentCount == 0 {

@@ -1928,12 +1928,12 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						transition: background-color 100ms ease, color 100ms ease, filter 100ms ease;
 					}
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit {
-						background: var(--ov-diff-add-fg, #559B70) !important;
-						color: var(--ov-surface-code, #111418) !important;
+						background: #2f3540 !important;
+						color: #ffffff !important;
 					}
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit:hover:not(:disabled) {
-						background: var(--ov-diff-add-fg, #559B70) !important;
-						filter: brightness(1.08);
+						background: #2f3540 !important;
+						filter: brightness(1.12);
 					}
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit:disabled {
 						background: var(--ov-surface-default-card, #191E24) !important;
@@ -1942,12 +1942,12 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						opacity: 1 !important;
 					}
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit {
-						background: var(--ov-l-success, #2EA043) !important;
-						color: #FFFFFF !important;
+						background: var(--ov-l-border-contrast, #CCCCCC) !important;
+						color: var(--ov-l-text-strong, #1F1F1F) !important;
 					}
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit:hover:not(:disabled) {
-						background: var(--ov-l-success, #2EA043) !important;
-						filter: brightness(1.06);
+						background: var(--ov-l-border-contrast, #CCCCCC) !important;
+						filter: brightness(0.94);
 					}
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit:disabled {
 						background: var(--ov-l-surface, #F5F5F5) !important;
@@ -1963,14 +1963,14 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						height: 17px;
 						padding: 0 5px;
 						border-radius: 9999px;
-						background: rgba(17, 20, 24, 0.16);
+						background: rgba(255, 255, 255, 0.16);
 						color: inherit;
 						font-size: 11px;
 						font-weight: 600;
 						line-height: 1;
 					}
 					[data-theme="light"] #review-toolbar .ov-review-count {
-						background: rgba(255, 255, 255, 0.22);
+						background: rgba(31, 31, 31, 0.12);
 					}
 					#review-toolbar .ov-review-count[hidden] {
 						display: none !important;
@@ -1983,7 +1983,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						font-weight: 600;
 						border: 0 !important;
 						box-shadow: none !important;
-						transition: background-color 100ms ease, color 100ms ease, filter 100ms ease;
+						transition: background-color 100ms ease, color 100ms ease, filter 100ms ease, opacity 100ms ease;
 					}
 					#changes-actions-dropdown .ov-changes-action-btn {
 						border-radius: 6px;
@@ -2001,13 +2001,13 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					}
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"] .ov-changes-action-btn,
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-actions-dropdown .ov-changes-action-btn {
-						background: #c9d0db !important;
-						color: #1f2937 !important;
+						background: var(--ov-diff-add-fg, #559B70) !important;
+						color: var(--ov-surface-code, #111418) !important;
 					}
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"] .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled),
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-actions-dropdown .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled) {
-						background: #c9d0db !important;
-						filter: brightness(1.06);
+						background: var(--ov-diff-add-fg, #559B70) !important;
+						filter: brightness(1.08);
 					}
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn:is(:disabled, .btn-disabled) {
 						background: var(--ov-surface-default-card, #191E24) !important;
@@ -2026,13 +2026,13 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					}
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"] .ov-changes-action-btn,
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-actions-dropdown .ov-changes-action-btn {
-						background: var(--ov-l-text-strong, #1F1F1F) !important;
+						background: var(--ov-l-success, #2EA043) !important;
 						color: #FFFFFF !important;
 					}
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"] .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled),
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-actions-dropdown .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled) {
-						background: var(--ov-l-text-strong, #1F1F1F) !important;
-						filter: brightness(1.25);
+						background: var(--ov-l-success, #2EA043) !important;
+						filter: brightness(0.94);
 					}
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn:is(:disabled, .btn-disabled) {
 						background: var(--ov-l-surface, #F5F5F5) !important;
@@ -3282,18 +3282,19 @@ box-shadow: 0 1.25rem 3.5rem rgba(0, 0, 0, 0.45) !important;
 [data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode].btn-active,
 [data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode].btn-active,
 [data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode].btn-active { --ov-btn-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-fg: var(--ov-text); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; font-weight: 600; }
-[data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit { --ov-btn-bg: var(--ov-success); --ov-btn-fg: var(--ov-success-foreground); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-success); --ov-btn-hover-fg: var(--ov-success-foreground); --ov-btn-hover-border: transparent; }
-[data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit:hover:not(:disabled) { opacity: 0.9; }
+[data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit { --ov-btn-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-fg: var(--ov-text); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; }
+[data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit:hover:not(:disabled) { filter: brightness(1.1); }
+[data-theme="light"][data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit:hover:not(:disabled) { filter: brightness(0.94); }
 [data-ov-theme-layer="custom"] #review-toolbar .ov-review-submit:disabled { --ov-btn-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-fg: var(--ov-text-muted, var(--ov-text)); font-weight: 500; opacity: 0.72 !important; }
 [data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"] .ov-changes-action-btn,
-[data-ov-theme-layer="custom"] #changes-actions-dropdown .ov-changes-action-btn { --ov-btn-bg: var(--ov-text); --ov-btn-fg: var(--ov-content-bg, var(--ov-surface)); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-text); --ov-btn-hover-fg: var(--ov-content-bg, var(--ov-surface)); --ov-btn-hover-border: transparent; }
+[data-ov-theme-layer="custom"] #changes-actions-dropdown .ov-changes-action-btn { --ov-btn-bg: var(--ov-success); --ov-btn-fg: var(--ov-success-foreground); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-success); --ov-btn-hover-fg: var(--ov-success-foreground); --ov-btn-hover-border: transparent; }
 [data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"] .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled),
-[data-ov-theme-layer="custom"] #changes-actions-dropdown .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled) { opacity: 0.88; }
+[data-ov-theme-layer="custom"] #changes-actions-dropdown .ov-changes-action-btn:hover:not(:disabled):not(.btn-disabled) { opacity: 0.9; }
 [data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn:is(:disabled, .btn-disabled) { --ov-btn-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-fg: var(--ov-text-muted, var(--ov-text)); font-weight: 500; opacity: 0.72 !important; }
 [data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn[data-changes-settings-toggle]:not(:disabled) { --ov-btn-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-fg: var(--ov-text); --ov-btn-hover-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-hover-fg: var(--ov-text); opacity: 1 !important; }
 [data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn[data-changes-settings-toggle]:not(:disabled):is(:hover, [aria-expanded="true"]) { filter: brightness(1.1); }
 [data-theme="light"][data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-action-btn[data-changes-settings-toggle]:not(:disabled):is(:hover, [aria-expanded="true"]) { filter: brightness(0.94); }
-[data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"] .ov-changes-split > [data-changes-settings-toggle]::before { background: var(--ov-content-bg, var(--ov-surface)) !important; opacity: 0.35; }
+[data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"] .ov-changes-split > [data-changes-settings-toggle]::before { background: var(--ov-success-foreground, var(--ov-content-bg)) !important; opacity: 0.28; }
 [data-ov-theme-layer="custom"] [data-changes-split][data-composer-action="false"][data-primary-disabled="true"] .ov-changes-split > [data-changes-settings-toggle]::before { background: var(--ov-subtle-border, var(--ov-border)) !important; opacity: 1; }
 [data-ov-theme-layer="custom"] .chat-input-option-btn { color: var(--ov-text); }
 [data-ov-theme-layer="custom"] .chat-input-option-btn:focus-visible { outline-color: var(--ov-focus); }
