@@ -177,7 +177,8 @@ func TestBrowserFunctional_AppearanceSurfaceTreatment(t *testing.T) {
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL, "appearance-surfaces", func(b *composerFocusCDP) {
-		b.waitFor("appearance ready", `String(!!window.selectOpenVibelyDisplay)`, "true")
+		// Project tabs initialize on DOMContentLoaded, after the theme API exists.
+		b.waitFor("appearance ready", `String(document.readyState==='complete' && !!window.selectOpenVibelyDisplay)`, "true")
 		b.evaluate(`var surfaceSample=document.createElement('div');surfaceSample.innerHTML='<div class="card bg-base-100 border border-base-300">Card</div><button class="btn btn-primary">Run</button><span class="text-success">Success</span><span class="text-error">Error</span><span class="text-warning">Warning</span><span class="text-info">Info</span><code class="hljs"><span class="hljs-keyword">const</span></code>';document.getElementById('main-content').appendChild(surfaceSample); 'ready'`)
 		b.evaluate(`openVibelyThemes.apply('openvibely-dark');selectOpenVibelyDisplay('surfaces','default');var codeProbe=document.createElement('div');codeProbe.className='chat-bubble-assistant-msg';codeProbe.innerHTML='<pre>Code</pre>';document.getElementById('main-content').appendChild(codeProbe); 'ready'`)
 		b.waitFor("Dark default keeps page, frame and code contrast", `(()=>{const color=e=>getComputedStyle(e).backgroundColor;return JSON.stringify([color(document.getElementById('desktop-project-titlebar')),color(document.getElementById('main-content')),color(document.getElementById('task-list-panel')),color(codeProbe.firstElementChild)]);})()`, `["rgb(25, 30, 36)","rgb(21, 25, 30)","rgb(21, 25, 30)","rgb(17, 20, 24)"]`)

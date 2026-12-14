@@ -192,6 +192,12 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		waitChangesLoaded("changes reload")
 		b.waitFor("changes use shared card-free layout", `String(!!document.querySelector('#changes-content .task-changes-view') && !document.querySelector('#changes-content .card-body') && !document.querySelector('#changes-content > .card'))`, "true")
 		b.waitFor("all inline file cards remain visible", `String(!!document.querySelector('#diff-file-0 .diff-line-content') && ['diff-file-0','diff-file-1'].every(id=>document.getElementById(id).getBoundingClientRect().height>0))`, "true")
+		// Load the offscreen target before measuring the selection scroll. A short
+		// placeholder otherwise clamps that scroll inside the first file.
+		b.evaluate(`document.getElementById('tab-changes').scrollTop=document.getElementById('tab-changes').scrollHeight;'load second file'`)
+		b.waitFor("second file loaded", `String(!!document.querySelector('#diff-file-1 .diff-line-content'))`, "true")
+		b.evaluate(`document.getElementById('tab-changes').scrollTop=0;'prepare selection scroll'`)
+		b.waitFor("first file selected before scroll", `String(document.querySelector('[data-explorer-path="src/first.go"]').getAttribute('aria-current')==='page')`, "true")
 		b.evaluate(`document.querySelector('[data-folder="src/nested/"]').open=false;var scroller=document.getElementById('tab-changes');scroller.scrollTop+=document.getElementById('diff-file-1').getBoundingClientRect().top-scroller.getBoundingClientRect().top;'scroll to second file'`)
 		b.waitFor("scroll selects file and opens folder", `String(document.querySelector('[data-explorer-path="src/nested/second.go"]').getAttribute('aria-current')==='page' && document.querySelector('[data-folder="src/nested/"]').open)`, "true")
 		b.evaluate(`document.getElementById('tab-changes').scrollTop=0;'scroll back to first'`)
