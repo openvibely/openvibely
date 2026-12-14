@@ -786,6 +786,8 @@ func TestPublicationMatching(t *testing.T) {
 	run()
 	require.Equal(t, []string{"C123|123.456|Reply"}, mock.calls)
 	approve(email)
+	targets[2].Name = "bulletin"
+	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, targets))
 	run()
 	require.Equal(t, []string{"C123|123.456|Reply", "team@example.org|Finding|Reply"}, mock.calls)
 	stale := propose("slack", "channel", "C123", "123.456")

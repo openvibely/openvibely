@@ -34,10 +34,13 @@ func TestPublicationRevisionIgnoresTargetDefaultsAndTimestamps(t *testing.T) {
 
 func TestPublicationReviewPreservesResolvedSubject(t *testing.T) {
 	now := time.Now().UTC()
-	original := models.AlertPublication{Subject: "Reviewed", Target: models.ChannelTarget{ID: "email", TargetID: "team@example.org", Home: true, DefaultSubject: "Original", CreatedAt: now, UpdatedAt: now}}
+	original := models.AlertPublication{Subject: "Reviewed", Target: models.ChannelTarget{ID: "email", Name: "news", TargetID: "team@example.org", Home: true, DefaultSubject: "Original", CreatedAt: now, UpdatedAt: now}}
 	previous := original.Target
 	previous.CreatedAt, previous.UpdatedAt = time.Time{}, time.Time{}
+	named := previous
+	named.Home, named.DefaultSubject = false, ""
 	for name, revision := range map[string]string{
+		"named":    publicationRevisionWithTarget("body", &original, "nonce", named),
 		"current":  publicationRevision("body", &original, "nonce"),
 		"previous": publicationRevisionWithTarget("body", &original, "nonce", previous),
 		"initial":  publicationRevisionWithTarget("body", &original, "nonce", original.Target),
@@ -46,6 +49,8 @@ func TestPublicationReviewPreservesResolvedSubject(t *testing.T) {
 			reviewed := original
 			reviewed.Revision = revision
 			fresh := reviewed
+			fresh.Target.Name = "bulletin"
+			require.True(t, publicationRevisionMatches("body", &reviewed, &fresh))
 			fresh.Target.Home = false
 			require.True(t, publicationRevisionMatches("body", &reviewed, &fresh))
 			fresh.Target.DefaultSubject = "Updated"
