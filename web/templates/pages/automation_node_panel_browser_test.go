@@ -234,6 +234,11 @@ func TestBrowserFunctional_AutomationNodeSidePanel(t *testing.T) {
 }
 
 func TestBrowserFunctional_AutomationPublicationDestination(t *testing.T) {
+	t.Run("publish", func(t *testing.T) { testPublicationInboxPanel(t, false) })
+	t.Run("reconnect to implementation", func(t *testing.T) { testPublicationInboxPanel(t, true) })
+}
+
+func testPublicationInboxPanel(t *testing.T, implementation bool) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "publish-project", Name: "Publish"}
 	candidate := automationfixture.Publication()
@@ -247,6 +252,17 @@ func TestBrowserFunctional_AutomationPublicationDestination(t *testing.T) {
 	candidate, err := service.NewAutomationDraftService(nil, nil).NormalizeCandidate(candidate)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if implementation {
+		for i, node := range candidate.Nodes {
+			if node.Role == "publish_to_channel" {
+				candidate.Nodes[i] = models.AutomationDraftNode{Key: node.Key, Name: "Implementation", Type: models.AutomationNodeAgentTask, Role: "implementation", Config: map[string]any{}}
+			}
+		}
+		candidate, err = service.NewAutomationDraftService(nil, nil).NormalizeCandidate(candidate)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	page.Result.Candidate = candidate
 	page.YAML, _ = service.EncodeAutomationDraftYAML(candidate)
@@ -265,11 +281,22 @@ func TestBrowserFunctional_AutomationPublicationDestination(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/edit?project_id="+project.ID, "publication-picker", func(b *composerFocusCDP) {
 		b.waitFor("builder ready", `String(document.readyState==='complete'&&typeof document.getElementById('automation-builder')?.hasUnsavedAutomationChanges==='function')`, "true")
-		if b.evaluate(`String(document.querySelector('[data-node-key="inbox"]').textContent.includes('Model:'))`) != "false" {
+		if !implementation && b.evaluate(`String(document.querySelector('[data-node-key="inbox"]').textContent.includes('Model:'))`) != "false" {
 			t.Fatal("native publication inbox unexpectedly displays a model label")
 		}
 		b.evaluate(`document.querySelector('[data-node-key="inbox"]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));'opened'`)
 		b.waitFor("inbox inspector", `String(!!document.querySelector('[data-automation-node-detail="inbox"] [data-inspector-property="name"]'))`, "true")
+		hasPrompt := b.evaluate(`String(!!document.querySelector('[data-automation-node-detail="inbox"] [data-inspector-text="prompt"]'))`)
+		if hasPrompt != fmt.Sprint(implementation) {
+			t.Fatalf("prompt visibility = %s, want %t", hasPrompt, implementation)
+		}
+		if implementation {
+			b.click(`[data-automation-node-detail="inbox"] [data-inspector-text="prompt"]`)
+			b.evaluate(`document.querySelector('[data-inspector-editor-field="prompt"]').value='Process approved requests';'typed'`)
+			b.click(`[data-inspector-editor-form] button[type="submit"]`)
+			b.waitFor("prompt saved in draft", `JSON.parse(document.querySelector('[data-candidate-json]').value).nodes.find(n=>n.key==='inbox').config.prompt`, "Process approved requests")
+			return
+		}
 		if b.evaluate(`String(!!document.querySelector('[data-automation-node-detail="inbox"] [data-inspector-property="model_config_id"], [name="node_inbox_model_config_id"]'))`) != "false" {
 			t.Fatal("native publication inbox unexpectedly offers a model selector")
 		}

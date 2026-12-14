@@ -366,6 +366,12 @@ func (s *AutomationDraftService) NormalizeCandidate(candidate models.AutomationD
 	for i, node := range candidate.Nodes {
 		if isPublicationInbox(candidate, node) {
 			candidate.Nodes[i].Config = publicationInboxConfig(node.Config)
+		} else if node.Role == "native_inbox" && automationTargetByRole(candidate, node.Key, "implementation") != nil {
+			// The builder and form handler use the prompt key to expose agent settings.
+			// A reconnected publishing inbox may never have had one.
+			if _, present := node.Config["prompt"]; !present {
+				node.Config["prompt"] = ""
+			}
 		}
 	}
 	candidate.Assumptions = normalizeDraftMessages(candidate.Assumptions)
