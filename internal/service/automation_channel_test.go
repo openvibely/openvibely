@@ -963,6 +963,11 @@ func TestPublicationXAccountChanges(t *testing.T) {
 }
 
 func TestPublicationChainedDraftDispatch(t *testing.T) {
+	t.Run("Run button", func(t *testing.T) { testPublicationChainedDraftDispatch(t, false) })
+	t.Run("Drag to Running", func(t *testing.T) { testPublicationChainedDraftDispatch(t, true) })
+}
+
+func testPublicationChainedDraftDispatch(t *testing.T, dragToRunning bool) {
 	h := newAutomationSaveStoreHarness(t, "Publish worker")
 	ctx := context.Background()
 	project := h.project.ID
@@ -1058,9 +1063,20 @@ func TestPublicationChainedDraftDispatch(t *testing.T) {
 	worker := NewWorkerService(nil, 1, h.stores.Projects)
 	worker.SetTaskRepo(h.taskRepo)
 	tasks := NewTaskService(h.taskRepo, h.stores.Attachments, worker)
-	require.NoError(t, tasks.RunTask(ctx, childID))
+	var manual *persistence.TaskDispatchClaim
+	var ok bool
+	execID := ""
+	if dragToRunning {
+		move := persistence.ActiveLaneTaskMove{ID: childID, ExpectedCategory: models.CategoryActive, ExpectedStatus: models.StatusCompleted}
+		require.NoError(t, tasks.MoveTasksToActiveLane(ctx, project, []persistence.ActiveLaneTaskMove{move}, models.StatusRunning))
+		execID = worker.reserved[childID]
+		require.NotEmpty(t, execID)
+		manual, ok, err = h.taskRepo.ClaimReservedTaskForDispatch(ctx, childID, execID)
+	} else {
+		require.NoError(t, tasks.RunTask(ctx, childID))
+		manual, ok, err = h.taskRepo.ClaimTaskForDispatch(ctx, childID)
+	}
 	require.Len(t, worker.Submitted(), 1)
-	manual, ok, err := h.taskRepo.ClaimTaskForDispatch(ctx, childID)
 	require.NoError(t, err)
 	require.True(t, ok)
 	ac := manual.AutomationContext
@@ -1070,19 +1086,22 @@ func TestPublicationChainedDraftDispatch(t *testing.T) {
 	require.Equal(t, d.Version.ID, binding.VersionID)
 	require.Empty(t, binding.InvocationID)
 	require.Empty(t, binding.WorkItemID)
-	exec := models.Execution{TaskID: childID, Status: models.ExecRunning, PromptSent: manual.Task.Prompt}
-	require.NoError(t, h.stores.Executions.Create(ctx, &exec))
-	key := "execution:" + exec.ID
+	if !dragToRunning {
+		exec := models.Execution{TaskID: childID, Status: models.ExecRunning, PromptSent: manual.Task.Prompt}
+		require.NoError(t, h.stores.Executions.Create(ctx, &exec))
+		execID = exec.ID
+	}
+	key := "execution:" + execID
 	item, _, err := h.automationRepo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
 		Context: ac, Binding: binding, ActivityKey: key + ":run", ActivityType: "task_execution", ActivityStatus: models.AutomationActivityRunning,
-		Resources:   []models.AutomationActivityResource{{ResourceType: "task", ResourceID: childID}, {ResourceType: "execution", ResourceID: exec.ID}},
+		Resources:   []models.AutomationActivityResource{{ResourceType: "task", ResourceID: childID}, {ResourceType: "execution", ResourceID: execID}},
 		WorkItemKey: key + ":root", WorkItemKind: "task_execution", WorkItemTitle: manual.Task.Title,
 		EventKey: key + ":entered", ToNodeID: draftNode, Transition: models.AutomationTransitionEntered,
 	})
 	require.NoError(t, err)
 	require.NotNil(t, item)
 	ac.Bindings[0].WorkItemID = item.ID
-	next := withAutomationExecution(WithAutomationContext(ctx, ac), childID, exec.ID)
+	next := withAutomationExecution(WithAutomationContext(ctx, ac), childID, execID)
 	_, err = handlers["create_notification"](next, json.RawMessage(`{"type":"publication","title":"Manual draft","body":"New copy"}`))
 	require.NoError(t, err)
 	drafts, err := svc.ListByProject(ctx, project, 10)
