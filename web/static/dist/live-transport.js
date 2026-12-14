@@ -494,10 +494,10 @@
             if (frame.event === 'servers_changed') window.dispatchEvent(new CustomEvent('openvibely-servers-changed'));
             if (frame.event === 'reconcile' || frame.event === 'servers_changed') {
                 taskState.refresh();
-                // Only sent after notification loss. Renew computer subscriptions
-                // to receive authorized snapshots over this socket, not HTTP.
+                // Renew thread access after notification loss so the owner can confirm
+                // a missed deletion. Absence from the project snapshot isn't proof.
                 if (frame.event === 'reconcile') subscriptions.forEach(function (entry, id) {
-                    if (entry.command.op !== 'computer') return;
+                    if (entry.command.op !== 'computer' && !entry.command.task_only) return;
                     entry.retry.cancel();
                     send({op:'unsubscribe', id:id});
                     entry.retry.start();

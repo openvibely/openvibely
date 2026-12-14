@@ -30,6 +30,12 @@ func TestSharedTabDeletedTaskOnReconnectInChrome(t *testing.T) {
 	}
 }
 
+func TestSharedTabDeletedTaskOnReconcileInChrome(t *testing.T) {
+	for _, page := range []string{"delete-local-loss", "delete-remote-loss", "delete-local-loss-settings", "delete-remote-loss-settings"} {
+		t.Run(page, func(t *testing.T) { testSharedTabOffline(t, page) })
+	}
+}
+
 func testSharedTabOffline(t *testing.T, page string) {
 	t.Helper()
 	if testing.Short() {
@@ -132,7 +138,7 @@ func testSharedTabOffline(t *testing.T, page string) {
 	head := "<head>"
 	deleting := strings.HasPrefix(page, "delete-")
 	if deleting {
-		// Drop just the browser socket, keeping the peer connection alive.
+		// Capture the browser socket to simulate a disconnect or a missed notification.
 		head = `<head><script>window.WebSocket=class extends WebSocket {
             send(data){
                 const command=JSON.parse(data);
@@ -150,6 +156,7 @@ func testSharedTabOffline(t *testing.T, page string) {
             }};
             const text=()=>document.getElementById('task-list-groups').textContent;
             try {
+                const loss=` + strconv.FormatBool(strings.Contains(page, "-loss")) + `;
                 const settings=` + strconv.FormatBool(strings.HasSuffix(page, "-settings")) + `;
                 if(settings && location.pathname==='/tasks')throw Error('unexpected page reload');
                 if(location.pathname!=='/tasks') {
@@ -165,8 +172,21 @@ func testSharedTabOffline(t *testing.T, page string) {
                         draft.value='Draft machine';
                         draft.dispatchEvent(new Event('input',{bubbles:true}));
                     }
-                    await new Promise(resolve=>{liveSocket.addEventListener('close',resolve,{once:true});liveSocket.close()});
+                    const socket=liveSocket;
+                    if(loss){
+                        // Keep the connection and project updates, but lose the deletion event.
+                        const receive=socket.onmessage;
+                        socket.onmessage=event=>{
+                            if(JSON.parse(event.data).event!=='task_deleted')receive.call(socket,event);
+                        };
+                    }else{
+                        await new Promise(resolve=>{socket.addEventListener('close',resolve,{once:true});socket.close()});
+                    }
                     if(!(await fetch('/erase',{method:'POST'})).ok)throw Error('delete failed');
+                    if(loss){
+                        if(socket!==liveSocket || socket.readyState!==WebSocket.OPEN)throw Error('socket disconnected');
+                        socket.onmessage(new MessageEvent('message',{data:JSON.stringify({event:'reconcile'})}));
+                    }
                     if(!settings){
                         await wait(()=>location.pathname==='/tasks');
                         return; // The new document checks its project subscription.

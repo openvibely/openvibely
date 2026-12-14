@@ -130,6 +130,28 @@ assert(output === finalOutput, 'content changed across frame/navigation boundary
 assert(subscription.readyState === 2 && sockets.length === 2 && socket.readyState === 1, 'completion replaced the shared connection');
 assert(timers.size === 0, 'unexpected timer left after recovery');
 `},
+		{name: "thread_recovers_after_loss", script: `
+const socket=sockets[0];
+const project=openVibelyLive.live('project','',{});
+const thread=openVibelyLive.thread('project','task',{});
+frame(socket,{event:'ready'});
+const id=thread.command.id;
+frame(socket,{id,event:'subscribed'});
+thread.command.task_project_id='owner';
+socket.sent=[];
+frame(socket,{event:'reconcile'});
+assert(socket.sent.length===2 && socket.sent[0].op==='unsubscribe' && socket.sent[0].id===id,'wrong subscription released');
+const renewed=socket.sent[1];
+assert(renewed.id===id && renewed.task_only && renewed.task_id==='task' && renewed.task_project_id==='owner','lost thread ownership');
+frame(socket,{id,event:'subscribed'});
+let received=0;
+thread.addEventListener('file_modified',()=>received++);
+frame(socket,{id,event:'file_modified',data:'file'});
+assert(received===1 && project.readyState===1 && sockets.length===1,'thread recovery interrupted live delivery');
+thread.close();socket.sent=[];
+frame(socket,{event:'reconcile'});
+assert(!socket.sent.length,'closed thread renewed');
+`},
 		{name: "computer_recovers_after_loss_and_reconnect", script: `
 let snapshots=0;
 openVibelyLive.live('project','task',{});
