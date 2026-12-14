@@ -185,11 +185,13 @@ templ TasksContent(project *models.Project, tasks []models.Task, agents []models
 						}, delay);
 					}
 
-					function flushPendingRefresh() {
+					function flushPendingRefresh(event) {
 						if (!pendingRefresh) return;
 						if (isRefreshBlocked()) return;
 						console.log('[SSE] Flushing deferred refresh');
 						scheduleRefresh(50);
+						// A deferred board update already covers the batch that just finished.
+						if (event?.cancelable) event.preventDefault();
 					}
 
 						function handleTaskEvent(event) {
