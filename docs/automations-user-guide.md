@@ -55,7 +55,7 @@ In Graph, select `Add node`, choose a supported capability, and drag from one no
 
 For example, a weekly release summary can follow `Schedule → Create notification → Human approval → Approved Inbox → Publish to Channel → Outcome`. Connect the **approved** result to the inbox. The action uses `role: publish_to_channel` and `config: {destination: "<saved project target ID>"}`. Choose the destination in Graph after generating a workflow with Describe. Credentials stay in Channels. Duplicating the workflow copies its configuration, never its approvals.
 
-The scheduled task drafts the message and calls `create_notification` with the public text in `body`, private evidence in `message` and an optional subject in `metadata.subject`. The saved default subject or notification title supplies a missing subject. The review shows the saved text after trimming surrounding whitespace. The inbox and publication action run in Go without a model call or implementation task. A Native implementation approval can only authorize its existing implementation workflow.
+The scheduled task drafts the message and calls `create_notification` with the public text in `body`, private evidence in `message` and an optional subject in `metadata.subject`. The saved default subject or notification title supplies a missing subject. The review shows the saved text after trimming surrounding whitespace. The inbox and publication action run in Go without a model call or implementation task. You can omit `prompt` from the Approved Inbox configuration when it connects to Publish to Channel. An implementation inbox still requires a prompt. A Native implementation approval can only authorize its existing implementation workflow.
 
 ### Match individual replies
 

@@ -531,7 +531,7 @@ func (s *AutomationDraftService) ValidateCandidate(candidate models.AutomationDr
 				issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "invalid_node", Message: "Node type is not supported by the graph editor."})
 				continue
 			}
-			issues = append(issues, validateCustomAutomationNodeConfig(node)...)
+			issues = append(issues, validateCustomAutomationNodeConfig(candidate, node)...)
 			continue
 		}
 		canonical, exists := canonicalNodes[node.Key]
@@ -543,7 +543,7 @@ func (s *AutomationDraftService) ValidateCandidate(candidate models.AutomationDr
 			if !flexibleTemplate {
 				issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "unsupported_topology", Message: "Custom graph nodes can be saved only when they use supported runtime capabilities."})
 			}
-			issues = append(issues, validateCustomAutomationNodeConfig(node)...)
+			issues = append(issues, validateCustomAutomationNodeConfig(candidate, node)...)
 			continue
 		}
 		if node.Type != models.AutomationNodeType(canonical.Type) || node.Role != canonical.Role {
@@ -1241,7 +1241,11 @@ func validateCustomAutomationTopology(candidate models.AutomationDraftCandidate)
 	return issues
 }
 
-func validateCustomAutomationNodeConfig(node models.AutomationDraftNode) []models.AutomationValidationIssue {
+func isPublicationInbox(candidate models.AutomationDraftCandidate, node models.AutomationDraftNode) bool {
+	return node.Role == "native_inbox" && automationTargetByRole(candidate, node.Key, "publish_to_channel") != nil
+}
+
+func validateCustomAutomationNodeConfig(candidate models.AutomationDraftCandidate, node models.AutomationDraftNode) []models.AutomationValidationIssue {
 	allowed := map[string]bool{}
 	switch node.Type {
 	case models.AutomationNodeAgentTask:
@@ -1314,7 +1318,8 @@ func validateCustomAutomationNodeConfig(node models.AutomationDraftNode) []model
 	}
 	if node.Type == models.AutomationNodeTrigger {
 		prompt, promptOK := node.Config["prompt"].(string)
-		if !promptOK || strings.TrimSpace(prompt) == "" {
+		_, supplied := node.Config["prompt"]
+		if supplied && !promptOK || strings.TrimSpace(prompt) == "" && !isPublicationInbox(candidate, node) {
 			issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "missing_prompt", Message: "Schedule nodes require a task prompt before saving."})
 		}
 		category, categoryOK := node.Config["category"].(string)
