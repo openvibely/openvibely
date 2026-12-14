@@ -4498,10 +4498,16 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						}, 100);
 					}
 
-					function settleKanbanMove(generation, successful, xhr) {
+					function settleKanbanMove(generation, successful, xhr, liveAck) {
 						const transaction = kanbanMoveTransactions.get(generation);
 						if (!transaction) return;
 						kanbanMoveTransactions.delete(generation);
+						// The live board may already have a deferred update for this drop.
+						if (successful && liveAck) {
+							clearKanbanMoveProjection(generation, transaction.taskIDs);
+							window.dispatchEvent(new CustomEvent('kanban-refresh-unblocked'));
+							return;
+						}
 						pendingKanbanReconciliations.set(generation, {inFlight: false, timer: null, taskIDs: transaction.taskIDs.slice()});
 						if (!successful) clearKanbanMoveProjection(generation, transaction.taskIDs);
 						if (!successful && xhr && xhr.status === 400) {
@@ -4963,6 +4969,9 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						const detail = event.detail || {};
 						const source = detail.elt;
 						const xhr = detail.xhr;
+						// Acknowledgements have no afterSwap to release the interaction snapshot.
+						const liveAck = xhr?.status === 204 && detail.requestConfig?.headers?.['X-OpenVibely-Live-Board'] === '1';
+						if (liveAck && detail.target?.id === 'kanban-board') savedKanbanInteraction = null;
 						const reconciliationGeneration = source && parseInt(source.getAttribute('data-kanban-reconciliation-generation') || '', 10);
 						if (reconciliationGeneration) {
 							if (source.remove) source.remove();
@@ -4981,7 +4990,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						if (!generation) return;
 						if (source.remove) source.remove();
 						const successful = !!(detail.successful && xhr && xhr.status >= 200 && xhr.status < 300);
-						settleKanbanMove(generation, successful, xhr);
+						settleKanbanMove(generation, successful, xhr, liveAck);
 					});
 
 					// Restore surviving selections, menu focus, and scroll after authoritative board replacement.

@@ -593,9 +593,19 @@ func automationLiveBoardBrowserRunner(automationTaskID, decoyID, ordinaryID, fai
       await waitFor(() => childRow() && !chained(), 'detached child in sidebar and board');
       if (!boardBeforeDelete.isConnected) fail('delete replaced the entire board');
       if (selection.size !== 2 || !survivors.every(id => selection.has(id) && document.getElementById('task-'+id)?.classList.contains('task-selected'))) fail('selection after deletion: '+Array.from(selection));
-      const move = await fetch('/tasks/batch-category', {method:'PATCH', body:new URLSearchParams({task_ids:Array.from(selection).join(','), category:'completed', project_id:store.scope})});
-      if (!move.ok) fail('batch move: '+await move.text());
-      await waitFor(() => survivors.every(id => document.getElementById('task-'+id)?.dataset.taskCategory === 'completed'), 'remaining selected cards moved');
+      let moveStatus;
+      document.addEventListener('htmx:afterRequest', event => {
+        if (event.detail.requestConfig.path.startsWith('/tasks/batch-category')) moveStatus = event.detail.xhr.status;
+      });
+      if (!window.beginKanbanMove(Array.from(selection), {category:'completed'}, 'PATCH', '/tasks/batch-category',
+          {task_ids:survivors.join(','),category:'completed',project_id:store.scope}, 'batch move failed')) fail('batch move did not start');
+      await waitFor(() => moveStatus, 'batch move response');
+      if (moveStatus !== 204) fail('expected live batch move acknowledgement, got '+moveStatus);
+      await waitFor(() => !window.hasPendingKanbanMoves() && survivors.every(id => {
+        const card = document.getElementById('task-'+id);
+        return card?.closest('.category-drop-zone')?.dataset.category === 'completed' && !card.hasAttribute('data-kanban-move-generation');
+      }), 'remaining selected cards moved');
+      if (!boardBeforeDelete.isConnected) fail('batch move replaced the entire board');
 
       const sidebarID = survivors.find(id => id !== child);
       const sidebarRow = () => document.querySelector('[data-task-list-row="'+sidebarID+'"]');
