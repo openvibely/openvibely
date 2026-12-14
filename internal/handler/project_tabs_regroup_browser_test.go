@@ -27,7 +27,7 @@ func TestProjectTabsRegroupWhileServerModalOpen(t *testing.T) {
 	if chrome == "" {
 		t.Skip("Chrome unavailable")
 	}
-	for _, state := range []string{"open", "closed", "bulk-stop", "bulk-run"} {
+	for _, state := range []string{"open", "closed", "bulk-stop", "bulk-run", "bulk-merge-skipped"} {
 		t.Run(state, func(t *testing.T) {
 			testProjectTabsRegroup(t, chrome, state)
 		})
@@ -52,6 +52,10 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 	setup := func(task *models.Task) {
 		if state == "bulk-run" {
 			task.Category = models.CategoryBacklog
+		} else if state == "bulk-merge-skipped" {
+			task.Category = models.CategoryCompleted
+			task.Status = models.StatusCompleted
+			task.MergeStatus = models.MergeStatusMerged
 		}
 	}
 	localTask := createTask(t, h, local.ID, "Local task", setup)
@@ -138,6 +142,21 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
      if(element.dataset.projectId!==group) throw Error('column or drop zone retains old scope');
    }
    if(open) dialog.close();
+   if(location.hash==='#bulk-merge-skipped'){
+     const completed=board.querySelector('[data-kanban-category="completed"]');
+     const merge=completed.querySelector('[data-kanban-action="merge"]');
+     await waitFor(()=>!merge.disabled && completed.querySelectorAll('.card[data-task-merge="merged"]').length===2);
+     let refreshes=0;
+     document.body.addEventListener('htmx:beforeRequest',event=>{
+       if(event.detail.target===board) refreshes++;
+     });
+     merge.click();
+     await waitFor(()=>!window.kanbanBatchRunning);
+     if(!completed.querySelector('[data-kanban-progress]').textContent.includes('2 skipped')) throw Error('expected both merges to be skipped');
+     if(refreshes || !board.isConnected) throw Error('skipped merges refreshed the board');
+     await fetch('/browser-result',{method:'POST',body:'pass'});
+     return;
+   }
    const stop=location.hash==='#bulk-stop';
    const run=location.hash==='#bulk-run';
    const action=run?'run':stop?'cancel':'delete';
@@ -230,6 +249,9 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 	case outcome := <-result:
 		require.Equal(t, "pass", outcome)
 		require.Zero(t, boardRefreshes.Load(), "live regroup fetched board HTML")
+		if state == "bulk-merge-skipped" {
+			return
+		}
 		remaining, err := h.taskRepo.GetByID(t.Context(), localTask.ID)
 		require.NoError(t, err)
 		if state == "bulk-run" {
