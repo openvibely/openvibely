@@ -179,7 +179,8 @@
         const batch = { label: button.dataset.filterLabel || button.textContent.trim(), total: targets.length, done: 0, success: 0, skipped: 0, failed: 0, lines: [], running: true, stop: false };
         const batchKey = key(col);
         // Batch fetches bypass the HTMX live-board request hook.
-        const liveDelete = () => action === 'delete' && window.openVibelyTasks?.scope === project &&
+        const useLiveBoard = () => (action === 'delete' || action === 'cancel') &&
+            window.openVibelyTasks?.scope === project &&
             window.openVibelyTasks?.isLiveView?.(col.closest('#kanban-board'));
         let acknowledged = true;
         results.set(batchKey, batch); window.kanbanBatchRunning = true;
@@ -209,7 +210,7 @@
                     else {
                         if (!git && action !== 'delete') path += '/' + action;
                         const headers = { 'HX-Request': 'true', 'Content-Type': 'application/x-www-form-urlencoded' };
-                        const live = liveDelete();
+                        const live = useLiveBoard();
                         if (live) {
                             headers['HX-Target'] = 'kanban-board';
                             headers['X-OpenVibely-Live-Board'] = '1';
@@ -225,7 +226,7 @@
             batch.running = false; window.kanbanBatchRunning = false;
             window.kanbanClearSelection(); refresh();
             window.dispatchEvent(new CustomEvent('kanban-refresh-unblocked'));
-            if (currentColumn(batchKey) && window.htmx && (batch.failed || !acknowledged || !liveDelete())) refreshBoard(project);
+            if (currentColumn(batchKey) && window.htmx && (batch.failed || !acknowledged || !useLiveBoard())) refreshBoard(project);
         }
     };
     // HTMX queues overlapping requests with their target already resolved, so a refresh queued

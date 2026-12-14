@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/events"
+	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/web/static"
@@ -26,7 +27,7 @@ func TestProjectTabsRegroupWhileServerModalOpen(t *testing.T) {
 	if chrome == "" {
 		t.Skip("Chrome unavailable")
 	}
-	for _, state := range []string{"open", "closed"} {
+	for _, state := range []string{"open", "closed", "bulk-stop"} {
 		t.Run(state, func(t *testing.T) {
 			testProjectTabsRegroup(t, chrome, state)
 		})
@@ -92,21 +93,30 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
      if(element.dataset.projectId!==group) throw Error('column or drop zone retains old scope');
    }
    if(open) dialog.close();
-   const remove=board.querySelector('[data-kanban-category="active"] [data-kanban-action="delete"]');
-   await waitFor(()=>remove && !remove.disabled);
-   const deletes=[], originalFetch=window.fetch;
+   const stop=location.hash==='#bulk-stop';
+   const action=stop?'cancel':'delete';
+   const button=board.querySelector('[data-kanban-category="active"] [data-kanban-action="'+action+'"]');
+   await waitFor(()=>button && !button.disabled);
+   const statuses=[], originalFetch=window.fetch;
    window.fetch=async (...args)=>{
      const response=await originalFetch(...args);
-     if(args[1]?.method==='DELETE') deletes.push(response.status);
+     if(stop ? String(args[0]).includes('/cancel?') : args[1]?.method==='DELETE') statuses.push(response.status);
      return response;
    };
-   remove.click();
-   await waitFor(()=>document.getElementById('delete_all_tasks_confirm_modal').open);
-   window.confirmDeleteAllTasks();
+   button.click();
+   if(!stop){
+     await waitFor(()=>document.getElementById('delete_all_tasks_confirm_modal').open);
+     window.confirmDeleteAllTasks();
+   }
    await waitFor(()=>!window.kanbanBatchRunning);
-   if(deletes.join(',')!=='204,204') throw Error('bulk delete responses: '+deletes);
-   await waitFor(()=>!live.tasks.size && !board.querySelector('.card[data-task-id]'));
-   if(!board.isConnected) throw Error('bulk delete replaced the board');
+   if(statuses.join(',')!=='204,204') throw Error('bulk '+action+' responses: '+statuses);
+   if(stop){
+     await waitFor(()=>live.tasks.size===2 && Array.from(live.tasks.values()).every(t=>t.status==='cancelled') &&
+       board.querySelectorAll('.card[data-task-status="cancelled"]').length===2);
+   }else{
+     await waitFor(()=>!live.tasks.size && !board.querySelector('.card[data-task-id]'));
+   }
+   if(!board.isConnected) throw Error('bulk '+action+' replaced the board');
    await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
 })();
@@ -157,10 +167,20 @@ func testProjectTabsRegroup(t *testing.T, chrome, state string) {
 		require.Zero(t, boardRefreshes.Load(), "live regroup fetched board HTML")
 		remaining, err := h.taskRepo.GetByID(t.Context(), localTask.ID)
 		require.NoError(t, err)
-		require.Nil(t, remaining, "bulk delete missed the local task")
+		if state == "bulk-stop" {
+			require.NotNil(t, remaining)
+			require.Equal(t, models.StatusCancelled, remaining.Status)
+		} else {
+			require.Nil(t, remaining, "bulk delete missed the local task")
+		}
 		remaining, err = owner.taskRepo.GetByID(t.Context(), remoteTask.ID)
 		require.NoError(t, err)
-		require.Nil(t, remaining, "bulk delete missed the remote task")
+		if state == "bulk-stop" {
+			require.NotNil(t, remaining)
+			require.Equal(t, models.StatusCancelled, remaining.Status)
+		} else {
+			require.Nil(t, remaining, "bulk delete missed the remote task")
+		}
 	case <-time.After(50 * time.Second):
 		t.Fatal("browser timed out")
 	}
