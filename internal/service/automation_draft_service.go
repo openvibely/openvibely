@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -362,8 +363,10 @@ func (s *AutomationDraftService) NormalizeCandidate(candidate models.AutomationD
 	}
 	// Resolve the graph after trimming edge keys. Native publishing inboxes
 	// never run an agent, so imported selections must not reach the saved task.
-	for _, node := range candidate.Nodes {
+	for i, node := range candidate.Nodes {
 		if isPublicationInbox(candidate, node) {
+			node.Config = publicationInboxDefaults(node.Config)
+			candidate.Nodes[i].Config = node.Config
 			delete(node.Config, "agent_ref")
 			delete(node.Config, "model_config_id")
 		}
@@ -1253,6 +1256,14 @@ func isPublicationInbox(candidate models.AutomationDraftCandidate, node models.A
 	return node.Role == "native_inbox" && automationTargetByRole(candidate, node.Key, "publish_to_channel") != nil
 }
 
+// Use the same hidden schedule defaults during raw YAML validation and save.
+// Explicit values, including invalid ones, must still reach validation.
+func publicationInboxDefaults(config map[string]any) map[string]any {
+	out := map[string]any{"category": string(models.CategoryScheduled), "priority": 2}
+	maps.Copy(out, config)
+	return out
+}
+
 func automationNodeUsesAgent(candidate models.AutomationDraftCandidate, node models.AutomationDraftNode) bool {
 	return node.Type == models.AutomationNodeAgentTask || (node.Type == models.AutomationNodeTrigger && !isPublicationInbox(candidate, node))
 }
@@ -1329,9 +1340,13 @@ func validateCustomAutomationNodeConfig(candidate models.AutomationDraftCandidat
 		issues = append(issues, validateAutomationTaskReferenceShape(node)...)
 	}
 	if node.Type == models.AutomationNodeTrigger {
+		publishing := isPublicationInbox(candidate, node)
+		if publishing {
+			node.Config = publicationInboxDefaults(node.Config)
+		}
 		prompt, promptOK := node.Config["prompt"].(string)
 		_, supplied := node.Config["prompt"]
-		if supplied && !promptOK || strings.TrimSpace(prompt) == "" && !isPublicationInbox(candidate, node) {
+		if supplied && !promptOK || strings.TrimSpace(prompt) == "" && !publishing {
 			issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "missing_prompt", Message: "Schedule nodes require a task prompt before saving."})
 		}
 		category, categoryOK := node.Config["category"].(string)
@@ -1342,7 +1357,7 @@ func validateCustomAutomationNodeConfig(candidate models.AutomationDraftCandidat
 		if !priorityOK || priority < 1 || priority > 4 {
 			issues = append(issues, models.AutomationValidationIssue{NodeKey: node.Key, Code: "priority", Message: "Schedule task priority must be between 1 and 4."})
 		}
-		if automationNodeUsesAgent(candidate, node) {
+		if !publishing {
 			issues = append(issues, validateAutomationTaskReferenceShape(node)...)
 		}
 		issues = append(issues, validateAutomationScheduleConfig(node)...)
