@@ -72,7 +72,7 @@ func TestBrowserFunctional_AlertsTaskLinkedCardsSupportNativeKeyboardNavigationI
 			_, _ = w.Write([]byte(page))
 		case r.URL.Path == "/alerts/alert-direct/details":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			if err := AlertDetail(fullAlert).Render(context.Background(), w); err != nil {
+			if err := alertDetailForTest(fullAlert).Render(context.Background(), w); err != nil {
 				t.Errorf("render alert detail: %v", err)
 			}
 		default:
@@ -219,7 +219,7 @@ func TestBrowserFunctional_AlertsInspectCopyFeedbackInChrome(t *testing.T) {
 	}
 	for _, alert := range alerts {
 		rendered.WriteString(fmt.Sprintf(`<div id="alert-%s">`, alert.ID))
-		if err := AlertDetail(alert).Render(context.Background(), &rendered); err != nil {
+		if err := alertDetailForTest(alert).Render(context.Background(), &rendered); err != nil {
 			t.Fatalf("render alert detail: %v", err)
 		}
 		rendered.WriteString(`</div>`)
@@ -520,7 +520,7 @@ window.addEventListener('DOMContentLoaded', function() {
 		case r.URL.Path == "/alerts/markdown-detail-1/details" && r.Method == http.MethodGet:
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			var detail bytes.Buffer
-			if err := AlertDetail(fullAlert).Render(context.Background(), &detail); err != nil {
+			if err := alertDetailForTest(fullAlert).Render(context.Background(), &detail); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -528,7 +528,7 @@ window.addEventListener('DOMContentLoaded', function() {
 		case r.URL.Path == "/alerts/empty-detail-1/details" && r.Method == http.MethodGet:
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			var detail bytes.Buffer
-			if err := AlertDetail(models.Alert{ID: emptyAlert.ID, ProjectID: projectID, Title: emptyAlert.Title, Message: emptyAlert.Message}).Render(context.Background(), &detail); err != nil {
+			if err := alertDetailForTest(models.Alert{ID: emptyAlert.ID, ProjectID: projectID, Title: emptyAlert.Title, Message: emptyAlert.Message}).Render(context.Background(), &detail); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -1206,4 +1206,143 @@ func TestBrowserFunctional_AlertsLiveRefreshAndSingleDeletePreserveViewportInChr
 		stderr, _ := os.ReadFile(stderrPath)
 		t.Fatalf("Alerts browser regression failed: %s\n%s", outcome, strings.TrimSpace(string(stderr)))
 	}
+}
+
+func TestBrowserFunctional_PublicationReview(t *testing.T) {
+	for _, decision := range []models.AlertDecisionState{models.AlertDecisionPending, models.AlertDecisionApproved} {
+		t.Run(string(decision), func(t *testing.T) { testPublicationReview(t, decision) })
+	}
+}
+
+func testPublicationReview(t *testing.T, decision models.AlertDecisionState) {
+	t.Helper()
+	chrome := chatNavigationChromePath(t)
+	draft := models.Alert{ProjectID: "project", ID: "review", Title: "Review", Message: "Private evidence", Body: "Public <strong>copy</strong>\nsecond line", DecisionState: decision, ProcessingState: models.AlertProcessingUnclaimed, Publication: &models.AlertPublication{Target: models.ChannelTarget{Platform: "email", TargetID: "team@example.org"}, Subject: "Exact subject", Account: "test account", Revision: "original", AutomationName: "Creator"}}
+	renderList := func(w http.ResponseWriter, r *http.Request) {
+		if err := Alerts(nil, "project", []models.AlertSummary{{ID: "review", ProjectID: "project", Title: "Review", DecisionState: decision, ProcessingState: models.AlertProcessingUnclaimed, IsPublication: true}}, 1).Render(r.Context(), w); err != nil {
+			t.Error(err)
+		}
+	}
+	posted := make(chan string, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		switch r.URL.Path {
+		case "/alerts":
+			renderList(w, r)
+		case "/alerts/review/details":
+			if err := alertDetailForTest(draft).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+		case "/alerts/review/approve":
+			posted <- r.FormValue("publication_action") + "|" + r.FormValue("publication_revision") + "|" + r.FormValue("body") + "|" + r.FormValue("subject")
+			renderList(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/alerts?project_id=project", "publication-review", func(b *composerFocusCDP) {
+		b.waitFor("alerts", `String(!!document.querySelector('[data-alert-id=review] details'))`, "true")
+		b.click(`[data-alert-id=review] details summary`)
+		b.waitFor("review details", `document.querySelector('[data-alert-detail-loaded] pre')?.textContent || ''`, draft.Body)
+		for _, width := range []int{1280, 375} {
+			b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": 860, "mobile": width < 500, "deviceScaleFactor": 1}, nil)
+			b.waitFor("publication width", `String(document.querySelector('[data-alert-detail-loaded]').getBoundingClientRect().right<=window.innerWidth && document.querySelector('[data-alert-detail-loaded]').scrollWidth<=document.querySelector('[data-alert-detail-loaded]').clientWidth+1)`, "true")
+		}
+		b.evaluate(`window.liveRequests=0;
+            document.body.addEventListener('htmx:beforeSend',e=>{if(e.detail.target.id==='alerts-live-results'){window.liveRequests++;window.liveTarget=e.detail.target}});'ready'`)
+		openEditor := func() {
+			if decision == models.AlertDecisionApproved {
+				// Open in the same JS turn as the refresh request, before its response can swap the list.
+				b.evaluate(`document.body.addEventListener('htmx:afterRequest',()=>window.refreshFinished=true,{once:true});
+                    htmx.trigger(document.body,'alertUpdate'); document.querySelector('[data-alert-detail-loaded] details summary').click();'opened'`)
+				b.waitFor("in-flight request completed", `String(window.refreshFinished && window.liveRequests===1 && window.liveTarget.isConnected)`, "true")
+				b.evaluate(`window.liveRequests=0;'reset'`)
+			} else {
+				b.click(`[data-alert-detail-loaded] details summary`)
+			}
+			b.evaluate(`document.querySelector('[name=body]').value='replacement'`)
+			b.evaluate(`document.querySelector('[name=subject]').value='Updated subject'`)
+			b.evaluate(`htmx.trigger(document.body,'alertUpdate');htmx.trigger(document.body,'alertUpdate');'sent'`)
+			if got := b.evaluate(`String(window.liveRequests)`); got != "0" {
+				t.Fatalf("live refresh during edit: %s", got)
+			}
+		}
+		openEditor()
+		if decision == models.AlertDecisionPending {
+			b.waitFor("approval disabled while editing", `String(document.querySelector('[value=approve]').disabled)`, "true")
+			b.click(`[data-alert-detail-loaded] details summary`)
+			b.waitFor("refresh after close", `String(window.liveRequests===1 && !window.liveTarget.isConnected && !document.querySelector('[data-alert-detail-loaded]'))`, "true")
+			b.click(`[data-alert-id=review] details summary`)
+			b.waitFor("reloaded details", `document.querySelector('[data-alert-detail-loaded] pre')?.textContent || ''`, draft.Body)
+			b.evaluate(`window.liveRequests=0;'reset'`)
+			openEditor()
+			b.click(`[data-alert-detail-loaded] details button[type=submit]`)
+		} else {
+			b.click(`[data-alert-detail-loaded] input[name=subject]`)
+			for _, event := range []string{"keyDown", "keyUp"} {
+				b.call("Input.dispatchKeyEvent", map[string]any{"type": event, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"}, nil)
+			}
+		}
+		select {
+		case got := <-posted:
+			if got != "edit|original|replacement|Updated subject" {
+				t.Fatalf("wrong edit %q", got)
+			}
+		case <-time.After(4 * time.Second):
+			t.Fatal("missing edit request")
+		}
+		b.waitFor("one deferred refresh after save", `String(window.liveRequests===1 && !window.liveTarget.isConnected)`, "true")
+	})
+}
+
+func TestBrowserFunctional_PublicationManualResponse(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	a := models.Alert{ProjectID: "project", ID: "manual", Title: "Finding", Body: "<b>Exact reply</b> ✓", DecisionState: models.AlertDecisionNotRequired, ProcessingState: models.AlertProcessingNotApplicable, Metadata: map[string]any{models.AlertManualResponseKey: true, "original_url": "javascript:alert(1)"}}
+	var buf bytes.Buffer
+	if err := alertDetailForTest(a).Render(context.Background(), &buf); err != nil || strings.Contains(buf.String(), "Open Original") {
+		t.Fatal("unsafe source link", err)
+	}
+	a.Metadata["original_url"] = "https://example.org/thread"
+	dismissed := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		switch r.URL.Path {
+		case "/alerts":
+			if err := Alerts(nil, "project", []models.AlertSummary{{ID: a.ID, ProjectID: a.ProjectID, Title: a.Title, DecisionState: a.DecisionState, ProcessingState: a.ProcessingState}}, 1).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+		case "/alerts/manual/details":
+			if err := alertDetailForTest(a).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+		case "/alerts/manual/dismiss":
+			dismissed <- struct{}{}
+			w.WriteHeader(204)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/alerts?project_id=project", "manual-response", func(b *composerFocusCDP) {
+		b.waitFor("finding", `String(!!document.querySelector('[data-alert-id=manual] details'))`, "true")
+		b.click(`[data-alert-id=manual] summary`)
+		b.waitFor("original", `document.querySelector('[data-alert-detail-loaded] a')?.href||''`, "https://example.org/thread")
+		b.waitFor("no approval", `String(!document.querySelector('[data-alert-id=manual] [hx-post*="/approve"]'))`, "true")
+		b.evaluate(`Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}}});'ready'`)
+		b.click(`[data-alert-copy]`)
+		b.waitFor("copied", `window.copied||''`, a.Body)
+		b.click(`[hx-post*="/dismiss"]`)
+		select {
+		case <-dismissed:
+		case <-time.After(4 * time.Second):
+			t.Fatal("missing dismiss")
+		}
+	})
 }

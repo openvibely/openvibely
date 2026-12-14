@@ -123,7 +123,7 @@ func TestAutomationDescriptionPromptExposesOnlyExecutableCustomCapabilities(t *t
 		var exposed map[string]any
 		require.NoError(t, json.Unmarshal([]byte(prompt[start:start+end]), &exposed))
 		require.Equal(t, []any{"action", "agent_task", "human_gate", "outcome", "trigger"}, exposed["supported_node_types"])
-		require.Equal(t, []any{"completed", "create_github_issue", "create_notification", "fixed_schedule", "github_assignment", "github_inbox", "implementation", "native_approval", "native_inbox", "open_pull_request", "pull_request_review", "task"}, exposed["supported_roles"])
+		require.Equal(t, []any{"completed", "create_github_issue", "create_notification", "fixed_schedule", "github_assignment", "github_inbox", "implementation", "native_approval", "native_inbox", "open_pull_request", "pull_request_review", "publish_to_channel", "task"}, exposed["supported_roles"])
 		require.NotContains(t, exposed, "skills")
 		require.NotContains(t, exposed, "source_files")
 		require.NotContains(t, exposed, "reusable_resources")

@@ -3153,6 +3153,7 @@ func (r *AutomationRepo) ListExecutionProjectionRepairs(ctx context.Context, lim
 			JOIN automation_versions v ON v.id = a.version_id AND v.automation_id = a.automation_id AND v.project_id = a.project_id
 			JOIN automation_nodes n ON n.id = a.node_id AND n.version_id = a.version_id AND n.automation_id = a.automation_id AND n.project_id = a.project_id
 			WHERE a.activity_type IN ('task_execution','thread_input_execution')
+				AND NOT (e.status = 'queued' AND a.status = 'pending')
 				AND (a.status <> e.status OR (e.status IN ('completed','failed','cancelled') AND a.completed_at IS NULL)
 					OR (e.status IN ('completed','failed','cancelled') AND a.work_item_id IS NOT NULL AND EXISTS (
 						SELECT 1 FROM automation_work_item_positions p WHERE p.work_item_id = a.work_item_id AND p.node_id = a.node_id)
@@ -3519,7 +3520,11 @@ func contextForTaskWithExecutor(ctx context.Context, exec sqlExecutor, projectID
 }
 
 func (r *AutomationRepo) ContextForExecution(ctx context.Context, projectID, executionID string) (models.AutomationContext, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT DISTINCT a.automation_id, a.version_id, COALESCE(a.invocation_id, ''),
+	return contextForExecutionWithExecutor(ctx, r.db, projectID, executionID)
+}
+
+func contextForExecutionWithExecutor(ctx context.Context, exec sqlExecutor, projectID, executionID string) (models.AutomationContext, error) {
+	rows, err := exec.QueryContext(ctx, `SELECT DISTINCT a.automation_id, a.version_id, COALESCE(a.invocation_id, ''),
 		COALESCE((SELECT p.node_id FROM automation_work_item_positions p
 			WHERE p.work_item_id = a.work_item_id ORDER BY p.entered_at, p.node_id LIMIT 1), a.node_id),
 		COALESCE(a.work_item_id, '')

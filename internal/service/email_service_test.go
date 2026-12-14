@@ -2419,9 +2419,11 @@ func TestEmailService_SendOutboundMessage_ValidationAndMissingConfig(t *testing.
 	invalid := svc.SendOutboundMessage(context.Background(), "not-an-email", "Subject", "body")
 	require.False(t, invalid.OK)
 	require.Contains(t, invalid.Error, "invalid email recipient")
+	require.True(t, invalid.SafeToRetry)
 	missing := svc.SendOutboundMessage(context.Background(), "person@example.com", "Subject", "body")
 	require.False(t, missing.OK)
 	require.Contains(t, missing.Error, "email channel is not fully configured")
+	require.True(t, missing.SafeToRetry)
 }
 
 func BenchmarkEmailServiceSettingsBurst(b *testing.B) {
