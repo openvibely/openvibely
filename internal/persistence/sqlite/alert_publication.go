@@ -191,10 +191,10 @@ func loadPublicationAccount(ctx context.Context, c sqlExecutor, p *models.AlertP
 }
 
 func publicationRevision(body string, p *models.AlertPublication, nonce string) string {
-	// The recipient and subject are already resolved. Keep routing defaults
-	// and database timestamps in the audit snapshot only.
+	// The recipient and subject are already resolved. Keep the name, routing
+	// defaults and database timestamps in the audit snapshot only.
 	target := p.Target
-	target.Home, target.DefaultSubject = false, ""
+	target.Name, target.Home, target.DefaultSubject = "", false, ""
 	target.CreatedAt, target.UpdatedAt = time.Time{}, time.Time{}
 	return publicationRevisionWithTarget(body, p, nonce, target)
 }
@@ -222,11 +222,14 @@ func publicationRevisionMatches(body string, p, fresh *models.AlertPublication) 
 	if reviewed == p.Revision {
 		return true
 	}
-	// Verify older revisions against the original snapshot. Both older
-	// formats included defaults, and the first also included timestamps.
+	// Verify older revisions against the original snapshot. Older formats
+	// included the name, and some also included defaults or timestamps.
 	legacy := p.Target
 	legacy.CreatedAt, legacy.UpdatedAt = time.Time{}, time.Time{}
-	return publicationRevisionWithTarget(body, p, nonce, legacy) == p.Revision ||
+	named := legacy
+	named.Home, named.DefaultSubject = false, ""
+	return publicationRevisionWithTarget(body, p, nonce, named) == p.Revision ||
+		publicationRevisionWithTarget(body, p, nonce, legacy) == p.Revision ||
 		publicationRevisionWithTarget(body, p, nonce, p.Target) == p.Revision
 }
 
