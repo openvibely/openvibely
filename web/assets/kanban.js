@@ -179,7 +179,7 @@
         const batch = { label: button.dataset.filterLabel || button.textContent.trim(), total: targets.length, done: 0, success: 0, skipped: 0, failed: 0, lines: [], running: true, stop: false };
         const batchKey = key(col);
         // Batch fetches bypass the HTMX live-board request hook.
-        const useLiveBoard = () => (action === 'delete' || action === 'cancel') &&
+        const useLiveBoard = () => ['delete', 'cancel', 'run'].includes(action) &&
             window.openVibelyTasks?.scope === project &&
             window.openVibelyTasks?.isLiveView?.(col.closest('#kanban-board'));
         let acknowledged = true;
