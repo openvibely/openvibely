@@ -731,6 +731,7 @@ var paramNames = map[string]map[string][]string{
 		"ListTasksForDiscovery":                            {"projectID", "filter"},
 		"ListWithSchedulesByProject":                       {"projectID"},
 		"ListWithWorktrees":                                {},
+		"MissingFromProject":                               {"projectID", "candidateID"},
 		"ModelEffort":                                      {"taskID", "agent"},
 		"ModelServiceTier":                                 {"taskID", "agent"},
 		"MoveCancelledToBacklogIfStillCancelled":           {"id"},
@@ -5408,6 +5409,13 @@ func (s *TaskStore) ListWithWorktrees(ctx context.Context) (r0 []models.Task, r1
 		return
 	}
 	return s.local.ListWithWorktrees(ctx)
+}
+
+func (s *TaskStore) MissingFromProject(ctx context.Context, a1 string, a2 string) (r0 bool, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "MissingFromProject", []any{a1, a2}, func() []any { r0, r1 = s.local.MissingFromProject(ctx, a1, a2); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.MissingFromProject(ctx, a1, a2)
 }
 
 func (s *TaskStore) ModelEffort(ctx context.Context, a1 string, a2 models.LLMConfig) (r0 string, r1 error) {

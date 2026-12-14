@@ -683,6 +683,7 @@ type TaskStore interface {
 	GetByProjectAndTitle(ctx context.Context, projectID string, title string) (*models.Task, error)
 	GetDetailActionMetadata(ctx context.Context, id string) (*models.TaskDetailActionMetadata, error)
 	GetTaskForSwarmInspection(ctx context.Context, projectID string, taskID string, title string) (*models.Task, error)
+	MissingFromProject(ctx context.Context, projectID, candidateID string) (bool, error)
 	GetThreadRenderMetadata(ctx context.Context, id string) (*models.Task, error)
 	HasNonTerminalDescendants(ctx context.Context, parentID string) (bool, error)
 	HasPendingAutomationDispatch(ctx context.Context, taskID string) (bool, error)

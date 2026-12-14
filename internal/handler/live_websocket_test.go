@@ -657,3 +657,46 @@ func TestLiveWebSocketProviderCatalogChanges(t *testing.T) {
 		require.Equal(t, revision, client.next(t, "", "provider_models_updated").Data)
 	}
 }
+
+func TestLiveWebSocketMissingTaskOnReconnect(t *testing.T) {
+	tc, server := liveTestServer(t)
+	project := createProject(t, tc.handler, "Reconnect")
+	task := createTask(t, tc.handler, project.ID, "Open thread")
+	cmd := liveCommand{Op: "live", ID: "thread", ProjectID: project.ID, TaskID: task.ID, TaskState: true}
+	first := dialLive(t, server.URL)
+	first.send(t, cmd)
+	first.next(t, cmd.ID, "subscribed")
+	first.conn.CloseNow()
+	cmd.TaskProjectID = project.ID
+	require.False(t, tc.handler.missingLiveTask(t.Context(), cmd))
+	require.NoError(t, tc.stores.Tasks.Delete(t.Context(), task.ID))
+	second := dialLive(t, server.URL)
+	second.send(t, cmd)
+	require.Equal(t, "task_not_found", second.next(t, cmd.ID, "error").Data)
+	cmd.ProjectID = models.AllProjectsID
+	second.send(t, cmd)
+	require.Equal(t, "task_not_found", second.next(t, cmd.ID, "error").Data)
+	cmd.ProjectID = "default"
+	second.send(t, cmd)
+	require.Equal(t, "subscription denied", second.next(t, cmd.ID, "error").Data)
+	cmd.ProjectID = project.ID
+	cmd.TaskProjectID = ""
+	second.send(t, cmd)
+	require.Equal(t, "subscription denied", second.next(t, cmd.ID, "error").Data)
+	cmd.TaskID = ""
+	second.send(t, cmd)
+	second.next(t, cmd.ID, "subscribed")
+}
+
+func TestMissingLiveTaskRequiresProjectAccess(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	tc.handler.SetProjectAccessService(service.NewProjectAccessService(tc.stores.ProjectAccess))
+	project := createProject(t, tc.handler, "Restricted")
+	cmd := liveCommand{Op: "live", TaskState: true, ProjectID: project.ID, TaskProjectID: project.ID, TaskID: "missing"}
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID})
+	require.True(t, tc.handler.missingLiveTask(ctx, cmd))
+	require.False(t, tc.handler.missingLiveTask(models.WithPrincipal(ctx, models.Principal{UserID: "unknown"}), cmd))
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	require.False(t, tc.handler.missingLiveTask(cancelled, cmd))
+}
