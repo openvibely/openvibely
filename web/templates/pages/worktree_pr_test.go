@@ -467,8 +467,11 @@ func TestTaskChangesWorktreeContent_ToolbarActionOrder(t *testing.T) {
 			t.Fatalf("unexpected toolbar chrome: %s", unwanted)
 		}
 	}
-	if !strings.Contains(out, `class="btn join-item btn-primary btn-sm" data-changes-primary`) {
-		t.Fatal("split primary action should retain its accent color")
+	if !strings.Contains(out, `class="btn join-item ov-changes-action-btn btn-sm" data-changes-primary`) {
+		t.Fatal("split primary action should use the monochrome Changes toolbar action class")
+	}
+	if strings.Contains(out, `btn-primary btn-sm" data-changes-primary`) {
+		t.Fatal("split primary action should not use violet btn-primary")
 	}
 	buf.Reset()
 	if err := TaskChangesWorktreeContent("", task, nil, nil, nil, false, false).Render(context.Background(), &buf); err != nil {
