@@ -829,6 +829,7 @@ func TestBrowserFunctional_ServerSettingsRegroup(t *testing.T) {
 		b.waitFor("tabs ready", `String(!!window.openVibelyProjectTabsRender)`, "true")
 		b.evaluate(`openServerModal();document.getElementById('server_password').value='keep me';window.dispatchEvent(new Event('openvibely-servers-changed')); 'sent'`)
 		b.waitFor("catalog loaded", `String(!!window.openVibelySharedProjects['__repo_1234567890abcdef'])`, "true")
+		b.waitFor("plugin sidebar grouped", `document.getElementById('plugin-pages-nav').dataset.pluginProject`, group.ID)
 		b.waitFor("settings sidebar grouped", `String(document.getElementById('project-selector').value==='__repo_1234567890abcdef' && document.getElementById('task-list-groups').getAttribute('hx-get')==='/tasks/sidebar?project_id=__repo_1234567890abcdef' && location.pathname==='/servers')`, "true")
 		b.waitFor("modal and return scope preserved", `String(document.getElementById('server_modal').open && document.getElementById('server_password').value==='keep me' && Array.from(document.querySelectorAll('[data-settings-back]')).every(x=>x.getAttribute('href')==='/tasks?project_id=__repo_1234567890abcdef'))`, "true")
 		t.Log("state:", b.evaluate(`JSON.stringify({tabs:Array.from(document.querySelectorAll('[data-project-tab]')).map(x=>x.dataset.projectTab),selection:document.getElementById('project-selector').value,list:document.getElementById('task-list-groups').getAttribute('hx-get'),url:location.pathname+location.search})`))
@@ -1011,6 +1012,7 @@ func TestBrowserFunctional_AnalyticsScopePreservesInflightPreview(t *testing.T) 
 func TestBrowserFunctional_AllProjectsPluginNavServerChanges(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	projects := []models.Project{{ID: "local", Name: "Local"}}
+	const remoteID = "r-1234567890abcdef-one"
 	var connected atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -1018,20 +1020,23 @@ func TestBrowserFunctional_AllProjectsPluginNavServerChanges(t *testing.T) {
 		}
 		ctx := r.Context()
 		w.Header().Set("Content-Type", "text/html")
+		if connected.Load() {
+			ctx = layout.WithRemoteServers(ctx, []layout.RemoteServer{{ID: "1234567890abcdef", Name: "Remote", Projects: []layout.RemoteProject{{ID: remoteID, Name: "One"}}}})
+		}
 		switch r.URL.Path {
 		case "/tasks":
-			_ = layout.Base("Tasks", projects, models.AllProjectsID).Render(ctx, w)
+			_ = layout.Base("Tasks", projects, r.URL.Query().Get("project_id")).Render(ctx, w)
 		case "/ui/project-catalog":
-			if connected.Load() {
-				ctx = layout.WithRemoteServers(ctx, []layout.RemoteServer{{ID: "1234567890abcdef", Name: "Remote", Projects: []layout.RemoteProject{{ID: "r-1234567890abcdef-one", Name: "One"}}}})
-			}
-			_ = layout.ProjectCatalog(projects, models.AllProjectsID).Render(ctx, w)
+			_ = layout.ProjectCatalog(projects, r.URL.Query().Get("current")).Render(ctx, w)
 		case "/plugin-pages/nav":
-			if r.URL.Query().Get("project_id") != models.AllProjectsID {
+			scope := r.URL.Query().Get("project_id")
+			if scope != "local" && scope != remoteID && scope != models.AllProjectsID {
 				t.Errorf("unexpected sidebar scope: %s", r.URL)
 			}
-			fmt.Fprint(w, `<li id="local-page">Local</li>`)
-			if connected.Load() {
+			if scope != remoteID {
+				fmt.Fprint(w, `<li id="local-page">Local</li>`)
+			}
+			if scope != "local" && connected.Load() {
 				fmt.Fprint(w, `<li id="remote-page">Remote</li>`)
 			}
 		default:
@@ -1052,5 +1057,26 @@ func TestBrowserFunctional_AllProjectsPluginNavServerChanges(t *testing.T) {
 			b.waitFor("sidebar reflects connected servers", `document.getElementById('plugin-pages-nav')?.textContent.trim() || ''`, want)
 			b.waitFor("workspace preserved", `String(location.search==='?project_id=__all_projects__' && document.getElementById('draft')?.value==='keep me')`, "true")
 		}
+	})
+
+	connected.Store(true)
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id=local", "plugin-local-unchanged", func(b *composerFocusCDP) {
+		b.waitFor("initial sidebar", `document.getElementById('plugin-pages-nav')?.textContent.trim() || ''`, "Local")
+		b.evaluate(`window.catalogUpdates=0;window.navRequests=0;window.addEventListener('openvibely-project-catalog-updated',()=>window.catalogUpdates++);document.getElementById('plugin-pages-nav').addEventListener('htmx:beforeRequest',()=>window.navRequests++);'ready'`)
+		for i, event := range []string{"live-transport-connected", "openvibely-servers-changed"} {
+			connected.Store(i == 0)
+			b.evaluate(`window.dispatchEvent(new Event('` + event + `'));'sent'`)
+			b.waitFor("catalog refreshed", `String(window.catalogUpdates)`, fmt.Sprint(i+1))
+		}
+		if got := b.evaluate(`String(window.navRequests)`); got != "0" {
+			t.Errorf("unchanged local sidebar made %s extra requests", got)
+		}
+	})
+	connected.Store(true)
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks?project_id="+remoteID, "plugin-remote-changes", func(b *composerFocusCDP) {
+		b.waitFor("remote sidebar", `document.getElementById('plugin-pages-nav')?.textContent.trim() || ''`, "Remote")
+		connected.Store(false)
+		b.evaluate(`window.dispatchEvent(new Event('openvibely-servers-changed'));'sent'`)
+		b.waitFor("offline sidebar cleared", `String(document.getElementById('plugin-pages-nav')?.childElementCount)`, "0")
 	})
 }
