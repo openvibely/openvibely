@@ -105,6 +105,9 @@ func parseTaskAttachmentForm(c echo.Context, logScope string) (*multipart.Form, 
 			// Only the "files" field is persisted by task attachment handlers, so only it is counted.
 			if len(form.File["files"]) > maxTaskAttachmentFilesPerRequest {
 				_ = form.RemoveAll()
+				if isHTMX(c) {
+					setHTMXToast(c, fmt.Sprintf("You can upload up to %d files at a time.", maxTaskAttachmentFilesPerRequest), "failed")
+				}
 				return nil, echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("maximum %d files per upload", maxTaskAttachmentFilesPerRequest))
 			}
 			for _, files := range form.File {
