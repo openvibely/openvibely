@@ -26,6 +26,9 @@ func TestPublicationCustomYAML(t *testing.T) {
 	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, h.project.ID, []models.ChannelTarget{target}))
 	s.SetPublicationTargets(h.stores.ChannelTargets)
 	publicationTargetForTask(c, "draft").Config["destination"] = target.ID
+	inbox, ok := findDraftNode(c, "inbox")
+	require.True(t, ok)
+	delete(inbox.Config, "prompt")
 	doc, err := EncodeAutomationDraftYAML(c)
 	require.NoError(t, err)
 	c, err = DecodeAutomationDraftYAML([]byte(doc))
@@ -43,6 +46,24 @@ func TestPublicationCustomYAML(t *testing.T) {
 	duplicate := save(reopened.Candidate)
 	require.NotEqual(t, original.Automation.ID, duplicate.Automation.ID)
 	require.NotEqual(t, automationResourceID(t, original, "schedule", "task"), automationResourceID(t, duplicate, "schedule", "task"))
+}
+
+func TestPublicationInboxPromptRequirement(t *testing.T) {
+	s := NewAutomationDraftService(nil, NewAutomationAdapterRegistry())
+	c := scheduledPublication()
+	publicationTargetForTask(c, "schedule").Config["destination_mode"] = "matching"
+	impl := customNativeMailboxCandidate("Implementation")
+	c.Nodes = append(c.Nodes, impl.Nodes...)
+	c.Edges = append(c.Edges, impl.Edges...)
+	for _, n := range c.Nodes {
+		if n.Role == "native_inbox" {
+			n.Config["prompt"] = " "
+		}
+	}
+	issues := s.ValidateCandidate(c)
+	require.Len(t, issues, 1)
+	require.Equal(t, "custom_approved_inbox", issues[0].NodeKey)
+	require.Equal(t, "missing_prompt", issues[0].Code)
 }
 
 type publicationMock struct {
