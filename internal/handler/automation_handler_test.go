@@ -4323,7 +4323,15 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 	current, err := tc.handler.alertSvc.GetByID(ctx, project.ID, a.ID)
 	require.NoError(t, err)
 	require.Equal(t, "Reviewed", current.Body)
+	reviewHTML := func() string {
+		rec := tc.HTMX().Get("/alerts/" + a.ID + "/details?project_id=" + project.ID).Execute()
+		require.Equal(t, http.StatusOK, rec.Code)
+		return rec.Body.String()
+	}
+	require.Contains(t, reviewHTML(), `value="regenerate"`)
 	require.Equal(t, http.StatusOK, post("approve", current.Publication.Revision))
+	require.NotContains(t, reviewHTML(), `value="regenerate"`)
+	require.Equal(t, http.StatusConflict, post("regenerate", current.Publication.Revision))
 	approved, err := tc.handler.alertSvc.GetByID(ctx, project.ID, a.ID)
 	require.NoError(t, err)
 	require.Equal(t, models.AlertDecisionApproved, approved.DecisionState)
@@ -4338,10 +4346,9 @@ func testPublicationReviewLifecycle(t *testing.T, change string) {
 	require.NotNil(t, claimed)
 	require.NoError(t, store.FinishPublication(ctx, project.ID, a.ID, claimed.Claimant, "", "Channel unavailable", true))
 	detail := func() string {
-		rec := tc.HTMX().Get("/alerts/" + a.ID + "/details?project_id=" + project.ID).Execute()
-		require.Equal(t, http.StatusOK, rec.Code)
-		require.Contains(t, rec.Body.String(), "Channel unavailable")
-		return rec.Body.String()
+		html := reviewHTML()
+		require.Contains(t, html, "Channel unavailable")
+		return html
 	}
 	require.Contains(t, detail(), `value="retry"`)
 	switch change {

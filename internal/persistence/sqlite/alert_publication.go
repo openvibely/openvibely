@@ -286,7 +286,7 @@ func (r *AlertRepo) ReviewPublication(ctx context.Context, project, id, revision
 			}
 			// Continue to review in this transaction. No queued state is visible to the inbox.
 		}
-		if a.ProcessingState == models.AlertProcessingUnclaimed && a.DecisionState == models.AlertDecisionApproved && op != "approve" {
+		if a.ProcessingState == models.AlertProcessingUnclaimed && a.DecisionState == models.AlertDecisionApproved && (op == "edit" || op == "reject") {
 			if err := returnPublicationForReview(ctx, c, a); err != nil {
 				return err
 			}

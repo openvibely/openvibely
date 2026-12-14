@@ -841,7 +841,7 @@ templ publicationReview(alert models.Alert, p models.AlertPublication, state Car
 						<button name="publication_action" value="approve" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-success btn-sm">Approve publication</button>
 					}
 					<button name="publication_action" value="reject" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-error btn-outline btn-sm">Reject</button>
-					if alert.SourceTaskID != nil {
+					if alert.DecisionState == models.AlertDecisionPending && alert.SourceTaskID != nil {
 						<button name="publication_action" value="regenerate" class="max-w-full h-auto whitespace-normal break-words py-2 btn btn-outline btn-sm">Regenerate</button>
 					}
 				} else if canRecover && contentError == "" {

@@ -552,7 +552,7 @@ func TestPublicationGenerationAndToolBoundaries(t *testing.T) {
 }
 
 func TestPublicationTaskRegeneration(t *testing.T) {
-	for _, scenario := range []string{"queue failure", "approved queue failure", "success", "success with prior execution"} {
+	for _, scenario := range []string{"queue failure", "approved", "success", "success with prior execution"} {
 		t.Run(scenario, func(t *testing.T) {
 			success := strings.HasPrefix(scenario, "success")
 			h := newAutomationSaveStoreHarness(t, "Regenerate draft")
@@ -591,14 +591,14 @@ func TestPublicationTaskRegeneration(t *testing.T) {
 			a, err := alerts.CreateActionable(src, &models.Alert{ProjectID: project, SourceTaskID: &id, Title: "Draft", Body: "original"})
 			require.NoError(t, err)
 			rev := a.Publication.Revision
-			if scenario == "approved queue failure" || scenario == "success with prior execution" {
+			if scenario == "approved" {
 				require.NoError(t, alerts.ReviewPublication(ctx, project, a.ID, rev, "approve", "", ""))
 			}
 			before, err := alerts.GetByID(ctx, project, a.ID)
 			require.NoError(t, err)
 			task, err := h.taskRepo.GetByID(ctx, id)
 			require.NoError(t, err)
-			if !success {
+			if scenario == "queue failure" {
 				require.NoError(t, h.stores.Fixtures.FailExecutionCreation(ctx))
 			}
 			regen := func() error { return tasks.RegeneratePublication(ctx, alerts, a, rev) }
@@ -607,6 +607,8 @@ func TestPublicationTaskRegeneration(t *testing.T) {
 			if success {
 				require.NoError(t, err)
 				require.Error(t, regen())
+			} else if scenario == "approved" {
+				require.Error(t, err)
 			} else {
 				require.ErrorContains(t, err, "forced execution create failure")
 			}
