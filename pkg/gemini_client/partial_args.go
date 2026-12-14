@@ -97,6 +97,7 @@ func (a *callAssembler) add(result *turnResult, part Part) error {
 		if _, ok := pending.args.(map[string]any); !ok {
 			return fmt.Errorf("Gemini tool arguments must be an object")
 		}
+		pending.args = materializeArgument(pending.args)
 		raw, err := json.Marshal(pending.args)
 		if err != nil {
 			return err
@@ -163,15 +164,48 @@ func argumentPath(path string) ([]any, error) {
 	return out, nil
 }
 
+// argumentString is private to a pending call's argument tree. Keep builders
+// behind pointers: a nonempty strings.Builder must never be copied. Replacing a
+// value (including through Args unmarshaling) drops its old buffer naturally.
+// The assembler is turn-local, so abandoned calls release their trees on exit.
+// No fragment converts the accumulated prefix back into a string.
+type argumentString struct{ strings.Builder }
+
+func materializeArgument(value any) any {
+	switch v := value.(type) {
+	case *argumentString:
+		return v.String()
+	case map[string]any:
+		for key, child := range v {
+			v[key] = materializeArgument(child)
+		}
+	case []any:
+		for i, child := range v {
+			v[i] = materializeArgument(child)
+		}
+	}
+	return value
+}
+
 func setArgument(root any, path []any, value any, appendString bool) (any, error) {
 	if len(path) == 0 {
 		if appendString {
-			old, ok := root.(string)
-			next, okNext := value.(string)
-			if !ok || !okNext {
+			next, ok := value.(string)
+			if !ok {
 				return nil, fmt.Errorf("invalid Gemini string continuation")
 			}
-			return old + next, nil
+			var buffer *argumentString
+			switch old := root.(type) {
+			case string:
+				buffer = &argumentString{}
+				buffer.WriteString(old)
+			case *argumentString:
+				buffer = old
+			default:
+				return nil, fmt.Errorf("invalid Gemini string continuation")
+			}
+			buffer.WriteString(next)
+			return buffer, nil
 		}
 		return value, nil
 	}
