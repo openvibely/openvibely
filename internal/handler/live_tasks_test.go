@@ -374,3 +374,33 @@ func TestLiveBoardSortOnlySavesPreference(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveBoardNavigationRequiresMatchingSnapshot(t *testing.T) {
+	stores := teststores.New(t)
+	reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+	stores.Stores.Tasks = reads
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{})
+	task := createTask(t, env.Handler, "default", "Board navigation")
+	for _, test := range []struct {
+		name, scope string
+		full        bool
+	}{
+		{"existing snapshot", "default", false},
+		{"another project", "other", true},
+		{"no live state", "", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/tasks?project_id=default", nil)
+			req.Header.Set("HX-Request", "true")
+			req.Header.Set("HX-Target", "main-content")
+			req.Header.Set("X-OpenVibely-Live-Project", test.scope)
+			rec := httptest.NewRecorder()
+			before := reads.lists.Load()
+			env.Echo.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusOK, rec.Code)
+			require.Contains(t, rec.Body.String(), `id="kanban-board"`)
+			require.Equal(t, test.full, strings.Contains(rec.Body.String(), task.ID))
+			require.Equal(t, test.full, reads.lists.Load() > before)
+		})
+	}
+}

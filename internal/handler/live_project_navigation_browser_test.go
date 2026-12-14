@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/pages"
 	"github.com/stretchr/testify/require"
@@ -150,5 +152,92 @@ window.addEventListener('load',async()=>{
 		require.Equal(t, "pass", got)
 	case <-time.After(30 * time.Second):
 		t.Fatal("cached project navigation browser regression timed out")
+	}
+}
+
+func TestLiveWebSocketBrowserTaskNavigationKeepsProjectStream(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	reads := &countingBoardStore{TaskStore: stores.Stores.Tasks}
+	stores.Stores.Tasks = reads
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	h, app := env.Handler, env.Echo
+	h.SetDesktopMode(true)
+	project := createProject(t, h, "Navigation")
+	for i := 0; i < 20; i++ {
+		createTask(t, h, project.ID, fmt.Sprintf("Task %d", i))
+	}
+	runner := `<script>
+(async()=>{
+ const wait=async predicate=>{const deadline=Date.now()+10000;while(!predicate()){
+   if(Date.now()>deadline)throw Error('timeout: '+predicate);
+   await new Promise(r=>setTimeout(r,25));
+ }};
+ try {
+   const state=window.openVibelyTasks;
+   await wait(()=>state.sequence && state.tasks.size===20);
+   await fetch('/reset-reads',{method:'POST'});
+   const project=window._sidebarSSE;
+   const epoch=state.epoch;
+   let received=0;
+   window.addEventListener('live-task-state',e=>{received+=Object.keys(e.detail.tasks).length;});
+   for(const id of Array.from(state.tasks.keys()).slice(0,2)){
+     document.querySelector('.task-list-row[data-task-list-row="'+id+'"]').click();
+     await wait(()=>document.querySelector('#main-content #task-detail-content')?.dataset.taskId===id &&
+       window._taskSSE?.command.task_project_id===state.scope);
+     if(project!==window._sidebarSSE) throw Error('project stream restarted on task navigation');
+     if(window._taskSSE.command.task_id!==id) throw Error('wrong task subscription');
+   }
+   await window.openVibelyNavigate('/tasks?project_id='+encodeURIComponent(state.scope));
+   await wait(()=>state.isLiveView(document.querySelector('#kanban-board')) && !window._taskSSE);
+   if(document.querySelectorAll('#kanban-board .card[data-task-id]').length!==20) throw Error('missing cards on return');
+   if(project!==window._sidebarSSE || epoch!==state.epoch || received) throw Error('project restarted or received '+received+' task records');
+   await fetch('/browser-result',{method:'POST',body:'pass'});
+ }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)})}
+})();</script>`
+	result := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/reset-reads" {
+			reads.lists.Store(0)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.URL.Path == "/browser-result" {
+			body, _ := io.ReadAll(io.LimitReader(r.Body, 8000))
+			result <- string(body)
+			return
+		}
+		if r.URL.Path != "/tasks" || r.Header.Get("HX-Request") == "true" {
+			app.ServeHTTP(w, signedIn(r))
+			return
+		}
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, signedIn(r))
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
+	}))
+	defer server.Close()
+	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+"/tasks?project_id="+project.ID)
+	require.NoError(t, startHandlerBrowserProcess(t, cmd))
+	defer stopHandlerBrowserProcess(t, cmd)
+	select {
+	case got := <-result:
+		require.Equal(t, "pass", got)
+		require.Zero(t, reads.lists.Load(), "navigation reloaded the board")
+	case <-time.After(45 * time.Second):
+		t.Fatal("browser timed out")
 	}
 }

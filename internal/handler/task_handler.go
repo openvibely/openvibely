@@ -411,6 +411,16 @@ func (h *Handler) ListTasks(c echo.Context) error {
 		projectID = projects[0].ID
 	}
 
+	project, _ := h.projectSvc.GetByID(c.Request().Context(), projectID)
+	if virtual := h.virtualProject(c.Request().Context(), projectID); virtual != nil {
+		project = virtual
+	}
+	// Same-project navigation can reuse the browser's live task collection.
+	// First loads, project changes and disconnected clients still get complete HTML.
+	if isHTMX && projectID != "" && projectID == c.Request().Header.Get("X-OpenVibely-Live-Project") {
+		return render(c, http.StatusOK, pages.TasksContent(project, nil, nil, nil, sortPrefs.Backlog, sortPrefs.Completed))
+	}
+
 	tasks, err := h.taskSvc.ListBoardByProjectWithCategorySorts(c.Request().Context(), projectID, "", sortPrefs.Backlog, sortPrefs.Completed)
 	if err != nil {
 		applog.Infof("[handler] ListTasks error: %v", err)
@@ -419,10 +429,6 @@ func (h *Handler) ListTasks(c echo.Context) error {
 	tasks = service.AttachSwarmChildren(tasks)
 	applog.Debugf("[handler] ListTasks found %d tasks", len(tasks))
 
-	project, _ := h.projectSvc.GetByID(c.Request().Context(), projectID)
-	if virtual := h.virtualProject(c.Request().Context(), projectID); virtual != nil {
-		project = virtual
-	}
 	c.SetRequest(c.Request().WithContext(h.boardBadgeContext(c.Request().Context(), projectID, tasks)))
 	agents, _ := h.llmConfigRepo.ListBadgeOptions(c.Request().Context())
 	agentDefs := h.listAgentDefinitions(c.Request().Context())

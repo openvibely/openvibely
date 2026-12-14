@@ -94,6 +94,8 @@ func TestAllProjectsNavigationInChrome(t *testing.T) {
  const results=document.createElement('div');
  results.textContent='"Created task" (backlog) [TASK_ID:` + task.ID + `]\n"Edited task" (updated: title) [TASK_EDITED:` + task.ID + `]';
  document.body.appendChild(results);
+ // Details mounts before the thread that installs the task-link helpers.
+ await wait(()=>window.convertTaskLinksInMessage && window.convertTaskEditLinksInMessage);
  window.convertTaskLinksInMessage(results);window.convertTaskEditLinksInMessage(results);
  const resultLinks=results.querySelectorAll('a');
  assert(resultLinks.length===2,'task result links missing');
