@@ -148,7 +148,7 @@ func loadPublicationTarget(ctx context.Context, c sqlExecutor, a *models.Alert, 
 	if err != nil {
 		return err
 	}
-	if err := models.ValidateChannelThreadID(t.Platform, t.TargetKind, t.ThreadID); err != nil {
+	if err := t.ValidateAddress(); err != nil {
 		if mode == "matching" {
 			return errNoReplyTarget
 		}

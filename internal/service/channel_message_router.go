@@ -509,9 +509,9 @@ func (r *ChannelMessageRouter) dispatch(ctx context.Context, req SendMessageRequ
 		if r.telegram == nil {
 			return beforeSendError("telegram channel is not configured")
 		}
-		chatID, err := strconv.ParseInt(target.TargetID, 10, 64)
+		chatID, err := models.ParseTelegramChatID(target.TargetID)
 		if err != nil {
-			return beforeSendError("telegram chat id must be an integer")
+			return beforeSendError(err.Error())
 		}
 		threadID, err := models.ParseTelegramThreadID(target.ThreadID)
 		if err != nil {
@@ -633,7 +633,7 @@ func isNativeTarget(platform, ref string) bool {
 	case "slack":
 		return slackNativeTargetPattern.MatchString(ref)
 	case "telegram":
-		_, err := strconv.ParseInt(ref, 10, 64)
+		_, err := models.ParseTelegramChatID(ref)
 		return err == nil
 	case "email":
 		return ref != "" && strings.Contains(ref, "@")

@@ -42,6 +42,25 @@ func ValidateChannelThreadID(platform, kind, threadID string) error {
 	return nil
 }
 
+// ValidateAddress checks saved destinations, including those created before validation.
+func (t ChannelTarget) ValidateAddress() error {
+	if t.Platform == "telegram" {
+		if _, err := ParseTelegramChatID(t.TargetID); err != nil {
+			return err
+		}
+	}
+	return ValidateChannelThreadID(t.Platform, t.TargetKind, t.ThreadID)
+}
+
+// ParseTelegramChatID accepts signed IDs because groups can have negative IDs.
+func ParseTelegramChatID(value string) (int64, error) {
+	id, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || id == 0 {
+		return 0, errors.New("telegram chat id must be a nonzero integer")
+	}
+	return id, nil
+}
+
 // ParseTelegramThreadID reserves zero for an omitted topic. An explicit
 // zero would silently turn a topic message into a chat-wide send.
 func ParseTelegramThreadID(threadID string) (int, error) {
