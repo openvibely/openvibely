@@ -448,3 +448,27 @@ func TestReadResultsDistinguishTextFromIDs(t *testing.T) {
 		t.Fatalf("model map corrupted: %+v", modelsByID)
 	}
 }
+
+func TestPublicationStoreStaysLocal(t *testing.T) {
+	wrapped := Wrap(teststores.New(t).Stores, &Router{})
+	pub := wrapped.Alerts.(persistence.PublicationStore)
+	methods := reflect.TypeFor[persistence.PublicationStore]()
+	for i := 0; i < methods.NumMethod(); i++ {
+		name := methods.Method(i).Name
+		if _, ok := paramNames["Alerts"][name]; ok {
+			t.Errorf("Alerts.%s should not be exposed over RPC", name)
+		}
+	}
+	ctx := t.Context()
+	ids, err := pub.ReadyPublications(ctx, "project", models.AutomationBinding{})
+	if err != nil || len(ids) != 0 {
+		t.Fatalf("local ready publications = %v, %v", ids, err)
+	}
+	project := remoteid.ID(server, "project")
+	if _, err := pub.ReadyPublications(ctx, project, models.AutomationBinding{}); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("remote project lookup = %v", err)
+	}
+	if _, err := pub.BeginPublication(ctx, "project", remoteid.ID(server, "alert"), models.AutomationBinding{}); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("remote alert claim = %v", err)
+	}
+}
