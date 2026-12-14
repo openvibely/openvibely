@@ -411,8 +411,8 @@ func (r *TaskRepo) claimAutomationDispatch(ctx context.Context, dispatchID, clai
 // Resolve the drafting node from the current definition. Only an unconsumed
 // handoff supplies an invocation and work item. A manual run leaves both IDs
 // empty so the worker creates a new root for the execution.
-func bindPublicationChild(ctx context.Context, exec sqlExecutor, task *models.Task, ac *models.AutomationContext) error {
-	if !ac.OriginTask || task.ParentTaskID == nil {
+func bindPublicationProducer(ctx context.Context, exec sqlExecutor, task *models.Task, ac *models.AutomationContext) error {
+	if !ac.OriginTask {
 		return nil
 	}
 	var b models.AutomationBinding
