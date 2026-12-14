@@ -195,8 +195,21 @@ func TestLiveTasksDisablingChainRemovesBlockedChild(t *testing.T) {
 	child, err := tc.taskRepo.FindBlockedChildByParent(ctx, parent.ID)
 	require.NoError(t, err)
 	require.NotNil(t, child)
+	resp = tc.HTTP().Put("/tasks/" + child.ID + "/chain").WithForm(url.Values{
+		"chain_enabled": {"true"}, "chain_trigger": {"on_completion"},
+		"chain_child_model": {"inherit"}, "chain_child_category": {"backlog"},
+	}).Execute()
+	require.Equal(t, http.StatusOK, resp.Code)
+	grandchild, err := tc.taskRepo.FindBlockedChildByParent(ctx, child.ID)
+	require.NoError(t, err)
+	require.NotNil(t, grandchild)
+	retained := createTask(t, tc.handler, "default", "Already completed", func(task *models.Task) {
+		task.Category, task.Status, task.ParentTaskID = models.CategoryCompleted, models.StatusCompleted, &child.ID
+	})
 	_, next := watchTaskState(t, tc.handler, "default")
-	require.Contains(t, next().Tasks, child.ID)
+	first := next()
+	require.Equal(t, parent.ID, first.Tasks[child.ID].Parent)
+	require.Equal(t, child.ID, first.Tasks[grandchild.ID].Parent)
 	before := reads.lists.Load()
 
 	resp = tc.HTTP().Put(path).WithForm(url.Values{"chain_enabled": {"false"}}).Execute()
@@ -209,7 +222,9 @@ func TestLiveTasksDisablingChainRemovesBlockedChild(t *testing.T) {
 		patch = next()
 		require.False(t, patch.Snapshot)
 	}
-	require.Equal(t, []string{child.ID}, patch.Removed)
+	require.ElementsMatch(t, []string{child.ID, grandchild.ID}, patch.Removed)
+	require.Contains(t, patch.Tasks, retained.ID)
+	require.Empty(t, patch.Tasks[retained.ID].Parent)
 	require.Equal(t, before, reads.lists.Load())
 }
 

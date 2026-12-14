@@ -5259,8 +5259,8 @@ func TestTaskRepoCoveragePriorityTagsWorktreeOriginsAndDescendants(t *testing.T)
 	if err != nil {
 		t.Fatalf("FindBlockedChildByParent after delete: %v", err)
 	}
-	if foundChild != nil {
-		t.Fatalf("blocked child still present: %#v", foundChild)
+	if foundChild == nil || foundChild.ID != child.ID || foundChild.SwarmRole != models.SwarmRoleWorker {
+		t.Fatalf("chain removal should preserve the blocked swarm worker: %#v", foundChild)
 	}
 }
 
@@ -5401,5 +5401,49 @@ func TestTaskRepo_ObservedDeletionSkipsCleanupAfterStatusChange(t *testing.T) {
 	_, deleted, err = repo.DeleteWithCleanupManifestIfObserved(ctx, current, func(persistence.TaskDeletionManifest) error { called = true; return nil })
 	if err != nil || !deleted || !called {
 		t.Fatalf("current deletion: deleted=%v cleanup=%v err=%v", deleted, called, err)
+	}
+}
+
+func TestDeleteBlockedChildrenStopsAtProtectedTasks(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	repo := NewTaskRepo(db, nil)
+	add := func(title string, parent *string, status models.TaskStatus, role models.SwarmRole) string {
+		t.Helper()
+		task := &models.Task{ProjectID: "default", Title: title, Category: models.CategoryBacklog, Status: status, ParentTaskID: parent, SwarmRole: role}
+		if err := repo.Create(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+		return task.ID
+	}
+	root := add("root", nil, models.StatusPending, "")
+	child := add("child", &root, models.StatusBlocked, "")
+	grandchild := add("grandchild", &child, models.StatusBlocked, "")
+	reviewer := add("reviewer", &root, models.StatusBlocked, models.SwarmRoleReviewer)
+	running := add("running", &child, models.StatusRunning, "")
+	completed := add("completed", &child, models.StatusCompleted, "")
+	waiting := add("waiting", &completed, models.StatusBlocked, "")
+	prior := add("prior", &child, models.StatusBlocked, "")
+	if err := NewExecutionRepo(db).Create(ctx, &models.Execution{TaskID: prior, Status: models.ExecCompleted, PromptSent: "prior"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteBlockedChildrenByParent(ctx, root); err != nil {
+		t.Fatal(err)
+	}
+	for id, wantParent := range map[string]string{root: "", reviewer: root, running: "", completed: "", waiting: completed, prior: ""} {
+		task, err := repo.GetByID(ctx, id)
+		if err != nil || task == nil {
+			t.Errorf("lost protected task %s: %v", id, err)
+			continue
+		}
+		if wantParent == "" && task.ParentTaskID != nil || wantParent != "" && (task.ParentTaskID == nil || *task.ParentTaskID != wantParent) {
+			t.Errorf("wrong parent for %s", id)
+		}
+	}
+	for _, id := range []string{child, grandchild} {
+		var count int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM tasks WHERE id = ?`, id).Scan(&count); err != nil || count != 0 {
+			t.Errorf("waiting task %s left behind: %v", id, err)
+		}
 	}
 }

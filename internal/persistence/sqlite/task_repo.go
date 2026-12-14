@@ -2568,19 +2568,35 @@ func (r *TaskRepo) FindBlockedChildByParent(ctx context.Context, parentTaskID st
 	return &t, nil
 }
 
-// DeleteBlockedChildrenByParent removes all blocked child tasks for the given parent task ID.
+// DeleteBlockedChildrenByParent follows only unstarted chain links. A protected
+// child keeps its own descendants, even when its parent is removed.
 func (r *TaskRepo) DeleteBlockedChildrenByParent(ctx context.Context, parentTaskID string) error {
-	const query = `DELETE FROM tasks WHERE parent_task_id = ? AND status = ?`
-	if r.broadcaster == nil {
-		_, err := execTaskDeletion(ctx, r.db, query, parentTaskID, models.StatusBlocked)
-		if err != nil {
-			return fmt.Errorf("deleting blocked children: %w", err)
-		}
-		return nil
-	}
-	var removed []events.TaskEvent
+	const chain = `WITH RECURSIVE chain(id, project_id) AS (
+     SELECT id, project_id FROM tasks WHERE id = ?1 AND swarm_role = ''
+     UNION
+     SELECT t.id, t.project_id FROM chain c
+     JOIN tasks t ON t.parent_task_id = c.id AND t.project_id = c.project_id
+     WHERE t.status = ?2 AND t.swarm_role = ''
+       AND NOT EXISTS (SELECT 1 FROM executions e WHERE e.task_id = t.id)
+ ), doomed AS MATERIALIZED (SELECT id FROM chain WHERE id <> ?1) `
+	var removed, detached []events.TaskEvent
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		rows, err := tx.QueryContext(ctx, query+` RETURNING id, project_id`, parentTaskID, models.StatusBlocked)
+		// Capture surviving children before ON DELETE SET NULL clears their links.
+		if r.broadcaster != nil {
+			rows, err := tx.QueryContext(ctx, chain+`SELECT id, project_id FROM tasks
+        WHERE parent_task_id IN (SELECT id FROM doomed) AND id NOT IN (SELECT id FROM doomed)
+          AND category NOT IN ('chat','page_chat')`, parentTaskID, models.StatusBlocked)
+			if err != nil {
+				return err
+			}
+			detached, err = scanChildUpdates(rows)
+			rows.Close()
+			if err != nil {
+				return err
+			}
+		}
+		rows, err := tx.QueryContext(ctx, chain+`DELETE FROM tasks WHERE id IN (SELECT id FROM doomed)
+     RETURNING id, project_id`, parentTaskID, models.StatusBlocked)
 		if err != nil {
 			return err
 		}
@@ -2593,7 +2609,12 @@ func (r *TaskRepo) DeleteBlockedChildrenByParent(ctx context.Context, parentTask
 	}
 	if len(removed) > 0 {
 		requestDeletionCleanup(r.db)
+	}
+	if r.broadcaster != nil {
 		for _, child := range removed {
+			r.broadcaster.Publish(child)
+		}
+		for _, child := range detached {
 			r.broadcaster.Publish(child)
 		}
 	}
