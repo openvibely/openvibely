@@ -1185,3 +1185,74 @@ func testPublicationDraftDispatch(t *testing.T, scheduledRounds int, dragToRunni
 	}
 	require.Empty(t, mock.calls)
 }
+
+func TestPublicationDispatchWithBusyModel(t *testing.T) {
+	h := newAutomationSaveStoreHarness(t, "Publish worker")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	project := h.project.ID
+	target := models.ChannelTarget{ID: "news", ProjectID: project, Name: "news", Platform: "email", TargetKind: "email", TargetID: "team@example.org"}
+	require.NoError(t, h.stores.ChannelTargets.ReplaceProjectTargets(ctx, project, []models.ChannelTarget{target}))
+	h.drafts.SetPublicationTargets(h.stores.ChannelTargets)
+	c := scheduledPublication()
+	publicationTargetForTask(c, "schedule").Config["destination"] = target.ID
+	saved, err := h.compiler.Save(ctx, AutomationSaveRequest{ProjectID: project, Source: "manual", CreatedVia: "web", Candidate: c})
+	require.NoError(t, err)
+	d := saved.Definition
+	agent := models.LLMConfig{Name: "Busy", Provider: models.ProviderTest, Model: "test", IsDefault: true, MaxWorkers: 1}
+	require.NoError(t, h.stores.LLMConfigs.Create(ctx, &agent))
+	llm := NewLLMService(h.stores.LLMConfigs, h.stores.Executions, h.taskRepo, h.stores.Projects, h.scheduleRepo, h.stores.Attachments)
+	worker := NewWorkerService(llm, 1, h.stores.Projects)
+	worker.SetLLMConfigRepo(h.stores.LLMConfigs)
+	worker.SetExecutionRepo(h.stores.Executions)
+	worker.SetAutomationRepo(h.automationRepo)
+	worker.SetTaskRepo(h.taskRepo)
+
+	svc := NewAlertService(h.stores.Alerts, nil)
+	router := NewChannelMessageRouter(h.stores.ChannelTargets, h.stores.Settings)
+	mock := &publicationMock{}
+	router.SetEmailService(mock)
+	llm.SetAlertService(svc)
+	llm.SetChannelMessageRouter(router)
+	llm.SetAutomationRepo(h.automationRepo)
+	llm.taskSvc = NewTaskService(h.taskRepo, h.stores.Attachments, worker)
+	src := WithAutomationContext(ctx, models.AutomationContext{ProjectID: project, Bindings: []models.AutomationBinding{{AutomationID: d.Automation.ID, VersionID: d.Version.ID, NodeID: automationNodeByKey(t, d, "schedule").ID}}})
+	taskID := automationResourceID(t, d, "schedule", "task")
+	proposal, err := svc.CreateActionable(src, &models.Alert{ProjectID: project, SourceTaskID: &taskID, Title: "Reviewed", Body: "Approved message"})
+	require.NoError(t, err)
+	human := models.WithPrincipal(ctx, models.Principal{UserID: models.BootstrapUserID})
+	require.NoError(t, svc.ReviewPublication(human, project, proposal.ID, proposal.Publication.Revision, "approve", "", ""))
+	require.Empty(t, mock.calls)
+	worker.Start(ctx)
+	defer worker.Stop()
+	require.True(t, worker.TryAcquireModelSlot(agent.ID))
+	defer worker.ReleaseModelSlot(agent.ID)
+	require.Equal(t, agent.ID, worker.resolveAgentConfigID(ctx, models.Task{ProjectID: project}))
+
+	id := automationResourceID(t, d, "inbox", "task")
+	schedules, err := h.scheduleRepo.ListByTask(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, schedules, 1)
+	sc := schedules[0]
+	now := sc.NextRun.Add(time.Second)
+	_, dispatch, err := h.automationRepo.ClaimScheduledOccurrence(ctx, sc, now, sc.ComputeNextRun(now))
+	require.NoError(t, err)
+	require.NotNil(t, dispatch)
+	// Block both pools, then free only worker capacity.
+	require.True(t, worker.tryAcquireWorkerSlots(project, "", true))
+	ok, err := NewAutomationDispatcher(h.automationRepo, h.taskRepo, worker).DispatchOne(ctx)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, 1, worker.QueueSize())
+	worker.ReleaseWorkerSlots(project, "")
+	worker.DispatchNext()
+
+	require.Eventually(t, func() bool {
+		receipt, err := svc.GetByID(ctx, project, proposal.ID)
+		return err == nil && receipt != nil && receipt.ProcessingState == models.AlertProcessingCompleted && worker.TotalRunning() == 0
+	}, 5*time.Second, 20*time.Millisecond)
+	require.Equal(t, 1, worker.ModelRunning(agent.ID))
+	mock.mu.Lock()
+	defer mock.mu.Unlock()
+	require.Equal(t, []string{"team@example.org|Reviewed|Approved message"}, mock.calls)
+}

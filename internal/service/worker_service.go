@@ -24,8 +24,9 @@ import (
 var ErrTaskAlreadyQueuedOrRunning = errors.New("task is already queued or running")
 
 type preparedAutomationDispatch struct {
-	Envelope    models.AutomationDispatchEnvelope
-	ExecutionID string
+	Envelope          models.AutomationDispatchEnvelope
+	ExecutionID       string
+	NativePublication bool
 }
 
 type WorkerService struct {
@@ -390,13 +391,17 @@ func (w *WorkerService) SubmitPrepared(envelope models.AutomationDispatchEnvelop
 	if envelope.Task.Category == models.CategoryChat {
 		return fmt.Errorf("automation dispatch cannot target a chat task")
 	}
+	native, err := w.publishingInbox(context.Background(), envelope.Task.ProjectID, envelope.Context)
+	if err != nil {
+		return fmt.Errorf("checking automation dispatch capacity requirements: %w", err)
+	}
 	w.mu.Lock()
 	if w.pending[envelope.Task.ID] {
 		w.mu.Unlock()
 		return fmt.Errorf("%w: %s", ErrTaskAlreadyQueuedOrRunning, envelope.Task.ID)
 	}
 	w.pending[envelope.Task.ID] = true
-	w.prepared[envelope.Task.ID] = preparedAutomationDispatch{Envelope: envelope, ExecutionID: executionID}
+	w.prepared[envelope.Task.ID] = preparedAutomationDispatch{Envelope: envelope, ExecutionID: executionID, NativePublication: native}
 	w.queue = append(w.queue, envelope.Task)
 	w.mu.Unlock()
 	select {
@@ -483,7 +488,10 @@ func (w *WorkerService) dispatchNext() {
 			return
 		}
 
-		agentConfigID := w.resolveAgentConfigID(w.ctx, task)
+		var agentConfigID string
+		if !prepared.NativePublication {
+			agentConfigID = w.resolveAgentConfigID(w.ctx, task)
+		}
 		if !w.tryAcquireWorkerSlotsLocked(task.ProjectID, agentConfigID) {
 			i++ // skip this task, try the next project/model pool
 			continue
@@ -701,7 +709,10 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 		// Capacity was reserved from the queue refresh. If the Task assignment
 		// changed before the atomic claim, transfer the model reservation before
 		// lifecycle hooks or provider execution use the admitted Task.
-		claimedAgentConfigID := w.resolveAgentConfigID(taskCtx, task)
+		var claimedAgentConfigID string
+		if !prepared.NativePublication {
+			claimedAgentConfigID = w.resolveAgentConfigID(taskCtx, task)
+		}
 		if claimedAgentConfigID != agentConfigID {
 			w.releaseProjectSlot(task.ProjectID)
 			w.releaseModelSlot(agentConfigID)
@@ -837,6 +848,10 @@ func (w *WorkerService) executeTask(task models.Task, agentConfigID string, prep
 			if err == nil {
 				preparedTerminalStatus = models.ExecCompleted
 			}
+			return
+		}
+		if prepared.NativePublication {
+			executionErr = errors.New("publishing inbox no longer connected to Publish to Channel")
 			return
 		}
 	}

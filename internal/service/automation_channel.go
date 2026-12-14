@@ -123,27 +123,45 @@ func (s *TaskService) RegeneratePublication(ctx context.Context, alerts *AlertSe
 	return nil
 }
 
+// Use the versioned graph for both capacity planning and execution. A task's
+// prompt or model assignment cannot opt it out of model capacity limits.
+func (w *WorkerService) publishingInbox(ctx context.Context, project string, ac models.AutomationContext) (bool, error) {
+	if ac.ProjectID != project || w.automationRepo == nil {
+		return false, nil
+	}
+	for _, b := range ac.Bindings {
+		node, err := w.automationRepo.GetConnectedNodeByRole(ctx, project, b.AutomationID, b.VersionID, b.NodeID, "publish_to_channel", true)
+		if err != nil {
+			return false, err
+		}
+		if node != nil {
+			if len(ac.Bindings) != 1 {
+				return false, errors.New("publishing requires an Approved Inbox dispatch")
+			}
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // Called after the existing worker's dispatch claim and run-as checks, before
 // any agent lifecycle hooks. CompleteDispatch terminalizes the scheduled task.
 func (w *WorkerService) runNativeSchedule(ctx context.Context, task models.Task) (bool, error) {
 	ac, ok := AutomationContextFromContext(ctx)
-	if !ok || ac.ProjectID != task.ProjectID || w.automationRepo == nil {
+	if !ok {
 		return false, nil
 	}
-	for _, b := range ac.Bindings {
-		node, err := w.automationRepo.GetConnectedNodeByRole(ctx, task.ProjectID, b.AutomationID, b.VersionID, b.NodeID, "publish_to_channel", true)
-		if err != nil {
-			return true, err
-		}
-		if node == nil {
-			continue
-		}
-		if len(ac.Bindings) != 1 || preparedAutomationExecutionID(ctx) == "" || w.llmSvc == nil || w.llmSvc.alertSvc == nil {
-			return true, errors.New("publishing requires an Approved Inbox dispatch")
-		}
-		return true, w.llmSvc.alertSvc.deliverPublications(ctx, w.llmSvc.channelMessageRouter, task.ProjectID, b)
+	native, err := w.publishingInbox(ctx, task.ProjectID, ac)
+	if err != nil {
+		return true, err
 	}
-	return false, nil
+	if !native {
+		return false, nil
+	}
+	if preparedAutomationExecutionID(ctx) == "" || w.llmSvc == nil || w.llmSvc.alertSvc == nil {
+		return true, errors.New("publishing requires an Approved Inbox dispatch")
+	}
+	return true, w.llmSvc.alertSvc.deliverPublications(ctx, w.llmSvc.channelMessageRouter, task.ProjectID, ac.Bindings[0])
 }
 
 func (s *AlertService) reconcileExpiredPublications(ctx context.Context, now time.Time) error {
