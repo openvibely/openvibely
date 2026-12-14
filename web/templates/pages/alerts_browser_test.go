@@ -72,7 +72,7 @@ func TestBrowserFunctional_AlertsTaskLinkedCardsSupportNativeKeyboardNavigationI
 			_, _ = w.Write([]byte(page))
 		case r.URL.Path == "/alerts/alert-direct/details":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			if err := AlertDetail(fullAlert).Render(context.Background(), w); err != nil {
+			if err := alertDetailForTest(fullAlert).Render(context.Background(), w); err != nil {
 				t.Errorf("render alert detail: %v", err)
 			}
 		default:
@@ -219,7 +219,7 @@ func TestBrowserFunctional_AlertsInspectCopyFeedbackInChrome(t *testing.T) {
 	}
 	for _, alert := range alerts {
 		rendered.WriteString(fmt.Sprintf(`<div id="alert-%s">`, alert.ID))
-		if err := AlertDetail(alert).Render(context.Background(), &rendered); err != nil {
+		if err := alertDetailForTest(alert).Render(context.Background(), &rendered); err != nil {
 			t.Fatalf("render alert detail: %v", err)
 		}
 		rendered.WriteString(`</div>`)
@@ -520,7 +520,7 @@ window.addEventListener('DOMContentLoaded', function() {
 		case r.URL.Path == "/alerts/markdown-detail-1/details" && r.Method == http.MethodGet:
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			var detail bytes.Buffer
-			if err := AlertDetail(fullAlert).Render(context.Background(), &detail); err != nil {
+			if err := alertDetailForTest(fullAlert).Render(context.Background(), &detail); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -528,7 +528,7 @@ window.addEventListener('DOMContentLoaded', function() {
 		case r.URL.Path == "/alerts/empty-detail-1/details" && r.Method == http.MethodGet:
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			var detail bytes.Buffer
-			if err := AlertDetail(models.Alert{ID: emptyAlert.ID, ProjectID: projectID, Title: emptyAlert.Title, Message: emptyAlert.Message}).Render(context.Background(), &detail); err != nil {
+			if err := alertDetailForTest(models.Alert{ID: emptyAlert.ID, ProjectID: projectID, Title: emptyAlert.Title, Message: emptyAlert.Message}).Render(context.Background(), &detail); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -1233,7 +1233,7 @@ func testPublicationReview(t *testing.T, decision models.AlertDecisionState) {
 		case "/alerts":
 			renderList(w, r)
 		case "/alerts/review/details":
-			if err := AlertDetail(draft).Render(r.Context(), w); err != nil {
+			if err := alertDetailForTest(draft).Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
 		case "/alerts/review/approve":
@@ -1303,7 +1303,7 @@ func TestBrowserFunctional_PublicationManualResponse(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	a := models.Alert{ProjectID: "project", ID: "manual", Title: "Finding", Body: "<b>Exact reply</b> ✓", DecisionState: models.AlertDecisionNotRequired, ProcessingState: models.AlertProcessingNotApplicable, Metadata: map[string]any{models.AlertManualResponseKey: true, "original_url": "javascript:alert(1)"}}
 	var buf bytes.Buffer
-	if err := AlertDetail(a).Render(context.Background(), &buf); err != nil || strings.Contains(buf.String(), "Open Original") {
+	if err := alertDetailForTest(a).Render(context.Background(), &buf); err != nil || strings.Contains(buf.String(), "Open Original") {
 		t.Fatal("unsafe source link", err)
 	}
 	a.Metadata["original_url"] = "https://example.org/thread"
@@ -1319,7 +1319,7 @@ func TestBrowserFunctional_PublicationManualResponse(t *testing.T) {
 				t.Error(err)
 			}
 		case "/alerts/manual/details":
-			if err := AlertDetail(a).Render(r.Context(), w); err != nil {
+			if err := alertDetailForTest(a).Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
 		case "/alerts/manual/dismiss":

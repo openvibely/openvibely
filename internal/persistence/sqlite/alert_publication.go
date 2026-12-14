@@ -168,16 +168,15 @@ func loadPublicationAccount(ctx context.Context, c sqlExecutor, p *models.AlertP
 		return err
 	}
 	defer rows.Close()
-	hash, legacy := sha256.New(), sha256.New()
+	hash := sha256.New()
 	label := "Configured account"
 	for rows.Next() {
 		var key, value string
 		if err := rows.Scan(&key, &value); err != nil {
 			return err
 		}
-		fmt.Fprintf(legacy, "%q=%q\n", key, value)
 		// Save generations and Slack's Socket Mode and OAuth setup credentials
-		// do not identify the sending bot. Keep them only for legacy reviews.
+		// do not identify the sending bot.
 		switch key {
 		case t.Platform + "_configuration_id", "slack_app_token", "slack_client_id", "slack_client_secret":
 			continue
@@ -190,10 +189,7 @@ func loadPublicationAccount(ctx context.Context, c sqlExecutor, p *models.AlertP
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	// Keep an older review only if its complete original fingerprint still matches.
-	if p.Account != fmt.Sprintf("%s · %x", label, legacy.Sum(nil)[:16]) {
-		p.Account = fmt.Sprintf("%s · %x", label, hash.Sum(nil)[:16])
-	}
+	p.Account = fmt.Sprintf("%s · %x", label, hash.Sum(nil)[:16])
 	return nil
 }
 
@@ -203,10 +199,6 @@ func publicationRevision(body string, p *models.AlertPublication, nonce string) 
 	target := p.Target
 	target.Name, target.Home, target.DefaultSubject = "", false, ""
 	target.CreatedAt, target.UpdatedAt = time.Time{}, time.Time{}
-	return publicationRevisionWithTarget(body, p, nonce, target)
-}
-
-func publicationRevisionWithTarget(body string, p *models.AlertPublication, nonce string, target models.ChannelTarget) string {
 	data, _ := json.Marshal([]any{nonce, body, p.Subject, p.AutomationID, p.VersionID, p.InboxID, p.NodeID, target, p.Account})
 	return fmt.Sprintf("%s.%x", nonce, sha256.Sum256(data))
 }
@@ -222,22 +214,8 @@ func publicationCurrent(ctx context.Context, c sqlExecutor, a *models.Alert) boo
 
 func publicationRevisionMatches(body string, p, fresh *models.AlertPublication) bool {
 	nonce, _, _ := strings.Cut(p.Revision, ".")
-	reviewed := publicationRevision(body, p, nonce)
-	if publicationRevision(body, fresh, nonce) != reviewed {
-		return false
-	}
-	if reviewed == p.Revision {
-		return true
-	}
-	// Verify older revisions against the original snapshot. Older formats
-	// included the name, and some also included defaults or timestamps.
-	legacy := p.Target
-	legacy.CreatedAt, legacy.UpdatedAt = time.Time{}, time.Time{}
-	named := legacy
-	named.Home, named.DefaultSubject = false, ""
-	return publicationRevisionWithTarget(body, p, nonce, named) == p.Revision ||
-		publicationRevisionWithTarget(body, p, nonce, legacy) == p.Revision ||
-		publicationRevisionWithTarget(body, p, nonce, p.Target) == p.Revision
+	return publicationRevision(body, p, nonce) == p.Revision &&
+		publicationRevision(body, fresh, nonce) == p.Revision
 }
 
 func (r *AlertRepo) publicationMutation(ctx context.Context, project, id string, fn func(*sql.Conn, *models.Alert) error) error {

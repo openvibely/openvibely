@@ -8,8 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/a-h/templ"
 	"github.com/openvibely/openvibely/internal/models"
 )
+
+func alertDetailForTest(alert models.Alert) templ.Component {
+	return AlertDetailWithState(alert, CardListState{ProjectID: alert.ProjectID}, models.PublicationReviewOptions{})
+}
 
 func TestAlertsContent_SystemUpdateShowsExactDockerDigestAndLiveProgress(t *testing.T) {
 	var buf bytes.Buffer
@@ -226,7 +231,7 @@ func TestAlertDetail_IncludesBodyAndMetadataForSelectedAlert(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if err := AlertDetail(alert).Render(context.Background(), &buf); err != nil {
+	if err := alertDetailForTest(alert).Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render alert detail: %v", err)
 	}
 	html := buf.String()
@@ -260,7 +265,7 @@ func TestAlertDetail_UsesSharedMarkdownSurfaceWithoutChangingCopySource(t *testi
 	}
 
 	var detail bytes.Buffer
-	if err := AlertDetail(alert).Render(context.Background(), &detail); err != nil {
+	if err := alertDetailForTest(alert).Render(context.Background(), &detail); err != nil {
 		t.Fatalf("render alert detail: %v", err)
 	}
 	detailHTML := detail.String()
@@ -309,7 +314,7 @@ func TestAlertDetail_UsesSharedMarkdownSurfaceWithoutChangingCopySource(t *testi
 func TestAlertDetail_EmptyAlertOmitsCopyControl(t *testing.T) {
 	alert := models.Alert{ID: "empty-body-1", Title: "No body", Message: "Summary only"}
 	var buf bytes.Buffer
-	if err := AlertDetail(alert).Render(context.Background(), &buf); err != nil {
+	if err := alertDetailForTest(alert).Render(context.Background(), &buf); err != nil {
 		t.Fatalf("render alert detail: %v", err)
 	}
 	html := buf.String()
