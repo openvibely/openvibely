@@ -23,7 +23,12 @@ templ diffFileIndexScript() {
   };
   window._setDiffSlotState = function(slot, expanded) {
    if (!slot || !slot.classList.contains('diff-file-slot')) return;
-   slot.style.minHeight = expanded ? '140px' : '44px';
+   // Reapplying saved expansion state must keep geometry reserved for a
+   // pending reading-anchor restore. Shrinking it can clamp scrollTop and
+   // cancel that restore before its lazy file response arrives.
+   if (!expanded || slot.getAttribute('aria-expanded') !== 'true') {
+    slot.style.minHeight = expanded ? '140px' : '44px';
+   }
    slot.setAttribute('aria-expanded', String(expanded));
    if (expanded) slot.removeAttribute('data-collapsed');
    else slot.setAttribute('data-collapsed','1');
