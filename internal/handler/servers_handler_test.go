@@ -26,14 +26,14 @@ const remoteTaskID = "0123456789abcdef0123456789abcdef"
 
 // fakeRemoteOV is a remote OpenVibely server: a real handler serving the live
 // socket, behind a stand-in login that issues the session cookie.
-func fakeRemoteOV(t *testing.T, password string) (*httptest.Server, *atomic.Bool, *Handler) {
+func fakeRemoteOV(t *testing.T, password string, options ...teststores.Option) (*httptest.Server, *atomic.Bool, *Handler) {
 	t.Helper()
 	revoked := new(atomic.Bool)
 	signedIn := func(r *http.Request) bool {
 		c, err := r.Cookie("ov_session")
 		return err == nil && c.Value == "good" && !revoked.Load()
 	}
-	h, e, _, env := setupTestHandlerWithStores(t)
+	h, e, _, env := setupTestHandlerWithStores(t, options...)
 	access := &authz.Authorizer{Store: env.Stores.ProjectAccess}
 	h.SetRemote(nil, &remote.Executor{Stores: env.Stores, Projects: authz.NewProjectStore(env.Stores.Projects, access), Authorizer: access})
 	mux := http.NewServeMux()

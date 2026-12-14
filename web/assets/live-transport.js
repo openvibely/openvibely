@@ -8,6 +8,9 @@
     const views = new WeakMap();
     const taskState = window.openVibelyTasks = {
         enabled: false, scope: '', sequence: 0, tasks: new Map(),
+        isLiveView(target) {
+            return connected && this.enabled && this.sequence > 0 && views.get(target)?.epoch === this.epoch;
+        },
         begin(scope, enabled) {
             if (scope !== this.scope || !enabled) this.tasks.clear();
             this.enabled = enabled;
@@ -337,8 +340,7 @@
         const move = cfg.verb === 'patch' && /^\/tasks\/(batch-category|[^/]+\/(category|status|reorder))$/.test(path);
         const sort = cfg.verb === 'post' && /^\/tasks\/(backlog|completed)\/sort$/.test(path);
         if (cfg.verb !== 'delete' && !cancel && !move && !sort) return;
-        if (!connected || !taskState.enabled || !taskState.sequence) return;
-        if (views.get(cfg.target)?.epoch !== taskState.epoch) return;
+        if (!taskState.isLiveView(cfg.target)) return;
         cfg.headers['X-OpenVibely-Live-Board'] = '1';
     });
     const sortOptions = {};
