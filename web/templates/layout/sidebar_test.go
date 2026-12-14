@@ -768,10 +768,11 @@ func TestSidebar_ScopesAndRetargetsLiveEvents(t *testing.T) {
 	html := buf.String()
 
 	for _, want := range []string{
-		"function retargetLiveEvents(projectID, taskID)",
+		"function retargetLiveEvents(projectID, taskID = currentTaskID(projectID))",
 		"JSON.stringify([projectID || '', taskID || ''])",
 		"window.openVibelyLive.live(projectID, taskID, liveSSEHandlers)",
-		"function currentTaskID()",
+		"function currentTaskID(projectID)",
+		"window.openVibelyProjectInScope(owner, projectID)",
 		"if (scope === liveScope) return;",
 		"window.openVibelyRetargetLiveEvents(newProjectId, '');",
 		"if (target && target.id === 'main-content') retargetLiveEventsForCurrentLocation();",
