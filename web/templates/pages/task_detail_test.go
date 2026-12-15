@@ -919,7 +919,8 @@ func TestTaskDetailContent_TaskEventHandler_PreservesPendingAttachmentOnStatusCh
 		t.Fatal(err)
 	}
 	for _, hook := range []string{
-		"if (data.type === 'task_status_changed' || data.type === 'task_category_changed') refreshThread()",
+		"if (data.type === 'task_status_changed') refreshThread(data.status)",
+		"if (data.type === 'task_category_changed') refreshThread()",
 		"window.reconcileTaskThreadState?.(taskID)",
 		"if (attachmentSession && attachmentSession.value)",
 		"observer.observe(attachmentSession",

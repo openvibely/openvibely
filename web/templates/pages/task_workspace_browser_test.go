@@ -1380,7 +1380,7 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 	started := time.Now().Add(-10 * time.Second)
 	var finished, followup, failNext, modelChanged atomic.Bool
 	choices := []models.LLMConfig{{ID: "model-a", Name: "Model A"}, {ID: "model-b", Name: "Model B"}}
-	var snapshots, connections, priority atomic.Int32
+	var snapshots, connections, priority, startRequests atomic.Int32
 	priority.Store(2)
 	events := make(chan string, 10)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1413,6 +1413,7 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 				var fragment templ.Component
 				var runs []models.Execution
 				if followup.Load() {
+					startRequests.Add(1)
 					current.Status = models.StatusRunning
 					runs = []models.Execution{{ID: "followup", TaskID: task.ID, Status: models.ExecRunning, PromptSent: "follow up", IsFollowup: true, StartedAt: started}}
 				}
@@ -1423,12 +1424,26 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 						return nil
 					}
 					fragment = components.TaskThreadSocketView(&current, runs, nil, nil, nil, false, 30, map[string]bool{})
-				case "execution":
+				case "execution", "revision":
 					if cmd["exec_id"] != "followup" || len(runs) == 0 {
 						t.Errorf("unexpected execution %v", cmd)
 						return nil
 					}
-					fragment = components.ChatExecutionPair(runs[0], &current, runs, 0, true, nil, "task-thread-messages", "task-thread-view", project.ID)
+					state := map[string]any{
+						"status": current.Status, "category": current.Category, "model": current.AgentID,
+						"revision":       components.TaskThreadRevision(&current, runs),
+						"pairs":          []string{components.ChatExecutionRevision(runs[0])},
+						"expectedStatus": runs[0].Status, "outputHash": "cbf29ce484222325", // FNV-1a of empty output
+					}
+					if cmd["mode"] == "revision" {
+						return map[string]any{"state": state}
+					}
+					// Keep the start in flight longer than the status-change debounce.
+					time.Sleep(150 * time.Millisecond)
+					if err := components.TaskExecutionStart(&current, runs, 0, false, nil).Render(r.Context(), &body); err != nil {
+						t.Error(err)
+					}
+					return map[string]any{"html": body.String(), "state": state}
 				case "composer":
 					fragment = components.ChatComposerActionButtonOOB("task-thread-form-primary-action", "/tasks/live-task/cancel", true, "followup")
 				case "queue":
@@ -1564,5 +1579,21 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 		b.waitFor("composer started", `document.querySelector('#task-thread-form-primary-action')?.dataset.activeTurnId`, "followup")
 		b.waitFor("new run and local clock", `String(document.querySelector('#task-detail-actions button').disabled && !!document.querySelector('[data-execution-started]'))`, "true")
 		b.waitFor("follow-up keeps draft", `document.querySelector('#task-message-input').value`, "retain me")
+		b.waitFor("start updates conversation revision", `document.querySelector('#task-thread-view').dataset.taskStatus`, "running")
+		events <- `{"type":"task_thread_input_applied","task_id":"live-task","project_id":"live-project","exec_id":"followup"}`
+		time.Sleep(250 * time.Millisecond)
+		if count := startRequests.Load(); count != 1 {
+			t.Fatalf("expected one combined execution start request, got %d", count)
+		}
+		before = snapshots.Load()
+		b.evaluate(`window.startRevision=document.querySelector('#task-thread-view').dataset.threadRevision;
+            document.querySelector('#chat-execution-followup').removeAttribute('data-execution-revision');
+            window.syncTaskThreadTranscriptRevision('followup').then(ok => window.checkedRevision=ok); 'checking'`)
+		b.waitFor("compact check validates streamed output", `String(window.checkedRevision)`, "true")
+		b.waitFor("start supplied correct revision", `String(window.startRevision === document.querySelector('#task-thread-view').dataset.threadRevision)`, "true")
+		if snapshots.Load() != before {
+			t.Fatal("revision check downloaded the conversation")
+		}
+
 	})
 }

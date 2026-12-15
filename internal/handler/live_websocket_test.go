@@ -743,6 +743,16 @@ func TestLiveWebSocketOpenTaskSnapshots(t *testing.T) {
 	for mode, want := range map[string]string{"thread": "task-thread-view", "execution": exec.ID, "composer": "task-thread-form-primary-action", "queue": "pending-thread-inputs"} {
 		client.send(t, liveCommand{ID: mode, Op: "task_snapshot", Mode: mode, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID})
 		data := client.next(t, mode, "done").Data.(map[string]any)
+		if mode == "execution" {
+			require.Contains(t, data["html"], `id="task-thread-form-primary-action"`)
+			state := data["state"].(map[string]any)
+			require.Equal(t, string(task.Status), state["status"])
+			require.NotEmpty(t, state["revision"])
+			client.send(t, liveCommand{ID: "revision", Op: "task_snapshot", Mode: "revision", ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID})
+			revision := client.next(t, "revision", "done").Data.(map[string]any)
+			require.NotContains(t, revision, "html")
+			require.Equal(t, state, revision["state"])
+		}
 		if mode == "thread" {
 			require.NotContains(t, data["html"], `id="task-message-input"`)
 		}
