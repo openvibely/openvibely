@@ -3281,8 +3281,18 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     }
                     return true;
                 };
+                form._validateChecklistSelection = function(count) {
+                    var job = uploadJobs.get(uploadKey);
+                    var existing = retargetableDraft ? destinationAttachments.length :
+                        job ? job.attachments.length + job.files.length : (readPendingAttachmentState(form)?.attachments.length || 0);
+                    return form._validateConversationFiles([], existing + count);
+                };
+                function validateDraftFiles(files, existingCount) {
+                    var selectedFiles = form.previousElementSibling?.selectedFileCount || 0;
+                    return form._validateConversationFiles(files, existingCount + selectedFiles);
+                }
                 function addDestinationAttachments(files) {
-                    if (!form._validateConversationFiles(files, destinationAttachments.length)) return;
+                    if (!validateDraftFiles(files, destinationAttachments.length)) return;
                     files.forEach(function(file) {
                         var attachment = {filename: file.name, size: file.size, media_type: file.type, file: file};
                         destinationAttachments.push(attachment);
@@ -4009,7 +4019,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     var saved = readPendingAttachmentState(form);
                     job = {projectID:project, sessionID:saved?.sessionID || '', attachments:saved?.attachments || [], files:[]};
                 }
-                if (!form._validateConversationFiles(files, job.attachments.length + job.files.length)) return;
+                if (!validateDraftFiles(files, job.attachments.length + job.files.length)) return;
                 uploadJobs.set(uploadKey, job);
                 job.files.push(...files);
                 if (job.controller) renderUpload(job);
