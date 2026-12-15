@@ -278,9 +278,10 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       if (refreshed && !root._draftModelReady && !root._pendingDraftModel) {
        desiredModel = window.ovModelPicker?.applyTaskPreference(picker, root) ?? desiredModel;
       }
-      if (!root._explicitModel && !Array.from(options.children).some(function(option) {
+      var fellBack = !root._explicitModel && !Array.from(options.children).some(function(option) {
        return option.dataset.value === desiredModel && option.dataset.pickerHidden !== 'true';
-      })) desiredModel = 'default';
+      });
+      if (fellBack) desiredModel = 'default';
       syncDetailModels(options, false, preserve);
       input.value = desiredModel;
       picker.disabled = false;
@@ -300,8 +301,8 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       picker.title = '';
       window._setChatCustomSelectValue?.(picker, desiredModel);
       setDetailsModel(root, desiredModel, picker.querySelector('.chat-custom-select-label').textContent);
-      if (root._pendingDraftSettings) {
-       window.ovModelPicker?.restoreDraftSettings(picker, root._pendingDraftSettings.controls);
+      if (fellBack || root._pendingDraftSettings) {
+       window.ovModelPicker?.restoreDraftSettings(picker, root._pendingDraftSettings?.controls);
        delete root._pendingDraftSettings;
       }
       if (refreshed || desiredModel !== previousModel) window.ovModelPicker?.changed(picker);
