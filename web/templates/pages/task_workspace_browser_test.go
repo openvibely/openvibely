@@ -666,7 +666,12 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 		case "/ui/preferences":
 			w.WriteHeader(http.StatusNoContent)
 		case "/events/ws":
-			serveBrowserLiveFixtureWithComputer(w, r, fileEvents, true)
+			serveBrowserLiveSnapshots(w, r, fileEvents, true, false, func(cmd map[string]any) any {
+				if cmd["mode"] == "queue" {
+					return map[string]any{"html": render(components.ChatComposerQueuedInputRowsForTask(nil, components.TaskQueuedSteerEndpoint, task.ID))}
+				}
+				return map[string]any{"html": render(components.TaskThreadSocketView(task, executions, nil, nil, nil, false, 30, map[string]bool{}))}
+			})
 
 		case "/tasks/workspace-task":
 			tab := r.URL.Query().Get("tab")
@@ -862,8 +867,8 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 		key("Escape")
 		b.waitFor("Escape restores opener focus", `document.getElementById('task-details-panel').hidden+':'+document.activeElement.id`, "true:task-details-opener")
 	})
-	// Initial load plus the explicit missed-event reconciliation above.
-	if threadRequests.Load() != 2 {
+	// Only the initial lazy load uses HTTP. Reconnect uses the socket.
+	if threadRequests.Load() != 1 {
 		t.Errorf("unexpected thread refreshes: %d requests", threadRequests.Load())
 	}
 	// The burst may cause one refresh plus one coalesced follow-up if events
@@ -1373,8 +1378,8 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "live-project", Name: "Live"}
 	started := time.Now().Add(-10 * time.Second)
-	var finished atomic.Bool
-	var metricsRequests, threadRequests, priority atomic.Int32
+	var finished, followup, failNext atomic.Bool
+	var snapshots, connections, priority atomic.Int32
 	priority.Store(2)
 	events := make(chan string, 10)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1390,26 +1395,62 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 		var c templ.Component
 		switch r.URL.Path {
 		case "/events/ws":
-			serveBrowserLiveSubscriptions(w, r, events, false, true)
+			connections.Add(1)
+			serveBrowserLiveSnapshots(w, r, events, false, true, func(cmd map[string]any) any {
+				if cmd["task_id"] != task.ID || cmd["project_id"] != project.ID {
+					t.Errorf("invalid scope %v", cmd)
+				}
+				var body bytes.Buffer
+				current := *task
+				if finished.Load() {
+					current.Status = models.StatusCompleted
+				}
+				var fragment templ.Component
+				var runs []models.Execution
+				if followup.Load() {
+					current.Status = models.StatusRunning
+					runs = []models.Execution{{ID: "followup", TaskID: task.ID, Status: models.ExecRunning, PromptSent: "follow up", IsFollowup: true, StartedAt: started}}
+				}
+				switch cmd["mode"] {
+				case "thread":
+					snapshots.Add(1)
+					if failNext.Swap(false) {
+						return nil
+					}
+					fragment = components.TaskThreadSocketView(&current, runs, nil, nil, nil, false, 30, map[string]bool{})
+				case "execution":
+					if cmd["exec_id"] != "followup" || len(runs) == 0 {
+						t.Errorf("unexpected execution %v", cmd)
+						return nil
+					}
+					fragment = components.ChatExecutionPair(runs[0], &current, runs, 0, true, nil, "task-thread-messages", "task-thread-view", project.ID)
+				case "composer":
+					fragment = components.ChatComposerActionButtonOOB("task-thread-form-primary-action", "/tasks/live-task/cancel", true, "followup")
+				case "queue":
+					fragment = components.ChatComposerQueuedInputRowsForTask(nil, components.TaskQueuedSteerEndpoint, task.ID)
+				default:
+					t.Errorf("unexpected snapshot %v", cmd)
+					return nil
+				}
+				if err := fragment.Render(r.Context(), &body); err != nil {
+					t.Error(err)
+				}
+				return map[string]any{"html": body.String()}
+			}, func(text string) bool { return text == "disconnect" })
 			return
 		case "/tasks/live-task":
 			thread := components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
 			c = TaskDetailPage([]models.Project{project}, task, nil, &metrics, nil, nil, nil, nil, "details", nil, thread)
-		case "/tasks/live-task/detail-status":
-			metricsRequests.Add(1)
-			c = TaskDetailMetrics(task, metrics, nil, "")
-		case "/tasks/live-task/thread":
-			threadRequests.Add(1)
-			c = components.TaskThreadPollView(task, nil, nil, nil, nil, nil, false, 30, map[string]bool{})
 		case "/tasks/live-task/changes/summary":
 			fmt.Fprintf(w, `{"status":%q}`, task.Status)
 			return
 		case "/events/running-executions":
 			fmt.Fprint(w, `[]`)
 			return
-		case "/tasks/live-task/thread/pending-inputs":
-			c = components.ChatComposerQueuedInputRowsForTask([]models.ThreadInput{{ID: "edited", TaskID: task.ID, InputMode: models.ThreadInputModeQueued, Content: "Updated queue"}}, func(models.ThreadInput) string { return "/test/steer" }, task.ID)
 		default:
+			if strings.HasPrefix(r.URL.Path, "/tasks/live-task/thread") || strings.HasPrefix(r.URL.Path, "/tasks/live-task/detail-") {
+				t.Errorf("unexpected HTTP request %s", r.URL)
+			}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -1421,12 +1462,12 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks/live-task?tab=details&project_id=live-project", "live-refresh", func(b *composerFocusCDP) {
 		b.waitFor("mounted task", `String(!!document.querySelector('[data-execution-started]') && !!window.reconcileTaskThreadState)`, "true")
-		b.evaluate(`window.initialTime=document.querySelector('[data-execution-started]').textContent; var draft=document.querySelector('#task-message-input');draft.value='retain me';draft.dispatchEvent(new Event('input',{bubbles:true}));'ready'`)
+		b.evaluate(`window.initialTime=document.querySelector('[data-execution-started]').textContent; var draft=window.savedDraft=document.querySelector('#task-message-input');draft.value='retain me';draft.dispatchEvent(new Event('input',{bubbles:true}));'ready'`)
 		assertQuiet := func() {
-			m, q := metricsRequests.Load(), threadRequests.Load()
+			q := snapshots.Load()
 			time.Sleep(3400 * time.Millisecond)
-			if metricsRequests.Load() != m || threadRequests.Load() != q {
-				t.Fatalf("unexpected timer requests: metrics %d -> %d, thread %d -> %d", m, metricsRequests.Load(), q, threadRequests.Load())
+			if snapshots.Load() != q {
+				t.Fatalf("unexpected timer snapshots: %d -> %d", q, snapshots.Load())
 			}
 		}
 		assertQuiet()
@@ -1442,19 +1483,45 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 		}
 		b.evaluate(`document.querySelector('#task-property-picker').hidePopover();'close'`)
 		b.waitFor("live priority", `document.querySelector('[data-detail-property="priority"]').dataset.value`, "4")
-		events <- `{"type":"task_thread_input_edited","task_id":"live-task","project_id":"live-project","pending_input_id":"edited"}`
+		events <- `{"type":"task_thread_input_queued","task_id":"live-task","project_id":"live-project","pending_input_id":"edited","message":"Original queue"}`
+		b.waitFor("initial pending input", `String(document.querySelector('#pending-thread-inputs')?.textContent.includes('Original queue'))`, "true")
+		events <- `{"type":"task_thread_input_edited","message":"Updated queue","task_id":"live-task","project_id":"live-project","pending_input_id":"edited"}`
 		b.waitFor("edited pending input", `String(document.querySelector('#pending-thread-inputs')?.textContent.includes('Updated queue'))`, "true")
 		b.evaluate(`document.getElementById('task-thread-form-session-id').value='pending-upload';'attached'`)
-		before := threadRequests.Load()
+		before := snapshots.Load()
 		finished.Store(true)
 		events <- `{"type":"task_status_changed","task_id":"live-task","project_id":"live-project","status":"completed"}`
+		events <- `{"type":"task_timing","task_id":"live-task","status":"completed","duration":42000,"duration_label":"42s","status_label":"Completed"}`
+		b.waitFor("run enabled", `String(!!document.querySelector('#task-detail-actions [hx-post]') && !document.querySelector('#task-detail-actions [hx-post]').disabled)`, "true")
 		b.waitFor("final duration", `String(document.querySelector('#task-detail-metrics').textContent.includes('42s'))`, "true")
-		if threadRequests.Load() != before {
+		if snapshots.Load() != before {
 			t.Error("thread refreshed during attachment upload")
 		}
+		failNext.Store(true)
 		b.evaluate(`document.getElementById('task-thread-form-session-id').value='';'removed'`)
 		b.waitFor("completed thread", `document.querySelector('#task-thread-view').dataset.taskStatus`, "completed")
-		b.waitFor("unsent draft", `document.querySelector('#task-message-input').value`, "retain me")
+		if snapshots.Load() != before+2 || connections.Load() != 1 {
+			t.Fatal("expected one failed snapshot and one retry on the same socket")
+		}
+		before = snapshots.Load()
+		events <- "disconnect"
+		deadline := time.Now().Add(8 * time.Second)
+		for time.Now().Before(deadline) && (connections.Load() < 2 || snapshots.Load() <= before) {
+			time.Sleep(50 * time.Millisecond)
+		}
+		if connections.Load() < 2 || snapshots.Load() <= before {
+			t.Fatal("no thread snapshot on socket reconnect")
+		}
+		b.waitFor("unsent draft", `String(document.querySelector('#task-message-input')===window.savedDraft && window.savedDraft.value==='retain me')`, "true")
+		b.waitFor("composer stopped", `document.querySelector('#task-thread-form-primary-action')?.dataset.composerRunning`, "false")
 		assertQuiet()
+		followup.Store(true)
+		events <- `{"type":"task_status_changed","task_id":"live-task","project_id":"live-project","status":"running"}`
+		events <- `{"type":"task_thread_execution_started","task_id":"live-task","project_id":"live-project","exec_id":"followup"}`
+		events <- fmt.Sprintf(`{"type":"task_timing","task_id":"live-task","status":"running","status_label":"Running","started":%d}`, started.UnixMilli())
+		b.waitFor("follow-up appears once", `String(document.querySelectorAll('#chat-execution-followup').length)`, "1")
+		b.waitFor("composer started", `document.querySelector('#task-thread-form-primary-action')?.dataset.activeTurnId`, "followup")
+		b.waitFor("new run and local clock", `String(document.querySelector('#task-detail-actions button').disabled && !!document.querySelector('[data-execution-started]'))`, "true")
+		b.waitFor("follow-up keeps draft", `document.querySelector('#task-message-input').value`, "retain me")
 	})
 }

@@ -503,7 +503,7 @@ func TestChatBubbleStreaming_ThreadCompletionStaysSmooth(t *testing.T) {
 	if !strings.Contains(content, "showThreadTerminalStatus(terminalStatus)") {
 		t.Error("thread completion should show terminal status dynamically with the SSE terminal status")
 	}
-	if !strings.Contains(content, "/thread/composer-action") {
+	if !strings.Contains(content, "window.refreshTaskComposerAction?.(taskId)") {
 		t.Error("thread completion should refresh the primary composer action from the server")
 	}
 	if !strings.Contains(content, "stopThreadPolling()") {
@@ -667,7 +667,7 @@ func TestInitThreadStreamingScript_CompletionStaysSmooth(t *testing.T) {
 	if !strings.Contains(content, "showThreadTerminalStatus(terminalStatus)") {
 		t.Error("resume completion should show terminal status dynamically with the SSE terminal status")
 	}
-	if !strings.Contains(content, "/thread/composer-action") {
+	if !strings.Contains(content, "window.refreshTaskComposerAction?.(taskId)") {
 		t.Error("resume completion should refresh the primary composer action from the server")
 	}
 	if strings.Contains(content, "eventSource.onerror") {

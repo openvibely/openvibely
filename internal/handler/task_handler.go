@@ -3029,9 +3029,18 @@ func (h *Handler) TaskThreadComposerAction(c echo.Context) error {
 	if task == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "task not found")
 	}
-	executions, err := h.execRepo.ListByTaskChronological(c.Request().Context(), taskID)
+	component, err := h.taskThreadComposerActionComponent(c.Request().Context(), task)
 	if err != nil {
 		return err
+	}
+	return render(c, http.StatusOK, component)
+}
+
+func (h *Handler) taskThreadComposerActionComponent(ctx context.Context, task *models.Task) (templ.Component, error) {
+	taskID := task.ID
+	executions, err := h.execRepo.ListByTaskChronological(ctx, taskID)
+	if err != nil {
+		return nil, err
 	}
 	activeTurnID := ""
 	queuedTurnID := ""
@@ -3046,7 +3055,7 @@ func (h *Handler) TaskThreadComposerAction(c echo.Context) error {
 	if activeTurnID == "" {
 		activeTurnID = queuedTurnID
 	}
-	return render(c, http.StatusOK, components.ChatComposerActionButtonOOB("task-thread-form-primary-action", components.SwarmParentStopEndpoint(task, fmt.Sprintf("/tasks/%s/cancel?composer_stop=1", taskID)), components.TaskThreadHasActiveComposerStopState(task, executions), activeTurnID))
+	return components.ChatComposerActionButtonOOB("task-thread-form-primary-action", components.SwarmParentStopEndpoint(task, fmt.Sprintf("/tasks/%s/cancel?composer_stop=1", taskID)), components.TaskThreadHasActiveComposerStopState(task, executions), activeTurnID), nil
 }
 
 // TaskThreadSelectModel persists a task-thread composer model selection
@@ -3580,6 +3589,34 @@ func (h *Handler) getTaskThread(c echo.Context, detail *taskDetailContentData, s
 		executions = []models.Execution{}
 		hasEarlier = false
 	}
+	thread := h.taskThreadComponent(ctx, task, executions, hasEarlier, limit, threadRenderOptions{earlier: beforeExecID != "", snapshot: isPoll, preserved: c.QueryParam("preserved_exec_ids")})
+	if beforeExecID != "" || isPoll {
+		return render(c, http.StatusOK, thread)
+	}
+	if detail == nil && c.Get("newTaskThread") == true {
+		detail, err = h.loadTaskDetailContentData(ctx, taskID)
+		if err != nil {
+			return err
+		}
+	}
+	if detail != nil {
+		c.SetRequest(c.Request().WithContext(components.WithTaskFiles(c.Request().Context(), detail.files)))
+		if !isHTMX(c) {
+			projects, _ := h.projectSvc.ListSelectorOptions(ctx)
+			return render(c, http.StatusOK, pages.TaskDetailPage(projects, detail.task, detail.taskGoal, &detail.executionMetrics, detail.schedules, detail.agents, detail.agentDefs, detail.attachments, selectedTab, detail.reviewComments, thread))
+		}
+		return render(c, http.StatusOK, pages.TaskDetailContent(detail.task, detail.taskGoal, &detail.executionMetrics, detail.schedules, detail.agents, detail.agentDefs, detail.attachments, selectedTab, detail.reviewComments, thread))
+	}
+	return render(c, http.StatusOK, thread)
+}
+
+type threadRenderOptions struct {
+	earlier, snapshot, keepComposer bool
+	preserved                       string
+}
+
+func (h *Handler) taskThreadComponent(ctx context.Context, task *models.Task, executions []models.Execution, hasEarlier bool, limit int, opts threadRenderOptions) templ.Component {
+	taskID := task.ID
 	agents, _ := h.llmConfigRepo.ListPickerOptions(ctx)
 	if task.AgentID != nil {
 		var retainErr error
@@ -3607,8 +3644,8 @@ func (h *Handler) getTaskThread(c echo.Context, detail *taskDetailContentData, s
 		}
 	}
 
-	if beforeExecID != "" {
-		return render(c, http.StatusOK, components.TaskThreadEarlierMessages(task, executions, chatAttachmentsByExec, hasEarlier, limit))
+	if opts.earlier {
+		return components.TaskThreadEarlierMessages(task, executions, chatAttachmentsByExec, hasEarlier, limit)
 	}
 
 	renderTask := h.taskThreadRenderTaskWithEffectiveAgent(ctx, task, agents)
@@ -3618,10 +3655,10 @@ func (h *Handler) getTaskThread(c echo.Context, detail *taskDetailContentData, s
 			pickerDefaultAgentID = *id
 		}
 	}
-	if isPoll {
+	if opts.snapshot {
 		renderTask = taskThreadPollRenderTaskWithExecutionPrompt(renderTask, executions, hasEarlier)
 		preservedExecIDs := make(map[string]bool)
-		for index, id := range strings.Split(c.QueryParam("preserved_exec_ids"), ",") {
+		for index, id := range strings.Split(opts.preserved, ",") {
 			if index >= taskThreadWindowLimitMax {
 				break
 			}
@@ -3630,24 +3667,12 @@ func (h *Handler) getTaskThread(c echo.Context, detail *taskDetailContentData, s
 				preservedExecIDs[id] = true
 			}
 		}
-		return render(c, http.StatusOK, components.TaskThreadPollView(renderTask, executions, agents, agentDef, chatAttachmentsByExec, pendingInputs, hasEarlier, limit, preservedExecIDs, pickerDefaultAgentID))
-	}
-	thread := components.TaskThreadView(renderTask, executions, agents, agentDef, chatAttachmentsByExec, pendingInputs, hasEarlier, limit, pickerDefaultAgentID)
-	if detail == nil && c.Get("newTaskThread") == true {
-		detail, err = h.loadTaskDetailContentData(ctx, taskID)
-		if err != nil {
-			return err
+		if opts.keepComposer {
+			return components.TaskThreadSocketView(renderTask, executions, agentDef, chatAttachmentsByExec, pendingInputs, hasEarlier, limit, preservedExecIDs)
 		}
+		return components.TaskThreadPollView(renderTask, executions, agents, agentDef, chatAttachmentsByExec, pendingInputs, hasEarlier, limit, preservedExecIDs, pickerDefaultAgentID)
 	}
-	if detail != nil {
-		c.SetRequest(c.Request().WithContext(components.WithTaskFiles(c.Request().Context(), detail.files)))
-		if !isHTMX(c) {
-			projects, _ := h.projectSvc.ListSelectorOptions(ctx)
-			return render(c, http.StatusOK, pages.TaskDetailPage(projects, detail.task, detail.taskGoal, &detail.executionMetrics, detail.schedules, detail.agents, detail.agentDefs, detail.attachments, selectedTab, detail.reviewComments, thread))
-		}
-		return render(c, http.StatusOK, pages.TaskDetailContent(detail.task, detail.taskGoal, &detail.executionMetrics, detail.schedules, detail.agents, detail.agentDefs, detail.attachments, selectedTab, detail.reviewComments, thread))
-	}
-	return render(c, http.StatusOK, thread)
+	return components.TaskThreadView(renderTask, executions, agents, agentDef, chatAttachmentsByExec, pendingInputs, hasEarlier, limit, pickerDefaultAgentID)
 }
 
 func (h *Handler) taskThreadRenderTaskWithEffectiveAgent(ctx context.Context, task *models.Task, agents []models.LLMConfig) *models.Task {
@@ -3795,18 +3820,27 @@ func (h *Handler) GetTaskThreadExecutionFragment(c echo.Context) error {
 	if task == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "task not found")
 	}
-
-	exec, err := h.loadDisplayExecution(c.Request().Context(), execID)
+	component, err := h.taskExecutionFragmentComponent(c.Request().Context(), task, execID)
 	if err != nil {
 		return err
 	}
+	return render(c, http.StatusOK, component)
+}
+
+func (h *Handler) taskExecutionFragmentComponent(ctx context.Context, task *models.Task, execID string) (templ.Component, error) {
+	taskID := task.ID
+
+	exec, err := h.loadDisplayExecution(ctx, execID)
+	if err != nil {
+		return nil, err
+	}
 	if exec == nil || exec.TaskID != taskID {
-		return echo.NewHTTPError(http.StatusNotFound, "execution not found")
+		return nil, echo.NewHTTPError(http.StatusNotFound, "execution not found")
 	}
 
-	attachments := h.loadMessageAttachmentsForTask(c.Request().Context(), task, []models.Execution{*exec}, "GetTaskThreadExecutionFragment")[exec.ID]
+	attachments := h.loadMessageAttachmentsForTask(ctx, task, []models.Execution{*exec}, "GetTaskThreadExecutionFragment")[exec.ID]
 	attachmentsByExecution := map[string][]models.ChatAttachment{exec.ID: attachments}
-	return render(c, http.StatusOK, components.ChatExecutionPair(
+	return components.ChatExecutionPair(
 		*exec,
 		task,
 		[]models.Execution{*exec},
@@ -3816,7 +3850,7 @@ func (h *Handler) GetTaskThreadExecutionFragment(c echo.Context) error {
 		"task-thread-messages",
 		"task-thread-view",
 		task.ProjectID,
-	))
+	), nil
 }
 
 func (h *Handler) TaskListPanel(c echo.Context) error {

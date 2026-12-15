@@ -467,7 +467,7 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 							var view = document.getElementById('task-thread-view');
 							var taskId = view ? (view.getAttribute('data-task-id') || '') : '';
 							if (!taskId) return;
-							htmx.ajax('GET', (window.taskThreadURL ? window.taskThreadURL(taskId, '/composer-action') : '/tasks/' + encodeURIComponent(taskId) + '/thread/composer-action'), {target: '#task-thread-form-primary-action', swap: 'outerHTML'});
+							window.refreshTaskComposerAction?.(taskId);
 						}
 
 						function showThreadTerminalStatus(status) {
@@ -975,7 +975,7 @@ templ ChatStreamingResumeInitScript() {
 							var view = document.getElementById('task-thread-view');
 							var taskId = view ? (view.getAttribute('data-task-id') || '') : '';
 							if (!taskId) return;
-							htmx.ajax('GET', (window.taskThreadURL ? window.taskThreadURL(taskId, '/composer-action') : '/tasks/' + encodeURIComponent(taskId) + '/thread/composer-action'), {target: '#task-thread-form-primary-action', swap: 'outerHTML'});
+							window.refreshTaskComposerAction?.(taskId);
 						}
 
 						function showThreadTerminalStatus(status) {

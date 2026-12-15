@@ -642,7 +642,7 @@
         if (!socket) connectionRetry.start();
         return entry;
     }
-    function promptNavigation(scope, mode, anchor, signal) {
+    function requestSnapshot(command, signal) {
         return new Promise(function (resolve, reject) {
             if (signal?.aborted) { reject(new DOMException('Aborted', 'AbortError')); return; }
             var entry, timer;
@@ -653,22 +653,42 @@
                 if (error) reject(error); else resolve(data);
             }
             function abort() { finish(new DOMException('Aborted', 'AbortError')); }
-            entry = subscribe(Object.assign({}, scope, {op:'prompt_navigation', mode:mode, anchor:anchor || ''}), {
+            entry = subscribe(command, {
                 listeners: {
                     done: function (event) {
                         try { finish(null, JSON.parse(event.data)); }
                         catch (error) { finish(error); }
                     },
-                    error: function () { finish(Error('Prompt request failed')); },
-                    retry: function () { finish(Error('Prompt request unavailable')); }
+                    error: function (event) {
+                        var error = Error('Snapshot request failed');
+                        error.retryable = event.data === 'task snapshot unavailable';
+                        finish(error);
+                    },
+                    retry: function () { finish(Error('Snapshot request unavailable')); }
                 }
             });
             signal?.addEventListener('abort', abort, {once:true});
-            timer = setTimeout(function () { finish(Error('Prompt request timed out')); }, 35000);
+            timer = setTimeout(function () { finish(Error('Snapshot request timed out')); }, 35000);
         });
     }
     window.openVibelyLive = {
-        promptNavigation: promptNavigation,
+        promptNavigation: function(scope, mode, anchor, signal) {
+            return requestSnapshot(Object.assign({}, scope, {op:'prompt_navigation', mode:mode, anchor:anchor || ''}), signal);
+        },
+        taskSnapshot: async function(view, mode, options, signal) {
+            const taskID = view.dataset.taskId;
+            const command = Object.assign({}, options, {op:'task_snapshot', mode:mode,
+                project_id:view.dataset.projectId, task_id:taskID});
+            // Execution fragments already have their own short start-up retries.
+            for (let attempt = 0; ; attempt++) {
+                if (!view.isConnected || view.dataset.taskId !== taskID) throw new DOMException('Detached', 'AbortError');
+                try { return await requestSnapshot({...command}, signal); }
+                catch (error) {
+                    if (!error.retryable || mode === 'execution' || attempt >= 3 || signal?.aborted) throw error;
+                    await new Promise(resolve => setTimeout(resolve, 1000 * (2 ** attempt)));
+                }
+            }
+        },
         execution: function (execID, offset, projectID) {
             var selector = document.getElementById('project-selector');
             projectID = projectID || (selector && selector.value) || new URLSearchParams(location.search).get('project_id');
@@ -681,7 +701,7 @@
             return subscribe({op: 'account_usage'}, handlers);
         },
         thread: function (projectID, taskID, handlers) {
-            return subscribe({op:'live', project_id:projectID, task_id:taskID, task_only:true}, handlers);
+            return subscribe({op:'live', project_id:projectID, task_id:taskID, task_only:true, timing:true}, handlers);
         },
         live: function (projectID, taskID, handlers) {
             // Notification scope is independent of execution subscriptions, which

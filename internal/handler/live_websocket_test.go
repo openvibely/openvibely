@@ -722,3 +722,34 @@ func TestLiveWebSocketTaskOnlyKeepsProjectEventsSeparate(t *testing.T) {
 	tc.handler.chatBroadcaster.Publish(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: "default", ExecID: second.ID})
 	client.next(t, "project", "chat_new_message")
 }
+
+func TestLiveWebSocketOpenTaskSnapshots(t *testing.T) {
+	tc, server := liveTestServer(t)
+	task := tc.CreateTask("default").WithCategory(models.CategoryActive).WithStatus(models.StatusRunning).Build()
+	agent, err := tc.llmConfigRepo.GetDefault(context.Background())
+	require.NoError(t, err)
+	exec := tc.CreateExecution(task.ID, agent.ID).WithPromptSent("socket prompt").Build()
+	client := dialLive(t, server.URL)
+	client.send(t, liveCommand{Op: "live", ID: "project", ProjectID: task.ProjectID, TaskState: true})
+	client.next(t, "project", "subscribed")
+	client.send(t, liveCommand{Op: "live", ID: "open", TaskOnly: true, Timing: true, ProjectID: task.ProjectID, TaskID: task.ID})
+	client.next(t, "open", "subscribed")
+	timing := client.next(t, "open", "task_timing").Data.(map[string]any)
+	require.Equal(t, task.ID, timing["task_id"])
+	require.Positive(t, timing["started"])
+	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadExecutionStarted, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID})
+	client.next(t, "open", "task_timing")
+	for mode, want := range map[string]string{"thread": "task-thread-view", "execution": exec.ID, "composer": "task-thread-form-primary-action", "queue": "pending-thread-inputs"} {
+		client.send(t, liveCommand{ID: mode, Op: "task_snapshot", Mode: mode, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID})
+		data := client.next(t, mode, "done").Data.(map[string]any)
+		if mode == "thread" {
+			require.NotContains(t, data["html"], `id="task-message-input"`)
+		}
+		require.Contains(t, data["html"], want, mode)
+	}
+	other := tc.CreateTask("default").WithTitle("Other").Build()
+	client.send(t, liveCommand{ID: "foreign", Op: "task_snapshot", Mode: "execution", ProjectID: task.ProjectID, TaskID: other.ID, ExecID: exec.ID})
+	client.next(t, "foreign", "error")
+	client.send(t, liveCommand{ID: "wrong-project", Op: "task_snapshot", Mode: "thread", ProjectID: tc.CreateProject().Build().ID, TaskID: task.ID})
+	client.next(t, "wrong-project", "error")
+}

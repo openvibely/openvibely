@@ -253,7 +253,7 @@ func TestEditThreadInput(t *testing.T) {
 			if scope == models.ThreadInputScopeTask {
 				select {
 				case event := <-sub:
-					require.Equal(t, events.TaskEvent{Type: events.TaskThreadInputEdited, ProjectID: p.ID, TaskID: task.ID, PendingInputID: input.ID}, event)
+					require.Equal(t, events.TaskEvent{Type: events.TaskThreadInputEdited, Message: stored.Content, ProjectID: p.ID, TaskID: task.ID, PendingInputID: input.ID}, event)
 				case <-time.After(time.Second):
 					t.Fatal("missing edit notification")
 				}

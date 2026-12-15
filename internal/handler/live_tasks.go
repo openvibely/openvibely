@@ -44,6 +44,8 @@ type liveTask struct {
 	AgentID      string              `json:"agent_id,omitempty"`
 	Model        string              `json:"model,omitempty"`
 	Agent        string              `json:"agent,omitempty"`
+	TagValue     string              `json:"tag_value,omitempty"`
+	TagClass     string              `json:"tag_class,omitempty"`
 	Tag          string              `json:"tag,omitempty"`
 	Icon         string              `json:"icon"`
 	Parent       string              `json:"parent,omitempty"`
@@ -194,6 +196,8 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 			Created:      t.CreatedAt.UnixMicro(),
 			Updated:      t.UpdatedAt.UnixMicro(),
 			Tag:          components.TagLabel(t.Tag),
+			TagValue:     string(t.Tag),
+			TagClass:     components.TagBadgeClass(t.Tag),
 			Icon:         taskstate.Display(t).Key,
 			Goal:         t.HasGoal,
 			GoalMet:      t.GoalMet,
