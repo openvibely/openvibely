@@ -648,12 +648,12 @@ window.addEventListener('DOMContentLoaded', async function() {
     if (session.value !== 'thread-pending-session') fail('visible reconnect cleared Task Thread attachment session');
 
     window._taskThreadStreamingActive = false;
-    view.setAttribute('hx-trigger', 'every 3s');
-    var pendingPollVisibilityTransition = window.__hiddenToVisible();
-    if (!pendingPollVisibilityTransition.paused || !pendingPollVisibilityTransition.resumed) fail('pending-upload Task Thread poll did not pause and resume: ' + JSON.stringify(pendingPollVisibilityTransition));
-    var pollEvent = new CustomEvent('htmx:beforeRequest', {bubbles: true, cancelable: true, detail: {elt: view, requestConfig: {path: view.getAttribute('hx-get') || '/tasks/thread-focus/thread?poll=1', verb: 'GET'}}});
-    view.dispatchEvent(pollEvent);
-    if (!pollEvent.defaultPrevented) fail('Task Thread poll was not blocked for a pending attachment session');
+    if (view.hasAttribute('hx-get') || view.hasAttribute('hx-trigger')) fail('Task Thread must not poll');
+    var beforeRecovery = window.__ajaxCalls.length;
+    window.__hiddenToVisible();
+    await window.reconcileTaskThreadState(view.dataset.taskId);
+    if (window.__ajaxCalls.slice(beforeRecovery).some(call => call.options?.target === view)) fail('Task Thread refreshed during a pending attachment');
+    if (document.getElementById('task-thread-view') !== view || session.value !== 'thread-pending-session') fail('Task Thread recovery interrupted the pending attachment');
 
     window.__phase = 'terminal';
     window._taskThreadStreamingActive = true;

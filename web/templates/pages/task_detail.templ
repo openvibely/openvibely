@@ -1655,14 +1655,10 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							window._taskThreadStreamingActive = false;
 						}
 
-						function _threadHasExecution(execId) {
-							return !!(execId && document.querySelector('[data-exec-id="' + execId.replace(/"/g, '\\"') + '"]'));
-						}
-
-						function _loadThreadContent(taskId, forceReload, expectedExecId) {
+						function _loadThreadContent(taskId, forceReload) {
 							var threadContent = document.getElementById('thread-content');
 							if (!threadContent || !taskId || threadContent.dataset.taskId !== taskId) return Promise.resolve(false);
-							if (!forceReload && threadContent.dataset.loaded === 'true' && (!expectedExecId || _threadHasExecution(expectedExecId))) return Promise.resolve(true);
+							if (!forceReload && threadContent.dataset.loaded === 'true') return Promise.resolve(true);
 							if (_threadContentLoading) return Promise.resolve(false);
 							if (typeof htmx === 'undefined') return Promise.resolve(false);
 
@@ -1678,7 +1674,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								updated.dataset.loaded = 'true';
 								updated.dataset.loading = 'false';
 								if (window.htmx && typeof htmx.process === 'function') htmx.process(updated);
-								if (expectedExecId && !_threadHasExecution(expectedExecId)) return false;
 								return true;
 							}).catch(function(err) {
 								console.error('Failed to load thread content:', err);
@@ -1690,15 +1685,14 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							});
 						}
 
-						function _refreshActiveThreadContent(taskId, forceReload, expectedExecId, attempt) {
+						function _refreshActiveThreadContent(taskId, attempt) {
 							var threadContent = document.getElementById('thread-content');
 							if (!taskId || !_isChatTabActive() || !threadContent || threadContent.dataset.taskId !== taskId) return;
-							attempt = attempt || 0;
-							_loadThreadContent(taskId, forceReload, expectedExecId).then(function(loaded) {
+							_loadThreadContent(taskId, true).then(function(loaded) {
 								var currentThreadContent = document.getElementById('thread-content');
 								if (!currentThreadContent || currentThreadContent.dataset.taskId !== taskId) return;
-								if (!loaded && forceReload && attempt < 8) {
-									setTimeout(function() { _refreshActiveThreadContent(taskId, true, expectedExecId, attempt + 1); }, 150 * (attempt + 1));
+								if (!loaded && attempt < 8) {
+									setTimeout(function() { _refreshActiveThreadContent(taskId, attempt + 1); }, 150 * (attempt + 1));
 									return;
 								}
 								_restoreThreadScrollOrBottom(taskId, false);
@@ -1718,7 +1712,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 									});
 									return;
 								}
-								_refreshActiveThreadContent(taskId, true, '', 0);
+								_refreshActiveThreadContent(taskId, 0);
 							};
 					function _focusTaskThreadComposer(trigger) {
 						if (!window.openVibelyRequestComposerFocus) return;
@@ -1958,9 +1952,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						if (window._taskDetailFileChangesHandlers.liveConnected) {
 							window.removeEventListener('sse-live-connected', window._taskDetailFileChangesHandlers.liveConnected);
 						}
-					if (window._taskDetailFileChangesHandlers.afterSettle) {
-						document.removeEventListener('htmx:afterSettle', window._taskDetailFileChangesHandlers.afterSettle);
-					}
 					if (window._taskDetailFileChangesHandlers.beforeSwap) {
 						document.body.removeEventListener('htmx:beforeSwap', window._taskDetailFileChangesHandlers.beforeSwap);
 					}
@@ -2028,7 +2019,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 					_taskDetailRoot = null;
 					window.removeEventListener('beforeunload', _taskDetailBeforeUnloadHandler);
 					document.body.removeEventListener('htmx:beforeRequest', _taskDetailBeforeRequestHandler);
-					document.removeEventListener('htmx:afterSettle', _taskDetailAfterSettleHandler);
 					window.removeEventListener('sse-file-change-event', _taskDetailFileChangeEventHandler);
 					window.removeEventListener('sse-task-event', _taskDetailTaskEventHandler);
 					window.removeEventListener('sse-live-connected', _taskDetailLiveConnectedHandler);
@@ -2044,12 +2034,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 					}
 				};
 
-				// Local property saves and server-rendered fragments can also change status.
-				var _taskDetailAfterSettleHandler = function(evt) {
-					var metrics = document.getElementById('task-detail-metrics');
-                    if (!metrics || evt.detail.target !== metrics) return;
-					_applyExecutionStatus(metrics.dataset.taskStatus);
-                };
                 function _applyExecutionStatus(status) {
                     if (!status || status === _prevTaskStatus) return;
                     var wasActive = _prevTaskStatus === 'running' || _prevTaskStatus === 'queued';
@@ -2075,7 +2059,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                 window._taskDetailFileChangesHandlers = {
 						beforeUnload: _taskDetailBeforeUnloadHandler,
 						beforeRequest: _taskDetailBeforeRequestHandler,
-						afterSettle: _taskDetailAfterSettleHandler,
 						fileChangeEvent: _taskDetailFileChangeEventHandler,
 						taskEvent: _taskDetailTaskEventHandler,
 							liveConnected: _taskDetailLiveConnectedHandler,
@@ -2086,7 +2069,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                         document.body.addEventListener('htmx:beforeCleanupElement', _taskDetailCleanupHandler);
 						window.addEventListener('beforeunload', _taskDetailBeforeUnloadHandler);
 					document.body.addEventListener('htmx:beforeRequest', _taskDetailBeforeRequestHandler);
-					document.addEventListener('htmx:afterSettle', _taskDetailAfterSettleHandler);
 					window.addEventListener('sse-file-change-event', _taskDetailFileChangeEventHandler);
 					window.addEventListener('sse-task-event', _taskDetailTaskEventHandler);
 					window.addEventListener('sse-live-connected', _taskDetailLiveConnectedHandler);
@@ -2120,8 +2102,6 @@ func taskDetailActionMetadata(task *models.Task) *models.TaskDetailActionMetadat
 }
 
 // TaskDetailActions renders the action buttons (Run Now / Delete) for the details tab.
-// This fragment is independently refreshable via GET /tasks/:taskId/detail-actions so that
-// action button state (disabled Run Now) updates in real time when a task finishes.
 templ TaskDetailActions(task *models.TaskDetailActionMetadata) {
 	<div id="task-detail-actions" class="flex flex-shrink-0 justify-start gap-2 pt-3">
 		<button

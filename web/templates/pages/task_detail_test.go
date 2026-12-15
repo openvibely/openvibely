@@ -625,7 +625,7 @@ func TestTaskDetailContent_ThreadTabLazyLoadsOnDemand(t *testing.T) {
 	if strings.Contains(output, "id=\"task-thread-view\"") {
 		t.Fatal("did not expect eager thread view render for inactive thread tab")
 	}
-	if !strings.Contains(output, "function _loadThreadContent(taskId, forceReload, expectedExecId) {") {
+	if !strings.Contains(output, "function _loadThreadContent(taskId, forceReload) {") {
 		t.Fatal("expected on-demand thread loader helper")
 	}
 	if !strings.Contains(output, "htmx.ajax('GET', '/tasks/' + taskId + '/thread'") {
@@ -766,20 +766,19 @@ func TestTaskDetailContent_ThreadStartEventsUseFragmentAppendNotFullReload(t *te
 
 	required := []string{
 		"function _closeTaskThreadEventSourcesForRefresh() {",
-		"function _loadThreadContent(taskId, forceReload, expectedExecId) {",
+		"function _loadThreadContent(taskId, forceReload) {",
 		"if (!threadContent || !taskId || threadContent.dataset.taskId !== taskId) return Promise.resolve(false);",
-		"if (!forceReload && threadContent.dataset.loaded === 'true' && (!expectedExecId || _threadHasExecution(expectedExecId))) return Promise.resolve(true);",
+		"if (!forceReload && threadContent.dataset.loaded === 'true') return Promise.resolve(true);",
 		"if (forceReload) _closeTaskThreadEventSourcesForRefresh();",
 		"target: '#thread-content[data-task-id=",
 		"taskId.replace",
 		"if (!updated || updated.dataset.taskId !== taskId) return false;",
 		"if (window.htmx && typeof htmx.process === 'function') htmx.process(updated);",
-		"if (expectedExecId && !_threadHasExecution(expectedExecId)) return false;",
-		"function _refreshActiveThreadContent(taskId, forceReload, expectedExecId, attempt) {",
+		"function _refreshActiveThreadContent(taskId, attempt) {",
 		"if (!taskId || !_isChatTabActive() || !threadContent || threadContent.dataset.taskId !== taskId) return;",
-		"_loadThreadContent(taskId, forceReload, expectedExecId).then(function(loaded) {",
+		"_loadThreadContent(taskId, true).then(function(loaded) {",
 		"if (!currentThreadContent || currentThreadContent.dataset.taskId !== taskId) return;",
-		"setTimeout(function() { _refreshActiveThreadContent(taskId, true, expectedExecId, attempt + 1); }, 150 * (attempt + 1));",
+		"setTimeout(function() { _refreshActiveThreadContent(taskId, attempt + 1); }, 150 * (attempt + 1));",
 		"if (data.type === 'task_status_changed') {",
 		"_applyExecutionStatus(data.status);",
 		"window.reconcileTaskThreadState?.(taskID)",
@@ -834,7 +833,12 @@ func TestTaskDetailContent_LiveConnectedHandler_ReconcilesWithoutForcedThreadRel
 	}
 	output := buf.String()
 
-	if strings.Contains(output, "_refreshActiveThreadContent(taskId, true);") {
+	_, reconnect, found := strings.Cut(output, "var _taskDetailLiveConnectedHandler = function(event)")
+	if !found {
+		t.Fatal("missing reconnect handler")
+	}
+	reconnect, _, found = strings.Cut(reconnect, "var _taskDetailBeforeUnloadHandler")
+	if !found || strings.Contains(reconnect, "_refreshActiveThreadContent(") || strings.Contains(reconnect, "_loadThreadContent(taskId, true)") {
 		t.Fatal("focus reconnect must not blindly replace the loaded task thread")
 	}
 	for _, required := range []string{

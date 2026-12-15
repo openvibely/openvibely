@@ -512,9 +512,6 @@ templ TaskWorkspaceScript() {
             clock = setTimeout(updateClock, 1000 - ms % 1000);
         }
         updateClock();
-        on(root, 'htmx:afterSwap', function(event) {
-            if (event.detail.target?.id === 'task-detail-metrics') updateClock();
-        });
         on(signal, 'abort', function() { clearTimeout(clock); clearTimeout(refreshTimer); });
         on(root, 'task-timing', function(event) {
             var task = event.detail;

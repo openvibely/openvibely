@@ -21,6 +21,9 @@ import (
 func TestTaskProjectReturnIgnoresLateFragmentInChrome(t *testing.T) {
 	testTaskProjectReturn(t, "fragment")
 }
+func TestTaskProjectReturnIgnoresLateHTTPFragmentInChrome(t *testing.T) {
+	testTaskProjectReturn(t, "http-fragment")
+}
 func TestTaskProjectReturnIgnoresLatePollInChrome(t *testing.T) { testTaskProjectReturn(t, "poll") }
 
 func testTaskProjectReturn(t *testing.T, mode string) {
@@ -58,7 +61,7 @@ const assert=(ok,msg)=>{if(!ok)throw Error(msg)};
 const view=()=>document.getElementById('task-thread-view');
 document.addEventListener('htmx:beforeRequest',e=>{
  const path=e.detail.requestConfig?.path||'';
- if ((mode==='fragment' && path.includes('/fragment')) || path.includes('late_poll=1')) {
+ if ((mode==='http-fragment' && path.includes('/fragment')) || path.includes('late_poll=1')) {
    window._lateFragmentRequested=true;
    const source=e.detail.elt, xhr=e.detail.xhr;
    const finished=event=>{if(event.detail.xhr!==xhr)return;source.removeEventListener('htmx:afterRequest',finished);window._lateResponseFinished=true};
@@ -70,13 +73,26 @@ const debug=()=>JSON.stringify({url:location.href,executions:Array.from(messages
 async function until(fn,label){for(let i=0;i<600;i++){if(fn())return;await wait(10)}throw Error(label+' '+debug())}
 (async()=>{
  await until(()=>messages() && !messages().hasAttribute('data-transcript-hydrating'),'initial transcript');
+ // Hold the original execution response until the completed task is mounted again.
+ const live=window.openVibelyLive, snapshot=live.taskSnapshot;
+ let releaseSnapshot;
+ if(mode==='fragment') {
+   live.taskSnapshot=async function(...args){
+     if(args[1]!=='execution'||args[2]?.exec_id!=='new-followup')return snapshot.apply(this,args);
+     live.taskSnapshot=snapshot;
+     const result=await snapshot.apply(this,args);
+     await new Promise(resolve=>{releaseSnapshot=resolve;window._lateFragmentRequested=true});
+     return result;
+   };
+ } else if(mode==='http-fragment') live.taskSnapshot=undefined;
  await fetch('/start');
  window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_thread_execution_started',task_id:view().dataset.taskId,exec_id:'new-followup'}}));
- if(mode==='fragment') {
+ if(mode==='fragment'||mode==='http-fragment') {
    await until(()=>window._lateFragmentRequested,'pending fragment');
+   live.taskSnapshot=snapshot;
    // A concurrent history snapshot can display the execution while its original
    // execution-start fragment is still in flight.
-   await htmx.ajax('GET',location.pathname+'/thread?poll=1',{target:'#task-thread-view',swap:'morph:outerHTML'});
+   await window.reconcileTaskThreadState(view().dataset.taskId);
  }
  await until(()=>messages()?.querySelector('[data-exec-id="%s"]') && !messages().hasAttribute('data-transcript-hydrating'),'initial running transcript');
  if(mode==='poll') {
@@ -101,8 +117,11 @@ async function until(fn,label){for(let i=0;i<600;i++){if(fn())return;await wait(
  assert(pair && pair.dataset.execStatus==='completed','current execution missing or stale '+debug());
  assert(getComputedStyle(messages()).visibility==='visible','hidden transcript '+debug());
  assert(messages().scrollHeight-messages().scrollTop-messages().clientHeight<20,'return shows older execution '+debug());
- await fetch('/release-fragment');
- if(mode!=='normal') await until(()=>window._lateResponseFinished,'old request finished');
+ if(releaseSnapshot) releaseSnapshot();
+ else {
+   await fetch('/release-fragment');
+   await until(()=>window._lateResponseFinished,'old request finished');
+ }
  await new Promise(requestAnimationFrame);
  assert(view().dataset.taskActive==='false','old callback reactivated the completed thread');
  assert(messages().querySelector('[data-execution-pair][data-exec-id="new-followup"]')?.textContent.includes('LATEST COMPLETED ANSWER'),'late response removed the current execution '+debug());
@@ -131,7 +150,7 @@ async function until(fn,label){for(let i=0;i<600;i++){if(fn())return;await wait(
 			w.WriteHeader(204)
 			return
 		}
-		if (mode == "fragment" && strings.HasSuffix(r.URL.Path, "/fragment")) || r.URL.Query().Get("late_poll") == "1" {
+		if (mode == "http-fragment" && strings.HasSuffix(r.URL.Path, "/fragment")) || r.URL.Query().Get("late_poll") == "1" {
 			select {
 			case <-releaseFragment:
 			case <-r.Context().Done():
