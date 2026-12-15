@@ -2132,7 +2132,6 @@ templ TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, 
 	<div
 		id="task-detail-metrics"
 		class="grid gap-3 mb-4 text-sm"
-		data-tag-label={ components.TagLabel(task.Tag) }
 		data-task-status={ string(task.Status) }
 	>
 		<style>

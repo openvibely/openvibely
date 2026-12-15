@@ -391,7 +391,6 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
    apply('agent_id', model, modelLabel);
    apply('agent_definition_id', task.agent_id || '', task.agent_id ? task.agent || 'Unknown agent' : 'No agent');
-   metrics.dataset.tagLabel = task.tag || '';
    updateTagRow(task.tag_value || task.tag || '', task.tag || 'No tag', task.tag_class || 'badge-primary');
   }
   root.addEventListener('task-inspector-changed', function(event) { pendingTask = event.detail; flushMetrics(); });
