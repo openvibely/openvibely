@@ -246,6 +246,7 @@
         cancelAnimationFrame(frame);
         frame = 0;
         if (mini) {
+            mini.readiness.disconnect();
             mini.recognition?.abort();
             mini.box.remove();
             CSS.highlights?.delete('ov-passage');
@@ -353,6 +354,13 @@
         'Add to checklist':''
     };
     const button = 'btn join-item btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2';
+    function syncMini(m, busy = m.busy) {
+        m.busy = busy;
+        const blocked = m.form._composerSendBlocked();
+        m.send.disabled = busy || blocked;
+        m.action.disabled = busy || (m.action.textContent === 'Add to checklist'
+            ? m.form.dataset.destinationOffline === 'true' : blocked);
+    }
     function openMini() {
         const {host,node,range} = hovered;
         const form = host.nextElementSibling;
@@ -383,6 +391,12 @@
         send.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M2 3l20 9-20 9 5-9-5-9z"/></svg>';
         controls.append(attach,files,mic,send);
         const m = mini = {box,form,input,status,files,action,send,store:host.store,...passage(node,range),id:uid()};
+        m.readiness = new MutationObserver(() => syncMini(m));
+        m.readiness.observe(form,{attributeFilter:[
+            'data-destination-offline','data-destination-catalog-pending','data-destination-models-pending',
+            'data-destination-attachments-pending','data-model-catalog-pending'
+        ]});
+        syncMini(m,false);
         if (CSS.highlights) CSS.highlights.set('ov-passage',new Highlight(m.range));
         getSelection().removeAllRanges();
         document.body.append(box);
@@ -402,7 +416,7 @@
         for (const label of Object.keys(prompts)) {
             const option = document.createElement('button');
             option.textContent = label;
-            option.onclick = () => { action.textContent = label; showMenu(false); action.focus(); };
+            option.onclick = () => { action.textContent = label; syncMini(m); showMenu(false); action.focus(); };
             menu.append(option);
         }
         toggle.onclick = () => showMenu(menu.hidden);
@@ -430,7 +444,7 @@
     function finishMini(id,success) {
         if (mini?.id !== id) return;
         if (success) return close();
-        mini.action.disabled = mini.send.disabled = false;
+        syncMini(mini,false);
         mini.status.textContent = 'Could not send. Try again.';
     }
     async function perform(m,label) {
@@ -440,13 +454,14 @@
         if (!label && !note) return input.focus();
         if (!m.items.length || !form.isConnected) return close();
         if (form.dataset.destinationOffline === 'true') { m.status.textContent = 'Server unavailable'; return; }
-        m.action.disabled = m.send.disabled = true;
+        if (m.busy || (!save && form._composerSendBlocked())) return;
+        syncMini(m,true);
         try {
             if (save && m.items.every(i => s.view.items.some(row => row.content === i.content))) {
                 if (s.view.collapsed) edit(s,{collapsed:false},true);
                 if (!note && !files.files.length) return close();
                 m.status.textContent = 'Already on the checklist. No changes saved.';
-                m.action.disabled = m.send.disabled = false;
+                syncMini(m,false);
                 return;
             }
             const batch = [...files.files];
@@ -454,7 +469,7 @@
                 const names = batch.map(file => file.name);
                 if (names.length > 3 || new Set(names).size !== names.length || names.some(name => new Blob([name]).size > 240)) {
                     m.status.textContent = 'Choose up to three files with distinct names under 241 bytes.';
-                    m.action.disabled = m.send.disabled = false;
+                    syncMini(m,false);
                     return;
                 }
                 const group = batch.length ? uid() : undefined;
@@ -462,7 +477,7 @@
                 const proposed = apply(s.view,{add});
                 if (proposed.items.length > 500 || new Blob([JSON.stringify(proposed)]).size > 510*1024) {
                     m.status.textContent = 'Checklist is full. Remove items or select less text.';
-                    m.action.disabled = m.send.disabled = false;
+                    syncMini(m,false);
                     return;
                 }
                 if (proposed.items.length !== s.view.items.length || s.view.collapsed) edit(s,{add,files:batch});
@@ -476,8 +491,9 @@
                     m.upload = await window.openVibelyHTTP(url,{method:'POST',body,read:r=>r.json()});
                 }
                 if (m !== mini || !form.isConnected) return;
-                form._submitQuotedMessage({mini:m.id, message:quote(m.text,[prompts[label],note].filter(Boolean).join('\n')),composerText:null,
+                const accepted = form._submitQuotedMessage({mini:m.id, message:quote(m.text,[prompts[label],note].filter(Boolean).join('\n')),composerText:null,
                     attachmentSessionID:m.upload?.session_id || '',pastedTextSnapshot:[]});
+                if (accepted === false) syncMini(m,false);
             }
         } catch { finishMini(m.id,false); }
     }
