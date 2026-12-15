@@ -140,6 +140,7 @@ func TestTaskChecklistBrowser(t *testing.T) {
  check(form._captureChatSubmission({message:'again'}).message==='again','repeated context');
  $('.ov-list-row .btn').click();$('.ov-list-row .btn').click();
  await wait(()=>!s.busy && !host.firstChild && !s.base.items.length,'delete');
+ const pickFiles=files=>{const picker=$('#ov-mini-files'),data=new DataTransfer();for(const f of files)data.items.add(f);picker.files=data.files;picker.dispatchEvent(new Event('change'));};
  // One rejected upload shared by two rows must not block a later valid upload.
  const saveFile=async(node,name)=>{
    if(node.matches('strong')){
@@ -149,12 +150,12 @@ func TestTaskChecklistBrowser(t *testing.T) {
    await wait(()=>$('.ov-spark'),'file hover');
    $('.ov-spark').click();
    const data=new DataTransfer();data.items.add(new File(['data'],name));
-   $('#ov-mini-files').files=data.files;$('.ov-mini .join button').click();
+   pickFiles(data.files);await wait(()=>!$('.ov-mini .join button').disabled,'pending upload '+$('.ov-mini output').textContent);$('.ov-mini .join button').click();
  };
  const http=window.openVibelyHTTP;
  let rejected=0,failUpload;
  window.openVibelyHTTP=(url,opts)=>{
-   if(opts.body instanceof FormData && opts.body.get('files')?.name==='rejected.txt'){
+   if(typeof opts.body==='string' && JSON.parse(opts.body).attachment_session_id && opts.body.includes('rejected.txt')){
      rejected++;
      if(rejected===1)return Promise.reject(Error('invalid attachment'));
      return new Promise((_,reject)=>{failUpload=reject});
@@ -180,7 +181,7 @@ func TestTaskChecklistBrowser(t *testing.T) {
  form.removeEventListener('htmx:beforeRequest',countSends);
  check(!sends && input.value==='wait for file' && s.selected && send().disabled,'pending send submitted or lost draft');
  $('.ov-list-row .btn').click();
- check(s.edits[0].files?.length===1,'discarded shared file too early');
+ check(s.edits[0].sessionID,'discarded shared file too early');
  $('.ov-list-row .btn').click();
  failUpload(Error('invalid attachment'));
  await wait(()=>!s.busy,'resume after deletion');
@@ -206,7 +207,7 @@ func TestTaskChecklistBrowser(t *testing.T) {
  const firstLine=fixture.firstChild;
  const submitQuote=form._submitQuotedMessage;
  let quoted;
- form._submitQuotedMessage=(payload,batch,captured)=>{quoted=payload.message;captured();return true};
+ form._submitQuotedMessage=(payload,captured)=>{quoted=payload.message;captured();return true};
  const sendQuote=()=>{
    $('.ov-spark').click();$('.ov-mini textarea').value='compare';
    $('.ov-mini [aria-label="Send message"]').click();
@@ -243,12 +244,11 @@ func TestTaskChecklistBrowser(t *testing.T) {
  }
  draft.value='';
  const oversized=new DataTransfer();oversized.items.add(new File([new Uint8Array(10*1024*1024+1)],'big.PNG'));
- $('#ov-mini-files').files=oversized.files;action.click();
+ pickFiles(oversized.files);
  check($('.ov-mini output')?.textContent.includes('10 MiB') && !s.edits.length,'oversized image entered queue');
- choose('Explain');check(action.disabled,'explain bypassed lock');
+ pickFiles([]);choose('Explain');check(action.disabled,'explain bypassed lock');
  draft.value='Keep this draft';
  const transfer=new DataTransfer();transfer.items.add(new File(['example'],'sample.txt',{type:'text/plain'}));
- $('.ov-mini input[type=file]').files=transfer.files;
  for(const key of ['destinationOffline','destinationCatalogPending','destinationAttachmentsPending','modelCatalogPending']) {
    form.dataset[key]='true';delete form.dataset.destinationModelsPending;await pause(0);
    check(miniSend.disabled && action.disabled,'missing lock '+key);
@@ -256,12 +256,14 @@ func TestTaskChecklistBrowser(t *testing.T) {
    delete form.dataset[key];await pause(0);
    check(!miniSend.disabled && !action.disabled,'stuck lock '+key);
  }
- // Hand off immediately, even when the upload takes longer than the popup.
- const realFetch=window.fetch;
+ // A failed upload must leave the draft editable and retry the same batch.
+ const realFetch=window.fetch, uploads=[];
  let settleUpload;
- const delayUpload=()=>new Promise(resolve=>{settleUpload=session=>resolve(session?Response.json({session_id:session,attachments:[]}):new Response('',{status:500}))});
- window.fetch=(url,opts)=>String(url).startsWith('/chat/attachments?')?delayUpload():realFetch(url,opts);
- // Invalid files must be rejected before the popup hands off its draft.
+ window.fetch=(url,opts)=>{
+   if(!String(url).startsWith('/chat/attachments?'))return realFetch(url,opts);
+   uploads.push(opts.body.get('upload_id'));
+   return new Promise(resolve=>{settleUpload=session=>resolve(session?Response.json({session_id:session,attachments:[{filename:'sample.txt'}]}):new Response('',{status:413}))});
+ };
  const savedToast=window.showToast,errors=[];
  window.showToast=(message,type)=>{if(type==='error')errors.push(message)};
  const fourFiles=()=>{
@@ -272,22 +274,29 @@ func TestTaskChecklistBrowser(t *testing.T) {
  const mainFiles=form.querySelector('input[type=file]');
  mainFiles.files=fourFiles();mainFiles.dispatchEvent(new Event('change'));
  check(errors[0]==='Maximum 3 files allowed' && !settleUpload,'main file count validation');
- const miniFiles=$('#ov-mini-files');
- miniFiles.files=fourFiles();miniSend.click();
+ pickFiles(fourFiles());
  check(errors.length===2 && errors[1]===errors[0] && !settleUpload,'mini file count validation');
- check(draft.isConnected && draft.value==='Keep this draft' && miniFiles.files.length===4 && !miniSend.disabled,'file count lost draft');
- miniFiles.files=oversized.files;action.click();
- check(errors[2]?.includes('10 MiB') && !settleUpload && draft.isConnected && draft.value==='Keep this draft' && miniFiles.files[0].name==='big.PNG','oversized Explain lost draft');
+ check(draft.isConnected && draft.value==='Keep this draft','file count lost draft');
+ pickFiles(oversized.files);
+ check(errors[2]?.includes('10 MiB') && !settleUpload && draft.isConnected && draft.value==='Keep this draft','oversized Explain lost draft');
  window.showToast=savedToast;
- miniFiles.files=transfer.files;
  form.dataset.handoffDestination='true';
- miniSend.click();action.click();
- check(!settleUpload && draft.isConnected && draft.value==='Keep this draft' && miniFiles.files[0].name==='sample.txt','server switch discarded attached draft');
+ pickFiles(transfer.files);miniSend.click();action.click();
+ check(!settleUpload && draft.isConnected && draft.value==='Keep this draft','server switch discarded attached draft');
  check($('.ov-mini output').textContent.includes('server'),'missing transfer warning');
  delete form.dataset.handoffDestination;
- input.value='unrelated main draft';draft.value='send after dismissal';miniSend.click();
- check(!$('.ov-mini'),'send kept popup open during upload');
- await wait(()=>settleUpload,'upload did not start');
+ input.value='unrelated main draft';input.dispatchEvent(new Event('input',{bubbles:true}));
+ pickFiles(transfer.files);
+ check(uploads.length===1 && miniSend.disabled && action.disabled && !send().disabled,'upload not isolated');
+ draft.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+ settleUpload(null);
+ const retry=$('.ov-mini [data-attachment-retry]');
+ await wait(()=>!retry.hidden,'retry missing');
+ check(draft.isConnected && draft.value==='Keep this draft' && miniSend.disabled && action.disabled && $('.ov-mini output').textContent.includes('sample.txt'),'failed upload lost draft');
+ retry.click();check(uploads.length===2 && uploads[0]===uploads[1] && miniSend.disabled,'retry lost upload identity');
+ settleUpload('dismissed-upload');await wait(()=>!miniSend.disabled,'retry did not unlock');
+ draft.value='send after dismissal';miniSend.click();
+ check(!$('.ov-mini') && uploads.length===2,'send did not reuse upload');
  const selectFirstWord=()=>{
    const node=$('.chat-markdown li strong');
    getSelection().setBaseAndExtent(node.firstChild,0,node.firstChild,5);
@@ -298,29 +307,16 @@ func TestTaskChecklistBrowser(t *testing.T) {
    await wait(()=>$('.ov-spark'),'reopen sparkle');$('.ov-spark').click();
  };
  await openAgain();$('.ov-mini textarea').value='Keep this draft';
- settleUpload('dismissed-upload');
  await wait(()=>$('#sent-dismissed'),'dismissal cancelled send');
  check(input.value==='unrelated main draft' && $('.ov-mini textarea')?.value==='Keep this draft','old send changed a newer draft');
- const originalToast=window.showToast;
- let failedToast=false;
- window.showToast=(message,type)=>{if(type==='error' && message.includes('quoted message'))failedToast=true};
- $('.ov-mini input[type=file]').files=transfer.files;
- $('.ov-mini [aria-label="Send message"]').click();
- check(!$('.ov-mini'),'second popup still open');
- settleUpload(null);
- await wait(()=>failedToast,'dismissed upload failed silently');
- await openAgain();$('.ov-mini textarea').value='Keep this draft';
- input.value='';
- failedToast=false;
- choose('Explain');$('.ov-mini input[type=file]').files=transfer.files;
- settleUpload=null;
- $('.ov-mini .join button').click();
- check(!$('.ov-mini') && settleUpload,'explain did not hand off immediately');
- form.dataset.destinationAttachmentsPending='true';
- settleUpload('test-upload');
- await wait(()=>failedToast,'interrupted submission failed silently');
- window.showToast=originalToast;window.fetch=realFetch;
- delete form.dataset.destinationAttachmentsPending;
+ pickFiles(transfer.files);const stale=settleUpload;
+ pickFiles(transfer.files);stale('stale-upload');await pause(30);
+ check($('.ov-mini [aria-label="Send message"]').disabled,'stale response unlocked send');
+ settleUpload(null);await wait(()=>!$('.ov-mini [data-attachment-retry]').hidden,'replacement failure');
+ [...document.querySelectorAll('.ov-mini button')].find(b=>b.textContent==='Remove files').click();
+ check(!$('.ov-mini [aria-label="Send message"]').disabled && $('.ov-mini textarea').value==='Keep this draft','removing failed upload lost draft');
+ document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
+ window.fetch=realFetch;input.value='';
  // A task move owns this composer through the request and destination navigation.
  const switcher=form.querySelector('[data-task-server-switch]');
  check(switcher,'task server switch missing');
@@ -342,7 +338,7 @@ func TestTaskChecklistBrowser(t *testing.T) {
  await hoverBlock();check(!$('.ov-spark'),'hover during navigation');
  switcher._followingMove=false;
  await openAgain();$('.ov-mini textarea').value='Keep this draft';
- $('.ov-mini input[type=file]').files=transfer.files;
+ pickFiles(transfer.files);await wait(()=>!$('.ov-mini .join button').disabled,'sample upload');
  choose('Add to checklist');$('.ov-mini .join button').click();
  await wait(()=>s.base.items.length===1,'save attachment');
  check(s.base.items[0].file_group && s.base.items[0].content==='First' && s.base.items[0].attachments[0]==='sample.txt','selected text or attachment lost');
@@ -364,15 +360,15 @@ func TestTaskChecklistBrowser(t *testing.T) {
  // Commit a competing upload first so the pending add must rebase on a newer revision.
  let competing=false;
  window.openVibelyHTTP=async(url,opts)=>{
-   if(!competing && opts.body instanceof FormData && opts.body.get('files')?.name==='screen.txt'){
+   if(!competing && typeof opts.body==='string' && opts.body.includes('screen.txt')){
      competing=true;
-     const incoming=JSON.parse(opts.body.get('state'));
+     const incoming=JSON.parse(opts.body);delete incoming.attachment_session_id;
      incoming.mutation='competing';
      const item=incoming.items.at(-1);
      item.id='other-window';item.file_group='a'.repeat(32);
      const body=new FormData();body.append('state',JSON.stringify(incoming));
      body.append('files',new File(['other image'],'screen.txt'));
-     await http(url,{...opts,body});
+     await http(url,{...opts,headers:{},body});
    }
    return http(url,opts);
  };
@@ -396,6 +392,7 @@ func TestTaskChecklistBrowser(t *testing.T) {
 }
 
 func TestTaskChecklistRemoteSubscription(t *testing.T) {
+	withTaskAttachmentUploadsDir(t)
 	caller, e := setupHubHandler(t)
 	caller.broadcaster = events.NewBroadcaster()
 	caller.remoteHub().OnTask = caller.broadcaster.Publish
@@ -465,6 +462,26 @@ func TestTaskChecklistRemoteSubscription(t *testing.T) {
 	require.Empty(t, result.Items)
 	require.Empty(t, next().Items)
 	require.NoDirExists(t, dir)
+
+	// A popup upload is project-scoped and already on the owning server.
+	session := generateSessionID()
+	token = generateSessionID()
+	_, err = actStageUpload(caller, ctx, stageUploadArgs{ProjectID: ref.ProjectID, Token: token, Name: "popup.txt", Data: []byte("popup")})
+	require.NoError(t, err)
+	pending, err := actPendingUpload(caller, ctx, pendingUploadArgs{ProjectID: ref.ProjectID, SessionID: session, UploadID: session, Files: []uploadFile{{Token: token, Name: "popup.txt", Size: 5}}})
+	require.NoError(t, err)
+	result.Mutation = "promote"
+	result.Items = []models.ChecklistItem{{ID: "popup", Title: "Popup", Content: "Popup", FileGroup: generateSessionID(), Attachments: []string{"popup.txt"}}}
+	result, err = actChecklist(caller, ctx, checklistArgs{TaskRef: ref, State: result, SessionID: pending.SessionID})
+	require.NoError(t, err)
+	require.Equal(t, result, next())
+	data, err = os.ReadFile(filepath.Join(owner.checklistDir(task.ID, result.Items[0].FileGroup), "0"))
+	require.NoError(t, err)
+	require.Equal(t, "popup", string(data))
+	require.NoDirExists(t, filepath.Join(uploadsDir, "chat", "pending", session))
+	rows, err = owner.attachmentRepo.ListByTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Empty(t, rows)
 }
 
 func TestTaskChecklistFilesOnlyPublishedOnSend(t *testing.T) {

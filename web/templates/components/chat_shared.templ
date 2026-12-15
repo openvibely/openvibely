@@ -2784,19 +2784,11 @@ templ ChatInputForm(config ChatInputFormConfig) {
 								}
 							}
 							}
-							form._submitQuotedMessage = async function(payload, batch, onCaptured) {
+							form._submitQuotedMessage = function(payload, onCaptured) {
                                 if (!normalPostEndpoint || form._composerSendBlocked()) return false;
-                                // Capture the owning form and settings before uploading. Quoted
-                                // messages use a session independent of the main draft and popup.
-                                var endpoint = normalPostEndpoint;
                                 var snapshot = form._captureChatSubmission(payload, 'normal');
                                 onCaptured?.();
-                                if (batch) {
-                                    var result = await uploadConversationBatch(batch, batch.projectID);
-                                    snapshot.attachmentSessionID = result.session_id;
-                                }
-                                if (!form.isConnected || endpoint !== normalPostEndpoint || form._composerSendBlocked()) return false;
-                                submitComposer(endpoint, 'normal', snapshot);
+                                submitComposer(normalPostEndpoint, 'normal', snapshot);
                                 return true;
                             };
                             // A picker failure can end a fallback before HTMX creates a request,
@@ -3958,11 +3950,21 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 if (!result.session_id || !Array.isArray(result.attachments)) throw Error('Invalid upload response');
                 return result;
             }
+            // Popup uploads share the batch, retry ID and cancellation lifecycle,
+            // but never write to the main draft cache or scroll the thread.
+            form._startQuotedUpload = function(files, projectID, render) {
+                var job = {files:files.slice(), projectID, attachments:[], render};
+                return {
+                    retry: () => uploadFiles(job),
+                    cancel: () => job.controller?.abort()
+                };
+            };
             async function uploadFiles(job) {
                 if (job.controller) return;
                 job.controller = new AbortController();
                 job.failed = false;
-                renderUpload(job);
+                const render = job.render || renderUpload;
+                render(job);
                 try {
                     // Serialize drops so each batch appends to the previous batch's session.
                     while (job.files.length) {
@@ -3971,12 +3973,17 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         job.batch ||= {id:newUploadID(), files:job.files.slice()};
                         var files = job.batch.files;
                         var result = await uploadConversationBatch(job.batch, job.projectID, job.sessionID, job.controller.signal);
-                        if (uploadJobs.get(uploadKey) !== job) return;
+                        if (job.controller.signal.aborted || (!job.render && uploadJobs.get(uploadKey) !== job)) return;
                         job.sessionID = result.session_id;
                         job.attachments.push(...result.attachments);
                         job.files.splice(0, files.length);
                         job.batch = null;
-                        storeAttachments(uploadKey, {sessionID:job.sessionID, projectID:job.projectID, attachments:job.attachments.slice()});
+                        if (!job.render) storeAttachments(uploadKey, {sessionID:job.sessionID, projectID:job.projectID, attachments:job.attachments.slice()});
+                    }
+                    if (job.render) {
+                        job.controller = null;
+                        render(job);
+                        return;
                     }
                     uploadJobs.delete(uploadKey);
                     requestAnimationFrame(function() {
@@ -3985,11 +3992,11 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         if (chatMessages && window.chatAutoScroll) window.chatAutoScroll.scrollToBottom(chatMessages, true);
                     });
                 } catch (_) {
-                    if (uploadJobs.get(uploadKey) !== job) return;
+                    if (job.controller.signal.aborted || (!job.render && uploadJobs.get(uploadKey) !== job)) return;
                     job.failed = true;
                 }
                 job.controller = null;
-                renderUpload(job);
+                render(job);
             }
             function handleFiles(files) {
                 if (!files.length) return;

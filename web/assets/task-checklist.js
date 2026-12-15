@@ -69,9 +69,9 @@
             if (group && !s.view.items.some(item => item.file_group === group && item.id !== op.remove)) {
                 // Keep the queue slot until any in-flight prefix is acknowledged.
                 // Retain the delete in case the server already committed the upload.
-                const pending = s.edits.find(edit => edit.files?.length && edit.add[0].file_group === group);
+                const pending = s.edits.find(edit => edit.sessionID && edit.add[0].file_group === group);
                 if (pending) {
-                    delete pending.files;
+                    delete pending.sessionID;
                     delete pending.add;
                 }
             }
@@ -88,11 +88,10 @@
         if (s.busy || !s.edits.length || s.timer) return;
         s.busy = true;
         s.error = false;
-        // One multipart batch per mutation. Keep the File objects through
-        // conflicts and retries, without putting them in the saved snapshot.
+        // Each save can promote one completed upload to private checklist storage.
         let count = 0, upload;
         for (const op of s.edits) {
-            if (op.files?.length) {
+            if (op.sessionID) {
                 if (upload) break;
                 upload = op;
             }
@@ -102,24 +101,20 @@
         const mutation = uid();
         s.flight = {mutation};
         try {
-            const json = JSON.stringify({items:view.items, collapsed:view.collapsed, revision:view.revision, mutation});
-            const options = {method:'POST', allowReplay:true, read:r => r.json()};
             const group = upload?.add[0].file_group;
-            if (group && view.items.some(i => i.file_group === group) && !s.base.items.some(i => i.file_group === group)) {
-                options.body = new FormData();
-                options.body.append('state', json);
-                upload.files.forEach(file => options.body.append('files', file));
-                options.timeoutMs = options.deadlineMs = 120000;
-            } else {
-                options.headers = {'Content-Type':'application/json'};
-                options.body = json;
-            }
+            const promote = group && view.items.some(i => i.file_group === group) && !s.base.items.some(i => i.file_group === group);
+            const options = {
+                method:'POST', allowReplay:true, read:r => r.json(), headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({items:view.items, collapsed:view.collapsed, revision:view.revision, mutation,
+                    attachment_session_id:promote ? upload.sessionID : undefined})
+            };
+            if (promote) options.timeoutMs = options.deadlineMs = 120000;
             const reply = await window.openVibelyHTTP(endpoint(s, 'checklist'), options);
             if (reply.mutation === mutation) s.flight.committed = true;
             if (reply.revision >= s.base.revision) s.base = reply;
         } catch {
             // A rejected upload removed during this request no longer needs a retry.
-            const discarded = upload && !upload.files;
+            const discarded = upload && !upload.sessionID;
             s.error = !s.flight.committed && !discarded;
         } finally {
             if (s.flight.committed) s.edits.splice(0,count);
@@ -278,6 +273,7 @@
         frame = 0;
         if (mini) {
             mini.readiness.disconnect();
+            mini.upload?.cancel();
             mini.recognition?.abort();
             mini.box.remove();
             CSS.highlights?.delete('ov-passage');
@@ -408,8 +404,8 @@
     function syncMini(m, busy = m.busy) {
         m.busy = busy;
         const blocked = m.form._composerSendBlocked();
-        m.send.disabled = busy || blocked;
-        m.action.disabled = busy || (m.action.textContent === 'Add to checklist'
+        m.send.disabled = busy || m.pending || blocked;
+        m.action.disabled = busy || m.pending || (m.action.textContent === 'Add to checklist'
             ? m.form.dataset.destinationOffline === 'true' : blocked);
     }
     function openMini() {
@@ -441,7 +437,7 @@
         send.className = 'btn btn-primary btn-sm chat-send-button rounded-full min-h-0 h-8 w-8 p-0 flex-shrink-0';
         send.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M2 3l20 9-20 9 5-9-5-9z"/></svg>';
         controls.append(attach,files,mic,send);
-        const m = mini = {box,form,input,status,files,action,send,store:host.store,...passage(hovered),id:uid()};
+        const m = mini = {box,form,input,status,action,send,store:host.store,...passage(hovered),id:uid()};
         attach.onclick = e => { if (m.busy) e.preventDefault(); };
         attach.onkeydown = e => {
             if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -477,7 +473,49 @@
             menu.append(option);
         }
         toggle.onclick = () => showMenu(menu.hidden);
-        files.onchange = () => { status.textContent = [...files.files].map(f => f.name).join(', '); };
+        const retry = form.querySelector('[data-attachment-retry]').cloneNode(true);
+        const clear = document.createElement('button');
+        clear.type = 'button';
+        clear.className = retry.className;
+        clear.textContent = 'Remove files';
+        retry.hidden = clear.hidden = true;
+        status.after(retry, clear);
+        retry.onclick = () => m.upload.retry();
+        function resetFiles() {
+            m.upload?.cancel();
+            m.upload = null;
+            m.sessionID = '';
+            m.pending = false;
+            m.names = [];
+            retry.hidden = clear.hidden = true;
+            files.value = status.textContent = '';
+            syncMini(m);
+        }
+        clear.onclick = resetFiles;
+        files.onchange = () => {
+            const batch = [...files.files];
+            resetFiles();
+            if (!batch.length) return;
+            clear.hidden = false;
+            m.pending = true;
+            syncMini(m);
+            status.textContent = batch.map(f => f.name).join(', ');
+            const saving = action.textContent === 'Add to checklist';
+            if (!form._validateConversationFiles(batch, 0, saving ? status : null)) return;
+            if (form.dataset.handoffDestination === 'true' && !saving) {
+                status.textContent = 'Choose the current server to send attachments.';
+                return;
+            }
+            m.upload = form._startQuotedUpload(batch, m.store.project, job => {
+                m.pending = job.files.length > 0;
+                retry.hidden = !job.failed;
+                m.sessionID = job.sessionID;
+                m.names = m.pending ? batch.map(f => f.name) : job.attachments.map(a => a.filename);
+                status.textContent = (job.controller ? 'Uploading… ' : '') + m.names.join(', ');
+                syncMini(m);
+            });
+            m.upload.retry();
+        };
         mic.onclick = () => {
             if (m.recognition) return m.recognition.stop();
             const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -522,34 +560,32 @@
         return bytes > limit;
     }
     async function perform(m,label) {
-        const {store:s, form, input, files} = m;
+        const {store:s, form, input} = m;
         const save = label === 'Add to checklist';
         const note = input.value.trim();
         if (!label && !note) return input.focus();
         if (!m.items.length || !form.isConnected || moving(form)) return close();
         if (form.dataset.destinationOffline === 'true') { m.status.textContent = 'Server unavailable'; return; }
-        if (m.busy || (!save && form._composerSendBlocked())) return;
-        const batch = [...files.files];
-        if (!save && batch.length && form.dataset.handoffDestination === 'true') {
+        if (m.busy || m.pending || (!save && form._composerSendBlocked())) return;
+        const names = m.names || [];
+        if (!save && m.sessionID && form.dataset.handoffDestination === 'true') {
             m.status.textContent = 'Choose the current server to send attachments.';
             return;
         }
-        if (batch.length && !form._validateConversationFiles(batch, 0, save ? m.status : null)) return;
         syncMini(m,true);
         try {
             if (save) {
-                const names = batch.map(file => file.name);
                 if (new Set(names).size !== names.length || names.some(name => new Blob([name]).size > 240)) {
                     m.status.textContent = 'Choose up to three files with distinct names under 241 bytes.';
                     syncMini(m,false);
                     return;
                 }
-                const group = batch.length ? uid() : undefined;
+                const group = m.sessionID ? uid() : undefined;
                 const add = m.items.map(i => ({...i,note,attachments:names,file_group:group}));
                 const proposed = apply(s.view,{add});
                 if (proposed.items.length === s.view.items.length) {
                     if (s.view.collapsed) edit(s,{collapsed:false},true);
-                    if (!note && !batch.length) return close();
+                    if (!note && !m.sessionID) return close();
                     m.status.textContent = 'Already on the checklist. No changes saved.';
                     syncMini(m,false);
                     return;
@@ -559,12 +595,11 @@
                     syncMini(m,false);
                     return;
                 }
-                edit(s,{add,files:batch});
+                edit(s,{add,sessionID:m.sessionID});
                 close();
             } else {
-                const upload = batch.length ? {id:uid(), projectID:s.project, files:batch} : null;
                 const accepted = await form._submitQuotedMessage({mini:m.id, message:quote(m.text,[prompts[label],note].filter(Boolean).join('\n')),composerText:null,
-                    attachmentSessionID:'',pastedTextSnapshot:[]},upload,() => { if (mini === m) close(); });
+                    attachmentSessionID:m.sessionID || '',pastedTextSnapshot:[]},() => { if (mini === m) close(); });
                 if (!accepted) finishMini(m.id,false);
             }
         } catch { finishMini(m.id,false); }
