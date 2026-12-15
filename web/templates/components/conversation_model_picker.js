@@ -391,6 +391,11 @@
     if (pending?.agent_id === detail.selected) scope.label = pending.label;
     else if (scope.selected !== detail.selected) scope.label = '';
     scope.selected = detail.selected;
+    // A matching push can arrive before the POST returns. A full catalog
+    // after reconnect also reconciles saves whose notification was missed.
+    for (const [slot, edit] of scope.edits) {
+      if (edit.sent && (matchesPreference(edit) || (edit.saved && detail.html))) scope.edits.delete(slot);
+    }
     if (detail.html) {
       scope.html = detail.html;
       const template = document.createElement('template');
@@ -450,18 +455,32 @@
     return change;
   }
 
+  function matchesPreference(change) {
+    const {scope, kind, model_key} = change;
+    if (kind === 'model') return scope.selected === change.agent_id;
+    const field = kind === 'tier' ? 'service_tier' : 'reasoning_effort';
+    return (scope.options[model_key]?.[field] ?? '') === change[field];
+  }
+
   function finishChange(change, failed) {
     if (!change) return;
     const {scope, kind, slot} = change;
     if (scope.edits.get(slot) !== change) return;
-    // The socket may already have delivered a newer preference from another window.
+    // HTTP success alone does not update the socket cache. Bridge that gap
+    // for new drafts without changing the confirmed preference.
+    if (!failed) {
+      change.saved = true;
+      return;
+    }
     scope.edits.delete(slot);
-    if (failed && kind === 'model') scope.label = '';
+    if (kind === 'model') scope.label = '';
   }
 
   async function writeTaskChange(scope, job) {
     const latest = change => change && scope.edits.get(change.slot) === change && change;
     const model = latest(job.model), effort = latest(job.effort), tier = latest(job.tier);
+    // Ignore socket updates during the debounce or while waiting behind an older POST.
+    for (const edit of [model, effort, tier]) if (edit) edit.sent = true;
     const headers = {'X-Preference-User-ID': scope.user};
     if (job.endpoint) {
       if (model) job.body.set('remember_model', 'true');
