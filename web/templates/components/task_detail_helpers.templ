@@ -1296,8 +1296,8 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								return;
 							}
 							removePendingRow(data.pending_input_id);
-							var terminal = document.getElementById('task-thread-terminal-status');
-							if (terminal) terminal.remove();
+							document.getElementById('task-thread-terminal-status')?.remove();
+							document.querySelector('#task-thread-messages > [data-task-terminal-status]')?.remove();
 							if (typeof htmx === 'undefined') return;
 							if (pendingFragmentExecs[data.exec_id] && attempt === 0) return;
 							pendingFragmentExecs[data.exec_id] = true;
