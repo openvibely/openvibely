@@ -316,7 +316,7 @@ func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 		attachments := h.loadMessageAttachmentsForTask(ctx, task, []models.Execution{exec}, "TaskExecutionStart")
 		component = components.TaskExecutionStart(task, executions, index, earlier, attachments)
 	case "questions":
-		if owner, _ := remoteid.ServerOf(cmd.ExecID); !owned || cmd.ExecID == "" || owner != server {
+		if owner, _ := remoteid.ServerOf(cmd.ExecID); cmd.ExecID == "" || owner != server {
 			return result, authz.ErrDenied
 		}
 		taskID, err := h.execRepo.GetExecutionTaskID(ctx, cmd.ExecID)

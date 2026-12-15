@@ -135,10 +135,11 @@
   const generation=(Number(root.dataset.skillApprovalsGeneration)||0)+1;root.dataset.skillApprovalsGeneration=String(generation);
   const revision=window._chatInputRevision || 0;
   try {
-   const page=root.closest('#task-thread-view[data-thread-instance-id]:not([data-thread-instance-id=""])');
+   const thread=root.closest('#task-thread-view');
+   const live=window.openVibelyLive;
    let html;
-   if(page && window.openVibelyLive?.chatSnapshots){
-    const snapshot=await window.openVibelyLive.taskSnapshot(page,'questions',{exec_id:exec});
+   if(thread && (thread.dataset.threadInstanceId ? live?.chatSnapshots : live?.taskQuestions)){
+    const snapshot=await live.taskSnapshot(thread,'questions',{exec_id:exec});
     html=snapshot.html || '';
    }else{
     const response=await fetch('/chat/input-requests?project_id='+encodeURIComponent(project)+'&execution_id='+encodeURIComponent(exec));
@@ -164,6 +165,13 @@
  });
  let scheduled=false;
  new MutationObserver(()=>{if(scheduled)return;scheduled=true;requestAnimationFrame(()=>{scheduled=false;scan();});}).observe(document.documentElement,{childList:true,subtree:true});
+ // Active turns stay mounted across reconnects, so the normal scan skips them.
+ window.addEventListener('sse-live-connected',event=>{
+  if(!event.detail?.reconnected)return;
+  document.querySelectorAll('#task-thread-view [data-execution-pair][data-exec-id]').forEach(root=>{
+   if(root.dataset.execStatus==='running' || root.dataset.execStatus==='queued' || root.querySelector('[data-chat-input-request-id]'))load(root,true);
+  });
+ });
  // Ordinary agent questions use the same execution-scoped loader as approvals.
  window.addEventListener('sse-chat-live-event',event=>{
   const update=event.detail;
