@@ -285,11 +285,22 @@
         mini = hovered = pointer = null;
         spark.remove();
     }
+    function moving(form) {
+        const server = form?.querySelector('[data-task-server-switch]');
+        return server?._handoffInFlight || server?._followingMove;
+    }
+    // The server picker sets the flag on the form before this event bubbles here.
+    document.addEventListener('htmx:beforeRequest', event => {
+        if (!hovered) return;
+        const form = hovered.host.nextElementSibling;
+        if (event.detail.elt === form && moving(form)) close();
+    });
     function reveal(node, range, selectedText) {
         const root = node?.closest('#task-thread-view');
         const host = root?.querySelector('ov-task-checklist');
         if (!host || !node.closest('.chat-bubble-assistant-msg .chat-markdown')) return close();
         if (hovered?.node === node && !range && !hovered.range) return;
+        if (moving(host.nextElementSibling)) return close();
         const rect = (range || node).getBoundingClientRect();
         const bounds = root.querySelector('#task-thread-messages').getBoundingClientRect();
         if (rect.bottom < bounds.top || rect.top > bounds.bottom) return close();
@@ -404,6 +415,7 @@
     function openMini() {
         const {host} = hovered;
         const form = host.nextElementSibling;
+        if (moving(form)) return close();
         const box = document.createElement('div');
         box.className = 'ov-mini';
         box.setAttribute('role','dialog');
@@ -514,10 +526,14 @@
         const save = label === 'Add to checklist';
         const note = input.value.trim();
         if (!label && !note) return input.focus();
-        if (!m.items.length || !form.isConnected) return close();
+        if (!m.items.length || !form.isConnected || moving(form)) return close();
         if (form.dataset.destinationOffline === 'true') { m.status.textContent = 'Server unavailable'; return; }
         if (m.busy || (!save && form._composerSendBlocked())) return;
         const batch = [...files.files];
+        if (!save && batch.length && form.dataset.handoffDestination === 'true') {
+            m.status.textContent = 'Choose the current server to send attachments.';
+            return;
+        }
         if (batch.length && !form._validateConversationFiles(batch, 0, save ? m.status : null)) return;
         syncMini(m,true);
         try {
