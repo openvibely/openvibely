@@ -499,7 +499,9 @@
       } else delete job.model;
     }
     if (!job) {
-      job = {endpoint};
+      // Overlapping writes to this task share the last confirmed settings,
+      // including when HTMX replaces the picker before the first POST returns.
+      job = {endpoint, confirmed: scope.saving.get(endpoint)?.confirmed};
       job.promise = new Promise((resolve, reject) => {
         job.resolve = resolve;
         job.reject = reject;
@@ -575,7 +577,7 @@
     const saved = s.pending;
     if (job) {
       job.user ??= preferenceUser();
-      job.previous ??= {
+      job.confirmed ??= {
         previous_agent_id: btn.dataset.savedAgent || 'auto',
         previous_effort: btn.dataset.savedEffort || '',
         previous_tier: btn.dataset.savedTier || '',
@@ -583,17 +585,22 @@
     }
     saved.then(
       () => {
+        // Advance the recovery baseline even when a newer edit owns the UI.
+        // Coalesced edits share one promise, so read the final request body.
+        if (job && job.body.get('agent_id') !== 'auto') {
+          const id = job.body.get('agent_id');
+          job.confirmed.previous_agent_id = options(btn).find(m => m.id === id)?.effectiveID || id;
+          job.confirmed.previous_effort = job.body.get('reasoning_effort');
+          job.confirmed.previous_tier = job.body.get('service_tier');
+          btn.dataset.savedAgent = job.confirmed.previous_agent_id;
+          btn.dataset.savedEffort = job.confirmed.previous_effort;
+          btn.dataset.savedTier = job.confirmed.previous_tier;
+        }
         if (s.pending !== saved) return;
         s.error = "";
         s.permissionError = false;
         s.failedSave = false;
         s.failedJob = null;
-        if (job) {
-          const id = body.get('agent_id');
-          btn.dataset.savedAgent = options(btn).find(m => m.id === id)?.effectiveID || id;
-          btn.dataset.savedEffort = body.get('reasoning_effort');
-          btn.dataset.savedTier = body.get('service_tier');
-        }
         if (s.selectionPending === body.get("agent_id"))
           s.selectionPending = null;
         if (active === btn) {
@@ -618,7 +625,7 @@
   function retryTaskSave(btn) {
     const s = state(btn), job = s.failedJob;
     const body = new URLSearchParams(job.body);
-    for (const [name, value] of Object.entries(job.previous)) body.set(name, value);
+    for (const [name, value] of Object.entries(job.confirmed)) body.set(name, value);
     const scope = taskScope(modelProject(btn));
     // Retry the original request without registering another manual choice.
     s.pending = scope.tail.then(() => writeSettings(job.endpoint, {
@@ -1913,7 +1920,7 @@
                 failed.endpoint === snapshotEndpoint && failed.body.get('agent_id') === payload.modelID &&
                 failed.body.get('reasoning_effort') === payload.reasoningEffort &&
                 failed.body.get('service_tier') === payload.serviceTier) {
-              Object.assign(payload.parameters, failed.previous);
+              Object.assign(payload.parameters, failed.confirmed);
               payload.recoverModelSave = pending;
             }
           });

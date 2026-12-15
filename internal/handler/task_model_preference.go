@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -175,7 +176,11 @@ func (h *Handler) saveConversationTaskModel(ctx context.Context, task *models.Ta
 		updateAgent = task.AgentID == nil || *task.AgentID != agent.ID
 	}
 	if local, ok := h.taskRepo.(persistence.TaskModelSaver); ok {
-		return local.SaveTaskModel(ctx, task.ID, agent, req.Effort, req.Tier, updateAgent, prefs, req.Previous)
+		err := local.SaveTaskModel(ctx, task.ID, agent, req.Effort, req.Tier, updateAgent, prefs, req.Previous)
+		if errors.Is(err, persistence.ErrTaskModelConflict) {
+			return statusErr(http.StatusConflict, err.Error())
+		}
+		return err
 	}
 	// A store without atomic comparison cannot safely replay a save.
 	if req.Previous != nil {
