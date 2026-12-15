@@ -220,9 +220,10 @@
     const s = state(btn),
       m = current(btn);
     if (!s || !m) return;
-    const value = s.efforts[key(m)] || "";
+    s.currentKey = key(m);
+    const value = s.efforts[s.currentKey] || "";
     field(btn).value = m.levels.includes(value) ? value : "";
-    const tier = s.tiers[key(m)] || "";
+    const tier = s.tiers[s.currentKey] || "";
     if (tierField(btn))
       tierField(btn).value =
         m.fast && ["priority", "default"].includes(tier) ? tier : "";
@@ -386,6 +387,9 @@
   function acceptCatalog(detail) {
     const scope = serverScope(detail.server || 'local');
     scope.options = JSON.parse(detail.options);
+    const pending = scope.edits.get('model');
+    if (pending?.agent_id === detail.selected) scope.label = pending.label;
+    else if (scope.selected !== detail.selected) scope.label = '';
     scope.selected = detail.selected;
     if (detail.html) {
       scope.html = detail.html;
@@ -435,7 +439,7 @@
       model_key: key(m), reasoning_effort: field(btn).value, service_tier: tierField(btn)?.value || ''};
     change.slot = kind === 'model' ? 'model' : kind + ':' + change.model_key;
     scope.edits.set(change.slot, change);
-    if (kind === 'model') scope.label = m.displayName;
+    if (kind === 'model') change.label = m.displayName;
     return change;
   }
 
@@ -530,7 +534,7 @@
       all.find(item => item.id === selected && !item.hidden) || all.find(item => item.id === 'default');
     if (!m) return;
     applyRememberedSettings(btn, m, scope);
-    if (!draft._explicitModel) scope.label = m.displayName;
+    if (!draft._explicitModel && !scope.edits.has('model')) scope.label = m.displayName;
     window._setChatCustomSelectValue(btn, m.id);
     btn.form.querySelector('[name="agent_id"]').value = m.id;
     sync(btn);
@@ -538,7 +542,8 @@
   }
 
   function pendingTaskModel(btn, project) {
-    const cached = project && taskChoices.get(cacheKey(project))?.label;
+    const scope = project ? taskChoices.get(cacheKey(project)) : undefined;
+    const cached = scope?.edits.get('model')?.label || scope?.label;
     btn.disabled = true;
     btn.setAttribute('aria-busy', 'true');
     btn.toggleAttribute('data-model-skeleton', !cached);
@@ -1316,34 +1321,29 @@
   document.addEventListener('openvibely:task-catalog', ({detail}) => {
     const server = detail.server || 'local';
     if (detail.user !== preferenceUser()) return;
+    // Preferences seed the next draft. Only a catalog change affects an open picker.
     const scope = acceptCatalog(detail);
+    if (!detail.html) return;
     document.querySelectorAll('.chat-model-select[data-remember-task-model]').forEach(btn => {
       const project = modelProject(btn);
       if (!project || taskServer(project) !== server || !state(btn)) return;
       if (btn.disabled) {
-        if (detail.html && btn.dataset.catalogFailed) btn.form.dispatchEvent(new Event('composer-destination-catalog-updated'));
+        if (btn.dataset.catalogFailed) btn.form.dispatchEvent(new Event('composer-destination-catalog-updated'));
         return;
       }
       const draft = btn.closest('#task-detail-content[data-task-id=""]');
-      if (detail.html) {
-        const template = document.createElement('template');
-        template.innerHTML = scope.html;
-        const selected = btn.dataset.currentValue;
-        // Discovery may omit a configured model. Ask the socket to retain
-        // the exact selection before treating it as deleted.
-        if ((!draft || draft._explicitModel || draft._pendingDraftModel) &&
-            selected && !['auto', 'default'].includes(selected) && detail.current_id !== selected &&
-            ![...template.content.children].some(li => li.dataset.value === selected)) {
-          refreshModelCatalog(btn, project, true);
-          return;
-        }
-        refreshModelCatalog(btn, project, true, template.content);
+      const template = document.createElement('template');
+      template.innerHTML = scope.html;
+      const selected = btn.dataset.currentValue;
+      // Discovery may omit a configured model. Ask the socket to retain
+      // the exact selection before treating it as deleted.
+      if ((!draft || draft._explicitModel || draft._pendingDraftModel) &&
+          selected && !['auto', 'default'].includes(selected) && detail.current_id !== selected &&
+          ![...template.content.children].some(li => li.dataset.value === selected)) {
+        refreshModelCatalog(btn, project, true);
+        return;
       }
-      if (draft && !draft._pendingDraftModel && !state(btn).catalogError) {
-        applyTaskPreference(btn, draft);
-        btn.dispatchEvent(new CustomEvent('composer-model-options-updated', {bubbles:true, detail:options(btn).filter(m => !m.hidden)}));
-        if (btn === active) render();
-      }
+      refreshModelCatalog(btn, project, true, template.content);
     });
   });
   function refreshComposerModels(event) {
@@ -1562,10 +1562,17 @@
   }
   window.ovModelPicker = {
     applyTaskPreference, pendingTaskModel, endTaskLoading, taskCatalogOptions,
-    restoreDraftSettings(btn) {
+    draftControls(btn) {
+      const id = state(btn)?.currentKey;
+      if (id) return {id, effort: field(btn).value, tier: tierField(btn)?.value || ''};
+    },
+    restoreDraftSettings(btn, controls) {
       const m = current(btn);
       if (!m) return;
-      applyRememberedSettings(btn, m, taskScope(modelProject(btn)));
+      if (controls?.id === key(m)) {
+        state(btn).efforts[controls.id] = controls.effort;
+        state(btn).tiers[controls.id] = controls.tier;
+      } else applyRememberedSettings(btn, m, taskScope(modelProject(btn)));
       sync(btn);
     },
     preferencesReady(btn) {

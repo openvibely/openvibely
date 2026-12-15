@@ -381,16 +381,27 @@ func TestTaskModelPreferenceLiveDraftInChrome(t *testing.T) {
 		m.Model = "gpt-6.2-sol"
 		m.Name = "Second"
 	})
+	require.NoError(t, h.settingsRepo.SetMany(t.Context(), conversationModelRequest{AgentID: a.ID, Effort: "high", Tier: "priority", RememberModel: true, RememberTier: true}.taskPreferences("", a.ID, a.Model)))
 	runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
- const p=document.getElementById('task-thread-form-agent-select');
+ const picker=()=>document.getElementById('task-thread-form-agent-select');
+ const p=picker();
  await wait(()=>p?._ovModelState && !p.disabled && window.taskCatalogEnabled);
- const otherWindow=async (reasoning_effort,service_tier,agent_id='`+a.ID+`',model='`+a.Model+`')=>{
- const task_model={server:'local',agent_id,model_key:agent_id+':'+model,reasoning_effort,service_tier};
- const r=await fetch('/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_model})});assert(r.ok,'save '+r.status);
+ const a='`+a.ID+`',b='`+b.ID+`';
+ const check=(btn,id,effort,tier)=>{
+   assert(btn.dataset.currentValue===id && btn.form.elements.agent_id.value===id,'wrong draft model '+btn.dataset.currentValue);
+   assert(btn.form.elements.reasoning_effort.value===effort,'wrong draft reasoning');
+   assert(btn.form.elements.service_tier.value===tier,'wrong draft tier');
  };
- const message=document.getElementById('task-message-input');message.value='unfinished';
- // Hold a cached destination read across a live preference change. A late
- // render must apply the latest socket preference without a model HTTP GET.
+ const otherWindow=async (agent_id,model)=>{
+   const updated=new Promise(done=>document.addEventListener('openvibely:task-catalog',done,{once:true}));
+   const task_model={server:'local',agent_id,model_key:agent_id+':'+model,reasoning_effort:'low',service_tier:'default'};
+   const r=await fetch('/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_model})});assert(r.ok,'save '+r.status);
+   await updated;
+ };
+ check(p,a,'high','priority');
+ const message=document.getElementById('task-message-input');message.value='unfinished';message.dispatchEvent(new Event('input',{bubbles:true}));
+ await otherWindow(a,'`+a.Model+`');
+ check(p,a,'high','priority');
  const read=window.ovModelPicker.taskCatalogOptions;
  let release;
  window.ovModelPicker.taskCatalogOptions=async (...args)=>{
@@ -398,25 +409,19 @@ func TestTaskModelPreferenceLiveDraftInChrome(t *testing.T) {
  };
  p.form.dispatchEvent(new Event('composer-destination-catalog-updated'));
  await wait(()=>release && p.disabled);
- const updated=new Promise(done=>document.addEventListener('openvibely:task-catalog',done,{once:true}));
- await otherWindow('high','priority');
- await updated;
+ await otherWindow(b,'`+b.Model+`');
  window.ovModelPicker.taskCatalogOptions=read;
- release();
- assert(!performance.getEntriesByType('resource').some(e=>/model_options=1|conversation\/model-options/.test(e.name)),'unexpected model GET');
- await wait(()=>p.dataset.currentValue==='`+a.ID+`' && p.form.elements.reasoning_effort.value==='high' && p.form.elements.service_tier.value==='priority');
- p.click();document.querySelector('.ov-mp-fast-toggle').click();window.ovModelPicker.close();
- await new Promise(done=>setTimeout(done,500));
- await otherWindow('low','priority');
- await wait(()=>p.form.elements.reasoning_effort.value==='low');
- assert(p.form.elements.service_tier.value==='default','lost explicit Fast override');
- await otherWindow('high','priority','`+b.ID+`','`+b.Model+`');
- await wait(()=>p.dataset.currentValue==='`+b.ID+`');
- assert(p.form.elements.service_tier.value==='priority','Fast override leaked to another model');
- await otherWindow('low','priority');
- await wait(()=>p.dataset.currentValue==='`+a.ID+`');
- assert(p.form.elements.service_tier.value==='default','lost override on return');
- assert(message.value==='unfinished','draft text changed');`)
+ release();await wait(()=>!p.disabled);
+ check(p,a,'high','priority');
+ await htmx.ajax('GET','/tasks/new?project_id=default',{target:'#main-content',swap:'innerHTML'});
+ await wait(()=>picker()!==p && picker()?._ovModelState && !picker().disabled);
+ check(picker(),a,'high','priority');
+ assert(document.getElementById('task-message-input').value==='unfinished','draft text changed');
+ // Switching models manually still loads the latest remembered settings for each.
+ const choose=id=>{window._setChatCustomSelectValue(picker(),id);picker().dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value:id}}))};
+ choose(b);check(picker(),b,'low','default');
+ choose(a);check(picker(),a,'low','default');
+ assert(!performance.getEntriesByType('resource').some(e=>/model_options=1|conversation\/model-options/.test(e.name)),'unexpected model GET');`)
 }
 
 func TestTaskModelPreferenceFailedSaveSendInChrome(t *testing.T) {
@@ -657,12 +662,19 @@ func TestTaskModelPreferenceLateSaveResponseInChrome(t *testing.T) {
    window.ovModelPicker.close();
  }
  await wait(()=>release && selected===a && (edit==='model' || (edit==='tier' ? options.service_tier==='priority' : options.reasoning_effort==='high')));
+ const openDraft=await navigate('/tasks/new');
+ assert(openDraft.dataset.currentValue===a,'missing inherited choice');
  // Simulate a second client saving while the first response is in transit.
  const task_model={server:'local',agent_id:edit==='model'?b:a,model_key:key,update:edit,service_tier:'default',reasoning_effort:'low'};
  const response=await original('/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_model})});
  assert(response.ok,'second client save failed');
  await wait(()=>edit==='model'?selected===b:edit==='tier'?options.service_tier==='default':options.reasoning_effort==='low');
- release();await p._ovModelState.pending;
+ const checkOpen=()=>{
+   assert(openDraft.dataset.currentValue===a,'open draft switched models');
+   if(edit==='tier') assert(openDraft.form.elements.service_tier.value==='priority','open draft changed Fast mode');
+   if(edit==='effort') assert(openDraft.form.elements.reasoning_effort.value==='high','open draft changed reasoning');
+ };
+ checkOpen();release();await p._ovModelState.pending;checkOpen();
  const next=await navigate('/tasks/new');
  assert(next.dataset.currentValue===task_model.agent_id,'late response reverted the model');
  if(edit==='tier') assert(next.form.elements.service_tier.value==='default','late response reverted Fast mode');

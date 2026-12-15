@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"sync/atomic"
 	"testing"
 
 	"github.com/a-h/templ"
@@ -31,20 +30,17 @@ func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testin
 		}
 		return &projects[0]
 	}
-	var preference atomic.Pointer[components.TaskModelPreference]
 	render := func(component templ.Component) string {
 		t.Helper()
 		var out bytes.Buffer
 		ctx := layout.WithUIPreferences(context.Background(), layout.UIPreferences{PinnedProjectIDs: []string{"title-project-a", "title-project-b"}})
-		if pref := preference.Load(); pref != nil {
-			ctx = components.WithTaskModelPreference(ctx, *pref, agents, "")
-		}
 		if err := component.Render(ctx, &out); err != nil {
 			t.Fatalf("render title draft fixture: %v", err)
 		}
 		return out.String()
 	}
-	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var server *catalogFixture
+	server = taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}
@@ -55,7 +51,12 @@ func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testin
 				TaskModel *components.TaskModelPreference `json:"task_model"`
 			}
 			if json.NewDecoder(r.Body).Decode(&req) == nil && req.TaskModel != nil {
-				preference.Store(req.TaskModel)
+				server.selected.Store(&req.TaskModel.AgentID)
+				if push := server.push.Load(); push != nil {
+					if err := push.(func() error)(); err != nil {
+						t.Error(err)
+					}
+				}
 			}
 			w.WriteHeader(http.StatusNoContent)
 		case "/alerts/unread-count":
@@ -119,7 +120,7 @@ func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testin
 		b.click("#task-message-input")
 		b.typeText("Project A message")
 		b.evaluate(`(function(){var picker=document.getElementById('task-thread-form-agent-select');window._setChatCustomSelectValue(picker,'draft-model');picker.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value:'draft-model'}}));return 'selected';})()`)
-		b.waitFor("message and model saved", `sessionStorage.getItem('openvibely.new-task-composer.title-project-a')`, `{"message":"Project A message","model":"draft-model"}`)
+		b.waitFor("message and model saved", `(function(){const d=JSON.parse(sessionStorage.getItem('openvibely.new-task-composer.title-project-a'));return d?.message+':'+d?.model})()`, `Project A message:draft-model`)
 
 		// Keep the cached page script from reinitializing so the historyRestore
 		// lifecycle handler is responsible for hydrating the restored title.
