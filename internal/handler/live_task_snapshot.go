@@ -30,6 +30,7 @@ func (cmd liveCommand) signalTiming() {
 type taskTiming struct {
 	TaskID      string            `json:"task_id"`
 	Started     int64             `json:"started"`
+	ElapsedMs   int64             `json:"elapsed_ms"`
 	Duration    int64             `json:"duration"`
 	Label       string            `json:"duration_label"`
 	Status      models.TaskStatus `json:"status"`
@@ -74,6 +75,7 @@ func (h *Handler) streamTaskTiming(ctx context.Context, cmd liveCommand, send fu
 			}
 			if m.LatestStartedAt != nil {
 				data.Started = m.LatestStartedAt.UnixMilli()
+				data.ElapsedMs = m.ElapsedMs()
 			}
 			if !send(liveFrame{Event: "task_timing", Data: data}) {
 				return
