@@ -25,9 +25,6 @@ func TestTaskChecklistValidation(t *testing.T) {
 	item := models.ChecklistItem{ID: "a", Title: "First", Content: "First message"}
 	state := models.TaskChecklist{Mutation: "one", Items: []models.ChecklistItem{item}}
 	require.True(t, validChecklist(state))
-	state.Selected = "unknown"
-	require.False(t, validChecklist(state))
-	state.Selected = "a"
 	state.Items = append(state.Items, item)
 	require.False(t, validChecklist(state))
 	state.Items = state.Items[:1]
@@ -110,19 +107,21 @@ func TestTaskChecklistBrowser(t *testing.T) {
  $('.ov-spark').click();$('.ov-mini textarea').value='Check this';$('.ov-mini .join button').click();
  check(document.querySelectorAll('.ov-list-toggle').length===2,'list not split immediately');
  await wait(()=>s.base.revision===1,'save list');
- const row=$('.ov-list-toggle');row.click();row.click();check(!s.view.selected,'deselect');row.click();
- $('.ov-list-head').click();check(s.view.selected && !$('#task-message-input').value,'collapse changed draft');
+ const row=$('.ov-list-toggle');row.click();row.click();check(!s.selected,'deselect');row.click();
+ await pause(400);check(requests===1 && !s.edits.length,'selection triggered a save');
+ $('.ov-list-head').click();check(s.selected && !$('#task-message-input').value,'collapse changed draft');
  await pause(150);check(requests===1,'debounce');
- await wait(()=>s.base.revision===2,'selection');
+ await wait(()=>s.base.revision===2,'collapse save');
+ check(!('selected' in s.base),'selection in shared state');
  await wait(()=>polls>0,'thread polling');await pause(150);
- check(row.isConnected && s.view.collapsed && s.view.selected,'poll replaced checklist');
+ check(row.isConnected && s.view.collapsed && s.selected,'poll replaced checklist');
  const form=$('#task-thread-form');
  const old=form._captureChatSubmission({message:'old'});
- ovTaskChecklist.complete(old,false);check(s.view.selected,'failed send cleared selection');
+ ovTaskChecklist.complete(old,false);check(s.selected,'failed send cleared selection');
  $('.ov-list-head').click();$('.ov-list-row:nth-child(2) button').click();
- ovTaskChecklist.complete(old,true);check(s.view.selected===s.view.items[1].id,'old response cleared newer selection');
+ ovTaskChecklist.complete(old,true);check(s.selected===s.view.items[1].id,'old response cleared newer selection');
  row.click();$('#task-message-input').value='why';form.requestSubmit();
- await wait(()=>$('#sent-test') && !s.view.selected && !s.busy,'one-shot context');
+ await wait(()=>$('#sent-test') && !s.selected && !s.busy,'one-shot context');
  check(form._captureChatSubmission({message:'again'}).message==='again','repeated context');
  $('.ov-list-row .btn').click();$('.ov-list-row .btn').click();
  await wait(()=>!s.busy && !host.firstChild && !s.base.items.length,'delete');
@@ -177,11 +176,14 @@ func TestTaskChecklistBrowser(t *testing.T) {
  host.remove();
  const other=document.createElement('ov-task-checklist');other.dataset.task='other';holder.prepend(other);
  check(!other.firstChild && !form._captureChatSubmission({message:'other'}).checklist,'cross-task context');
- await wait(()=>s.base.selected && !s.busy,'detached save');
+ ovTaskChecklist.receive('other',{...s.base,selected:s.selected});
+ check(!other.store.selected && !form._captureChatSubmission({message:'other'}).checklist,'inherited selection from snapshot');
+ const beforeSend=requests;
  other.replaceWith(host);
  check($('.ov-list-toggle').getAttribute('aria-pressed')==='true','selection lost on return');
  $('#task-message-input').value='look';form.requestSubmit();
- await wait(()=>$('#sent-attachment') && !s.view.selected,'submitted checklist files');
+ await wait(()=>$('#sent-attachment') && !s.selected,'submitted checklist files');
+ await pause(400);check(requests===beforeSend,'successful send persisted deselection');
  finish('pass');
  }catch(e){finish(String(e)+' '+e.stack)}
  });</script>`)

@@ -3,11 +3,11 @@
 (() => {
     'use strict';
     const cache = new Map();
-    const empty = {items: [], selected: '', collapsed: false, revision: 0};
+    const empty = {items: [], collapsed: false, revision: 0};
     const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
     const endpoint = (s, path) => `/tasks/${encodeURIComponent(s.id)}/${path}?project_id=${encodeURIComponent(s.project)}`;
     function state(id) {
-        if (!cache.has(id)) cache.set(id, {id, base: empty, view: empty, edits: [], version: 0, hosts: new Set()});
+        if (!cache.has(id)) cache.set(id, {id, base: empty, view: empty, edits: [], selected: '', version: 0, hosts: new Set()});
         // Bound retained text when paging through many long audits. Never evict
         // mounted panes, a pending write or the context of an in-flight send.
         if (cache.size > 64) {
@@ -31,15 +31,18 @@
             next.collapsed = false;
         }
         if (op.remove) next.items = view.items.filter(i => i.id !== op.remove);
-        if ('selected' in op && (!op.onlyIf || op.onlyIf === view.selected)) next.selected = op.selected;
-        if (next.selected && !next.items.some(i => i.id === next.selected)) next.selected = '';
         if ('collapsed' in op) next.collapsed = op.collapsed;
         return next;
     }
+    // Selection belongs to this document's draft, never the shared snapshot.
+    function selectItem(s, id) {
+        s.selected = id;
+        s.version++;
+        for (const host of s.hosts) host.render();
+    }
     function refresh(s) {
-        const next = s.edits.reduce(apply, s.base);
-        if (next.selected !== s.view.selected) s.version++;
-        s.view = next;
+        s.view = s.edits.reduce(apply, s.base);
+        if (s.selected && !s.view.items.some(item => item.id === s.selected)) return selectItem(s, '');
         for (const host of s.hosts) host.render();
     }
     function receive(id, snapshot) {
@@ -81,7 +84,7 @@
         const mutation = uid();
         s.flight = {mutation};
         try {
-            const json = JSON.stringify({...view, mutation});
+            const json = JSON.stringify({items:view.items, collapsed:view.collapsed, revision:view.revision, mutation});
             const options = {method:'POST', allowReplay:true, read:r => r.json()};
             const group = upload?.add[0].file_group;
             if (group && view.items.some(i => i.file_group === group) && !s.base.items.some(i => i.file_group === group)) {
@@ -113,8 +116,8 @@
         if (snapshot.mini || snapshot.checklistCaptured || form.id !== 'task-thread-form') return;
         snapshot.checklistCaptured = true;
         const s = form.previousElementSibling?.store;
-        if (!s?.view.selected || s.sending === s.version) return;
-        const item = s.view.items.find(i => i.id === s.view.selected);
+        if (!s?.selected || s.sending === s.version) return;
+        const item = s.view.items.find(i => i.id === s.selected);
         if (!item) return;
         if (item.file_group) {
             snapshot.parameters.checklist_item = item.id;
@@ -134,8 +137,8 @@
         if (!c) return;
         const s = state(c.task);
         if (s.sending === c.version) delete s.sending;
-        if (success && s.version === c.version && s.view.selected === c.item) {
-            edit(s, {selected: '', onlyIf: c.item});
+        if (success && s.version === c.version && s.selected === c.item) {
+            selectItem(s, '');
         }
     }
     window.ovTaskChecklist = {receive, capture, started, complete};
@@ -182,7 +185,7 @@
             queueMicrotask(() => { if (!this.isConnected && hovered?.host === this) close(); });
         }
         render() {
-            const s = this.store, {items, selected, collapsed} = s.view;
+            const s = this.store, {items, collapsed} = s.view, selected = s.selected;
             if (!items.length && !s.error && !this.firstChild) return;
             if (this.head?.isConnected && this.items === items && this.selected === selected && this.fold === collapsed && this.error === s.error) return;
             this.items = items; this.selected = selected;
@@ -213,7 +216,7 @@
                         row = document.createElement('div');
                         row.className = 'ov-list-row';
                         row.innerHTML = `<button type="button" class="ov-list-toggle"><span></span></button><button type="button" class="btn btn-ghost btn-xs h-6 min-h-0 rounded-md px-2 text-error" aria-label="Remove item">${trash}</button>`;
-                        row.firstChild.onclick = () => edit(s,{selected: s.view.selected === item.id ? '' : item.id},true);
+                        row.firstChild.onclick = () => selectItem(s, s.selected === item.id ? '' : item.id);
                         row.lastChild.onclick = () => edit(s,{remove:item.id});
                         this.rows.set(item.id,row);
                     }

@@ -12,7 +12,6 @@ type ChecklistItem struct {
 
 type TaskChecklist struct {
 	Items     []ChecklistItem `json:"items"`
-	Selected  string          `json:"selected" remote:"raw"`
 	Collapsed bool            `json:"collapsed"`
 	Revision  int64           `json:"revision"`
 	Mutation  string          `json:"mutation" remote:"raw"`

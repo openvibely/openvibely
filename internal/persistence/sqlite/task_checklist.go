@@ -12,9 +12,9 @@ import (
 func readChecklist(ctx context.Context, db sqlExecutor, id string) (models.TaskChecklist, error) {
 	var state models.TaskChecklist
 	var items string
-	err := db.QueryRowContext(ctx, `SELECT coalesce(c.items,'[]'), coalesce(c.selected_item_id,''),
+	err := db.QueryRowContext(ctx, `SELECT coalesce(c.items,'[]'),
         coalesce(c.collapsed,0), coalesce(c.revision,0), coalesce(c.mutation_id,'')
-        FROM tasks t LEFT JOIN task_checklists c ON c.task_id=t.id WHERE t.id=? AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id"), id).Scan(&items, &state.Selected, &state.Collapsed, &state.Revision, &state.Mutation)
+        FROM tasks t LEFT JOIN task_checklists c ON c.task_id=t.id WHERE t.id=? AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id"), id).Scan(&items, &state.Collapsed, &state.Revision, &state.Mutation)
 	if err == nil {
 		err = json.Unmarshal([]byte(items), &state.Items)
 	}
@@ -30,10 +30,10 @@ func putChecklist(ctx context.Context, db sqlExecutor, id string, state models.T
 	if err != nil {
 		return err
 	}
-	_, err = db.ExecContext(ctx, `INSERT INTO task_checklists(task_id,items,selected_item_id,collapsed,revision,mutation_id)
-        VALUES(?,?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET items=excluded.items,
-        selected_item_id=excluded.selected_item_id, collapsed=excluded.collapsed,
-        revision=excluded.revision, mutation_id=excluded.mutation_id, updated_at=CURRENT_TIMESTAMP`, id, string(items), state.Selected, state.Collapsed, state.Revision, state.Mutation)
+	_, err = db.ExecContext(ctx, `INSERT INTO task_checklists(task_id,items,collapsed,revision,mutation_id)
+        VALUES(?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET items=excluded.items,
+        collapsed=excluded.collapsed,
+        revision=excluded.revision, mutation_id=excluded.mutation_id, updated_at=CURRENT_TIMESTAMP`, id, string(items), state.Collapsed, state.Revision, state.Mutation)
 	return err
 }
 
