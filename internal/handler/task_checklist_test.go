@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +15,9 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/testutil"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
+	"github.com/openvibely/openvibely/pkg/attachmentcontext"
 	"github.com/stretchr/testify/require"
 )
 
@@ -55,6 +59,10 @@ func TestTaskChecklistBrowser(t *testing.T) {
 			r.URL.Path = path
 		}
 		if r.URL.Path == path+"/thread" && r.Method == http.MethodPost {
+			if strings.HasSuffix(r.FormValue("message"), "\n\nlook") && isValidPendingAttachmentSessionID(r.FormValue("checklist_group")) && r.FormValue("checklist_item") != "" {
+				fmt.Fprint(w, "<div id='sent-attachment'>Accepted</div>")
+				return
+			}
 			if !strings.Contains(r.FormValue("message"), "> First issue. More details.\n> Check this\n\nwhy") {
 				http.Error(w, "missing quote", 400)
 				return
@@ -117,8 +125,10 @@ func TestTaskChecklistBrowser(t *testing.T) {
  $('.ov-mini input[type=file]').files=transfer.files;
  $('.ov-mini .join button').click();
  await wait(()=>s.base.items.length===1,'save attachment');
- check(s.base.items[0].content==='First' && s.base.items[0].attachments[0]==='sample.txt','selected text or attachment lost');
+ check(s.base.items[0].file_group && s.base.items[0].content==='First' && s.base.items[0].attachments[0]==='sample.txt','selected text or attachment lost');
  $('.ov-list-toggle').click();
+ const selected=form._captureChatSubmission({message:'look'});
+ check(selected.parameters.checklist_group===s.base.items[0].file_group && selected.parameters.checklist_item===s.base.items[0].id,'missing attachment selection');
  const holder=host.parentElement;
  host.remove();
  const other=document.createElement('ov-task-checklist');other.dataset.task='other';holder.prepend(other);
@@ -126,6 +136,8 @@ func TestTaskChecklistBrowser(t *testing.T) {
  await wait(()=>s.base.selected && !s.busy,'detached save');
  other.replaceWith(host);
  check($('.ov-list-toggle').getAttribute('aria-pressed')==='true','selection lost on return');
+ $('#task-message-input').value='look';form.requestSubmit();
+ await wait(()=>$('#sent-attachment') && !s.view.selected,'submitted checklist files');
  finish('pass');
  }catch(e){finish(String(e)+' '+e.stack)}
  });</script>`)
@@ -177,10 +189,153 @@ func TestTaskChecklistRemoteSubscription(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, save.Items, result.Items)
 	require.Equal(t, result, next())
+	group := generateSessionID()
+	token := generateSessionID()
+	_, err = actStageUpload(caller, ctx, stageUploadArgs{TaskID: ref.TaskID, Token: token, Name: "review.txt", Data: []byte("remote draft")})
+	require.NoError(t, err)
+	result.Items[0].FileGroup = group
+	result.Items[0].Attachments = []string{"review.txt"}
+	result.Mutation = "upload"
+	result, err = actChecklist(caller, ctx, checklistArgs{TaskRef: ref, State: result, Files: []uploadFile{{Token: token, Name: "review.txt", Size: 12}}})
+	require.NoError(t, err)
+	require.Equal(t, result, next())
+	dir := owner.checklistDir(task.ID, group)
+	data, err := os.ReadFile(filepath.Join(dir, "0"))
+	require.NoError(t, err)
+	require.Equal(t, "remote draft", string(data))
+	rows, err := owner.attachmentRepo.ListByTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Empty(t, rows)
 	result.Items = []models.ChecklistItem{}
 	result.Mutation = "clear"
 	result, err = actChecklist(caller, ctx, checklistArgs{TaskRef: ref, State: result})
 	require.NoError(t, err)
 	require.Empty(t, result.Items)
 	require.Empty(t, next().Items)
+	require.NoDirExists(t, dir)
+}
+
+func TestTaskChecklistFilesOnlyPublishedOnSend(t *testing.T) {
+	withTaskAttachmentUploadsDir(t)
+	h, e, configs := setupTestHandler(t)
+	h.workerSvc = nil
+	agent := createAgent(t, configs)
+	project := createProject(t, h, "Checklist context")
+	task := createTask(t, h, project.ID, "Review", func(task *models.Task) {
+		task.AgentID = &agent.ID
+		task.Category = models.CategoryCompleted
+		task.Status = models.StatusCompleted
+	})
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	ref := TaskRef{TaskID: task.ID, ProjectID: project.ID}
+	group := generateSessionID()
+	file := uploadFile{Name: "login.txt", Token: generateSessionID(), Size: 7}
+	_, err := stageUploadChunk(stageUploadArgs{TaskID: task.ID, Token: file.Token, Name: file.Name, Data: []byte("private")}, 1024)
+	require.NoError(t, err)
+	item := models.ChecklistItem{ID: "one", Content: "Login", Title: "Login", FileGroup: group, Attachments: []string{file.Name}}
+	second := item
+	second.ID = "two"
+	second.Content = "Other"
+	args := checklistArgs{TaskRef: ref, State: models.TaskChecklist{Mutation: "save", Items: []models.ChecklistItem{item, second}}, Files: []uploadFile{file}}
+	saved, err := actChecklist(h, ctx, args)
+	require.NoError(t, err)
+	dir := h.checklistDir(task.ID, group)
+	require.FileExists(t, filepath.Join(dir, "0"))
+	files, err := h.attachmentRepo.ListByTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Empty(t, files)
+	mock := testutil.NewMockLLMCaller()
+	mock.Response = "ok"
+	mock.TextOnly = "ok"
+	h.llmSvc.SetLLMCaller(mock)
+	send := func(form url.Values, count int) {
+		rec := htmxPost(e, "/tasks/"+task.ID+"/thread", form)
+		assertCode(t, rec, 200)
+		require.Eventually(t, func() bool {
+			execs, err := h.execRepo.ListByTaskChronological(ctx, task.ID)
+			return err == nil && len(execs) == count && execs[count-1].Status == models.ExecCompleted
+		}, 5*time.Second, 25*time.Millisecond)
+	}
+	send(url.Values{"message": {"explain database"}}, 1)
+	require.Len(t, mock.AgentRequests, 1)
+	require.NotContains(t, attachmentcontext.Text(mock.AgentRequests[0].Ctx), file.Name)
+	require.Empty(t, mock.AgentRequests[0].Attachments)
+	saved.Items = saved.Items[:1]
+	saved.Mutation = "remove-one"
+	saved, err = actChecklist(h, ctx, checklistArgs{TaskRef: ref, State: saved})
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(dir, "0"))
+	_, err = h.checklistMessageSession(ctx, task, second.ID, group, "")
+	require.Error(t, err)
+	draft := generateSessionID()
+	require.NoError(t, bindPendingProject(draft, project.ID))
+	draftDir := filepath.Join(uploadsDir, "chat", "pending", draft)
+	require.NoError(t, os.MkdirAll(draftDir, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(draftDir, "draft.txt"), []byte("draft"), 0600))
+	_, err = actThreadSend(h, ctx, threadSendArgs{TaskRef: ref, Message: "look", AgentID: "unavailable", ManagedModelSelection: true, SessionID: draft, Checklist: checklistSendFiles{Item: item.ID, Group: group}})
+	require.Error(t, err)
+	require.FileExists(t, filepath.Join(draftDir, "draft.txt"))
+	require.FileExists(t, filepath.Join(dir, "0"))
+	files, err = h.attachmentRepo.ListByTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Empty(t, files)
+	send(url.Values{"message": {"check login"}, "checklist_item": {item.ID}, "checklist_group": {group}, "attachment_session_id": {draft}}, 2)
+	files, err = h.attachmentRepo.ListByTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, files, 2)
+	require.NoDirExists(t, draftDir)
+	saved.Items = nil
+	saved.Mutation = "remove-last"
+	_, err = actChecklist(h, ctx, checklistArgs{TaskRef: ref, State: saved})
+	require.NoError(t, err)
+	require.NoDirExists(t, dir)
+	for _, att := range files {
+		data, err := os.ReadFile(att.FilePath)
+		require.NoError(t, err)
+		require.Equal(t, map[string]string{"login.txt": "private", "draft.txt": "draft"}[att.FileName], string(data))
+	}
+}
+
+func TestTaskChecklistQueuedAndSteeredFilesSurviveItemRemoval(t *testing.T) {
+	h, e, configs := setupTestHandler(t)
+	agent := createAgent(t, configs)
+	project := createProject(t, h, "Pending checklist")
+	task := createTask(t, h, project.ID, "Review", func(task *models.Task) {
+		task.AgentID = &agent.ID
+		task.Category = models.CategoryActive
+		task.Status = models.StatusRunning
+	})
+	active := createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) {
+		ex.Status = models.ExecRunning
+		ex.PromptSent = "active turn"
+		ex.IsFollowup = true
+	})
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	ref := TaskRef{TaskID: task.ID, ProjectID: task.ProjectID}
+	group := generateSessionID()
+	file := uploadFile{Name: "draft.txt", Token: generateSessionID(), Size: 7}
+	_, err := stageUploadChunk(stageUploadArgs{TaskID: task.ID, Token: file.Token, Name: file.Name, Data: []byte("private")}, 1024)
+	require.NoError(t, err)
+	item := models.ChecklistItem{ID: "one", Content: "Login", Title: "Login", FileGroup: group, Attachments: []string{file.Name}}
+	saved, err := actChecklist(h, ctx, checklistArgs{TaskRef: ref, State: models.TaskChecklist{Mutation: "save", Items: []models.ChecklistItem{item}}, Files: []uploadFile{file}})
+	require.NoError(t, err)
+	for _, path := range []string{"/thread", "/thread/steer"} {
+		form := url.Values{"message": {path}, "checklist_item": {item.ID}, "checklist_group": {group}, "expected_turn_id": {active.ID}}
+		rec := htmxPost(e, "/tasks/"+task.ID+path, form)
+		assertCode(t, rec, 200)
+	}
+	saved.Items = nil
+	saved.Mutation = "remove"
+	_, err = actChecklist(h, ctx, checklistArgs{TaskRef: ref, State: saved})
+	require.NoError(t, err)
+	require.NoDirExists(t, h.checklistDir(task.ID, group))
+	inputs, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, inputs, 2)
+	require.NotEqual(t, inputs[0].AttachmentSessionID, inputs[1].AttachmentSessionID)
+	for _, input := range inputs {
+		data, err := os.ReadFile(filepath.Join(uploadsDir, "chat", "pending", input.AttachmentSessionID, file.Name))
+		require.NoError(t, err)
+		require.Equal(t, "private", string(data))
+	}
 }
