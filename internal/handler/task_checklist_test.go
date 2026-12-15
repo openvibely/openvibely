@@ -139,12 +139,21 @@ func TestTaskChecklistBrowser(t *testing.T) {
  const pendingHTTP=window.openVibelyHTTP;
  let release;
  window.openVibelyHTTP=(url,opts)=>String(url).startsWith('/chat/attachments?')?new Promise(resolve=>release=resolve):pendingHTTP(url,opts);
+ const clip=$('.ov-mini label'), picker=$('#ov-mini-files');
+ let opens=0;
+ picker.addEventListener('click',e=>{e.preventDefault();opens++});
+ const tryClip=()=>{
+   clip.click();
+   for(const key of ['Enter',' ']) clip.dispatchEvent(new KeyboardEvent('keydown',{key,cancelable:true}));
+ };
  miniSend.click();
+ tryClip();check(opens===0 && !picker.disabled,'paperclip opened or disabled while sending');
  form.dataset.destinationAttachmentsPending='true';await pause(0);
  check(action.disabled,'upload unlocked early');
  release({session_id:'test-upload'});await pause(0);
  window.openVibelyHTTP=pendingHTTP;
  check(miniSend.disabled,'send unlocked during attachment initialization');
+ tryClip();check(opens===3,'paperclip did not recover after interrupted submission');
  delete form.dataset.destinationAttachmentsPending;await pause(0);
  check(!miniSend.disabled && !action.disabled && draft.value==='Keep this draft' && $('.ov-mini input[type=file]').files[0].name==='sample.txt','draft lost or stuck after upload');
  choose('Add to checklist');action.click();
