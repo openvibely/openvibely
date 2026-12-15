@@ -68,11 +68,15 @@ func TestTaskChecklistBrowser(t *testing.T) {
 			r.URL.Path = path
 		}
 		if r.URL.Path == path+"/thread" && r.Method == http.MethodPost {
+			if r.FormValue("attachment_session_id") == "" && r.FormValue("draft_attachment_session_id") == "separate-main" {
+				http.Error(w, "unsent draft copy failed", http.StatusConflict)
+				return
+			}
 			if r.FormValue("attachment_session_id") == "failed-transfer" {
 				http.Error(w, "transfer failed", http.StatusConflict)
 				return
 			}
-			if strings.HasSuffix(r.FormValue("message"), "\n\nsend after dismissal") && r.FormValue("attachment_session_id") == "dismissed-upload" {
+			if strings.HasSuffix(r.FormValue("message"), "\n\nsend after dismissal") && r.FormValue("attachment_session_id") == "dismissed-upload" && r.FormValue("draft_attachment_session_id") == "separate-main" {
 				fmt.Fprint(w, "<div id='sent-dismissed'>Accepted</div>")
 				return
 			}
@@ -295,6 +299,7 @@ func TestTaskChecklistBrowser(t *testing.T) {
  check(draft.isConnected && draft.value==='Keep this draft' && miniSend.disabled && action.disabled && $('.ov-mini output').textContent.includes('sample.txt'),'failed upload lost draft');
  retry.click();check(uploads.length===2 && uploads[0]===uploads[1] && miniSend.disabled,'retry lost upload identity');
  settleUpload('dismissed-upload');await wait(()=>!miniSend.disabled,'retry did not unlock');
+ form.elements.attachment_session_id.value='separate-main';
  draft.value='send after dismissal';miniSend.click();
  check(!$('.ov-mini') && uploads.length===2,'send did not reuse upload');
  const selectFirstWord=()=>{
@@ -311,6 +316,11 @@ func TestTaskChecklistBrowser(t *testing.T) {
  const savedErrorToast=window.showToast;
  let retryQuote=false;
  window.showToast=message=>{if(message.includes('Reopen the same sparkle'))retryQuote=true};
+ $('.ov-mini [aria-label="Send message"]').click();
+ await wait(()=>retryQuote,'text-only transfer failure notification');
+ await openAgain();
+ check($('.ov-mini textarea').value==='Keep this draft' && !$('.ov-mini output').textContent && form.elements.attachment_session_id.value==='separate-main','text-only popup mixed drafts');
+ retryQuote=false;
  pickFiles(transfer.files);settleUpload('failed-transfer');
  await wait(()=>!$('.ov-mini [aria-label="Send message"]').disabled,'transfer upload');
  $('.ov-mini [aria-label="Send message"]').click();
@@ -318,6 +328,8 @@ func TestTaskChecklistBrowser(t *testing.T) {
  window.showToast=savedErrorToast;
  await openAgain();
  check($('.ov-mini output').textContent.includes('sample.txt') && !$('.ov-mini [aria-label="Send message"]').disabled,'transfer lost attachment');
+ check(form.elements.attachment_session_id.value==='separate-main','lost main attachment');
+ form.elements.attachment_session_id.value='';
  delete form.dataset.handoffDestination;
  check(input.value==='unrelated main draft' && $('.ov-mini textarea')?.value==='Keep this draft','old send changed a newer draft');
  pickFiles(transfer.files);const stale=settleUpload;

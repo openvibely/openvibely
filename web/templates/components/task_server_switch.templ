@@ -179,18 +179,24 @@ templ TaskServerSwitch(taskID, projectID string) {
      const id=decodeURIComponent(url.split('/tasks/')[1].split('?')[0]);
      const input=form.querySelector('textarea[name="message"]');
      window._taskThreadDrafts=window._taskThreadDrafts||{};
-     window._taskThreadDrafts['task-thread-draft-'+id]=accepted&&input?.value===submittedText?'':input?.value||'';
-     // Import can succeed even when the destination refuses the follow-up.
-     // Restore only the submitted files, using their new owner for previews and retries.
-     const retrySession=xhr.getResponseHeader('X-Task-Handoff-Session');
-     if(!accepted&&retrySession&&!xhr._chatSubmittedPayload?.mini){
-      const files=window.saveChatPendingAttachmentState?.(form)?.attachments;
+     const payload=xhr._chatSubmittedPayload;
+     window._taskThreadDrafts['task-thread-draft-'+id]=accepted&&!payload?.mini&&input?.value===submittedText?'':input?.value||'';
+     // A popup leaves the main draft unsent, even when its own message succeeds.
+     const retrySession=payload?.mini?xhr.getResponseHeader('X-Task-Handoff-Draft-Session'):
+      !accepted&&xhr.getResponseHeader('X-Task-Handoff-Session');
+     if(retrySession){
+      const files=(payload?.mini?payload.unsentDraft:window.saveChatPendingAttachmentState?.(form))?.attachments;
       const key='openvibely-task-thread-attachments-'+id;
       if(files?.length){
        const state={sessionID:retrySession,projectID:xhr.getResponseHeader('X-Task-Handoff-Project'),
         attachments:files.map(file=>({...file,session_id:retrySession}))};
        window._chatPendingAttachmentStates[key]=state;
        try{sessionStorage.setItem(key,JSON.stringify(state));}catch(_){}
+       const oldKey=form.dataset.attachmentStateKey;
+       if(payload?.mini&&window._chatPendingAttachmentStates[oldKey]?.sessionID===payload.unsentDraft.sessionID){
+        delete window._chatPendingAttachmentStates[oldKey];
+        try{sessionStorage.removeItem(oldKey);}catch(_){}
+       }
       }
      }
      if(accepted){try{sessionStorage.removeItem(pendingKey);}catch(_){} window._taskThreadDrafts['task-thread-draft-'+root.dataset.taskId]='';}

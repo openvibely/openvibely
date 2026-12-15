@@ -2787,6 +2787,11 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							form._submitQuotedMessage = function(payload, onCaptured) {
                                 if (!normalPostEndpoint || form._composerSendBlocked()) return false;
                                 var snapshot = form._captureChatSubmission(payload, 'normal');
+                                // Capture the unsent draft before submitComposer swaps in the popup's session.
+                                if (form.dataset.handoffDestination === 'true' && sessionInput?.value) {
+                                    snapshot.parameters.draft_attachment_session_id = sessionInput.value;
+                                    snapshot.unsentDraft = window.saveChatPendingAttachmentState(form);
+                                }
                                 onCaptured?.();
                                 submitComposer(normalPostEndpoint, 'normal', snapshot);
                                 return true;
