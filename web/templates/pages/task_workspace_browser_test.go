@@ -1690,3 +1690,80 @@ func TestBrowserFunctional_TaskThreadRepairsIncompleteOutput(t *testing.T) {
 		}
 	})
 }
+
+func TestBrowserFunctional_TaskInspectorDeferredTagDuringPrioritySave(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "details-project", Name: "Details"}
+	task := models.Task{ID: "details-task", ProjectID: project.ID, Title: "Task", Priority: 2, Status: models.StatusCompleted, Category: models.CategoryCompleted}
+	events := make(chan string, 3)
+	var saves atomic.Int32
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		var c templ.Component
+		switch r.URL.Path {
+		case "/events/ws":
+			serveBrowserLiveSnapshots(w, r, events, false, true, nil)
+			return
+		case "/tasks/details-task":
+			thread := components.TaskThreadView(&task, nil, nil, nil, nil, nil, false, 5)
+			c = TaskDetailPage([]models.Project{project}, &task, nil, nil, nil, nil, nil, nil, "details", nil, thread)
+		case "/tasks/details-task/details/property":
+			if saves.Add(1) == 1 {
+				http.Error(w, "save failed", http.StatusInternalServerError)
+				return
+			}
+			saved := task
+			saved.Priority, saved.Tag = 3, models.TagBug
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			}
+			c = TaskDetailMetrics(&saved, models.TaskExecutionMetrics{}, nil, "")
+		case "/events/running-executions":
+			fmt.Fprint(w, `[]`)
+			return
+		default:
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if err := c.Render(r.Context(), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/details-task?project_id=details-project", "inspector-deferred", func(b *composerFocusCDP) {
+		b.waitFor("mounted task", `String(!!window.taskWorkspace && !!document.querySelector('[data-detail-property="priority"]'))`, "true")
+		open := func() {
+			b.evaluate(`document.querySelector('[data-detail-property="priority"]').click();'open'`)
+			b.waitFor("priority picker", `String(document.querySelector('#task-property-picker').matches(':popover-open'))`, "true")
+		}
+		const save = `document.querySelector('[data-options="priority"] [data-value="3"]').click();'sent'`
+		const tag = `document.querySelector('[data-detail-property="tag"]').dataset.value`
+		open()
+		events <- `{"type":"task_state","scope":"details-project","sequence":1,"snapshot":true,"tasks":{"details-task":{"project_id":"details-project","priority":2,"tag":"Bug","tag_value":"bug","title":"Task","category":"completed","status":"completed","status_label":"Completed"}}}`
+		b.waitFor("remote tag received", `String(window.openVibelyTasks.tasks.get('details-task')?.tag)`, "Bug")
+		b.evaluate(save)
+		b.waitFor("save failed", `String(document.querySelector('#task-property-picker [data-property-error]').textContent.includes('save failed'))`, "true")
+		b.evaluate(`document.querySelector('#task-property-picker').hidePopover();'closed'`)
+		b.waitFor("deferred tag after failure", tag, "bug")
+		// A newer change can arrive after the server renders the successful response.
+		open()
+		b.evaluate(save)
+		deadline := time.Now().Add(3 * time.Second)
+		for saves.Load() < 2 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if saves.Load() != 2 {
+			t.Fatal("second save did not start")
+		}
+		events <- `{"type":"task_state","scope":"details-project","sequence":2,"tasks":{"details-task":{"project_id":"details-project","priority":3,"tag":"Feature","tag_value":"feature","title":"Task","category":"completed","status":"completed","status_label":"Completed"}}}`
+		b.waitFor("newer tag received", `String(window.openVibelyTasks.tasks.get('details-task')?.tag)`, "Feature")
+		close(release)
+		b.waitFor("newer tag after success", tag, "feature")
+	})
+}

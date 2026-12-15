@@ -226,7 +226,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
   }
   async function save(name, value, action) {
-   pendingTask = null;
+   var pendingBeforeSave = pendingTask;
    var path = name === 'goal' ? '/goal' + (action ? '/' + action : '') : '/details/property';
    var body = new URLSearchParams(name === 'goal' ? {goal:value} : {field:name,value:value});
    var response = await fetch('/tasks/' + encodeURIComponent(taskID) + path + '?project_id=' + encodeURIComponent(projectID), {method:name === 'goal' ? 'POST' : 'PATCH',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body});
@@ -236,7 +236,15 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    var editInput = root.querySelector('#task-detail-edit [name="' + name + '"]');
    if (editInput) editInput.value = value;
    var target = root.querySelector(name === 'goal' ? '#task-goal-panel' : name === 'prompt' ? '#task-prompt-panel' : name.startsWith('auto_merge') ? '#task-auto-merge-panel' : '#task-detail-metrics');
-   if (target && root.isConnected) { var fragment = document.createElement('template'); fragment.innerHTML = html; var replacement = fragment.content.firstElementChild; target.replaceWith(replacement); if (window.htmx) htmx.process(replacement); }
+   if (target && root.isConnected) {
+    var fragment = document.createElement('template');
+    fragment.innerHTML = html;
+    var replacement = fragment.content.firstElementChild;
+    target.replaceWith(replacement);
+    // Only a refreshed inspector supersedes the update waiting when the save began.
+    if (replacement.id === 'task-detail-metrics' && pendingTask === pendingBeforeSave) pendingTask = null;
+    if (window.htmx) htmx.process(replacement);
+   }
   }
   root.addEventListener('change', async function(event) {
    var input = event.target.closest('[data-auto-merge-toggle]');
