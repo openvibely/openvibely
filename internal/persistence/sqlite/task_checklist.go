@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/openvibely/openvibely/internal/models"
 )
@@ -29,7 +30,7 @@ func putChecklist(ctx context.Context, db sqlExecutor, id string, state models.T
 	if err != nil {
 		return err
 	}
-	_, err = db.ExecContext(ctx, `INSERT INTO task_checklists(task_id,items,selected_item_id,collapsed,revision,mutation_id) 
+	_, err = db.ExecContext(ctx, `INSERT INTO task_checklists(task_id,items,selected_item_id,collapsed,revision,mutation_id)
         VALUES(?,?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET items=excluded.items,
         selected_item_id=excluded.selected_item_id, collapsed=excluded.collapsed,
         revision=excluded.revision, mutation_id=excluded.mutation_id, updated_at=CURRENT_TIMESTAMP`, id, string(items), state.Selected, state.Collapsed, state.Revision, state.Mutation)
@@ -54,26 +55,17 @@ func (r *TaskRepo) SaveTaskChecklist(ctx context.Context, id string, state model
 		if err != nil || current.Revision != state.Revision || current.Mutation == state.Mutation {
 			return err
 		}
-		// Only new references must still exist. A separately deleted task file must
-		// not prevent removal of the item that referred to it.
-		known := map[string]bool{}
+		// Existing task-wide files may already belong to past messages. Preserve
+		// those legacy references, but never create another by filename alone.
+		legacy := map[string][]string{}
 		for _, item := range current.Items {
-			for _, name := range item.Attachments {
-				known[name] = true
+			if item.FileGroup == "" && len(item.Attachments) > 0 {
+				legacy[item.ID] = item.Attachments
 			}
 		}
 		for _, item := range state.Items {
-			for _, name := range item.Attachments {
-				if !known[name] {
-					var found bool
-					if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM task_attachments WHERE task_id=? AND file_name=?)`, id, name).Scan(&found); err != nil {
-						return err
-					}
-					if !found {
-						return errors.New("checklist attachment does not belong to task")
-					}
-					known[name] = true
-				}
+			if item.FileGroup == "" && len(item.Attachments) > 0 && !slices.Equal(legacy[item.ID], item.Attachments) {
+				return errors.New("new checklist attachments require a file group")
 			}
 		}
 		state.Revision++

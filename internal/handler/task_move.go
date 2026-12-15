@@ -239,6 +239,9 @@ var actRetireTaskMove = defineAction("task.move.retire", taskMoveOwner, func(h *
 		return struct{}{}, err
 	}
 	err = h.taskRepo.RetireTaskMove(ctx, a.TaskID, a.TransferID)
+	if err == nil && task != nil && remoteid.IsEntityID(task.ID) {
+		removeChecklistDir(h.checklistDir(task.ID, ""))
+	}
 	if err == nil && task != nil && h.broadcaster != nil {
 		// A handoff removes the source row, not the conversation. TaskDeleted
 		// would close the open thread before Send navigates to its destination.
@@ -405,6 +408,16 @@ func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, rep
 	for i, a := range s.Attachments {
 		if err = addFile(fmt.Sprintf("attachments/%d", i), a.FilePath); err != nil {
 			return fmt.Errorf("Transfer attachment %s: %w", a.FileName, err)
+		}
+	}
+	for key, names := range checklistGroups(s.Checklist) {
+		if !isValidPendingAttachmentSessionID(key) || !remoteid.IsEntityID(task.ID) {
+			return fmt.Errorf("Invalid checklist file group")
+		}
+		for i := range names {
+			if err = addFile(fmt.Sprintf("checklist/%s/%d", key, i), filepath.Join(h.checklistDir(task.ID, key), fmt.Sprint(i))); err != nil {
+				return err
+			}
 		}
 	}
 	metadata, err := json.Marshal(s)
@@ -623,6 +636,21 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 		}
 		if err = os.WriteFile(s.Attachments[i].FilePath, data, 0600); err != nil {
 			return result, err
+		}
+	}
+	for key, names := range checklistGroups(s.Checklist) {
+		dir := h.checklistDir(s.Task.ID, key)
+		if err = os.MkdirAll(dir, 0700); err != nil {
+			return result, err
+		}
+		for i := range names {
+			data, e := read(fmt.Sprintf("checklist/%s/%d", key, i))
+			if e != nil {
+				return result, e
+			}
+			if err = os.WriteFile(filepath.Join(dir, fmt.Sprint(i)), data, 0600); err != nil {
+				return result, err
+			}
 		}
 	}
 	bundle, err := read("code.bundle")
@@ -877,6 +905,7 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 	var sendErr error
 	moved, err := h.moveTask(ctx, c.Param("taskId"), c.FormValue("server_id"), func(run context.Context, a taskMoveSendArgs) {
 		a.Send.Message = c.FormValue("message")
+		a.Send.Checklist = checklistSelection(c)
 		a.Send.AgentID = c.FormValue("agent_id")
 		a.Send.Effort = parseEffortForm(c)
 		result, sendErr = actSendTaskMove(h, run, a)

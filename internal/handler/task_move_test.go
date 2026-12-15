@@ -176,7 +176,12 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 		task.WorktreePath = source
 		task.WorktreeBranch = "main"
 	})
-	checklist, changed, err := h.taskRepo.SaveTaskChecklist(ctx, task.ID, models.TaskChecklist{Items: []models.ChecklistItem{{ID: "first", Title: "First", Content: "Quote", Note: "Note"}}, Selected: "first", Collapsed: true, Mutation: "save"})
+	group := generateSessionID()
+	dir := h.checklistDir(task.ID, group)
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	privateFile := filepath.Join(dir, "0")
+	require.NoError(t, os.WriteFile(privateFile, []byte("unsent file"), 0600))
+	checklist, changed, err := h.taskRepo.SaveTaskChecklist(ctx, task.ID, models.TaskChecklist{Items: []models.ChecklistItem{{ID: "first", Title: "First", Content: "Quote", Note: "Note", FileGroup: group, Attachments: []string{"private.txt"}}}, Selected: "first", Collapsed: true, Mutation: "save"})
 	require.NoError(t, err)
 	require.True(t, changed)
 	// Probe Delete from the destination as cloneRemoteProject starts, before
@@ -329,6 +334,9 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	transferred, err := h.taskRepo.GetTaskChecklist(ctx, result.TaskID)
 	require.NoError(t, err)
 	require.Equal(t, checklist, transferred)
+	restored, err := os.ReadFile(filepath.Join(owner.checklistDir(destID, group), "0"))
+	require.NoError(t, err)
+	require.Equal(t, "unsent file", string(restored))
 	require.NotNil(t, imported)
 	require.Nil(t, imported.AgentID)
 	require.Equal(t, moveTestGit(t, source, "rev-parse", "HEAD"), moveTestGit(t, imported.WorktreePath, "rev-parse", "HEAD"))
@@ -456,6 +464,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	retiredPR, err := h.taskPullRequestRepo.GetByTaskID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Nil(t, retiredPR)
+	require.NoFileExists(t, privateFile)
 	assertLinkedPR(owner)
 
 	rec = moveRequest(t, h, ctx, result.TaskID, "local")
@@ -464,6 +473,9 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &returned))
 	_, remote := remoteid.ServerOf(returned.TaskID)
 	require.False(t, remote)
+	returnedBytes, err := os.ReadFile(privateFile)
+	require.NoError(t, err)
+	require.Equal(t, "unsent file", string(returnedBytes))
 	back, err := h.taskRepo.GetByID(ctx, returned.TaskID)
 	require.NoError(t, err)
 	require.Equal(t, task.ID, back.ID)
