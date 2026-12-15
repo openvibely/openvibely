@@ -120,10 +120,34 @@ func TestTaskChecklistBrowser(t *testing.T) {
  const text=$('.chat-markdown li strong').firstChild;
  getSelection().setBaseAndExtent(text,0,text,5);
  text.parentElement.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+ form.dataset.destinationModelsPending='true';
  $('.ov-spark').click();
+ const miniSend=$('.ov-mini [aria-label="Send message"]'), action=$('.ov-mini .join button'), draft=$('.ov-mini textarea');
+ check(miniSend.disabled && !action.disabled,'initial model loading lock');
+ const choose=label=>{ $('.ov-mini [aria-label="Choose action"]').click(); [...document.querySelectorAll('.ov-mini .ov-menu button')].find(b=>b.textContent===label).click() };
+ choose('Explain');check(action.disabled,'explain bypassed lock');
+ draft.value='Keep this draft';
  const transfer=new DataTransfer();transfer.items.add(new File(['example'],'sample.txt',{type:'text/plain'}));
  $('.ov-mini input[type=file]').files=transfer.files;
- $('.ov-mini .join button').click();
+ for(const key of ['destinationOffline','destinationCatalogPending','destinationAttachmentsPending','modelCatalogPending']) {
+   form.dataset[key]='true';delete form.dataset.destinationModelsPending;await pause(0);
+   check(miniSend.disabled && action.disabled,'missing lock '+key);
+   draft.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+   delete form.dataset[key];await pause(0);
+   check(!miniSend.disabled && !action.disabled,'stuck lock '+key);
+ }
+ const pendingHTTP=window.openVibelyHTTP;
+ let release;
+ window.openVibelyHTTP=(url,opts)=>String(url).startsWith('/chat/attachments?')?new Promise(resolve=>release=resolve):pendingHTTP(url,opts);
+ miniSend.click();
+ form.dataset.destinationAttachmentsPending='true';await pause(0);
+ check(action.disabled,'upload unlocked early');
+ release({session_id:'test-upload'});await pause(0);
+ window.openVibelyHTTP=pendingHTTP;
+ check(miniSend.disabled,'send unlocked during attachment initialization');
+ delete form.dataset.destinationAttachmentsPending;await pause(0);
+ check(!miniSend.disabled && !action.disabled && draft.value==='Keep this draft' && $('.ov-mini input[type=file]').files[0].name==='sample.txt','draft lost or stuck after upload');
+ choose('Add to checklist');action.click();
  await wait(()=>s.base.items.length===1,'save attachment');
  check(s.base.items[0].file_group && s.base.items[0].content==='First' && s.base.items[0].attachments[0]==='sample.txt','selected text or attachment lost');
  $('.ov-list-toggle').click();
