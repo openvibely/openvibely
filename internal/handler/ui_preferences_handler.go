@@ -102,14 +102,8 @@ func (h *Handler) SaveUIPreferences(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid preferences payload")
 	}
 	ctx := c.Request().Context()
-	expectedUser := c.Request().Header.Get("X-Preference-User-ID")
-	// Project preference writes may be replayed from browser storage. Require
-	// ownership on these writes so old tabs cannot save into a different account.
-	if expectedUser != "" || (h.organizationSvc != nil && (req.ProjectLocations != nil || req.PinnedProjectIDs != nil || req.TaskModel != nil || req.ProjectID != "")) {
-		principal, ok := models.PrincipalFromContext(ctx)
-		if !ok || expectedUser == "" || expectedUser != principal.UserID {
-			return echo.NewHTTPError(http.StatusConflict, "account changed; refresh before saving preferences")
-		}
+	if err := h.checkPreferenceOwner(c, req.ProjectLocations != nil || req.PinnedProjectIDs != nil || req.TaskModel != nil || req.ProjectID != ""); err != nil {
+		return err
 	}
 	if req.TaskModel != nil {
 		if err := h.saveTaskModelPreference(c, *req.TaskModel); err != nil {
@@ -309,4 +303,17 @@ func (h *Handler) unpinDeletedProject(ctx context.Context, projectID, tab string
 	if err := h.settingsRepo.Set(ctx, uiPreferencePinnedProjectIDsKey, string(value)); err != nil {
 		applog.Infof("[handler] unpin deleted project %s: %v", projectID, err)
 	}
+}
+
+func (h *Handler) checkPreferenceOwner(c echo.Context, requireOwner bool) error {
+	expectedUser := c.Request().Header.Get("X-Preference-User-ID")
+	// Project preference writes may be replayed from browser storage. Require
+	// ownership on these writes so old tabs cannot save into a different account.
+	if expectedUser != "" || (h.organizationSvc != nil && requireOwner) {
+		principal, ok := models.PrincipalFromContext(c.Request().Context())
+		if !ok || expectedUser == "" || expectedUser != principal.UserID {
+			return echo.NewHTTPError(http.StatusConflict, "account changed; refresh before saving preferences")
+		}
+	}
+	return nil
 }

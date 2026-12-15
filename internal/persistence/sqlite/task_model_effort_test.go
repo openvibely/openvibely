@@ -114,3 +114,23 @@ func TestTaskModelEffort_SwarmPlannerUsesParentConversation(t *testing.T) {
 		require.Empty(t, effort)
 	}
 }
+
+func TestTaskModelPreferenceRollback(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := t.Context()
+	project := createThreadInputProject(t, ctx, db)
+	task := createThreadInputTask(t, ctx, db, project.ID)
+	agent := &models.LLMConfig{Name: "Selection", Provider: models.ProviderOpenAI, Model: "gpt-5.5", APIKey: "test"}
+	require.NoError(t, NewLLMConfigRepo(db).Create(ctx, agent))
+	repo := NewTaskRepo(db, nil)
+	_, err := db.Exec(`CREATE TRIGGER refuse_preference BEFORE INSERT ON user_preferences BEGIN SELECT RAISE(ABORT, 'preference failed'); END`)
+	require.NoError(t, err)
+	err = repo.SaveTaskModel(ctx, task.ID, agent, "high", "priority", true, map[string]string{"ui.task_model.local": "{}"})
+	require.ErrorContains(t, err, "preference failed")
+	stored, err := repo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, task.AgentID, stored.AgentID)
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM task_model_overrides WHERE task_id=?`, task.ID).Scan(&count))
+	require.Zero(t, count)
+}

@@ -1,11 +1,14 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/web/templates/components"
 )
@@ -21,6 +24,7 @@ func taskModelKey(server string) string {
 
 type taskModelSetting struct {
 	Server string `json:"server"`
+	Update string `json:"update"`
 	components.TaskModelPreference
 }
 
@@ -40,26 +44,95 @@ func (h *Handler) saveTaskModelPreference(c echo.Context, setting taskModelSetti
 		(p.Tier != "" && p.Tier != "default" && p.Tier != "priority") {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid task model preference")
 	}
-	data, err := json.Marshal(p)
-	if err != nil {
-		return err
+	if setting.Update != "" && setting.Update != "model" && setting.Update != "tier" && setting.Update != "both" {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid preference update")
 	}
-	return h.settingsRepo.Set(c.Request().Context(), taskModelKey(server), string(data))
+	return h.settingsRepo.SetMany(c.Request().Context(), taskPreferenceValues(server, p, setting.Update != "tier", setting.Update != "model"))
 }
 
-func (h *Handler) includeTaskModelPreference(c echo.Context, server string, agents []models.LLMConfig, defaultID string) error {
+// Fast mode follows the user across supported models. Changing it in an old
+// conversation must not also select that conversation's model or effort.
+func taskPreferenceValues(server string, p components.TaskModelPreference, model, tier bool) map[string]string {
+	key := taskModelKey(server)
+	values := make(map[string]string)
+	if tier {
+		values[key+".tier"] = p.Tier
+	}
+	if model {
+		p.Tier = ""
+		data, _ := json.Marshal(p) // string fields only
+		values[key] = string(data)
+	}
+	return values
+}
+
+func (h *Handler) includeTaskModelPreference(c echo.Context, server string, agents []models.LLMConfig, defaultID string) {
 	var pref components.TaskModelPreference
 	ctx := c.Request().Context()
 	if h.settingsRepo != nil {
-		raw, err := h.settingsRepo.Get(ctx, taskModelKey(server))
+		key := taskModelKey(server)
+		values, err := h.settingsRepo.GetMany(ctx, []string{key, key + ".tier"})
 		if err != nil {
-			return err
-		}
-		if raw != "" && json.Unmarshal([]byte(raw), &pref) != nil {
-			pref = components.TaskModelPreference{}
+			applog.Debugf("[handler] could not read task model preference: %v", err)
+		} else {
+			if raw := values[key]; raw != "" && json.Unmarshal([]byte(raw), &pref) != nil {
+				pref = components.TaskModelPreference{}
+			}
+			if tier, ok := values[key+".tier"]; ok {
+				pref.Tier = tier
+			}
 		}
 	}
 	c.Response().Header().Set("Cache-Control", "no-store")
 	c.SetRequest(c.Request().WithContext(components.WithTaskModelPreference(ctx, pref, agents, defaultID)))
+}
+
+func (req conversationModelRequest) taskPreferences(server, resolvedID, model string) map[string]string {
+	if !req.RememberModel && !req.RememberTier {
+		return nil
+	}
+	p := components.TaskModelPreference{AgentID: req.AgentID, Effort: req.Effort, Tier: req.Tier}
+	if req.RememberedEffort != nil {
+		p.Effort = *req.RememberedEffort
+	}
+	if resolvedID != "" {
+		p.ModelKey = resolvedID + ":" + model
+	}
+	return taskPreferenceValues(server, p, req.RememberModel, req.RememberTier)
+}
+
+// Runs on the server that owns the task, after remote routing has stripped IDs.
+func (h *Handler) saveConversationTaskModel(ctx context.Context, task *models.Task, agent *models.LLMConfig, req conversationModelRequest) error {
+	var id, model string
+	if agent != nil {
+		id, model = agent.ID, agent.Model
+	}
+	prefs := req.taskPreferences("", id, model)
+	updateAgent := task.SwarmRole == models.SwarmRoleParent
+	if agent != nil {
+		updateAgent = task.AgentID == nil || *task.AgentID != agent.ID
+	}
+	repo := h.taskRepo
+	if routed, ok := repo.(interface{ Local() persistence.TaskStore }); ok {
+		repo = routed.Local()
+	}
+	if local, ok := repo.(interface {
+		SaveTaskModel(context.Context, string, *models.LLMConfig, string, string, bool, map[string]string) error
+	}); ok {
+		return local.SaveTaskModel(ctx, task.ID, agent, req.Effort, req.Tier, updateAgent, prefs)
+	}
+	if agent != nil {
+		if err := h.taskRepo.SetModelOverrides(ctx, task.ID, *agent, &req.Effort, &req.Tier); err != nil {
+			return err
+		}
+	}
+	if updateAgent {
+		if err := h.taskRepo.UpdateAgentID(ctx, task.ID, id); err != nil {
+			return err
+		}
+	}
+	if len(prefs) > 0 {
+		return h.settingsRepo.SetMany(ctx, prefs)
+	}
 	return nil
 }

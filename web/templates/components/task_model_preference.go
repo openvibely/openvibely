@@ -33,18 +33,19 @@ func WithTaskModelPreference(ctx context.Context, pref TaskModelPreference, agen
 			}
 		}
 		if selected.ID == "" {
-			pref = TaskModelPreference{AgentID: "default"}
+			pref = TaskModelPreference{AgentID: "default", Tier: pref.Tier}
+			selected = pickerDefaultAgent(agents, defaultID)
 		}
 	}
 	if selected.ID == "" || pref.ModelKey != selected.ID+":"+selected.Model {
-		pref.Effort, pref.Tier = "", ""
+		pref.Effort = ""
 	} else {
 		if !models.ValidConversationEffort(selected, pref.Effort) {
 			pref.Effort = ""
 		}
-		if !models.ValidServiceTier(selected, pref.Tier) {
-			pref.Tier = ""
-		}
+	}
+	if selected.ID == "" || !models.ValidServiceTier(selected, pref.Tier) {
+		pref.Tier = ""
 	}
 	return context.WithValue(ctx, taskModelPreferenceKey{}, pref)
 }
