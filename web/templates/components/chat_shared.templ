@@ -2559,6 +2559,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 										return button;
 									}
 									button.type = 'submit';
+									button.disabled = form._composerSendBlocked?.() || checklistUploadPending();
 									button.title = 'Send message';
 									button.setAttribute('aria-label', 'Send message');
 									button.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 3l20 9-20 9 5-9-5-9z"></path></svg>';
@@ -2582,6 +2583,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 									var wantLabel = wantStop ? 'Stop response' : 'Send message';
 									var currentButton = action.querySelector('button');
 									if (currentButton && currentButton.getAttribute('aria-label') === wantLabel) {
+										if (!wantStop && checklistUploadPending()) currentButton.disabled = true;
 										updatePrimaryActionModifierVisual();
 										return;
 									}
@@ -2653,6 +2655,11 @@ templ ChatInputForm(config ChatInputFormConfig) {
 						};
 						form.addEventListener('submit', function(event) {
 							if (event.target !== form) return;
+							if (checklistUploadPending(event._chatSubmissionPayload || form._chatNextSubmissionPayload)) {
+								event.preventDefault();
+								event.stopImmediatePropagation();
+								return;
+							}
 							event._chatSubmissionPayload = form._captureChatSubmission(event._chatSubmissionPayload || form._chatNextSubmissionPayload);
 							form._chatNextSubmissionPayload = null;
 						}, true);
@@ -2692,8 +2699,18 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							form._composerSendBlocked = function() {
 								return destinationBlocked() || form.dataset.modelCatalogPending === 'true';
 							};
+							// Mini sends and already captured submissions own their own context.
+							function checklistUploadPending(payload) {
+								return !payload?.mini && !payload?.checklistCaptured && !!form.previousElementSibling?.attachmentPending;
+							}
+							form._checklistUploadPending = checklistUploadPending;
+							form._refreshComposerSend = function() {
+								var send = currentSubmitButton();
+								if (send) send.disabled = form._composerSendBlocked() || checklistUploadPending();
+							};
+							if (checklistUploadPending()) form._refreshComposerSend();
 							function submitComposer(endpoint, intent, payload) {
-								if (!endpoint || destinationBlocked()) return;
+								if (!endpoint || destinationBlocked() || checklistUploadPending(payload)) return;
 								var submittedMessage = payload && typeof payload.message === 'string' ? payload.message : composerMessage();
 								if (submittedMessage.trim() === '') return;
 								if (intent === 'steer' && typeof htmx !== 'undefined') {
@@ -2823,7 +2840,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							guard.value = turnID;
 						}
 						function deferSteerWhileSendPending() {
-							if (normalRequestInFlight < 1 || !steerEndpoint || !messageInput || !composerMessage().trim()) return false;
+							if (checklistUploadPending() || normalRequestInFlight < 1 || !steerEndpoint || !messageInput || !composerMessage().trim()) return false;
 							deferredSteer = form._captureChatSubmission(null, 'steer');
 							return true;
 						}
@@ -3206,8 +3223,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     form.dataset.destinationAttachmentsPending = String(pending);
                     var label = preview?.querySelector('[data-attachment-label]');
                     if (label) label.textContent = pending && attachmentRetry.hidden ? 'Uploading…' : 'Attached Files';
-                    var send = form.querySelector('button[type="submit"]');
-                    if (send) send.disabled = form._composerSendBlocked();
+                    form._refreshComposerSend();
                 }
                 form._renderConversationUpload = function(job) {
                     sessionInput.value = job.files.length ? '' : job.sessionID;
@@ -3552,8 +3568,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 projectSelect.parentElement.appendChild(retryModels);
                 function setDestinationPending(pending) {
                     form.dataset.destinationModelsPending = String(pending);
-                    var send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
-                    if (send) send.disabled = form._composerSendBlocked();
+                    form._refreshComposerSend();
                 }
                 async function refreshProjectModels() {
                     var token = ++modelRequest;
@@ -3676,8 +3691,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 var catalogRequest = 0;
                 function setCatalogPending(pending) {
                     form.dataset.destinationCatalogPending = String(pending);
-                    var send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
-                    if (send) send.disabled = form._composerSendBlocked();
+                    form._refreshComposerSend();
                 }
                 var explicitDestination = false;
                 projectSelect.addEventListener('chat-select-change', function() { explicitDestination = true; });
