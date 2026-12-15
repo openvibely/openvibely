@@ -2183,6 +2183,7 @@ templ TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, 
         @TaskPropertyRow("Tag", "tag", string(task.Tag), taskDetailTagLabel(task.Tag))
         if task.ID != "" {
             {{ running := task.Status == models.StatusRunning && metrics.LatestStartedAt != nil }}
+            {{ elapsedMs := metrics.ElapsedMs() }}
             {{ hide := !running && metrics.LatestDurationMs <= 0 && task.Status != models.StatusRunning && task.Status != models.StatusCompleted && task.Status != models.StatusFailed }}
             <h3 data-timing-row hidden?={ hide } class="text-sm font-semibold mt-4">Execution</h3>
             <div data-timing-row hidden?={ hide }>
@@ -2199,11 +2200,11 @@ templ TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, 
                 </span>
                 <span data-time-value class="min-w-0"
                     if running {
-                        data-execution-started={ fmt.Sprint(metrics.LatestStartedAt.UnixMilli()) }
+                        data-execution-elapsed-ms={ fmt.Sprint(elapsedMs) }
                     }
                 >
                     if running {
-                        { components.FormatElapsedTime(*metrics.LatestStartedAt) }
+                        { components.FormatDuration(elapsedMs) }
                     } else if metrics.LatestDurationMs > 0 {
                         { components.FormatDuration(metrics.LatestDurationMs) }
                     } else {

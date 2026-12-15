@@ -102,6 +102,7 @@ func (r *ExecutionRepo) GetTaskExecutionMetrics(ctx context.Context, taskID stri
 	if latestStarted.Valid {
 		started := latestStarted.Time
 		metrics.LatestStartedAt = &started
+		metrics.MeasuredAt = time.Now().UTC()
 	}
 	if latestDuration.Valid {
 		metrics.LatestDurationMs = latestDuration.Int64

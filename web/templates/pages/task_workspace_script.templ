@@ -497,13 +497,15 @@ templ TaskWorkspaceScript() {
                 badge.textContent = task.status_label;
             }
         }
-        // Only the clock ticks locally. The server supplies the start and final duration.
+        // Anchor each server sample to a monotonic clock, independent of browser wall time.
         var clock, refreshTimer;
         function updateClock() {
             clearTimeout(clock);
-            var elapsed = root.querySelector('[data-execution-started]');
+            var elapsed = root.querySelector('[data-execution-elapsed-ms]');
             if (!elapsed || !root.isConnected || signal.aborted) return;
-            var ms = Math.max(0, Date.now() - Number(elapsed.dataset.executionStarted));
+            var now = performance.now();
+            elapsed._elapsedOrigin ??= now - Number(elapsed.dataset.executionElapsedMs);
+            var ms = Math.max(0, Math.floor(now - elapsed._elapsedOrigin));
             var seconds = Math.floor(ms / 1000), minutes = Math.floor(seconds / 60);
             elapsed.textContent = [Math.floor(minutes / 60) + 'h', minutes % 60 + 'm', seconds % 60 + 's']
                 .filter(part => part[0] !== '0').join(' ') || ms + 'ms';
@@ -519,13 +521,14 @@ templ TaskWorkspaceScript() {
             var value = root.querySelector('[data-time-value]');
             if (!value || task.task_id !== taskID) return;
             syncExecutionStatus(task);
-            var running = task.status === 'running' && task.started > 0;
+            var running = task.status === 'running' && task.started > 0 && Number.isFinite(task.elapsed_ms);
             var visible = running || task.duration > 0 || ['running','completed','failed'].includes(task.status);
             root.querySelectorAll('[data-timing-row]').forEach(row => row.hidden = !visible);
             root.querySelector('[data-time-label]').textContent = running ? 'Elapsed:' : 'Duration:';
-            if (running) value.dataset.executionStarted = task.started;
+            delete value._elapsedOrigin;
+            if (running) value.dataset.executionElapsedMs = task.elapsed_ms;
             else {
-                delete value.dataset.executionStarted;
+                delete value.dataset.executionElapsedMs;
                 value.textContent = task.duration > 0 ? task.duration_label : '—';
             }
             updateClock();

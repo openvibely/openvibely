@@ -738,6 +738,7 @@ func TestLiveWebSocketOpenTaskSnapshots(t *testing.T) {
 	timing := client.next(t, "open", "task_timing").Data.(map[string]any)
 	require.Equal(t, task.ID, timing["task_id"])
 	require.Positive(t, timing["started"])
+	require.InDelta(t, float64(time.Now().UnixMilli())-timing["started"].(float64), timing["elapsed_ms"], 3000)
 	tc.handler.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadExecutionStarted, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID})
 	client.next(t, "open", "task_timing")
 	for mode, want := range map[string]string{"thread": "task-thread-view", "execution": exec.ID, "composer": "task-thread-form-primary-action", "queue": "pending-thread-inputs"} {

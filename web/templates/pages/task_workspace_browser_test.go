@@ -1378,7 +1378,7 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "live-project", Name: "Live"}
-	started := time.Now().Add(-10 * time.Second)
+	started := time.Now().Add(2 * time.Minute) // Simulate a remote owner with a faster clock.
 	var finished, followup, failNext, modelChanged atomic.Bool
 	choices := []models.LLMConfig{{ID: "model-a", Name: "Model A"}, {ID: "model-b", Name: "Model B"}}
 	var snapshots, connections, priority, startRequests atomic.Int32
@@ -1390,7 +1390,7 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 		}
 		task := &models.Task{ID: "live-task", ProjectID: project.ID, Title: "Live task", Status: models.StatusRunning, Category: models.CategoryActive, Priority: int(priority.Load())}
 		task.AgentID = &choices[0].ID
-		metrics := models.TaskExecutionMetrics{LatestStartedAt: &started}
+		metrics := models.TaskExecutionMetrics{LatestStartedAt: &started, MeasuredAt: started.Add(10 * time.Second)}
 		if finished.Load() {
 			task.Status = models.StatusCompleted
 			metrics.LatestDurationMs = 42000
@@ -1482,8 +1482,8 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 	}))
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks/live-task?tab=details&project_id=live-project", "live-refresh", func(b *composerFocusCDP) {
-		b.waitFor("mounted task", `String(!!document.querySelector('[data-execution-started]') && !!window.reconcileTaskThreadState)`, "true")
-		b.evaluate(`window.initialTime=document.querySelector('[data-execution-started]').textContent; var draft=window.savedDraft=document.querySelector('#task-message-input');draft.value='retain me';draft.dispatchEvent(new Event('input',{bubbles:true}));'ready'`)
+		b.waitFor("mounted task", `String(!!document.querySelector('[data-execution-elapsed-ms]') && !!window.reconcileTaskThreadState)`, "true")
+		b.evaluate(`window.realNow=Date.now; Date.now=()=>window.realNow()-120000; window.initialTime=document.querySelector('[data-execution-elapsed-ms]').textContent; var draft=window.savedDraft=document.querySelector('#task-message-input');draft.value='retain me';draft.dispatchEvent(new Event('input',{bubbles:true}));'ready'`)
 		assertQuiet := func() {
 			q := snapshots.Load()
 			time.Sleep(3400 * time.Millisecond)
@@ -1492,7 +1492,7 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 			}
 		}
 		assertQuiet()
-		b.waitFor("elapsed time advances locally", `String(window.initialTime!==document.querySelector('[data-execution-started]').textContent)`, "true")
+		b.waitFor("owner elapsed time advances despite browser clock skew", `String(parseInt(window.initialTime)>=10 && parseInt(document.querySelector('[data-execution-elapsed-ms]').textContent)>parseInt(window.initialTime))`, "true")
 		b.evaluate(`document.querySelector('[data-detail-property="priority"]').click();'open'`)
 		b.waitFor("property picker", `String(document.querySelector('#task-property-picker').matches(':popover-open'))`, "true")
 		priority.Store(4)
@@ -1583,10 +1583,13 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 		followup.Store(true)
 		events <- `{"type":"task_status_changed","task_id":"live-task","project_id":"live-project","status":"running"}`
 		events <- `{"type":"task_thread_execution_started","task_id":"live-task","project_id":"live-project","exec_id":"followup"}`
-		events <- fmt.Sprintf(`{"type":"task_timing","task_id":"live-task","status":"running","status_label":"Running","started":%d}`, started.UnixMilli())
+		events <- fmt.Sprintf(`{"type":"task_timing","task_id":"live-task","status":"running","status_label":"Running","started":%d,"elapsed_ms":26000}`, started.UnixMilli())
 		b.waitFor("follow-up appears once", `String(document.querySelectorAll('#chat-execution-followup').length)`, "1")
 		b.waitFor("composer started", `document.querySelector('#task-thread-form-primary-action')?.dataset.activeTurnId`, "followup")
-		b.waitFor("new run and local clock", `String(document.querySelector('#task-detail-actions button').disabled && !!document.querySelector('[data-execution-started]'))`, "true")
+		b.waitFor("new run and local clock", `String(document.querySelector('#task-detail-actions button').disabled && !!document.querySelector('[data-execution-elapsed-ms]'))`, "true")
+		b.waitFor("socket elapsed ignores browser clock skew", `String(document.querySelector('[data-execution-elapsed-ms]').textContent.startsWith('26s'))`, "true")
+		b.evaluate(`Date.now=window.realNow; 'restored'`)
+		b.waitFor("clock correction does not jump elapsed time", `String(document.querySelector('[data-execution-elapsed-ms]').textContent==='27s')`, "true")
 		if count := b.evaluate(terminalCount); count != "0" {
 			t.Fatalf("follow-up left %s stale failure indicators", count)
 		}
