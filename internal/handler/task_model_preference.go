@@ -177,7 +177,8 @@ func (h *Handler) saveConversationTaskModel(ctx context.Context, task *models.Ta
 		id, model = agent.ID, agent.Model
 	}
 	prefs := req.taskPreferences("", id, model)
-	updateAgent := task.SwarmRole == models.SwarmRoleParent
+	updateAgent := task.SwarmRole == models.SwarmRoleParent ||
+		(task.SwarmRole == models.SwarmRoleNone && req.AgentID == "auto" && task.AgentID != nil)
 	if agent != nil {
 		updateAgent = task.AgentID == nil || *task.AgentID != agent.ID
 	}

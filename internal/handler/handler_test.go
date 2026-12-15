@@ -7586,15 +7586,12 @@ func TestHandler_TaskThreadSelectModel_PersistsWithoutSending(t *testing.T) {
 	assertContains(t, threadRec, "data-task-agent=\""+explicitAgent.ID+"\"")
 }
 
-// TestHandler_TaskThreadSelectModel_AutoDoesNotOverride verifies that
-// selecting "auto" via the immediate model-select endpoint does not
-// overwrite the task's previously assigned model.
-func TestHandler_TaskThreadSelectModel_AutoDoesNotOverride(t *testing.T) {
+func TestHandler_TaskThreadSelectModel_AutoClearsAssignment(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
 	assignedAgent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) { a.Name = "Assigned Agent" })
-	project := createProject(t, h, "Model Select Auto No Override Test")
-	task := createTask(t, h, project.ID, "Model Select Auto No Override Task", func(tk *models.Task) {
+	project := createProject(t, h, "Model Select Auto Clear Test")
+	task := createTask(t, h, project.ID, "Model Select Auto Clear Task", func(tk *models.Task) {
 		tk.Status = models.StatusCompleted
 		tk.AgentID = &assignedAgent.ID
 	})
@@ -7608,8 +7605,8 @@ func TestHandler_TaskThreadSelectModel_AutoDoesNotOverride(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
 	}
-	if updatedTask.AgentID == nil || *updatedTask.AgentID != assignedAgent.ID {
-		t.Fatalf("expected task.AgentID to remain %s, got %v", assignedAgent.ID, updatedTask.AgentID)
+	if updatedTask.AgentID != nil {
+		t.Fatalf("expected Auto to clear task.AgentID, got %s", *updatedTask.AgentID)
 	}
 }
 

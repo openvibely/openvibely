@@ -32,17 +32,21 @@ func (r *TaskRepo) SaveTaskModel(ctx context.Context, taskID string, agent *mode
 		// Compare inside the write transaction. A queued send may still use its
 		// captured model, but cannot revert a more recent picker edit.
 		if previous != nil {
-			current, err := taskModelSettings(ctx, tx, taskID, "")
+			current, err := taskModelSettings(ctx, tx, taskID, "", true)
 			if err != nil {
 				return err
 			}
-			if current == nil || agent == nil {
+			if current == nil {
 				return persistence.ErrTaskModelConflict
 			}
 			saved := models.TaskModelSnapshot{AgentID: current.Config.ID, Effort: current.Effort, ServiceTier: current.ServiceTier}
+			requested := models.TaskModelSnapshot{}
+			if agent != nil {
+				requested = models.TaskModelSnapshot{AgentID: agent.ID, Effort: effort, ServiceTier: tier}
+			}
 			if saved != *previous {
 				// A lost response can leave the requested settings already committed.
-				if saved.AgentID == agent.ID && saved.Effort == effort && saved.ServiceTier == tier {
+				if saved == requested {
 					return nil
 				}
 				return persistence.ErrTaskModelConflict
@@ -54,7 +58,8 @@ func (r *TaskRepo) SaveTaskModel(ctx context.Context, taskID string, agent *mode
 				}
 			}
 			preferences = nil
-			if !updateAgent && saved.AgentID == agent.ID && saved.Effort == effort && saved.ServiceTier == tier {
+			updateAgent = saved.AgentID != requested.AgentID
+			if saved == requested {
 				return nil
 			}
 		}
@@ -142,10 +147,10 @@ func (r *TaskRepo) ApplyModelEffort(ctx context.Context, taskID string, agent *m
 // TaskModelSettings reads task, configuration defaults, and both overrides in
 // one statement. The picker can request another configuration before selecting it.
 func (r *TaskRepo) TaskModelSettings(ctx context.Context, taskID, selectedID string) (*models.TaskModelSettings, error) {
-	return taskModelSettings(ctx, r.db, taskID, selectedID)
+	return taskModelSettings(ctx, r.db, taskID, selectedID, false)
 }
 
-func taskModelSettings(ctx context.Context, db modelOverrideQuerier, taskID, selectedID string) (*models.TaskModelSettings, error) {
+func taskModelSettings(ctx context.Context, db modelOverrideQuerier, taskID, selectedID string, assignmentOnly bool) (*models.TaskModelSettings, error) {
 	var out models.TaskModelSettings
 	err := db.QueryRowContext(ctx, `SELECT t.project_id,COALESCE(a.id,''),COALESCE(a.provider,''),COALESCE(a.model,''),
  COALESCE(a.reasoning_effort,''),COALESCE(a.service_tier,''),
@@ -154,10 +159,11 @@ func taskModelSettings(ctx context.Context, db modelOverrideQuerier, taskID, sel
  FROM tasks t
  LEFT JOIN projects p ON p.id=t.project_id
  LEFT JOIN agent_configs a ON a.id=CASE
+ WHEN ? THEN t.agent_id
  WHEN ?='default' THEN COALESCE(p.default_agent_config_id,
      (SELECT id FROM agent_configs ORDER BY is_default DESC,name ASC,id ASC LIMIT 1))
  WHEN ?='' THEN COALESCE(t.agent_id,p.default_agent_config_id,
-     (SELECT id FROM agent_configs WHERE is_default=1 ORDER BY name,id LIMIT 1)) ELSE ? END`+taskOverrideJoins+` WHERE t.id=? AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id"), selectedID, selectedID, selectedID, taskID).Scan(
+     (SELECT id FROM agent_configs WHERE is_default=1 ORDER BY name,id LIMIT 1)) ELSE ? END`+taskOverrideJoins+` WHERE t.id=? AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id"), assignmentOnly, selectedID, selectedID, selectedID, taskID).Scan(
 		&out.ProjectID, &out.Config.ID, &out.Config.Provider, &out.Config.Model, &out.Config.ReasoningEffort, &out.Config.ServiceTier, &out.Config.PresetSlug, &out.Config.ModelCapabilitiesJSON, &out.Config.ExtraBodyJSON, &out.Effort, &out.ServiceTier)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

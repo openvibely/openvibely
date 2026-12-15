@@ -909,3 +909,41 @@ func TestTaskModelPreferenceDelayedModelOnlyInChrome(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskModelPreferenceAutoSendRecovery(t *testing.T) {
+	h, e, r := setupTestHandler(t)
+	first := createAgent(t, r, func(m *models.LLMConfig) {
+		m.Provider = models.ProviderOpenAI
+		m.Model = "gpt-6.1-sol"
+		m.IsDefault = true
+	})
+	other := createAgent(t, r, func(m *models.LLMConfig) {
+		m.Provider = models.ProviderOpenAI
+		m.Model = "gpt-6.2-sol"
+		m.Name = "Other"
+	})
+	for _, tc := range []struct {
+		name                string
+		assigned            *string
+		previous, selection string
+		want                *string
+		conflict            bool
+	}{
+		{"clear assignment", &first.ID, first.ID, "auto", nil, false},
+		{"already cleared", nil, first.ID, "auto", nil, false},
+		{"leave newer model", &other.ID, first.ID, "auto", &other.ID, true},
+		{"switch from Auto", nil, "auto", other.ID, &other.ID, false},
+		{"leave newer Auto", nil, first.ID, other.ID, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := createTask(t, h, "default", tc.name, func(tk *models.Task) { tk.Status = models.StatusRunning; tk.AgentID = tc.assigned })
+			createExec(t, h, task.ID, first.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning; ex.PromptSent = "active turn" })
+			res := postForm(e, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Check Auto"}, "model_selection_managed": {"1"}, "agent_id": {tc.selection}, "reasoning_effort": {""}, "service_tier": {""}, "previous_agent_id": {tc.previous}})
+			assertCode(t, res, http.StatusOK)
+			require.Equal(t, tc.conflict, res.Header().Get("X-Task-Model-Save-Failed") == "1")
+			saved, err := h.taskRepo.GetByID(t.Context(), task.ID)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, saved.AgentID)
+		})
+	}
+}
