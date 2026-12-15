@@ -3,6 +3,7 @@ package pages
 import (
  "fmt"
  "github.com/openvibely/openvibely/internal/models"
+ "github.com/openvibely/openvibely/internal/service"
  "github.com/openvibely/openvibely/web/templates/components"
  "github.com/openvibely/openvibely/web/templates"
 )
@@ -20,7 +21,7 @@ templ ComposerChangesAction(task *models.Task, taskPR *models.TaskPullRequest, l
 templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, localUnavailable, composer bool) {
  {{ prefix := "changes"; if composer { prefix = "composer-changes" } }}
  @templates.MenuStyles()
- <div data-changes-split data-composer-action={ fmt.Sprint(composer) } data-task-id={ task.ID } data-project-id={ task.ProjectID } data-local-available={ fmt.Sprint(!localUnavailable && task.MergeStatus != models.MergeStatusMerged) } data-task-merged={ fmt.Sprint(task.MergeStatus == models.MergeStatusMerged) } data-linked-pr={ fmt.Sprint(taskPR != nil) } data-task-running={ fmt.Sprint(task.Status == models.StatusRunning) } data-primary-disabled="true">
+ <div data-changes-split data-composer-action={ fmt.Sprint(composer) } data-task-id={ task.ID } data-project-id={ task.ProjectID } data-local-available={ fmt.Sprint(!localUnavailable && task.MergeStatus != models.MergeStatusMerged) } data-task-merged={ fmt.Sprint(task.MergeStatus == models.MergeStatusMerged) } data-linked-pr={ fmt.Sprint(taskPR != nil) } data-open-pr={ fmt.Sprint(taskPR != nil && service.IsOpenPullRequestState(taskPR.PRState)) } data-task-running={ fmt.Sprint(task.Status == models.StatusRunning) } data-primary-disabled="true">
   <div class="join ov-changes-split">
    if taskPR != nil {
     <a class={ "btn join-item btn-disabled", templ.KV("ov-changes-action-btn btn-sm", !composer), templ.KV("btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2", composer) } data-linked-pr-action aria-disabled="true" tabindex="-1" href={ templ.SafeURL(taskPR.PRURL) } target="_blank" rel="noopener noreferrer">View PR #{ fmt.Sprint(taskPR.PRNumber) }</a>
@@ -211,6 +212,8 @@ templ changesSplitActionScript() {
    });
    async function load(){settingsLoading=true;setGroupDisabled(true);retry.hidden=true;primary.disabled=true;primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','true');try{
     const data=await request(endpoint+'action-settings');if(!root.isConnected)return;prefs=data.preferences;choices=data.repositories||[];linkedTarget=data.linked_pr||null;githubError=data.github_error||'';
+    // Default to the open PR on each visit without saving over the project preference.
+    if(root.dataset.openPr==='true')prefs.mode='pr';
     if(linkedTarget&&!choices.some(c=>c.url===linkedTarget.repository))choices.push({url:linkedTarget.repository,name:linkedTarget.repository.replace(/^https:\/\//,''),default_branch:linkedTarget.branch});
     fill(repo,choices.map(c=>({value:c.url,label:c.name})));
     if(prefs.repository&&!choices.some(c=>c.url===prefs.repository)){const option=document.createElement('option');option.value=prefs.repository;option.textContent=prefs.repository.replace(/^https:\/\//,'')+' · Unavailable';option.disabled=true;repo.append(option);}

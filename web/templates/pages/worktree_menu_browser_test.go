@@ -107,13 +107,17 @@ func worktreeActionsFixtureForTask(t *testing.T, runner string, results chan str
 			return
 		}
 		if r.URL.Path == "/tasks/layer-task/changes" {
+			var pr *models.TaskPullRequest
+			if state := r.URL.Query().Get("pr_state"); state != "" {
+				pr = &models.TaskPullRequest{PRNumber: 42, PRURL: "https://github.com/upstream/repo/pull/42", PRState: state}
+			}
 			if r.URL.Query().Get("composer_action") == "1" {
-				if err := ComposerChangesAction(task, nil, false, false).Render(r.Context(), w); err != nil {
+				if err := ComposerChangesAction(task, pr, false, false).Render(r.Context(), w); err != nil {
 					t.Error(err)
 				}
 				return
 			}
-			if err := TaskChangesWorktreeContent(diff, task, nil, nil, nil, false, false).Render(r.Context(), w); err != nil {
+			if err := TaskChangesWorktreeContent(diff, task, nil, nil, pr, false, false).Render(r.Context(), w); err != nil {
 				t.Error(err)
 			}
 			return
