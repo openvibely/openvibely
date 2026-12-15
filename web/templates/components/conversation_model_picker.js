@@ -1079,7 +1079,7 @@
     const s = state(btn);
     const send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
     const destinationBlocked = ["destinationModelsPending", "destinationAttachmentsPending", "destinationCatalogPending", "destinationOffline"]
-      .some(key => form.dataset[key] === "true");
+      .some(key => form.dataset[key] === "true") || !!form._checklistUploadPending?.();
     if (locked) {
       if (!form.dataset.modelCatalogPending)
         s.sendDisabledBeforeRefresh = !!send?.disabled && !destinationBlocked;
@@ -1504,7 +1504,8 @@
   document.addEventListener(
     "submit",
     (e) => {
-      if ((e.target.dataset.destinationModelsPending === "true" || e.target.dataset.destinationAttachmentsPending === "true")) {
+      if (e.target.dataset.destinationModelsPending === "true" || e.target.dataset.destinationAttachmentsPending === "true" ||
+          e.target._checklistUploadPending?.(e.target._chatNextSubmissionPayload)) {
         e.preventDefault();
         e.stopImmediatePropagation();
         return;
