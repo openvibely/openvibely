@@ -58,6 +58,18 @@
         if (!s.timer && !s.error) flush(s);
     }
     function edit(s, op, debounce = false) {
+        if (op.remove) {
+            const group = s.view.items.find(item => item.id === op.remove)?.file_group;
+            if (group && !s.view.items.some(item => item.file_group === group && item.id !== op.remove)) {
+                // Keep the queue slot until any in-flight prefix is acknowledged.
+                // Retain the delete in case the server already committed the upload.
+                const pending = s.edits.find(edit => edit.files?.length && edit.add[0].file_group === group);
+                if (pending) {
+                    delete pending.files;
+                    delete pending.add;
+                }
+            }
+        }
         s.edits.push(op);
         s.error = false;
         refresh(s);
@@ -100,7 +112,9 @@
             if (reply.mutation === mutation) s.flight.committed = true;
             if (reply.revision >= s.base.revision) s.base = reply;
         } catch {
-            s.error = !s.flight.committed;
+            // A rejected upload removed during this request no longer needs a retry.
+            const discarded = upload && !upload.files;
+            s.error = !s.flight.committed && !discarded;
         } finally {
             if (s.flight.committed) s.edits.splice(0,count);
             delete s.flight;
@@ -458,6 +472,16 @@
         syncMini(mini,false);
         mini.status.textContent = 'Could not send. Try again.';
     }
+    function exceededLimit(file) {
+        const mib = 1024 * 1024;
+        if (/\.(png|jpe?g|gif|webp)$/i.test(file.name)) return file.size > 10*mib && '10 MiB';
+        if (/\.(mp4|m4v|mov|webm|ogv)$/i.test(file.name)) return file.size > 200*mib && '200 MiB';
+        if (file.size > 25*mib) return '25 MiB';
+        // The server also detects text in files without a known text type.
+        if (file.type.startsWith('text/') || /\.(txt|md|csv|json|log|yaml|yml|xml)$/i.test(file.name)) {
+            return file.size > 256*1024 && '256 KiB';
+        }
+    }
     async function perform(m,label) {
         const {store:s, form, input, files} = m;
         const save = label === 'Add to checklist';
@@ -482,6 +506,14 @@
                     m.status.textContent = 'Choose up to three files with distinct names under 241 bytes.';
                     syncMini(m,false);
                     return;
+                }
+                for (const file of batch) {
+                    const limit = exceededLimit(file);
+                    if (limit) {
+                        m.status.textContent = `File exceeds ${limit} limit: ${file.name}`;
+                        syncMini(m,false);
+                        return;
+                    }
                 }
                 const group = batch.length ? uid() : undefined;
                 const add = m.items.map(i => ({...i,note,attachments:names,file_group:group}));

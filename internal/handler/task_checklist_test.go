@@ -125,8 +125,40 @@ func TestTaskChecklistBrowser(t *testing.T) {
  check(form._captureChatSubmission({message:'again'}).message==='again','repeated context');
  $('.ov-list-row .btn').click();$('.ov-list-row .btn').click();
  await wait(()=>!s.busy && !host.firstChild && !s.base.items.length,'delete');
- // A manual selection quotes just those words. The optional file is a
- // task-owned attachment with its actual (possibly uniquified) file name.
+ // One rejected upload shared by two rows must not block a later valid upload.
+ const saveFile=async(node,name)=>{
+   if(node.matches('strong')){
+     getSelection().setBaseAndExtent(node.firstChild,0,node.firstChild,5);
+     node.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+   }else node.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
+   await wait(()=>$('.ov-spark'),'file hover');
+   $('.ov-spark').click();
+   const data=new DataTransfer();data.items.add(new File(['data'],name));
+   $('#ov-mini-files').files=data.files;$('.ov-mini .join button').click();
+ };
+ const http=window.openVibelyHTTP;
+ let rejected=0,failUpload;
+ window.openVibelyHTTP=(url,opts)=>{
+   if(opts.body instanceof FormData && opts.body.get('files')?.name==='rejected.txt'){
+     rejected++;
+     if(rejected===1)return Promise.reject(Error('invalid attachment'));
+     return new Promise((_,reject)=>{failUpload=reject});
+   }
+   return http(url,opts);
+ };
+ await saveFile($('.chat-markdown p'),'rejected.txt');
+ await wait(()=>s.error && s.view.items.length===2,'rejection');
+ await saveFile($('.chat-markdown li strong'),'valid.txt');
+ await wait(()=>s.busy && failUpload,'retry in progress');
+ $('.ov-list-row .btn').click();
+ check(s.edits[0].files?.length===1,'discarded shared file too early');
+ $('.ov-list-row .btn').click();
+ failUpload(Error('invalid attachment'));
+ await wait(()=>!s.busy,'resume after deletion');
+ check(!s.error && rejected===2 && s.base.items.length===1 && s.base.items[0].attachments[0]==='valid.txt','deleted file blocked later upload');
+ window.openVibelyHTTP=http;
+ $('.ov-list-row .btn').click();await wait(()=>!s.busy && !host.firstChild,'cleanup upload');
+ // A manual selection quotes just those words.
  const text=$('.chat-markdown li strong').firstChild;
  getSelection().setBaseAndExtent(text,0,text,5);
  text.parentElement.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
@@ -135,6 +167,9 @@ func TestTaskChecklistBrowser(t *testing.T) {
  const miniSend=$('.ov-mini [aria-label="Send message"]'), action=$('.ov-mini .join button'), draft=$('.ov-mini textarea');
  check(miniSend.disabled && !action.disabled,'initial model loading lock');
  const choose=label=>{ $('.ov-mini [aria-label="Choose action"]').click(); [...document.querySelectorAll('.ov-mini .ov-menu button')].find(b=>b.textContent===label).click() };
+ const oversized=new DataTransfer();oversized.items.add(new File([new Uint8Array(10*1024*1024+1)],'big.PNG'));
+ $('#ov-mini-files').files=oversized.files;action.click();
+ check($('.ov-mini output')?.textContent.includes('10 MiB') && !s.edits.length,'oversized image entered queue');
  choose('Explain');check(action.disabled,'explain bypassed lock');
  draft.value='Keep this draft';
  const transfer=new DataTransfer();transfer.items.add(new File(['example'],'sample.txt',{type:'text/plain'}));
