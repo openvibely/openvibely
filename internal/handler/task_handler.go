@@ -3617,8 +3617,14 @@ type threadRenderOptions struct {
 
 func (h *Handler) taskThreadComponent(ctx context.Context, task *models.Task, executions []models.Execution, hasEarlier bool, limit int, opts threadRenderOptions) templ.Component {
 	taskID := task.ID
-	agents, _ := h.llmConfigRepo.ListPickerOptions(ctx)
-	if task.AgentID != nil {
+	// Socket snapshots keep the mounted composer. Only inherited models
+	// need picker options to resolve the transcript's effective model.
+	keepComposer := opts.snapshot && opts.keepComposer
+	var agents []models.LLMConfig
+	if !keepComposer || task.AgentID == nil {
+		agents, _ = h.llmConfigRepo.ListPickerOptions(ctx)
+	}
+	if !keepComposer && task.AgentID != nil {
 		var retainErr error
 		agents, retainErr = h.retainProviderModelOption(ctx, agents, *task.AgentID)
 		if retainErr != nil {
@@ -3650,7 +3656,7 @@ func (h *Handler) taskThreadComponent(ctx context.Context, task *models.Task, ex
 
 	renderTask := h.taskThreadRenderTaskWithEffectiveAgent(ctx, task, agents)
 	pickerDefaultAgentID := ""
-	if h.projectRepo != nil {
+	if !keepComposer && h.projectRepo != nil {
 		if id, err := h.projectRepo.GetDefaultAgentConfigID(ctx, task.ProjectID); err == nil && id != nil {
 			pickerDefaultAgentID = *id
 		}

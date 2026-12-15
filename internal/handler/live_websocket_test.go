@@ -889,3 +889,54 @@ func TestExecutionReadsScopeAndCleanup(t *testing.T) {
 	finishFirst()
 	require.Empty(t, reads.byTask)
 }
+
+type snapshotModelStore struct {
+	persistence.LLMConfigStore
+	reads int
+}
+
+func (s *snapshotModelStore) ListPickerOptions(context.Context) ([]models.LLMConfig, error) {
+	s.reads++
+	return []models.LLMConfig{{ID: "project-model"}}, nil
+}
+
+type snapshotProjectStore struct {
+	persistence.ProjectStore
+	reads int
+}
+
+func (s *snapshotProjectStore) GetDefaultAgentConfigID(context.Context, string) (*string, error) {
+	s.reads++
+	id := "project-model"
+	return &id, nil
+}
+
+func TestTaskThreadSocketModelLookups(t *testing.T) {
+	tc := NewStoreTestContext(t)
+	task := tc.CreateTask("default").WithCategory(models.CategoryActive).Build()
+	h := tc.handler
+	options := &snapshotModelStore{LLMConfigStore: h.llmConfigRepo}
+	projects := &snapshotProjectStore{ProjectStore: h.projectRepo}
+	h.llmConfigRepo, h.projectRepo = options, projects
+	ctx := context.Background()
+	explicit := "explicit-model"
+	for _, test := range []struct {
+		model *string
+		want  string
+		reads int
+	}{
+		{&explicit, explicit, 0},
+		{nil, "project-model", 1},
+	} {
+		t.Run(test.want, func(t *testing.T) {
+			options.reads, projects.reads = 0, 0
+			task.AgentID = test.model
+			view := h.taskThreadComponent(ctx, task, nil, false, 10, threadRenderOptions{snapshot: true, keepComposer: true})
+			var html strings.Builder
+			require.NoError(t, view.Render(ctx, &html))
+			require.Contains(t, html.String(), `data-task-agent="`+test.want+`"`)
+			require.Equal(t, test.reads, options.reads)
+			require.Equal(t, test.reads, projects.reads)
+		})
+	}
+}
