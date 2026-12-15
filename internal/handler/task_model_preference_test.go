@@ -234,7 +234,7 @@ func TestTaskModelPreferenceCoalescedControlsInChrome(t *testing.T) {
 	require.Contains(t, htmxGet(e, path+"&model_options=1").Body.String(), `data-task-model="`+a.ID+`" data-task-effort="high" data-task-tier=""`)
 }
 
-func TestTaskModelPreferenceRetryInChrome(t *testing.T) {
+func TestTaskModelPreferenceReopenDoesNotRetryInChrome(t *testing.T) {
 	for _, newer := range []bool{false, true} {
 		name := "first selection"
 		if newer {
@@ -245,8 +245,8 @@ func TestTaskModelPreferenceRetryInChrome(t *testing.T) {
 			e.GET("/events/ws", h.LiveWebSocket)
 			a := createAgent(t, r, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
 			task := createTask(t, h, "default", "Test", backlog)
-			expected := a.ID
-			beforeRetry := ""
+			expected := ""
+			beforeReopen := ""
 			if newer {
 				other := createAgent(t, r, func(m *models.LLMConfig) {
 					m.Provider = models.ProviderOpenAI
@@ -254,7 +254,7 @@ func TestTaskModelPreferenceRetryInChrome(t *testing.T) {
 					m.Name = "Second"
 				})
 				expected = other.ID
-				beforeRetry = `const res=await fetch('/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_model:{server:'local',agent_id:'` + other.ID + `',model_key:'` + other.ID + `:` + other.Model + `',update:'model'}})});assert(res.ok,'newer choice failed');`
+				beforeReopen = `const res=await fetch('/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_model:{server:'local',agent_id:'` + other.ID + `',model_key:'` + other.ID + `:` + other.Model + `',update:'model'}})});assert(res.ok,'newer choice failed');`
 			}
 			runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
  const p=document.getElementById('task-thread-form-agent-select');
@@ -272,17 +272,23 @@ func TestTaskModelPreferenceRetryInChrome(t *testing.T) {
  p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}));
  await p._ovModelState.ready;
  assert(p._ovModelState.failedSave,'no failure');
- `+beforeRetry+`
+ `+beforeReopen+`
  p.click();
- await wait(()=>n===2);
+ assert(p.getAttribute('aria-expanded')==='true','menu did not open');
  await p._ovModelState.ready;
- assert(!p._ovModelState.error,'retry failed');`)
+ await new Promise(resolve=>setTimeout(resolve,400));
+ assert(n===1,'menu retried the failed POST');
+ assert(p._ovModelState.failedSave && p._ovModelState.failedJob,'lost failed save before Send');`)
 			stored, err := h.taskRepo.GetByID(t.Context(), task.ID)
 			require.NoError(t, err)
-			require.Equal(t, &a.ID, stored.AgentID)
+			require.Equal(t, task.AgentID, stored.AgentID)
 			pref, err := h.settingsRepo.Get(t.Context(), taskModelKey(""))
 			require.NoError(t, err)
-			require.Contains(t, pref, expected)
+			if newer {
+				require.Contains(t, pref, expected)
+			} else {
+				require.Empty(t, pref)
+			}
 		})
 	}
 }
