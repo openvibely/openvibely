@@ -16,21 +16,28 @@ func TestLiveWebSocketProjectChatSnapshots(t *testing.T) {
 	task := tc.CreateTask("default").WithCategory(models.CategoryChat).Build()
 	agent, err := tc.llmConfigRepo.GetDefault(context.Background())
 	require.NoError(t, err)
-	exec := tc.CreateExecution(task.ID, agent.ID).WithPromptSent("project chat turn").Build()
+	exec := tc.CreateExecution(task.ID, agent.ID).WithPromptSent("project chat turn").WithStatus(models.ExecRunning).Build()
 	question, err := tc.handler.chatInputRequests.create(task.ProjectID, exec.ID, []chatInputRequestQuestion{{
 		ID: "continue", Question: "Continue?", Options: []chatInputRequestOption{{Label: "Yes", Description: "Continue"}, {Label: "No", Description: "Stop"}},
 	}})
 	require.NoError(t, err)
 	client := dialLive(t, server.URL)
 	cmd := liveCommand{Op: "task_snapshot", Chat: true, ProjectID: task.ProjectID, ExecID: exec.ID}
-	for _, mode := range []string{"thread", "revision", "composer", "queue", "questions"} {
+	for _, mode := range []string{"thread", "execution", "revision", "composer", "queue", "questions"} {
 		cmd.ID, cmd.Mode = mode, mode
 		client.send(t, cmd)
 		data := client.next(t, mode, "done").Data.(map[string]any)
 		switch mode {
 		case "thread":
 			require.Contains(t, data["html"], "project chat turn")
+			require.Contains(t, data["html"], `id="chat-form-primary-action"`)
+			require.Contains(t, data["html"], `data-active-turn-id="`+exec.ID+`"`)
+			require.Contains(t, data["html"], `hx-swap-oob="outerHTML"`)
 			require.NotContains(t, data["html"], `id="chat-form"`)
+		case "execution":
+			require.Contains(t, data["html"], `data-active-turn-id="`+exec.ID+`"`)
+			require.NotContains(t, data["html"], "project chat turn")
+			require.NotEmpty(t, data["state"].(map[string]any)["revision"])
 		case "revision":
 			require.NotContains(t, data, "html")
 			require.NotEmpty(t, data["state"].(map[string]any)["outputHash"])

@@ -29,8 +29,8 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 			}
 			runs := []models.Execution{{ID: "recovered", TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Recovered question", Output: "Recovered reply", StartedAt: time.Now()}}
 			events := make(chan string, 4)
-			var threads, questions, queues, actions atomic.Int32
-			var mounted, started, waiting atomic.Bool
+			var threads, questions, queues, actions, starts, revisions atomic.Int32
+			var mounted, started, waiting, missed, plain atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
@@ -49,38 +49,49 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 						current := *task
 						history := runs
 						turn := ""
+						if missed.Load() {
+							history = append(history, models.Execution{ID: "missed-turn", TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Missed message", Output: "Missed reply", StartedAt: runs[0].StartedAt.Add(time.Second)})
+						}
 						if started.Load() {
 							turn = "new-turn"
+							if plain.Load() {
+								turn = "plain-turn"
+							}
 							current.Status = models.StatusRunning
-							history = append(history, models.Execution{ID: turn, TaskID: task.ID, Status: models.ExecRunning, PromptSent: "Live followup", IsFollowup: true, StartedAt: runs[0].StartedAt.Add(time.Second)})
+							history = append(history, models.Execution{ID: turn, TaskID: task.ID, Status: models.ExecRunning, PromptSent: "Live followup", IsFollowup: true, StartedAt: runs[0].StartedAt.Add(time.Duration(len(history)) * time.Second)})
 						}
-						state := map[string]any{"revision": "current", "pairs": []string{components.ChatExecutionRevision(runs[0])}}
-						if turn != "" {
-							state["pairs"] = []string{components.ChatExecutionRevision(history[0]), components.ChatExecutionRevision(history[1])}
-							state["status"] = current.Status
-							state["category"] = current.Category
+						pairs := make([]string, len(history))
+						state := map[string]any{"revision": "current", "pairs": pairs, "status": current.Status, "category": current.Category}
+						for i, exec := range history {
+							pairs[i] = components.ChatExecutionRevision(exec)
+							if cmd["exec_id"] == exec.ID {
+								hash := fnv.New64a()
+								hash.Write([]byte(exec.Output))
+								state["outputHash"] = fmt.Sprintf("%x", hash.Sum64())
+								state["expectedStatus"] = exec.Status
+							}
 						}
 						switch cmd["mode"] {
 						case "execution":
-							if !thread || turn == "" || cmd["exec_id"] != turn {
+							starts.Add(1)
+							if turn == "" || cmd["exec_id"] != turn {
 								t.Errorf("invalid start %v", cmd)
 								return nil
 							}
-							fragment = components.TaskExecutionStart(&current, history, 1, false, nil)
-						case "revision":
-							if cmd["exec_id"] == "recovered" {
-								hash := fnv.New64a()
-								hash.Write([]byte(runs[0].Output))
-								state["outputHash"] = fmt.Sprintf("%x", hash.Sum64())
-								state["expectedStatus"] = runs[0].Status
+							if thread {
+								fragment = components.TaskExecutionStart(&current, history, 1, false, nil)
+							} else {
+								fragment = ChatSocketAction(history, project.ID)
 							}
+						case "revision":
+							revisions.Add(1)
 							return map[string]any{"state": state}
 						case "thread":
 							threads.Add(1)
 							if thread {
 								fragment = components.TaskThreadSocketView(&current, history, nil, nil, nil, false, 50, nil)
 							} else {
-								fragment = ChatTranscript(history, nil, project.ID, nil, nil, false, 5)
+								fragment = ChatSocketTranscript(history, nil, project.ID, nil, nil, false, 5)
 							}
 						case "queue":
 							var inputs []models.ThreadInput
@@ -166,6 +177,7 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 					b.waitFor("live queue", `String(document.querySelector('#pending-thread-inputs')?.textContent.includes('Queued on another device'))`, "true")
 				}
 
+				beforeThreads, beforeActions := threads.Load(), actions.Load()
 				started.Store(true)
 				if thread {
 					events <- `{"type":"task_thread_execution_started","project_id":"chat-project","task_id":"page-task","exec_id":"new-turn"}`
@@ -173,6 +185,9 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 					events <- `{"type":"chat_new_message","project_id":"chat-project","exec_id":"new-turn","has_attachments":true}`
 				}
 				b.waitFor("active message and Stop", `String(document.querySelectorAll('#chat-execution-new-turn').length===1 && !!document.querySelector('[data-active-turn-id="new-turn"][data-composer-running="true"]') && savedDraft.isConnected && savedDraft.value==='retain me')`, "true")
+				if !thread && (threads.Load() != beforeThreads+1 || actions.Load() != beforeActions) {
+					t.Fatalf("attachment start requested %d transcripts and %d separate buttons", threads.Load()-beforeThreads, actions.Load()-beforeActions)
+				}
 				if thread && threads.Load() != 1 {
 					t.Error("thread start reloaded transcript")
 				}
@@ -183,6 +198,27 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 				events <- "disconnect-answer"
 				b.waitFor("question answered elsewhere removed", `String(!document.getElementById('chat-input-request-pending') && savedDraft.isConnected && savedDraft.value==='retain me')`, "true")
 
+				if !thread {
+					// The completion event is the first notification for a turn started elsewhere.
+					beforeThreads, beforeActions = threads.Load(), actions.Load()
+					started.Store(false)
+					missed.Store(true)
+					events <- `{"type":"chat_response_done","project_id":"chat-project","exec_id":"missed-turn","status":"completed"}`
+					b.waitFor("missed completion restores Send", `String(!!document.querySelector('#chat-execution-missed-turn') && !!document.querySelector('#chat-form-primary-action[data-composer-running="false"]') && savedDraft.isConnected && savedDraft.value==='retain me')`, "true")
+					if threads.Load() != beforeThreads+1 || actions.Load() != beforeActions {
+						t.Fatalf("missed completion requested %d transcripts and %d separate buttons", threads.Load()-beforeThreads, actions.Load()-beforeActions)
+					}
+					beforeRevisions := revisions.Load()
+					beforeThreads = threads.Load()
+					plain.Store(true)
+					started.Store(true)
+					events <- `{"type":"chat_new_message","project_id":"chat-project","exec_id":"plain-turn","message":"Live followup"}`
+					b.waitFor("plain text start includes Stop", `String(document.querySelectorAll('#chat-execution-plain-turn').length===1 && !!document.querySelector('#chat-form-primary-action[data-active-turn-id="plain-turn"][data-composer-running="true"]') && savedDraft.isConnected && savedDraft.value==='retain me')`, "true")
+					if starts.Load() != 1 || threads.Load() != beforeThreads || actions.Load() != beforeActions || revisions.Load() != beforeRevisions {
+						t.Errorf("plain start requested %d execution, %d transcripts, %d separate buttons and %d revisions", starts.Load(), threads.Load()-beforeThreads, actions.Load()-beforeActions, revisions.Load()-beforeRevisions)
+					}
+
+				}
 			})
 		})
 	}
