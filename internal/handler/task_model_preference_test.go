@@ -715,9 +715,9 @@ func TestTaskModelPreferenceDelayedSocketInChrome(t *testing.T) {
  slider.value=2;slider.dispatchEvent(new Event('input'));slider.dispatchEvent(new Event('change'));
  document.querySelector('.ov-mp-fast-toggle').click();
  window.ovModelPicker.close();
+ // A push during the debounce must not cancel unsent edits.
+ document.dispatchEvent(new CustomEvent('openvibely:task-catalog',{detail:{server:'',user:document.documentElement.dataset.preferenceUserId,selected:'default',options:'{}'}}));
  await p._ovModelState.pending;await wait(()=>held);
- // An earlier, unrelated preference notification is not this save's confirmation.
- document.dispatchEvent(new CustomEvent('openvibely:task-catalog',{detail:{...held,selected:'default',options:'{}'}}));
  const draft=await navigate('/tasks/new');
  const check=btn=>{
    assert(btn.dataset.currentValue===a,'fresh draft lost saved model');
@@ -726,14 +726,12 @@ func TestTaskModelPreferenceDelayedSocketInChrome(t *testing.T) {
  };
  check(draft);
  document.removeEventListener('openvibely:task-catalog',hold,true);
- document.dispatchEvent(new CustomEvent('openvibely:task-catalog',{detail:held}));
- check(draft);
- // A later choice from another client must win for subsequent drafts.
+ // Simulate combined notifications. Only the second client's saved values reach the picker.
  const updated=new Promise(done=>document.addEventListener('openvibely:task-catalog',done,{once:true}));
  const task_model={server:'local',agent_id:'default',model_key:a+':`+a.Model+`',reasoning_effort:'low',service_tier:'default'};
  const res=await fetch('/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_model})});
  assert(res.ok,'second client failed');await updated;check(draft);
  const next=await navigate('/tasks/new');
- assert(next.dataset.currentValue==='default','stale model after confirmation');
- assert(next.form.elements.reasoning_effort.value==='low' && next.form.elements.service_tier.value==='default','stale controls after confirmation');`)
+ assert(next.dataset.currentValue==='default','stale model after combined update');
+ assert(next.form.elements.reasoning_effort.value==='low' && next.form.elements.service_tier.value==='default','stale controls after combined update');`)
 }

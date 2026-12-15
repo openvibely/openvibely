@@ -391,10 +391,10 @@
     if (pending?.agent_id === detail.selected) scope.label = pending.label;
     else if (scope.selected !== detail.selected) scope.label = '';
     scope.selected = detail.selected;
-    // A matching push can arrive before the POST returns. A full catalog
-    // after reconnect also reconciles saves whose notification was missed.
+    // Preference pushes can combine several saves. A full catalog on navigation
+    // can predate an in-flight POST, so keep those edits until the save succeeds.
     for (const [slot, edit] of scope.edits) {
-      if (edit.sent && (matchesPreference(edit) || (edit.saved && detail.html))) scope.edits.delete(slot);
+      if (edit.sent && (!detail.html || edit.saved)) scope.edits.delete(slot);
     }
     if (detail.html) {
       scope.html = detail.html;
@@ -455,23 +455,10 @@
     return change;
   }
 
-  function matchesPreference(change) {
-    const {scope, kind, model_key} = change;
-    if (kind === 'model') return scope.selected === change.agent_id;
-    const field = kind === 'tier' ? 'service_tier' : 'reasoning_effort';
-    return (scope.options[model_key]?.[field] ?? '') === change[field];
-  }
-
-  function finishChange(change, failed) {
+  function discardFailedChange(change) {
     if (!change) return;
     const {scope, kind, slot} = change;
     if (scope.edits.get(slot) !== change) return;
-    // HTTP success alone does not update the socket cache. Bridge that gap
-    // for new drafts without changing the confirmed preference.
-    if (!failed) {
-      change.saved = true;
-      return;
-    }
     scope.edits.delete(slot);
     if (kind === 'model') scope.label = '';
   }
@@ -508,14 +495,14 @@
       scope.tail = scope.tail.then(async () => {
         try {
           await writeTaskChange(scope, job);
+          for (const edit of [job.model, job.effort, job.tier]) if (edit) edit.saved = true;
           job.resolve();
         } catch (err) {
           job.reject(err);
           if (!job.endpoint) window.showToast?.('Could not remember the model for new tasks.', 'failed');
-          job.failed = true;
+          for (const edit of [job.model, job.effort, job.tier]) discardFailedChange(edit);
         } finally {
           if (scope.saving.get(job.endpoint) === job) scope.saving.delete(job.endpoint);
-          for (const edit of [job.model, job.effort, job.tier]) finishChange(edit, job.failed);
         }
       });
     }
