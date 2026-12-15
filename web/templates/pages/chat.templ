@@ -1219,6 +1219,12 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 								live.applySnapshotAction(root, button, data.html);
 								return false;
 							}
+							// Reconnect returns only the latest window. Keep earlier rows loaded by
+							// scrolling, but always allow explicit execution repairs to replace output.
+							if (mode === 'thread' && !expectedID && data.state.revision && data.state.revision === root.dataset.chatRevision) {
+								live.applySnapshotAction(root, button, data.html);
+								return true;
+							}
 							if (inputRevision === (window._chatInputRevision || 0)) break;
 							if (i) return false;
 						}
