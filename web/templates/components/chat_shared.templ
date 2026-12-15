@@ -2720,7 +2720,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 										attachmentSessionID: sessionInput ? sessionInput.value : '',
 										expectedTurnID: expectedTurnInput ? expectedTurnInput.value : ''
 									}, 'steer');
-									var signature = JSON.stringify([payload.message, payload.attachmentSessionID, payload.expectedTurnID]);
+									var signature = JSON.stringify([payload.message, payload.attachmentSessionID, payload.parameters.checklist_group, payload.expectedTurnID]);
 									if (steerRequestInFlight) {
 										if (signature === steerRequestSignature || queuedSteerSubmissions.some(function(submission) { return submission.signature === signature; })) return;
 										queuedSteerSubmissions.push({signature: signature, payload: payload});
