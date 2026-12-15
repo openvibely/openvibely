@@ -692,7 +692,17 @@
         var error = pair.querySelector('[data-terminal-error]')?.textContent || '';
         return (error ? outputHash(error) : '') === (state.errorHash || '');
     }
+    // History owns the visible rows, but the bundled action still belongs to the live turn.
+    function applySnapshotAction(view, button, html) {
+        if (!button || !view.contains(button) || !html) return;
+        const template = document.createElement('template');
+        template.innerHTML = html;
+        const action = Array.from(template.content.children).find(node =>
+            node.id === button.id && node.hasAttribute('hx-swap-oob'));
+        if (action) htmx.swap(button, action.outerHTML, {swapStyle:'outerHTML'});
+    }
     window.openVibelyLive = {
+        applySnapshotAction: applySnapshotAction,
         streamMatches: streamMatches,
         promptNavigation: function(scope, mode, anchor, signal) {
             return requestSnapshot(Object.assign({}, scope, {op:'prompt_navigation', mode:mode, anchor:anchor || ''}), signal);

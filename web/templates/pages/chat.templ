@@ -1180,15 +1180,16 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						if (!messages || messages.hasAttribute('data-prompt-history')) return false;
 						var pid = root.dataset.projectId;
 						var current = () => root.isConnected && root.dataset.projectId === pid && root.contains(messages) &&
-							!messages.hasAttribute('data-prompt-history') && generation === window._chatRevisionSyncGeneration;
+							generation === window._chatRevisionSyncGeneration;
+						var button = root.querySelector('#chat-form-primary-action');
 						var options = {limit: Number(messages.dataset.windowLimit), exec_id: expectedID || ''};
 						var live = window.openVibelyLive;
 						if (mode !== 'thread') {
-							var button = mode === 'execution' && root.querySelector('#chat-form-primary-action');
 							var {state, html} = await live.taskSnapshot(root, mode, options);
 							if (!current()) return false;
 							// Plain text starts already have a streaming bubble. Only swap the bundled action.
-							if (button && root.contains(button) && html) htmx.swap(button, html, {swapStyle:'outerHTML'});
+							if (mode === 'execution' && button && root.contains(button) && html) htmx.swap(button, html, {swapStyle:'outerHTML'});
+							if (messages.hasAttribute('data-prompt-history')) return false;
 							var pairs = Array.from(messages.querySelectorAll(':scope > [data-execution-pair]'));
 							var offset = pairs.length - state.pairs.length;
 							if (offset >= 0 && (!offset || state.earlier) && state.pairs.every(function(revision, index) {
@@ -1211,6 +1212,10 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 							var inputRevision = window._chatInputRevision || 0;
 							var data = await live.taskSnapshot(root, 'thread', options);
 							if (!current()) return false;
+							if (messages.hasAttribute('data-prompt-history')) {
+								live.applySnapshotAction(root, button, data.html);
+								return false;
+							}
 							if (inputRevision === (window._chatInputRevision || 0)) break;
 							if (i) return false;
 						}
