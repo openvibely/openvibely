@@ -3168,7 +3168,7 @@ func (h *Handler) TaskThreadSend(c echo.Context) error {
 			ctx = context.WithValue(ctx, selectedThreadAgentKey{}, agent)
 		}
 	}
-	out, err := actThreadSend(h, ctx, threadSendArgs{TaskRef: TaskRef{TaskID: taskID}, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"), SessionID: c.FormValue("attachment_session_id"), Effort: parseEffortForm(c), ManagedModelSelection: c.FormValue("model_selection_managed") == "1"})
+	out, err := actThreadSend(h, ctx, threadSendArgs{TaskRef: TaskRef{TaskID: taskID}, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"), Checklist: checklistSelection(c), SessionID: c.FormValue("attachment_session_id"), Effort: parseEffortForm(c), ManagedModelSelection: c.FormValue("model_selection_managed") == "1"})
 	if err != nil {
 		if _, remoteTask := remoteid.ServerOf(taskID); !remoteTask && isActionNotFound(err) {
 			if cleanupErr := h.cleanupUnpublishedPendingAttachmentSession(ctx, c.FormValue("attachment_session_id")); cleanupErr != nil {
@@ -3220,7 +3220,8 @@ func (h *Handler) selectThreadActionAgent(ctx context.Context, projectID, agentI
 
 type threadSendArgs struct {
 	TaskRef
-	Message               string `remote:"raw"`
+	Checklist             checklistSendFiles `remote:"raw"`
+	Message               string             `remote:"raw"`
 	AgentID               string
 	SessionID             string
 	Effort                effortForm
@@ -3240,7 +3241,7 @@ type threadSendResult struct {
 	AuthorName     string `remote:"raw"`
 }
 
-var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func(h *Handler, ctx context.Context, a threadSendArgs) (threadSendResult, error) {
+var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func(h *Handler, ctx context.Context, a threadSendArgs) (out threadSendResult, sendErr error) {
 	taskID := a.TaskID
 	message := strings.TrimSpace(a.Message)
 	agentID := a.AgentID
@@ -3293,6 +3294,14 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 		}()
 		ctx = h.updateWorkTracker.AdmittedContext(ctx)
 	}
+	if a.Checklist.Group != "" {
+		draft := sessionID
+		sessionID, err = h.checklistMessageSession(ctx, task, a.Checklist.Item, a.Checklist.Group, draft)
+		if err != nil {
+			return threadSendResult{}, err
+		}
+		defer func() { h.finishChecklistSession(ctx, sessionID, draft, sendErr == nil) }()
+	}
 	if h.swarmSvc != nil && task.SwarmRole == models.SwarmRoleParent {
 		var modelSelection []service.SwarmFollowupModelSelection
 		if agentID == "auto" || agentID == "" {
@@ -3319,12 +3328,18 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 				return threadSendResult{}, err
 			}
 		}
-		if err := h.saveDeferredTaskUploads(ctx, task.ID, sessionID); err != nil {
+		err = h.withTaskUploads(ctx, task.ID, sessionID, func() error {
+			if err := h.swarmSvc.HandleParentFollowup(ctx, task.ID, message, modelSelection...); err != nil {
+				applog.Infof("[handler] TaskThreadSend swarm parent follow-up routing failed task=%s: %v", taskID, err)
+				return echo.NewHTTPError(http.StatusInternalServerError, "failed to route swarm follow-up")
+			}
+			return nil
+		})
+		if err != nil {
 			return threadSendResult{}, err
 		}
-		if err := h.swarmSvc.HandleParentFollowup(ctx, task.ID, message, modelSelection...); err != nil {
-			applog.Infof("[handler] TaskThreadSend swarm parent follow-up routing failed task=%s: %v", taskID, err)
-			return threadSendResult{}, echo.NewHTTPError(http.StatusInternalServerError, "failed to route swarm follow-up")
+		if a.Checklist.Group != "" {
+			h.discardChecklistSession(ctx, sessionID)
 		}
 		principal, _ := models.PrincipalFromContext(ctx)
 		return threadSendResult{Task: task, Message: message, Swarm: true, AuthorName: principal.Username}, nil
@@ -3425,7 +3440,18 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 	if sessionID != "" {
 		applog.Infof("[handler] TaskThreadSend processing attachments for session=%s", sessionID)
 		var attErr error
-		attachmentContext, imageAttachments, chatAttachments, attErr = h.processTaskThreadAttachments(ctx, sessionID, exec.ID)
+		if a.Checklist.Group != "" {
+			var finish func(bool)
+			attachmentContext, imageAttachments, chatAttachments, finish, attErr = h.stageMessageAttachments(ctx, sessionID, exec.ID)
+			if attErr != nil {
+				applog.Infof("[checklist] staging message attachments: %v", attErr)
+				h.completeWithFailure(ctx, exec.ID, taskID, "Could not attach checklist files", 0)
+				return threadSendResult{}, echo.NewHTTPError(500, "Could not attach checklist files")
+			}
+			defer func() { finish(sendErr == nil) }()
+		} else {
+			attachmentContext, imageAttachments, chatAttachments, attErr = h.processTaskThreadAttachments(ctx, sessionID, exec.ID)
+		}
 		if attErr != nil {
 			applog.Infof("[handler] TaskThreadSend error processing attachments: %v", attErr)
 			message = message + fmt.Sprintf("\n\n⚠️ Attachment processing error: %v", attErr)
@@ -3464,7 +3490,7 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 })
 
 func (h *Handler) TaskThreadSteer(c echo.Context) error {
-	args := threadSteerArgs{TaskRef: TaskRef{TaskID: c.Param("taskId")}, Message: strings.TrimSpace(c.FormValue("message")), ExpectedTurnID: c.FormValue("expected_turn_id"), SessionID: c.FormValue("attachment_session_id")}
+	args := threadSteerArgs{TaskRef: TaskRef{TaskID: c.Param("taskId")}, Message: strings.TrimSpace(c.FormValue("message")), ExpectedTurnID: c.FormValue("expected_turn_id"), Checklist: checklistSelection(c), SessionID: c.FormValue("attachment_session_id")}
 	if args.Message == "" {
 		return echo.NewHTTPError(http.StatusBadRequest, "message is required")
 	}
@@ -3477,14 +3503,15 @@ func (h *Handler) TaskThreadSteer(c echo.Context) error {
 
 type threadSteerArgs struct {
 	TaskRef
-	Message        string `remote:"raw"`
+	Checklist      checklistSendFiles `remote:"raw"`
+	Message        string             `remote:"raw"`
 	ExpectedTurnID string
 	SessionID      string
 }
 
 func (a threadSteerArgs) ref() TaskRef { return a.TaskRef }
 
-var actThreadSteer = defineAction("thread.steer", ownTaskRef[threadSteerArgs], func(h *Handler, ctx context.Context, a threadSteerArgs) (*models.ThreadInput, error) {
+var actThreadSteer = defineAction("thread.steer", ownTaskRef[threadSteerArgs], func(h *Handler, ctx context.Context, a threadSteerArgs) (out *models.ThreadInput, sendErr error) {
 	taskID := a.TaskID
 	message := strings.TrimSpace(a.Message)
 	if message == "" {
@@ -3514,6 +3541,14 @@ var actThreadSteer = defineAction("thread.steer", ownTaskRef[threadSteerArgs], f
 	}
 	if expectedTurnID != active.ID {
 		return nil, echo.NewHTTPError(http.StatusConflict, "active turn changed; queue the message instead")
+	}
+	if a.Checklist.Group != "" {
+		draft := a.SessionID
+		a.SessionID, err = h.checklistMessageSession(ctx, task, a.Checklist.Item, a.Checklist.Group, draft)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { h.finishChecklistSession(ctx, a.SessionID, draft, sendErr == nil) }()
 	}
 	input := &models.ThreadInput{
 		Scope:               models.ThreadInputScopeTask,

@@ -14,6 +14,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/pkg/filecontent"
 )
 
@@ -922,6 +923,26 @@ func (s *TaskService) prepareDeletion(manifest persistence.TaskDeletionManifest,
 	return nil
 }
 
+// ChecklistDirectory uses the owning server's upload root, including during moves.
+func (s *TaskService) ChecklistDirectory(taskID string) string {
+	return filepath.Join(s.uploadsDir, taskID, "checklist")
+}
+
+func (s *TaskService) cleanupChecklistFiles(ids []string) error {
+	if s.uploadsDir == "" {
+		return nil
+	}
+	var failures []error
+	for _, id := range ids {
+		if remoteid.IsEntityID(id) {
+			if err := os.RemoveAll(s.ChecklistDirectory(id)); err != nil {
+				failures = append(failures, err)
+			}
+		}
+	}
+	return errors.Join(failures...)
+}
+
 func (s *TaskService) cleanupDeletionFiles(manifest persistence.TaskDeletionManifest) error {
 	var cleanupErrors []error
 	removeFile := func(kind, path string) {
@@ -1006,6 +1027,9 @@ func (s *TaskService) deleteTask(ctx context.Context, id, projectID string, cate
 	// through deletion. A concurrent upload metadata write therefore either lands
 	// in the manifest first or fails after the task rows disappear and rolls back
 	// its newly published file. Filesystem and git work remain outside SQLite.
+	if err := s.cleanupChecklistFiles([]string{id}); err != nil {
+		computerCleanupErrors = append(computerCleanupErrors, err)
+	}
 	if err := s.cleanupDeletionFiles(manifest); err != nil {
 		computerCleanupErrors = append(computerCleanupErrors, err)
 	}

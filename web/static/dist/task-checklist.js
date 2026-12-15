@@ -67,14 +67,33 @@
         if (s.busy || !s.edits.length || s.timer) return;
         s.busy = true;
         s.error = false;
-        const count = s.edits.length;
+        // One multipart batch per mutation. Keep the File objects through
+        // conflicts and retries, without putting them in the saved snapshot.
+        let count = 0, upload;
+        for (const op of s.edits) {
+            if (op.files?.length) {
+                if (upload) break;
+                upload = op;
+            }
+            count++;
+        }
+        const view = count === s.edits.length ? s.view : s.edits.slice(0,count).reduce(apply,s.base);
         const mutation = uid();
         s.flight = {mutation};
         try {
-            const reply = await window.openVibelyHTTP(endpoint(s, 'checklist'), {
-                method: 'POST', allowReplay: true, headers: {'Content-Type':'application/json'},
-                body: JSON.stringify({...s.view, mutation}), read: r => r.json()
-            });
+            const json = JSON.stringify({...view, mutation});
+            const options = {method:'POST', allowReplay:true, read:r => r.json()};
+            const group = upload?.add[0].file_group;
+            if (group && view.items.some(i => i.file_group === group) && !s.base.items.some(i => i.file_group === group)) {
+                options.body = new FormData();
+                options.body.append('state', json);
+                upload.files.forEach(file => options.body.append('files', file));
+                options.timeoutMs = options.deadlineMs = 120000;
+            } else {
+                options.headers = {'Content-Type':'application/json'};
+                options.body = json;
+            }
+            const reply = await window.openVibelyHTTP(endpoint(s, 'checklist'), options);
             if (reply.mutation === mutation) s.flight.committed = true;
             if (reply.revision >= s.base.revision) s.base = reply;
         } catch {
@@ -97,7 +116,11 @@
         if (!s?.view.selected || s.sending === s.version) return;
         const item = s.view.items.find(i => i.id === s.view.selected);
         if (!item) return;
-        const files = item.attachments?.length ? 'Task attachments: ' + item.attachments.join(', ') : '';
+        if (item.file_group) {
+            snapshot.parameters.checklist_item = item.id;
+            snapshot.parameters.checklist_group = item.file_group;
+        }
+        const files = !item.file_group && item.attachments?.length ? 'Task attachments: ' + item.attachments.join(', ') : '';
         snapshot.checklist = {task: s.id, item: item.id, version: s.version, instruction: snapshot.message};
         snapshot.message = quote([item.content, item.note, files].filter(Boolean).join('\n'), snapshot.message);
     }
@@ -427,29 +450,34 @@
                 return;
             }
             const batch = [...files.files];
-            if (batch.length && m.upload?.save !== save) {
-                const body = new FormData();
-                batch.forEach(file => body.append('files',file));
-                if (!save) body.append('upload_id',uid());
-                const url = save ? endpoint(s,'attachments') + '&checklist=1' : '/chat/attachments?project_id=' + encodeURIComponent(s.project);
-                const result = await window.openVibelyHTTP(url,{method:'POST',body,read:r=>r.json()});
-                if (save && result.length !== batch.length) throw Error('Upload failed');
-                m.upload = {save,result};
-            }
-            if (m !== mini || !form.isConnected) return;
             if (save) {
-                const add = m.items.map(i => ({...i,note,attachments:m.upload?.result || []}));
+                const names = batch.map(file => file.name);
+                if (names.length > 3 || new Set(names).size !== names.length || names.some(name => new Blob([name]).size > 240)) {
+                    m.status.textContent = 'Choose up to three files with distinct names under 241 bytes.';
+                    m.action.disabled = m.send.disabled = false;
+                    return;
+                }
+                const group = batch.length ? uid() : undefined;
+                const add = m.items.map(i => ({...i,note,attachments:names,file_group:group}));
                 const proposed = apply(s.view,{add});
                 if (proposed.items.length > 500 || new Blob([JSON.stringify(proposed)]).size > 510*1024) {
                     m.status.textContent = 'Checklist is full. Remove items or select less text.';
                     m.action.disabled = m.send.disabled = false;
                     return;
                 }
-                if (proposed.items.length !== s.view.items.length || s.view.collapsed) edit(s,{add});
+                if (proposed.items.length !== s.view.items.length || s.view.collapsed) edit(s,{add,files:batch});
                 close();
             } else {
+                if (batch.length && !m.upload) {
+                    const body = new FormData();
+                    batch.forEach(file => body.append('files',file));
+                    body.append('upload_id',uid());
+                    const url = '/chat/attachments?project_id=' + encodeURIComponent(s.project);
+                    m.upload = await window.openVibelyHTTP(url,{method:'POST',body,read:r=>r.json()});
+                }
+                if (m !== mini || !form.isConnected) return;
                 form._submitQuotedMessage({mini:m.id, message:quote(m.text,[prompts[label],note].filter(Boolean).join('\n')),composerText:null,
-                    attachmentSessionID:m.upload?.result.session_id || '',pastedTextSnapshot:[]});
+                    attachmentSessionID:m.upload?.session_id || '',pastedTextSnapshot:[]});
             }
         } catch { finishMini(m.id,false); }
     }
