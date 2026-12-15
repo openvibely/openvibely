@@ -445,7 +445,6 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 					var detail = document.getElementById('task-detail-content');
 					var projectID = (detail && detail.dataset.projectId) || '';
 					if (projectID) url += '&project_id=' + encodeURIComponent(projectID);
-					view.dataset.revisionSyncPending = 'true';
 					var snapshot = window.taskThreadSnapshot(view, 'revision', {limit:Number(limit), exec_id:expectedExecID});
                     var content = snapshot || fetch(url, {headers: {'HX-Request': 'true'}}).then(function(response) {
 						if (!response.ok) throw new Error('HTTP ' + response.status);
@@ -480,10 +479,6 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 					}).catch(function(err) {
 						console.error('[task-thread] transcript revision sync failed:', err);
 						return false;
-					}).finally(function() {
-						if (generation !== window._taskThreadRevisionSyncGeneration) return;
-						var currentView = document.getElementById('task-thread-view');
-						if (currentView === view) delete currentView.dataset.revisionSyncPending;
 					});
 				};
 
@@ -664,28 +659,6 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 			if (!window._taskThreadScrollHandlerAttached) {
 				window._taskThreadScrollHandlerAttached = true;
 
-				// Preserve scroll intent while requests are pending. The shared composer
-				// commits deliberate-send pinning only after an accepted response.
-				// Also cancel polling requests when SSE streaming is active to prevent morph from killing the EventSource
-				document.body.addEventListener('htmx:beforeRequest', function(event) {
-					var threadView = document.getElementById('task-thread-view');
-					var isTaskActive = !!(threadView && threadView.getAttribute('data-task-active') === 'true');
-					var triggerEl = event.detail && event.detail.elt;
-					// Block stale polls when task is no longer active
-					if (triggerEl && triggerEl.id === 'task-thread-view' && !isTaskActive) {
-						event.preventDefault();
-						return;
-					}
-					// Block polling requests to task-thread-view while SSE streaming
-					// is active or sidebar navigation is in progress
-					if (triggerEl && triggerEl.id === 'task-thread-view') {
-						var attachmentSession = document.getElementById('task-thread-form-session-id');
-						if ((attachmentSession && attachmentSession.value) || triggerEl.dataset.revisionSyncPending === 'true' || window._taskThreadStreamingActive || window._sidebarNavigating) {
-							event.preventDefault();
-						}
-					}
-				});
-
 					function _closeTaskThreadEventSources() {
 						if (!window._threadEventSources) return;
 						window._threadEventSources.slice().forEach(function(es) {
@@ -850,7 +823,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 							else if (target && target.id === 'main-content' && !event.detail._ovThreadRefresh) {
 								_initializeFreshTaskThreadOpen();
 							}
-							// Restore textarea value after morph polling or full page refresh
+							// Restore the draft after a thread swap or page refresh
 							_restoreTaskThreadDraftToTextarea();
 						});
 
@@ -1329,7 +1302,6 @@ templ TaskThreadLiveEventsScript(taskID string) {
                                 owner._pendingStart = snapshot;
                                 // A revision lookup from the previous run cannot describe this start.
                                 window._taskThreadRevisionSyncGeneration = (window._taskThreadRevisionSyncGeneration || 0) + 1;
-                                delete owner.dataset.revisionSyncPending;
                             }
                             var fragment = snapshot ? snapshot.then(function(result) {
                                 if (!messages.isConnected || owner._pendingStart !== snapshot) return false;
