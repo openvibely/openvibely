@@ -37,7 +37,12 @@ func TestBrowserFunctional_ChatQueuedSubmissionSnapshots(t *testing.T) {
 				sendEndpoint += "?project_id=project"
 				steerEndpoint += "?project_id=project"
 			}
-			err := ChatInputForm(ChatInputFormConfig{FormID: "audit-form", InputID: "message", TargetID: "messages", PostEndpoint: sendEndpoint, SteerEndpoint: steerEndpoint, IsRunning: true, ActiveTurnID: "turn", TaskID: tc.taskID, ProjectID: "project", Agents: agents, SelectedAgentID: "a", ShowModelSelector: true}).Render(context.Background(), &content)
+			formID := "audit-form"
+			if tc.checklist {
+				formID = "task-thread-form"
+				content.WriteString(`<script src="/task-checklist.js"></script>`)
+			}
+			err := ChatInputForm(ChatInputFormConfig{FormID: formID, InputID: "message", TargetID: "messages", PostEndpoint: sendEndpoint, SteerEndpoint: steerEndpoint, IsRunning: true, ActiveTurnID: "turn", TaskID: tc.taskID, ProjectID: "project", Agents: agents, SelectedAgentID: "a", ShowModelSelector: true}).Render(context.Background(), &content)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -48,6 +53,8 @@ func TestBrowserFunctional_ChatQueuedSubmissionSnapshots(t *testing.T) {
 			var once sync.Once
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
+				case "/task-checklist.js":
+					http.ServeFile(w, r, "../../assets/task-checklist.js")
 				case "/htmx.js":
 					w.Header().Set("Content-Type", "text/javascript")
 					_, _ = w.Write(htmx2011)
@@ -82,7 +89,7 @@ func TestBrowserFunctional_ChatQueuedSubmissionSnapshots(t *testing.T) {
 					mu.Lock()
 					records = append(records, record)
 					mu.Unlock()
-					if record["message"] == "first" {
+					if record["message"] == "first" || record["checklist_group"] == "desktop" {
 						select {
 						case <-release:
 						case <-r.Context().Done():
@@ -100,20 +107,20 @@ func TestBrowserFunctional_ChatQueuedSubmissionSnapshots(t *testing.T) {
  const steer=`+fmt.Sprint(tc.steer)+`,assert=(ok,msg)=>{if(!ok)throw Error(msg)},wait=()=>new Promise(r=>setTimeout(r,20));
  const until=async(fn)=>{for(let i=0;i<200;i++){if(await fn())return;await wait();}throw Error('timed out waiting for queued requests');};
  try{
- const form=document.getElementById('audit-form'),message=form.querySelector('[name=message]'),attachment=form.querySelector('[name=attachment_session_id]'),model=form.querySelector('[name=agent_id]'),effort=form.querySelector('[name=reasoning_effort]');
+ const form=document.getElementById('`+formID+`'),message=form.querySelector('[name=message]'),attachment=form.querySelector('[name=attachment_session_id]'),model=form.querySelector('[name=agent_id]'),effort=form.querySelector('[name=reasoning_effort]');
  await form.querySelector('.chat-model-select')._ovModelState.ready;
  await until(()=>document.readyState==='complete'); // HTMX binds ordinary Chat on DOMContentLoaded.
  const completed=[];
  form.addEventListener('htmx:afterRequest',e=>{if(e.detail.elt===form)completed.push({intent:e.detail.xhr._chatSubmittedIntent,message:e.detail.xhr._chatSubmittedMessage,fallback:e.detail.xhr._chatSubmittedFallbackFromSteer});});
  const send=(text,isSteer=false)=>{message.value=text;message.dispatchEvent(new Event('input',{bubbles:true}));message.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true,metaKey:isSteer&&message.placeholder.includes('⌘'),ctrlKey:isSteer&&!message.placeholder.includes('⌘')}));};
  if(`+fmt.Sprint(tc.checklist)+`){
-  // Model the file group captured by the checklist, with identical instruction and quote.
-  let group='desktop';
-  window.ovTaskChecklist={started(){},complete(){},capture(_,snapshot){snapshot.parameters.checklist_group ??= group;}};
+  window.ovTaskChecklist.receive('task',{revision:1,mutation:'initial',items:['desktop','mobile'].map(id=>({id,title:id,content:'Login',file_group:id}))});
+  const choices=form.previousElementSibling.querySelectorAll('.ov-list-toggle');
+  choices[0].click();
   send('first',true);
   await until(async()=>((await(await fetch('/records')).json())||[]).length===1);
   send('first',true);
-  group='mobile';send('first',true);send('first',true);
+  choices[1].click();send('first',true);send('first',true);
   await fetch('/release');await until(()=>completed.length>=4);
   const records=await(await fetch('/records')).json();
   assert(JSON.stringify(records.map(r=>[r.path,r.checklist_group]))===JSON.stringify([['/steer','desktop'],['/send','desktop'],['/steer','mobile'],['/send','mobile']]),'one steer and fallback per group: '+JSON.stringify(records));
