@@ -41,6 +41,10 @@
         return next;
     }
     // Selection belongs to this document's draft, never the shared snapshot.
+    function fileCount(item) {
+        // Legacy references already belong to the task and aren't sent as new files.
+        return item?.file_group ? item.attachments?.length || 0 : 0;
+    }
     function selectItem(s, id) {
         s.selected = id;
         s.version++;
@@ -206,7 +210,9 @@
         render() {
             const s = this.store, {items, collapsed} = s.view, selected = s.selected;
             // Optimistic rows can be selected before their multipart save commits.
-            const group = selected && items.find(item => item.id === selected)?.file_group;
+            const selection = selected && items.find(item => item.id === selected);
+            this.selectedFileCount = fileCount(selection);
+            const group = selection?.file_group;
             const pending = !!group && !s.base.items.some(item => item.id === selected && item.file_group === group);
             if (pending !== this.attachmentPending) {
                 this.attachmentPending = pending;
@@ -242,7 +248,12 @@
                         row = document.createElement('div');
                         row.className = 'ov-list-row';
                         row.innerHTML = `<button type="button" class="ov-list-toggle"><span></span></button><button type="button" class="btn btn-ghost btn-xs h-6 min-h-0 rounded-md px-2 text-error" aria-label="Remove item">${trash}</button>`;
-                        row.firstChild.onclick = () => selectItem(s, s.selected === item.id ? '' : item.id);
+                        row.firstChild.onclick = () => {
+                            if (s.selected === item.id) return selectItem(s, '');
+                            const count = fileCount(s.view.items.find(entry => entry.id === item.id));
+                            if (count && this.nextElementSibling?._validateChecklistSelection?.(count) === false) return;
+                            selectItem(s, item.id);
+                        };
                         row.lastChild.onclick = () => edit(s,{remove:item.id});
                         this.rows.set(item.id,row);
                     }
