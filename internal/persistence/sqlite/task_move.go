@@ -254,6 +254,11 @@ func (r *TaskRepo) ImportTaskMove(ctx context.Context, snapshot models.TaskMoveS
 				}
 			}
 		}
+		if snapshot.Checklist != nil {
+			if err := putChecklist(ctx, tx, task.ID, *snapshot.Checklist); err != nil {
+				return err
+			}
+		}
 		for _, att := range snapshot.Attachments {
 			att.TaskID = task.ID
 			if att.ExecutionID != "" {

@@ -23,6 +23,7 @@ type TaskMoveSnapshot struct {
 	Lineage     []string            `json:"lineage,omitempty"`
 	Task        Task                `json:"task"`
 	Executions  []TaskMoveExecution `json:"executions"`
+	Checklist   *TaskChecklist      `json:"checklist,omitempty"`
 	Attachments []Attachment        `json:"attachments,omitempty"`
 	PullRequest *TaskPullRequest    `json:"pull_request,omitempty"`
 	Head        string              `json:"head"`

@@ -176,6 +176,9 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 		task.WorktreePath = source
 		task.WorktreeBranch = "main"
 	})
+	checklist, changed, err := h.taskRepo.SaveTaskChecklist(ctx, task.ID, models.TaskChecklist{Items: []models.ChecklistItem{{ID: "first", Title: "First", Content: "Quote", Note: "Note"}}, Selected: "first", Collapsed: true, Mutation: "save"})
+	require.NoError(t, err)
+	require.True(t, changed)
 	// Probe Delete from the destination as cloneRemoteProject starts, before
 	// it looks up the repository. Reject that attempt to test release on error.
 	deleteArgs, err := remote.Encode(TaskRef{TaskID: task.ID})
@@ -323,6 +326,9 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, service.ValidateTaskPullRequestLiveState(nil, imported, &prRepo, &service.GitHubPullRequest{Number: 42, State: "open", HeadRef: initialBranch, HeadRepoFullName: "acme/task-move"}))
 	assertLinkedPR(owner)
+	transferred, err := h.taskRepo.GetTaskChecklist(ctx, result.TaskID)
+	require.NoError(t, err)
+	require.Equal(t, checklist, transferred)
 	require.NotNil(t, imported)
 	require.Nil(t, imported.AgentID)
 	require.Equal(t, moveTestGit(t, source, "rev-parse", "HEAD"), moveTestGit(t, imported.WorktreePath, "rev-parse", "HEAD"))
