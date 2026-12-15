@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"hash/fnv"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1606,5 +1607,86 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 			t.Fatal("revision check downloaded the conversation")
 		}
 
+	})
+}
+
+func TestBrowserFunctional_TaskThreadRepairsIncompleteOutput(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "repair-project", Name: "Repair"}
+	task := models.Task{ID: "repair-task", ProjectID: project.ID, Title: "Repair", Status: models.StatusCompleted, Category: models.CategoryActive}
+	runs := []models.Execution{
+		{ID: "previous", TaskID: task.ID, PromptSent: "previous", Status: models.ExecCompleted, Output: "unchanged"},
+		{ID: "latest", TaskID: task.ID, IsFollowup: true, PromptSent: "follow up", Status: models.ExecCompleted, Output: "partial and final output"},
+	}
+	hash := fnv.New64a()
+	hash.Write([]byte(runs[1].Output))
+	state := map[string]any{"status": task.Status, "category": task.Category, "revision": components.TaskThreadRevision(&task, runs), "pairs": []string{components.ChatExecutionRevision(runs[0]), components.ChatExecutionRevision(runs[1])}, "expectedStatus": runs[1].Status, "outputHash": fmt.Sprintf("%x", hash.Sum64())}
+	var repairs atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/events/ws":
+			serveBrowserLiveSnapshots(w, r, nil, false, true, func(cmd map[string]any) any {
+				if cmd["mode"] == "revision" {
+					return map[string]any{"state": state}
+				}
+				if cmd["mode"] != "thread" {
+					t.Errorf("unexpected request %v", cmd)
+					return nil
+				}
+				repairs.Add(1)
+				ids, _ := cmd["preserved"].(string)
+				if ids != "previous" {
+					t.Errorf("expected only previous to be preserved, got %q", ids)
+				}
+				preserved := map[string]bool{}
+				for _, id := range strings.Split(ids, ",") {
+					preserved[id] = true
+				}
+				var body bytes.Buffer
+				if err := components.TaskThreadSocketView(&task, runs, nil, nil, nil, false, 30, preserved).Render(r.Context(), &body); err != nil {
+					t.Error(err)
+				}
+				return map[string]any{"html": body.String()}
+			})
+		case "/tasks/repair-task":
+			initial := task
+			initial.Status = models.StatusRunning
+			visible := append([]models.Execution(nil), runs...)
+			visible[1].Status = models.ExecRunning
+			visible[1].Output = "partial"
+			thread := components.TaskThreadView(&initial, visible, nil, nil, nil, nil, false, 30)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			if err := TaskDetailPage([]models.Project{project}, &initial, nil, nil, nil, nil, nil, nil, "details", nil, thread).Render(r.Context(), w); err != nil {
+				t.Error(err)
+			}
+		case "/events/running-executions":
+			fmt.Fprint(w, `[]`)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/repair-task?project_id=repair-project", "repair-output", func(b *composerFocusCDP) {
+		b.waitFor("partial stream", `String(document.querySelector('#chat-execution-latest [data-raw-content]')?.dataset.rawContent)`, "partial")
+		b.evaluate(`window.previousPair=document.getElementById('chat-execution-previous');
+ document.getElementById('task-thread-form-session-id').value='pending-upload';
+ window.draft=document.getElementById('task-message-input');draft.value='unsent';draft.dispatchEvent(new Event('input',{bubbles:true}));
+ window._taskThreadStreamingActive=false;
+ window.applyChatExecutionTerminalStatus(document.getElementById('chat-execution-latest'),'completed');
+ window.syncTaskThreadTranscriptRevision('latest').then(ok=>window.matched=ok); 'checking'`)
+		b.waitFor("detected incomplete output", `String(window.matched)`, "false")
+		b.waitFor("only intact output can be preserved", `window.taskThreadPreservedExecutionIDs()`, "previous")
+		b.waitFor("partial output remains while deferred", `String(document.querySelector('#chat-execution-latest [data-raw-content]')?.dataset.rawContent)`, "partial")
+		b.evaluate(`document.getElementById('task-thread-form-session-id').value='';'removed'`)
+		b.waitFor("completed thread", `document.getElementById('task-thread-view').dataset.taskStatus`, "completed")
+		b.waitFor("repaired visible output", `String(document.querySelector('#chat-execution-latest').textContent.includes('partial and final output'))`, "true")
+		b.waitFor("unchanged message and draft", `String(previousPair===document.getElementById('chat-execution-previous') && draft===document.getElementById('task-message-input') && draft.value==='unsent')`, "true")
+		b.waitFor("repaired row can be preserved again", `window.taskThreadPreservedExecutionIDs()`, "previous,latest")
+		if repairs.Load() != 1 {
+			t.Errorf("got %d recovery snapshots", repairs.Load())
+		}
 	})
 }

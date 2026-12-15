@@ -384,7 +384,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 					var view = document.getElementById('task-thread-view');
 					if (!view) return '';
 					return Array.prototype.map.call(
-						view.querySelectorAll('#task-thread-messages > [data-execution-pair="true"][hx-preserve]'),
+						view.querySelectorAll('#task-thread-messages > [data-execution-pair="true"][hx-preserve]:not([data-repair-output])'),
 						function(pair) { return pair.getAttribute('data-exec-id') || ''; }
 					).filter(function(id) { return id !== ''; }).join(',');
 				};
@@ -397,8 +397,25 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
                     }
                     return hash.toString(16);
                 }
+                function taskStreamMatches(pair, state) {
+                    if (pair.dataset.execStatus !== state.expectedStatus || !state.outputHash) return false;
+                    var output = pair.querySelector('[data-raw-content]')?.dataset.rawContent || '';
+                    if (taskOutputHash(output) !== state.outputHash) return false;
+                    if (state.expectedStatus !== 'failed') return true;
+                    var error = pair.querySelector('[data-terminal-error]')?.textContent || '';
+                    return (error ? taskOutputHash(error) : '') === (state.errorHash || '');
+                }
                 window.applyTaskTranscriptState = function(view, state, expectedID) {
-                    if (!state || view.dataset.taskAgent !== (state.model || '') ||
+                    if (!state) return false;
+                    // Check the completed stream before metadata or history differences
+                    // can trigger recovery. Keep the marker across deferred requests.
+                    var expected = expectedID && document.getElementById('chat-execution-' + expectedID);
+                    var terminal = expected && view.contains(expected) && expected.hasAttribute('hx-preserve');
+                    if (terminal && !taskStreamMatches(expected, state)) {
+                        expected.dataset.repairOutput = 'true';
+                        return false;
+                    }
+                    if (view.dataset.taskAgent !== (state.model || '') ||
                         view.dataset.taskAgentDefinition !== (state.agent || '') || view.dataset.taskCategory !== state.category) return false;
                     var pairs = view.querySelectorAll('#task-thread-messages > [data-execution-pair]');
                     // Extra pairs are allowed only when earlier history was loaded locally.
@@ -407,13 +424,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
                     for (var i = 0; i < state.pairs.length; i++) {
                         var pair = pairs[offset + i];
                         if (pair.dataset.executionRevision === state.pairs[i]) continue;
-                        if (pair.dataset.execId !== expectedID || pair.dataset.execStatus !== state.expectedStatus) return false;
-                        // A locally streamed pair has no new server revision until its output matches.
-                        if (!state.outputHash || taskOutputHash(pair.querySelector('[data-raw-content]')?.dataset.rawContent || '') !== state.outputHash) return false;
-                        if (state.expectedStatus === 'failed') {
-                            var error = pair.querySelector('[data-terminal-error]')?.textContent || '';
-                            if ((error ? taskOutputHash(error) : '') !== (state.errorHash || '')) return false;
-                        }
+                        if (pair !== expected || (!terminal && !taskStreamMatches(pair, state))) return false;
                     }
                     state.pairs.forEach((revision, index) => pairs[offset + index].dataset.executionRevision = revision);
                     view.dataset.threadRevision = state.revision;
@@ -683,10 +694,16 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 						window._threadEventSources = [];
 					}
 
-					function _taskThreadResponseRevision(html) {
+					function _taskThreadResponseRevision(html, detail) {
 						if (!html) return '';
 						var detached = document.createElement('template');
 						detached.innerHTML = html;
+                        // Never discard a partial message for an empty preservation placeholder.
+                        var marked = detail.target.querySelectorAll('#task-thread-messages > [data-repair-output]');
+                        detail.outputRepairs = Array.from(marked).filter(function(pair) {
+                            return detached.content.getElementById(pair.id)?.childElementCount;
+                        });
+                        if (detail.outputRepairs.length) return '';
 						var nextView = detached.content.querySelector('#task-thread-view');
 						return nextView ? (nextView.getAttribute('data-thread-revision') || '') : '';
 					}
@@ -722,7 +739,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 						}
 						var currentRevision = target.getAttribute('data-thread-revision') || '';
 							var revisionXHR = event.detail.xhr;
-							var nextRevision = _taskThreadResponseRevision(event.detail.serverResponse || revisionXHR?.responseText || '');
+							var nextRevision = _taskThreadResponseRevision(event.detail.serverResponse || revisionXHR?.responseText || '', event.detail);
 							if (currentRevision && nextRevision && currentRevision === nextRevision) {
 								event.detail.shouldSwap = false;
 								return;
@@ -863,7 +880,13 @@ templ TaskThreadLiveEventsScript(taskID string) {
   // checks for socket snapshots as for user-initiated form responses.
   var detail = {target:target, shouldSwap:true, serverResponse:html, swapOverride:style};
   if (!htmx.trigger(target, 'htmx:beforeSwap', detail) || !detail.shouldSwap) return;
-  htmx.swap(target, detail.serverResponse, {swapStyle:style}, {contextElement:target});
+  // Only after swap approval, release stale stream nodes so HTMX cannot
+  // preserve them by ID or morph their cached render state into the repair.
+  detail.outputRepairs?.forEach(pair => pair.remove());
+  // Supply the same target as an HTMX response so afterSwap renders the saved Markdown.
+  var options = {contextElement:target};
+  if (target.id === 'task-thread-view') options.eventInfo = {target:target};
+  htmx.swap(target, detail.serverResponse, {swapStyle:style}, options);
  };
  window.refreshTaskComposerAction = function(taskId) {
   var view = document.getElementById('task-thread-view');
