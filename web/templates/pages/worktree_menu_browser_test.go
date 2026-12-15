@@ -65,8 +65,11 @@ func worktreeActionsFixture(t *testing.T, runner string, results chan string, st
 }
 
 func worktreeActionsFixtureForTask(t *testing.T, runner string, results chan string, task *models.Task) *httptest.Server {
+	return worktreeActionsFixtureWithPR(t, runner, results, task, nil, nil)
+}
+
+func worktreeActionsFixtureWithPR(t *testing.T, runner string, results chan string, task *models.Task, linkedPR *models.TaskPullRequest, saved json.RawMessage) *httptest.Server {
 	var mu sync.Mutex
-	var saved json.RawMessage
 	actions := []map[string]string{}
 	diff := "diff --git a/example.go b/example.go\n--- a/example.go\n+++ b/example.go\n@@ -1 +1 @@\n-old\n+new\n"
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -106,8 +109,13 @@ func worktreeActionsFixtureForTask(t *testing.T, runner string, results chan str
 			}
 			return
 		}
+		if linkedPR != nil && r.URL.Path == "/tasks/layer-task/changes/summary" {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"files":1,"insertions":1,"deletions":1,"status":"completed"}`)
+			return
+		}
 		if r.URL.Path == "/tasks/layer-task/changes" {
-			var pr *models.TaskPullRequest
+			pr := linkedPR
 			if state := r.URL.Query().Get("pr_state"); state != "" {
 				pr = &models.TaskPullRequest{PRNumber: 42, PRURL: "https://github.com/upstream/repo/pull/42", PRState: state}
 			}
@@ -155,6 +163,10 @@ func worktreeActionsFixtureForTask(t *testing.T, runner string, results chan str
 			return
 		}
 		content := TaskDetailPage(nil, task, nil, nil, nil, nil, nil, nil, "changes", nil)
+		if linkedPR != nil {
+			thread := components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
+			content = TaskDetailPage(nil, task, nil, nil, nil, nil, nil, nil, "chat", nil, thread)
+		}
 		rec := httptest.NewRecorder()
 		if err := content.Render(r.Context(), rec); err != nil {
 			t.Error(err)
