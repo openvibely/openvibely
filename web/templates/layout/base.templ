@@ -310,6 +310,11 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 			window.setPendingInputPreview = function(preview, message) {
                 message = message || '';
                 preview.setAttribute('data-pending-input-original', message);
+                // Match splitTaskQuote for the preview only. Editing needs the complete message.
+                if (message.startsWith('> Quoted context\n> ')) {
+                    var separator = message.indexOf('\n\n');
+                    if (separator !== -1) message = message.slice(separator + 2);
+                }
                 preview.textContent = message.replace(/[\u2028\u2029]/g, ' ');
             };
 			window.editPendingThreadInput = async function(button) {
