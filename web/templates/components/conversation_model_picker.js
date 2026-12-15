@@ -1606,6 +1606,12 @@
           if (s.catalogError || s.catalogLoading || catalogAtSubmit !== s.catalogReady)
             throw Error("Model selection changed or could not refresh. Please retry sending.");
           if (!form.isConnected) return;
+          // A drop can start an upload while model settings are being saved.
+          // The submit guard would cancel before HTMX could release this popup.
+          if (payload.mini && form._composerSendBlocked?.()) {
+            form._chatSubmissionFailed?.(payload);
+            return;
+          }
           const draft = message?.value;
           const draftAttachments = attachment?.value;
           const draftModel = model?.value;
