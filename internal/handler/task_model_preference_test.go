@@ -496,3 +496,69 @@ func TestTaskModelPreferenceSendWhenRecoveryFails(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, inputs, 1)
 }
+
+func TestTaskModelPreferenceOverlappingSavesInChrome(t *testing.T) {
+	for _, edit := range []string{"model", "fast", "another window", "lost response"} {
+		t.Run(edit, func(t *testing.T) {
+			h, e, r := setupTestHandler(t)
+			first := createAgent(t, r, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
+			second := createAgent(t, r, func(m *models.LLMConfig) {
+				m.Provider = models.ProviderOpenAI
+				m.Model = "gpt-6.2-sol"
+				m.Name = "Second"
+			})
+			task := createTask(t, h, "default", "Overlap", func(tk *models.Task) { tk.AgentID = &second.ID; tk.Status = models.StatusCompleted })
+			runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
+ const p=document.getElementById('task-thread-form-agent-select');
+ await wait(()=>p?._ovModelState && !p.disabled);await p._ovModelState.ready;
+ const orig=window.fetch, edit='`+edit+`';
+ let release, writes=0, endpoint;
+ window.fetch=async(u,o)=>{
+  if(String(u).includes('/conversation/model-settings') && o?.method==='POST'){
+   endpoint=u;
+   if(++writes===1) await new Promise(r=>release=r);
+   else {
+    if(edit==='lost response') assert((await orig(u,o)).ok,'second write failed');
+    return new Response('failed',{status:500});
+   }
+  }
+  return orig(u,o);
+ };
+ const choose=value=>{window._setChatCustomSelectValue(p,value);p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}))};
+ choose('`+first.ID+`'); await wait(()=>!!release);
+ if(edit==='fast'){
+  p.click();document.querySelector('.ov-mp-fast-toggle').click();window.ovModelPicker.close();
+ }else choose('`+second.ID+`');
+ release();await wait(()=>p._ovModelState.failedSave);
+ if(edit==='another window'){
+  const r=await orig(endpoint,{method:'POST',body:new URLSearchParams({agent_id:'`+first.ID+`',reasoning_effort:'high'})});
+  assert(r.ok,'other window save failed');
+ }
+ const input=document.getElementById('task-message-input');input.value='Recover after overlap';input.dispatchEvent(new Event('input',{bubbles:true}));
+ let result;
+ p.form.addEventListener('htmx:afterRequest',ev=>{if(ev.detail.elt===p.form) result=ev.detail.xhr.status});
+ p.form.requestSubmit();await wait(()=>result!==undefined);
+ assert(result===200 && writes===2,'send status '+result+' saves '+writes);
+ assert(!!p._ovModelState.failedSave===(edit==='another window'),'incorrect save confirmation');`)
+			saved, err := h.taskRepo.TaskModelSettings(t.Context(), task.ID, "")
+			require.NoError(t, err)
+			executions, err := h.execRepo.ListByTaskChronological(t.Context(), task.ID)
+			require.NoError(t, err)
+			require.NotEmpty(t, executions)
+			sent := executions[len(executions)-1].AgentConfigID
+			switch edit {
+			case "fast":
+				require.Equal(t, first.ID, sent)
+				require.Equal(t, first.ID, saved.Config.ID)
+				require.Equal(t, "priority", saved.ServiceTier)
+			case "model", "lost response":
+				require.Equal(t, second.ID, sent)
+				require.Equal(t, second.ID, saved.Config.ID)
+			case "another window":
+				require.Equal(t, second.ID, sent)
+				require.Equal(t, first.ID, saved.Config.ID)
+				require.Equal(t, "high", saved.Effort)
+			}
+		})
+	}
+}

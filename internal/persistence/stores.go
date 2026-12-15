@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/events"
@@ -628,6 +629,8 @@ type TaskPullRequestStore interface {
 	SetNeedsRepublish(ctx context.Context, taskID string, needsRepublish bool) error
 	Upsert(ctx context.Context, pr *models.TaskPullRequest) error
 }
+
+var ErrTaskModelConflict = errors.New("task model settings changed since the failed save")
 
 // TaskModelSaver atomically saves task model settings and local user preferences.
 type TaskModelSaver interface {

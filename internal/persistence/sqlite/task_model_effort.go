@@ -37,11 +37,15 @@ func (r *TaskRepo) SaveTaskModel(ctx context.Context, taskID string, agent *mode
 				return err
 			}
 			if current == nil || agent == nil {
-				return nil
+				return persistence.ErrTaskModelConflict
 			}
 			saved := models.TaskModelSnapshot{AgentID: current.Config.ID, Effort: current.Effort, ServiceTier: current.ServiceTier}
 			if saved != *previous {
-				return nil
+				// A lost response can leave the requested settings already committed.
+				if saved.AgentID == agent.ID && saved.Effort == effort && saved.ServiceTier == tier {
+					return nil
+				}
+				return persistence.ErrTaskModelConflict
 			}
 			// Opening a picker may retry a first save, but never replace a preference
 			// that has since been saved by this or another window.
