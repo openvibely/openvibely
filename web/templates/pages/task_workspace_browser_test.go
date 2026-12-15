@@ -29,6 +29,9 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 	priority.Store(2)
 	events := make(chan string, 8)
 	var sequence atomic.Int32
+	publishInspector := func(priority int, tag models.TaskTag) {
+		events <- fmt.Sprintf(`{"type":"task_state","scope":"details-project","sequence":%d,"snapshot":true,"tasks":{"details-task":{"project_id":"details-project","priority":%d,"tag":%q,"tag_value":%q,"tag_class":%q,"title":"Task","category":"completed","status":"completed","status_label":"Completed"}}}`, sequence.Add(1), priority, components.TagLabel(tag), tag, components.TagBadgeClass(tag))
+	}
 	var liveSavedTask atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/tasks/sidebar" {
@@ -95,7 +98,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 				return
 			}
 			if component == nil {
-				events <- fmt.Sprintf(`{"type":"task_state","scope":"details-project","sequence":%d,"snapshot":true,"tasks":{"details-task":{"project_id":"details-project","priority":%d,"tag":%q,"tag_value":%q,"tag_class":%q,"title":"Task","category":"completed","status":"completed","status_label":"Completed"}}}`, sequence.Add(1), task.Priority, components.TagLabel(task.Tag), task.Tag, components.TagBadgeClass(task.Tag))
+				publishInspector(task.Priority, task.Tag)
 				w.WriteHeader(http.StatusOK)
 				return
 			}
@@ -369,6 +372,14 @@ window.fetch = (url, ...args) => {
 }; 'ready'`)
 		b.click(`[data-remove-tag]`)
 		b.waitFor("failed removal shows error", `document.querySelector('[data-tag-remove-error]').textContent`, "Could not remove tag")
+		publishInspector(3, "Docs/Security")
+		b.waitFor("unrelated priority update", `document.querySelector('[data-detail-property="priority"]').dataset.value`, "3")
+		b.waitFor("unchanged tag retains removal error", `document.querySelector('[data-tag-remove-error]').textContent`, "Could not remove tag")
+		publishInspector(3, models.TagFeature)
+		b.waitFor("replacement tag received", `document.querySelector('[data-detail-property="tag"]').dataset.value`, "feature")
+		if message := b.evaluate(`document.querySelector('[data-tag-remove-error]').textContent`); message != "" {
+			t.Fatalf("replacement tag retained previous removal error: %q", message)
+		}
 		b.waitFor("remove button ready for keyboard retry", `String(document.activeElement.matches('[data-remove-tag]:enabled'))`, "true")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Enter", "code": "Enter", "text": "\r", "windowsVirtualKeyCode": 13}, nil)
 		b.waitFor("saved tag cleared", `document.querySelector('[data-detail-property="tag"]').dataset.value`, "")
