@@ -3268,13 +3268,29 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         event.preventDefault(); event.stopImmediatePropagation();
                     }
                 }, true);
-                function addDestinationAttachments(files) {
-                    if (destinationAttachments.length + files.length > 3) { alert('Maximum 3 files allowed'); return; }
+                // Mini submissions own a separate upload session and start with zero files.
+                form._validateConversationFiles = function(files, existingCount, output) {
+                    function reject(message) {
+                        if (output) output.textContent = message;
+                        else if (window.showToast) window.showToast(message, 'error');
+                        else alert(message);
+                        return false;
+                    }
+                    if (existingCount + files.length > 3) return reject('Maximum 3 files allowed');
                     for (var file of files) {
-                        if (file.size > (/\.(mp4|m4v|mov|webm|ogv)$/i.test(file.name) ? 200 : 25) * 1024 * 1024) {
-                            alert('File "' + file.name + '" exceeds the upload size limit'); return;
+                        var limit = 25 * 1024 * 1024;
+                        if (/\.(png|jpe?g|gif|webp)$/i.test(file.name)) limit = 10 * 1024 * 1024;
+                        else if (/\.(mp4|m4v|mov|webm|ogv)$/i.test(file.name)) limit = 200 * 1024 * 1024;
+                        else if (file.type.startsWith('text/') || /\.(txt|md|csv|json|log|yaml|yml|xml)$/i.test(file.name)) limit = 256 * 1024;
+                        if (file.size > limit) {
+                            var label = limit < 1024 * 1024 ? '256 KiB' : (limit / (1024 * 1024)) + ' MiB';
+                            return reject('File "' + file.name + '" exceeds the ' + label + ' upload limit');
                         }
                     }
+                    return true;
+                };
+                function addDestinationAttachments(files) {
+                    if (!form._validateConversationFiles(files, destinationAttachments.length)) return;
                     files.forEach(function(file) {
                         var attachment = {filename: file.name, size: file.size, media_type: file.type, file: file};
                         destinationAttachments.push(attachment);
@@ -3986,12 +4002,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     var saved = readPendingAttachmentState(form);
                     job = {projectID:project, sessionID:saved?.sessionID || '', attachments:saved?.attachments || [], files:[]};
                 }
-                if (job.attachments.length + job.files.length + files.length > 3) { alert('Maximum 3 files allowed'); return; }
-                for (var file of files) {
-                    if (file.size > (/\.(mp4|m4v|mov|webm|ogv)$/i.test(file.name) ? 200 : 25) * 1024 * 1024) {
-                        alert('File "' + file.name + '" exceeds the upload size limit'); return;
-                    }
-                }
+                if (!form._validateConversationFiles(files, job.attachments.length + job.files.length)) return;
                 uploadJobs.set(uploadKey, job);
                 job.files.push(...files);
                 if (job.controller) renderUpload(job);
