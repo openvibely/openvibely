@@ -1,0 +1,456 @@
+// Task-scoped state outlives a particular HTMX composer. Task IDs include
+// their remote server prefix. Each signed-in document owns its own cache.
+(() => {
+    'use strict';
+    const cache = new Map();
+    const empty = {items: [], selected: '', collapsed: false, revision: 0};
+    const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+    const endpoint = (s, path) => `/tasks/${encodeURIComponent(s.id)}/${path}?project_id=${encodeURIComponent(s.project)}`;
+    function state(id) {
+        if (!cache.has(id)) cache.set(id, {id, base: empty, view: empty, edits: [], version: 0, hosts: new Set()});
+        // Bound retained text when paging through many long audits. Never evict
+        // mounted panes, a pending write or the context of an in-flight send.
+        if (cache.size > 64) {
+            for (const [key, entry] of cache) {
+                if (key !== id && !entry.hosts.size && !entry.edits.length && entry.sending === undefined) cache.delete(key);
+                if (cache.size <= 64) break;
+            }
+        }
+        return cache.get(id);
+    }
+    // Rebase operations, never an old whole snapshot, on another client's save.
+    function apply(view, op) {
+        const next = {...view};
+        if (op.add) {
+            const seen = new Set(view.items.map(i => i.content));
+            next.items = view.items.slice();
+            for (const item of op.add) if (!seen.has(item.content)) {
+                seen.add(item.content);
+                next.items.push(item);
+            }
+            next.collapsed = false;
+        }
+        if (op.remove) next.items = view.items.filter(i => i.id !== op.remove);
+        if ('selected' in op && (!op.onlyIf || op.onlyIf === view.selected)) next.selected = op.selected;
+        if (next.selected && !next.items.some(i => i.id === next.selected)) next.selected = '';
+        if ('collapsed' in op) next.collapsed = op.collapsed;
+        return next;
+    }
+    function refresh(s) {
+        const next = s.edits.reduce(apply, s.base);
+        if (next.selected !== s.view.selected) s.version++;
+        s.view = next;
+        for (const host of s.hosts) host.render();
+    }
+    function receive(id, snapshot) {
+        if (!id) return;
+        const s = state(id);
+        if (snapshot.revision < s.base.revision) return;
+        if (s.ready && snapshot.revision === s.base.revision) return;
+        s.ready = true;
+        snapshot.items ||= [];
+        s.base = snapshot;
+        if (s.flight?.mutation === snapshot.mutation) s.flight.committed = true;
+        refresh(s);
+        if (!s.timer && !s.error) flush(s);
+    }
+    function edit(s, op, debounce = false) {
+        s.edits.push(op);
+        s.error = false;
+        refresh(s);
+        clearTimeout(s.timer);
+        s.timer = null;
+        if (debounce) s.timer = setTimeout(() => { s.timer = null; flush(s); }, 320);
+        else flush(s);
+    }
+    async function flush(s) {
+        if (s.busy || !s.edits.length || s.timer) return;
+        s.busy = true;
+        s.error = false;
+        const count = s.edits.length;
+        const mutation = uid();
+        s.flight = {mutation};
+        try {
+            const reply = await window.openVibelyHTTP(endpoint(s, 'checklist'), {
+                method: 'POST', allowReplay: true, headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({...s.view, mutation}), read: r => r.json()
+            });
+            if (reply.mutation === mutation) s.flight.committed = true;
+            if (reply.revision >= s.base.revision) s.base = reply;
+        } catch {
+            s.error = !s.flight.committed;
+        } finally {
+            if (s.flight.committed) s.edits.splice(0,count);
+            delete s.flight;
+            s.busy = false;
+            refresh(s);
+            if (!s.error) flush(s);
+        }
+    }
+    function quote(text, message) {
+        return '> Quoted context\n> ' + text.trim().replace(/\r?\n/g, '\n> ') + '\n\n' + message;
+    }
+    function capture(form, snapshot) {
+        if (snapshot.mini || snapshot.checklistCaptured || form.id !== 'task-thread-form') return;
+        snapshot.checklistCaptured = true;
+        const s = form.previousElementSibling?.store;
+        if (!s?.view.selected || s.sending === s.version) return;
+        const item = s.view.items.find(i => i.id === s.view.selected);
+        if (!item) return;
+        const files = item.attachments?.length ? 'Task attachments: ' + item.attachments.join(', ') : '';
+        snapshot.checklist = {task: s.id, item: item.id, version: s.version, instruction: snapshot.message};
+        snapshot.message = quote([item.content, item.note, files].filter(Boolean).join('\n'), snapshot.message);
+    }
+    function started(payload) {
+        const c = payload?.checklist;
+        if (c) state(c.task).sending = c.version;
+    }
+    function complete(payload, success) {
+        if (payload?.mini) finishMini(payload.mini, success);
+        const c = payload?.checklist;
+        if (!c) return;
+        const s = state(c.task);
+        if (s.sending === c.version) delete s.sending;
+        if (success && s.version === c.version && s.view.selected === c.item) {
+            edit(s, {selected: '', onlyIf: c.item});
+        }
+    }
+    window.ovTaskChecklist = {receive, capture, started, complete};
+    const css = document.createElement('style');
+    css.textContent = `
+    ov-task-checklist,.ov-mini,.ov-spark {--accent:var(--ov-primary,var(--ov-primary-action-color))}
+    ov-task-checklist:empty, .ov-mini [hidden],ov-task-checklist [hidden] {display:none!important}
+    ov-task-checklist {display:block;background:var(--ov-input-bg,oklch(var(--b1)));padding:4px 8px;margin-bottom:8px;border-radius:17px;clip-path:var(--superellipse-clip);font-size:13px}
+    ov-task-checklist:has([aria-expanded=false]) {border-radius:0}
+    ov-task-checklist button {color:inherit}
+    .ov-list-head,.ov-list-row,.ov-list-toggle {display:flex;align-items:center;gap:9px;min-width:0;text-align:left}
+    .ov-list-head,.ov-list-toggle {padding:6px 9px;width:100%;min-height:32px}
+    .ov-list-head span {margin-left:auto;opacity:.65}
+    .ov-list-items {overflow:auto;max-height:min(23vh,220px);overscroll-behavior:contain}
+    .ov-list-row {border-radius:9px}
+    .ov-list-row:hover,.ov-list-row:has([aria-pressed=true]) {background:var(--ov-hover-bg,oklch(var(--bc)/.06))}
+    .ov-list-toggle:before {content:'';border:1.5px solid currentColor;opacity:.75;width:12px;height:12px;border-radius:50%;flex:none}
+    .ov-list-toggle[aria-pressed=true]:before {border-color:var(--accent);background:radial-gradient(var(--accent) 46%,transparent 49%);opacity:1}
+    .ov-list-toggle span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .ov-list-row .btn {opacity:.55}.ov-list-row .btn:hover {opacity:1}
+    .ov-spark.btn {position:fixed;z-index:101;width:24px;height:24px;min-height:0;padding:0;color:var(--accent)!important;font-size:17px}
+    ::highlight(ov-passage) {background-color:color-mix(in srgb,var(--ov-primary,var(--ov-primary-action-color)) 26%, transparent)}
+    .ov-mini {position:fixed;z-index:102;width:min(360px,calc(100vw - 16px));padding:12px 16px;border-radius:18px;box-shadow:0 8px 32px #0004,0 0 0 1px #8883;font-size:14px;background:var(--ov-input-bg,oklch(var(--b1)))}
+    .ov-mini textarea {display:block;width:100%;background:none;border:none;resize:none;outline:none;margin:0 0 8px;padding:0;line-height:1.5}
+    .ov-mini .ov-menu {position:absolute;left:10px;width:172px;z-index:1;padding:5px;display:grid;background:var(--ov-input-bg,oklch(var(--b1)));box-shadow:0 4px 20px #0003;border-radius:12px}
+    .ov-mini .ov-menu button {text-align:left;padding:6px 10px;border-radius:6px;font-size:13px}
+    .ov-mini .ov-menu button:hover,.ov-mini .ov-menu [aria-pressed=true]{background:var(--ov-hover-bg,oklch(var(--bc)/.08))}
+    .ov-mini output {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+    `;
+    document.head.append(css);
+    const arrow = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m6 9 6 6 6-6"/></svg>';
+    const trash = '<svg width="16" height="16" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>';
+    let hovered, mini, frame, pointer;
+    class TaskChecklist extends HTMLElement {
+        connectedCallback() {
+            const s = this.store = state(this.dataset.task);
+            s.project = this.dataset.project;
+            s.hosts.add(this);
+            this.render();
+        }
+        disconnectedCallback() {
+            this.store?.hosts.delete(this);
+            // HTMX temporarily detaches preserved children during a morph.
+            queueMicrotask(() => { if (!this.isConnected && hovered?.host === this) close(); });
+        }
+        render() {
+            const s = this.store, {items, selected, collapsed} = s.view;
+            if (!items.length && !s.error && !this.firstChild) return;
+            if (this.head?.isConnected && this.items === items && this.selected === selected && this.fold === collapsed && this.error === s.error) return;
+            this.items = items; this.selected = selected;
+            const messages = this.closest('#task-thread-view')?.querySelector('#task-thread-messages');
+            const resize = this.count !== items.length || this.fold !== collapsed || this.error !== s.error;
+            const pinned = resize && messages && messages.scrollHeight - messages.scrollTop - messages.clientHeight < 4;
+            this.count = items.length; this.fold = collapsed; this.error = s.error;
+            if (!items.length && !s.error) this.replaceChildren();
+            else {
+                if (!this.firstChild || !this.head?.isConnected) {
+                    this.innerHTML = `<button class="ov-list-head" type="button"><svg width="15" height="15" viewBox="0 0 20 20" stroke="currentColor" fill="none"><path d="m1 4 2 2 3-4M8 4h11M1 10l2 2 3-4M8 10h11M1 16h4m3 0h11"/></svg>Checklist<span></span>${arrow}</button><div class="ov-list-items"></div><button type="button" class="btn btn-ghost btn-xs">Save failed · Retry</button>`;
+                    this.head = this.firstElementChild;
+                    this.list = this.head.nextElementSibling;
+                    this.head.onclick = () => edit(s, {collapsed: !s.view.collapsed}, true);
+                    this.lastElementChild.onclick = () => flush(s);
+                    this.rows = new Map();
+                }
+                this.lastElementChild.hidden = !s.error;
+                if (this.head.getAttribute('aria-expanded') !== String(!collapsed)) this.head.setAttribute('aria-expanded', !collapsed);
+                if (this.head.querySelector('span').textContent !== String(items.length)) this.head.querySelector('span').textContent = items.length;
+                this.head.lastElementChild.style.transform = collapsed ? 'rotate(-90deg)' : '';
+                this.list.hidden = collapsed;
+                const keep = new Set(items.map(item => item.id));
+                for (const [id,row] of this.rows) if (!keep.has(id)) { row.remove(); this.rows.delete(id); }
+                items.forEach((item,index) => {
+                    let row = this.rows.get(item.id);
+                    if (!row) {
+                        row = document.createElement('div');
+                        row.className = 'ov-list-row';
+                        row.innerHTML = `<button type="button" class="ov-list-toggle"><span></span></button><button type="button" class="btn btn-ghost btn-xs h-6 min-h-0 rounded-md px-2 text-error" aria-label="Remove item">${trash}</button>`;
+                        row.firstChild.onclick = () => edit(s,{selected: s.view.selected === item.id ? '' : item.id},true);
+                        row.lastChild.onclick = () => edit(s,{remove:item.id});
+                        this.rows.set(item.id,row);
+                    }
+                    const toggle = row.firstChild;
+                    if (toggle.textContent !== item.title) toggle.firstChild.textContent = item.title;
+                    const tooltip = [item.content,item.note,...(item.attachments || [])].filter(Boolean).join('\n');
+                    if (toggle.title !== tooltip) toggle.title = tooltip;
+                    if (toggle.getAttribute('aria-pressed') !== String(item.id === selected)) toggle.setAttribute('aria-pressed', item.id === selected);
+                    if (this.list.children[index] !== row) this.list.insertBefore(row,this.list.children[index] || null);
+                });
+            }
+            if (pinned) messages.scrollTop = messages.scrollHeight;
+        }
+    }
+    customElements.define('ov-task-checklist', TaskChecklist);
+    if (window._initialTaskChecklist) {
+        receive(...window._initialTaskChecklist);
+        delete window._initialTaskChecklist;
+    }
+
+    // A single floating control. No transcript walk, block decoration, resize
+    // observer per message, or scroll-time hit testing, even while streaming.
+    const spark = document.createElement('button');
+    spark.type = 'button';
+    spark.className = 'ov-spark btn btn-ghost btn-xs btn-square';
+    spark.textContent = '✦';
+    spark.setAttribute('aria-label','Work with this text');
+    const blockSelector = 'p,li,h1,h2,h3,h4,h5,h6,pre,blockquote,ul,ol';
+    function close() {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        if (mini) {
+            mini.recognition?.abort();
+            mini.box.remove();
+            CSS.highlights?.delete('ov-passage');
+        }
+        mini = hovered = pointer = null;
+        spark.remove();
+    }
+    function reveal(node, range) {
+        const root = node?.closest('#task-thread-view');
+        const host = root?.querySelector('ov-task-checklist');
+        if (!host || !node.closest('.chat-bubble-assistant-msg .chat-markdown')) return close();
+        if (hovered?.node === node && !range && !hovered.range) return;
+        const rect = (range || node).getBoundingClientRect();
+        const bounds = root.querySelector('#task-thread-messages').getBoundingClientRect();
+        if (rect.bottom < bounds.top || rect.top > bounds.bottom) return close();
+        hovered = {node, range, host, root};
+        const left = rect.left - (node.matches('li') ? 54 : 34);
+        spark.style.left = Math.max(bounds.left, left) + 'px';
+        spark.style.top = Math.max(bounds.top, Math.min(bounds.bottom-24, left < bounds.left || range ? rect.top-25 : rect.top)) + 'px';
+        if (!spark.isConnected) document.body.append(spark);
+    }
+    function hitTest() {
+        frame = 0;
+        const {target, clientX, clientY} = pointer;
+        pointer = null;
+        if (mini || target === spark || hovered?.range && !getSelection().isCollapsed) return;
+        const log = target.closest('#task-thread-messages');
+        if (!log) return close();
+        let el = target;
+        // Project the gutter horizontally into the text column at this y.
+        if (!el.closest('.chat-markdown')) {
+            const bounds = log.getBoundingClientRect();
+            const x = bounds.left + bounds.width / 2;
+            if (clientX >= x) return close();
+            el = document.elementFromPoint(x,clientY);
+            if (!log.contains(el)) return close();
+        }
+        let node = el.closest('li') || el.closest(blockSelector);
+        if (node?.matches('ol,ul')) {
+            const at = document.elementFromPoint(node.getBoundingClientRect().right - 12,clientY);
+            if (node.contains(at)) node = at.closest('li') || node;
+        }
+        if (node) reveal(node); else close();
+    }
+    document.addEventListener('pointermove', e => {
+        if (mini || e.buttons || e.pointerType === 'touch') return;
+        if (e.target === spark) { cancelAnimationFrame(frame); frame = 0; pointer = null; return; }
+        if (!hovered && !e.target.closest('#task-thread-messages')) return;
+        if (hovered && !hovered.range && e.target === hovered.node) return;
+        pointer = e;
+        if (!frame) frame = requestAnimationFrame(hitTest);
+    },{passive:true});
+    function selection() {
+        const sel = getSelection();
+        if (!sel.rangeCount || sel.isCollapsed) return false;
+        const range = sel.getRangeAt(0).cloneRange();
+        const start = range.startContainer.parentElement;
+        const end = range.endContainer.parentElement;
+        const bubble = start?.closest('#task-thread-messages .chat-bubble-assistant-msg');
+        if (!bubble || !bubble.contains(end) || !sel.toString().trim()) return false;
+        reveal(start,range);
+        return !!hovered;
+    }
+    document.addEventListener('pointerup', e => {
+        if (!mini && e.target !== spark && e.target.closest('#task-thread-messages')) selection();
+    });
+    document.addEventListener('pointerdown', e => {
+        if (hovered && e.target !== spark && !mini?.box.contains(e.target)) close();
+    },true);
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && hovered) { close(); return; }
+        if (e.altKey && e.key === 'Enter' && !mini && (selection() || hovered)) {
+            e.preventDefault(); spark.click();
+        }
+    });
+    document.addEventListener('scroll', e => {
+        if ((hovered || frame) && !mini && e.target.id === 'task-thread-messages') close();
+    }, {capture:true,passive:true});
+    document.addEventListener('htmx:afterSwap', () => {
+        if (hovered && (!hovered.host.isConnected || !hovered.node.isConnected)) close();
+    });
+    window.addEventListener('resize',close);
+    function passage(node, selected) {
+        const range = selected || document.createRange();
+        let nodes = [node];
+        if (!selected) {
+            range.selectNodeContents(node);
+            const list = node.matches('ol,ul') ? node : node.matches('p,h1,h2,h3,h4,h5,h6') && node.nextElementSibling;
+            if (list && list.matches('ol,ul')) {
+                nodes = [...list.children].filter(el => el.matches('li'));
+                range.setEndAfter(list);
+            }
+        }
+        const items = nodes.map(el => {
+            const content = (selected ? range.toString() : el.innerText).trim();
+            const title = (!selected && el.querySelector('strong')?.textContent.trim()) || content.split('\n',1)[0];
+            return {id:uid(), title:title.slice(0,200), content};
+        }).filter(item => item.content);
+        return {range,items,text:range.toString().trim()};
+    }
+    const prompts = {
+        Explain:'Explain this in plain language. Do not make changes.',
+        Plan:'Plan the implementation. Wait for approval before making changes.',
+        Do:'Implement this and verify the result.',
+        'Add to checklist':''
+    };
+    const button = 'btn join-item btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2';
+    function openMini() {
+        const {host,node,range} = hovered;
+        const form = host.nextElementSibling;
+        const box = document.createElement('div');
+        box.className = 'ov-mini';
+        box.setAttribute('role','dialog');
+        box.setAttribute('aria-label','Work with this text');
+        box.innerHTML = `<textarea rows="2" aria-label="Instruction or checklist note" placeholder="Add a note or instruction…"></textarea><output></output>
+            <div class="flex items-center justify-between" data-composer-action="true">
+            <div class="join ov-changes-split"><button class="${button}" type="button">Add to checklist</button><button type="button" class="${button}" data-changes-settings-toggle aria-label="Choose action" aria-expanded="false">${arrow}</button></div>
+            <div class="ov-menu" hidden></div><div class="flex items-center gap-2 flex-shrink-0"></div></div>`;
+        const input = box.querySelector('textarea'), status = box.querySelector('output');
+        const [action, toggle] = box.querySelectorAll('button');
+        const menu = box.querySelector('.ov-menu');
+        const controls = box.lastElementChild.lastElementChild;
+        const cluster = form.querySelector('#task-thread-form-action-cluster');
+        const attach = cluster.querySelector('label').cloneNode(true);
+        const files = cluster.querySelector('input[type=file]').cloneNode();
+        attach.htmlFor = files.id = 'ov-mini-files';
+        attach.tabIndex = 0;
+        attach.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') files.click(); };
+        const mic = cluster.querySelector('.stt-btn').cloneNode(true);
+        mic.removeAttribute('id');
+        const send = document.createElement('button');
+        send.type = 'button';
+        send.setAttribute('aria-label','Send message');
+        send.className = 'btn btn-primary btn-sm chat-send-button rounded-full min-h-0 h-8 w-8 p-0 flex-shrink-0';
+        send.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M2 3l20 9-20 9 5-9-5-9z"/></svg>';
+        controls.append(attach,files,mic,send);
+        const m = mini = {box,form,input,status,files,action,send,store:host.store,...passage(node,range),id:uid()};
+        if (CSS.highlights) CSS.highlights.set('ov-passage',new Highlight(m.range));
+        getSelection().removeAllRanges();
+        document.body.append(box);
+        const rect = spark.getBoundingClientRect();
+        box.style.left = Math.max(8,Math.min(rect.left,innerWidth-box.offsetWidth-8)) + 'px';
+        const above = rect.top > box.offsetHeight + 12;
+        if (above) box.style.bottom = innerHeight - rect.top + 5 + 'px';
+        else box.style.top = rect.bottom + 5 + 'px';
+        if (rect.top > 300) menu.style.bottom = '48px';
+        else menu.style.top = 'calc(100% - 2px)';
+        function showMenu(open) {
+            menu.hidden = !open;
+            toggle.setAttribute('aria-expanded',open);
+            for (const option of menu.children) option.setAttribute('aria-pressed',option.textContent === action.textContent);
+            if (open) menu.querySelector('[aria-pressed=true]').focus();
+        }
+        for (const label of Object.keys(prompts)) {
+            const option = document.createElement('button');
+            option.textContent = label;
+            option.onclick = () => { action.textContent = label; showMenu(false); action.focus(); };
+            menu.append(option);
+        }
+        toggle.onclick = () => showMenu(menu.hidden);
+        files.onchange = () => { status.textContent = [...files.files].map(f => f.name).join(', '); m.upload = null; };
+        mic.onclick = () => {
+            if (m.recognition) return m.recognition.stop();
+            const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!Speech) { status.textContent = 'Speech input unavailable in this browser'; return; }
+            const rec = m.recognition = new Speech();
+            rec.lang = navigator.language;
+            rec.onresult = event => { input.value += (input.value ? ' ' : '') + event.results[0][0].transcript; };
+            rec.onerror = () => { status.textContent = 'Speech input unavailable'; };
+            rec.onend = () => { m.recognition = null; mic.classList.remove('stt-recording'); };
+            rec.start(); mic.classList.add('stt-recording');
+        };
+        action.onclick = () => perform(m,action.textContent);
+        send.onclick = () => perform(m,'');
+        input.onkeydown = e => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send.click(); }
+        };
+        input.focus({preventScroll:true});
+    }
+    spark.onpointerdown = e => e.preventDefault();
+    spark.onclick = () => mini ? close() : openMini();
+    function finishMini(id,success) {
+        if (mini?.id !== id) return;
+        if (success) return close();
+        mini.action.disabled = mini.send.disabled = false;
+        mini.status.textContent = 'Could not send. Try again.';
+    }
+    async function perform(m,label) {
+        const {store:s, form, input, files} = m;
+        const save = label === 'Add to checklist';
+        const note = input.value.trim();
+        if (!label && !note) return input.focus();
+        if (!m.items.length || !form.isConnected) return close();
+        if (form.dataset.destinationOffline === 'true') { m.status.textContent = 'Server unavailable'; return; }
+        m.action.disabled = m.send.disabled = true;
+        try {
+            if (save && m.items.every(i => s.view.items.some(row => row.content === i.content))) {
+                if (s.view.collapsed) edit(s,{collapsed:false},true);
+                if (!note && !files.files.length) return close();
+                m.status.textContent = 'Already on the checklist. No changes saved.';
+                m.action.disabled = m.send.disabled = false;
+                return;
+            }
+            const batch = [...files.files];
+            if (batch.length && m.upload?.save !== save) {
+                const body = new FormData();
+                batch.forEach(file => body.append('files',file));
+                if (!save) body.append('upload_id',uid());
+                const url = save ? endpoint(s,'attachments') + '&checklist=1' : '/chat/attachments?project_id=' + encodeURIComponent(s.project);
+                const result = await window.openVibelyHTTP(url,{method:'POST',body,read:r=>r.json()});
+                if (save && result.length !== batch.length) throw Error('Upload failed');
+                m.upload = {save,result};
+            }
+            if (m !== mini || !form.isConnected) return;
+            if (save) {
+                const add = m.items.map(i => ({...i,note,attachments:m.upload?.result || []}));
+                const proposed = apply(s.view,{add});
+                if (proposed.items.length > 500 || new Blob([JSON.stringify(proposed)]).size > 510*1024) {
+                    m.status.textContent = 'Checklist is full. Remove items or select less text.';
+                    m.action.disabled = m.send.disabled = false;
+                    return;
+                }
+                if (proposed.items.length !== s.view.items.length || s.view.collapsed) edit(s,{add});
+                close();
+            } else {
+                form._submitQuotedMessage({mini:m.id, message:quote(m.text,[prompts[label],note].filter(Boolean).join('\n')),composerText:null,
+                    attachmentSessionID:m.upload?.result.session_id || '',pastedTextSnapshot:[]});
+            }
+        } catch { finishMini(m.id,false); }
+    }
+})();

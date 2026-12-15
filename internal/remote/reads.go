@@ -102,6 +102,7 @@ var readMethods = map[string]map[string]bool{
 		"GetByTaskID": true, "ListOpenByProjectID": true,
 	},
 	"Tasks": {
+		"GetTaskChecklist":       true,
 		"GetTaskMove":            true,
 		"ListCustomTags":         true,
 		"CountBacklogByPriority": true, "CountByProjectAndCategory": true, "CountPendingByProject": true,

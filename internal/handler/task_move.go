@@ -280,6 +280,13 @@ func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, rep
 	}
 	defer os.RemoveAll(dir)
 	s := models.TaskMoveSnapshot{TransferID: id, Task: *task, RepoURL: repoURL}
+	checklist, err := h.taskRepo.GetTaskChecklist(ctx, task.ID)
+	if err != nil {
+		return err
+	}
+	if checklist.Revision > 0 {
+		s.Checklist = &checklist
+	}
 	if h.taskPullRequestRepo != nil {
 		s.PullRequest, err = h.taskPullRequestRepo.GetByTaskID(ctx, task.ID)
 		if err != nil {
@@ -503,6 +510,9 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	var s models.TaskMoveSnapshot
 	if err = json.Unmarshal(metadata, &s); err != nil {
 		return result, err
+	}
+	if s.Checklist != nil && !validChecklist(*s.Checklist) {
+		return result, fmt.Errorf("Invalid task checklist")
 	}
 	if !remoteid.IsEntityID(s.Task.ID) || s.Task.ID != a.TaskID {
 		return result, fmt.Errorf("Invalid task identity")
