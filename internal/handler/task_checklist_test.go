@@ -262,6 +262,25 @@ func TestTaskChecklistBrowser(t *testing.T) {
  let settleUpload;
  const delayUpload=()=>new Promise(resolve=>{settleUpload=session=>resolve(session?Response.json({session_id:session,attachments:[]}):new Response('',{status:500}))});
  window.fetch=(url,opts)=>String(url).startsWith('/chat/attachments?')?delayUpload():realFetch(url,opts);
+ // Invalid files must be rejected before the popup hands off its draft.
+ const savedToast=window.showToast,errors=[];
+ window.showToast=(message,type)=>{if(type==='error')errors.push(message)};
+ const fourFiles=()=>{
+   const data=new DataTransfer();
+   for(let i=0;i<4;i++)data.items.add(new File(['test'],i+'.txt'));
+   return data.files;
+ };
+ const mainFiles=form.querySelector('input[type=file]');
+ mainFiles.files=fourFiles();mainFiles.dispatchEvent(new Event('change'));
+ check(errors[0]==='Maximum 3 files allowed' && !settleUpload,'main file count validation');
+ const miniFiles=$('#ov-mini-files');
+ miniFiles.files=fourFiles();miniSend.click();
+ check(errors.length===2 && errors[1]===errors[0] && !settleUpload,'mini file count validation');
+ check(draft.isConnected && draft.value==='Keep this draft' && miniFiles.files.length===4 && !miniSend.disabled,'file count lost draft');
+ miniFiles.files=oversized.files;action.click();
+ check(errors[2]?.includes('10 MiB') && !settleUpload && draft.isConnected && draft.value==='Keep this draft' && miniFiles.files[0].name==='big.PNG','oversized Explain lost draft');
+ window.showToast=savedToast;
+ miniFiles.files=transfer.files;
  input.value='unrelated main draft';draft.value='send after dismissal';miniSend.click();
  check(!$('.ov-mini'),'send kept popup open during upload');
  await wait(()=>settleUpload,'upload did not start');
