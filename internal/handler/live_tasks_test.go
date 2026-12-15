@@ -421,3 +421,84 @@ func TestLiveBoardNavigationRequiresMatchingSnapshot(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveTasksComposerSettingsInChrome(t *testing.T) {
+	for _, scenario := range []string{"switch and reset", "controls only", "pending local edit", "Details and Send recovery"} {
+		t.Run(scenario, func(t *testing.T) {
+			bus := events.NewBroadcaster()
+			stores := teststores.New(t, teststores.WithBroadcaster(bus))
+			env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
+			h, e := env.Handler, env.Echo
+			e.GET("/events/ws", h.LiveWebSocket)
+			a := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
+			b := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) {
+				m.Provider = models.ProviderOpenAI
+				m.Model = "gpt-6.2-sol"
+				m.Name = "Other"
+			})
+			task := createTask(t, h, "default", "Live composer", func(tk *models.Task) {
+				tk.AgentID = &b.ID
+				tk.Status = models.StatusCompleted
+				if scenario == "controls only" {
+					tk.AgentID = &a.ID
+				}
+			})
+			runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
+ const scenario='`+scenario+`', taskID='`+task.ID+`', value='`+a.ID+`';
+ const p=document.getElementById('task-thread-form-agent-select');
+ await wait(()=>p?._ovModelState && !p.disabled && window.openVibelyTasks?.tasks.has(taskID));
+ await p._ovModelState.ready;
+ const input=document.getElementById('task-message-input');
+ input.value='Check';input.dispatchEvent(new Event('input',{bubbles:true}));
+ const check=(model,effort,tier)=>{
+   const data=new FormData(p.form);
+   assert(data.get('agent_id')===model && data.get('reasoning_effort')===effort && data.get('service_tier')===tier,'wrong composer settings');
+   assert(input.value==='Check','lost local text');
+ };
+ if(scenario==='Details and Send recovery'){
+   const res=await fetch('/tasks/'+taskID+'/details/property?project_id=default',{method:'PATCH',body:new URLSearchParams({field:'agent_id',value})});
+   assert(res.ok,'Details failed');await wait(()=>p.dataset.currentValue===value);
+   window.saveTaskModel=async()=>{throw Error('offline')};
+   p.click();document.querySelector('.ov-mp-fast-toggle').click();window.ovModelPicker.close();
+   await wait(()=>p._ovModelState.failedSave);
+   let status;
+   p.form.addEventListener('htmx:afterRequest',e=>{if(e.detail.elt===p.form)status=e.detail.xhr.status});
+   p.form.requestSubmit();await wait(()=>status!==undefined);
+   assert(status===200 && !p._ovModelState.failedSave,'Send did not recover the edit');
+ }else{
+   const sock=new WebSocket('ws://'+location.host+'/events/ws');
+   await wait(()=>sock.readyState===WebSocket.OPEN);
+   const update=async(id,effort,tier)=>{
+     const applied=new Promise(resolve=>{
+       function listen(e){if(e.detail.tasks[taskID]?.model_id!==value)return;
+         window.removeEventListener('live-task-state',listen);resolve();}
+       window.addEventListener('live-task-state',listen);
+     });
+     sock.send(JSON.stringify({id,op:'task_model_save',task_id:taskID,project_id:'default',model_save:{
+       user:document.documentElement.dataset.preferenceUserId,agent_id:value,model_key:value+':`+a.Model+`',
+       reasoning_effort:effort,service_tier:tier,remember_effort:true,remember_tier:true,remember_model:scenario!=='controls only'
+     }}));
+     await applied;
+   };
+   if(scenario==='pending local edit'){
+     let release;
+     const save=window.saveTaskModel;
+     window.saveTaskModel=async(...args)=>{await new Promise(r=>release=r);await save(...args)};
+     p.click();document.querySelector('.ov-mp-fast-toggle').click();window.ovModelPicker.close();
+     await wait(()=>release);await update('other','high','priority');
+     check('`+b.ID+`','','priority');release();await p._ovModelState.pending;
+   }else{
+     await update('other','high','priority');check(value,'high','priority');
+     if(scenario==='switch and reset'){await update('reset','','');check(value,'','');}
+   }
+   sock.close();
+ }`)
+			if scenario == "Details and Send recovery" {
+				saved, err := h.taskRepo.TaskModelSettings(t.Context(), task.ID, "")
+				require.NoError(t, err)
+				require.Equal(t, a.ID, saved.Config.ID)
+				require.Equal(t, "priority", saved.ServiceTier)
+			}
+		})
+	}
+}

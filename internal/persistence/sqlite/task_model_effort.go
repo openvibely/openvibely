@@ -65,8 +65,8 @@ func (r *TaskRepo) SaveTaskModel(ctx context.Context, taskID string, agent *mode
 				return err
 			}
 		}
+		changed = agent != nil || updateAgent
 		if updateAgent {
-			changed = true
 			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET agent_id = ?, updated_at = datetime('now') WHERE id = ?`, id, taskID); err != nil {
 				return err
 			}

@@ -202,6 +202,8 @@ type Task struct {
 	// BoardRevision orders board reads at the owning server. Carried by remote store RPC only.
 	BoardExecutionID         string       `json:"-"`
 	BoardRevision            uint64       `json:"-"`
+	BoardModelEffort         string       `json:"-"`
+	BoardModelTier           string       `json:"-"`
 	ID                       string       `json:"id"`
 	ProjectID                string       `json:"project_id"`
 	Title                    string       `json:"title"`
