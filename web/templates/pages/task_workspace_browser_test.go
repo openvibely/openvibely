@@ -1571,6 +1571,14 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 		b.waitFor("unsent draft", `String(document.querySelector('#task-message-input')===window.savedDraft && window.savedDraft.value==='retain me')`, "true")
 		b.waitFor("composer stopped", `document.querySelector('#task-thread-form-primary-action')?.dataset.composerRunning`, "false")
 		assertQuiet()
+		// A reopened failure comes from the server, while a live failure uses an ID.
+		var failure bytes.Buffer
+		if err := components.TaskThreadStatusIndicator(&models.Task{Status: models.StatusFailed}, nil).Render(context.Background(), &failure); err != nil {
+			t.Fatal(err)
+		}
+		const terminalCount = `String(document.querySelectorAll('#task-thread-messages [data-task-terminal-status], #task-thread-messages #task-thread-terminal-status').length)`
+		b.evaluate(fmt.Sprintf(`document.querySelector('#task-thread-messages').insertAdjacentHTML('beforeend', %q); 'ready'`, failure.String()+`<div id="task-thread-terminal-status">Task failed</div>`))
+		b.waitFor("both failure indicators mounted", terminalCount, "2")
 		followup.Store(true)
 		events <- `{"type":"task_status_changed","task_id":"live-task","project_id":"live-project","status":"running"}`
 		events <- `{"type":"task_thread_execution_started","task_id":"live-task","project_id":"live-project","exec_id":"followup"}`
@@ -1578,6 +1586,9 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 		b.waitFor("follow-up appears once", `String(document.querySelectorAll('#chat-execution-followup').length)`, "1")
 		b.waitFor("composer started", `document.querySelector('#task-thread-form-primary-action')?.dataset.activeTurnId`, "followup")
 		b.waitFor("new run and local clock", `String(document.querySelector('#task-detail-actions button').disabled && !!document.querySelector('[data-execution-started]'))`, "true")
+		if count := b.evaluate(terminalCount); count != "0" {
+			t.Fatalf("follow-up left %s stale failure indicators", count)
+		}
 		b.waitFor("follow-up keeps draft", `document.querySelector('#task-message-input').value`, "retain me")
 		b.waitFor("start updates conversation revision", `document.querySelector('#task-thread-view').dataset.taskStatus`, "running")
 		events <- `{"type":"task_thread_input_applied","task_id":"live-task","project_id":"live-project","exec_id":"followup"}`
