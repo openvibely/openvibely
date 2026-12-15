@@ -489,6 +489,20 @@
         syncMini(mini,false);
         mini.status.textContent = 'Could not send. Try again.';
     }
+    function checklistTooLarge(view) {
+        // Keep the existing headroom for save metadata. Go's json.Marshal
+        // encodes these five characters as six ASCII bytes each.
+        const limit = 510 * 1024;
+        const json = JSON.stringify(view);
+        if (json.length > limit) return true;
+        let bytes = new Blob([json]).size;
+        const escaped = /[<>&\u2028\u2029]/g;
+        let match;
+        while (bytes <= limit && (match = escaped.exec(json))) {
+            bytes += match[0].charCodeAt(0) < 128 ? 5 : 3;
+        }
+        return bytes > limit;
+    }
     function exceededLimit(file) {
         const mib = 1024 * 1024;
         if (/\.(png|jpe?g|gif|webp)$/i.test(file.name)) return file.size > 10*mib && '10 MiB';
@@ -535,7 +549,7 @@
                     syncMini(m,false);
                     return;
                 }
-                if (proposed.items.length > 500 || new Blob([JSON.stringify(proposed)]).size > 510*1024) {
+                if (proposed.items.length > 500 || checklistTooLarge(proposed)) {
                     m.status.textContent = 'Checklist is full. Remove items or select less text.';
                     syncMini(m,false);
                     return;
