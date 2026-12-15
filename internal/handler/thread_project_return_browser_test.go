@@ -123,7 +123,8 @@ async function until(fn,label){for(let i=0;i<600;i++){if(fn())return;await wait(
    await until(()=>window._lateResponseFinished,'old request finished');
  }
  await new Promise(requestAnimationFrame);
- assert(view().dataset.taskActive==='false','old callback reactivated the completed thread');
+ assert(view().dataset.taskStatus==='completed','old callback reverted the completed status');
+ assert(document.getElementById('task-thread-form-primary-action')?.dataset.composerRunning==='false','old callback restored the Stop button');
  assert(messages().querySelector('[data-execution-pair][data-exec-id="new-followup"]')?.textContent.includes('LATEST COMPLETED ANSWER'),'late response removed the current execution '+debug());
  await fetch('/browser-result?status=pass');
 })().catch(e=>fetch('/browser-result?status='+encodeURIComponent(e.stack||e)));

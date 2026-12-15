@@ -172,7 +172,6 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 		id="task-thread-view"
 		class="flex flex-col flex-1 min-h-0 min-w-0 max-w-full"
 		data-thread-snapshot={ threadEndpoint(ctx, task, "", fmt.Sprintf("poll=1&limit=%d", windowLimit)) }
-		data-task-active={ boolStr(task.Status == models.StatusRunning || task.Status == models.StatusQueued || (task.Status == models.StatusPending && task.Category == models.CategoryActive)) }
 		data-project-id={ task.ProjectID }
         data-thread-api-base={ threadAPIBase(ctx, task) }
 		data-thread-project-id={ threadProjectID(ctx) }
@@ -429,7 +428,6 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
                     state.pairs.forEach((revision, index) => pairs[offset + index].dataset.executionRevision = revision);
                     view.dataset.threadRevision = state.revision;
                     view.dataset.taskStatus = state.status;
-                    view.dataset.taskActive = String(['queued','running'].includes(state.status) || (state.status === 'pending' && state.category === 'active'));
                     return true;
                 };
 
@@ -466,7 +464,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
                             if (!nextView || currentView.dataset.taskAgentDefinition !== nextView.dataset.taskAgentDefinition || currentView.getAttribute('data-task-agent') !== nextView.getAttribute('data-task-agent')) return false;
                             if (!window.chatTranscriptSnapshotMatches || !window.chatTranscriptSnapshotMatches(currentView, nextView, 'task-thread-messages', expectedExecID || '')) return false;
                             window.applyChatTranscriptSnapshotRevision(currentView, nextView, 'task-thread-messages', 'data-thread-revision');
-                            ['data-task-active', 'data-task-status', 'data-task-category'].forEach(function(attribute) {
+                            ['data-task-status', 'data-task-category'].forEach(function(attribute) {
                                 currentView.setAttribute(attribute, nextView.getAttribute(attribute) || '');
                             });
                         }
@@ -1086,16 +1084,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							if (typeof htmx === 'undefined' || !document.getElementById('task-thread-form-primary-action')) return;
 							window.refreshTaskComposerAction(taskId);
 						}
-						function stopThreadPollingAfterCompletion() {
-							var view = currentTaskThreadView();
-							if (!view) return;
-							view.setAttribute('data-task-active', 'false');
-							view.removeAttribute('hx-trigger');
-							view.removeAttribute('hx-get');
-							if (typeof htmx !== 'undefined') htmx.process(view);
-						}
 						function showCompletedThreadTerminalStatus(status) {
-							stopThreadPollingAfterCompletion();
 							var form = document.getElementById('task-thread-form');
 							if (form) {
 								var textarea = document.getElementById('task-message-input');
@@ -1317,9 +1306,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								delete pendingFragmentExecs[data.exec_id];
                                 if (applied === false) return;
 								if (!currentTaskThreadView() || !messages.isConnected) return;
-								var view = currentTaskThreadView();
 								if (!snapshot) {
-                                    if (view) view.setAttribute('data-task-active', 'true');
                                     refreshThreadComposerAction();
                                     if (window.syncTaskThreadTranscriptRevision) window.syncTaskThreadTranscriptRevision(data.exec_id);
                                 }

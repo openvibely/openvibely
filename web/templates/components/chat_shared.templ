@@ -455,7 +455,6 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 							if (!pauseTarget) return;
 							var pollingEl = document.getElementById(pauseTarget);
 							if (!pollingEl) return;
-							pollingEl.setAttribute('data-task-active', 'false');
 							pollingEl.removeAttribute('hx-trigger');
 							pollingEl.removeAttribute('hx-get');
 							if (typeof htmx !== 'undefined') htmx.process(pollingEl);
@@ -963,7 +962,6 @@ templ ChatStreamingResumeInitScript() {
 						if (!pauseTarget) return;
 						var pollingEl = document.getElementById(pauseTarget);
 						if (!pollingEl) return;
-						pollingEl.setAttribute('data-task-active', 'false');
 						pollingEl.removeAttribute('hx-trigger');
 						pollingEl.removeAttribute('hx-get');
 						if (typeof htmx !== 'undefined') htmx.process(pollingEl);

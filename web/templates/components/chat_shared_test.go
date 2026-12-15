@@ -4474,8 +4474,6 @@ func TestTaskThreadLiveEventsScript_ReconcilesChatResponseDoneCompletedOutput(t 
 		"showCompletedThreadTerminalStatus(terminalStatus)",
 		"refreshThreadComposerAction()",
 		"htmx.ajax('GET', window.taskThreadURL(taskId, '/composer-action')",
-		"stopThreadPollingAfterCompletion()",
-		"view.setAttribute('data-task-active', 'false')",
 		"document.getElementById('streaming-message-' + execId)",
 		"streamContainer.setAttribute('data-raw-content', completedOutput)",
 		"liveRenderer(streamContainer, completedOutput)",
@@ -4491,10 +4489,10 @@ func TestTaskThreadLiveEventsScript_ReconcilesChatResponseDoneCompletedOutput(t 
 		}
 	}
 	if strings.Contains(html, "|| target.id === 'task-thread-view'") {
-		t.Fatal("ordinary task-thread polling must not tear down preserved live handlers")
+		t.Fatal("thread swaps must not tear down preserved live handlers")
 	}
 	if strings.Contains(html, "}, { once: true });") || !strings.Contains(html, "document.body.removeEventListener('htmx:beforeSwap', cleanupTaskThreadLiveHandlers)") {
-		t.Fatal("live-handler cleanup must survive polls and unregister itself only after navigation cleanup")
+		t.Fatal("live-handler cleanup must survive thread swaps and unregister itself only after navigation cleanup")
 	}
 }
 

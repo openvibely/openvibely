@@ -594,7 +594,7 @@ func TestHandler_GetTaskThreadActivePollUsesSharedExecutionWindow(t *testing.T) 
 	poll := htmxGet(e, "/tasks/"+task.ID+"/thread?poll=1&limit=3")
 	assertCode(t, poll, http.StatusOK)
 	body := poll.Body.String()
-	assert.Contains(t, body, `data-task-active="true"`)
+	assert.Contains(t, body, `data-composer-running="true"`)
 	assert.Contains(t, body, `data-window-limit="3"`)
 	assert.Contains(t, body, `id="task-thread-messages-earlier-loader"`)
 	assert.Contains(t, body, `before=exec-004`)
@@ -8401,7 +8401,7 @@ func TestHandler_GetTaskThread_DoesNotPollWhenActivePending(t *testing.T) {
 
 	assert.Contains(t, body, `id="task-thread-view"`)
 	assert.NotContains(t, body, `hx-trigger="every 3s"`)
-	assert.Contains(t, body, `data-task-active="true"`)
+	assert.Contains(t, body, `data-composer-running="true"`)
 }
 
 func TestHandler_GetTaskThread_DoesNotPollWhenBacklogPending(t *testing.T) {
