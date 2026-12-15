@@ -479,7 +479,7 @@
     const save = {
       user: scope.user, model_key: job.key,
       agent_id: job.body?.get('agent_id') ?? change.agent_id,
-      reasoning_effort: job.body?.get('reasoning_effort') ?? (effort || model)?.reasoning_effort ?? '',
+      reasoning_effort: job.body?.get('reasoning_effort') ?? effort?.reasoning_effort ?? '',
       service_tier: job.body?.get('service_tier') ?? tier?.service_tier ?? '',
       remember_model: !!model, remember_effort: !!effort, remember_tier: !!tier,
     };
@@ -491,9 +491,9 @@
         scope.selected = model.agent_id;
         scope.label = model.label;
       }
-      if (job.key && change && save.agent_id !== 'auto') {
+      if (job.key && (effort || tier) && save.agent_id !== 'auto') {
         const options = scope.options[job.key] ??= {};
-        if (model || effort) options.reasoning_effort = save.reasoning_effort;
+        if (effort) options.reasoning_effort = save.reasoning_effort;
         if (tier) options.service_tier = save.service_tier;
       }
       for (const edit of [model, effort, tier]) if (latest(edit)) scope.edits.delete(edit.slot);

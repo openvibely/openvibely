@@ -107,7 +107,7 @@ func (h *Handler) conversationModel(ctx context.Context, args conversationModelA
 		if result.AgentID != "" {
 			key = result.AgentID + ":" + result.Model
 		}
-		h.notifyTaskPreferences(ctx, server, key, req.RememberModel, req.RememberEffort || req.RememberModel, req.RememberTier)
+		h.notifyTaskPreferences(ctx, server, key, req.RememberModel, req.RememberEffort, req.RememberTier)
 	}
 	return result, nil
 }

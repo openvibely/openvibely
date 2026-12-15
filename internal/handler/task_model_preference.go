@@ -43,7 +43,7 @@ func (h *Handler) saveTaskModelPreference(ctx context.Context, setting taskModel
 	case "", "both":
 		selection, effort, tier = true, true, true
 	case "model":
-		selection, effort = true, true
+		selection = true
 	case "tier":
 		tier = true
 	case "effort":
@@ -167,7 +167,7 @@ func (req conversationModelRequest) taskPreferences(server, resolvedID, model st
 	if resolvedID != "" {
 		p.ModelKey = resolvedID + ":" + model
 	}
-	return taskPreferenceValues(server, p, req.RememberModel, req.RememberEffort || req.RememberModel, req.RememberTier)
+	return taskPreferenceValues(server, p, req.RememberModel, req.RememberEffort, req.RememberTier)
 }
 
 // Runs on the server that owns the task, after remote routing has stripped IDs.

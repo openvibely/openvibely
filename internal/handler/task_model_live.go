@@ -180,7 +180,7 @@ func (h *Handler) saveLiveTaskModel(ctx context.Context, cmd liveCommand) error 
 		return authz.ErrDenied
 	}
 	if cmd.TaskID == "" {
-		return h.writeTaskModelPreference(ctx, server, s.TaskModelPreference, s.RememberModel, s.RememberModel || s.RememberEffort, s.RememberTier)
+		return h.writeTaskModelPreference(ctx, server, s.TaskModelPreference, s.RememberModel, s.RememberEffort, s.RememberTier)
 	}
 	taskServer, _ := remoteid.ServerOf(cmd.TaskID)
 	projectServer, _ := remoteid.ServerOf(cmd.ProjectID)
