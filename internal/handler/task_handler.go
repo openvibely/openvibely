@@ -518,21 +518,24 @@ func (h *Handler) renderNewTask(c echo.Context) error {
 		}
 		return c.JSON(http.StatusOK, options)
 	}
-	agents, err := h.llmConfigRepo.ListPickerOptions(ctx)
-	if err != nil {
-		return err
-	}
-	defaultID := ""
-	if project.DefaultAgentConfigID != nil {
-		defaultID = *project.DefaultAgentConfigID
-	}
-	agents, err = h.retainProviderModelOption(ctx, agents, defaultID)
-	if err != nil {
-		return err
-	}
-	server, _ := remoteid.ServerOf(project.ID)
-	h.includeTaskModelPreference(c, server, agents, defaultID)
+	// Chat still requests option fragments. The task composer receives its
+	// catalog and preferences from the active WebSocket subscription only.
+	c.Response().Header().Set("Cache-Control", "no-store")
 	if c.QueryParam("model_options") == "1" {
+		agents, err := h.llmConfigRepo.ListPickerOptions(ctx)
+		if err != nil {
+			return err
+		}
+		defaultID := ""
+		if project.DefaultAgentConfigID != nil {
+			defaultID = *project.DefaultAgentConfigID
+		}
+		agents, err = h.retainProviderModelOption(ctx, agents, defaultID)
+		if err != nil {
+			return err
+		}
+		server, _ := remoteid.ServerOf(project.ID)
+		h.includeTaskModelPreference(c, server, agents, defaultID)
 		if models.IsAggregateProject(project.ID) {
 			return echo.NewHTTPError(http.StatusBadRequest, "Choose a destination project.")
 		}
@@ -562,9 +565,9 @@ func (h *Handler) renderNewTask(c echo.Context) error {
 		agentDefs = h.listTaskFormAgentDefinitions(ctx, projectID, nil)
 	}
 	if isHTMX(c) {
-		return render(c, http.StatusOK, pages.NewTaskContent(project, agents, agentDefs, projects...))
+		return render(c, http.StatusOK, pages.NewTaskContent(project, nil, agentDefs, projects...))
 	}
-	return render(c, http.StatusOK, pages.NewTask(projects, project, agents, agentDefs))
+	return render(c, http.StatusOK, pages.NewTask(projects, project, nil, agentDefs))
 }
 
 func isSwarmTaskForm(c echo.Context) bool {

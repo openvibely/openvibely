@@ -29,13 +29,13 @@ func TestBrowserFunctional_TaskServerSwitchSingleSend(t *testing.T) {
 				}
 				fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script src="/task-checklist.js"></script><script>
 sessionStorage.clear();let calls=[];
+window.watchTaskCatalog=async({server})=>({user:'',server,options:'{}',selected:'default',html:'<li data-value="default">Auto</li><li data-value="cloud-model">Cloud model</li>'});
 window.fetch=async(url,options)=>{
  calls.push(url);
  if(options?.method==='POST')throw Error('composer must not make setup/move/send requests');
  if(url==='/ui/project-catalog')return {ok:true,text:async()=>'<select data-project-catalog-servers><option value="cloud">Cloud</option></select>'};
  if(url.startsWith('/ui/model-favorites'))return new Response('{}');
  if(url.startsWith('/conversation/model-settings'))return new Response(JSON.stringify({agent_id:'default',reasoning_effort:'',service_tier:''}));
- if(url.startsWith('/conversation/model-options?'))return new Response('<li data-value="default">Auto</li><li data-value="cloud-model">Cloud model</li>');
  throw Error('unexpected endpoint '+url);
 };
 </script><div id="messages" style="height:100px;overflow:auto"><div style="height:2000px">Existing conversation</div></div>`+content.String())
@@ -151,6 +151,7 @@ func TestBrowserFunctional_TaskServerPickerAfterCreation(t *testing.T) {
 			return
 		}
 		fmt.Fprintf(w, `<!doctype html><body data-test-result="pending" hx-ext="morph"><script src="/static/vendor/htmx.min.js"></script><script src="%s"></script><script>
+window.watchTaskCatalog=async({server})=>({user:'',server,options:'{}',selected:'default',html:'<li data-value="default">Default</li>'});
 window.fetch=async(url)=>{
  if(url==='/ui/project-catalog')return new Response('<select data-project-catalog-servers><option value="cloud">Cloud</option></select>');
  if(url.startsWith('/ui/model-favorites'))return new Response('{}');

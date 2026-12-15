@@ -27,7 +27,7 @@ func TestBrowserFunctional_PopoverCompatibility(t *testing.T) {
 		t.Run(fmt.Sprint("legacy=", legacy), func(t *testing.T) {
 			project := models.Project{ID: "compat-project", Name: "Compatibility"}
 			other := models.Project{ID: "other-project", Name: "Other project"}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasSuffix(r.URL.Path, ".css") {
 					recorder := httptest.NewRecorder()
 					if static.ServeAsset(recorder, r) {

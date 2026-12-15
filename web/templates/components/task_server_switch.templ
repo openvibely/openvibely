@@ -175,9 +175,8 @@ templ TaskServerSwitch(taskID, projectID string) {
      window.ovModelPicker.pendingTaskModel(picker);field.value='default';
      form.querySelectorAll('[name="reasoning_effort"], [name="service_tier"]').forEach(input=>input.value='');
      try{
-      const response=await fetch('/conversation/model-options?server_id='+encodeURIComponent(destination));
-      if(!response.ok)throw Error('Could not load destination models. Choose the server again to retry.');
-      const html=await response.text();if(token!==modelRequest||!root.isConnected)return;
+      const html=await window.ovModelPicker.taskCatalogOptions(picker,form.dataset.modelProject,destination===current?picker.dataset.savedAgent:null,destination);
+      if(token!==modelRequest||!root.isConnected)return;
       picker.parentElement.querySelector('.chat-custom-select-options').innerHTML=html;
       window._setChatCustomSelectValue?.(picker,'default');
       if(destination===current)await window.ovModelPicker?.restore(picker);

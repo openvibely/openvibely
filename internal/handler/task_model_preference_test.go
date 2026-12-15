@@ -16,6 +16,7 @@ import (
 
 func TestTaskModelPreferenceInChrome(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, repo, func(a *models.LLMConfig) {
 		a.Provider = models.ProviderOpenAI
 		a.Model = "gpt-6.1-sol"
@@ -63,7 +64,7 @@ func TestTaskModelPreferenceInChrome(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "high", stored.Effort)
 	path := "/tasks/new?project_id=default"
-	require.Contains(t, htmxGet(e, path).Body.String(), `data-task-model="`+a.ID+`" data-task-effort="high" data-task-tier="priority"`)
+	require.Contains(t, htmxGet(e, path+"&model_options=1").Body.String(), `data-task-model="`+a.ID+`" data-task-effort="high" data-task-tier="priority"`)
 	runTaskModelScenario(t, e, path, setup+`
  assert(picker.dataset.currentValue==='`+a.ID+`','new task did not inherit selection');
  assert(picker.form.elements.reasoning_effort.value==='high' && picker.form.elements.service_tier.value==='priority','missing effort or fast mode');
@@ -88,7 +89,7 @@ func TestTaskModelPreferenceInChrome(t *testing.T) {
  assert(picker.form.elements.reasoning_effort.value==='high' && picker.form.elements.service_tier.value==='','draft lost settings');
  assert(writes.length===1,'restoring a draft changed the preference');
  `)
-	require.Contains(t, htmxGet(e, path).Body.String(), `data-task-model="default"`)
+	require.Contains(t, htmxGet(e, path+"&model_options=1").Body.String(), `data-task-model="default"`)
 }
 
 func TestTaskModelPreferenceScopeAndFallback(t *testing.T) {
@@ -133,16 +134,22 @@ func (s brokenTaskModelRead) GetMany(ctx context.Context, keys []string) (map[st
 }
 func TestTaskModelPreferenceReadFailure(t *testing.T) {
 	h, e, _ := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
 	h.settingsRepo = brokenTaskModelRead{h.settingsRepo}
 	for _, path := range []string{"/tasks/new?project_id=default", "/tasks/new?project_id=default&model_options=1", "/conversation/model-options?server_id=local&task_draft=1"} {
 		rec := htmxGet(e, path)
 		require.Equal(t, http.StatusOK, rec.Code, path)
-		require.Contains(t, rec.Body.String(), `data-task-model="default"`, path)
+		if path == "/tasks/new?project_id=default" {
+			require.NotContains(t, rec.Body.String(), `data-task-model=`)
+		} else {
+			require.Contains(t, rec.Body.String(), `data-task-model="default"`, path)
+		}
 	}
 }
 
 func TestTaskModelPreferenceOrderInChrome(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, repo, func(a *models.LLMConfig) { a.Provider = models.ProviderOpenAI; a.Model = "gpt-6.1-sol"; a.Name = "A" })
 	b := createAgent(t, repo, func(a *models.LLMConfig) { a.Provider = models.ProviderOpenAI; a.Model = "gpt-5.5"; a.Name = "B" })
 	task := createTask(t, h, "default", "Old")
@@ -171,11 +178,12 @@ func TestTaskModelPreferenceOrderInChrome(t *testing.T) {
 	stored, err := h.taskRepo.GetByID(t.Context(), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, &a.ID, stored.AgentID)
-	require.Contains(t, htmxGet(e, "/tasks/new?project_id=default").Body.String(), `data-task-model="`+b.ID+`"`)
+	require.Contains(t, htmxGet(e, "/tasks/new?project_id=default&model_options=1").Body.String(), `data-task-model="`+b.ID+`"`)
 }
 
 func TestTaskModelPreferenceCoalescedControlsInChrome(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, repo, func(a *models.LLMConfig) { a.Provider = models.ProviderOpenAI; a.Model = "gpt-6.1-sol" })
 	b := createAgent(t, repo, func(a *models.LLMConfig) {
 		a.Provider = models.ProviderOpenAI
@@ -208,7 +216,7 @@ func TestTaskModelPreferenceCoalescedControlsInChrome(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "high", stored.Effort)
 	path := "/tasks/new?project_id=default"
-	require.Contains(t, htmxGet(e, path).Body.String(), `data-task-model="`+a.ID+`" data-task-effort="high"`)
+	require.Contains(t, htmxGet(e, path+"&model_options=1").Body.String(), `data-task-model="`+a.ID+`" data-task-effort="high"`)
 	other := createTask(t, h, "default", "Other", func(tk *models.Task) { tk.AgentID = &b.ID })
 	endpoint := "/conversation/model-settings?project_id=default&task_id=" + other.ID
 	for _, user := range []string{"stale-account", ""} {
@@ -223,7 +231,7 @@ func TestTaskModelPreferenceCoalescedControlsInChrome(t *testing.T) {
 			require.Equal(t, http.StatusNoContent, rec.Code)
 		}
 	}
-	require.Contains(t, htmxGet(e, path).Body.String(), `data-task-model="`+a.ID+`" data-task-effort="high" data-task-tier=""`)
+	require.Contains(t, htmxGet(e, path+"&model_options=1").Body.String(), `data-task-model="`+a.ID+`" data-task-effort="high" data-task-tier=""`)
 }
 
 func TestTaskModelPreferenceRetryInChrome(t *testing.T) {
@@ -234,6 +242,7 @@ func TestTaskModelPreferenceRetryInChrome(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			h, e, r := setupTestHandler(t)
+			e.GET("/events/ws", h.LiveWebSocket)
 			a := createAgent(t, r, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
 			task := createTask(t, h, "default", "Test", backlog)
 			expected := a.ID
@@ -291,7 +300,9 @@ func TestTaskModelPreferenceLiveCatalog(t *testing.T) {
 		client.send(t, liveCommand{Op: "task_catalog", ID: "task_catalog"})
 		return client
 	}
-	snapshot := func(c *liveTestClient) map[string]any { return c.next(t, "", "task_catalog").Data.(map[string]any) }
+	snapshot := func(c *liveTestClient) map[string]any {
+		return c.next(t, "task_catalog", "task_catalog").Data.(map[string]any)
+	}
 	one, two := subscribe(), subscribe()
 	for _, c := range []*liveTestClient{one, two} {
 		data := snapshot(c)
@@ -322,6 +333,7 @@ func TestTaskModelPreferenceLiveCatalog(t *testing.T) {
 
 func TestTaskModelPreferenceAcrossTasksInChrome(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, repo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
 	b := createAgent(t, repo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-5.5"; m.Name = "Other" })
 	task := createTask(t, h, "default", "Original", func(tk *models.Task) { tk.AgentID = &a.ID })
@@ -371,7 +383,21 @@ func TestTaskModelPreferenceLiveDraftInChrome(t *testing.T) {
  const r=await fetch('/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_model})});assert(r.ok,'save '+r.status);
  };
  const message=document.getElementById('task-message-input');message.value='unfinished';
+ // Hold a cached destination read across a live preference change. A late
+ // render must apply the latest socket preference without a model HTTP GET.
+ const read=window.ovModelPicker.taskCatalogOptions;
+ let release;
+ window.ovModelPicker.taskCatalogOptions=async (...args)=>{
+   const html=await read(...args);await new Promise(done=>release=done);return html;
+ };
+ p.form.dispatchEvent(new Event('composer-destination-catalog-updated'));
+ await wait(()=>release && p.disabled);
+ const updated=new Promise(done=>document.addEventListener('openvibely:task-catalog',done,{once:true}));
  await otherWindow('high','priority');
+ await updated;
+ window.ovModelPicker.taskCatalogOptions=read;
+ release();
+ assert(!performance.getEntriesByType('resource').some(e=>/model_options=1|conversation\/model-options/.test(e.name)),'unexpected model GET');
  await wait(()=>p.dataset.currentValue==='`+a.ID+`' && p.form.elements.reasoning_effort.value==='high' && p.form.elements.service_tier.value==='priority');
  p.click();document.querySelector('.ov-mp-fast-toggle').click();window.ovModelPicker.close();
  await new Promise(done=>setTimeout(done,500));
@@ -389,6 +415,7 @@ func TestTaskModelPreferenceLiveDraftInChrome(t *testing.T) {
 
 func TestTaskModelPreferenceFailedSaveSendInChrome(t *testing.T) {
 	h, e, r := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, r, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
 	b := createAgent(t, r, func(m *models.LLMConfig) {
 		m.Provider = models.ProviderOpenAI
@@ -434,6 +461,7 @@ func TestTaskModelPreferenceFailedSaveSendInChrome(t *testing.T) {
 
 func TestTaskModelPreferenceQueuedRecoveryKeepsLaterEdits(t *testing.T) {
 	h, e, r := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
 	ctx := t.Context()
 	first := createAgent(t, r, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
 	other := createAgent(t, r, func(m *models.LLMConfig) {
@@ -482,6 +510,7 @@ func (failingTaskModelRecovery) SaveTaskModel(context.Context, string, *models.L
 
 func TestTaskModelPreferenceSendWhenRecoveryFails(t *testing.T) {
 	h, e, r := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
 	agent := createAgent(t, r)
 	task := createTask(t, h, "default", "Recovery failure", func(task *models.Task) { task.Status = models.StatusRunning; task.AgentID = &agent.ID })
 	createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning; ex.PromptSent = "active turn" })
@@ -501,6 +530,7 @@ func TestTaskModelPreferenceOverlappingSavesInChrome(t *testing.T) {
 	for _, edit := range []string{"model", "fast", "another window", "lost response"} {
 		t.Run(edit, func(t *testing.T) {
 			h, e, r := setupTestHandler(t)
+			e.GET("/events/ws", h.LiveWebSocket)
 			first := createAgent(t, r, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
 			second := createAgent(t, r, func(m *models.LLMConfig) {
 				m.Provider = models.ProviderOpenAI

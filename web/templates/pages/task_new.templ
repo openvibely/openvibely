@@ -78,7 +78,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
     @components.ChatInputForm(components.ChatInputFormConfig{
      FormID: "task-thread-form", InputID: "task-message-input",
      PostEndpoint: newTaskPostURL(ctx, project.ID),
-     TargetID: "main-content", DiscardDraftOnLeave: true, SelectedAgentID: components.NewTaskModel(ctx).AgentID, RememberTaskModel: true, TaskModelUnknown: models.IsAggregateProject(project.ID), DefaultAgentID: projectDefaultAgentID(project), Agents: agents, ShowModelSelector: true,
+     TargetID: "main-content", DiscardDraftOnLeave: true, SelectedAgentID: components.NewTaskModel(ctx).AgentID, RememberTaskModel: true, TaskModelUnknown: true, DefaultAgentID: projectDefaultAgentID(project), Agents: agents, ShowModelSelector: true,
      ProjectServerOnly: models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, project.ID)),
      DestinationScope: layout.WorkspaceProjectID(ctx, project.ID),
      ProjectSetupID: layout.WorkspaceProjectID(ctx, project.ID),
@@ -95,11 +95,6 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
     var root = document.getElementById('task-detail-content');
     var destination = root.querySelector('#new-task-project');
     if (destination) {
-     var initialPicker = root.querySelector('#task-thread-form-agent-select');
-     if (initialPicker && !initialPicker.disabled) {
-      var initialValue = window.ovModelPicker?.applyTaskPreference(initialPicker);
-      if (initialValue) setDetailsModel(root, initialValue, initialPicker.querySelector('.chat-custom-select-label').textContent);
-     }
      var modelRequest = 0;
      var serverPicker = root.querySelector('[data-composer-server]');
      function modelDestination() {
@@ -121,7 +116,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      // Keep the current selection while replacing that destination's catalog.
      root.querySelector('#task-thread-form').addEventListener('composer-destination-catalog-updated', function(event) {
       event.preventDefault();
-      refreshDestinationModels(event.detail?.requireFresh, event.detail?.initialOptions);
+      refreshDestinationModels(event.detail?.requireFresh);
      });
      // Silent catalog updates already refreshed the composer. Mirror its options
      // into the draft's other pickers without restarting destination loading.
@@ -199,7 +194,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        row.title = 'Select the project again to retry loading its agents.';
       }
      }
-     async function refreshDestinationModels(requireFresh = false, initialOptions = null) {
+     async function refreshDestinationModels(requireFresh = false) {
       var project = modelDestination();
       if (!requireFresh && root._modelRefreshProject === project) return;
       root._modelRefreshProject = project;
@@ -215,6 +210,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       var picker = root.querySelector('#task-thread-form-agent-select');
       var input = root.querySelector('#task-thread-form-agent-id');
       if (!picker || !input) return;
+      delete picker.dataset.catalogFailed;
       // An enabled picker already has a usable catalog for this server. A
       // background refresh must not discard it or block submission on failure.
       // After a server switch the disabled picker cannot supply that fallback.
@@ -226,10 +222,10 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       window.ovModelPicker?.close();
       picker.disabled = true;
       picker.setAttribute('aria-busy', 'true');
+      if (picker.hasAttribute('data-model-skeleton') || !preserve) window.ovModelPicker.pendingTaskModel(picker, project);
       if (!preserve) {
        delete root._explicitModel;
        delete root._modelOverrides;
-       window.ovModelPicker?.pendingTaskModel(picker, project);
       }
       if (keepModels) {
        syncDetailModels(options, true, true);
@@ -254,15 +250,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       var desiredModel = root._pendingDraftModel ?? (preserve ? previousModel : input.value);
       var refreshed = false;
       try {
-       var html;
-       if (initialOptions && !root._pendingDraftModel && initialOptions.querySelector('li[data-value="' + CSS.escape(desiredModel) + '"]')) {
-        html = initialOptions.innerHTML;
-       } else {
-        var modelURL = project.endsWith('-__all_projects__') ? '/conversation/model-options?task_draft=1&server_id=' + encodeURIComponent(project.slice(2,18)) : '/tasks/new?model_options=1&project_id=' + encodeURIComponent(project) + '&current_id=' + encodeURIComponent(desiredModel);
-        var response = await fetch(modelURL);
-        if (!response.ok) throw new Error('Could not load models');
-        html = await response.text();
-       }
+       var html = await window.ovModelPicker.taskCatalogOptions(picker, project, desiredModel);
        if (token !== modelRequest || !root.isConnected) return;
        // A restored draft may need a different identity included in the response.
        var latestDesired = root._pendingDraftModel ?? (keepModels ? input.value : desiredModel);
@@ -272,6 +260,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       } catch (_) {
        if (token !== modelRequest || !root.isConnected) return;
        if (!keepModels || requireFresh) {
+        picker.dataset.catalogFailed = 'true';
         window.ovModelPicker?.endTaskLoading(picker);
         picker.querySelector('.chat-custom-select-label').textContent = 'Models unavailable';
         picker.title = 'Select the project again to retry loading its models.';
@@ -324,10 +313,8 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        if (!root.isConnected) { serverObserver.disconnect(); lifetimeObserver.disconnect(); }
       });
       lifetimeObserver.observe(document.body, {childList:true, subtree:true});
-      refreshDestinationModels();
-     } else if (initialPicker?.hasAttribute('data-model-skeleton')) {
-      refreshDestinationModels();
      }
+     refreshDestinationModels();
      // The composer picker and the Details row edit the same input.
      destination.addEventListener('change', function() {
       refreshDestinationModels();

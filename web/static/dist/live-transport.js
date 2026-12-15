@@ -456,15 +456,29 @@
     var socket = null, nextID = 0, connected = false;
     var connectionRetry = window.openVibelyRetry(connect, {initialDelay:250, jitter:250});
     var subscriptions = new Map();
-    var taskCatalogServer = window.ovModelPicker?.catalogServer || 'local';
+    // Hold the first snapshot even when the socket connects before the composer mounts.
+    let catalog = {server:'local'}, catalogWait;
     function subscribeTaskCatalog() {
         if (!window.taskCatalogEnabled) return;
-        send({op:'task_catalog', id:'task_catalog', server_id:taskCatalogServer === 'local' ? '' : taskCatalogServer});
+        catalog.id = 'task_catalog-' + (++nextID);
+        send({op:'task_catalog', id:catalog.id, server_id:catalog.server === 'local' ? '' : catalog.server,
+            current_id:catalog.current, default_id:catalog.defaultID, project_id:catalog.project});
     }
-    window.watchTaskCatalog = function (server) {
-        if (server === taskCatalogServer) return;
-        taskCatalogServer = server;
-        if (connected) subscribeTaskCatalog();
+    window.watchTaskCatalog = function (request) {
+        const changed = ['server','current','defaultID','project'].some(key => (request[key] || '') !== (catalog[key] || ''));
+        if (changed || catalog.error) {
+            catalogWait?.reject(Error('Destination changed'));
+            catalogWait = null;
+            catalog = {...request};
+            if (connected) subscribeTaskCatalog();
+        }
+        if (catalog.snapshot) return Promise.resolve(catalog.snapshot);
+        if (!catalogWait) {
+            const wait = {};
+            wait.promise = new Promise((resolve,reject) => Object.assign(wait,{resolve,reject}));
+            catalogWait = wait;
+        }
+        return catalogWait.promise;
     };
     var catalogAnnounced = false, catalogTimer;
     function providerCatalogChanged(revision, reconnect) {
@@ -550,8 +564,20 @@
                 return;
             }
             if (frame.event === 'task_catalog') {
-                if ((frame.data.server || 'local') === taskCatalogServer)
-                    document.dispatchEvent(new CustomEvent('openvibely:task-catalog', {detail:frame.data}));
+                const data = frame.data;
+                if (frame.id !== catalog.id || (data.server || 'local') !== catalog.server || data.user !== document.documentElement.dataset.preferenceUserId) return;
+                if (data.error) {
+                    catalog.error = true;
+                    catalogWait?.reject(Error('Could not load destination models. Choose the server again to retry.'));
+                    catalogWait = null;
+                    return;
+                }
+                if (!data.html && !catalog.snapshot) return;
+                catalog.snapshot = {...catalog.snapshot, ...data};
+                catalog.error = false;
+                catalogWait?.resolve(catalog.snapshot);
+                catalogWait = null;
+                document.dispatchEvent(new CustomEvent('openvibely:task-catalog', {detail:data}));
                 return;
             }
             if (frame.event === 'provider_models_updated') {

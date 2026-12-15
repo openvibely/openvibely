@@ -33,7 +33,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		events <- fmt.Sprintf(`{"type":"task_state","scope":"details-project","sequence":%d,"snapshot":true,"tasks":{"details-task":{"project_id":"details-project","priority":%d,"tag":%q,"tag_value":%q,"tag_class":%q,"title":"Task","category":"completed","status":"completed","status_label":"Completed"}}}`, sequence.Add(1), priority, components.TagLabel(tag), tag, components.TagBadgeClass(tag))
 	}
 	var liveSavedTask atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/tasks/sidebar" {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -123,7 +123,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		if err := component.Render(r.Context(), w); err != nil {
 			t.Error(err)
 		}
-	}))
+	}), liveSavedTask.Load)
 	defer server.Close()
 	runComposerFocusCDP(t, chrome, server.URL+"/tasks/new?tab=details", "detail-properties", func(b *composerFocusCDP) {
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 1500, "height": 900, "deviceScaleFactor": 1, "mobile": false}, nil)
@@ -480,7 +480,7 @@ func TestBrowserFunctional_NewTaskWorkspace(t *testing.T) {
 	project := models.Project{ID: "draft-project", Name: "Draft"}
 	var unexpected atomic.Int32
 	var sends atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/tasks/sidebar" {
 			w.WriteHeader(http.StatusNoContent)
 			return

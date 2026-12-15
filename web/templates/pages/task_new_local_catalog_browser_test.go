@@ -3,7 +3,6 @@ package pages
 import (
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
@@ -29,11 +28,11 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 	for i := 0; i < 30; i++ {
 		agents = append(agents, models.LLMConfig{ID: fmt.Sprintf("extra-%d", i), Name: fmt.Sprintf("Local model %02d", i), Provider: models.ProviderTest, Model: "test"})
 	}
-	var refreshed atomic.Bool
+	var refreshed, discovered atomic.Bool
 	var sends atomic.Int32
 	var catalogReady atomic.Bool
 	catalogReady.Store(!initiallyEmpty)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}
@@ -54,13 +53,6 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if r.URL.Path == "/conversation/model-options" {
-			updated := append([]models.LLMConfig{{ID: "discovered", Name: "New model", Provider: models.ProviderOpenAI, Model: "gpt-6.3-astra"}}, agents...)
-			if err := components.ComposerModelOptions(updated, "").Render(r.Context(), w); err != nil {
-				t.Error(err)
-			}
-			return
-		}
 		if r.URL.Path != "/tasks/new" {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -77,6 +69,9 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 			if refreshed.Load() && len(availableModels) > 0 {
 				availableModels = append([]models.LLMConfig(nil), availableModels...)
 				availableModels[0].Model = "gpt-5.6-terra"
+			}
+			if discovered.Load() {
+				availableModels = append([]models.LLMConfig{{ID: "discovered", Name: "New model", Provider: models.ProviderOpenAI, Model: "gpt-6.3-astra"}}, availableModels...)
 			}
 			if err := components.ComposerModelOptions(availableModels, "").Render(r.Context(), w); err != nil {
 				t.Error(err)
@@ -99,6 +94,11 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 			b.waitFor("startup models absent", `String(!!document.querySelector('#task-thread-form-agent-select').parentElement.querySelector('li[data-value="local-model"]'))`, "false")
 		}
 		catalogReady.Store(true)
+		if initiallyEmpty {
+			// Reconnect must resubscribe without a destination change.
+			server.socket.Load().CloseNow()
+			b.waitFor("catalog after reconnect", `String(!!document.querySelector('#task-thread-form-agent-select + ul li[data-value="local-model"]'))`, "true")
+		}
 		b.evaluate(`window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'updated'`)
 		b.waitFor("catalog refreshed", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
 		b.waitFor("local destination retained after tab mapping", `document.getElementById('new-task-project').value`, project.ID)
@@ -119,11 +119,14 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 			b.waitFor(label+" override", `document.querySelector('[data-chain-draft="chain_child_model"]').value`, override)
 		}
 		checkChain("configured", "local-model", "custom-model")
-		b.evaluate(`document.dispatchEvent(new CustomEvent('openvibely:provider-models-updated',{detail:{background:true}}));'changed'`)
+		discovered.Store(true)
+		if err := server.push.Load().(func() error)(); err != nil {
+			t.Fatal(err)
+		}
 		b.waitFor("new model in detail picker", `String(!!document.querySelector('#task-property-picker [data-options="agent_id"] [data-value="discovered"]'))`, "true")
 		b.waitFor("draft selection after discovery", `document.getElementById('task-thread-form-agent-id').value`, "local-model")
 		checkChain("after discovery", "local-model", "custom-model")
-		b.evaluate(`window.originalModelFetch=window.fetch;window.fetch=function(url,opts){if(String(url).includes('model_options=1'))return new Promise((resolve,reject)=>{window.rejectModelRefresh=reject});return window.originalModelFetch(url,opts)};window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'refreshing'`)
+		b.evaluate(`window.originalOptions=window.ovModelPicker.taskCatalogOptions;window.ovModelPicker.taskCatalogOptions=()=>new Promise((resolve,reject)=>window.rejectModelRefresh=reject);window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'refreshing'`)
 		b.waitFor("model refresh in flight", `String(typeof window.rejectModelRefresh)`, "function")
 		checkChain("while loading", "local-model", "custom-model")
 		checkPicker := func(label, disabled string) {
@@ -140,11 +143,14 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 		checkChain("after failure", "local-model", "custom-model")
 		b.evaluate(`document.getElementById('task-message-input').value='Test local task';'draft'`)
 		refreshed.Store(true)
-		b.evaluate(`window.fetch=async function(url,opts){const response=await window.originalModelFetch(url,opts);if(String(url).includes('model_options=1'))await new Promise(resolve=>window.releaseModelRefresh=resolve);return response};document.dispatchEvent(new CustomEvent('openvibely:provider-models-updated'));'retry'`)
+		b.evaluate(`window.ovModelPicker.taskCatalogOptions=async(...args)=>{await new Promise(resolve=>window.releaseModelRefresh=resolve);return window.originalOptions(...args)};document.dispatchEvent(new CustomEvent('openvibely:provider-models-updated'));'retry'`)
 		b.waitFor("successful refresh held", `typeof window.releaseModelRefresh`, "function")
 		checkPicker("while retrying", "true")
 		b.waitFor("model menu closed during refresh", `String(document.getElementById('conversation-model-picker').hidden)`, "true")
-		b.evaluate(`window.releaseModelRefresh();'released'`)
+		if err := server.push.Load().(func() error)(); err != nil {
+			t.Fatal(err)
+		}
+		b.evaluate(`window.ovModelPicker.taskCatalogOptions=window.originalOptions;window.releaseModelRefresh();'released'`)
 		checkPicker("after retry", "false")
 		b.waitFor("provider update preserves draft", `document.getElementById('task-message-input').value`, "Test local task")
 		b.waitFor("updated model label", `document.querySelector('#task-thread-form-agent-select .chat-custom-select-label').textContent`, "gpt-5.6-terra")
