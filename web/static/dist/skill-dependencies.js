@@ -135,9 +135,16 @@
   const generation=(Number(root.dataset.skillApprovalsGeneration)||0)+1;root.dataset.skillApprovalsGeneration=String(generation);
   const revision=window._chatInputRevision || 0;
   try {
-   const response=await fetch('/chat/input-requests?project_id='+encodeURIComponent(project)+'&execution_id='+encodeURIComponent(exec));
-   if(!response.ok)throw new Error('Unable to load questions');
-   const html=await response.text();
+   const page=root.closest('#task-thread-view[data-thread-instance-id]:not([data-thread-instance-id=""])');
+   let html;
+   if(page && window.openVibelyLive?.chatSnapshots){
+    const snapshot=await window.openVibelyLive.taskSnapshot(page,'questions',{exec_id:exec});
+    html=snapshot.html || '';
+   }else{
+    const response=await fetch('/chat/input-requests?project_id='+encodeURIComponent(project)+'&execution_id='+encodeURIComponent(exec));
+    if(!response.ok)throw new Error('Unable to load questions');
+    html=await response.text();
+   }
    if(!root.isConnected || projectID(root)!==project || Number(root.dataset.skillApprovalsGeneration)!==generation)return;
    if(revision!==(window._chatInputRevision || 0)){load(root,true);return;}
    const fragment=document.createElement('template');fragment.innerHTML=html;

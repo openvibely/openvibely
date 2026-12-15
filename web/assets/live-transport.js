@@ -515,6 +515,7 @@
             var frame;
             try { frame = JSON.parse(event.data); } catch (_) { ws.close(); return; }
             if (frame.event === 'ready') {
+                window.openVibelyLive.chatSnapshots = frame.data?.chat_snapshots === '1';
                 // Catch changes between the initial render and connection, or while offline.
                 providerCatalogChanged(frame.data?.provider_catalog_revision || '', true);
                 attempt.success();
@@ -674,7 +675,24 @@
             timer = setTimeout(function () { unavailable('Snapshot request timed out'); }, 35000);
         });
     }
+    // Match the server’s FNV-1a hash for locally streamed UTF-8 text.
+    function outputHash(text) {
+        var hash = 14695981039346656037n;
+        for (var byte of new TextEncoder().encode(text)) {
+            hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 1099511628211n);
+        }
+        return hash.toString(16);
+    }
+    function streamMatches(pair, state) {
+        if (pair.dataset.execStatus !== state.expectedStatus || !state.outputHash) return false;
+        var output = pair.querySelector('[data-raw-content]')?.dataset.rawContent || '';
+        if (outputHash(output) !== state.outputHash) return false;
+        if (state.expectedStatus !== 'failed') return true;
+        var error = pair.querySelector('[data-terminal-error]')?.textContent || '';
+        return (error ? outputHash(error) : '') === (state.errorHash || '');
+    }
     window.openVibelyLive = {
+        streamMatches: streamMatches,
         promptNavigation: function(scope, mode, anchor, signal) {
             return requestSnapshot(Object.assign({}, scope, {op:'prompt_navigation', mode:mode, anchor:anchor || ''}), signal);
         },
@@ -682,12 +700,15 @@
             const taskID = view.dataset.taskId;
             const command = Object.assign({}, options, {op:'task_snapshot', mode:mode,
                 project_id:view.dataset.projectId, task_id:taskID});
+            if (view.id === 'chat-page-root') command.chat = true;
+            if (view.dataset.threadInstanceId) command.instance_id = view.dataset.threadInstanceId;
             let retry, abort;
             return new Promise((resolve, reject) => {
                 let retries = 0;
                 abort = () => reject(new DOMException('Aborted', 'AbortError'));
                 retry = window.openVibelyRetry(async attempt => {
-                    if (!view.isConnected || view.dataset.taskId !== taskID || signal?.aborted) return abort();
+                    if (!view.isConnected || view.dataset.taskId !== taskID || view.dataset.projectId !== command.project_id ||
+                        (view.dataset.threadInstanceId || undefined) !== command.instance_id || signal?.aborted) return abort();
                     try {
                         resolve(await requestSnapshot({...command}, signal));
                     } catch (error) {

@@ -2,14 +2,17 @@ package handler
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remote"
@@ -18,6 +21,7 @@ import (
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/openvibely/openvibely/web/templates/layout"
+	"github.com/openvibely/openvibely/web/templates/pages"
 )
 
 func (cmd liveCommand) signalTiming() {
@@ -178,7 +182,8 @@ func (h *Handler) sendTaskSnapshot(ctx context.Context, cmd liveCommand, reads *
 			}
 		}
 	}
-	if errors.Is(err, authz.ErrDenied) {
+	var httpErr *echo.HTTPError
+	if errors.Is(err, authz.ErrDenied) || (errors.As(err, &httpErr) && (httpErr.Code == http.StatusForbidden || httpErr.Code == http.StatusNotFound || httpErr.Code == http.StatusUnauthorized)) {
 		emit(liveFrame{Event: "error", Data: "access blocked"})
 	} else if err != nil {
 		emit(liveFrame{Event: "error", Data: "task snapshot unavailable"})
@@ -220,6 +225,9 @@ func transcriptHash(text string) string {
 // conversation content, scoped to the authorized owner and mounted task.
 func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSnapshot, error) {
 	var result taskSnapshot
+	if cmd.Chat {
+		return h.readChatSnapshot(ctx, cmd)
+	}
 	if cmd.TaskID == "" || cmd.ProjectID == "" || models.IsAggregateProject(cmd.ProjectID) || h.taskRepo == nil {
 		return result, authz.ErrDenied
 	}
@@ -233,11 +241,27 @@ func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 			return result, err
 		}
 	}
+	var page pluginThreadResult
+	if cmd.InstanceID != "" {
+		// Resolve on the owner. A browser-supplied task ID cannot select a page conversation.
+		if owner, _ := remoteid.ServerOf(cmd.InstanceID); owner != server || (server == "" && h.pagePlugins == nil) {
+			return result, authz.ErrDenied
+		}
+		var err error
+		page, err = actPluginThread(h, ctx, PluginRefArgs{ProjectID: cmd.ProjectID, InstanceID: cmd.InstanceID})
+		if err != nil {
+			return result, err
+		}
+		if page.InstanceID != cmd.InstanceID || page.ProjectID != cmd.ProjectID || page.TaskID != cmd.TaskID {
+			return result, authz.ErrDenied
+		}
+		ctx = components.WithThreadSurface(ctx, pluginThreadSurface(page.InstanceID, page.ProjectID))
+	}
 	owned, err := h.taskRepo.IsPageConversation(ctx, cmd.TaskID)
 	if err != nil {
 		return result, err
 	}
-	if owned {
+	if owned != (cmd.InstanceID != "") {
 		return result, authz.ErrDenied
 	}
 	if h.projectAccessSvc != nil {
@@ -250,7 +274,7 @@ func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 	if err != nil {
 		return result, err
 	}
-	if task == nil || task.ProjectID != cmd.ProjectID || task.Category == models.CategoryChat || task.Category == models.CategoryPageChat {
+	if task == nil || task.ProjectID != cmd.ProjectID || task.Category == models.CategoryChat || (task.Category == models.CategoryPageChat) != owned {
 		return result, authz.ErrDenied
 	}
 	var component templ.Component
@@ -279,33 +303,37 @@ func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 			Revision: components.TaskThreadRevision(task, executions),
 			Status:   task.Status, Category: task.Category, Earlier: earlier,
 			Model: task.AgentID, Agent: task.AgentDefinitionID,
-			Pairs: make([]string, len(executions)),
 		}
 		result.State = state
-		index := -1
-		for i, exec := range executions {
-			state.Pairs[i] = components.ChatExecutionRevision(exec)
-			if exec.ID == cmd.ExecID {
-				index = i
-			}
+		index := state.setExecutionRevisions(executions, cmd.ExecID)
+		if cmd.Mode == "revision" {
+			return result, nil
 		}
 		if index < 0 {
-			if cmd.Mode == "revision" {
-				return result, nil
-			}
 			return taskSnapshot{}, errors.New("execution outside task window")
 		}
 		exec := executions[index]
-		state.ExpectedStatus = exec.Status
-		state.OutputHash = transcriptHash(exec.Output)
-		if cmd.Mode == "revision" {
-			if exec.Status == models.ExecFailed && exec.ErrorMessage != "" {
-				state.ErrorHash = transcriptHash("Error: " + exec.ErrorMessage)
-			}
-			return result, nil
-		}
 		attachments := h.loadMessageAttachmentsForTask(ctx, task, []models.Execution{exec}, "TaskExecutionStart")
 		component = components.TaskExecutionStart(task, executions, index, earlier, attachments)
+	case "questions":
+		if owner, _ := remoteid.ServerOf(cmd.ExecID); !owned || cmd.ExecID == "" || owner != server {
+			return result, authz.ErrDenied
+		}
+		taskID, err := h.execRepo.GetExecutionTaskID(ctx, cmd.ExecID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return result, authz.ErrDenied
+		}
+		if err != nil {
+			return result, err
+		}
+		if taskID != cmd.TaskID {
+			return result, authz.ErrDenied
+		}
+		items, err := h.executionInputRequestEvents(ctx, cmd.ProjectID, cmd.ExecID)
+		if err != nil {
+			return result, err
+		}
+		component = pages.ChatInputRequestCards(items)
 	case "queue":
 		if h.threadInputRepo == nil {
 			return result, errors.New("queue unavailable")
@@ -321,15 +349,27 @@ func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 		if active != nil {
 			result.TurnID = active.ID
 		}
-		component = components.ChatComposerQueuedInputRowsForTask(inputs, components.TaskQueuedSteerEndpoint, cmd.TaskID)
+		endpoint := components.TaskQueuedSteerEndpoint
+		if owned {
+			endpoint = func(in models.ThreadInput) string { return pluginQueuedSteerURL(page.InstanceID, page.ProjectID, in) }
+		}
+		component = components.ChatComposerQueuedInputRowsForTask(inputs, endpoint, cmd.TaskID)
 	case "composer":
-		component, err = h.taskThreadComposerActionComponent(ctx, task)
+		if owned {
+			component = components.ChatComposerActionButtonOOB(components.PageChatFormID+"-primary-action", pluginAPI(page.InstanceID, page.ProjectID, "/chat/stop"), page.ExecID != "", page.ExecID)
+		} else {
+			component, err = h.taskThreadComposerActionComponent(ctx, task)
+		}
 	default:
 		return result, authz.ErrDenied
 	}
 	if err != nil {
 		return result, err
 	}
+	return h.renderLiveSnapshot(ctx, component, result)
+}
+
+func (h *Handler) renderLiveSnapshot(ctx context.Context, component templ.Component, result taskSnapshot) (taskSnapshot, error) {
 	ctx = templateui.WithMessageAuthors(ctx, h.authEnabled())
 	if h.localBackend != nil {
 		ctx = templateui.WithLocalComposerEnabled(ctx, h.localBackend.Mode() == "on")
@@ -341,4 +381,22 @@ func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 	}
 	result.HTML = html.String()
 	return result, nil
+}
+
+func (state *taskTranscriptState) setExecutionRevisions(executions []models.Execution, expectedID string) int {
+	index := -1
+	state.Pairs = make([]string, len(executions))
+	for i, exec := range executions {
+		state.Pairs[i] = components.ChatExecutionRevision(exec)
+		if exec.ID != expectedID {
+			continue
+		}
+		index = i
+		state.ExpectedStatus = exec.Status
+		state.OutputHash = transcriptHash(exec.Output)
+		if exec.Status == models.ExecFailed && exec.ErrorMessage != "" {
+			state.ErrorHash = transcriptHash("Error: " + exec.ErrorMessage)
+		}
+	}
+	return index
 }
