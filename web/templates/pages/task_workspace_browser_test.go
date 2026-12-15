@@ -27,6 +27,9 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 	var autoMerge atomic.Bool
 	var priority atomic.Int32
 	priority.Store(2)
+	events := make(chan string, 8)
+	var sequence atomic.Int32
+	var liveSavedTask atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/tasks/sidebar" {
 			w.WriteHeader(http.StatusNoContent)
@@ -39,6 +42,13 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 		task := &models.Task{ID: "details-task", ProjectID: project.ID, Title: "Task", Prompt: "Original prompt", Status: models.StatusCompleted, Category: models.CategoryCompleted, Tag: models.TaskTag(tag.Load().(string)), Priority: int(priority.Load()), AutoMerge: autoMerge.Load()}
 		var component templ.Component
 		switch r.URL.Path {
+		case "/events/ws":
+			if !liveSavedTask.Load() {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			serveBrowserLiveSnapshots(w, r, events, false, true, nil)
+			return
 		case "/api/tasks/tags":
 			fmt.Fprint(w, `["From Another Task", "feat", "ΟΣ"]`)
 			return
@@ -70,11 +80,9 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 				}
 				tag.Store(string(normalized))
 				task.Tag = normalized
-				component = TaskDetailMetrics(task, models.TaskExecutionMetrics{}, agents, "")
 			} else if r.FormValue("field") == "priority" {
 				priority.Store(4)
 				task.Priority = 4
-				component = TaskDetailMetrics(task, models.TaskExecutionMetrics{}, agents, "")
 			} else if r.FormValue("field") == "auto_merge" {
 				autoMerge.Store(r.FormValue("value") == "true")
 				task.AutoMerge = autoMerge.Load()
@@ -84,6 +92,11 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 				component = TaskPromptPanel(task)
 			} else {
 				http.Error(w, "invalid field", 400)
+				return
+			}
+			if component == nil {
+				events <- fmt.Sprintf(`{"type":"task_state","scope":"details-project","sequence":%d,"snapshot":true,"tasks":{"details-task":{"project_id":"details-project","priority":%d,"tag":%q,"tag_value":%q,"tag_class":%q,"title":"Task","category":"completed","status":"completed","status_label":"Completed"}}}`, sequence.Add(1), task.Priority, components.TagLabel(task.Tag), task.Tag, components.TagBadgeClass(task.Tag))
+				w.WriteHeader(http.StatusOK)
 				return
 			}
 		case "/tasks/details-task/goal/pause":
@@ -291,6 +304,7 @@ func TestBrowserFunctional_TaskDetailPropertyEditors(t *testing.T) {
 			b.waitFor("actions inset from panel bottom and left", `(function(){var panel=document.getElementById('task-details-panel').getBoundingClientRect(),actions=document.getElementById('task-detail-actions'),first=actions.firstElementChild.getBoundingClientRect();return String(Math.abs(panel.bottom-first.bottom-12)<1 && Math.abs(first.left-panel.left-25)<1 && !document.getElementById('task-detail-view').contains(actions))})()`, "true")
 		}
 		assertTabGutters()
+		liveSavedTask.Store(true)
 		b.evaluate(`window.beforeGutterReload=true; 'marked'`)
 		b.reload()
 		b.waitFor("saved details after reload", `String(!window.beforeGutterReload && Boolean(document.querySelector('#task-detail-content[data-task-id="details-task"]') && document.querySelector('#task-thread-form textarea')))`, "true")
@@ -1697,7 +1711,8 @@ func TestBrowserFunctional_TaskThreadRepairsIncompleteOutput(t *testing.T) {
 func TestBrowserFunctional_TaskInspectorDeferredTagDuringPrioritySave(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "details-project", Name: "Details"}
-	task := models.Task{ID: "details-task", ProjectID: project.ID, Title: "Task", Priority: 2, Status: models.StatusCompleted, Category: models.CategoryCompleted}
+	task := models.Task{ID: "details-task", ProjectID: project.ID, Title: "Task", Priority: 2, Status: models.StatusRunning, Category: models.CategoryActive}
+	started := time.Now().Add(-10 * time.Second)
 	events := make(chan string, 3)
 	var saves atomic.Int32
 	release := make(chan struct{})
@@ -1712,20 +1727,19 @@ func TestBrowserFunctional_TaskInspectorDeferredTagDuringPrioritySave(t *testing
 			return
 		case "/tasks/details-task":
 			thread := components.TaskThreadView(&task, nil, nil, nil, nil, nil, false, 5)
-			c = TaskDetailPage([]models.Project{project}, &task, nil, nil, nil, nil, nil, nil, "details", nil, thread)
+			c = TaskDetailPage([]models.Project{project}, &task, nil, &models.TaskExecutionMetrics{LatestStartedAt: &started}, nil, nil, nil, nil, "details", nil, thread)
 		case "/tasks/details-task/details/property":
 			if saves.Add(1) == 1 {
 				http.Error(w, "save failed", http.StatusInternalServerError)
 				return
 			}
-			saved := task
-			saved.Priority, saved.Tag = 3, models.TagBug
 			select {
 			case <-release:
 			case <-r.Context().Done():
 				return
 			}
-			c = TaskDetailMetrics(&saved, models.TaskExecutionMetrics{}, nil, "")
+			w.WriteHeader(http.StatusOK)
+			return
 		case "/events/running-executions":
 			fmt.Fprint(w, `[]`)
 			return
@@ -1748,13 +1762,13 @@ func TestBrowserFunctional_TaskInspectorDeferredTagDuringPrioritySave(t *testing
 		const save = `document.querySelector('[data-options="priority"] [data-value="3"]').click();'sent'`
 		const tag = `document.querySelector('[data-detail-property="tag"]').dataset.value`
 		open()
-		events <- `{"type":"task_state","scope":"details-project","sequence":1,"snapshot":true,"tasks":{"details-task":{"project_id":"details-project","priority":2,"tag":"Bug","tag_value":"bug","title":"Task","category":"completed","status":"completed","status_label":"Completed"}}}`
+		events <- `{"type":"task_state","scope":"details-project","sequence":1,"snapshot":true,"tasks":{"details-task":{"project_id":"details-project","priority":2,"tag":"Bug","tag_value":"bug","title":"Task","category":"active","status":"running","status_label":"In Progress"}}}`
 		b.waitFor("remote tag received", `String(window.openVibelyTasks.tasks.get('details-task')?.tag)`, "Bug")
 		b.evaluate(save)
 		b.waitFor("save failed", `String(document.querySelector('#task-property-picker [data-property-error]').textContent.includes('save failed'))`, "true")
 		b.evaluate(`document.querySelector('#task-property-picker').hidePopover();'closed'`)
 		b.waitFor("deferred tag after failure", tag, "bug")
-		// A newer change can arrive after the server renders the successful response.
+		// The execution can finish before the priority acknowledgment arrives.
 		open()
 		b.evaluate(save)
 		deadline := time.Now().Add(3 * time.Second)
@@ -1766,7 +1780,12 @@ func TestBrowserFunctional_TaskInspectorDeferredTagDuringPrioritySave(t *testing
 		}
 		events <- `{"type":"task_state","scope":"details-project","sequence":2,"tasks":{"details-task":{"project_id":"details-project","priority":3,"tag":"Feature","tag_value":"feature","title":"Task","category":"completed","status":"completed","status_label":"Completed"}}}`
 		b.waitFor("newer tag received", `String(window.openVibelyTasks.tasks.get('details-task')?.tag)`, "Feature")
+		events <- `{"type":"task_timing","task_id":"details-task","status":"completed","duration":42000,"duration_label":"42s","status_label":"Completed"}`
+		b.waitFor("completed before save returns", `document.querySelector('[data-time-value]').textContent`, "42s")
+		b.evaluate(`window.savedInspector=document.querySelector('#task-detail-metrics'); 'ready'`)
 		close(release)
 		b.waitFor("newer tag after success", tag, "feature")
+		b.waitFor("saved priority", `document.querySelector('[data-detail-property="priority"]').dataset.value`, "3")
+		b.waitFor("completion survives acknowledgment", `String(window.savedInspector===document.querySelector('#task-detail-metrics') && window.savedInspector.dataset.taskStatus==='completed' && window.savedInspector.querySelector('[data-time-value]').textContent==='42s' && !document.querySelector('#task-property-picker').matches(':popover-open'))`, "true")
 	})
 }

@@ -49,6 +49,9 @@ func TestTaskDetailPropertyIsScopedAndPreservesOtherFields(t *testing.T) {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
+		if test.status == http.StatusOK && !strings.HasPrefix(test.field, "auto_merge") && rec.Body.Len() != 0 {
+			t.Fatalf("%s returned inspector content", test.field)
+		}
 		if rec.Code != test.status {
 			t.Fatalf("%s: got %d: %s", test.field, rec.Code, rec.Body.String())
 		}

@@ -68,6 +68,22 @@ func watchTaskState(t *testing.T, h *Handler, project string) (*liveTestClient, 
 	}
 }
 
+func TestLiveTasksInspectorSave(t *testing.T) {
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	tc := testContextFromHandler(t, wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b}), stores)
+	task := createAutomationLiveBoardTask(t, t.Context(), tc.taskRepo, "default", "Inspector", models.CategoryBacklog)
+	_, next := watchTaskState(t, tc.handler, "default")
+	require.Contains(t, next().Tasks, task.ID)
+	req := httptest.NewRequest(http.MethodPatch, "/tasks/"+task.ID+"/details/property?project_id=default", strings.NewReader("field=priority&value=4"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	tc.echo.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Empty(t, rec.Body.String())
+	require.Equal(t, 4, next().Tasks[task.ID].Priority)
+}
+
 func TestLiveTasksSnapshotAndMutations(t *testing.T) {
 	b := events.NewBroadcaster()
 	stores := teststores.New(t, teststores.WithBroadcaster(b))

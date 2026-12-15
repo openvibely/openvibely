@@ -226,23 +226,22 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
   }
   async function save(name, value, action) {
-   var pendingBeforeSave = pendingTask;
    var path = name === 'goal' ? '/goal' + (action ? '/' + action : '') : '/details/property';
    var body = new URLSearchParams(name === 'goal' ? {goal:value} : {field:name,value:value});
    var response = await fetch('/tasks/' + encodeURIComponent(taskID) + path + '?project_id=' + encodeURIComponent(projectID), {method:name === 'goal' ? 'POST' : 'PATCH',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body});
    if (await window.openVibelyPermissionErrors?.fetch(response)) { var denied = new Error('Permission denied'); denied.toastOnly = true; throw denied; }
    if (!response.ok) { var error = await response.text(); try { error = JSON.parse(error).message || error; } catch (_) {} throw new Error(error); }
-   var html = await response.text();
    var editInput = root.querySelector('#task-detail-edit [name="' + name + '"]');
    if (editInput) editInput.value = value;
-   var target = root.querySelector(name === 'goal' ? '#task-goal-panel' : name === 'prompt' ? '#task-prompt-panel' : name.startsWith('auto_merge') ? '#task-auto-merge-panel' : '#task-detail-metrics');
+   // Inspector rows are owned by the task feed, including updates deferred during this save.
+   if (name !== 'goal' && name !== 'prompt' && !name.startsWith('auto_merge')) return;
+   var html = await response.text();
+   var target = root.querySelector(name === 'goal' ? '#task-goal-panel' : name === 'prompt' ? '#task-prompt-panel' : '#task-auto-merge-panel');
    if (target && root.isConnected) {
     var fragment = document.createElement('template');
     fragment.innerHTML = html;
     var replacement = fragment.content.firstElementChild;
     target.replaceWith(replacement);
-    // Only a refreshed inspector supersedes the update waiting when the save began.
-    if (replacement.id === 'task-detail-metrics' && pendingTask === pendingBeforeSave) pendingTask = null;
     if (window.htmx) htmx.process(replacement);
    }
   }

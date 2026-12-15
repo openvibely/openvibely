@@ -31,7 +31,8 @@ func (h *Handler) UpdateTaskDetailProperty(c echo.Context) error {
 	case "prompt":
 		return render(c, http.StatusOK, pages.TaskPromptPanel(task))
 	}
-	return h.GetTaskDetailStatus(c)
+	// The task feed updates inspector fields. A late HTML response could overwrite newer execution timing.
+	return c.NoContent(http.StatusOK)
 }
 
 type taskPropertyArgs struct {
