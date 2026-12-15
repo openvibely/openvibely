@@ -96,10 +96,9 @@ func TestTaskChecklistBrowser(t *testing.T) {
  const host=$('ov-task-checklist');
  await wait(()=>host?.store?.ready && $('.chat-markdown p'),'initial socket state');
  const s=host.store;
- let requests=0, polls=0;
+ let requests=0;
  const original=window.openVibelyHTTP;
  window.openVibelyHTTP=async(url,options)=>{if(String(url).includes('/checklist')){requests++;await pause(100)}return original(url,options)};
- document.addEventListener('htmx:afterRequest',e=>{if(e.detail.xhr?.responseURL.includes('poll=1'))polls++});
  const log=$('#task-thread-messages');
  await wait(()=>!log.hasAttribute('data-transcript-hydrating') && $('.chat-markdown p').getBoundingClientRect().height,'rendered paragraph');
  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -129,8 +128,8 @@ func TestTaskChecklistBrowser(t *testing.T) {
  await pause(150);check(requests===1,'debounce');
  await wait(()=>s.base.revision===2,'collapse save');
  check(!('selected' in s.base),'selection in shared state');
- await wait(()=>polls>0,'thread polling');await pause(150);
- check(row.isConnected && s.view.collapsed && s.selected,'poll replaced checklist');
+ await window.reconcileTaskThreadState($('#task-thread-view').dataset.taskId);await pause(150);
+ check(row.isConnected && s.view.collapsed && s.selected,'thread refresh replaced checklist');
  const form=$('#task-thread-form');
  const old=form._captureChatSubmission({message:'old'});
  ovTaskChecklist.complete(old,false);check(s.selected,'failed send cleared selection');
@@ -281,13 +280,21 @@ func TestTaskChecklistBrowser(t *testing.T) {
  check(errors[2]?.includes('10 MiB') && !settleUpload && draft.isConnected && draft.value==='Keep this draft' && miniFiles.files[0].name==='big.PNG','oversized Explain lost draft');
  window.showToast=savedToast;
  miniFiles.files=transfer.files;
+ form.dataset.handoffDestination='true';
+ miniSend.click();action.click();
+ check(!settleUpload && draft.isConnected && draft.value==='Keep this draft' && miniFiles.files[0].name==='sample.txt','server switch discarded attached draft');
+ check($('.ov-mini output').textContent.includes('server'),'missing transfer warning');
+ delete form.dataset.handoffDestination;
  input.value='unrelated main draft';draft.value='send after dismissal';miniSend.click();
  check(!$('.ov-mini'),'send kept popup open during upload');
  await wait(()=>settleUpload,'upload did not start');
- const openAgain=async()=>{
+ const selectFirstWord=()=>{
    const node=$('.chat-markdown li strong');
    getSelection().setBaseAndExtent(node.firstChild,0,node.firstChild,5);
    node.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+ };
+ const openAgain=async()=>{
+   selectFirstWord();
    await wait(()=>$('.ov-spark'),'reopen sparkle');$('.ov-spark').click();
  };
  await openAgain();$('.ov-mini textarea').value='Keep this draft';
@@ -314,6 +321,26 @@ func TestTaskChecklistBrowser(t *testing.T) {
  await wait(()=>failedToast,'interrupted submission failed silently');
  window.showToast=originalToast;window.fetch=realFetch;
  delete form.dataset.destinationAttachmentsPending;
+ // A task move owns this composer through the request and destination navigation.
+ const switcher=form.querySelector('[data-task-server-switch]');
+ check(switcher,'task server switch missing');
+ await openAgain();
+ switcher._handoffInFlight=true;
+ document.body.dispatchEvent(new CustomEvent('htmx:beforeRequest',{bubbles:true,detail:{elt:form}}));
+ check(!$('.ov-mini') && !$('.ov-spark'),'transfer left popup open');
+ const hoverBlock=async()=>{
+   $('.chat-markdown p').dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
+   await new Promise(resolve=>requestAnimationFrame(resolve));
+ };
+ await hoverBlock();check(!$('.ov-spark'),'hover during transfer');
+ selectFirstWord();
+ document.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',altKey:true}));
+ check(!$('.ov-spark') && !$('.ov-mini'),'selection during transfer');
+ getSelection().removeAllRanges();
+ switcher._handoffInFlight=false;
+ switcher._followingMove=true;
+ await hoverBlock();check(!$('.ov-spark'),'hover during navigation');
+ switcher._followingMove=false;
  await openAgain();$('.ov-mini textarea').value='Keep this draft';
  $('.ov-mini input[type=file]').files=transfer.files;
  choose('Add to checklist');$('.ov-mini .join button').click();
