@@ -1382,10 +1382,18 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 }
             }
             window.addEventListener('live-task-state', renderLiveList);
-            // An offline transport or a legacy server may never negotiate snapshots.
-            setTimeout(function() {
+            // HTMX wires taskListRefresh at DOMContentLoaded. A timer can fire
+            // earlier if the parser is waiting for another script.
+            function loadSidebarFallback() {
                 if (!window.openVibelyTasks?.enabled && !groups.children.length && groups.isConnected) refreshSoon(0);
-            }, window.openVibelyTasks ? 1200 : 0);
+            }
+            function scheduleSidebarFallback() {
+                // Give live transport a chance to deliver its initial snapshot.
+                if (window.openVibelyTasks) setTimeout(loadSidebarFallback, 1200);
+                else loadSidebarFallback();
+            }
+            if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scheduleSidebarFallback, {once:true});
+            else scheduleSidebarFallback();
             // A previous server version may not negotiate task_state.
             groups.addEventListener('htmx:beforeRequest', event => {
                 if (event.detail.elt === groups && window.openVibelyTasks?.enabled) event.preventDefault();
