@@ -16,8 +16,9 @@ import (
 
 type checklistArgs struct {
 	TaskRef
-	Files []uploadFile
-	State models.TaskChecklist `remote:"raw"`
+	SessionID string
+	Files     []uploadFile
+	State     models.TaskChecklist `remote:"raw"`
 }
 
 const checklistLimit = 512 << 10
@@ -95,12 +96,15 @@ var actChecklist = defineAction("task.checklist", ownTaskRef[checklistArgs], fun
 	if err != nil || previous.Revision != a.State.Revision || previous.Mutation == a.State.Mutation {
 		return previous, err
 	}
-	finish, err := h.prepareChecklistFiles(a, previous)
+	finish, err := h.prepareChecklistFiles(a, previous, task.ProjectID)
 	if err != nil {
 		return models.TaskChecklist{}, err
 	}
 	state, changed, err := h.taskRepo.SaveTaskChecklist(ctx, a.TaskID, a.State)
 	finish(changed)
+	if changed && a.SessionID != "" {
+		h.discardChecklistSession(ctx, a.SessionID)
+	}
 	if changed && h.broadcaster != nil {
 		h.broadcaster.Publish(events.TaskEvent{Type: events.ChecklistChanged, ProjectID: task.ProjectID, TaskID: a.TaskID})
 	}
@@ -130,8 +134,15 @@ func (h *Handler) SaveTaskChecklist(c echo.Context) error {
 		if err != nil {
 			return actionHTTPError(err)
 		}
-	} else if err := json.NewDecoder(body).Decode(&state); err != nil {
-		return echo.NewHTTPError(400, "Invalid checklist")
+	} else {
+		payload := struct {
+			*models.TaskChecklist
+			SessionID string `json:"attachment_session_id"`
+		}{TaskChecklist: &state}
+		if err := json.NewDecoder(body).Decode(&payload); err != nil {
+			return echo.NewHTTPError(400, "Invalid checklist")
+		}
+		args.SessionID = payload.SessionID
 	}
 	args.State = state
 	result, err := actChecklist(h, c.Request().Context(), args)
