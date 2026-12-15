@@ -170,6 +170,25 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 					t.Errorf("thread %d queue %d questions %d composer %d", threads.Load(), queues.Load(), questions.Load(), actions.Load())
 				}
 				if !thread {
+					// A remote turn is never mounted while the reader is in prompt history.
+					b.evaluate(`window.historyView=document.getElementById('chat-messages'); historyView.dataset.promptHistory='';
+						window.historyPair=document.getElementById('chat-execution-recovered');
+						historyView.style.height='150px'; historyPair.style.minHeight='900px'; 'ready'`)
+					b.waitFor("reconnected transcript settled", `String(!historyView.hasAttribute('data-transcript-hydrating'))`, "true")
+					b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{historyView.scrollTop=80;resolve('ready')})))`)
+					beforeHistory := actions.Load()
+					started.Store(true)
+					events <- `{"type":"chat_new_message","project_id":"chat-project","exec_id":"new-turn","message":"Live followup"}`
+					b.waitFor("history shows Stop", `String(!!document.querySelector('#chat-form-primary-action[data-active-turn-id="new-turn"]'))`, "true")
+					started.Store(false)
+					events <- `{"type":"chat_response_done","project_id":"chat-project","exec_id":"new-turn","status":"completed"}`
+					b.waitFor("history returns to Send", `String(!!document.querySelector('#chat-form-primary-action[data-composer-running="false"]'))`, "true")
+					if actions.Load() != beforeHistory+2 || threads.Load() != 1 || starts.Load() != 0 {
+						t.Fatalf("history requested %d buttons, %d transcripts, %d starts", actions.Load()-beforeHistory, threads.Load()-1, starts.Load())
+					}
+					b.waitFor("history and draft preserved", `String(historyView.isConnected && historyView.contains(historyPair) && historyView.scrollTop===80 && !document.getElementById('chat-execution-new-turn') && savedDraft.isConnected && savedDraft.value==='retain me')`, "true")
+					b.evaluate(`delete historyView.dataset.promptHistory; historyView.style.height=''; historyPair.style.minHeight=''; 'ready'`)
+
 					// A local stream can be incomplete even when its last stored revision matches.
 					b.evaluate(`document.querySelector('[data-exec-id="recovered"] [data-raw-content]').dataset.rawContent='Partial'; window.syncChatTranscriptRevision('recovered'); 'ready'`)
 					b.waitFor("corrected incomplete output", `String(!!document.querySelector('[data-exec-id="recovered"] [data-raw-content="Recovered reply"]'))`, "true")
