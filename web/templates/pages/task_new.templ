@@ -130,7 +130,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        loading: loading,
        preserve: preserve,
        models: Array.from(options.querySelectorAll('li[data-value]')).filter(function(option) {
-        return option.dataset.value !== 'default' && option.dataset.value !== 'auto';
+        return option.dataset.pickerHidden !== 'true' && option.dataset.value !== 'default' && option.dataset.value !== 'auto';
        }).map(function(option) { return {id: option.dataset.value, name: option.dataset.pickerName || option.textContent}; })
       }}));
       var menu = root.querySelector('#task-property-picker [data-options="agent_id"]');

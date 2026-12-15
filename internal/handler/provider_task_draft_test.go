@@ -358,3 +358,51 @@ func runTaskModelScenario(t *testing.T, e *echo.Echo, path, scenario string) {
 		t.Fatal("browser timed out")
 	}
 }
+
+func TestTaskDraftLiveCatalogRetainsExplicitModelInChrome(t *testing.T) {
+	h, e, repo, work, _, personal := providerTaskDraftFixture(t)
+	ctx := t.Context()
+	cfg, err := repo.GetByID(ctx, work)
+	require.NoError(t, err)
+	require.NoError(t, repo.SaveProviderCatalog(ctx, cfg.ProviderConnectionID, []models.DiscoveredModel{{ID: cfg.Model, Visible: true}}, "live"))
+	e.POST("/test/discovery", func(c echo.Context) error {
+		if err := repo.SaveProviderCatalog(ctx, cfg.ProviderConnectionID, []models.DiscoveredModel{{ID: "replacement", Visible: true}}, "live"); err != nil {
+			return err
+		}
+		h.broadcastProviderCatalog()
+		return c.NoContent(http.StatusNoContent)
+	})
+	e.POST("/test/delete", func(c echo.Context) error {
+		if err := repo.DeleteProviderConnection(ctx, cfg.ProviderConnectionID); err != nil {
+			return err
+		}
+		h.broadcastProviderCatalog()
+		return c.NoContent(http.StatusNoContent)
+	})
+	runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
+ const p=document.getElementById('task-thread-form-agent-select');
+ await wait(()=>p?._ovModelState && !p.disabled);
+ const send=p.form.querySelector('[id$="-primary-action"] button[type="submit"]');
+ const work='`+work+`',personal='`+personal+`';
+ const choose=value=>{window._setChatCustomSelectValue(p,value);p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}))};
+ const saved=new Promise(done=>document.addEventListener('openvibely:task-catalog',e=>{if(e.detail.selected===work)done()}));
+ choose(work);await saved;
+ const label=p.querySelector('.chat-custom-select-label').textContent;
+ const disabled=new MutationObserver(()=>{disabled.changed=true});
+ disabled.observe(send,{attributes:true,attributeFilter:['disabled']});
+ assert((await fetch('/test/discovery',{method:'POST'})).ok,'discovery failed');
+ const option=()=>p.parentElement.querySelector('li[data-value="'+work+'"]');
+ await wait(()=>p._ovModelState.catalogError || option()?.dataset.pickerHidden==='true');
+ disabled.disconnect();
+ assert(!disabled.changed && !send.disabled && !p._ovModelState.catalogError,'discovery blocked Send');
+ assert(p.form.elements.agent_id.value===work && p.querySelector('.chat-custom-select-label').textContent===label,'changed provider account or label');
+ assert(!document.querySelector('#task-property-picker [data-options="agent_id"] [data-value="'+work+'"]'),'hidden account offered in Details');
+ const child=document.querySelector('#task-chain-panel select[name=chain_child_agent_id]');
+ assert(child && ![...child.options].some(o=>o.value===work),'hidden account offered for child task');
+ assert((await fetch('/test/delete',{method:'POST'})).ok,'delete failed');
+ await wait(()=>p._ovModelState.catalogError && send.disabled);
+ assert(!option() && p.form.elements.agent_id.value===work,'silently replaced deleted model');
+ choose(personal);
+ assert(!send.disabled && !p._ovModelState.catalogError,'replacement did not unlock Send');
+ assert(!performance.getEntriesByType('resource').some(e=>/model_options=1|conversation\/model-options/.test(e.name)),'unexpected catalog GET');`)
+}
