@@ -90,7 +90,11 @@ func (h *Handler) ConversationModelSettings(c echo.Context) error {
 		}
 	}
 	if result.NoContent && req.remembers() {
-		h.notifyTaskPreferences(ctx, server)
+		key := ""
+		if result.AgentID != "" {
+			key = result.AgentID + ":" + result.Model
+		}
+		h.notifyTaskPreferences(ctx, server, key, req.RememberModel, req.RememberEffort || req.RememberModel, req.RememberTier)
 	}
 	if result.NoContent {
 		return c.NoContent(http.StatusNoContent)

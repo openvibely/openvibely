@@ -166,6 +166,14 @@ func TestTaskModelPreferenceOrderInChrome(t *testing.T) {
  };
  const select=(p,value)=>{window._setChatCustomSelectValue(p,value);p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}))};
  select(picker,'`+a.ID+`');await wait(()=>!!release);
+ // A second client edits only B's reasoning while the first POST is still in transit.
+ const pushed=new Promise(done=>document.addEventListener('openvibely:task-catalog',function watch({detail}){
+   if (!detail.html) {document.removeEventListener('openvibely:task-catalog',watch);done(detail);}
+ }));
+ const task_model={server:'local',agent_id:'`+b.ID+`',model_key:'`+b.ID+`:`+b.Model+`',update:'effort',reasoning_effort:'high'};
+ const response=await original('/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_model})});
+ assert(response.ok,'second client save failed');
+ assert((await pushed).selected==='default','reasoning changed the saved model');
  await htmx.ajax('GET','/tasks/new?project_id=default',{target:'#main-content',swap:'innerHTML'});
  const next=document.getElementById('task-thread-form-agent-select');await wait(()=>next!==picker&&next?._ovModelState&&!next.disabled);
  assert(next.dataset.currentValue==='`+a.ID+`','pending choice missing');
@@ -298,6 +306,21 @@ func TestTaskModelPreferenceReopenDoesNotRetryInChrome(t *testing.T) {
 	}
 }
 
+func TestTaskModelPreferenceCombinedFields(t *testing.T) {
+	var h Handler
+	ctx := t.Context()
+	updates, stop := h.taskPreferences.watch(ctx, "")
+	defer stop()
+	h.notifyTaskPreferences(ctx, "", "a:gpt", false, true, false)
+	h.notifyTaskPreferences(ctx, "", "b:claude", true, false, true)
+	h.notifyTaskPreferences(ctx, "other", "c:gpt", false, false, true)
+	require.Len(t, updates, 1)
+	require.Equal(t, taskPreferenceChanges{"effort:a:gpt": true, "model": true, "tier:b:claude": true}, <-updates)
+	h.notifyTaskPreferences(ctx, "", "a:gpt", false, false, true)
+	require.Len(t, updates, 1)
+	require.Equal(t, taskPreferenceChanges{"tier:a:gpt": true}, <-updates)
+}
+
 func TestTaskModelPreferenceLiveCatalog(t *testing.T) {
 	tc, srv := liveTestServer(t)
 	h := tc.handler
@@ -324,10 +347,11 @@ func TestTaskModelPreferenceLiveCatalog(t *testing.T) {
 	ctx := t.Context()
 	values := conversationModelRequest{AgentID: a.ID, Effort: "high", Tier: "priority", RememberModel: true, RememberTier: true}.taskPreferences("", a.ID, a.Model)
 	require.NoError(t, h.settingsRepo.SetMany(ctx, values))
-	h.notifyTaskPreferences(ctx, "")
+	h.notifyTaskPreferences(ctx, "", a.ID+":"+a.Model, true, true, true)
 	for _, c := range []*liveTestClient{one, two} {
 		data := snapshot(c)
 		require.NotContains(t, data, "html")
+		require.Equal(t, map[string]any{"model": true, "effort:" + a.ID + ":" + a.Model: true, "tier:" + a.ID + ":" + a.Model: true}, data["changed"])
 		require.Equal(t, a.ID, data["selected"])
 		require.Contains(t, data["options"], "high")
 		require.Contains(t, data["options"], "priority")
