@@ -175,6 +175,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 		data-project-id={ task.ProjectID }
         data-thread-api-base={ threadAPIBase(ctx, task) }
 		data-thread-project-id={ threadProjectID(ctx) }
+        data-thread-instance-id={ threadSurface(ctx).InstanceID }
 		data-task-id={ task.ID }
 		data-task-status={ string(task.Status) }
 		data-task-category={ string(task.Category) }
@@ -388,29 +389,13 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 					).filter(function(id) { return id !== ''; }).join(',');
 				};
 
-                // Match the server’s FNV-1a hash for locally streamed UTF-8 text.
-                function taskOutputHash(text) {
-                    var hash = 14695981039346656037n;
-                    for (var byte of new TextEncoder().encode(text)) {
-                        hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 1099511628211n);
-                    }
-                    return hash.toString(16);
-                }
-                function taskStreamMatches(pair, state) {
-                    if (pair.dataset.execStatus !== state.expectedStatus || !state.outputHash) return false;
-                    var output = pair.querySelector('[data-raw-content]')?.dataset.rawContent || '';
-                    if (taskOutputHash(output) !== state.outputHash) return false;
-                    if (state.expectedStatus !== 'failed') return true;
-                    var error = pair.querySelector('[data-terminal-error]')?.textContent || '';
-                    return (error ? taskOutputHash(error) : '') === (state.errorHash || '');
-                }
                 window.applyTaskTranscriptState = function(view, state, expectedID) {
                     if (!state) return false;
                     // Check the completed stream before metadata or history differences
                     // can trigger recovery. Keep the marker across deferred requests.
                     var expected = expectedID && document.getElementById('chat-execution-' + expectedID);
                     var terminal = expected && view.contains(expected) && expected.hasAttribute('hx-preserve');
-                    if (terminal && !taskStreamMatches(expected, state)) {
+                    if (terminal && !window.openVibelyLive.streamMatches(expected, state)) {
                         expected.dataset.repairOutput = 'true';
                         return false;
                     }
@@ -423,7 +408,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
                     for (var i = 0; i < state.pairs.length; i++) {
                         var pair = pairs[offset + i];
                         if (pair.dataset.executionRevision === state.pairs[i]) continue;
-                        if (pair !== expected || (!terminal && !taskStreamMatches(pair, state))) return false;
+                        if (pair !== expected || (!terminal && !window.openVibelyLive.streamMatches(pair, state))) return false;
                     }
                     state.pairs.forEach((revision, index) => pairs[offset + index].dataset.executionRevision = revision);
                     view.dataset.threadRevision = state.revision;
@@ -839,10 +824,13 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 templ TaskThreadLiveEventsScript(taskID string) {
 	@templ.Raw("<script>" + templateui.HTTPClientJS + "</script>")
  <script type="text/javascript">
- // Custom page threads have their own authorized surface. Never route them
- // through the ordinary task subscription.
+ // Page snapshots require a server that resolves the owning page first.
+ function supportsThreadSnapshots(view) {
+  return view && window.openVibelyLive?.taskSnapshot && (!view.dataset.threadProjectId ||
+   (view.dataset.threadInstanceId && window.openVibelyLive.chatSnapshots));
+ }
  window.taskThreadSnapshot = function(view, mode, options, signal) {
-  if (!view || !window.openVibelyLive?.taskSnapshot || view.dataset.threadProjectId) return null;
+  if (!supportsThreadSnapshots(view)) return null;
   return window.openVibelyLive.taskSnapshot(view, mode, options, signal);
  };
  window.applyTaskThreadSnapshot = function(target, html, style) {
@@ -1274,7 +1262,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							var owner = currentTaskThreadView();
                             var existing = document.querySelector('[data-exec-id="' + data.exec_id + '"]');
                             if (existing && owner._startedExecution === data.exec_id) return;
-                            if (existing && (!window.openVibelyLive?.taskSnapshot || owner.dataset.threadProjectId)) {
+                            if (existing && !supportsThreadSnapshots(owner)) {
 								delete pendingFragmentExecs[data.exec_id];
 								if (window._initThreadStreaming) window._initThreadStreaming();
 								refreshThreadComposerAction();

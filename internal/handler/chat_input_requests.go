@@ -395,17 +395,9 @@ func (h *Handler) ChatInputRequests(c echo.Context) error {
 		return err
 	}
 	if executionID := strings.TrimSpace(c.QueryParam("execution_id")); executionID != "" {
-		records, err := h.chatInputRequestRepo.ListByExecutions(c.Request().Context(), projectID, []string{executionID})
+		items, err := h.executionInputRequestEvents(c.Request().Context(), projectID, executionID)
 		if err != nil {
 			return err
-		}
-		var items []*events.ChatInputRequestEvent
-		for _, record := range records {
-			request, err := chatInputRequestFromRecord(record)
-			if err != nil {
-				return err
-			}
-			items = append(items, chatInputRequestForEvent(request))
 		}
 		return render(c, http.StatusOK, pages.ChatInputRequestCards(items))
 	}
@@ -414,6 +406,22 @@ func (h *Handler) ChatInputRequests(c echo.Context) error {
 		return err
 	}
 	return render(c, http.StatusOK, pages.ChatInputRequestCards(items))
+}
+
+func (h *Handler) executionInputRequestEvents(ctx context.Context, projectID, executionID string) ([]*events.ChatInputRequestEvent, error) {
+	records, err := h.chatInputRequestRepo.ListByExecutions(ctx, projectID, []string{executionID})
+	if err != nil {
+		return nil, err
+	}
+	var items []*events.ChatInputRequestEvent
+	for _, record := range records {
+		request, err := chatInputRequestFromRecord(record)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, chatInputRequestForEvent(request))
+	}
+	return items, nil
 }
 
 func (h *Handler) chatInputRequestEvents(ctx context.Context, projectID string) ([]*events.ChatInputRequestEvent, error) {

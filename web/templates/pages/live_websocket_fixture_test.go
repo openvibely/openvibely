@@ -49,7 +49,11 @@ func serveBrowserLiveSnapshots(w http.ResponseWriter, r *http.Request, events <-
 			}
 		}
 	}()
-	if wsjson.Write(ctx, conn, map[string]any{"event": "ready"}) != nil {
+	ready := map[string]any{"event": "ready"}
+	if snapshot != nil {
+		ready["data"] = map[string]string{"chat_snapshots": "1"}
+	}
+	if wsjson.Write(ctx, conn, ready) != nil {
 		return
 	}
 	liveIDs := make(map[string]bool)

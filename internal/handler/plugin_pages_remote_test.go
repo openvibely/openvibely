@@ -189,6 +189,13 @@ func TestRemotePluginPageOwnerIsolation(t *testing.T) {
 	require.Contains(t, rec.Body.String(), analyzed.Result.ExecID)
 	require.NoError(t, owner.execRepo.Complete(context.Background(), started.ExecID, models.ExecCompleted, "Remote answer", "", 0, 0))
 	require.NoError(t, owner.taskRepo.UpdateStatus(context.Background(), started.TaskID, models.StatusCompleted))
+	for _, mode := range []string{"thread", "execution", "composer", "revision", "queue", "questions"} {
+		snap, err := h.readTaskSnapshot(models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID}), liveCommand{ProjectID: project, InstanceID: instance, TaskID: remoteid.Prefix(sid) + started.TaskID, ExecID: analyzed.Result.ExecID, Mode: mode})
+		require.NoError(t, err, mode)
+		if mode == "thread" {
+			require.Contains(t, snap.HTML, "Remote answer")
+		}
+	}
 	for _, mode := range []string{"index", "window", "preview"} {
 		rec = promptNavigationResponse(t, h, models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID}), liveCommand{ProjectID: project, InstanceID: instance, Mode: mode, Anchor: func() string {
 			if mode == "index" {
