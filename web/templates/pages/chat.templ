@@ -1182,6 +1182,8 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						var current = () => root.isConnected && root.dataset.projectId === pid && root.contains(messages) &&
 							generation === window._chatRevisionSyncGeneration;
 						var button = root.querySelector('#chat-form-primary-action');
+						// A new start owns the bundled action. Ignore any previous turn's pending Send.
+						if (button && expectedID && (mode === 'execution' || mode === 'thread')) delete button._chatActionRequest;
 						var options = {limit: Number(messages.dataset.windowLimit), exec_id: expectedID || ''};
 						var live = window.openVibelyLive;
 						if (mode !== 'thread') {

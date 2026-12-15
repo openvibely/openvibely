@@ -19,16 +19,20 @@ import (
 
 func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, tc := range []struct{ path, historyStart string }{
+	for _, tc := range []struct{ path, scenario string }{
 		{"/chat", ""}, {"/plugin-pages/example", ""}, {"/tasks/page-task", ""},
+		{"/chat", "send-first"}, {"/chat", "stop-first"}, {"/chat", "quick-finish"},
 		{"/chat", "scroll"}, {"/chat", "plain"}, {"/chat", "attachment"}, {"/plugin-pages/example", "plain"}, {"/tasks/page-task", "plain"},
 	} {
 		path := tc.path
 		name := path[1:]
-		if tc.historyStart != "" {
-			name += "-history-" + tc.historyStart
+		consecutive := tc.scenario == "send-first" || tc.scenario == "stop-first" || tc.scenario == "quick-finish"
+		if consecutive {
+			name += "-" + tc.scenario
+		} else if tc.scenario != "" {
+			name += "-history-" + tc.scenario
 		}
-		scroll := tc.historyStart == "scroll"
+		scroll := tc.scenario == "scroll"
 		page, thread := path == "/plugin-pages/example", path != "/chat"
 		t.Run(name, func(t *testing.T) {
 			project := models.Project{ID: "chat-project", Name: "Chat test"}
@@ -44,7 +48,7 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 			}
 			events := make(chan string, 4)
 			var threads, questions, queues, actions, starts, revisions atomic.Int32
-			var mounted, started, waiting, missed, plain atomic.Bool
+			var mounted, started, waiting, missed, plain, finished atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
@@ -63,6 +67,12 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 						current := *task
 						history := runs
 						turn := ""
+						if consecutive && plain.Load() {
+							history = append(history, models.Execution{ID: "new-turn", TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Live followup", Output: "Done", IsFollowup: true, StartedAt: runs[0].StartedAt.Add(time.Second)})
+							if finished.Load() {
+								history = append(history, models.Execution{ID: "plain-turn", TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Live followup", Output: "Done", IsFollowup: true, StartedAt: runs[0].StartedAt.Add(2 * time.Second)})
+							}
+						}
 						if missed.Load() {
 							history = append(history, models.Execution{ID: "missed-turn", TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Missed message", Output: "Missed reply", StartedAt: runs[0].StartedAt.Add(time.Second)})
 						}
@@ -217,11 +227,11 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 					}
 					return
 				}
-				if page && tc.historyStart != "" {
+				if page && tc.scenario != "" {
 					b.evaluate(`document.querySelector('[data-page-chat-toggle]').click();'ok'`)
 					b.waitFor("visible side chat", `String(document.querySelector('#task-thread-messages').clientHeight>0)`, "true")
 				}
-				if tc.historyStart != "" {
+				if tc.scenario != "" && !consecutive {
 					// Hold the real bundled response until prompt navigation has replaced the visible rows.
 					b.evaluate(`window.viewport=document.querySelector('#chat-messages,#task-thread-messages');
                         const live=window.openVibelyLive, snapshot=live.taskSnapshot, navigate=live.promptNavigation;
@@ -239,7 +249,7 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 					switch {
 					case thread:
 						events <- `{"type":"task_thread_execution_started","project_id":"chat-project","task_id":"page-task","exec_id":"new-turn"}`
-					case tc.historyStart == "attachment":
+					case tc.scenario == "attachment":
 						events <- `{"type":"chat_new_message","project_id":"chat-project","exec_id":"new-turn","has_attachments":true}`
 					default:
 						events <- `{"type":"chat_new_message","project_id":"chat-project","exec_id":"new-turn","message":"Live followup"}`
@@ -255,7 +265,7 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 					}
 					return
 				}
-				if !thread {
+				if !thread && !consecutive {
 					// A remote turn is never mounted while the reader is in prompt history.
 					b.evaluate(`window.historyView=document.getElementById('chat-messages'); historyView.dataset.promptHistory='';
 						window.historyPair=document.getElementById('chat-execution-recovered');
@@ -295,6 +305,55 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 				}
 				if thread && threads.Load() != 1 {
 					t.Error("thread start reloaded transcript")
+				}
+
+				if consecutive {
+					// Hold the previous Send and the next bundled Stop independently.
+					b.evaluate(`(() => {
+                        const live = window.openVibelyLive, snapshot = live.taskSnapshot;
+                        live.taskSnapshot = async (...args) => {
+                            const result = await snapshot(...args);
+                            if (args[1] === 'composer' && !window.releaseSend) await new Promise(resolve => window.releaseSend = resolve);
+                            if (args[1] === 'execution') await new Promise(resolve => window.releaseStop = resolve);
+                            return result;
+                        };
+                    })(); 'ready'`)
+					started.Store(false)
+					plain.Store(true)
+					events <- `{"type":"chat_response_done","project_id":"chat-project","exec_id":"new-turn","status":"completed","completed_output":"Done"}`
+					b.waitFor("first Send held", `String(!!window.releaseSend)`, "true")
+					started.Store(true)
+					events <- `{"type":"chat_new_message","project_id":"chat-project","exec_id":"plain-turn","message":"Live followup"}`
+					b.waitFor("next Stop held", `String(!!window.releaseStop)`, "true")
+					switch tc.scenario {
+					case "send-first":
+						b.evaluate(`releaseSend(); 'ready'`)
+						b.evaluate(`releaseStop(); 'ready'`)
+					case "stop-first":
+						b.evaluate(`releaseStop(); 'ready'`)
+						b.evaluate(`releaseSend(); 'ready'`)
+					case "quick-finish":
+						finished.Store(true)
+						started.Store(false)
+						events <- `{"type":"chat_response_done","project_id":"chat-project","exec_id":"plain-turn","status":"completed","completed_output":"Done"}`
+						b.waitFor("second completion", `String(!!document.querySelector('#chat-form-primary-action[data-composer-running="false"]'))`, "true")
+						b.evaluate(`releaseSend(); releaseStop(); 'ready'`)
+					}
+					b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('ready'))))`)
+					want, completions := "plain-turn", int32(1)
+					if tc.scenario == "quick-finish" {
+						want, completions = "", 2
+					}
+					if starts.Load() != 1 || actions.Load()-beforeActions != completions {
+						t.Errorf("got %d bundled starts and %d separate buttons, want 1 and %d", starts.Load(), actions.Load()-beforeActions, completions)
+					}
+					if got := b.evaluate(`document.getElementById('chat-form-primary-action').dataset.activeTurnId`); got != want {
+						t.Errorf("active turn = %q, want %q", got, want)
+					}
+					if got := b.evaluate(`String(savedDraft.isConnected && savedDraft.value==='retain me' && document.querySelectorAll('#chat-execution-plain-turn').length===1)`); got != "true" {
+						t.Error("lost draft or new message")
+					}
+					return
 				}
 
 				// The active turn stays mounted during both outages. No question event is replayed.
