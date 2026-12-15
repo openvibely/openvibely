@@ -51,7 +51,7 @@ func serveBrowserLiveSnapshots(w http.ResponseWriter, r *http.Request, events <-
 	}()
 	ready := map[string]any{"event": "ready"}
 	if snapshot != nil {
-		ready["data"] = map[string]string{"chat_snapshots": "1"}
+		ready["data"] = map[string]string{"chat_snapshots": "1", "task_questions": "1"}
 	}
 	if wsjson.Write(ctx, conn, ready) != nil {
 		return

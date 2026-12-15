@@ -83,3 +83,28 @@ func TestLiveWebSocketPageChatSnapshots(t *testing.T) {
 	_, err = env.h.readTaskSnapshot(ctx, cmd)
 	require.ErrorIs(t, err, authz.ErrDenied)
 }
+
+func TestLiveWebSocketTaskQuestions(t *testing.T) {
+	tc, server := liveTestServer(t)
+	task := tc.CreateTask("default").Build()
+	other := tc.CreateTask("default").WithTitle("Other").Build()
+	agent, err := tc.llmConfigRepo.GetDefault(t.Context())
+	require.NoError(t, err)
+	exec := tc.CreateExecution(task.ID, agent.ID).Build()
+	question, err := tc.handler.chatInputRequests.create(task.ProjectID, exec.ID, []chatInputRequestQuestion{{
+		ID: "continue", Question: "Continue?", Options: []chatInputRequestOption{{Label: "Yes", Description: "Continue"}, {Label: "No", Description: "Stop"}},
+	}})
+	require.NoError(t, err)
+	require.NoError(t, tc.handler.persistChatInputRequest(t.Context(), question))
+	client := dialLive(t, server.URL)
+	cmd := liveCommand{Op: "task_snapshot", ID: "allowed", Mode: "questions", ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID}
+	client.send(t, cmd)
+	require.Contains(t, client.next(t, cmd.ID, "done").Data.(map[string]any)["html"], question.ID)
+	require.NoError(t, tc.handler.persistChatInputRequestResolution(t.Context(), question.ID, task.ProjectID, nil))
+	cmd.ID = "resolved"
+	client.send(t, cmd)
+	require.Empty(t, client.next(t, cmd.ID, "done").Data.(map[string]any)["html"])
+	cmd.ID, cmd.TaskID = "other", other.ID
+	client.send(t, cmd)
+	require.Equal(t, "access blocked", client.next(t, cmd.ID, "error").Data)
+}

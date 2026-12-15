@@ -516,6 +516,7 @@
             try { frame = JSON.parse(event.data); } catch (_) { ws.close(); return; }
             if (frame.event === 'ready') {
                 window.openVibelyLive.chatSnapshots = frame.data?.chat_snapshots === '1';
+                window.openVibelyLive.taskQuestions = frame.data?.task_questions === '1';
                 // Catch changes between the initial render and connection, or while offline.
                 providerCatalogChanged(frame.data?.provider_catalog_revision || '', true);
                 attempt.success();
