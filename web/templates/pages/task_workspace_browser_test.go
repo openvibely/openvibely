@@ -1378,7 +1378,8 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "live-project", Name: "Live"}
 	started := time.Now().Add(-10 * time.Second)
-	var finished, followup, failNext atomic.Bool
+	var finished, followup, failNext, modelChanged atomic.Bool
+	choices := []models.LLMConfig{{ID: "model-a", Name: "Model A"}, {ID: "model-b", Name: "Model B"}}
 	var snapshots, connections, priority atomic.Int32
 	priority.Store(2)
 	events := make(chan string, 10)
@@ -1387,6 +1388,7 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 			return
 		}
 		task := &models.Task{ID: "live-task", ProjectID: project.ID, Title: "Live task", Status: models.StatusRunning, Category: models.CategoryActive, Priority: int(priority.Load())}
+		task.AgentID = &choices[0].ID
 		metrics := models.TaskExecutionMetrics{LatestStartedAt: &started}
 		if finished.Load() {
 			task.Status = models.StatusCompleted
@@ -1402,6 +1404,9 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 				}
 				var body bytes.Buffer
 				current := *task
+				if modelChanged.Load() {
+					current.AgentID = &choices[1].ID
+				}
 				if finished.Load() {
 					current.Status = models.StatusCompleted
 				}
@@ -1439,8 +1444,8 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 			}, func(text string) bool { return text == "disconnect" })
 			return
 		case "/tasks/live-task":
-			thread := components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
-			c = TaskDetailPage([]models.Project{project}, task, nil, &metrics, nil, nil, nil, nil, "details", nil, thread)
+			thread := components.TaskThreadView(task, nil, choices, nil, nil, nil, false, 30)
+			c = TaskDetailPage([]models.Project{project}, task, nil, &metrics, nil, choices, nil, nil, "details", nil, thread)
 		case "/tasks/live-task/changes/summary":
 			fmt.Fprintf(w, `{"status":%q}`, task.Status)
 			return
@@ -1475,7 +1480,7 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 		b.evaluate(`document.querySelector('[data-detail-property="priority"]').click();'open'`)
 		b.waitFor("property picker", `String(document.querySelector('#task-property-picker').matches(':popover-open'))`, "true")
 		priority.Store(4)
-		events <- `{"type":"task_state","scope":"live-project","sequence":1,"snapshot":true,"tasks":{"live-task":{"project_id":"live-project","priority":4,"title":"Live task","category":"active","status":"running","status_label":"Running"}}}`
+		events <- `{"type":"task_state","scope":"live-project","sequence":1,"snapshot":true,"tasks":{"live-task":{"project_id":"live-project","priority":4,"model_id":"model-a","model":"Model A","title":"Live task","category":"active","status":"running","status_label":"Running"}}}`
 		b.waitFor("received remote priority", `String(window.openVibelyTasks.tasks.get('live-task')?.priority)`, "4")
 		time.Sleep(150 * time.Millisecond)
 		if got := b.evaluate(`document.querySelector('[data-detail-property="priority"]').dataset.value`); got != "2" {
@@ -1483,6 +1488,20 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 		}
 		b.evaluate(`document.querySelector('#task-property-picker').hidePopover();'close'`)
 		b.waitFor("live priority", `document.querySelector('[data-detail-property="priority"]').dataset.value`, "4")
+		// The preserved composer must submit the incoming model without replaying a local picker save.
+		const submittedModel = `new FormData(document.querySelector('#task-thread-form')).get('agent_id')`
+		b.waitFor("original model", submittedModel, "model-a")
+		b.evaluate(`window.modelRequests=performance.getEntriesByType('resource').filter(r=>r.name.includes('/conversation/model-settings')).length; 'ready'`)
+		modelChanged.Store(true)
+		events <- `{"type":"task_state","scope":"live-project","sequence":2,"tasks":{"live-task":{"project_id":"live-project","priority":4,"model_id":"model-b","model":"Model B","title":"Live task","category":"active","status":"running","status_label":"Running"}}}`
+		b.waitFor("model in conversation", `document.querySelector('#task-thread-view').dataset.taskAgent`, "model-b")
+		b.waitFor("model in inspector", `document.querySelector('[data-detail-property="agent_id"]').dataset.value`, "model-b")
+		b.waitFor("visible model", `document.querySelector('#task-thread-form-agent-select .chat-custom-select-label').textContent.trim()`, "Model B")
+		b.waitFor("model submitted with draft", submittedModel, "model-b")
+		b.waitFor("draft preserved on model change", `String(document.querySelector('#task-message-input')===window.savedDraft && window.savedDraft.value==='retain me')`, "true")
+		if got := b.evaluate(`String(performance.getEntriesByType('resource').filter(r=>r.name.includes('/conversation/model-settings')).length-window.modelRequests)`); got != "0" {
+			t.Fatalf("remote model change triggered %s settings requests", got)
+		}
 		events <- `{"type":"task_thread_input_queued","task_id":"live-task","project_id":"live-project","pending_input_id":"edited","message":"Original queue"}`
 		b.waitFor("initial pending input", `String(document.querySelector('#pending-thread-inputs')?.textContent.includes('Original queue'))`, "true")
 		events <- `{"type":"task_thread_input_edited","message":"Updated queue","task_id":"live-task","project_id":"live-project","pending_input_id":"edited"}`

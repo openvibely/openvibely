@@ -374,7 +374,14 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
    apply('category', task.category, task.category);
    apply('priority', task.priority, ['', 'Low', 'Normal', 'High', 'Urgent'][task.priority] || 'Normal');
-   apply('agent_id', task.model_id || '', !task.model_id ? 'Auto' : task.model_id === 'default' ? 'Default' : task.model || 'Unknown model');
+   var model = task.model_id || '';
+   var modelLabel = !model ? 'Auto' : model === 'default' ? 'Default' : task.model || 'Unknown model';
+   var modelRow = metrics.querySelector('[data-detail-property="agent_id"]');
+   if (modelRow && modelRow.dataset.value !== model) {
+    var selector = root.querySelector('#task-thread-form-agent-select');
+    if (selector) window.ovModelPicker?.applyTaskModel(selector, model || 'auto', modelLabel);
+   }
+   apply('agent_id', model, modelLabel);
    apply('agent_definition_id', task.agent_id || '', task.agent_id ? task.agent || 'Unknown agent' : 'No agent');
    metrics.dataset.tagLabel = task.tag || '';
    updateTagRow(task.tag_value || task.tag || '', task.tag || 'No tag', task.tag_class || 'badge-primary');

@@ -397,7 +397,10 @@ func TestBrowserFunctional_TaskModelPickerPersistence(t *testing.T) {
  trigger.style.transform='scale(0.95)';trigger.click();
  const openedLeft=panel.getBoundingClientRect().left;
  trigger.style.transform='';
- choose('b');await trigger._ovModelState.ready;assert(effort.value==='low'&&stored.b==='low','restore other model effort');
+ choose('b');
+ window.ovModelPicker.applyTaskModel(trigger, 'a', 'First');
+ assert(trigger.dataset.currentValue==='b' && document.querySelector('[name=agent_id]').value==='b','remote update preserves pending local model selection');
+ await trigger._ovModelState.ready;assert(effort.value==='low'&&stored.b==='low','restore other model effort');
  assert(Math.abs(panel.getBoundingClientRect().left-openedLeft)<0.5,'model selection keeps menu horizontally anchored after button press');
  choose('a');choose('b');await trigger._ovModelState.ready;await wait(100);
  assert(trigger.dataset.currentValue==='b'&&effort.value==='low'&&posts.at(-1)==='b','ignore stale model lookup');
