@@ -406,6 +406,14 @@
     };
   }
 
+  function applyRememberedSettings(btn, m, scope) {
+    const s = state(btn), id = key(m), saved = remembered(scope, m);
+    const draft = btn.closest('#task-detail-content[data-task-id=""]');
+    const overrides = draft?._modelOverrides?.[id];
+    s.efforts[id] = overrides?.effort ?? saved.effort;
+    s.tiers[id] = overrides?.tier ?? saved.tier;
+  }
+
   function taskChange(btn, kind) {
     const project = modelProject(btn), m = current(btn);
     if (!btn.hasAttribute('data-remember-task-model') || !project || !m) return;
@@ -515,9 +523,7 @@
     const m = draft._explicitModel ? current(btn) :
       all.find(item => item.id === selected && !item.hidden) || all.find(item => item.id === 'default');
     if (!m) return;
-    const s = state(btn), saved = remembered(scope, m);
-    if (!draft._explicitEffort) s.efforts[key(m)] = saved.effort;
-    if (!draft._explicitTier) s.tiers[key(m)] = saved.tier;
+    applyRememberedSettings(btn, m, scope);
     if (!draft._explicitModel) scope.label = m.displayName;
     window._setChatCustomSelectValue(btn, m.id);
     btn.form.querySelector('[name="agent_id"]').value = m.id;
@@ -561,15 +567,30 @@
     s.pending = job ? job.promise : s.pending.catch(() => {}).then(request);
     if (s.flushOnReady && change) flushTaskChanges(change.scope);
     s.flushOnReady = false;
+    return observeSave(btn, job, body);
+  }
+  // A replacement picker must observe both outcomes of the in-flight save.
+  function observeSave(btn, job, body) {
+    const s = state(btn);
     const saved = s.pending;
+    if (job) {
+      job.user ??= preferenceUser();
+      job.previous ??= {
+        previous_agent_id: btn.dataset.savedAgent || 'auto',
+        previous_effort: btn.dataset.savedEffort || '',
+        previous_tier: btn.dataset.savedTier || '',
+      };
+    }
     saved.then(
       () => {
         if (s.pending !== saved) return;
         s.error = "";
         s.permissionError = false;
         s.failedSave = false;
+        s.failedJob = null;
         if (job) {
-          btn.dataset.savedAgent = body.get('agent_id');
+          const id = body.get('agent_id');
+          btn.dataset.savedAgent = options(btn).find(m => m.id === id)?.effectiveID || id;
           btn.dataset.savedEffort = body.get('reasoning_effort');
           btn.dataset.savedTier = body.get('service_tier');
         }
@@ -585,7 +606,7 @@
         s.error = err.message;
         s.permissionError = !!err.toastOnly;
         s.failedSave = true;
-        s.retryKinds = ['model','effort','tier'].filter(k => job?.[k]);
+        s.failedJob = job;
         if (active === btn) {
           status.textContent = inlineSettingsError(s);
           renderEffort();
@@ -593,6 +614,18 @@
       },
     );
     return s.pending;
+  }
+  function retryTaskSave(btn) {
+    const s = state(btn), job = s.failedJob;
+    const body = new URLSearchParams(job.body);
+    for (const [name, value] of Object.entries(job.previous)) body.set(name, value);
+    const scope = taskScope(modelProject(btn));
+    // Retry the original request without registering another manual choice.
+    s.pending = scope.tail.then(() => writeSettings(job.endpoint, {
+      headers: {'X-Preference-User-ID': job.user}, body, keepalive: true,
+    }, 'Could not save model settings. Try again.'));
+    scope.tail = s.pending.catch(() => {});
+    return observeSave(btn, job, body);
   }
   async function load(btn, initial = false) {
     const s = state(btn),
@@ -609,7 +642,8 @@
       const scope = taskChoices.get(cacheKey(modelProject(btn)));
       const queued = scope?.jobs.get(endpoint);
       if (initial && btn.hasAttribute('data-remember-task-model') && btn.hasAttribute('data-saved-agent')) {
-        const body = (queued || scope?.saving.get(endpoint))?.body;
+        const job = queued || scope?.saving.get(endpoint);
+        const body = job?.body;
         const id = body?.get('agent_id') ?? (btn.dataset.savedAgent || 'auto');
         const selected = options(btn).find(item => item.id === id);
         if (selected) {
@@ -618,7 +652,10 @@
           s.efforts[key(selected)] = body?.get('reasoning_effort') ?? btn.dataset.savedEffort;
           s.tiers[key(selected)] = body?.get('service_tier') ?? btn.dataset.savedTier;
           s.initialLoad = false;
-          if (body) s.pending = (queued || scope.saving.get(endpoint)).promise;
+          if (body) {
+            s.pending = job.promise;
+            observeSave(btn, job, body);
+          }
           return;
         }
       }
@@ -659,6 +696,11 @@
       // A send started before another model was selected still needs this
       // result, even though the stale lookup must not update the current UI.
       if (token !== s.loadToken) return { effort, tier, modelID: m.id };
+      if (initial && btn.hasAttribute('data-remember-task-model')) {
+        btn.dataset.savedAgent = m.effectiveID || m.id;
+        btn.dataset.savedEffort = effort;
+        btn.dataset.savedTier = tier;
+      }
       s.initialLoad = false;
       s.efforts[key(m)] = effort;
       s.tiers[key(m)] = tier;
@@ -1511,7 +1553,7 @@
     const s = state(btn);
     if (s.error) {
       s.ready = s.failedSave
-        ? Promise.all((s.retryKinds?.length ? s.retryKinds : [null]).map(kind => save(btn, kind))).catch(() => {})
+        ? (s.failedJob ? retryTaskSave(btn) : save(btn)).catch(() => {})
         : s.selectionPending
           ? loadSelection(btn)
           : load(btn);
@@ -1519,13 +1561,10 @@
   }
   window.ovModelPicker = {
     applyTaskPreference, pendingTaskModel, endTaskLoading,
-    restoreDraftSettings(btn, saved) {
+    restoreDraftSettings(btn) {
       const m = current(btn);
       if (!m) return;
-      const s = state(btn), id = key(m);
-      const inherited = remembered(watchTaskCatalog(btn), m);
-      s.efforts[id] = saved.modelKey === id && 'effort' in saved ? saved.effort : inherited.effort;
-      s.tiers[id] = saved.modelKey === id && 'tier' in saved ? saved.tier : inherited.tier;
+      applyRememberedSettings(btn, m, watchTaskCatalog(btn));
       sync(btn);
     },
     preferencesReady(btn) {
@@ -1607,9 +1646,7 @@
       sync(btn);
       if (btn.hasAttribute('data-remember-task-model')) watchTaskCatalog(btn);
       if (manual && btn.hasAttribute('data-remember-task-model') && current(btn)) {
-        const m = current(btn), saved = remembered(taskScope(modelProject(btn)), m);
-        s.efforts[key(m)] = saved.effort;
-        s.tiers[key(m)] = saved.tier;
+        applyRememberedSettings(btn, current(btn), taskScope(modelProject(btn)));
         s.ready = save(btn, 'model').catch(() => {});
       } else if (settingsEndpoint(btn)) {
         s.selectionPending = btn.dataset.currentValue;
@@ -1783,6 +1820,17 @@
   document.addEventListener("htmx:beforeCleanupElement", (e) => {
     if (active && e.detail?.elt?.contains(active)) close(false);
   });
+  // Only the matching successful message can clear the failed picker write.
+  document.addEventListener('htmx:afterRequest', ({detail}) => {
+    const pending = detail?.requestConfig?.triggeringEvent?._chatSubmissionPayload?.recoverModelSave;
+    if (!pending || !detail.successful || detail.xhr?.getResponseHeader('X-Task-Model-Save-Failed') === '1') return;
+    const btn = detail.elt.querySelector('.chat-model-select');
+    const s = btn && state(btn);
+    const failed = s?.failedJob;
+    if (!failed || s.pending !== pending) return;
+    s.pending = Promise.resolve();
+    observeSave(btn, failed, failed.body);
+  });
   document.addEventListener(
     "submit",
     (e) => {
@@ -1856,7 +1904,19 @@
           }
           if (waitingForTier && loadedEffort)
             payload.serviceTier = loadedEffort.tier;
-          return pending;
+          return pending.catch(error => {
+            // The message owns its captured selection. A failed task autosave
+            // must not permanently block Send or replay a stale preference.
+            if (!payload.managedModelSelection || !btn.hasAttribute('data-remember-task-model') || error.toastOnly) throw error;
+            const failed = s.failedJob;
+            if (pending === s.pending && s.failedSave && failed && !payload.fallbackFromSteer &&
+                failed.endpoint === snapshotEndpoint && failed.body.get('agent_id') === payload.modelID &&
+                failed.body.get('reasoning_effort') === payload.reasoningEffort &&
+                failed.body.get('service_tier') === payload.serviceTier) {
+              Object.assign(payload.parameters, failed.previous);
+              payload.recoverModelSave = pending;
+            }
+          });
         })
         .then(async () => {
           // A steering fallback keeps its original message and model choice.
@@ -1885,7 +1945,8 @@
             payload.effectiveModelKey = effectiveKey;
             payload.modelPreferencesReady = true;
           }
-          if (btn.dataset.currentValue === payload.modelID && s.error) {
+          if (btn.dataset.currentValue === payload.modelID && s.error &&
+              !(s.failedSave && s.failedJob && !s.permissionError && payload.managedModelSelection)) {
             const error = Error(s.error);
             error.toastOnly = s.permissionError;
             throw error;

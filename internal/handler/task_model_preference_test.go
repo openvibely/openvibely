@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -77,7 +78,7 @@ func TestTaskModelPreferenceInChrome(t *testing.T) {
  picker.click();
  document.querySelector('.ov-mp-speed-row .ov-mp-reset').click();
  const saved=sessionStorage.getItem(draftKey);
- assert(JSON.parse(saved).tier==='' && !JSON.parse(saved).inheritModel,'explicit reset lost');
+ assert(JSON.parse(saved).modelOverrides[window.ovModelPicker.modelKey(picker,picker.dataset.currentValue)].tier==='' && !JSON.parse(saved).inheritModel,'explicit reset lost');
  window.ovModelPicker.close();
  await select('default');
 
@@ -226,10 +227,27 @@ func TestTaskModelPreferenceCoalescedControlsInChrome(t *testing.T) {
 }
 
 func TestTaskModelPreferenceRetryInChrome(t *testing.T) {
-	h, e, r := setupTestHandler(t)
-	a := createAgent(t, r, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
-	task := createTask(t, h, "default", "Test", backlog)
-	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
+	for _, newer := range []bool{false, true} {
+		name := "first selection"
+		if newer {
+			name = "newer preference in another window"
+		}
+		t.Run(name, func(t *testing.T) {
+			h, e, r := setupTestHandler(t)
+			a := createAgent(t, r, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
+			task := createTask(t, h, "default", "Test", backlog)
+			expected := a.ID
+			beforeRetry := ""
+			if newer {
+				other := createAgent(t, r, func(m *models.LLMConfig) {
+					m.Provider = models.ProviderOpenAI
+					m.Model = "gpt-6.2-sol"
+					m.Name = "Second"
+				})
+				expected = other.ID
+				beforeRetry = `const res=await fetch('/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_model:{server:'local',agent_id:'` + other.ID + `',model_key:'` + other.ID + `:` + other.Model + `',update:'model'}})});assert(res.ok,'newer choice failed');`
+			}
+			runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
  const p=document.getElementById('task-thread-form-agent-select');
  await wait(()=>p?._ovModelState);
  await p._ovModelState.ready;
@@ -245,16 +263,19 @@ func TestTaskModelPreferenceRetryInChrome(t *testing.T) {
  p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}));
  await p._ovModelState.ready;
  assert(p._ovModelState.failedSave,'no failure');
+ `+beforeRetry+`
  p.click();
  await wait(()=>n===2);
  await p._ovModelState.ready;
  assert(!p._ovModelState.error,'retry failed');`)
-	stored, err := h.taskRepo.GetByID(t.Context(), task.ID)
-	require.NoError(t, err)
-	require.Equal(t, &a.ID, stored.AgentID)
-	pref, err := h.settingsRepo.Get(t.Context(), taskModelKey(""))
-	require.NoError(t, err)
-	require.Contains(t, pref, a.ID)
+			stored, err := h.taskRepo.GetByID(t.Context(), task.ID)
+			require.NoError(t, err)
+			require.Equal(t, &a.ID, stored.AgentID)
+			pref, err := h.settingsRepo.Get(t.Context(), taskModelKey(""))
+			require.NoError(t, err)
+			require.Contains(t, pref, expected)
+		})
+	}
 }
 
 func TestTaskModelPreferenceLiveCatalog(t *testing.T) {
@@ -337,11 +358,16 @@ func TestTaskModelPreferenceLiveDraftInChrome(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, repo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
+	b := createAgent(t, repo, func(m *models.LLMConfig) {
+		m.Provider = models.ProviderOpenAI
+		m.Model = "gpt-6.2-sol"
+		m.Name = "Second"
+	})
 	runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
  const p=document.getElementById('task-thread-form-agent-select');
  await wait(()=>p?._ovModelState && !p.disabled && window.taskCatalogEnabled);
- const otherWindow=async (reasoning_effort,service_tier)=>{
- const task_model={server:'local',agent_id:'`+a.ID+`',model_key:'`+a.ID+`:`+a.Model+`',reasoning_effort,service_tier};
+ const otherWindow=async (reasoning_effort,service_tier,agent_id='`+a.ID+`',model='`+a.Model+`')=>{
+ const task_model={server:'local',agent_id,model_key:agent_id+':'+model,reasoning_effort,service_tier};
  const r=await fetch('/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_model})});assert(r.ok,'save '+r.status);
  };
  const message=document.getElementById('task-message-input');message.value='unfinished';
@@ -352,5 +378,121 @@ func TestTaskModelPreferenceLiveDraftInChrome(t *testing.T) {
  await otherWindow('low','priority');
  await wait(()=>p.form.elements.reasoning_effort.value==='low');
  assert(p.form.elements.service_tier.value==='default','lost explicit Fast override');
+ await otherWindow('high','priority','`+b.ID+`','`+b.Model+`');
+ await wait(()=>p.dataset.currentValue==='`+b.ID+`');
+ assert(p.form.elements.service_tier.value==='priority','Fast override leaked to another model');
+ await otherWindow('low','priority');
+ await wait(()=>p.dataset.currentValue==='`+a.ID+`');
+ assert(p.form.elements.service_tier.value==='default','lost override on return');
  assert(message.value==='unfinished','draft text changed');`)
+}
+
+func TestTaskModelPreferenceFailedSaveSendInChrome(t *testing.T) {
+	h, e, r := setupTestHandler(t)
+	a := createAgent(t, r, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
+	b := createAgent(t, r, func(m *models.LLMConfig) {
+		m.Provider = models.ProviderOpenAI
+		m.Model = "gpt-6.2-sol"
+		m.Name = "Second"
+	})
+	task := createTask(t, h, "default", "Existing", func(tk *models.Task) { tk.AgentID = &b.ID; tk.Status = models.StatusCompleted })
+	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
+ const picker=()=>document.getElementById('task-thread-form-agent-select');
+ const p=picker();await wait(()=>p?._ovModelState && !p.disabled);await p._ovModelState.ready;
+ let release, writes=0;
+ const orig=window.fetch;
+ window.fetch=async(u,o)=>{
+  if(String(u).includes('/conversation/model-settings') && o?.method==='POST'){
+   writes++;await new Promise(r=>release=r);return new Response('failed',{status:500});
+  }
+  return orig(u,o);
+ };
+ const value='`+a.ID+`';window._setChatCustomSelectValue(p,value);
+ p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}));
+ p.click();document.querySelector('.ov-mp-fast-toggle').click();window.ovModelPicker.close();
+ await wait(()=>!!release);
+ await htmx.ajax('GET','/tasks/`+task.ID+`?project_id=default',{target:'#main-content',swap:'innerHTML'});
+ await wait(()=>picker()!==p && picker()?._ovModelState);
+ const q=picker();await q._ovModelState.ready;
+ assert(q.dataset.currentValue===value,'pending lost');
+ release();await wait(()=>q._ovModelState.failedSave);
+ const input=document.getElementById('task-message-input');input.value='Send after failure';input.dispatchEvent(new Event('input',{bubbles:true}));
+ let result;
+ q.form.addEventListener('htmx:afterRequest',ev=>{if(ev.detail.elt===q.form) result=ev.detail.xhr.status});
+ q.form.requestSubmit();await wait(()=>result!==undefined);
+ assert(result===200 && writes===1,'send status '+result+' saves '+writes);
+ assert(!q._ovModelState.failedSave && !q._ovModelState.error,'failed save still active');`)
+	saved, err := h.taskRepo.TaskModelSettings(t.Context(), task.ID, "")
+	require.NoError(t, err)
+	require.Equal(t, a.ID, saved.Config.ID)
+	require.Equal(t, "priority", saved.ServiceTier)
+	executions, err := h.execRepo.ListByTaskChronological(t.Context(), task.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, executions)
+	require.Equal(t, a.ID, executions[len(executions)-1].AgentConfigID)
+}
+
+func TestTaskModelPreferenceQueuedRecoveryKeepsLaterEdits(t *testing.T) {
+	h, e, r := setupTestHandler(t)
+	ctx := t.Context()
+	first := createAgent(t, r, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
+	other := createAgent(t, r, func(m *models.LLMConfig) {
+		m.Provider = models.ProviderOpenAI
+		m.Model = "gpt-6.2-sol"
+		m.Name = "Other"
+	})
+	for _, edit := range []string{"model", "effort", "tier"} {
+		t.Run(edit, func(t *testing.T) {
+			current := first
+			effort, tier := "low", "default"
+			switch edit {
+			case "model":
+				current = other
+			case "effort":
+				effort = "high"
+			case "tier":
+				tier = "priority"
+			}
+			task := createTask(t, h, "default", "Queued recovery "+edit, func(task *models.Task) { task.Status = models.StatusRunning; task.AgentID = &current.ID })
+			createExec(t, h, task.ID, current.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning; ex.PromptSent = "active turn" })
+			require.NoError(t, h.taskRepo.SetModelOverrides(ctx, task.ID, *current, &effort, &tier))
+			assertCode(t, postForm(e, "/tasks/"+task.ID+"/thread", url.Values{
+				"message": {"Older queued message"}, "model_selection_managed": {"1"},
+				"agent_id": {first.ID}, "reasoning_effort": {"medium"}, "service_tier": {""},
+				"previous_agent_id": {first.ID}, "previous_effort": {"low"}, "previous_tier": {"default"},
+			}), http.StatusOK)
+			saved, err := h.taskRepo.TaskModelSettings(ctx, task.ID, "")
+			require.NoError(t, err)
+			require.Equal(t, current.ID, saved.Config.ID)
+			require.Equal(t, effort, saved.Effort)
+			require.Equal(t, tier, saved.ServiceTier)
+			inputs, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+			require.NoError(t, err)
+			require.Len(t, inputs, 1)
+			require.Equal(t, first.ID, inputs[0].AgentConfigID)
+		})
+	}
+}
+
+type failingTaskModelRecovery struct{ persistence.TaskStore }
+
+func (failingTaskModelRecovery) SaveTaskModel(context.Context, string, *models.LLMConfig, string, string, bool, map[string]string, *models.TaskModelSnapshot) error {
+	return errors.New("model settings unavailable")
+}
+
+func TestTaskModelPreferenceSendWhenRecoveryFails(t *testing.T) {
+	h, e, r := setupTestHandler(t)
+	agent := createAgent(t, r)
+	task := createTask(t, h, "default", "Recovery failure", func(task *models.Task) { task.Status = models.StatusRunning; task.AgentID = &agent.ID })
+	createExec(t, h, task.ID, agent.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning; ex.PromptSent = "active turn" })
+	h.taskRepo = failingTaskModelRecovery{h.taskRepo}
+	res := postForm(e, "/tasks/"+task.ID+"/thread", url.Values{
+		"message": {"Queue despite failure"}, "agent_id": {agent.ID}, "model_selection_managed": {"1"},
+		"previous_agent_id": {agent.ID}, "reasoning_effort": {""}, "service_tier": {""},
+	})
+	assertCode(t, res, http.StatusOK)
+	require.Equal(t, "1", res.Header().Get("X-Task-Model-Save-Failed"))
+	inputs, err := h.threadInputRepo.ListPendingForTask(t.Context(), task.ID)
+	require.NoError(t, err)
+	require.Len(t, inputs, 1)
 }

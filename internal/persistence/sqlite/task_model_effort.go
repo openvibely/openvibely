@@ -26,8 +26,35 @@ const upsertTaskModelOverrides = `INSERT INTO task_model_overrides(task_id,agent
  service_tier=COALESCE(excluded.service_tier,task_model_overrides.service_tier)`
 
 // SaveTaskModel commits a local selection and its optional personal defaults together.
-func (r *TaskRepo) SaveTaskModel(ctx context.Context, taskID string, agent *models.LLMConfig, effort, tier string, updateAgent bool, preferences map[string]string) error {
+func (r *TaskRepo) SaveTaskModel(ctx context.Context, taskID string, agent *models.LLMConfig, effort, tier string, updateAgent bool, preferences map[string]string, previous *models.TaskModelSnapshot) error {
+	changed := false
 	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		// Compare inside the write transaction. A queued send may still use its
+		// captured model, but cannot revert a more recent picker edit.
+		if previous != nil {
+			current, err := taskModelSettings(ctx, tx, taskID, "")
+			if err != nil {
+				return err
+			}
+			if current == nil || agent == nil {
+				return nil
+			}
+			saved := models.TaskModelSnapshot{AgentID: current.Config.ID, Effort: current.Effort, ServiceTier: current.ServiceTier}
+			if saved != *previous {
+				return nil
+			}
+			// Opening a picker may retry a first save, but never replace a preference
+			// that has since been saved by this or another window.
+			for key, value := range preferences {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO user_preferences(user_id,key,value) VALUES(?,?,?) ON CONFLICT(user_id,key) DO NOTHING`, persistence.PreferenceUser(ctx), key, value); err != nil {
+					return err
+				}
+			}
+			preferences = nil
+			if !updateAgent && saved.AgentID == agent.ID && saved.Effort == effort && saved.ServiceTier == tier {
+				return nil
+			}
+		}
 		var id *string
 		if agent != nil {
 			id = &agent.ID
@@ -36,13 +63,14 @@ func (r *TaskRepo) SaveTaskModel(ctx context.Context, taskID string, agent *mode
 			}
 		}
 		if updateAgent {
+			changed = true
 			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET agent_id = ?, updated_at = datetime('now') WHERE id = ?`, id, taskID); err != nil {
 				return err
 			}
 		}
 		return setPreferences(ctx, tx, persistence.PreferenceUser(ctx), preferences)
 	})
-	if err == nil && updateAgent {
+	if err == nil && changed {
 		r.invalidateBoard(ctx, taskID)
 	}
 	return err
@@ -111,8 +139,12 @@ func (r *TaskRepo) ApplyModelEffort(ctx context.Context, taskID string, agent *m
 // TaskModelSettings reads task, configuration defaults, and both overrides in
 // one statement. The picker can request another configuration before selecting it.
 func (r *TaskRepo) TaskModelSettings(ctx context.Context, taskID, selectedID string) (*models.TaskModelSettings, error) {
+	return taskModelSettings(ctx, r.db, taskID, selectedID)
+}
+
+func taskModelSettings(ctx context.Context, db modelOverrideQuerier, taskID, selectedID string) (*models.TaskModelSettings, error) {
 	var out models.TaskModelSettings
-	err := r.db.QueryRowContext(ctx, `SELECT t.project_id,COALESCE(a.id,''),COALESCE(a.provider,''),COALESCE(a.model,''),
+	err := db.QueryRowContext(ctx, `SELECT t.project_id,COALESCE(a.id,''),COALESCE(a.provider,''),COALESCE(a.model,''),
  COALESCE(a.reasoning_effort,''),COALESCE(a.service_tier,''),
  COALESCE(a.preset_slug,''), COALESCE(a.model_capabilities_json,''), `+managedThinkingProjection("a.")+`,
  COALESCE(own.effort,inherited.effort,''),COALESCE(own.service_tier,inherited.service_tier,'')

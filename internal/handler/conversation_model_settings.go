@@ -20,7 +20,20 @@ type conversationModelPreferences struct {
 	AgentID   string                               `json:"agent_id"`
 	Overrides map[string]conversationModelOverride `json:"overrides"`
 }
+
+func previousTaskModel(c echo.Context) *models.TaskModelSnapshot {
+	id := c.FormValue("previous_agent_id")
+	if id == "" {
+		return nil
+	}
+	if id == "auto" {
+		id = ""
+	}
+	return &models.TaskModelSnapshot{AgentID: id, Effort: c.FormValue("previous_effort"), ServiceTier: c.FormValue("previous_tier")}
+}
+
 type conversationModelRequest struct {
+	Previous         *models.TaskModelSnapshot            `json:"previous,omitempty" form:"-"`
 	RememberEffort   bool                                 `json:"remember_effort" form:"remember_effort"`
 	RememberedEffort *string                              `json:"remembered_effort" form:"remembered_effort"`
 	RememberModel    bool                                 `json:"remember_model" form:"remember_model"`
@@ -50,6 +63,7 @@ func (h *Handler) ConversationModelSettings(c echo.Context) error {
 	} else {
 		req.AgentID = c.QueryParam("agent_id")
 	}
+	req.Previous = previousTaskModel(c)
 	server, remoteTask := remoteid.ServerOf(taskID)
 	if req.remembers() {
 		owner, _ := remoteid.ServerOf(req.AgentID)
@@ -70,7 +84,7 @@ func (h *Handler) ConversationModelSettings(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	if remoteTask && result.NoContent && req.remembers() {
+	if remoteTask && result.NoContent && req.remembers() && req.Previous == nil {
 		if err := h.settingsRepo.SetMany(ctx, req.taskPreferences(server, result.AgentID, result.Model)); err != nil {
 			return err
 		}

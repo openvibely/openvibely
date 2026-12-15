@@ -228,8 +228,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       picker.setAttribute('aria-busy', 'true');
       if (!preserve) {
        delete root._explicitModel;
-       delete root._explicitTier;
-       delete root._explicitEffort;
+       delete root._modelOverrides;
        window.ovModelPicker?.pendingTaskModel(picker, project);
       }
       if (keepModels) {
@@ -307,7 +306,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       window._setChatCustomSelectValue?.(picker, desiredModel);
       setDetailsModel(root, desiredModel, picker.querySelector('.chat-custom-select-label').textContent);
       if (root._pendingDraftSettings) {
-       window.ovModelPicker?.restoreDraftSettings(picker, root._pendingDraftSettings);
+       window.ovModelPicker?.restoreDraftSettings(picker);
        delete root._pendingDraftSettings;
       }
       if (refreshed || desiredModel !== previousModel) window.ovModelPicker?.changed(picker);
@@ -361,23 +360,13 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      var model = pageRoot.querySelector('#task-thread-form-agent-id');
      if (!message || !model) return;
      // An untouched form is not a draft. It must not pin an old preference.
-     if (!message.value && !titleDraftInput(pageRoot)?.value && !pageRoot._explicitModel && !pageRoot._explicitTier && !pageRoot._explicitEffort) {
+     if (!message.value && !titleDraftInput(pageRoot)?.value && !pageRoot._explicitModel && !Object.keys(pageRoot._modelOverrides || {}).length) {
       try { sessionStorage.removeItem(composerDraftKey(pageRoot)); } catch (_) {}
       return;
      }
      var draft = {message: message.value, model: model.value};
      if (!pageRoot._explicitModel) draft.inheritModel = true;
-     var picker = pageRoot.querySelector('#task-thread-form-agent-select');
-     var effort = model.form.elements.reasoning_effort?.value;
-     var tier = model.form.elements.service_tier?.value;
-     if (pageRoot._pendingDraftSettings) {
-      for (var key of ['modelKey','effort','tier']) if (key in pageRoot._pendingDraftSettings) draft[key] = pageRoot._pendingDraftSettings[key];
-     }
-     else if (pageRoot._explicitEffort || pageRoot._explicitTier) {
-      draft.modelKey = window.ovModelPicker?.modelKey(picker, model.value);
-      if (pageRoot._explicitEffort) draft.effort = effort;
-      if (pageRoot._explicitTier) draft.tier = tier;
-     }
+     draft.modelOverrides = pageRoot._modelOverrides;
      try { sessionStorage.setItem(composerDraftKey(pageRoot), JSON.stringify(draft)); } catch (_) {}
     }
     function setDetailsModel(pageRoot, value, label) {
@@ -404,13 +393,18 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      }
      if (model && picker && typeof saved.model === 'string') {
       pageRoot._explicitModel = !saved.inheritModel;
-      pageRoot._explicitEffort = 'effort' in saved;
-      pageRoot._explicitTier = 'tier' in saved;
+      pageRoot._modelOverrides = saved.modelOverrides || {};
+      // Older drafts stored just the active model's overrides.
+      if (saved.modelKey) {
+       var overrides = pageRoot._modelOverrides[saved.modelKey] = {};
+       if ('effort' in saved) overrides.effort = saved.effort;
+       if ('tier' in saved) overrides.tier = saved.tier;
+      }
       if (saved.inheritModel) {
        if (picker.form.dataset.destinationModelsPending === 'true') pageRoot._pendingDraftSettings = saved;
        else {
         window.ovModelPicker?.applyTaskPreference(picker, pageRoot);
-        window.ovModelPicker?.restoreDraftSettings(picker, saved);
+        window.ovModelPicker?.restoreDraftSettings(picker);
         setDetailsModel(pageRoot, model.value, picker.querySelector('.chat-custom-select-label').textContent);
        }
        return;
@@ -420,11 +414,11 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       var option = Array.from(picker.parentElement.querySelectorAll('li[data-value]')).find(function(item) { return item.dataset.value === saved.model; });
       if (option) {
        window._setChatCustomSelectValue?.(picker, saved.model);
-       window.ovModelPicker?.restoreDraftSettings(picker, saved);
+       window.ovModelPicker?.restoreDraftSettings(picker);
        setDetailsModel(pageRoot, saved.model, option.dataset.pickerDisplayName || option.dataset.pickerName || option.textContent.trim());
       }
       if (!option || picker.closest('form').dataset.destinationModelsPending === 'true') {
-       if (saved.modelKey) pageRoot._pendingDraftSettings = saved;
+       pageRoot._pendingDraftSettings = saved;
        if (!option) window.ovModelPicker?.pendingTaskModel(picker);
       }
       if (picker.closest('form').dataset.destinationModelsPending === 'true') {
@@ -527,9 +521,15 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       var pageRoot = titleDraftRoot(event.target);
       if (!pageRoot) return;
       pageRoot.__openVibelyTaskTitleSavedForCleanup = false;
-      if (event.detail.kind === 'tier') pageRoot._explicitTier = true;
-      if (event.detail.kind === 'effort') pageRoot._explicitEffort = true;
-      if (event.detail.kind === 'model') { pageRoot._explicitModel = true; delete pageRoot._explicitTier; delete pageRoot._explicitEffort; }
+      if (event.detail.kind === 'model') pageRoot._explicitModel = true;
+      else {
+       var picker = event.target;
+       var id = window.ovModelPicker.modelKey(picker, picker.dataset.currentValue);
+       var overrides = pageRoot._modelOverrides ||= {};
+       var settings = overrides[id] ||= {};
+       if (event.detail.kind === 'tier') settings.tier = picker.form.elements.service_tier.value;
+       if (event.detail.kind === 'effort') settings.effort = picker.form.elements.reasoning_effort.value;
+      }
       saveComposerDraft(pageRoot);
      });
      document.body.addEventListener('htmx:beforeHistorySave', function() {

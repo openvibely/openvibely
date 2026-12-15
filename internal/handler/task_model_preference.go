@@ -175,7 +175,11 @@ func (h *Handler) saveConversationTaskModel(ctx context.Context, task *models.Ta
 		updateAgent = task.AgentID == nil || *task.AgentID != agent.ID
 	}
 	if local, ok := h.taskRepo.(persistence.TaskModelSaver); ok {
-		return local.SaveTaskModel(ctx, task.ID, agent, req.Effort, req.Tier, updateAgent, prefs)
+		return local.SaveTaskModel(ctx, task.ID, agent, req.Effort, req.Tier, updateAgent, prefs, req.Previous)
+	}
+	// A store without atomic comparison cannot safely replay a save.
+	if req.Previous != nil {
+		return nil
 	}
 	if agent != nil {
 		if err := h.taskRepo.SetModelOverrides(ctx, task.ID, *agent, &req.Effort, &req.Tier); err != nil {

@@ -3170,7 +3170,11 @@ func (h *Handler) TaskThreadSend(c echo.Context) error {
 			ctx = context.WithValue(ctx, selectedThreadAgentKey{}, agent)
 		}
 	}
-	out, err := actThreadSend(h, ctx, threadSendArgs{TaskRef: TaskRef{TaskID: taskID}, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"), Checklist: checklistSelection(c), SessionID: c.FormValue("attachment_session_id"), Effort: parseEffortForm(c), ManagedModelSelection: c.FormValue("model_selection_managed") == "1"})
+	out, err := actThreadSend(h, ctx, threadSendArgs{
+		TaskRef: TaskRef{TaskID: taskID}, Message: c.FormValue("message"), AgentID: c.FormValue("agent_id"),
+		Checklist: checklistSelection(c), SessionID: c.FormValue("attachment_session_id"), Effort: parseEffortForm(c),
+		ManagedModelSelection: c.FormValue("model_selection_managed") == "1", Previous: previousTaskModel(c),
+	})
 	if err != nil {
 		if _, remoteTask := remoteid.ServerOf(taskID); !remoteTask && isActionNotFound(err) {
 			if cleanupErr := h.cleanupUnpublishedPendingAttachmentSession(ctx, c.FormValue("attachment_session_id")); cleanupErr != nil {
@@ -3191,6 +3195,9 @@ func (h *Handler) TaskThreadSend(c echo.Context) error {
 			}
 		}
 		return err
+	}
+	if out.ModelSaveFailed {
+		c.Response().Header().Set("X-Task-Model-Save-Failed", "1")
 	}
 	if out.Swarm {
 		return render(c, http.StatusOK, templ.Join(components.TaskThreadQueuedFollowupResponse(out.Message, nil, out.Task.ProjectID, out.AuthorName), components.ChatComposerActionButtonOOB("task-thread-form-primary-action", fmt.Sprintf("/tasks/%s/cancel?composer_stop=1", taskID), false, "")))
@@ -3228,19 +3235,21 @@ type threadSendArgs struct {
 	SessionID             string
 	Effort                effortForm
 	ManagedModelSelection bool
+	Previous              *models.TaskModelSnapshot
 }
 
 func (a threadSendArgs) ref() TaskRef { return a.TaskRef }
 
 type threadSendResult struct {
-	Task           *models.Task
-	Execution      *models.Execution
-	Queued         *models.ThreadInput
-	QueuePublished bool
-	Message        string `remote:"raw"`
-	Attachments    []models.ChatAttachment
-	Swarm          bool
-	AuthorName     string `remote:"raw"`
+	QueuePublished  bool
+	ModelSaveFailed bool `json:",omitempty"`
+	Task            *models.Task
+	Execution       *models.Execution
+	Queued          *models.ThreadInput
+	Message         string `remote:"raw"`
+	Attachments     []models.ChatAttachment
+	Swarm           bool
+	AuthorName      string `remote:"raw"`
 }
 
 var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func(h *Handler, ctx context.Context, a threadSendArgs) (out threadSendResult, sendErr error) {
@@ -3377,6 +3386,19 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 		return threadSendResult{}, err
 	}
 
+	// A failed picker save can travel with Send. Only repair the task, never
+	// replay a personal preference or turn an automatic choice into a fixed one.
+	modelSaveFailed := false
+	if managedModelSelection && a.Previous != nil && task.SwarmRole == "" &&
+		agentID != "" && agentID != "auto" && a.Effort.Effort != nil && a.Effort.Tier != nil {
+		if store, ok := h.taskRepo.(persistence.TaskModelSaver); ok {
+			updateAgent := task.AgentID == nil || *task.AgentID != agent.ID
+			if err := store.SaveTaskModel(ctx, taskID, agent, *a.Effort.Effort, *a.Effort.Tier, updateAgent, nil, a.Previous); err != nil {
+				modelSaveFailed = true
+				applog.Infof("[handler] TaskThreadSend failed to recover picker settings for task %s: %v", taskID, err)
+			}
+		}
+	}
 	// Direct callers still persist an explicit model as the task's assignment.
 	// Picker sends carry a snapshot for this message; the picker has already
 	// saved its current selection, which may have changed since Send was pressed.
@@ -3431,7 +3453,7 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 	}
 	if admission.Queued != nil {
 		queued := admission.Queued
-		return threadSendResult{Task: task, Message: message, Queued: queued, QueuePublished: h.broadcaster != nil}, nil
+		return threadSendResult{Task: task, Message: message, Queued: queued, QueuePublished: h.broadcaster != nil, ModelSaveFailed: modelSaveFailed}, nil
 	}
 	exec := admission.Execution
 	task = admission.Task
@@ -3490,7 +3512,7 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 
 	updateWorkDone = nil // The streaming response now owns the reservation.
 
-	return threadSendResult{Task: task, Execution: exec, Message: message, Attachments: chatAttachments}, nil
+	return threadSendResult{Task: task, Execution: exec, Message: message, Attachments: chatAttachments, ModelSaveFailed: modelSaveFailed}, nil
 })
 
 func (h *Handler) TaskThreadSteer(c echo.Context) error {
