@@ -1289,6 +1289,31 @@
       s.ready = load(btn, true);
       return s.ready;
     },
+    // A task update already persisted this selection. Do not invoke changed(),
+    // which loads preferences and writes the selection back to the server.
+    applyTaskModel(btn, value, label) {
+      const s = state(btn), form = btn.closest("form");
+      if (!s || s.selectionPending || s.failedSave || form.dataset.handoffDestination === "true") return;
+      // An earlier settings response must not restore the old model.
+      s.loadToken++;
+      s.initialLoad = false;
+      s.loading = false;
+      s.ready = Promise.resolve();
+      s.error = "";
+      s.permissionError = false;
+      btn.dataset.currentValue = value;
+      form.querySelector('[name="agent_id"]').value = value;
+      if (current(btn)) {
+        window._setChatCustomSelectValue(btn, value);
+        sync(btn);
+      } else {
+        // A newly assigned model may not be in this window's catalog yet.
+        btn.querySelector(".chat-custom-select-label").textContent = label;
+        field(btn).value = "";
+        if (tierField(btn)) tierField(btn).value = "";
+      }
+      if (active === btn) render();
+    },
     changed(btn) {
       init(btn);
       const s = state(btn);
