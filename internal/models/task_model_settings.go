@@ -8,3 +8,11 @@ type TaskModelSettings struct {
 	Effort      string
 	ServiceTier string
 }
+
+// TaskModelSnapshot identifies the saved task settings before an unsuccessful edit.
+// AgentID is the resolved configuration ID, including for a project default.
+type TaskModelSnapshot struct {
+	AgentID     string
+	Effort      string
+	ServiceTier string
+}

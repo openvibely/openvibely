@@ -270,7 +270,7 @@ func (s *AlertStore) FinishPublication(ctx context.Context, project, id, claim, 
 
 // Remote task changes go through the conversation action. User preferences
 // belong to this server and must never be forwarded in a store call.
-func (s *TaskStore) SaveTaskModel(ctx context.Context, taskID string, agent *models.LLMConfig, effort, tier string, updateAgent bool, prefs map[string]string) error {
+func (s *TaskStore) SaveTaskModel(ctx context.Context, taskID string, agent *models.LLMConfig, effort, tier string, updateAgent bool, prefs map[string]string, previous *models.TaskModelSnapshot) error {
 	if _, remote := remoteid.ServerOf(taskID); remote {
 		return ErrUnsupported
 	}
@@ -278,5 +278,5 @@ func (s *TaskStore) SaveTaskModel(ctx context.Context, taskID string, agent *mod
 	if !ok {
 		return ErrUnsupported
 	}
-	return store.SaveTaskModel(ctx, taskID, agent, effort, tier, updateAgent, prefs)
+	return store.SaveTaskModel(ctx, taskID, agent, effort, tier, updateAgent, prefs, previous)
 }
