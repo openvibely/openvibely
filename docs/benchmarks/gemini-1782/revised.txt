@@ -1,0 +1,102 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/openvibely/openvibely/pkg/gemini_client
+cpu: Apple M5 Pro
+BenchmarkGeminiArguments/Helper/64KiB/16B-18         	    2085	    108808 ns/op	 602.31 MB/s	  351328 B/op	    4120 allocs/op
+BenchmarkGeminiArguments/Assembler/64KiB/16B-18      	     702	    348349 ns/op	 188.13 MB/s	  567904 B/op	   12327 allocs/op
+BenchmarkGeminiArguments/SSE/64KiB/16B-18            	      42	   5752015 ns/op	  11.39 MB/s	 4519127 B/op	   65629 allocs/op
+BenchmarkGeminiArguments/Helper/64KiB/64B-18         	    3998	     57549 ns/op	1138.79 MB/s	  302129 B/op	    1046 allocs/op
+BenchmarkGeminiArguments/Assembler/64KiB/64B-18      	    1489	    150941 ns/op	 434.18 MB/s	  426046 B/op	    3109 allocs/op
+BenchmarkGeminiArguments/SSE/64KiB/64B-18            	     164	   1459783 ns/op	  44.89 MB/s	 1486314 B/op	   16448 allocs/op
+BenchmarkGeminiArguments/Helper/64KiB/1024B-18       	    8425	     31347 ns/op	2090.65 MB/s	  278387 B/op	      79 allocs/op
+BenchmarkGeminiArguments/Assembler/64KiB/1024B-18    	    3691	     66959 ns/op	 978.75 MB/s	  367998 B/op	     222 allocs/op
+BenchmarkGeminiArguments/SSE/64KiB/1024B-18          	     957	    239964 ns/op	 273.11 MB/s	  567647 B/op	    1134 allocs/op
+BenchmarkGeminiArguments/Helper/128KiB/16B-18        	    1214	    196340 ns/op	 667.58 MB/s	  646240 B/op	    8218 allocs/op
+BenchmarkGeminiArguments/Assembler/128KiB/16B-18     	     344	    666801 ns/op	 196.57 MB/s	 1071353 B/op	   24617 allocs/op
+BenchmarkGeminiArguments/SSE/128KiB/16B-18           	      22	  10412767 ns/op	  12.59 MB/s	 8881660 B/op	  131176 allocs/op
+BenchmarkGeminiArguments/Helper/128KiB/64B-18        	    2697	     91197 ns/op	1437.24 MB/s	  547890 B/op	    2072 allocs/op
+BenchmarkGeminiArguments/Assembler/128KiB/64B-18     	     914	    259364 ns/op	 505.36 MB/s	  787476 B/op	    6183 allocs/op
+BenchmarkGeminiArguments/SSE/128KiB/64B-18           	      81	   2897207 ns/op	  45.24 MB/s	 2865015 B/op	   32846 allocs/op
+BenchmarkGeminiArguments/Helper/128KiB/1024B-18      	    4870	     48192 ns/op	2719.78 MB/s	  508790 B/op	     145 allocs/op
+BenchmarkGeminiArguments/Assembler/128KiB/1024B-18   	    2079	    116463 ns/op	1125.43 MB/s	  687877 B/op	     416 allocs/op
+BenchmarkGeminiArguments/SSE/128KiB/1024B-18         	     499	    486384 ns/op	 269.48 MB/s	 1046766 B/op	    2230 allocs/op
+BenchmarkGeminiArguments/Helper/256KiB/16B-18        	     643	    371995 ns/op	 704.70 MB/s	 1449065 B/op	   16413 allocs/op
+BenchmarkGeminiArguments/Assembler/256KiB/16B-18     	     182	   1309794 ns/op	 200.14 MB/s	 2295730 B/op	   49196 allocs/op
+BenchmarkGeminiArguments/SSE/256KiB/16B-18           	      10	  20215438 ns/op	  12.97 MB/s	17813063 B/op	  262252 allocs/op
+BenchmarkGeminiArguments/Helper/256KiB/64B-18        	    1466	    162408 ns/op	1614.11 MB/s	 1252401 B/op	    4123 allocs/op
+BenchmarkGeminiArguments/Assembler/256KiB/64B-18     	     486	    489556 ns/op	 535.47 MB/s	 1740339 B/op	   12331 allocs/op
+BenchmarkGeminiArguments/SSE/256KiB/64B-18           	      43	   5588196 ns/op	  46.91 MB/s	 5810837 B/op	   65626 allocs/op
+BenchmarkGeminiArguments/Helper/256KiB/1024B-18      	    2694	     83751 ns/op	3130.03 MB/s	 1182585 B/op	     276 allocs/op
+BenchmarkGeminiArguments/Assembler/256KiB/1024B-18   	    1083	    215886 ns/op	1214.27 MB/s	 1562051 B/op	     804 allocs/op
+BenchmarkGeminiArguments/SSE/256KiB/1024B-18         	     261	    916692 ns/op	 285.97 MB/s	 2250835 B/op	    4415 allocs/op
+BenchmarkGeminiCompleteArguments/Assembler-18        	 4673833	        51.74 ns/op	     216 B/op	       3 allocs/op
+BenchmarkGeminiCompleteArguments/SSE-18              	   33182	      7350 ns/op	   66995 B/op	      18 allocs/op
+PASS
+goos: darwin
+goarch: arm64
+pkg: github.com/openvibely/openvibely/pkg/gemini_client
+cpu: Apple M5 Pro
+BenchmarkGeminiArguments/Helper/64KiB/16B-18         	    2179	    109811 ns/op	 596.81 MB/s	  351335 B/op	    4120 allocs/op
+BenchmarkGeminiArguments/Assembler/64KiB/16B-18      	     697	    385715 ns/op	 169.91 MB/s	  568195 B/op	   12327 allocs/op
+BenchmarkGeminiArguments/SSE/64KiB/16B-18            	      38	   5517938 ns/op	  11.88 MB/s	 4519009 B/op	   65628 allocs/op
+BenchmarkGeminiArguments/Helper/64KiB/64B-18         	    4051	     57652 ns/op	1136.75 MB/s	  302129 B/op	    1046 allocs/op
+BenchmarkGeminiArguments/Assembler/64KiB/64B-18      	    1596	    171816 ns/op	 381.43 MB/s	  424083 B/op	    3109 allocs/op
+BenchmarkGeminiArguments/SSE/64KiB/64B-18            	     147	   1519647 ns/op	  43.13 MB/s	 1484644 B/op	   16449 allocs/op
+BenchmarkGeminiArguments/Helper/64KiB/1024B-18       	    7874	     31530 ns/op	2078.56 MB/s	  278388 B/op	      79 allocs/op
+BenchmarkGeminiArguments/Assembler/64KiB/1024B-18    	    3550	     68164 ns/op	 961.45 MB/s	  367947 B/op	     222 allocs/op
+BenchmarkGeminiArguments/SSE/64KiB/1024B-18          	     981	    239838 ns/op	 273.25 MB/s	  568159 B/op	    1134 allocs/op
+BenchmarkGeminiArguments/Helper/128KiB/16B-18        	    1224	    197039 ns/op	 665.21 MB/s	  646240 B/op	    8218 allocs/op
+BenchmarkGeminiArguments/Assembler/128KiB/16B-18     	     350	    673903 ns/op	 194.50 MB/s	 1071767 B/op	   24617 allocs/op
+BenchmarkGeminiArguments/SSE/128KiB/16B-18           	      22	  10253441 ns/op	  12.78 MB/s	 8878852 B/op	  131168 allocs/op
+BenchmarkGeminiArguments/Helper/128KiB/64B-18        	    2616	     90006 ns/op	1456.25 MB/s	  547889 B/op	    2072 allocs/op
+BenchmarkGeminiArguments/Assembler/128KiB/64B-18     	     936	    261534 ns/op	 501.17 MB/s	  787745 B/op	    6183 allocs/op
+BenchmarkGeminiArguments/SSE/128KiB/64B-18           	      80	   2937354 ns/op	  44.62 MB/s	 2870211 B/op	   32846 allocs/op
+BenchmarkGeminiArguments/Helper/128KiB/1024B-18      	    4610	     49406 ns/op	2652.98 MB/s	  508789 B/op	     145 allocs/op
+BenchmarkGeminiArguments/Assembler/128KiB/1024B-18   	    1876	    126146 ns/op	1039.05 MB/s	  688683 B/op	     416 allocs/op
+BenchmarkGeminiArguments/SSE/128KiB/1024B-18         	     459	    479606 ns/op	 273.29 MB/s	 1046462 B/op	    2230 allocs/op
+BenchmarkGeminiArguments/Helper/256KiB/16B-18        	     642	    372816 ns/op	 703.15 MB/s	 1449056 B/op	   16413 allocs/op
+BenchmarkGeminiArguments/Assembler/256KiB/16B-18     	     180	   1328553 ns/op	 197.32 MB/s	 2290296 B/op	   49196 allocs/op
+BenchmarkGeminiArguments/SSE/256KiB/16B-18           	      10	  20196946 ns/op	  12.98 MB/s	17816446 B/op	  262261 allocs/op
+BenchmarkGeminiArguments/Helper/256KiB/64B-18        	    1466	    161730 ns/op	1620.87 MB/s	 1252401 B/op	    4123 allocs/op
+BenchmarkGeminiArguments/Assembler/256KiB/64B-18     	     486	    496056 ns/op	 528.46 MB/s	 1733644 B/op	   12331 allocs/op
+BenchmarkGeminiArguments/SSE/256KiB/64B-18           	      43	   5554513 ns/op	  47.19 MB/s	 5799375 B/op	   65628 allocs/op
+BenchmarkGeminiArguments/Helper/256KiB/1024B-18      	    2869	     81970 ns/op	3198.06 MB/s	 1182585 B/op	     276 allocs/op
+BenchmarkGeminiArguments/Assembler/256KiB/1024B-18   	    1092	    230679 ns/op	1136.40 MB/s	 1562971 B/op	     804 allocs/op
+BenchmarkGeminiArguments/SSE/256KiB/1024B-18         	     255	    921283 ns/op	 284.54 MB/s	 2260092 B/op	    4415 allocs/op
+BenchmarkGeminiCompleteArguments/Assembler-18        	 4613233	        53.15 ns/op	     216 B/op	       3 allocs/op
+BenchmarkGeminiCompleteArguments/SSE-18              	   35360	      7774 ns/op	   66964 B/op	      18 allocs/op
+PASS
+goos: darwin
+goarch: arm64
+pkg: github.com/openvibely/openvibely/pkg/gemini_client
+cpu: Apple M5 Pro
+BenchmarkGeminiArguments/Helper/64KiB/16B-18         	    2143	    108684 ns/op	 602.99 MB/s	  351336 B/op	    4120 allocs/op
+BenchmarkGeminiArguments/Assembler/64KiB/16B-18      	     682	    345057 ns/op	 189.93 MB/s	  567990 B/op	   12327 allocs/op
+BenchmarkGeminiArguments/SSE/64KiB/16B-18            	      42	   5382323 ns/op	  12.18 MB/s	 4518500 B/op	   65627 allocs/op
+BenchmarkGeminiArguments/Helper/64KiB/64B-18         	    4292	     58634 ns/op	1117.72 MB/s	  302129 B/op	    1046 allocs/op
+BenchmarkGeminiArguments/Assembler/64KiB/64B-18      	    1509	    150260 ns/op	 436.15 MB/s	  424743 B/op	    3109 allocs/op
+BenchmarkGeminiArguments/SSE/64KiB/64B-18            	     157	   1465360 ns/op	  44.72 MB/s	 1483788 B/op	   16448 allocs/op
+BenchmarkGeminiArguments/Helper/64KiB/1024B-18       	    7905	     30768 ns/op	2129.98 MB/s	  278388 B/op	      79 allocs/op
+BenchmarkGeminiArguments/Assembler/64KiB/1024B-18    	    3625	     64995 ns/op	1008.32 MB/s	  367792 B/op	     222 allocs/op
+BenchmarkGeminiArguments/SSE/64KiB/1024B-18          	    1010	    249257 ns/op	 262.93 MB/s	  570531 B/op	    1134 allocs/op
+BenchmarkGeminiArguments/Helper/128KiB/16B-18        	    1178	    204604 ns/op	 640.61 MB/s	  646240 B/op	    8218 allocs/op
+BenchmarkGeminiArguments/Assembler/128KiB/16B-18     	     338	    708984 ns/op	 184.87 MB/s	 1072988 B/op	   24617 allocs/op
+BenchmarkGeminiArguments/SSE/128KiB/16B-18           	      21	  10907522 ns/op	  12.02 MB/s	 8878476 B/op	  131167 allocs/op
+BenchmarkGeminiArguments/Helper/128KiB/64B-18        	    2492	     96588 ns/op	1357.03 MB/s	  547889 B/op	    2072 allocs/op
+BenchmarkGeminiArguments/Assembler/128KiB/64B-18     	     866	    260842 ns/op	 502.50 MB/s	  785934 B/op	    6183 allocs/op
+BenchmarkGeminiArguments/SSE/128KiB/64B-18           	      81	   2902898 ns/op	  45.15 MB/s	 2867460 B/op	   32847 allocs/op
+BenchmarkGeminiArguments/Helper/128KiB/1024B-18      	    5425	     47526 ns/op	2757.90 MB/s	  508790 B/op	     145 allocs/op
+BenchmarkGeminiArguments/Assembler/128KiB/1024B-18   	    1978	    118081 ns/op	1110.01 MB/s	  687224 B/op	     416 allocs/op
+BenchmarkGeminiArguments/SSE/128KiB/1024B-18         	     465	    477715 ns/op	 274.37 MB/s	 1045321 B/op	    2230 allocs/op
+BenchmarkGeminiArguments/Helper/256KiB/16B-18        	     644	    370630 ns/op	 707.29 MB/s	 1449056 B/op	   16413 allocs/op
+BenchmarkGeminiArguments/Assembler/256KiB/16B-18     	     182	   1340709 ns/op	 195.53 MB/s	 2298704 B/op	   49196 allocs/op
+BenchmarkGeminiArguments/SSE/256KiB/16B-18           	      10	  20397446 ns/op	  12.85 MB/s	17814022 B/op	  262256 allocs/op
+BenchmarkGeminiArguments/Helper/256KiB/64B-18        	    1448	    162120 ns/op	1616.98 MB/s	 1252401 B/op	    4123 allocs/op
+BenchmarkGeminiArguments/Assembler/256KiB/64B-18     	     495	    489748 ns/op	 535.26 MB/s	 1736612 B/op	   12331 allocs/op
+BenchmarkGeminiArguments/SSE/256KiB/64B-18           	      42	   5606668 ns/op	  46.76 MB/s	 5798215 B/op	   65626 allocs/op
+BenchmarkGeminiArguments/Helper/256KiB/1024B-18      	    2744	     84687 ns/op	3095.44 MB/s	 1182584 B/op	     276 allocs/op
+BenchmarkGeminiArguments/Assembler/256KiB/1024B-18   	    1039	    227610 ns/op	1151.72 MB/s	 1561799 B/op	     804 allocs/op
+BenchmarkGeminiArguments/SSE/256KiB/1024B-18         	     261	    923676 ns/op	 283.81 MB/s	 2273799 B/op	    4416 allocs/op
+BenchmarkGeminiCompleteArguments/Assembler-18        	 4538838	        52.03 ns/op	     216 B/op	       3 allocs/op
+BenchmarkGeminiCompleteArguments/SSE-18              	   35632	      8431 ns/op	   66958 B/op	      18 allocs/op
+PASS

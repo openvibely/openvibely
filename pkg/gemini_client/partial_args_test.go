@@ -32,6 +32,15 @@ func TestArgumentAssemblyValues(t *testing.T) {
 			`{"partialArgs":[{"jsonPath":"$.keep","stringValue":"b","willContinue":true},{"jsonPath":"$.replace","stringValue":" prefix","willContinue":true}],"willContinue":true}`,
 			`{"args":{"keep":"reset","replace":"new","number":42},"partialArgs":[{"jsonPath":"$.keep","stringValue":"c"},{"jsonPath":"$.replace","stringValue":" suffix"}]}`,
 		}, `{"keep":"resetc","replace":"new suffix","number":42}`},
+		{"Args removes omitted buffered fields", []string{
+			`{"partialArgs":[{"jsonPath":"$.keep","stringValue":"a","willContinue":true}],"willContinue":true}`,
+			`{"partialArgs":[{"jsonPath":"$.keep","stringValue":"b"}],"willContinue":true}`,
+			`{"args":{"other":"updated"}}`,
+		}, `{"other":"updated"}`},
+		{"escaped strings and scalar siblings", []string{
+			`{"partialArgs":[{"jsonPath":"$.items[1]","stringValue":"\"\\\n","willContinue":true}],"willContinue":true}`,
+			`{"partialArgs":[{"jsonPath":"$.items[1]","stringValue":"世\t界"},{"jsonPath":"$.number","numberValue":42},{"jsonPath":"$.bool","boolValue":true},{"jsonPath":"$.null","nullValue":null}]}`,
+		}, `{"items":[null,"\"\\\n世\t界"],"number":42,"bool":true,"null":null}`},
 		{"replace ancestor", []string{
 			`{"partialArgs":[{"jsonPath":"$.obj.text","stringValue":"old","willContinue":true}],"willContinue":true}`,
 			`{"partialArgs":[{"jsonPath":"$.obj.text","stringValue":" prefix"}],"willContinue":true}`,
@@ -175,5 +184,32 @@ func TestIncompleteArgumentsNeverExecute(t *testing.T) {
 				t.Fatalf("expected cancellation: %v", err)
 			}
 		})
+	}
+}
+
+func TestArgumentAssemblyReusesCompletedID(t *testing.T) {
+	var a callAssembler
+	var r turnResult
+	for _, prefix := range []string{"first", "second"} {
+		for i, piece := range []string{prefix, " ", "call"} {
+			more := i < 2
+			if err := a.add(&r, Part{FunctionCall: &FunctionCall{
+				ID: "reused", Name: "write", WillContinue: more,
+				PartialArgs: []PartialArg{{JSONPath: "$.text", StringValue: &piece, WillContinue: more}},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(a.pending) != 0 {
+			t.Fatal("completed call retained state")
+		}
+	}
+	if len(r.parts) != 2 {
+		t.Fatalf("got %d calls", len(r.parts))
+	}
+	for i, want := range []string{`{"text":"first call"}`, `{"text":"second call"}`} {
+		if string(r.parts[i].FunctionCall.Args) != want {
+			t.Fatalf("call %d: got %s want %s", i, r.parts[i].FunctionCall.Args, want)
+		}
 	}
 }

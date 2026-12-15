@@ -1,0 +1,35 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/openvibely/openvibely/pkg/gemini_client
+cpu: Apple M5 Pro
+BenchmarkGeminiCompleteArguments/Assembler-18         	22198602	        50.90 ns/op	     216 B/op	       3 allocs/op
+BenchmarkGeminiCompleteArguments/SSE-18               	  173311	      6953 ns/op	   66986 B/op	      18 allocs/op
+PASS
+goos: darwin
+goarch: arm64
+pkg: github.com/openvibely/openvibely/pkg/gemini_client
+cpu: Apple M5 Pro
+BenchmarkGeminiCompleteArguments/Assembler-18         	23455747	        50.95 ns/op	     216 B/op	       3 allocs/op
+BenchmarkGeminiCompleteArguments/SSE-18               	  183398	      6915 ns/op	   66975 B/op	      18 allocs/op
+PASS
+goos: darwin
+goarch: arm64
+pkg: github.com/openvibely/openvibely/pkg/gemini_client
+cpu: Apple M5 Pro
+BenchmarkGeminiCompleteArguments/Assembler-18         	23148128	        51.30 ns/op	     216 B/op	       3 allocs/op
+BenchmarkGeminiCompleteArguments/SSE-18               	  185750	      6853 ns/op	   66972 B/op	      18 allocs/op
+PASS
+goos: darwin
+goarch: arm64
+pkg: github.com/openvibely/openvibely/pkg/gemini_client
+cpu: Apple M5 Pro
+BenchmarkGeminiCompleteArguments/Assembler-18         	22142876	        51.26 ns/op	     216 B/op	       3 allocs/op
+BenchmarkGeminiCompleteArguments/SSE-18               	  180519	      6920 ns/op	   66982 B/op	      18 allocs/op
+PASS
+goos: darwin
+goarch: arm64
+pkg: github.com/openvibely/openvibely/pkg/gemini_client
+cpu: Apple M5 Pro
+BenchmarkGeminiCompleteArguments/Assembler-18         	22951425	        51.06 ns/op	     216 B/op	       3 allocs/op
+BenchmarkGeminiCompleteArguments/SSE-18               	  183846	      6976 ns/op	   66979 B/op	      18 allocs/op
+PASS
