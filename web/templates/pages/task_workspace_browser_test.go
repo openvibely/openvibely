@@ -1368,3 +1368,93 @@ func TestBrowserFunctional_ComposerActionTaskNavigation(t *testing.T) {
 		b.waitFor("retained empty action appears when task is ready", `String(document.querySelector('#composer-changes-action [data-changes-split]')?.dataset.taskId==='ready')`, "true")
 	})
 }
+
+func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	project := models.Project{ID: "live-project", Name: "Live"}
+	started := time.Now().Add(-10 * time.Second)
+	var finished atomic.Bool
+	var metricsRequests, threadRequests, priority atomic.Int32
+	priority.Store(2)
+	events := make(chan string, 10)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		task := &models.Task{ID: "live-task", ProjectID: project.ID, Title: "Live task", Status: models.StatusRunning, Category: models.CategoryActive, Priority: int(priority.Load())}
+		metrics := models.TaskExecutionMetrics{LatestStartedAt: &started}
+		if finished.Load() {
+			task.Status = models.StatusCompleted
+			metrics.LatestDurationMs = 42000
+		}
+		var c templ.Component
+		switch r.URL.Path {
+		case "/events/ws":
+			serveBrowserLiveSubscriptions(w, r, events, false, true)
+			return
+		case "/tasks/live-task":
+			thread := components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
+			c = TaskDetailPage([]models.Project{project}, task, nil, &metrics, nil, nil, nil, nil, "details", nil, thread)
+		case "/tasks/live-task/detail-status":
+			metricsRequests.Add(1)
+			c = TaskDetailMetrics(task, metrics, nil, "")
+		case "/tasks/live-task/thread":
+			threadRequests.Add(1)
+			c = components.TaskThreadPollView(task, nil, nil, nil, nil, nil, false, 30, map[string]bool{})
+		case "/tasks/live-task/changes/summary":
+			fmt.Fprintf(w, `{"status":%q}`, task.Status)
+			return
+		case "/events/running-executions":
+			fmt.Fprint(w, `[]`)
+			return
+		case "/tasks/live-task/thread/pending-inputs":
+			c = components.ChatComposerQueuedInputRowsForTask([]models.ThreadInput{{ID: "edited", TaskID: task.ID, InputMode: models.ThreadInputModeQueued, Content: "Updated queue"}}, func(models.ThreadInput) string { return "/test/steer" }, task.ID)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if err := c.Render(r.Context(), w); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/tasks/live-task?tab=details&project_id=live-project", "live-refresh", func(b *composerFocusCDP) {
+		b.waitFor("mounted task", `String(!!document.querySelector('[data-execution-started]') && !!window.reconcileTaskThreadState)`, "true")
+		b.evaluate(`window.initialTime=document.querySelector('[data-execution-started]').textContent; var draft=document.querySelector('#task-message-input');draft.value='retain me';draft.dispatchEvent(new Event('input',{bubbles:true}));'ready'`)
+		assertQuiet := func() {
+			m, q := metricsRequests.Load(), threadRequests.Load()
+			time.Sleep(3400 * time.Millisecond)
+			if metricsRequests.Load() != m || threadRequests.Load() != q {
+				t.Fatalf("unexpected timer requests: metrics %d -> %d, thread %d -> %d", m, metricsRequests.Load(), q, threadRequests.Load())
+			}
+		}
+		assertQuiet()
+		b.waitFor("elapsed time advances locally", `String(window.initialTime!==document.querySelector('[data-execution-started]').textContent)`, "true")
+		b.evaluate(`document.querySelector('[data-detail-property="priority"]').click();'open'`)
+		b.waitFor("property picker", `String(document.querySelector('#task-property-picker').matches(':popover-open'))`, "true")
+		priority.Store(4)
+		events <- `{"type":"task_state","scope":"live-project","sequence":1,"snapshot":true,"tasks":{"live-task":{"project_id":"live-project","priority":4,"title":"Live task","category":"active","status":"running","status_label":"Running"}}}`
+		b.waitFor("received remote priority", `String(window.openVibelyTasks.tasks.get('live-task')?.priority)`, "4")
+		time.Sleep(150 * time.Millisecond)
+		if got := b.evaluate(`document.querySelector('[data-detail-property="priority"]').dataset.value`); got != "2" {
+			t.Fatalf("picker was replaced during edit: %s", got)
+		}
+		b.evaluate(`document.querySelector('#task-property-picker').hidePopover();'close'`)
+		b.waitFor("live priority", `document.querySelector('[data-detail-property="priority"]').dataset.value`, "4")
+		events <- `{"type":"task_thread_input_edited","task_id":"live-task","project_id":"live-project","pending_input_id":"edited"}`
+		b.waitFor("edited pending input", `String(document.querySelector('#pending-thread-inputs')?.textContent.includes('Updated queue'))`, "true")
+		b.evaluate(`document.getElementById('task-thread-form-session-id').value='pending-upload';'attached'`)
+		before := threadRequests.Load()
+		finished.Store(true)
+		events <- `{"type":"task_status_changed","task_id":"live-task","project_id":"live-project","status":"completed"}`
+		b.waitFor("final duration", `String(document.querySelector('#task-detail-metrics').textContent.includes('42s'))`, "true")
+		if threadRequests.Load() != before {
+			t.Error("thread refreshed during attachment upload")
+		}
+		b.evaluate(`document.getElementById('task-thread-form-session-id').value='';'removed'`)
+		b.waitFor("completed thread", `document.querySelector('#task-thread-view').dataset.taskStatus`, "completed")
+		b.waitFor("unsent draft", `document.querySelector('#task-message-input').value`, "retain me")
+		assertQuiet()
+	})
+}

@@ -530,7 +530,7 @@ func TestHandler_TaskExecutionWindowRoutesNormalizeInvalidLimits(t *testing.T) {
 		assert.NotContains(t, threadBody, `id="chat-execution-exec-000"`)
 		assert.Contains(t, threadBody, `id="task-thread-messages-earlier-loader"`)
 		assert.Contains(t, threadBody, `before=exec-001`)
-		assert.Contains(t, threadBody, fmt.Sprintf(`hx-get="/tasks/%s/thread?poll=1&amp;limit=%d"`, task.ID, taskThreadWindowLimitDefault))
+		assert.Contains(t, threadBody, fmt.Sprintf(`data-thread-snapshot="/tasks/%s/thread?poll=1&amp;limit=%d"`, task.ID, taskThreadWindowLimitDefault))
 	}
 }
 
@@ -8386,7 +8386,7 @@ func TestHandler_GetTaskThread_ServerRendersSwarmChildProjectDefaultModelLabel(t
 	assert.NotContains(t, body, `data-current-value="auto"`)
 }
 
-func TestHandler_GetTaskThread_PollsWhenActivePending(t *testing.T) {
+func TestHandler_GetTaskThread_DoesNotPollWhenActivePending(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
 	project := createProject(t, h, "Pending Thread Polling Project")
 	agent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) { a.Temperature = 1.0 })
@@ -8402,7 +8402,7 @@ func TestHandler_GetTaskThread_PollsWhenActivePending(t *testing.T) {
 	body := rec.Body.String()
 
 	assert.Contains(t, body, `id="task-thread-view"`)
-	assert.Contains(t, body, `hx-trigger="every 3s"`)
+	assert.NotContains(t, body, `hx-trigger="every 3s"`)
 	assert.Contains(t, body, `data-task-active="true"`)
 }
 
@@ -8425,7 +8425,7 @@ func TestHandler_GetTaskThread_DoesNotPollWhenBacklogPending(t *testing.T) {
 	assert.NotContains(t, body, `hx-trigger="every 3s"`)
 }
 
-func TestHandler_GetTaskThread_PollsWhenQueued(t *testing.T) {
+func TestHandler_GetTaskThread_DoesNotPollWhenQueued(t *testing.T) {
 	h, e, llmConfigRepo := setupTestHandler(t)
 	project := createProject(t, h, "Queued Thread Polling Project")
 	agent := createAgent(t, llmConfigRepo, func(a *models.LLMConfig) { a.Temperature = 1.0 })
@@ -8441,10 +8441,9 @@ func TestHandler_GetTaskThread_PollsWhenQueued(t *testing.T) {
 	body := rec.Body.String()
 
 	assert.Contains(t, body, `id="task-thread-view"`)
-	assert.Contains(t, body, `hx-trigger="every 3s"`)
-	assert.Contains(t, body, fmt.Sprintf(`hx-get="/tasks/%s/thread?poll=1&amp;limit=%d"`, task.ID, taskThreadWindowLimitDefault))
-	assert.Contains(t, body, `hx-on::config-request=`)
-	assert.Contains(t, body, `event.target === this`)
+	assert.NotContains(t, body, `hx-trigger="every 3s"`)
+	assert.Contains(t, body, fmt.Sprintf(`data-thread-snapshot="/tasks/%s/thread?poll=1&amp;limit=%d"`, task.ID, taskThreadWindowLimitDefault))
+	assert.Contains(t, body, `preserved_exec_ids=`)
 	assert.NotContains(t, body, `hx-vals=`)
 }
 

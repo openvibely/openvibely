@@ -249,7 +249,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    panel.querySelectorAll('input').forEach(function(control) { control.disabled = true; });
    try { await save(input.name, String(input.checked)); }
    catch (error) { input.checked = !input.checked; if (!error.toastOnly) panel.querySelector('[data-auto-merge-error]').textContent = error.message; }
-   finally { busy = false; panel.querySelectorAll('input').forEach(function(control) { control.disabled = false; }); }
+   finally { busy = false; flushMetrics(); panel.querySelectorAll('input').forEach(function(control) { control.disabled = false; }); }
   });
   function updateDraftTag(value, label, badgeClass) {
    var button = root.querySelector('#task-tag-picker-trigger') || root.querySelector('[data-detail-property="tag"]');
@@ -279,7 +279,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
      if (!error.toastOnly) errorLabel.textContent = error.message;
      remove.disabled = false;
      if (document.activeElement === document.body) remove.focus({preventScroll:true});
-    } finally { busy = false; remove.disabled = false; }
+    } finally { busy = false; flushMetrics(); remove.disabled = false; }
     return;
    }
    if (busy && event.target.closest('[data-detail-property], [data-detail-editor]')) { event.preventDefault(); return; }
@@ -334,7 +334,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     if (name === 'agent_id') composerModel(value, label);
     hidePicker(); var row = (current && current.isConnected) ? current : (root.querySelector('#tab-details [data-detail-property="' + name + '"]') || root.querySelector('[data-detail-property="' + name + '"]')); returnToRow(row);
    } catch (error) { if (!error.toastOnly) picker.querySelector('[data-property-error]').textContent = error.message; }
-   finally { busy = false; picker.querySelectorAll('button').forEach(function(button) { button.disabled = false; }); }
+   finally { busy = false; flushMetrics(); picker.querySelectorAll('button').forEach(function(button) { button.disabled = false; }); }
   });
   dialog.querySelectorAll('[data-goal-action]').forEach(function(button) {
    button.onclick = async function() {
@@ -343,7 +343,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     dialog.querySelectorAll('button').forEach(function(control) { control.disabled = true; });
     try { await save('goal', '', button.dataset.goalAction); dialog.close(); }
     catch (error) { if (!error.toastOnly) dialog.querySelector('[data-editor-error]').textContent = error.message; }
-    finally { busy = false; dialog.querySelectorAll('button').forEach(function(control) { control.disabled = false; }); }
+    finally { busy = false; flushMetrics(); dialog.querySelectorAll('button').forEach(function(control) { control.disabled = false; }); }
    };
   });
   dialog.querySelector('[data-editor-cancel]').onclick = function() { dialog.close(); };
@@ -357,10 +357,32 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     dialog.close();
     var trigger = root.querySelector('[data-detail-editor="' + field + '"]'); if (trigger) trigger.focus({preventScroll:true});
    } catch (error) { if (!error.toastOnly) dialog.querySelector('[data-editor-error]').textContent = error.message; }
-   finally { busy = false; button.disabled = false; }
+   finally { busy = false; flushMetrics(); button.disabled = false; }
   });
-  // Do not replace rows underneath an open picker; the following poll reconciles them.
-  root.addEventListener('htmx:beforeSwap', function(event) { if (event.detail.target.id === 'task-detail-metrics' && (pickerOpen() || busy || event.detail.xhr.detailRevision !== revision)) event.preventDefault(); });
+  // A change during a save or picker interaction must survive until the rows are safe to replace.
+  var metricsDirty = false, metricsTimer;
+  function flushMetrics() {
+   if (!metricsDirty || busy || pickerOpen() || !root.isConnected) return;
+   var metrics = root.querySelector('#task-detail-metrics');
+   if (!metrics || !window.htmx) return;
+   metricsDirty = false;
+   htmx.trigger(metrics, 'task-metrics-refresh');
+  }
+  function requestMetrics() {
+   metricsDirty = true;
+   clearTimeout(metricsTimer);
+   metricsTimer = setTimeout(flushMetrics, 60);
+  }
+  root.addEventListener('task-inspector-changed', requestMetrics);
+  picker.addEventListener('toggle', flushMetrics);
+  if (!picker.showPopover) new MutationObserver(flushMetrics).observe(picker, {attributes:true, attributeFilter:['data-openvibely-picker-open']});
+  root.addEventListener('htmx:beforeSwap', function(event) {
+   if (event.detail.target?.id !== 'task-detail-metrics') return;
+   if (pickerOpen() || busy || event.detail.xhr.detailRevision !== revision) {
+    event.preventDefault();
+    requestMetrics();
+   }
+  });
   root.addEventListener('chat-select-change', function(event) {
    if (!taskID && event.target.id === 'task-thread-form-agent-select') {
     var row = root.querySelector('[data-detail-property="agent_id"]'), value = event.detail.value;

@@ -143,7 +143,7 @@ templ TaskThreadView(task *models.Task, executions []models.Execution, agents []
 }
 
 // TaskThreadPollView omits terminal transcript bodies the browser reports as
-// already preserved, keeping the recurring polling response small.
+// already preserved, keeping event-triggered reconciliation small.
 templ TaskThreadPollView(task *models.Task, executions []models.Execution, agents []models.LLMConfig, agentDef *models.Agent, chatAttachments map[string][]models.ChatAttachment, pendingInputs []models.ThreadInput, hasEarlier bool, windowLimit int, preservedExecIDs map[string]bool, defaultAgentID ...string) {
 	@taskThreadView(task, executions, agents, agentDef, chatAttachments, pendingInputs, hasEarlier, windowLimit, preservedExecIDs, firstString(defaultAgentID))
 }
@@ -155,13 +155,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 	<div
 		id="task-thread-view"
 		class="flex flex-col flex-1 min-h-0 min-w-0 max-w-full"
-			if task.Status == models.StatusRunning || task.Status == models.StatusQueued || (task.Status == models.StatusPending && task.Category == models.CategoryActive) {
-			hx-get={ threadEndpoint(ctx, task, "", fmt.Sprintf("poll=1&limit=%d", windowLimit)) }
-			hx-trigger="every 3s"
-			hx-target="#task-thread-view"
-			hx-swap="morph:outerHTML"
-			hx-on::config-request="if (event.target === this) event.detail.parameters.preserved_exec_ids = window.taskThreadPreservedExecutionIDs ? window.taskThreadPreservedExecutionIDs() : ''"
-		}
+		data-thread-snapshot={ threadEndpoint(ctx, task, "", fmt.Sprintf("poll=1&limit=%d", windowLimit)) }
 		data-task-active={ boolStr(task.Status == models.StatusRunning || task.Status == models.StatusQueued || (task.Status == models.StatusPending && task.Category == models.CategoryActive)) }
 		data-project-id={ task.ProjectID }
         data-thread-api-base={ threadAPIBase(ctx, task) }
@@ -388,9 +382,9 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 						if (!response.ok) throw new Error('HTTP ' + response.status);
 						return response.text();
 					}).then(function(html) {
-						if (generation !== window._taskThreadRevisionSyncGeneration) return false;
+						if (generation !== window._taskThreadRevisionSyncGeneration || !view.isConnected) return false;
 						var currentView = document.getElementById('task-thread-view');
-						if (!currentView || currentView.getAttribute('data-task-id') !== taskID) return false;
+						if (currentView !== view || currentView.getAttribute('data-task-id') !== taskID) return false;
 						var detached = document.createElement('template');
 						detached.innerHTML = html;
 						var nextView = detached.content.querySelector('#task-thread-view');
@@ -412,7 +406,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 					}).finally(function() {
 						if (generation !== window._taskThreadRevisionSyncGeneration) return;
 						var currentView = document.getElementById('task-thread-view');
-						if (currentView && currentView.getAttribute('data-task-id') === taskID) delete currentView.dataset.revisionSyncPending;
+						if (currentView === view) delete currentView.dataset.revisionSyncPending;
 					});
 				};
 
@@ -420,16 +414,29 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 					var view = document.getElementById('task-thread-view');
 					if (!view || !reconnectTaskId || view.getAttribute('data-task-id') !== reconnectTaskId) return Promise.resolve(false);
 					var attachmentSession = document.getElementById('task-thread-form-session-id');
-					if (attachmentSession && attachmentSession.value) return Promise.resolve(true);
+					if (attachmentSession && attachmentSession.value) {
+                        // Hidden inputs reflect value changes to their attribute, including upload removal.
+                        if (!attachmentSession._threadResume) {
+                            var observer = new MutationObserver(function() {
+                                if (attachmentSession.value) return;
+                                observer.disconnect();
+                                delete attachmentSession._threadResume;
+                                if (view.isConnected) window.reconcileTaskThreadState(reconnectTaskId);
+                            });
+                            attachmentSession._threadResume = observer;
+                            observer.observe(attachmentSession, {attributes:true, attributeFilter:['value']});
+                        }
+                        return Promise.resolve(true);
+                    }
 					// A tracked per-execution stream owns durable offset catch-up. Do not
-					// replace its active bubble merely because the shared live SSE reconnected.
+					// replace its active bubble when a task event or reconnect arrives.
 					if (window._taskThreadStreamingActive) {
 						if (window._initThreadStreaming) window._initThreadStreaming();
 						window._taskThreadReconnectCatchupTimers = window._taskThreadReconnectCatchupTimers || {};
 						if (!window._taskThreadReconnectCatchupTimers[reconnectTaskId]) {
 							window._taskThreadReconnectCatchupTimers[reconnectTaskId] = setTimeout(function waitForActiveCatchup() {
 								var currentView = document.getElementById('task-thread-view');
-								if (!currentView || currentView.getAttribute('data-task-id') !== reconnectTaskId) {
+								if (currentView !== view || currentView.getAttribute('data-task-id') !== reconnectTaskId) {
 									delete window._taskThreadReconnectCatchupTimers[reconnectTaskId];
 									return;
 								}
@@ -443,17 +450,24 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 						}
 						return Promise.resolve(true);
 					}
-					if (view.dataset.reconcilePending === 'true' || typeof htmx === 'undefined') return Promise.resolve(false);
+					if (typeof htmx === 'undefined') return Promise.resolve(false);
+                    if (view._threadRequest) {
+                        view._threadDirty = true;
+                        return view._threadRequest;
+                    }
 					var messages = document.getElementById('task-thread-messages');
 					var limit = messages ? (messages.getAttribute('data-window-limit') || '30') : '30';
-					var url = view.getAttribute('hx-get') || window.taskThreadURL(reconnectTaskId, '', 'poll=1&limit=' + encodeURIComponent(limit));
+					var url = view.getAttribute('data-thread-snapshot') || window.taskThreadURL(reconnectTaskId, '', 'poll=1&limit=' + encodeURIComponent(limit));
 					var preserved = window.taskThreadPreservedExecutionIDs ? window.taskThreadPreservedExecutionIDs() : '';
 					url += (url.indexOf('?') === -1 ? '?' : '&') + 'preserved_exec_ids=' + encodeURIComponent(preserved);
-					view.dataset.reconcilePending = 'true';
-					return htmx.ajax('GET', url, {target: '#task-thread-view', swap: 'morph:outerHTML'}).finally(function() {
-						var current = document.getElementById('task-thread-view');
-						if (current && current.getAttribute('data-task-id') === reconnectTaskId) delete current.dataset.reconcilePending;
-					});
+					view._threadRequest = htmx.ajax('GET', url, {target: view, swap: 'morph:outerHTML'}).finally(function() {
+                        delete view._threadRequest;
+                        if (view._threadDirty && view.isConnected) {
+                            delete view._threadDirty;
+                            window.reconcileTaskThreadState(reconnectTaskId);
+                        }
+                    });
+                    return view._threadRequest;
 				};
 
 				// Apply cleaning and scroll on load
@@ -629,9 +643,9 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
                     }
 					if (target && target.id === 'task-thread-view') {
 						var attachmentSession = document.getElementById('task-thread-form-session-id');
-						if (attachmentSession && attachmentSession.value) {
-							event.detail.shouldSwap = false;
-							delete target.dataset.reconcilePending;
+						if ((attachmentSession && attachmentSession.value) || window._taskThreadStreamingActive || target._threadDirty) {
+                            target._threadDirty = true;
+                            event.detail.shouldSwap = false;
 							return;
 						}
 						var currentRevision = target.getAttribute('data-thread-revision') || '';
@@ -639,7 +653,6 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 							var nextRevision = _taskThreadResponseRevision(revisionXHR ? (revisionXHR.responseText || '') : '');
 							if (currentRevision && nextRevision && currentRevision === nextRevision) {
 								event.detail.shouldSwap = false;
-								delete target.dataset.reconcilePending;
 								return;
 							}
 						}
@@ -700,7 +713,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 								_consumeTaskThreadSendScrollIntent();
 								_finishTaskThreadRenderScroll(target, renderPromise);
 							}
-							// Handle polling updates to task-thread-view (e.g., task completion status)
+							// Restore the thread after a live snapshot changes the transcript.
 							else if (target && target.id === 'task-thread-view') {
 								// Skip expensive DOM work if navigating away via sidebar
 								if (window._sidebarNavigating) return;
@@ -1201,7 +1214,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								}
 							}).catch(function() {
 								delete pendingFragmentExecs[data.exec_id];
-								if (attempt < 5) {
+								if (messages.isConnected && attempt < 5) {
 									setTimeout(function() { ensureStreamingFragment(data, attempt + 1); }, 150 * (attempt + 1));
 								}
 							});
@@ -1248,7 +1261,13 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								if (!workerReady) ensureStreamingFragment(data);
 								return;
 							}
-								if (data.type === 'task_thread_input_cancelled') {
+								if (data.type === 'task_thread_input_edited') {
+                                    queueRevision++;
+                                    var pending = ensureComposerPendingContainer();
+                                    if (pending) reconcilePendingInputs(pending);
+                                    return;
+                                }
+                                if (data.type === 'task_thread_input_cancelled') {
 									queueRevision++;
 									removePendingRow(data.pending_input_id);
 									return;

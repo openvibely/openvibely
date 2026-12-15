@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
@@ -239,12 +240,24 @@ func TestEditThreadInput(t *testing.T) {
 			task := tc.CreateTask(p.ID).Build()
 			input := &models.ThreadInput{Scope: scope, ProjectID: p.ID, TaskID: task.ID, Content: "original"}
 			require.NoError(t, tc.handler.threadInputRepo.CreateQueued(ctx, input))
+			tc.handler.broadcaster = events.NewBroadcaster()
+			sub, err := tc.handler.broadcaster.Subscribe()
+			require.NoError(t, err)
+			defer tc.handler.broadcaster.Unsubscribe(sub)
 			endpoint := "/thread-inputs/" + input.ID + "/edit"
 			rec := tc.HTTP().Post(endpoint).WithForm(url.Values{"content": {"  revised\nmessage  "}}).Execute()
 			tc.Assert(rec).StatusCode(http.StatusOK)
 			stored, err := tc.handler.threadInputRepo.GetByID(ctx, input.ID)
 			require.NoError(t, err)
 			require.Equal(t, "revised\nmessage", stored.Content)
+			if scope == models.ThreadInputScopeTask {
+				select {
+				case event := <-sub:
+					require.Equal(t, events.TaskEvent{Type: events.TaskThreadInputEdited, ProjectID: p.ID, TaskID: task.ID, PendingInputID: input.ID}, event)
+				case <-time.After(time.Second):
+					t.Fatal("missing edit notification")
+				}
+			}
 			require.Equal(t, input.QueuePosition, stored.QueuePosition)
 			require.Equal(t, models.ThreadInputPending, stored.InputStatus)
 			require.Equal(t, input.AttachmentSessionID, stored.AttachmentSessionID)

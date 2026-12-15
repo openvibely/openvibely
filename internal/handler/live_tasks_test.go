@@ -144,6 +144,7 @@ func TestLiveTasksModelChangeUpdatesOnlyAffectedCard(t *testing.T) {
 	patch := next()
 	require.False(t, patch.Snapshot)
 	require.Len(t, patch.Tasks, 1)
+	require.Equal(t, selected.ID, patch.Tasks[task.ID].ModelID)
 	require.Contains(t, patch.Tasks[task.ID].Model, selected.Model)
 	require.NotContains(t, patch.Tasks[task.ID].Model, original.Model)
 }
