@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"hash/fnv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
@@ -81,10 +83,116 @@ func (h *Handler) streamTaskTiming(ctx context.Context, cmd liveCommand, send fu
 	}
 }
 
+// executionReads belongs to one socket. Only in-flight execution reads are
+// registered. Task status notifications have no execution ID, so group reads
+// by task and narrow to the execution when the producer supplies its ID.
+type executionReads struct {
+	mu     sync.Mutex
+	byTask map[string]map[*executionRead]struct{}
+}
+
+type executionRead struct {
+	id      string
+	mu      sync.Mutex
+	running bool
+}
+
+func (r *executionReads) begin(cmd liveCommand) (*executionRead, func()) {
+	read := &executionRead{id: cmd.ExecID}
+	r.mu.Lock()
+	if r.byTask == nil {
+		r.byTask = make(map[string]map[*executionRead]struct{})
+	}
+	if r.byTask[cmd.TaskID] == nil {
+		r.byTask[cmd.TaskID] = make(map[*executionRead]struct{})
+	}
+	r.byTask[cmd.TaskID][read] = struct{}{}
+	r.mu.Unlock()
+	return read, func() {
+		r.mu.Lock()
+		delete(r.byTask[cmd.TaskID], read)
+		if len(r.byTask[cmd.TaskID]) == 0 {
+			delete(r.byTask, cmd.TaskID)
+		}
+		r.mu.Unlock()
+	}
+}
+
+// Called by producers before queueing a notification, never by the socket
+// writer. Either the read has already queued its reply or it sees the change.
+func (r *executionReads) beforeNotify(data any) {
+	switch v := data.(type) {
+	case events.TaskEvent:
+		if v.Type == events.TaskThreadExecutionRunning || (v.Type == events.TaskStatusChanged && v.Status == string(models.StatusRunning)) {
+			r.mu.Lock()
+			r.markRunningLocked(v.TaskID, v.ExecID)
+			r.mu.Unlock()
+		}
+	case taskPatch:
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		for id := range r.byTask {
+			if task := v.Tasks[id]; task.Status == models.StatusRunning {
+				r.markRunningLocked(id, task.Execution)
+			}
+		}
+	}
+}
+
+func (r *executionReads) markRunningLocked(taskID, execID string) {
+	for read := range r.byTask[taskID] {
+		if execID != "" && read.id != execID {
+			continue
+		}
+		read.mu.Lock()
+		read.running = true
+		read.mu.Unlock()
+	}
+}
+
+// Do not hold the publication lock across database or remote I/O. A running
+// notification can proceed immediately. Only an overlapping stale read needs
+// one fresh snapshot, using the original request deadline and authorization.
+func (h *Handler) sendTaskSnapshot(ctx context.Context, cmd liveCommand, reads *executionReads, emit func(liveFrame) bool) {
+	var read *executionRead
+	if (cmd.Mode == "execution" || cmd.Mode == "revision") && cmd.ExecID != "" {
+		var finish func()
+		read, finish = reads.begin(cmd)
+		defer finish()
+	}
+	snapshot, err := h.readTaskSnapshot(ctx, cmd)
+	if read != nil && err == nil && snapshot.queued() {
+		read.mu.Lock()
+		if !read.running {
+			// Keep the publication lock until the queued result is on the wire queue.
+			defer read.mu.Unlock()
+		} else {
+			read.mu.Unlock()
+			snapshot, err = h.readTaskSnapshot(ctx, cmd)
+			// A lagging owner may still return queued. Use the existing bounded
+			// retry policy rather than overwriting an observed running state.
+			if err == nil && snapshot.queued() {
+				err = errors.New("execution snapshot still queued after running notification")
+			}
+		}
+	}
+	if errors.Is(err, authz.ErrDenied) {
+		emit(liveFrame{Event: "error", Data: "access blocked"})
+	} else if err != nil {
+		emit(liveFrame{Event: "error", Data: "task snapshot unavailable"})
+	} else {
+		emit(liveFrame{Event: "done", Data: snapshot})
+	}
+}
+
 type taskSnapshot struct {
 	HTML   string               `json:"html,omitempty"`
 	TurnID string               `json:"turnID,omitempty"`
 	State  *taskTranscriptState `json:"state,omitempty"`
+}
+
+func (s taskSnapshot) queued() bool {
+	return s.State != nil && (s.State.ExpectedStatus == models.ExecQueued || s.State.Status == models.StatusQueued)
 }
 
 type taskTranscriptState struct {
