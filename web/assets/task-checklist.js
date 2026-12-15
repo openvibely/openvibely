@@ -285,7 +285,7 @@
         mini = hovered = pointer = null;
         spark.remove();
     }
-    function reveal(node, range) {
+    function reveal(node, range, selectedText) {
         const root = node?.closest('#task-thread-view');
         const host = root?.querySelector('ov-task-checklist');
         if (!host || !node.closest('.chat-bubble-assistant-msg .chat-markdown')) return close();
@@ -293,7 +293,7 @@
         const rect = (range || node).getBoundingClientRect();
         const bounds = root.querySelector('#task-thread-messages').getBoundingClientRect();
         if (rect.bottom < bounds.top || rect.top > bounds.bottom) return close();
-        hovered = {node, range, host, root};
+        hovered = {node, range, selectedText, host, root};
         const left = rect.left - (node.matches('li') ? 54 : 34);
         spark.style.left = Math.max(bounds.left, left) + 'px';
         spark.style.top = Math.max(bounds.top, Math.min(bounds.bottom-24, left < bounds.left || range ? rect.top-25 : rect.top)) + 'px';
@@ -337,8 +337,11 @@
         const start = range.startContainer.parentElement;
         const end = range.endContainer.parentElement;
         const bubble = start?.closest('#task-thread-messages .chat-bubble-assistant-msg');
-        if (!bubble || !bubble.contains(end) || !sel.toString().trim()) return false;
-        reveal(start,range);
+        if (!bubble || !bubble.contains(end)) return false;
+        // Selection preserves rendered line breaks. The cloned Range only tracks the highlight.
+        const selectedText = sel.toString().trim();
+        if (!selectedText) return false;
+        reveal(start,range,selectedText);
         return !!hovered;
     }
     document.addEventListener('pointerup', e => {
@@ -363,23 +366,26 @@
         if (hovered && (!hovered.host.isConnected || !hovered.node.isConnected)) close();
     });
     window.addEventListener('resize',close);
-    function passage(node, selected) {
+    function passage({node, range:selected, selectedText}) {
         const range = selected || document.createRange();
         let nodes = [node];
+        let heading = '';
         if (!selected) {
             range.selectNodeContents(node);
             const list = node.matches('ol,ul') ? node : node.matches('p,h1,h2,h3,h4,h5,h6') && node.nextElementSibling;
             if (list && list.matches('ol,ul')) {
+                if (list !== node) heading = node.innerText.trim();
                 nodes = [...list.children].filter(el => el.matches('li'));
                 range.setEndAfter(list);
             }
         }
         const items = nodes.map(el => {
-            const content = (selected ? range.toString() : el.innerText).trim();
+            const content = selectedText ?? el.innerText.trim();
             const title = (!selected && el.querySelector('strong')?.textContent.trim()) || content.split('\n',1)[0];
             return {id:uid(), title:title.slice(0,200), content};
         }).filter(item => item.content);
-        return {range,items,text:range.toString().trim()};
+        const text = [heading,...items.map(item => item.content)].filter(Boolean).join('\n');
+        return {range,items,text};
     }
     const prompts = {
         Explain:'Explain this in plain language. Do not make changes.',
@@ -396,7 +402,7 @@
             ? m.form.dataset.destinationOffline === 'true' : blocked);
     }
     function openMini() {
-        const {host,node,range} = hovered;
+        const {host} = hovered;
         const form = host.nextElementSibling;
         const box = document.createElement('div');
         box.className = 'ov-mini';
@@ -423,7 +429,7 @@
         send.className = 'btn btn-primary btn-sm chat-send-button rounded-full min-h-0 h-8 w-8 p-0 flex-shrink-0';
         send.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M2 3l20 9-20 9 5-9-5-9z"/></svg>';
         controls.append(attach,files,mic,send);
-        const m = mini = {box,form,input,status,files,action,send,store:host.store,...passage(node,range),id:uid()};
+        const m = mini = {box,form,input,status,files,action,send,store:host.store,...passage(hovered),id:uid()};
         attach.onclick = e => { if (m.busy) e.preventDefault(); };
         attach.onkeydown = e => {
             if (e.key !== 'Enter' && e.key !== ' ') return;
