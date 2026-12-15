@@ -200,6 +200,32 @@ func TestTaskChecklistBrowser(t *testing.T) {
  input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));
  $('.ov-list-row .btn').click();$('.ov-list-row .btn').click();
  $('.ov-list-row .btn').click();await wait(()=>!s.busy && !host.firstChild,'cleanup upload');
+ // DOM Range.toString() drops rendered breaks, including between adjacent paragraphs.
+ const fixture=document.createElement('div');
+ fixture.innerHTML='<p>Start Old value: 10<br>New value: 20</p><p>End here</p>';
+ $('.chat-markdown').prepend(fixture);
+ const firstLine=fixture.firstChild;
+ const submitQuote=form._submitQuotedMessage;
+ let quoted;
+ form._submitQuotedMessage=(payload,batch,captured)=>{quoted=payload.message;captured();return true};
+ const sendQuote=()=>{
+   $('.ov-spark').click();$('.ov-mini textarea').value='compare';
+   $('.ov-mini [aria-label="Send message"]').click();
+ };
+ firstLine.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
+ await wait(()=>$('.ov-spark'),'line break hover');sendQuote();
+ check(quoted==='> Quoted context\n> Start Old value: 10\n> New value: 20\n\ncompare','block breaks '+quoted);
+ const selectLines=()=>{
+   getSelection().setBaseAndExtent(firstLine.firstChild,6,fixture.lastChild.firstChild,3);
+   firstLine.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+ };
+ selectLines();sendQuote();
+ check(/^> Quoted context\n> Old value: 10\n> New value: 20\n(> \n)?> End\n\ncompare$/.test(quoted),'partial quote '+quoted);
+ form._submitQuotedMessage=submitQuote;
+ selectLines();$('.ov-spark').click();$('.ov-mini .join button').click();
+ await wait(()=>!s.busy && s.base.items.length===1,'save multiline selection');
+ check(/^Old value: 10\nNew value: 20\n\n?End$/.test(s.base.items[0].content),'saved breaks');
+ fixture.remove();$('.ov-list-row .btn').click();await wait(()=>!s.busy && !host.firstChild,'cleanup multiline');
  // A manual selection quotes just those words.
  const text=$('.chat-markdown li strong').firstChild;
  getSelection().setBaseAndExtent(text,0,text,5);
