@@ -96,6 +96,17 @@ func TestTaskChecklistBrowser(t *testing.T) {
  check(!$('.ov-mini'),'hover opened popup');
  $('.ov-spark').click();$('.ov-spark').click();check(!$('.ov-mini'),'sparkle toggle');
  p.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));await wait(()=>$('.ov-spark'),'paragraph hover');
+ $('.ov-spark').click();
+ const dropFiles=new DataTransfer();dropFiles.items.add(new File(['test'],'drop.txt'));
+ const dropTarget=$('#task-message-input');
+ let received=false;
+ dropTarget.addEventListener('drop',e=>{
+   received=e.dataTransfer.files[0].name==='drop.txt' && !$('.ov-mini');
+   e.stopPropagation();e.preventDefault();
+ },{once:true});
+ dropTarget.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dropFiles}));
+ check(received,'outside drop must dismiss popup and reach the composer');
+ p.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));await wait(()=>$('.ov-spark'),'hover after drop');
  $('.ov-spark').click();$('.ov-mini textarea').value='Check this';$('.ov-mini .join button').click();
  check(document.querySelectorAll('.ov-list-toggle').length===2,'list not split immediately');
  await wait(()=>s.base.revision===1,'save list');
