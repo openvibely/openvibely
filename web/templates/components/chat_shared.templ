@@ -2784,9 +2784,18 @@ templ ChatInputForm(config ChatInputFormConfig) {
 								}
 							}
 							}
-							form._submitQuotedMessage = function(payload) {
+							form._submitQuotedMessage = async function(payload, batch) {
                                 if (!normalPostEndpoint || form._composerSendBlocked()) return false;
-                                submitComposer(normalPostEndpoint, 'normal', payload);
+                                // Capture the owning form and settings before uploading. Quoted
+                                // messages use a session independent of the main draft and popup.
+                                var endpoint = normalPostEndpoint;
+                                var snapshot = form._captureChatSubmission(payload, 'normal');
+                                if (batch) {
+                                    batch.result ||= await uploadConversationBatch(batch, batch.projectID);
+                                    snapshot.attachmentSessionID = batch.result.session_id;
+                                }
+                                if (!form.isConnected || endpoint !== normalPostEndpoint || form._composerSendBlocked()) return false;
+                                submitComposer(endpoint, 'normal', snapshot);
                                 return true;
                             };
                             // A picker failure can end a fallback before HTMX creates a request,
@@ -3917,6 +3926,21 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     current._renderConversationUpload?.(job);
                 }
             }
+            async function uploadConversationBatch(batch, projectID, sessionID, signal) {
+                var body = new FormData();
+                body.append('upload_id', batch.id);
+                if (sessionID) body.append('attachment_session_id', sessionID);
+                batch.files.forEach(function(file) { body.append('files', file); });
+                var url = '/chat/attachments' + (projectID ? '?project_id=' + encodeURIComponent(projectID) : '');
+                var response = await fetch(url, {method:'POST', body:body, signal:signal});
+                if (!response.ok) {
+                    await window.openVibelyPermissionErrors?.fetch(response);
+                    throw Error('Could not upload attachments');
+                }
+                var result = await response.json();
+                if (!result.session_id || !Array.isArray(result.attachments)) throw Error('Invalid upload response');
+                return result;
+            }
             async function uploadFiles(job) {
                 if (job.controller) return;
                 job.controller = new AbortController();
@@ -3929,20 +3953,8 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         // even when a lost confirmation forces us to retry this one.
                         job.batch ||= {id:newUploadID(), files:job.files.slice()};
                         var files = job.batch.files;
-                        var body = new FormData();
-                        body.append('upload_id', job.batch.id);
-                        if (job.sessionID) body.append('attachment_session_id', job.sessionID);
-                        files.forEach(function(file) { body.append('files', file); });
-                        var url = '/chat/attachments' + (job.projectID ? '?project_id=' + encodeURIComponent(job.projectID) : '');
-                        var response = await fetch(url, {method:'POST', body:body, signal:job.controller.signal});
+                        var result = await uploadConversationBatch(job.batch, job.projectID, job.sessionID, job.controller.signal);
                         if (uploadJobs.get(uploadKey) !== job) return;
-                        if (!response.ok) {
-                            await window.openVibelyPermissionErrors?.fetch(response);
-                            throw Error('Could not upload attachments');
-                        }
-                        var result = await response.json();
-                        if (uploadJobs.get(uploadKey) !== job) return;
-                        if (!result.session_id || !Array.isArray(result.attachments)) throw Error('Invalid upload response');
                         job.sessionID = result.session_id;
                         job.attachments.push(...result.attachments);
                         job.files.splice(0, files.length);
