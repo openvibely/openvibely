@@ -459,7 +459,7 @@
             menu.append(option);
         }
         toggle.onclick = () => showMenu(menu.hidden);
-        files.onchange = () => { status.textContent = [...files.files].map(f => f.name).join(', '); m.upload = null; };
+        files.onchange = () => { status.textContent = [...files.files].map(f => f.name).join(', '); };
         mic.onclick = () => {
             if (m.recognition) return m.recognition.stop();
             const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -557,10 +557,9 @@
                 edit(s,{add,files:batch});
                 close();
             } else {
-                // Retries reuse this upload only until the file selection changes.
-                if (batch.length && !m.upload) m.upload = {id:uid(), projectID:s.project, files:batch};
+                const upload = batch.length ? {id:uid(), projectID:s.project, files:batch} : null;
                 const accepted = await form._submitQuotedMessage({mini:m.id, message:quote(m.text,[prompts[label],note].filter(Boolean).join('\n')),composerText:null,
-                    attachmentSessionID:'',pastedTextSnapshot:[]},m.upload);
+                    attachmentSessionID:'',pastedTextSnapshot:[]},upload,() => { if (mini === m) close(); });
                 if (!accepted) finishMini(m.id,false);
             }
         } catch { finishMini(m.id,false); }

@@ -2784,15 +2784,16 @@ templ ChatInputForm(config ChatInputFormConfig) {
 								}
 							}
 							}
-							form._submitQuotedMessage = async function(payload, batch) {
+							form._submitQuotedMessage = async function(payload, batch, onCaptured) {
                                 if (!normalPostEndpoint || form._composerSendBlocked()) return false;
                                 // Capture the owning form and settings before uploading. Quoted
                                 // messages use a session independent of the main draft and popup.
                                 var endpoint = normalPostEndpoint;
                                 var snapshot = form._captureChatSubmission(payload, 'normal');
+                                onCaptured?.();
                                 if (batch) {
-                                    batch.result ||= await uploadConversationBatch(batch, batch.projectID);
-                                    snapshot.attachmentSessionID = batch.result.session_id;
+                                    var result = await uploadConversationBatch(batch, batch.projectID);
+                                    snapshot.attachmentSessionID = result.session_id;
                                 }
                                 if (!form.isConnected || endpoint !== normalPostEndpoint || form._composerSendBlocked()) return false;
                                 submitComposer(endpoint, 'normal', snapshot);
