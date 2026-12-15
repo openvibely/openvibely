@@ -21,13 +21,14 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	for _, tc := range []struct{ path, historyStart string }{
 		{"/chat", ""}, {"/plugin-pages/example", ""}, {"/tasks/page-task", ""},
-		{"/chat", "plain"}, {"/chat", "attachment"}, {"/plugin-pages/example", "plain"}, {"/tasks/page-task", "plain"},
+		{"/chat", "scroll"}, {"/chat", "plain"}, {"/chat", "attachment"}, {"/plugin-pages/example", "plain"}, {"/tasks/page-task", "plain"},
 	} {
 		path := tc.path
 		name := path[1:]
 		if tc.historyStart != "" {
 			name += "-history-" + tc.historyStart
 		}
+		scroll := tc.historyStart == "scroll"
 		page, thread := path == "/plugin-pages/example", path != "/chat"
 		t.Run(name, func(t *testing.T) {
 			project := models.Project{ID: "chat-project", Name: "Chat test"}
@@ -36,6 +37,11 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 				task.Category = models.CategoryActive
 			}
 			runs := []models.Execution{{ID: "recovered", TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Recovered question", Output: "Recovered reply", StartedAt: time.Now()}}
+			if scroll {
+				for i := 1; i < 5; i++ {
+					runs = append(runs, models.Execution{ID: fmt.Sprintf("latest%d", i), TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Later prompt", Output: "Later reply", StartedAt: runs[0].StartedAt.Add(time.Duration(i) * time.Second)})
+				}
+			}
 			events := make(chan string, 4)
 			var threads, questions, queues, actions, starts, revisions atomic.Int32
 			var mounted, started, waiting, missed, plain atomic.Bool
@@ -69,7 +75,7 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 							history = append(history, models.Execution{ID: turn, TaskID: task.ID, Status: models.ExecRunning, PromptSent: "Live followup", IsFollowup: true, StartedAt: runs[0].StartedAt.Add(time.Duration(len(history)) * time.Second)})
 						}
 						pairs := make([]string, len(history))
-						state := map[string]any{"revision": "current", "pairs": pairs, "status": current.Status, "category": current.Category}
+						state := map[string]any{"revision": components.ChatTranscriptRevision(history, nil, project.ID), "earlier": scroll, "pairs": pairs, "status": current.Status, "category": current.Category}
 						for i, exec := range history {
 							pairs[i] = components.ChatExecutionRevision(exec)
 							if cmd["exec_id"] == exec.ID {
@@ -99,7 +105,7 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 							if thread {
 								fragment = components.TaskThreadSocketView(&current, history, nil, nil, nil, false, 50, nil)
 							} else {
-								fragment = ChatSocketTranscript(history, nil, project.ID, nil, nil, false, 5)
+								fragment = ChatSocketTranscript(history, nil, project.ID, nil, nil, scroll, 5)
 							}
 						case "queue":
 							var inputs []models.ThreadInput
@@ -143,6 +149,13 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 				case "/events/running-executions":
 					fmt.Fprint(w, "[]")
 				default:
+					if scroll && r.URL.Path == path && r.URL.Query().Get("before") == "recovered" {
+						earlier := []models.Execution{{ID: "past", TaskID: task.ID, Status: models.ExecCompleted, PromptSent: "Past prompt", Output: strings.Repeat("Old reply words ", 1200), StartedAt: runs[0].StartedAt.Add(-time.Hour)}}
+						if err := ChatEarlierMessages(earlier, nil, project.ID, false, 5).Render(ctx, w); err != nil {
+							t.Error(err)
+						}
+						return
+					}
 					if r.URL.Path == path && !mounted.Swap(true) {
 						var view templ.Component = Chat([]models.Project{project}, project.ID, nil, nil, nil, nil, nil, false, false, 5)
 						if thread && !page {
@@ -179,6 +192,30 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 				b.waitFor("preserved composer", `String(savedDraft.isConnected && savedDraft.value==='retain me' && !!document.querySelector('#chat-form-primary-action,#task-thread-form-primary-action'))`, "true")
 				if threads.Load() != 1 || queues.Load() == 0 || (!thread && questions.Load() == 0) {
 					t.Errorf("thread %d queue %d questions %d composer %d", threads.Load(), queues.Load(), questions.Load(), actions.Load())
+				}
+				if scroll {
+					// Ordinary scrollback loads older rows without entering prompt navigation.
+					b.evaluate(`window.viewport=document.getElementById('chat-messages'); htmx.trigger(document.getElementById('chat-messages-earlier-loader'),'ov:load-earlier'); 'ready'`)
+					b.waitFor("older reply loaded", `String(!!document.getElementById('chat-execution-past') && viewport.dataset.earlierAnchorRestoring !== 'true' && viewport.scrollTop > 1000)`, "true")
+					b.evaluate(`window.loadedPosition=viewport.scrollTop; 'ready'`)
+					b.wheel("#chat-messages", -600)
+					b.waitFor("reading older reply", `String(viewport.scrollTop > 0 && viewport.scrollTop < loadedPosition)`, "true")
+					b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
+                        window.oldReply=document.getElementById('chat-execution-past');
+                        window.readingPosition=viewport.scrollTop;
+                        window.oldButton=document.getElementById('chat-form-primary-action');
+                        resolve('ready');
+                    })))`)
+					events <- "disconnect"
+					b.waitFor("bundled action applied", `String(!oldButton.isConnected && !!document.querySelector('#chat-form-primary-action[data-composer-running="false"]'))`, "true")
+					b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('ready'))))`)
+					if got := b.evaluate(`String(viewport.contains(oldReply) && viewport.scrollTop===readingPosition && savedDraft.isConnected && savedDraft.value==='retain me')`); got != "true" {
+						t.Errorf("unchanged reconnect lost scrollback or draft: %s", b.evaluate(`JSON.stringify([oldReply.isConnected,readingPosition,viewport.scrollTop,savedDraft.value])`))
+					}
+					if threads.Load() != 2 || actions.Load() != 0 || revisions.Load() != 1 {
+						t.Errorf("unexpected recovery requests: threads=%d actions=%d revisions=%d", threads.Load(), actions.Load(), revisions.Load())
+					}
+					return
 				}
 				if page && tc.historyStart != "" {
 					b.evaluate(`document.querySelector('[data-page-chat-toggle]').click();'ok'`)
