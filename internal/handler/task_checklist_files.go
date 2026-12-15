@@ -191,7 +191,7 @@ func (h *Handler) checklistMessageSession(ctx context.Context, task *models.Task
 		if !validChecklistName(name) {
 			return "", statusErr(400, "Invalid checklist filename")
 		}
-		dest := uniqueAttachmentName("", name, used)
+		dest := uniqueAttachmentName(dir, name, used)
 		if err := copyFileAtomically(filepath.Join(h.checklistDir(task.ID, group), strconv.Itoa(i)), filepath.Join(dir, dest)); err != nil {
 			return "", err
 		}
