@@ -29,6 +29,8 @@ import (
 )
 
 type Handler struct {
+	taskPreferences            taskPreferenceHub
+	remoteCatalogs             taskPreferenceHub
 	recentMerges               mergeConfirmations
 	providerCatalogFetch       func(context.Context, models.LLMConfig) ([]models.DiscoveredModel, error)
 	providerRefreshMu          sync.Mutex
@@ -665,6 +667,7 @@ func (h *Handler) SetRemote(hub *remote.Hub, executor *remote.Executor) {
 	h.remoteSessions.Unlock()
 	if hub != nil {
 		hub.Client = h.remoteSessions.httpClient()
+		hub.OnProviderCatalog = h.remoteCatalogs.notify
 		hub.OnChange = h.remoteSessions.serverChanged
 		hub.OnProjectionChange = h.remoteSessions.serverChanged
 		hub.OnProjects = h.remoteSessions.projectsChanged

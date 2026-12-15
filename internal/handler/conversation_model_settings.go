@@ -21,7 +21,7 @@ type conversationModelPreferences struct {
 	Overrides map[string]conversationModelOverride `json:"overrides"`
 }
 type conversationModelRequest struct {
-	// A later slider edit in the same debounce window belongs only to this task.
+	RememberEffort   bool                                 `json:"remember_effort" form:"remember_effort"`
 	RememberedEffort *string                              `json:"remembered_effort" form:"remembered_effort"`
 	RememberModel    bool                                 `json:"remember_model" form:"remember_model"`
 	RememberTier     bool                                 `json:"remember_tier" form:"remember_tier"`
@@ -51,7 +51,7 @@ func (h *Handler) ConversationModelSettings(c echo.Context) error {
 		req.AgentID = c.QueryParam("agent_id")
 	}
 	server, remoteTask := remoteid.ServerOf(taskID)
-	if req.RememberModel || req.RememberTier {
+	if req.remembers() {
 		owner, _ := remoteid.ServerOf(req.AgentID)
 		projectServer, _ := remoteid.ServerOf(projectID)
 		if taskID == "" || server != projectServer || (req.AgentID != "default" && req.AgentID != "auto" && owner != server) {
@@ -64,16 +64,19 @@ func (h *Handler) ConversationModelSettings(c echo.Context) error {
 	args := conversationModelArgs{ProjectID: projectID, TaskID: taskID, Write: c.Request().Method == http.MethodPost, Request: req}
 	// The remote action owns the task, while this hub owns the user's picker defaults.
 	if remoteTask {
-		args.Request.RememberModel, args.Request.RememberTier = false, false
+		args.Request.RememberModel, args.Request.RememberTier, args.Request.RememberEffort = false, false, false
 	}
 	result, err := actConversationModel(h, ctx, args)
 	if err != nil {
 		return err
 	}
-	if remoteTask && result.NoContent && (req.RememberModel || req.RememberTier) {
+	if remoteTask && result.NoContent && req.remembers() {
 		if err := h.settingsRepo.SetMany(ctx, req.taskPreferences(server, result.AgentID, result.Model)); err != nil {
 			return err
 		}
+	}
+	if result.NoContent && req.remembers() {
+		h.notifyTaskPreferences(ctx, server)
 	}
 	if result.NoContent {
 		return c.NoContent(http.StatusNoContent)

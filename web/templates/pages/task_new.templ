@@ -128,7 +128,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      root.querySelector('#task-thread-form').addEventListener('composer-model-options-updated', function(event) {
       if (event.target.id !== 'task-thread-form-agent-select') return;
       syncDetailModels(event.target.parentElement.querySelector('.chat-custom-select-options'), false, true);
-      if (event.target.dataset.currentValue === 'default') setDetailsModel(root, 'default', 'Default');
+      setDetailsModel(root, event.target.dataset.currentValue, event.target.querySelector('.chat-custom-select-label').textContent);
      });
      function syncDetailModels(options, loading, preserve) {
       root.querySelector('#task-chain-panel')?.dispatchEvent(new CustomEvent('draft-destination-models', {detail: {
@@ -373,9 +373,9 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
      if (pageRoot._pendingDraftSettings) {
       for (var key of ['modelKey','effort','tier']) if (key in pageRoot._pendingDraftSettings) draft[key] = pageRoot._pendingDraftSettings[key];
      }
-     else if (pageRoot._explicitEffort || pageRoot._explicitTier || (pageRoot._explicitModel && effort)) {
+     else if (pageRoot._explicitEffort || pageRoot._explicitTier) {
       draft.modelKey = window.ovModelPicker?.modelKey(picker, model.value);
-      if (pageRoot._explicitEffort || (pageRoot._explicitModel && effort)) draft.effort = effort;
+      if (pageRoot._explicitEffort) draft.effort = effort;
       if (pageRoot._explicitTier) draft.tier = tier;
      }
      try { sessionStorage.setItem(composerDraftKey(pageRoot), JSON.stringify(draft)); } catch (_) {}
@@ -529,7 +529,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       pageRoot.__openVibelyTaskTitleSavedForCleanup = false;
       if (event.detail.kind === 'tier') pageRoot._explicitTier = true;
       if (event.detail.kind === 'effort') pageRoot._explicitEffort = true;
-      if (event.detail.kind === 'model') pageRoot._explicitModel = true;
+      if (event.detail.kind === 'model') { pageRoot._explicitModel = true; delete pageRoot._explicitTier; delete pageRoot._explicitEffort; }
       saveComposerDraft(pageRoot);
      });
      document.body.addEventListener('htmx:beforeHistorySave', function() {

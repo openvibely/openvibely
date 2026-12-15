@@ -3654,6 +3654,13 @@ func (h *Handler) getTaskThread(c echo.Context, detail *taskDetailContentData, s
 	if beforeExecID != "" || isPoll {
 		return render(c, http.StatusOK, thread)
 	}
+	if task.SwarmRole == "" {
+		c.Response().Header().Set("Cache-Control", "no-store")
+		// Remote task settings are available through the authorized conversation action.
+		if saved, err := actConversationModel(h, ctx, conversationModelArgs{ProjectID: task.ProjectID, TaskID: taskID}); err == nil && saved.Saved {
+			c.SetRequest(c.Request().WithContext(components.WithTaskSelection(c.Request().Context(), components.TaskModelPreference{AgentID: saved.AgentID, Effort: saved.Effort, Tier: saved.Tier})))
+		}
+	}
 	if detail == nil && c.Get("newTaskThread") == true {
 		detail, err = h.loadTaskDetailContentData(ctx, taskID)
 		if err != nil {

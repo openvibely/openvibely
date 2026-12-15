@@ -2,7 +2,9 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/labstack/echo/v4"
@@ -44,51 +46,111 @@ func (h *Handler) saveTaskModelPreference(c echo.Context, setting taskModelSetti
 		(p.Tier != "" && p.Tier != "default" && p.Tier != "priority") {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid task model preference")
 	}
-	if setting.Update != "" && setting.Update != "model" && setting.Update != "tier" && setting.Update != "both" {
+	var selection, effort, tier bool
+	switch setting.Update {
+	case "", "both":
+		selection, effort, tier = true, true, true
+	case "model":
+		selection, effort = true, true
+	case "tier":
+		tier = true
+	case "effort":
+		effort = true
+	case "options":
+		effort, tier = true, true
+	default:
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid preference update")
 	}
-	return h.settingsRepo.SetMany(c.Request().Context(), taskPreferenceValues(server, p, setting.Update != "tier", setting.Update != "model"))
+	ctx := c.Request().Context()
+	if err := h.settingsRepo.SetMany(ctx, taskPreferenceValues(server, p, selection, effort, tier)); err != nil {
+		return err
+	}
+	h.notifyTaskPreferences(ctx, server)
+	return nil
 }
 
-// Fast mode follows the user across supported models. Changing it in an old
-// conversation must not also select that conversation's model or effort.
-func taskPreferenceValues(server string, p components.TaskModelPreference, model, tier bool) map[string]string {
-	key := taskModelKey(server)
-	values := make(map[string]string)
-	if tier {
-		values[key+".tier"] = p.Tier
+// Separate keys let independent slider and Fast edits commit atomically with a
+// task without reading or replacing settings for another model or control.
+func taskOptionKey(server, modelKey string) string {
+	return fmt.Sprintf("%s.options.%x", taskModelKey(server), sha256.Sum256([]byte(modelKey)))
+}
+
+func taskPreferenceValues(server string, p components.TaskModelPreference, selection, effort, tier bool) map[string]string {
+	values := map[string]string{}
+	if selection {
+		data, _ := json.Marshal(components.TaskModelPreference{AgentID: p.AgentID})
+		values[taskModelKey(server)] = string(data)
 	}
-	if model {
-		p.Tier = ""
-		data, _ := json.Marshal(p) // string fields only
-		values[key] = string(data)
+	if p.ModelKey != "" && p.AgentID != "auto" {
+		key := taskOptionKey(server, p.ModelKey)
+		if effort {
+			values[key+".effort"] = p.Effort
+		}
+		if tier {
+			values[key+".tier"] = p.Tier
+		}
 	}
 	return values
 }
 
-func (h *Handler) includeTaskModelPreference(c echo.Context, server string, agents []models.LLMConfig, defaultID string) {
+func (h *Handler) taskPreferenceContext(ctx context.Context, server string, agents []models.LLMConfig, defaultID string) context.Context {
+	key := taskModelKey(server)
+	keys := []string{key, key + ".tier"}
+	optionKeys := make(map[string]string, len(agents))
+	for _, a := range agents {
+		id := a.ID + ":" + a.Model
+		k := taskOptionKey(server, id)
+		optionKeys[id] = k
+		keys = append(keys, k+".effort", k+".tier")
+	}
 	var pref components.TaskModelPreference
-	ctx := c.Request().Context()
+	settings := map[string]components.TaskModelPreference{}
 	if h.settingsRepo != nil {
-		key := taskModelKey(server)
-		values, err := h.settingsRepo.GetMany(ctx, []string{key, key + ".tier"})
+		values, err := h.settingsRepo.GetMany(ctx, keys)
 		if err != nil {
 			applog.Debugf("[handler] could not read task model preference: %v", err)
 		} else {
 			if raw := values[key]; raw != "" && json.Unmarshal([]byte(raw), &pref) != nil {
 				pref = components.TaskModelPreference{}
 			}
-			if tier, ok := values[key+".tier"]; ok {
-				pref.Tier = tier
+			for _, a := range agents {
+				id := a.ID + ":" + a.Model
+				// Import the old single-model preference only for its original model.
+				k := optionKeys[id]
+				effort, ok := values[k+".effort"]
+				if !ok && id == pref.ModelKey {
+					effort = pref.Effort
+				}
+				tier, ok := values[k+".tier"]
+				if !ok && id == pref.ModelKey {
+					tier = values[key+".tier"]
+				}
+				if !models.ValidConversationEffort(a, effort) {
+					effort = ""
+				}
+				if !models.ValidServiceTier(a, tier) {
+					tier = ""
+				}
+				if effort != "" || tier != "" {
+					settings[id] = components.TaskModelPreference{Effort: effort, Tier: tier}
+				}
 			}
 		}
 	}
+	return components.WithTaskModelOptions(ctx, pref, agents, defaultID, settings)
+}
+
+func (h *Handler) includeTaskModelPreference(c echo.Context, server string, agents []models.LLMConfig, defaultID string) {
 	c.Response().Header().Set("Cache-Control", "no-store")
-	c.SetRequest(c.Request().WithContext(components.WithTaskModelPreference(ctx, pref, agents, defaultID)))
+	c.SetRequest(c.Request().WithContext(h.taskPreferenceContext(c.Request().Context(), server, agents, defaultID)))
+}
+
+func (req conversationModelRequest) remembers() bool {
+	return req.RememberModel || req.RememberTier || req.RememberEffort
 }
 
 func (req conversationModelRequest) taskPreferences(server, resolvedID, model string) map[string]string {
-	if !req.RememberModel && !req.RememberTier {
+	if !req.remembers() {
 		return nil
 	}
 	p := components.TaskModelPreference{AgentID: req.AgentID, Effort: req.Effort, Tier: req.Tier}
@@ -98,7 +160,7 @@ func (req conversationModelRequest) taskPreferences(server, resolvedID, model st
 	if resolvedID != "" {
 		p.ModelKey = resolvedID + ":" + model
 	}
-	return taskPreferenceValues(server, p, req.RememberModel, req.RememberTier)
+	return taskPreferenceValues(server, p, req.RememberModel, req.RememberEffort || req.RememberModel, req.RememberTier)
 }
 
 // Runs on the server that owns the task, after remote routing has stripped IDs.
@@ -112,13 +174,7 @@ func (h *Handler) saveConversationTaskModel(ctx context.Context, task *models.Ta
 	if agent != nil {
 		updateAgent = task.AgentID == nil || *task.AgentID != agent.ID
 	}
-	repo := h.taskRepo
-	if routed, ok := repo.(interface{ Local() persistence.TaskStore }); ok {
-		repo = routed.Local()
-	}
-	if local, ok := repo.(interface {
-		SaveTaskModel(context.Context, string, *models.LLMConfig, string, string, bool, map[string]string) error
-	}); ok {
+	if local, ok := h.taskRepo.(persistence.TaskModelSaver); ok {
 		return local.SaveTaskModel(ctx, task.ID, agent, req.Effort, req.Tier, updateAgent, prefs)
 	}
 	if agent != nil {

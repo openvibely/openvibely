@@ -629,6 +629,11 @@ type TaskPullRequestStore interface {
 	Upsert(ctx context.Context, pr *models.TaskPullRequest) error
 }
 
+// TaskModelSaver atomically saves task model settings and local user preferences.
+type TaskModelSaver interface {
+	SaveTaskModel(ctx context.Context, taskID string, agent *models.LLMConfig, effort, tier string, updateAgent bool, prefs map[string]string) error
+}
+
 // TaskStore persists tasks and their lifecycle state.
 type TaskStore interface {
 	GetTaskChecklist(ctx context.Context, taskID string) (models.TaskChecklist, error)

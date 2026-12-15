@@ -2,6 +2,7 @@ package components
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/openvibely/openvibely/internal/models"
 )
@@ -16,7 +17,22 @@ type TaskModelPreference struct {
 
 type taskModelPreferenceKey struct{}
 
+type taskOptionsKey struct{}
+type taskSelectionKey struct{}
+
+func WithTaskSelection(ctx context.Context, settings TaskModelPreference) context.Context {
+	return context.WithValue(ctx, taskSelectionKey{}, settings)
+}
+
 func WithTaskModelPreference(ctx context.Context, pref TaskModelPreference, agents []models.LLMConfig, defaultID string) context.Context {
+	options := map[string]TaskModelPreference{}
+	if pref.ModelKey != "" {
+		options[pref.ModelKey] = pref
+	}
+	return WithTaskModelOptions(ctx, pref, agents, defaultID, options)
+}
+
+func WithTaskModelOptions(ctx context.Context, pref TaskModelPreference, agents []models.LLMConfig, defaultID string, options map[string]TaskModelPreference) context.Context {
 	// Validate against the same catalog that the picker will display. Hidden
 	// providers may be retained for drafts, but cannot seed new selections.
 	var selected models.LLMConfig
@@ -33,20 +49,14 @@ func WithTaskModelPreference(ctx context.Context, pref TaskModelPreference, agen
 			}
 		}
 		if selected.ID == "" {
-			pref = TaskModelPreference{AgentID: "default", Tier: pref.Tier}
+			pref = TaskModelPreference{AgentID: "default"}
 			selected = pickerDefaultAgent(agents, defaultID)
 		}
 	}
-	if selected.ID == "" || pref.ModelKey != selected.ID+":"+selected.Model {
-		pref.Effort = ""
-	} else {
-		if !models.ValidConversationEffort(selected, pref.Effort) {
-			pref.Effort = ""
-		}
-	}
-	if selected.ID == "" || !models.ValidServiceTier(selected, pref.Tier) {
-		pref.Tier = ""
-	}
+	setting := options[selected.ID+":"+selected.Model]
+	pref.Effort, pref.Tier = setting.Effort, setting.Tier
+	data, _ := json.Marshal(options)
+	ctx = context.WithValue(ctx, taskOptionsKey{}, string(data))
 	return context.WithValue(ctx, taskModelPreferenceKey{}, pref)
 }
 
@@ -56,4 +66,9 @@ func NewTaskModel(ctx context.Context) TaskModelPreference {
 		return TaskModelPreference{AgentID: "default"}
 	}
 	return p
+}
+
+func TaskOptionsJSON(ctx context.Context) string {
+	data, _ := ctx.Value(taskOptionsKey{}).(string)
+	return data
 }
