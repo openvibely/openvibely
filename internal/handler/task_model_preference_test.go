@@ -278,7 +278,12 @@ func TestTaskModelPreferenceReopenDoesNotRetryInChrome(t *testing.T) {
  await p._ovModelState.ready;
  await new Promise(resolve=>setTimeout(resolve,400));
  assert(n===1,'menu retried the failed POST');
- assert(p._ovModelState.failedSave && p._ovModelState.failedJob,'lost failed save before Send');`)
+ assert(p._ovModelState.failedSave && p._ovModelState.failedJob,'lost failed save before Send');
+ await htmx.ajax('GET','/tasks/new?project_id=default',{target:'#main-content',swap:'innerHTML'});
+ const next=document.getElementById('task-thread-form-agent-select');
+ await wait(()=>next!==p && next?._ovModelState && !next.disabled);
+ assert(next.dataset.currentValue===('`+expected+`'||'default'),'new task inherited failed save');`)
+
 			stored, err := h.taskRepo.GetByID(t.Context(), task.ID)
 			require.NoError(t, err)
 			require.Equal(t, task.AgentID, stored.AgentID)
@@ -681,4 +686,54 @@ func TestTaskModelPreferenceLateSaveResponseInChrome(t *testing.T) {
  if(edit==='effort') assert(next.form.elements.reasoning_effort.value==='low','late response reverted reasoning');`)
 		})
 	}
+}
+
+func TestTaskModelPreferenceDelayedSocketInChrome(t *testing.T) {
+	h, e, r := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
+	a := createAgent(t, r, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
+	task := createTask(t, h, "default", "Delayed socket", backlog)
+	runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
+ const picker=()=>document.getElementById('task-thread-form-agent-select');
+ const navigate=async path=>{
+   const before=picker();
+   await htmx.ajax('GET',path+'?project_id=default',{target:'#main-content',swap:'innerHTML'});
+   await wait(()=>picker()!==before && picker()?._ovModelState && !picker().disabled);
+   await picker()._ovModelState.ready;
+   return picker();
+ };
+ await wait(()=>picker()?._ovModelState && !picker().disabled);
+ const p=await navigate('/tasks/`+task.ID+`'),a='`+a.ID+`';
+ // Hold only preference delivery. The real task POST must already have succeeded.
+ let held;
+ const hold=e=>{if(!e.detail.html && e.detail.selected===a){held=e.detail;e.stopImmediatePropagation()}};
+ document.addEventListener('openvibely:task-catalog',hold,true);
+ window._setChatCustomSelectValue(p,a);
+ p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value:a}}));
+ p.click();
+ const slider=document.querySelector('#conversation-model-picker input[type=range]');
+ slider.value=2;slider.dispatchEvent(new Event('input'));slider.dispatchEvent(new Event('change'));
+ document.querySelector('.ov-mp-fast-toggle').click();
+ window.ovModelPicker.close();
+ await p._ovModelState.pending;await wait(()=>held);
+ // An earlier, unrelated preference notification is not this save's confirmation.
+ document.dispatchEvent(new CustomEvent('openvibely:task-catalog',{detail:{...held,selected:'default',options:'{}'}}));
+ const draft=await navigate('/tasks/new');
+ const check=btn=>{
+   assert(btn.dataset.currentValue===a,'fresh draft lost saved model');
+   assert(btn.form.elements.reasoning_effort.value==='high','fresh draft lost reasoning');
+   assert(btn.form.elements.service_tier.value==='priority','fresh draft lost Fast mode');
+ };
+ check(draft);
+ document.removeEventListener('openvibely:task-catalog',hold,true);
+ document.dispatchEvent(new CustomEvent('openvibely:task-catalog',{detail:held}));
+ check(draft);
+ // A later choice from another client must win for subsequent drafts.
+ const updated=new Promise(done=>document.addEventListener('openvibely:task-catalog',done,{once:true}));
+ const task_model={server:'local',agent_id:'default',model_key:a+':`+a.Model+`',reasoning_effort:'low',service_tier:'default'};
+ const res=await fetch('/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_model})});
+ assert(res.ok,'second client failed');await updated;check(draft);
+ const next=await navigate('/tasks/new');
+ assert(next.dataset.currentValue==='default','stale model after confirmation');
+ assert(next.form.elements.reasoning_effort.value==='low' && next.form.elements.service_tier.value==='default','stale controls after confirmation');`)
 }
