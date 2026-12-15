@@ -343,6 +343,37 @@ func TestTaskChecklistBrowser(t *testing.T) {
  await wait(()=>s.base.items.length===1,'save attachment');
  check(s.base.items[0].file_group && s.base.items[0].content==='First' && s.base.items[0].attachments[0]==='sample.txt','selected text or attachment lost');
  $('.ov-list-toggle').click();
+ // Main attachments and the selected checklist group share one three-file budget.
+ const attachMain=n=>{
+   const data=new DataTransfer();
+   for(let i=0;i<n;i++)data.items.add(new File(['test'],'draft'+i+'.txt'));
+   mainFiles.files=data.files;mainFiles.dispatchEvent(new Event('change'));
+ };
+ const limits=[];
+ window.showToast=(message,type)=>limits.push([message,type]);
+ let finishBatch,batches=0;
+ window.fetch=(url,opts)=>{
+   if(!String(url).startsWith('/chat/attachments?'))return realFetch(url,opts);
+   batches++;
+   const attachments=opts.body.getAll('files').map(file=>({filename:file.name}));
+   return new Promise(resolve=>{finishBatch=()=>resolve(Response.json({session_id:'main-upload',attachments}))});
+ };
+ input.value='keep my draft';
+ const rejectedCount=()=>limits.filter(([msg,type])=>msg==='Maximum 3 files allowed' && type==='error').length;
+ attachMain(3);
+ check(!batches && rejectedCount()===1 && s.selected,'fourth file uploaded or lost selection');
+ attachMain(2);
+ check(batches===1 && s.selected,'exactly three files rejected');
+ finishBatch();await wait(()=>!send().disabled,'two main files');
+ $('.ov-list-toggle').click();attachMain(1);
+ $('.ov-list-toggle').click();
+ check(!s.selected && rejectedCount()===2 && batches===2,'pending main file ignored');
+ finishBatch();await wait(()=>!send().disabled,'three main files');
+ $('.ov-list-toggle').click();
+ check(!s.selected && rejectedCount()===3 && input.value==='keep my draft' && form.querySelectorAll('[data-pending-attachment]').length===3,'selection changed full draft');
+ form.querySelector('[data-clear-func]').click();
+ window.showToast=savedToast;window.fetch=realFetch;
+ $('.ov-list-toggle').click();
  const selected=form._captureChatSubmission({message:'look'});
  check(selected.parameters.checklist_group===s.base.items[0].file_group && selected.parameters.checklist_item===s.base.items[0].id,'missing attachment selection');
  const holder=host.parentElement;
