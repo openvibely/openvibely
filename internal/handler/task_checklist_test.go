@@ -231,15 +231,14 @@ func TestTaskChecklistBrowser(t *testing.T) {
    delete form.dataset[key];await pause(0);
    check(!miniSend.disabled && !action.disabled,'stuck lock '+key);
  }
- // Dismissing the popup while a file uploads must leave the original submission intact.
+ // Hand off immediately, even when the upload takes longer than the popup.
  const realFetch=window.fetch;
  let settleUpload;
  const delayUpload=()=>new Promise(resolve=>{settleUpload=session=>resolve(session?Response.json({session_id:session,attachments:[]}):new Response('',{status:500}))});
  window.fetch=(url,opts)=>String(url).startsWith('/chat/attachments?')?delayUpload():realFetch(url,opts);
  input.value='unrelated main draft';draft.value='send after dismissal';miniSend.click();
+ check(!$('.ov-mini'),'send kept popup open during upload');
  await wait(()=>settleUpload,'upload did not start');
- document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
- check(!$('.ov-mini'),'popup still open');
  const openAgain=async()=>{
    const node=$('.chat-markdown li strong');
    getSelection().setBaseAndExtent(node.firstChild,0,node.firstChild,5);
@@ -255,33 +254,24 @@ func TestTaskChecklistBrowser(t *testing.T) {
  window.showToast=(message,type)=>{if(type==='error' && message.includes('quoted message'))failedToast=true};
  $('.ov-mini input[type=file]').files=transfer.files;
  $('.ov-mini [aria-label="Send message"]').click();
- document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+ check(!$('.ov-mini'),'second popup still open');
  settleUpload(null);
  await wait(()=>failedToast,'dismissed upload failed silently');
- window.showToast=originalToast;
  await openAgain();$('.ov-mini textarea').value='Keep this draft';
  input.value='';
- const retrySend=$('.ov-mini [aria-label="Send message"]'),retryAction=$('.ov-mini .join button');
+ failedToast=false;
  choose('Explain');$('.ov-mini input[type=file]').files=transfer.files;
  settleUpload=null;
- const clip=$('.ov-mini label'), picker=$('#ov-mini-files');
- let opens=0;
- picker.addEventListener('click',e=>{e.preventDefault();opens++});
- const tryClip=()=>{
-   clip.click();
-   for(const key of ['Enter',' ']) clip.dispatchEvent(new KeyboardEvent('keydown',{key,cancelable:true}));
- };
- retrySend.click();
- tryClip();check(opens===0 && !picker.disabled,'paperclip opened or disabled while sending');
- form.dataset.destinationAttachmentsPending='true';await pause(0);
- check(retryAction.disabled,'upload unlocked early');
- settleUpload('test-upload');await pause(0);
- window.fetch=realFetch;
- check(retrySend.disabled,'send unlocked during attachment initialization');
- tryClip();check(opens===3,'paperclip did not recover after interrupted submission');
- delete form.dataset.destinationAttachmentsPending;await pause(0);
- check(!retrySend.disabled && !retryAction.disabled && $('.ov-mini textarea').value==='Keep this draft' && $('.ov-mini input[type=file]').files[0].name==='sample.txt','draft lost or stuck after upload');
- choose('Add to checklist');retryAction.click();
+ $('.ov-mini .join button').click();
+ check(!$('.ov-mini') && settleUpload,'explain did not hand off immediately');
+ form.dataset.destinationAttachmentsPending='true';
+ settleUpload('test-upload');
+ await wait(()=>failedToast,'interrupted submission failed silently');
+ window.showToast=originalToast;window.fetch=realFetch;
+ delete form.dataset.destinationAttachmentsPending;
+ await openAgain();$('.ov-mini textarea').value='Keep this draft';
+ $('.ov-mini input[type=file]').files=transfer.files;
+ choose('Add to checklist');$('.ov-mini .join button').click();
  await wait(()=>s.base.items.length===1,'save attachment');
  check(s.base.items[0].file_group && s.base.items[0].content==='First' && s.base.items[0].attachments[0]==='sample.txt','selected text or attachment lost');
  $('.ov-list-toggle').click();
