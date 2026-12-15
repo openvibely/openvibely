@@ -35,6 +35,7 @@ const (
 	TaskGoalEvaluated             TaskEventType = "task_goal_evaluated"
 	TaskGoalFollowupQueued        TaskEventType = "task_goal_followup_queued"
 	TaskMerged                    TaskEventType = "task_merged"
+	ChecklistChanged              TaskEventType = "checklist_changed"
 	TaskProjectionChanged         TaskEventType = "task_projection_changed"
 	TaskBoardUpdated              TaskEventType = "task_board_updated"
 	TaskDeleted                   TaskEventType = "task_deleted"
@@ -137,13 +138,17 @@ func (b *Broadcaster) Subscribe() (Subscriber, error) {
 // SubscribeProject adds a subscriber that receives events for one project.
 // Returns ErrMaxSubscribers if the subscriber limit has been reached.
 func (b *Broadcaster) SubscribeProject(projectID string) (Subscriber, error) {
-	return b.core.subscribeFiltered(projectID, func(ev TaskEvent) bool { return ev.Type != TaskProjectionChanged })
+	return b.core.subscribeFiltered(projectID, func(ev TaskEvent) bool { return ev.Type != TaskProjectionChanged && ev.Type != ChecklistChanged })
 }
 
 // SubscribeTaskView includes read invalidations for task-list subscribers and
 // peer relays. They are not lifecycle transitions for execution consumers.
 func (b *Broadcaster) SubscribeTaskView(projectID string) (Subscriber, error) {
 	return b.core.SubscribeScoped(projectID)
+}
+
+func (b *Broadcaster) SubscribeChecklist(projectID, taskID string) (Subscriber, error) {
+	return b.core.subscribeFiltered(projectID, func(ev TaskEvent) bool { return ev.Type == ChecklistChanged && ev.TaskID == taskID })
 }
 
 // SubscribeComputer queues only events that can change this computer's status.

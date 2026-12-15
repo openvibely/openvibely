@@ -631,6 +631,8 @@ type TaskPullRequestStore interface {
 
 // TaskStore persists tasks and their lifecycle state.
 type TaskStore interface {
+	GetTaskChecklist(ctx context.Context, taskID string) (models.TaskChecklist, error)
+	SaveTaskChecklist(ctx context.Context, taskID string, state models.TaskChecklist) (models.TaskChecklist, bool, error)
 	GetTaskMove(ctx context.Context, taskID string) (*models.TaskMove, error)
 	BeginTaskMove(ctx context.Context, taskID, destination string) (*models.TaskMove, error)
 	FinishTaskMove(ctx context.Context, taskID, transferID, target string) error

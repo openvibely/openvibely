@@ -716,7 +716,7 @@
             return subscribe({op: 'account_usage'}, handlers);
         },
         thread: function (projectID, taskID, handlers) {
-            return subscribe({op:'live', project_id:projectID, task_id:taskID, task_only:true, timing:true}, handlers);
+            return subscribe({op:'live', project_id:projectID, task_id:taskID, task_only:true, timing:true, checklist:true}, handlers);
         },
         live: function (projectID, taskID, handlers) {
             // Notification scope is independent of execution subscriptions, which

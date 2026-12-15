@@ -352,7 +352,15 @@ func (h *Handler) UploadAttachment(c echo.Context) error {
 	if err != nil {
 		return actionHTTPError(err)
 	}
-	projectID, err := actUploadAttachments(h, ctx, uploadAttachmentsArgs{TaskRef: ref, Files: files})
+	args := uploadAttachmentsArgs{TaskRef: ref, Files: files}
+	if c.QueryParam("checklist") == "1" {
+		uploaded, err := actChecklistUpload(h, ctx, args)
+		if err != nil {
+			return err
+		}
+		return c.JSON(http.StatusOK, uploaded.Names)
+	}
+	projectID, err := actUploadAttachments(h, ctx, args)
 	if err != nil {
 		return err
 	}
@@ -377,26 +385,40 @@ type uploadAttachmentsArgs struct {
 	Files []uploadFile
 }
 
-var actUploadAttachments = defineAction("task.attachments.upload", func(h *Handler, ctx context.Context, a uploadAttachmentsArgs) (string, authz.Permission, error) {
+type uploadedTaskFiles struct {
+	ProjectID string
+	Names     []string `remote:"raw"`
+}
+
+func uploadTaskOwner(h *Handler, ctx context.Context, a uploadAttachmentsArgs) (string, authz.Permission, error) {
 	return h.taskNotFoundRef(ctx, a.TaskRef)
-}, func(h *Handler, ctx context.Context, a uploadAttachmentsArgs) (string, error) {
+}
+
+// Keep the existing upload action's string response compatible with older peers.
+var actUploadAttachments = defineAction("task.attachments.upload", uploadTaskOwner, func(h *Handler, ctx context.Context, a uploadAttachmentsArgs) (string, error) {
+	result, err := uploadTaskFiles(h, ctx, a)
+	return result.ProjectID, err
+})
+var actChecklistUpload = defineAction("task.checklist.upload", uploadTaskOwner, uploadTaskFiles)
+
+func uploadTaskFiles(h *Handler, ctx context.Context, a uploadAttachmentsArgs) (uploadedTaskFiles, error) {
 	task, err := h.loadTask(ctx, a.TaskID)
 	if err != nil {
 		removeStagedUploads(a.TaskID, a.Files)
-		return "", err
+		return uploadedTaskFiles{}, err
 	}
 	result := h.persistTaskAttachmentFiles(ctx, a.TaskID, a.TaskID, a.Files, "UploadAttachment")
 	if result.directoryError != nil {
-		return "", statusErr(http.StatusInternalServerError, "failed to create directory")
+		return uploadedTaskFiles{}, statusErr(http.StatusInternalServerError, "failed to create directory")
 	}
 	if result.listError != nil {
-		return "", statusErr(http.StatusInternalServerError, "failed to inspect existing attachments")
+		return uploadedTaskFiles{}, statusErr(http.StatusInternalServerError, "failed to inspect existing attachments")
 	}
 	if result.uploadedCount == 0 {
-		return "", statusErr(http.StatusBadRequest, "no files could be uploaded")
+		return uploadedTaskFiles{}, statusErr(http.StatusBadRequest, "no files could be uploaded")
 	}
-	return task.ProjectID, nil
-})
+	return uploadedTaskFiles{task.ProjectID, result.names}, nil
+}
 
 // GetTaskAttachments includes files sent in this task's messages without changing ownership.
 func (h *Handler) GetTaskAttachments(c echo.Context) error {
@@ -429,6 +451,7 @@ func (h *Handler) renderTaskAttachmentList(c echo.Context, taskID, projectID str
 }
 
 type taskAttachmentUploadResult struct {
+	names          []string
 	uploadedCount  int
 	directoryError error
 	listError      error
@@ -505,6 +528,7 @@ func (h *Handler) persistTaskAttachmentFiles(ctx context.Context, taskID, stageK
 		}
 
 		applog.Infof("[handler] %s attachment created id=%s file=%s size=%d", logScope, attachment.ID, filename, size)
+		result.names = append(result.names, filename)
 		result.uploadedCount++
 	}
 

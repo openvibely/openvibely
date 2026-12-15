@@ -251,6 +251,23 @@ func displayTailContextOffsets(tails []*models.DisplayTail) string {
  return "{}"
 }
 
+func splitTaskQuote(clean string) (string, string, bool) {
+ const prefix = "> Quoted context\n> "
+ if text, quoted := strings.CutPrefix(clean, prefix); quoted {
+  return strings.Cut(text, "\n\n")
+ }
+ return "", "", false
+}
+
+templ chatQuotedContent(content string) {
+ {{ clean := CleanDisplayContent(content) }}
+ if quote, message, ok := splitTaskQuote(clean); ok {
+  <blockquote class="ov-task-quote">{ strings.ReplaceAll(quote, "\n> ", "\n") }</blockquote><span data-quote-instruction>{ message }</span>
+ } else {
+  { clean }
+ }
+}
+
 templ ChatBubble(role, content string, author ...string) {
 	@chatBubble(role, content, author, nil)
 }
@@ -267,7 +284,7 @@ templ chatBubble(role, content string, author []string, tail []*models.DisplayTa
 		</div>
 		<div class="chat-bubble-inner">
 			if role == "User" {
-				<div class="whitespace-pre-wrap leading-relaxed text-sm" style="word-wrap: break-word;">{ CleanDisplayContent(content) }</div>
+				<div class="whitespace-pre-wrap leading-relaxed text-sm" style="word-wrap: break-word;">@chatQuotedContent(content)</div>
 			} else {
 				<div class="chat-stream-content" data-output-window={ displayTailCursor(tail) } data-raw-revision={ chatContentRevision(content) } data-raw-content={ content }></div>
 			}
@@ -349,7 +366,7 @@ templ ChatBubbleWithAttachments(role, content string, attachments []models.ChatA
 			}
 		</div>
 		<div class="chat-bubble-inner">
-			<div class="whitespace-pre-wrap leading-relaxed text-sm" style="word-wrap: break-word;">{ CleanDisplayContent(content) }</div>
+			<div class="whitespace-pre-wrap leading-relaxed text-sm" style="word-wrap: break-word;">@chatQuotedContent(content)</div>
 			if len(attachments) > 0 {
 				<div class="mt-3 pt-3 border-t border-base-content/10" data-image-gallery-group="">
 					<div class="text-xs font-medium opacity-70 mb-2">Attachments</div>
@@ -1314,6 +1331,9 @@ templ ChatStreamingResumeInitScript() {
 // WebKit preserves Unicode line/paragraph separators even with white-space: nowrap.
 // Normalize only the preview; the original is retained for composer history.
 func pendingInputPreview(message string) string {
+    if _, instruction, quoted := splitTaskQuote(message); quoted {
+        return instruction
+    }
 	return strings.NewReplacer("\u2028", " ", "\u2029", " ").Replace(message)
 }
 
@@ -1630,6 +1650,9 @@ templ ChatInputForm(config ChatInputFormConfig) {
 		.ov-paste-card .ov-modal-close { position:absolute; top:4px; right:4px; }
 	</style>
 	<div class="chat-input-shadow-gutter w-full min-w-0 max-w-full mt-2">
+        if config.FormID == "task-thread-form" && config.TaskID != "" && threadProjectID(ctx) == "" {
+            <ov-task-checklist data-src={ static.URL("task-checklist.js") } id={ "task-checklist-" + config.TaskID } data-task={ config.TaskID } data-project={ config.ProjectID } hx-preserve="true"></ov-task-checklist>
+        }
 		<form
 			id={ config.FormID }
             data-project-setup={ config.ProjectSetupID }
@@ -2466,6 +2489,20 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				if (document.readyState === 'loading') window.addEventListener('load', requestInitialComposerFocus, { once: true });
 				else requestInitialComposerFocus();
 			}
+            // Let the first task paint before fetching the optional interaction code.
+            // The thread subscription can deliver its first snapshot in the meantime.
+            if (form.previousElementSibling?.matches('ov-task-checklist') && !window.ovTaskChecklist) {
+                const source = form.previousElementSibling.dataset.src;
+                requestAnimationFrame(() => requestAnimationFrame(() => {
+                    if (window.ovTaskChecklist || document.getElementById('ov-checklist-script')) return;
+                    const script = document.createElement('script');
+                    script.id = 'ov-checklist-script';
+                    script.fetchPriority = 'low';
+                    script.src = source;
+                    script.onerror = () => script.remove();
+                    document.head.append(script);
+                }));
+            }
 			var sessionInput = form.querySelector('input[name="attachment_session_id"]');
 			var fileInput = form.querySelector('input[type="file"]');
 			var preview = form.querySelector('[id$="-attachments-preview"]');
@@ -2611,6 +2648,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							}, payload || {});
 							snapshot.parameters = Object.assign(parameters, snapshot.parameters || {});
 							if (intent) snapshot.submitIntent = intent;
+							window.ovTaskChecklist?.capture(form, snapshot);
 							return snapshot;
 						};
 						form.addEventListener('submit', function(event) {
@@ -2718,9 +2756,13 @@ templ ChatInputForm(config ChatInputFormConfig) {
 								}
 							}
 							}
-							// A picker failure can end a fallback before HTMX creates a request,
+							form._submitQuotedMessage = function(payload) {
+                                submitComposer(normalPostEndpoint, 'normal', payload);
+                            };
+                            // A picker failure can end a fallback before HTMX creates a request,
 							// so no afterRequest event will release the steering queue.
 							form._chatSubmissionFailed = function(payload) {
+                                window.ovTaskChecklist?.complete(payload, false);
 								if (!payload || !payload.fallbackFromSteer || !steerFallbackPending) return;
 								steerFallbackPending = false;
 								finishSteerRequest();
@@ -2840,7 +2882,8 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					if (window.materializeVirtualChatRows) window.materializeVirtualChatRows(root, {renderLazy:false});
 					var entries = [];
 					root.querySelectorAll('.chat-bubble-user-msg .chat-bubble-inner > div:first-child, #pending-thread-inputs [data-pending-input-content]').forEach(function(node) {
-						var message = node.hasAttribute('data-pending-input-original') ? node.getAttribute('data-pending-input-original') : (node.textContent || '');
+						var message = node.hasAttribute('data-pending-input-original') ? node.getAttribute('data-pending-input-original') : (node.querySelector('[data-quote-instruction]')?.textContent || node.textContent || '');
+                        if (message.startsWith('> Quoted context\n> ') && message.includes('\n\n')) message = message.slice(message.indexOf('\n\n') + 2);
 						if (message.trim() && entries[entries.length - 1] !== message) entries.push(message);
 					});
 					return entries.slice(-messageHistoryLimit);
@@ -4293,6 +4336,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 						form._chatNextSubmissionPayload = null;
 						var request = event.detail.xhr || {};
 						request._chatSubmittedPayload = payload;
+                        window.ovTaskChecklist?.started(payload);
 						request._chatSubmittedIntent = (payload && payload.submitIntent) || form.getAttribute('data-submit-intent') || 'normal';
 						request._chatSubmittedWasQueued = request._chatSubmittedIntent === 'normal' && composerHasActiveTurn();
 						if (request._chatSubmittedIntent === 'normal') normalRequestInFlight++;
@@ -4321,21 +4365,26 @@ templ ChatInputForm(config ChatInputFormConfig) {
 								accepted = true;
                                 document.body.dispatchEvent(new Event('taskAttachmentsChanged'));
 								if (window.markChatSendScrollIntent) window.markChatSendScrollIntent(form);
-								rememberSubmittedMessage(submittedMessage);
+								if (request._chatSubmittedPayload?.checklist) {
+                                    rememberSubmittedMessage(request._chatSubmittedPayload.checklist.instruction);
+                                } else if (!request._chatSubmittedPayload?.mini) {
+                                    rememberSubmittedMessage(submittedMessage);
+                                }
 								resetMessageHistoryNavigation();
 									var submittedText = request._chatSubmittedPayload ? request._chatSubmittedPayload.composerText : submittedMessage;
-									if (messageInput && (messageInput.value === submittedText || messageInput.value === submittedMessage)) {
+									if (!request._chatSubmittedPayload?.mini && messageInput && (messageInput.value === submittedText || messageInput.value === submittedMessage)) {
 										messageInput.value = '';
 										messageInput.dispatchEvent(new Event('input', { bubbles: true }));
 										refreshPrimaryActionForInput();
 									}
 									acceptSubmittedPastes(request._chatSubmittedPayload);
-									if (sessionInput && sessionInput.value === submittedAttachmentSession && window[clearFuncName]) window[clearFuncName]();
+									if (!request._chatSubmittedPayload?.mini && sessionInput && sessionInput.value === submittedAttachmentSession && window[clearFuncName]) window[clearFuncName]();
 								}
 						} else if (completedIntent === 'steer' && !request._chatSubmittedFallbackFromSteer && submittedMessage.trim() !== '' && request.status === 409) {
 							replayAsNormal = true;
 							steerFallbackPending = true;
 						}
+						if (!replayAsNormal) window.ovTaskChecklist?.complete(request._chatSubmittedPayload, accepted);
 						if (completedIntent === 'normal') normalRequestInFlight = Math.max(0, normalRequestInFlight - 1);
 						if (completedIntent === 'normal' && !accepted) deferredSteer = null;
 						form.setAttribute('hx-post', normalPostEndpoint);

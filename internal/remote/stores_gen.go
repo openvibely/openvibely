@@ -705,6 +705,7 @@ var paramNames = map[string]map[string][]string{
 		"GetByIDForProject":                                {"projectID", "id"},
 		"GetByProjectAndTitle":                             {"projectID", "title"},
 		"GetDetailActionMetadata":                          {"id"},
+		"GetTaskChecklist":                                 {"taskID"},
 		"GetTaskForSwarmInspection":                        {"projectID", "taskID", "title"},
 		"GetTaskMove":                                      {"taskID"},
 		"GetThreadRenderMetadata":                          {"id"},
@@ -749,6 +750,7 @@ var paramNames = map[string]map[string][]string{
 		"ResetOrphanedRunning":                             {},
 		"RestoreBoardState":                                {"task"},
 		"RetireTaskMove":                                   {"taskID", "transferID"},
+		"SaveTaskChecklist":                                {"taskID", "state"},
 		"SearchByTitle":                                    {"projectID", "titleQuery"},
 		"SetActiveMergeConflictOwner":                      {"projectID", "taskID"},
 		"SetModelEffort":                                   {"taskID", "agent", "effort"},
@@ -5224,6 +5226,13 @@ func (s *TaskStore) GetDetailActionMetadata(ctx context.Context, a1 string) (r0 
 	return s.local.GetDetailActionMetadata(ctx, a1)
 }
 
+func (s *TaskStore) GetTaskChecklist(ctx context.Context, a1 string) (r0 models.TaskChecklist, r1 error) {
+	if s.r.Remote(ctx, "Tasks", "GetTaskChecklist", []any{a1}, func() []any { r0, r1 = s.local.GetTaskChecklist(ctx, a1); return []any{r0, r1} }, &r0, &r1) {
+		return
+	}
+	return s.local.GetTaskChecklist(ctx, a1)
+}
+
 func (s *TaskStore) GetTaskForSwarmInspection(ctx context.Context, a1 string, a2 string, a3 string) (r0 *models.Task, r1 error) {
 	if s.r.Remote(ctx, "Tasks", "GetTaskForSwarmInspection", []any{a1, a2, a3}, func() []any { r0, r1 = s.local.GetTaskForSwarmInspection(ctx, a1, a2, a3); return []any{r0, r1} }, &r0, &r1) {
 		return
@@ -5537,6 +5546,13 @@ func (s *TaskStore) RetireTaskMove(ctx context.Context, a1 string, a2 string) (r
 		return
 	}
 	return s.local.RetireTaskMove(ctx, a1, a2)
+}
+
+func (s *TaskStore) SaveTaskChecklist(ctx context.Context, a1 string, a2 models.TaskChecklist) (r0 models.TaskChecklist, r1 bool, r2 error) {
+	if s.r.Remote(ctx, "Tasks", "SaveTaskChecklist", []any{a1, a2}, func() []any { r0, r1, r2 = s.local.SaveTaskChecklist(ctx, a1, a2); return []any{r0, r1, r2} }, &r0, &r1, &r2) {
+		return
+	}
+	return s.local.SaveTaskChecklist(ctx, a1, a2)
 }
 
 func (s *TaskStore) SearchByTitle(ctx context.Context, a1 string, a2 string) (r0 []models.Task, r1 error) {

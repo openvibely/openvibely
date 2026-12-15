@@ -32,6 +32,7 @@ type liveCommand struct {
 	Timing        bool   `json:"timing,omitempty"`
 	timingChanged chan struct{}
 	TaskState     bool   `json:"task_state,omitempty"`
+	Checklist     bool   `json:"checklist,omitempty"`
 	TaskOnly      bool   `json:"task_only,omitempty"` // Watch thread files independently of project notifications.
 	BacklogSort   string `json:"backlog_sort,omitempty"`
 	CompletedSort string `json:"completed_sort,omitempty"`
@@ -894,6 +895,13 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 	if !send(subscribed) {
 		return
 	}
+	var checklistReload chan struct{}
+	if cmd.TaskOnly && cmd.Checklist && h.taskRepo != nil {
+		worker, cancel := context.WithCancel(ctx)
+		defer cancel()
+		checklistReload = make(chan struct{}, 1)
+		go h.streamChecklist(worker, cmd, checklistReload, send)
+	}
 	if cmd.timingChanged != nil {
 		worker, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -909,6 +917,10 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 		case <-ctx.Done():
 			return
 		case <-peerLoss:
+			select {
+			case checklistReload <- struct{}{}:
+			default:
+			}
 			cmd.signalTiming()
 			// A peer can lose the deletion while the browser stays connected. Only
 			// retire this thread if its authorized owner confirms the task is gone.
@@ -957,6 +969,9 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 				continue
 			}
 			if (ev.Type == events.AccountUsageUpdated && cmd.Op != "account_usage") || (models.IsSharedProjectID(cmd.ProjectID) && !members[ev.ProjectID]) {
+				continue
+			}
+			if ev.Type == events.ChecklistChanged && !cmd.LocalOnly {
 				continue
 			}
 			if ev.RemoteUserID == "" || ev.RemoteUserID == principalUserID(ctx) {

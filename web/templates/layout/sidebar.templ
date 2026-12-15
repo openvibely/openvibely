@@ -873,6 +873,11 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                                         command.project_id !== projectSelector?.value || command.task_id !== currentTaskID(command.project_id)) return;
                                     window.workspaceNavigation.deletedOnReconnect(command);
                                 },
+                                checklist: function(event) {
+                                    const id = window._taskSSE?.command.task_id;
+                                    if (window.ovTaskChecklist) window.ovTaskChecklist.receive(id, JSON.parse(event.data));
+                                    else window._initialTaskChecklist = [id, JSON.parse(event.data)];
+                                },
                                 'task_timing': function(event) {
                                     const data = JSON.parse(event.data);
                                     const root = document.getElementById('task-detail-content');
