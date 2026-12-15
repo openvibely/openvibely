@@ -55,7 +55,7 @@ func (h *Handler) readChatSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 			result.TurnID = active.ID
 		}
 		component = components.ChatComposerActionButtonOOB("chat-form-primary-action", "/chat/stop?project_id="+url.QueryEscape(pid), active != nil, result.TurnID)
-	case "revision", "thread":
+	case "revision", "execution", "thread":
 		limit := cmd.Limit
 		if limit < 1 || limit > chatUIWindowLimitMax {
 			limit = chatUIWindowLimitDefault
@@ -66,15 +66,19 @@ func (h *Handler) readChatSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 		}
 		result.State = &taskTranscriptState{Revision: components.ChatTranscriptRevision(runs, nil, pid), Earlier: earlier}
 		result.State.setExecutionRevisions(runs, cmd.ExecID)
-		if cmd.Mode == "revision" {
+		switch cmd.Mode {
+		case "revision":
 			return result, nil
+		case "execution":
+			// The live notification already supplied the plain text message.
+			return h.renderLiveSnapshot(ctx, pages.ChatSocketAction(runs, pid), result)
 		}
 		questions, err := h.chatInputRequestEvents(ctx, pid)
 		if err != nil {
 			return result, err
 		}
 		attachments := h.loadChatAttachmentsForExecutions(ctx, runs, "Chat")
-		component = pages.ChatTranscript(runs, attachments, pid, pending, questions, earlier, limit)
+		component = pages.ChatSocketTranscript(runs, attachments, pid, pending, questions, earlier, limit)
 	default:
 		return result, authz.ErrDenied
 	}

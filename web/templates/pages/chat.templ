@@ -3,6 +3,7 @@ package pages
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"time"
 
 	"github.com/openvibely/openvibely/internal/events"
@@ -76,6 +77,18 @@ templ ChatEarlierMessages(chatHistory []models.Execution, chatAttachments map[st
 			}
 		</div>
 	}
+}
+
+// ChatSocketTranscript updates the transcript and the action from the same
+// execution window. The composer input and its attachments stay mounted.
+templ ChatSocketTranscript(history []models.Execution, attachments map[string][]models.ChatAttachment, projectID string, pending []models.ThreadInput, questions []*events.ChatInputRequestEvent, earlier bool, limit int) {
+	@ChatTranscript(history, attachments, projectID, pending, questions, earlier, limit)
+	@ChatSocketAction(history, projectID)
+}
+
+templ ChatSocketAction(history []models.Execution, projectID string) {
+	{{ turnID := chatActiveTurnID(history) }}
+	@components.ChatComposerActionButtonOOB("chat-form-primary-action", "/chat/stop?project_id="+url.QueryEscape(projectID), turnID != "", turnID)
 }
 
 // ChatTranscript is shared by initial rendering and socket recovery. The composer stays mounted.
@@ -1162,7 +1175,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 					};
 
 					// A newer message or navigation supersedes any outstanding recovery.
-					async function syncSocketChat(root, generation, expectedID, force) {
+					async function syncSocketChat(root, generation, expectedID, mode) {
 						var messages = root.querySelector('#chat-messages');
 						if (!messages || messages.hasAttribute('data-prompt-history')) return false;
 						var pid = root.dataset.projectId;
@@ -1170,9 +1183,12 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 							!messages.hasAttribute('data-prompt-history') && generation === window._chatRevisionSyncGeneration;
 						var options = {limit: Number(messages.dataset.windowLimit), exec_id: expectedID || ''};
 						var live = window.openVibelyLive;
-						if (!force) {
-							var {state} = await live.taskSnapshot(root, 'revision', options);
+						if (mode !== 'thread') {
+							var button = mode === 'execution' && root.querySelector('#chat-form-primary-action');
+							var {state, html} = await live.taskSnapshot(root, mode, options);
 							if (!current()) return false;
+							// Plain text starts already have a streaming bubble. Only swap the bundled action.
+							if (button && root.contains(button) && html) htmx.swap(button, html, {swapStyle:'outerHTML'});
 							var pairs = Array.from(messages.querySelectorAll(':scope > [data-execution-pair]'));
 							var offset = pairs.length - state.pairs.length;
 							if (offset >= 0 && (!offset || state.earlier) && state.pairs.every(function(revision, index) {
@@ -1214,11 +1230,10 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						htmx.swap(messages, detail.serverResponse, {swapStyle:'morph:outerHTML'}, {contextElement:messages,eventInfo:{target:messages}});
 						root.dataset.chatRevision = data.state.revision;
 						window._initThreadStreaming?.();
-						if (force) window.refreshChatComposerAction?.();
 						window.evaluatePlanCompletionPrompt?.();
 						return true;
 					}
-					window.syncChatTranscriptRevision = function(expectedExecID, force) {
+					window.syncChatTranscriptRevision = function(expectedExecID, mode = 'revision') {
 						var root = document.getElementById('chat-page-root');
 						if (!root || typeof fetch === 'undefined') return Promise.resolve(false);
 						var pid = root.getAttribute('data-project-id') || '';
@@ -1226,7 +1241,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						window._chatRevisionSyncGeneration = (window._chatRevisionSyncGeneration || 0) + 1;
 						var generation = window._chatRevisionSyncGeneration;
 						if (window.openVibelyLive?.chatSnapshots) {
-							return syncSocketChat(root, generation, expectedExecID, force).catch(function(err) {
+							return syncSocketChat(root, generation, expectedExecID, mode).catch(function(err) {
 								console.warn('[chat] transcript recovery failed',err);
 								return false;
 							});
@@ -1480,7 +1495,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 										var chatContainer = document.getElementById('chat-page-root');
 										var pid = chatContainer ? chatContainer.getAttribute('data-project-id') : projectId;
 										if (chatContainer && pid && typeof htmx !== 'undefined') {
-											if (window.openVibelyLive?.chatSnapshots) return window.syncChatTranscriptRevision(data.exec_id, true);
+											if (window.openVibelyLive?.chatSnapshots) return window.syncChatTranscriptRevision(data.exec_id, 'thread');
 											if (window.closeAllChatStreamEventSources) window.closeAllChatStreamEventSources();
 										var attachmentRefresh = htmx.ajax('GET', '/chat?project_id=' + encodeURIComponent(pid), {target: '#chat-messages', select: '#chat-messages', swap: 'morph:outerHTML'});
 										if (attachmentRefresh && typeof attachmentRefresh.then === 'function') attachmentRefresh.then(function() { window.syncChatTranscriptRevision(data.exec_id || ''); });
@@ -1539,8 +1554,8 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 									pair.appendChild(createUserBubble(data.message, data.source));
 									pair.appendChild(createStreamingBubble(data.exec_id));
 									chatMessages.appendChild(pair);
-									if (window.refreshChatComposerAction) window.refreshChatComposerAction();
-									window.syncChatTranscriptRevision(data.exec_id);
+									if (!window.openVibelyLive?.chatSnapshots) window.refreshChatComposerAction?.();
+									window.syncChatTranscriptRevision(data.exec_id, 'execution');
 									if (window.pruneChatExecutionWindow) window.pruneChatExecutionWindow(chatMessages);
 
 							// Scroll to bottom (respect user scroll position)
@@ -1564,7 +1579,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 							if (chatContainer) {
 								var pid = chatContainer.getAttribute('data-project-id');
 									if (pid) {
-										if (window.openVibelyLive?.chatSnapshots) return window.syncChatTranscriptRevision(data.exec_id, true);
+										if (window.openVibelyLive?.chatSnapshots) return window.syncChatTranscriptRevision(data.exec_id, 'thread');
 										if (window.closeAllChatStreamEventSources) window.closeAllChatStreamEventSources();
 											var missedRefresh = htmx.ajax('GET', '/chat?project_id=' + encodeURIComponent(pid), {target: '#chat-messages', select: '#chat-messages', swap: 'morph:outerHTML'});
 											if (missedRefresh && typeof missedRefresh.then === 'function') missedRefresh.then(function() { window.syncChatTranscriptRevision(data.exec_id || ''); });
