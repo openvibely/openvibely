@@ -209,6 +209,14 @@ func TestTaskChecklistBrowser(t *testing.T) {
  const miniSend=$('.ov-mini [aria-label="Send message"]'), action=$('.ov-mini .join button'), draft=$('.ov-mini textarea');
  check(miniSend.disabled && !action.disabled,'initial model loading lock');
  const choose=label=>{ $('.ov-mini [aria-label="Choose action"]').click(); [...document.querySelectorAll('.ov-mini .ov-menu button')].find(b=>b.textContent===label).click() };
+ // Each note fits as browser JSON but exceeds the server limit after Go escaping.
+ const beforeOversize=requests;
+ for(const note of ['<div>&</div>'.repeat(18000),'a'+'\u2028\u2029'.repeat(45000)+'b']){
+   draft.value=note;action.click();
+   check($('.ov-mini output')?.textContent.includes('Checklist is full') && draft.value===note,'escaped checklist size accepted');
+   check(!s.edits.length && !s.view.items.length && requests===beforeOversize,'oversized note entered save queue');
+ }
+ draft.value='';
  const oversized=new DataTransfer();oversized.items.add(new File([new Uint8Array(10*1024*1024+1)],'big.PNG'));
  $('#ov-mini-files').files=oversized.files;action.click();
  check($('.ov-mini output')?.textContent.includes('10 MiB') && !s.edits.length,'oversized image entered queue');
