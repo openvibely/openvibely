@@ -1328,6 +1328,15 @@
       if (detail.html) {
         const template = document.createElement('template');
         template.innerHTML = scope.html;
+        const selected = btn.dataset.currentValue;
+        // Discovery may omit a configured model. Ask the socket to retain
+        // the exact selection before treating it as deleted.
+        if ((!draft || draft._explicitModel || draft._pendingDraftModel) &&
+            selected && !['auto', 'default'].includes(selected) && detail.current_id !== selected &&
+            ![...template.content.children].some(li => li.dataset.value === selected)) {
+          refreshModelCatalog(btn, project, true);
+          return;
+        }
         refreshModelCatalog(btn, project, true, template.content);
       }
       if (draft && !draft._pendingDraftModel && !state(btn).catalogError) {

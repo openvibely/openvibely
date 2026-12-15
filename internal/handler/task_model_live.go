@@ -110,6 +110,7 @@ func (h *Handler) pushTaskCatalog(ctx context.Context, cmd liveCommand, changed 
 				return
 			}
 			data["html"] = html.String()
+			data["current_id"] = current
 		}
 		if ctx.Err() != nil || !send(liveFrame{ID: cmd.ID, Event: "task_catalog", Data: data, catalogDone: ctx.Done()}) {
 			return
