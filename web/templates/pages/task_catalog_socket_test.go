@@ -16,8 +16,9 @@ import (
 
 type catalogFixture struct {
 	*httptest.Server
-	push   atomic.Value
-	socket atomic.Pointer[websocket.Conn]
+	selected atomic.Pointer[string]
+	push     atomic.Value
+	socket   atomic.Pointer[websocket.Conn]
 }
 
 // Reuse the fixtures' option renderers in-process. Browsers must only receive
@@ -63,6 +64,9 @@ func taskCatalogServer(t *testing.T, page http.Handler, usePageSocket ...func() 
 				rec := httptest.NewRecorder()
 				page.ServeHTTP(rec, httptest.NewRequest("GET", "/tasks/new?model_options=1&project_id="+url.QueryEscape(req.Project), nil))
 				data := map[string]any{"user": models.BootstrapUserID, "server": req.Server, "selected": "default", "options": "{}"}
+				if selected := fixture.selected.Load(); selected != nil {
+					data["selected"] = *selected
+				}
 				html := rec.Body.String()
 				if !strings.Contains(html, "<li") {
 					html = `<li data-value="default">Default</li>`
