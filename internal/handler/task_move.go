@@ -678,11 +678,26 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 }
 
 // moveTask keeps the destination reserved until follow-up submission returns.
-func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, submit func(context.Context, taskMoveSendArgs)) (result taskMoveResult, moveErr error) {
+func (h *Handler) moveTask(ctx context.Context, taskID, serverID, sourceSession string, submit func(context.Context, taskMoveSendArgs)) (result taskMoveResult, moveErr error) {
+	var draft string
+	prepareDraft := func(run context.Context, projectID string) error {
+		if sourceSession == "" {
+			return nil
+		}
+		var err error
+		draft, err = h.transferPendingAttachments(run, sourceSession, projectID)
+		if err != nil {
+			return actionHTTPError(err)
+		}
+		if draft == "" {
+			return echo.NewHTTPError(http.StatusConflict, "Draft attachments are unavailable. Reattach the files and retry.")
+		}
+		return nil
+	}
 	finish := func(run context.Context, moved taskMoveResult, projectID, lease string) (taskMoveResult, error) {
 		if submit != nil {
 			submit(run, taskMoveSendArgs{
-				Send:       threadSendArgs{TaskRef: TaskRef{TaskID: moved.TaskID, ProjectID: projectID}},
+				Send:       threadSendArgs{TaskRef: TaskRef{TaskID: moved.TaskID, ProjectID: projectID}, SessionID: draft},
 				TransferID: moved.TransferID, Lease: lease,
 			})
 		}
@@ -729,12 +744,16 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, submit 
 	}
 	if move != nil && move.State == "moved" {
 		// A retry after source finalization skips import, so reserve the existing task.
-		run, targetLease, releaseTarget, err := h.reserveExpiringMove(ctx, taskMoveArgs{TaskID: move.TargetTaskID})
+		grant, err := actReserveMoveRetry(h, ctx, taskMoveArgs{TaskID: move.TargetTaskID})
 		if err != nil {
 			return taskMoveResult{}, actionHTTPError(err)
 		}
+		run, releaseTarget := h.maintainMove(ctx, taskMoveArgs{TaskID: move.TargetTaskID, ImportProjectID: grant.ProjectID, Lease: grant.LeaseID})
 		defer releaseTarget()
-		return finish(run, taskMoveResult{TaskID: move.TargetTaskID, TransferID: move.ID}, "", targetLease)
+		if err := prepareDraft(run, grant.ProjectID); err != nil {
+			return taskMoveResult{}, err
+		}
+		return finish(run, taskMoveResult{TaskID: move.TargetTaskID, TransferID: move.ID}, grant.ProjectID, grant.LeaseID)
 	}
 
 	if !models.IsTerminalStatus(task.Status) {
@@ -791,6 +810,16 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, submit 
 	} else if incoming.ProjectID != copied.ProjectID {
 		return taskMoveResult{}, echo.NewHTTPError(http.StatusConflict, "Destination project changed during retry")
 	}
+	// Stage files before freezing the task. A failed move leaves the original draft intact.
+	stage = "draft-attachments"
+	if err := prepareDraft(ctx, copied.ProjectID); err != nil {
+		return taskMoveResult{}, err
+	}
+	defer func() {
+		if moveErr != nil && draft != "" {
+			h.discardMoveDraft(ctx, draft)
+		}
+	}()
 	stage = "destination-history"
 	known, err := negotiateTaskMoveHistory(ctx, func(offset int) ([]string, error) {
 		return actTaskMoveKnownCommits(h, ctx, taskMoveHistoryArgs{ProjectID: copied.ProjectID, Branch: task.WorktreeBranch, Offset: offset})
@@ -893,22 +922,34 @@ var actSendTaskMove = defineAction("task.move.send", func(h *Handler, ctx contex
 	return taskMoveSendResult{Accepted: err == nil && (result.Execution != nil || result.Queued != nil || result.Swarm)}, err
 })
 
+func (h *Handler) discardMoveDraft(ctx context.Context, session string) {
+	if _, err := actDiscardMoveDraft(h, ctx, session); err != nil {
+		applog.Infof("[task-handoff] draft cleanup: %v", err)
+	}
+}
+
 func (h *Handler) sendTaskOnServer(c echo.Context) error {
 	if strings.TrimSpace(c.FormValue("message")) == "" {
 		return echo.NewHTTPError(400, "Message is required")
 	}
-	if c.FormValue("attachment_session_id") != "" {
-		return echo.NewHTTPError(409, "Send or remove draft attachments before switching servers")
-	}
+	session := c.FormValue("attachment_session_id")
 	ctx := remote.WithServer(h.actionCtx(c), "")
 	var result taskMoveSendResult
 	var sendErr error
-	moved, err := h.moveTask(ctx, c.Param("taskId"), c.FormValue("server_id"), func(run context.Context, a taskMoveSendArgs) {
+	moved, err := h.moveTask(ctx, c.Param("taskId"), c.FormValue("server_id"), session, func(run context.Context, a taskMoveSendArgs) {
 		a.Send.Message = c.FormValue("message")
 		a.Send.Checklist = checklistSelection(c)
 		a.Send.AgentID = c.FormValue("agent_id")
 		a.Send.Effort = parseEffortForm(c)
 		result, sendErr = actSendTaskMove(h, run, a)
+		if session != "" {
+			if result.Accepted {
+				h.discardMoveDraft(run, session)
+			} else {
+				c.Response().Header().Set("X-Task-Handoff-Session", a.Send.SessionID)
+				c.Response().Header().Set("X-Task-Handoff-Project", a.Send.ProjectID)
+			}
+		}
 	})
 	if err != nil {
 		c.Response().Header().Set("HX-Reswap", "none")
