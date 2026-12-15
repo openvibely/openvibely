@@ -462,10 +462,11 @@
         if (!window.taskCatalogEnabled) return;
         catalog.id = 'task_catalog-' + (++nextID);
         send({op:'task_catalog', id:catalog.id, server_id:catalog.server === 'local' ? '' : catalog.server,
+            follow_up_ids:[catalog.followUp, catalog.editingFollowUp],
             current_id:catalog.current, default_id:catalog.defaultID, project_id:catalog.project});
     }
     window.watchTaskCatalog = function (request) {
-        const changed = ['server','current','defaultID','project'].some(key => (request[key] || '') !== (catalog[key] || ''));
+        const changed = ['server','current','defaultID','project','followUp','editingFollowUp'].some(key => (request[key] || '') !== (catalog[key] || ''));
         if (changed || catalog.error) {
             catalogWait?.reject(Error('Destination changed'));
             catalogWait = null;
@@ -573,6 +574,7 @@
                     return;
                 }
                 if (!data.html && !catalog.snapshot) return;
+                if (data.html) data.checkedFollowUps = [catalog.followUp, catalog.editingFollowUp];
                 catalog.snapshot = {...catalog.snapshot, ...data};
                 catalog.error = false;
                 catalogWait?.resolve(catalog.snapshot);

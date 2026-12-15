@@ -85,7 +85,7 @@ func (h *Handler) pushTaskCatalog(ctx context.Context, cmd liveCommand, changed 
 	for {
 		if full {
 			next, err := h.llmConfigRepo.ListPickerOptions(ctx)
-			for _, id := range []string{current, defaultID} {
+			for _, id := range []string{current, defaultID, cmd.FollowUpIDs[0], cmd.FollowUpIDs[1]} {
 				if id == "" || id == "default" || id == "auto" {
 					continue
 				}

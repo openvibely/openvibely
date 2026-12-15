@@ -27,13 +27,14 @@ import (
 // A subscription ID belongs to one view generation, not to an execution. Late
 // frames from an unsubscribed view can therefore never modify its replacement.
 type liveCommand struct {
-	CurrentID     string `json:"current_id,omitempty"`
-	DefaultID     string `json:"default_id,omitempty"`
-	ServerID      string `json:"server_id,omitempty"`
-	Chat          bool   `json:"chat,omitempty"`
-	Limit         int    `json:"limit,omitempty"`
-	Preserved     string `json:"preserved,omitempty"`
-	Timing        bool   `json:"timing,omitempty"`
+	FollowUpIDs   [2]string `json:"follow_up_ids,omitempty"` // Saved draft and open editor.
+	CurrentID     string    `json:"current_id,omitempty"`
+	DefaultID     string    `json:"default_id,omitempty"`
+	ServerID      string    `json:"server_id,omitempty"`
+	Limit         int       `json:"limit,omitempty"`
+	Preserved     string    `json:"preserved,omitempty"`
+	Timing        bool      `json:"timing,omitempty"`
+	Chat          bool      `json:"chat,omitempty"`
 	timingChanged chan struct{}
 	TaskState     bool   `json:"task_state,omitempty"`
 	Checklist     bool   `json:"checklist,omitempty"`

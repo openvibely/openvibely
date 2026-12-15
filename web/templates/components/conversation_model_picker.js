@@ -399,6 +399,10 @@
     }
     return scope;
   }
+  function followUpModels(draft) {
+    return [draft?.querySelector('[data-chain-draft="chain_child_agent_id"]')?.value,
+      draft?.querySelector('#task-chain-editor[open] select[name="chain_child_agent_id"]')?.value];
+  }
   async function taskCatalogOptions(btn, project, selected, server = taskServer(project)) {
     const scope = serverScope(server);
     const owner = btn.closest('#task-detail-content')?.dataset.projectId;
@@ -407,6 +411,9 @@
     if (owner === project || (btn.form.dataset.handoffDestination === 'false' && !btn.closest('#task-detail-content[data-task-id=""]'))) request.defaultID = btn._ovProjectDefault;
     else if (localProject && !localProject.startsWith('__')) request.project = project;
     if (selected && !['auto','default'].includes(selected) && !scope.visible?.has(selected)) request.current = selected;
+    const draft = btn.closest('#task-detail-content[data-task-id=""]');
+    [request.followUp, request.editingFollowUp] = followUpModels(draft).map(id =>
+      id && id !== request.current && !scope.visible?.has(id) ? id : undefined);
     const snapshot = await window.watchTaskCatalog(request);
     if (snapshot.user !== preferenceUser() || (snapshot.server || 'local') !== server) throw Error('Destination changed');
     // The first socket event may have preceded this script. Later events update
@@ -1337,9 +1344,11 @@
       const selected = btn.dataset.currentValue;
       // Discovery may omit a configured model. Ask the socket to retain
       // the exact selection before treating it as deleted.
-      if ((!draft || draft._explicitModel || draft._pendingDraftModel) &&
-          selected && !['auto', 'default'].includes(selected) && detail.current_id !== selected &&
-          ![...template.content.children].some(li => li.dataset.value === selected)) {
+      const missing = id => id && id !== detail.current_id &&
+        ![...template.content.children].some(li => li.dataset.value === id);
+      const checkParent = (!draft || draft._explicitModel || draft._pendingDraftModel) &&
+        !['auto', 'default'].includes(selected) && missing(selected);
+      if (checkParent || followUpModels(draft).some(id => missing(id) && !detail.checkedFollowUps?.includes(id))) {
         refreshModelCatalog(btn, project, true);
         return;
       }
