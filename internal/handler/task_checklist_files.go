@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -49,7 +50,7 @@ func removeChecklistDir(dir string) {
 
 // The caller holds the per-task file lock from revision check through commit.
 // An upload never becomes a task_attachment just by entering the checklist.
-func (h *Handler) prepareChecklistFiles(a checklistArgs, previous models.TaskChecklist) (func(bool), error) {
+func (h *Handler) prepareChecklistFiles(a checklistArgs, previous models.TaskChecklist, projectID string) (func(bool), error) {
 	before, after := checklistGroups(&previous), checklistGroups(&a.State)
 	if len(before)+len(after) > 0 && !remoteid.IsEntityID(a.TaskID) {
 		return nil, statusErr(400, "Invalid checklist task")
@@ -62,12 +63,12 @@ func (h *Handler) prepareChecklistFiles(a checklistArgs, previous models.TaskChe
 			}
 			continue
 		}
-		if added != "" || len(names) != len(a.Files) {
+		if added != "" || (a.SessionID == "" && len(names) != len(a.Files)) {
 			return nil, statusErr(400, "Missing checklist upload")
 		}
 		added = key
 	}
-	if added == "" && len(a.Files) > 0 {
+	if added == "" && (len(a.Files) > 0 || a.SessionID != "") {
 		return nil, statusErr(400, "Unexpected checklist upload")
 	}
 	if added != "" {
@@ -77,6 +78,12 @@ func (h *Handler) prepareChecklistFiles(a checklistArgs, previous models.TaskChe
 		}
 		if err := os.Mkdir(dir, 0700); err != nil {
 			return nil, err
+		}
+		if a.SessionID != "" {
+			if err := copyChecklistUpload(projectID, a.SessionID, after[added], dir); err != nil {
+				removeChecklistDir(dir)
+				return nil, err
+			}
 		}
 		for i, f := range a.Files {
 			if err := saveChecklistFile(f, a.TaskID, after[added][i], filepath.Join(dir, strconv.Itoa(i))); err != nil {
@@ -98,6 +105,36 @@ func (h *Handler) prepareChecklistFiles(a checklistArgs, previous models.TaskChe
 			}
 		}
 	}, nil
+}
+
+// The popup starts a fresh session with a single batch. Only copy files
+// recorded in that project's upload receipt, in their original order.
+func copyChecklistUpload(projectID, session string, names []string, dir string) error {
+	invalid := statusErr(400, "Invalid checklist upload")
+	if !isValidPendingAttachmentSessionID(session) {
+		return invalid
+	}
+	unlock := attachmentsession.Lock(session)
+	defer unlock()
+	owner, err := os.ReadFile(filepath.Join(uploadsDir, "chat", "pending-owners", session))
+	if err != nil || string(owner) != projectID {
+		return invalid
+	}
+	src := filepath.Join(uploadsDir, "chat", "pending", session)
+	data, err := os.ReadFile(filepath.Join(src, uploadReceiptDir, session))
+	var receipt uploadReceipt
+	if err != nil || json.Unmarshal(data, &receipt) != nil || len(receipt.Result.Attachments) != len(names) {
+		return invalid
+	}
+	for i, file := range receipt.Result.Attachments {
+		if file.Filename != names[i] || file.SessionID != session {
+			return invalid
+		}
+		if err := copyFileAtomically(filepath.Join(src, file.Filename), filepath.Join(dir, strconv.Itoa(i))); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func saveChecklistFile(f uploadFile, taskID, name, path string) error {
