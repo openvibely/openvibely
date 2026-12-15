@@ -301,7 +301,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 		// Both the initial import and a retry after finalization must block
 		// destination deletion until the coordinator finishes submitting.
 		submitted := false
-		current, err := h.moveTask(ctx, task.ID, sid, func(run context.Context, a taskMoveSendArgs) {
+		current, err := h.moveTask(ctx, task.ID, sid, "", func(run context.Context, a taskMoveSendArgs) {
 			submitted = true
 			require.Equal(t, remoteid.ID(sid, receiving.ID), a.Send.TaskID)
 			_, res := runAction[string](t, owner, run, "task.delete", TaskRef{TaskID: receiving.ID})
@@ -416,8 +416,13 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 		executionContext <- runCtx.Err()
 	}
 	owner.llmSvc.SetLLMCaller(mock)
+	session := generateSessionID()
+	require.NoError(t, bindPendingProject(session, project.ID))
+	pending := filepath.Join(uploadsDir, "chat", "pending", session)
+	require.NoError(t, os.MkdirAll(pending, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(pending, "cloud.txt"), []byte("local draft"), 0600))
 	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Continue on the cloud"}, "server_id": {sid}}))
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Continue on the cloud"}, "server_id": {sid}, "attachment_session_id": {session}}))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, "true", rec.Header().Get("X-Task-Handoff-Accepted"))
 	require.Equal(t, "/tasks/"+result.TaskID+"?tab=chat", rec.Header().Get("X-Task-Handoff-URL"))
@@ -427,6 +432,17 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, retry.Code, retry.Body.String())
 	require.Empty(t, retry.Header().Get("X-Task-Handoff-Accepted"))
 	require.Eventually(t, func() bool { return mock.CallCount() == 1 }, 5*time.Second, 20*time.Millisecond)
+	require.NoDirExists(t, pending)
+	transferredFiles, err := owner.attachmentRepo.ListByTask(ctx, imported.ID)
+	require.NoError(t, err)
+	var received []byte
+	for _, f := range transferredFiles {
+		if f.FileName == "cloud.txt" {
+			received, err = os.ReadFile(f.FilePath)
+			require.NoError(t, err)
+		}
+	}
+	require.Equal(t, "local draft", string(received))
 	require.Equal(t, imported.WorktreePath, mock.LastCall().WorkDir)
 	request := mock.LastAgentRequest()
 	require.Len(t, request.ChatHistory, 1)
@@ -644,7 +660,7 @@ func TestTaskMoveUploadLimit(t *testing.T) {
 func moveRequest(t *testing.T, h *Handler, ctx context.Context, taskID, serverID string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	result, err := h.moveTask(ctx, taskID, serverID, nil)
+	result, err := h.moveTask(ctx, taskID, serverID, "", nil)
 	if err != nil {
 		var status *echo.HTTPError
 		code := 500
@@ -733,8 +749,19 @@ func TestTaskMoveSingleSendFromRemoteToLocal(t *testing.T) {
 	}
 	h.llmSvc.SetLLMCaller(mock)
 	endpoint := "/tasks/" + remoteid.ID(sid, task.ID) + "/thread"
+	session := generateSessionID()
+	pending := filepath.Join(uploadsDir, "chat", "pending", session)
+	form := url.Values{"message": {"Continue locally"}, "server_id": {"local"}, "agent_id": {agent.ID}, "attachment_session_id": {remoteid.ID(sid, session)}}
+	// A missing upload must not admit a follow-up or remove the source task.
 	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"message": {"Continue locally"}, "server_id": {"local"}, "agent_id": {agent.ID}}))
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, form))
+	require.GreaterOrEqual(t, rec.Code, 400)
+	require.Empty(t, rec.Header().Get("X-Task-Handoff-URL"))
+	require.NoError(t, bindPendingProject(session, remoteProject.ID))
+	require.NoError(t, os.MkdirAll(pending, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(pending, "notes.txt"), []byte("remote draft"), 0600))
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, form))
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.Equal(t, "true", rec.Header().Get("X-Task-Handoff-Accepted"))
 	require.Equal(t, "/tasks/"+task.ID+"?tab=chat", rec.Header().Get("X-Task-Handoff-URL"))
@@ -758,6 +785,13 @@ func TestTaskMoveSingleSendFromRemoteToLocal(t *testing.T) {
 	turns, err := h.execRepo.ListByTaskChronological(ctx, task.ID)
 	require.NoError(t, err)
 	require.Len(t, turns, 2)
+	require.NoDirExists(t, pending)
+	files, err := h.attachmentRepo.ListByTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	draft, err := os.ReadFile(files[0].FilePath)
+	require.NoError(t, err)
+	require.Equal(t, "remote draft", string(draft))
 	h.SetProjectAccessService(service.NewProjectAccessService(stores.ProjectAccess))
 	// Another window still has the old remote URL, including its polling URLs.
 	for _, suffix := range []string{"", "/detail-status", "/thread", "/thread/pending-inputs"} {
