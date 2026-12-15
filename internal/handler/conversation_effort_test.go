@@ -288,7 +288,11 @@ func TestManagedConversationPickerAndOverrides(t *testing.T) {
 	for _, path := range []string{"/chat?project_id=" + project.ID, "/tasks/" + task.ID + "/thread", "/tasks/new?project_id=" + project.ID} {
 		response := htmxGet(e, path)
 		require.Equal(t, http.StatusOK, response.Code)
-		require.Contains(t, response.Body.String(), `data-picker-efforts="high,max"`)
+		options := response.Body.String()
+		if strings.HasPrefix(path, "/tasks/new?") {
+			options = newTaskCatalogHTML(t, h, e, options, project.ID)
+		}
+		require.Contains(t, options, `data-picker-efforts="high,max"`)
 	}
 	endpoint := "/tasks/" + task.ID + "/thread/model"
 	// Use the same route as the existing composer tests.
