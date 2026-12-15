@@ -211,9 +211,22 @@ func Compare(a, b Key, terms []Term) int {
 	return 0
 }
 
+// keyedRow keeps the expensive reflective sort key beside its source row.
+type keyedRow[T any] struct {
+	row    T
+	source string
+	key    Key
+}
+
 // Finish globally sorts candidate rows and advances positions only for emitted
 // rows. The extra lookahead row and unused remote candidates never advance a cursor.
 func Finish[T any](ctx context.Context, rows []T, limit int) ([]T, bool, error) {
+	return finishWithRowKey(ctx, rows, limit, RowKey)
+}
+
+// finishWithRowKey isolates key extraction so the once-per-row guarantee can be
+// tested directly without adding instrumentation to the production hot path.
+func finishWithRowKey[T any](ctx context.Context, rows []T, limit int, rowKey func(any, []Term) (string, Key)) ([]T, bool, error) {
 	s := From(ctx)
 	if s == nil {
 		return rows, false, ErrInvalid
@@ -227,29 +240,38 @@ func Finish[T any](ctx context.Context, rows []T, limit int) ([]T, bool, error) 
 			return nil, false, ErrInvalid
 		}
 	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		as, a := RowKey(rows[i], terms)
-		bs, b := RowKey(rows[j], terms)
-		if c := Compare(a, b, terms); c != 0 {
+
+	keyed := make([]keyedRow[T], len(rows))
+	for i, row := range rows {
+		source, key := rowKey(row, terms)
+		keyed[i] = keyedRow[T]{row: row, source: source, key: key}
+	}
+	sort.SliceStable(keyed, func(i, j int) bool {
+		if c := Compare(keyed[i].key, keyed[j].key, terms); c != 0 {
 			return c < 0
 		}
-		return as < bs
+		return keyed[i].source < keyed[j].source
 	})
-	kept := rows[:0]
-	for _, row := range rows {
-		source, k := RowKey(row, terms)
-		after := s.Token.Sources[source]
-		if len(after) == 0 || Compare(k, after, terms) > 0 {
-			kept = append(kept, row)
+
+	// Preserve Finish's in-place sorting behavior for callers that reuse rows.
+	for i, entry := range keyed {
+		rows[i] = entry.row
+	}
+
+	kept := keyed[:0]
+	for _, entry := range keyed {
+		after := s.Token.Sources[entry.source]
+		if len(after) == 0 || Compare(entry.key, after, terms) > 0 {
+			kept = append(kept, entry)
 		}
 	}
 	more := len(kept) > limit
 	if more {
 		kept = kept[:limit]
 	}
-	for _, row := range kept {
-		source, k := RowKey(row, terms)
-		s.Token.Sources[source] = k
+	for i, entry := range kept {
+		rows[i] = entry.row
+		s.Token.Sources[entry.source] = entry.key
 	}
-	return kept, more, nil
+	return rows[:len(kept)], more, nil
 }
