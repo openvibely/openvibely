@@ -3,7 +3,6 @@ package pages
 import (
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
@@ -24,7 +23,7 @@ func TestBrowserFunctional_NewTaskMissingServerProject(t *testing.T) {
 	model := models.LLMConfig{ID: remoteid.ID(sid, "cloud-model"), Name: "Cloud model", Provider: models.ProviderOpenAI, Model: "gpt-5.5"}
 	var cloned atomic.Bool
 	var sends atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}

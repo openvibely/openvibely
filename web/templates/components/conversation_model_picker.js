@@ -366,8 +366,7 @@
       throw Error(fallback);
     }
   }
-  // The rendered catalog is authoritative. Keep the last label in this window
-  // for server switches, and serialize writes across HTMX form replacements.
+  // Retain choices across server switches and order writes across HTMX replacements.
   const taskChoices = new Map();
   const preferenceUser = () => document.documentElement.dataset.preferenceUserId || '';
   const taskServer = project => /^r-([a-f0-9]{16})-/.exec(project)?.[1] || 'local';
@@ -384,18 +383,32 @@
     return taskChoices.get(id);
   }
 
-  function watchTaskCatalog(btn) {
-    const project = modelProject(btn);
-    const scope = taskScope(project);
-    const data = btn.parentElement.querySelector('li[data-value="default"]')?.dataset;
-    if (data?.taskOptions && btn._ovPreferenceSource !== data) {
-      btn._ovPreferenceSource = data;
-      scope.options = JSON.parse(data.taskOptions);
-      scope.selected = data.taskModel;
+  function acceptCatalog(detail) {
+    const scope = serverScope(detail.server || 'local');
+    scope.options = JSON.parse(detail.options);
+    scope.selected = detail.selected;
+    if (detail.html) {
+      scope.html = detail.html;
+      const template = document.createElement('template');
+      template.innerHTML = detail.html;
+      scope.visible = new Set([...template.content.children].filter(li => !li.hidden && li.dataset.pickerHidden !== 'true').map(li => li.dataset.value));
     }
-    window.ovModelPicker.catalogServer = taskServer(project);
-    window.watchTaskCatalog?.(taskServer(project));
     return scope;
+  }
+  async function taskCatalogOptions(btn, project, selected, server = taskServer(project)) {
+    const scope = serverScope(server);
+    const owner = btn.closest('#task-detail-content')?.dataset.projectId;
+    const localProject = project.replace(/^r-[a-f0-9]{16}-/, '');
+    const request = {server};
+    if (owner === project || (btn.form.dataset.handoffDestination === 'false' && !btn.closest('#task-detail-content[data-task-id=""]'))) request.defaultID = btn._ovProjectDefault;
+    else if (localProject && !localProject.startsWith('__')) request.project = project;
+    if (selected && !['auto','default'].includes(selected) && !scope.visible?.has(selected)) request.current = selected;
+    const snapshot = await window.watchTaskCatalog(request);
+    if (snapshot.user !== preferenceUser() || (snapshot.server || 'local') !== server) throw Error('Destination changed');
+    // The first socket event may have preceded this script. Later events update
+    // the shared scope synchronously, including while a picker is disabled.
+    if (!scope.html) acceptCatalog(snapshot);
+    return scope.html;
   }
 
   function remembered(scope, m) {
@@ -517,8 +530,7 @@
   }
 
   function applyTaskPreference(btn, draft = {}) {
-    const scope = watchTaskCatalog(btn);
-    if (!btn.parentElement.querySelector('li[data-task-model]') && !scope.edits.has('model')) return;
+    const scope = taskScope(modelProject(btn));
     const selected = scope.edits.get('model')?.agent_id || scope.selected;
     if (!selected) return;
     const all = options(btn);
@@ -682,8 +694,11 @@
           // deleted. Retrieve that exact identity rather than choosing a peer.
           const params = catalogParams(btn, modelProject(btn));
           params.set("current_id", data.agent_id);
-          const fragment = await fetchModelOptions(params, "Could not restore the saved model. Retry before sending.");
-          const entry = [...fragment.querySelectorAll("li")].find(li => li.dataset.value === data.agent_id);
+          const fragment = document.createElement('template');
+          if (btn.hasAttribute('data-remember-task-model')) {
+            fragment.innerHTML = await taskCatalogOptions(btn, modelProject(btn), data.agent_id);
+          } else fragment.content.append(await fetchModelOptions(params, "Could not restore the saved model. Retry before sending."));
+          const entry = [...fragment.content.querySelectorAll("li")].find(li => li.dataset.value === data.agent_id);
           if (token !== s.loadToken) return;
           if (entry) btn.parentElement.querySelector(".chat-custom-select-options").append(entry);
           selected = options(btn).find(item => item.id === data.agent_id);
@@ -1254,9 +1269,13 @@
     btn.setAttribute("aria-haspopup", "dialog");
     btn.setAttribute("aria-controls", panel.id);
     sync(btn);
-    if (btn.hasAttribute('data-remember-task-model')) watchTaskCatalog(btn);
+
+    if (btn.hasAttribute('data-remember-task-model')) {
+      btn._ovProjectDefault = btn.parentElement.querySelector('li[data-value="default"]')?.dataset.projectDefault;
+    }
     if (settingsEndpoint(btn)) {
       btn._ovModelState.ready = load(btn, true);
+      if (btn.hasAttribute('data-remember-task-model')) refreshModels(btn);
     } else btn._ovModelState.ready = Promise.resolve();
   }
   function loadSelection(btn, manual = true) {
@@ -1318,38 +1337,19 @@
   document.addEventListener('openvibely:task-catalog', ({detail}) => {
     const server = detail.server || 'local';
     if (detail.user !== preferenceUser()) return;
-    const scope = serverScope(server);
-    scope.options = JSON.parse(detail.options);
-    scope.selected = detail.selected;
-    if (detail.html) scope.html = detail.html;
+    const scope = acceptCatalog(detail);
     document.querySelectorAll('.chat-model-select[data-remember-task-model]').forEach(btn => {
       const project = modelProject(btn);
-      if (!project || taskServer(project) !== server || btn.disabled || !state(btn)) return;
+      if (!project || taskServer(project) !== server || !state(btn)) return;
+      if (btn.disabled) {
+        if (detail.html && btn.dataset.catalogFailed) btn.form.dispatchEvent(new Event('composer-destination-catalog-updated'));
+        return;
+      }
       const draft = btn.closest('#task-detail-content[data-task-id=""]');
       if (detail.html) {
         const template = document.createElement('template');
         template.innerHTML = scope.html;
-        const incoming = template.content;
-        const fallback = incoming.querySelector('li[data-value="default"]');
-        fallback.dataset.taskModel = detail.selected;
-        const old = btn.parentElement.querySelector('li[data-value="default"]');
-        // The socket carries a server catalog. Preserve this project's default.
-        const projectID = old?.dataset.projectDefault;
-        if (projectID) {
-          const option = [...incoming.children].find(li => li.dataset.value === projectID);
-          if (option) {
-            fallback.dataset.projectDefault = projectID;
-            fallback.dataset.pickerEffectiveId = projectID;
-            fallback.dataset.pickerDetail = option.dataset.pickerDisplayName + ' · ' + (option.dataset.pickerAccount || option.dataset.pickerProvider);
-          }
-        }
-        // A retired account may still be valid for a saved task or explicit draft.
-        const selected = btn.dataset.currentValue;
-        if ((!draft || draft._explicitModel) && ![...incoming.children].some(li => li.dataset.value === selected)) {
-          refreshBackgroundCatalog(btn, {});
-          return;
-        }
-        refreshModelCatalog(btn, project, true, incoming);
+        refreshModelCatalog(btn, project, true, template.content);
       }
       if (draft && !draft._pendingDraftModel && !state(btn).catalogError) {
         applyTaskPreference(btn, draft);
@@ -1361,7 +1361,7 @@
   function refreshComposerModels(event) {
     document.querySelectorAll(".chat-model-select").forEach((btn) => {
       if (event.detail?.background) {
-        if (btn.hasAttribute('data-remember-task-model') && window.taskCatalogEnabled && event.detail.revision !== undefined) return;
+        if (btn.hasAttribute('data-remember-task-model')) return;
         refreshBackgroundCatalog(btn, event.detail);
         return;
       }
@@ -1469,7 +1469,13 @@
     try {
       const requested = btn.dataset.currentValue;
       const params = catalogParams(btn, project);
-      const incoming = snapshot || await fetchModelOptions(params, "Could not refresh models. Reopen the picker to retry.", controller.signal);
+      let incoming = snapshot;
+      if (!incoming && btn.hasAttribute('data-remember-task-model')) {
+        const template = document.createElement('template');
+        template.innerHTML = await taskCatalogOptions(btn, project, requested);
+        incoming = template.content;
+      }
+      if (!incoming) incoming = await fetchModelOptions(params, "Could not refresh models. Reopen the picker to retry.", controller.signal);
       if (
         !btn.isConnected ||
         token !== btn._ovCatalogToken ||
@@ -1481,7 +1487,10 @@
       if (background && selected !== requested) return refreshModelCatalog(btn, project, true);
       const previousModel = current(btn);
       container.replaceChildren(incoming);
-      if (snapshot) btn._ovPreferenceSource = container.querySelector('li[data-value="default"]').dataset;
+      if (snapshot && s.catalogError) {
+        s.catalogError = '';
+        updateCatalogSendLock(btn, false);
+      }
       // Only an inherited choice can fall back silently. A draft or existing
       // task needs its exact saved identity or an explicit replacement.
       const draft = btn.closest('#task-detail-content[data-task-id=""]');
@@ -1567,11 +1576,11 @@
     }
   }
   window.ovModelPicker = {
-    applyTaskPreference, pendingTaskModel, endTaskLoading,
+    applyTaskPreference, pendingTaskModel, endTaskLoading, taskCatalogOptions,
     restoreDraftSettings(btn) {
       const m = current(btn);
       if (!m) return;
-      applyRememberedSettings(btn, m, watchTaskCatalog(btn));
+      applyRememberedSettings(btn, m, taskScope(modelProject(btn)));
       sync(btn);
     },
     preferencesReady(btn) {
@@ -1608,7 +1617,6 @@
     restore(btn) {
       init(btn);
       const s = state(btn);
-      if (btn.hasAttribute('data-remember-task-model')) watchTaskCatalog(btn);
       s.ready = load(btn, true);
       return s.ready;
     },
@@ -1651,7 +1659,7 @@
       s.permissionError = false;
       s.failedSave = false;
       sync(btn);
-      if (btn.hasAttribute('data-remember-task-model')) watchTaskCatalog(btn);
+
       if (manual && btn.hasAttribute('data-remember-task-model') && current(btn)) {
         applyRememberedSettings(btn, current(btn), taskScope(modelProject(btn)));
         s.ready = save(btn, 'model').catch(() => {});

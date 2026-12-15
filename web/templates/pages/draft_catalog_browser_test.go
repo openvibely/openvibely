@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/openvibely/openvibely/internal/models"
@@ -33,7 +34,8 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 				initial = 1
 			}
 			group := layout.SharedProject{ID: "__repo_1234567890abcdef", Name: "Foo", Members: []layout.SharedMember{{ID: projects[0].ID, Name: "Foo", Machine: "Local"}, {ID: projects[1].ID, Name: "Foo", Machine: "Remote"}}}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var regrouped atomic.Bool
+			page := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
 				}
@@ -48,6 +50,10 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 				}
 				ctx := layout.WithUIPreferences(layout.WithDesktopMode(context.Background(), true), layout.UIPreferences{PinnedProjectIDs: []string{"local-one"}})
 				if r.URL.Path == "/ui/project-catalog" {
+					if !regrouped.Load() {
+						_ = layout.ProjectCatalog(projects, projects[initial].ID).Render(ctx, w)
+						return
+					}
 					_ = layout.ProjectCatalog(projects, "local-one").Render(layout.WithSharedProjects(ctx, []layout.SharedProject{group}), w)
 					return
 				}
@@ -91,7 +97,13 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 				} else {
 					_ = NewTask(projects, &projects[initial], nil, []persistence.AgentTaskUIOption{{ID: "chosen-agent", Name: "Chosen Agent", Enabled: true, SelectableAsPrimary: true}}).Render(ctx, w)
 				}
-			}))
+			})
+			var server *httptest.Server
+			if chat {
+				server = httptest.NewServer(page)
+			} else {
+				server = taskCatalogServer(t, page).Server
+			}
 			defer server.Close()
 			path := "/tasks/new"
 			if chat {
@@ -133,6 +145,7 @@ func TestBrowserFunctional_DraftCatalogReconnect(t *testing.T) {
 				if scenario.pending {
 					b.waitFor("upload pending before regrouping", `String(document.getElementById('shared-chat-form').dataset.destinationAttachmentsPending === 'true' && document.querySelector('#shared-chat-form [name="attachment_session_id"]').value === '')`, "true")
 				}
+				regrouped.Store(true)
 				b.evaluate(`window.dispatchEvent(new Event('openvibely-servers-changed'));'sent'`)
 				b.waitFor("picker updated", `String(document.querySelector('[data-project-input]').dataset.destinationScope==='__repo_1234567890abcdef' && !document.querySelector('[data-project-input]').parentElement.hidden)`, "true")
 				b.waitFor("shared picker visible", `String(document.querySelector('[data-project-input]').getClientRects().length > 0)`, "true")

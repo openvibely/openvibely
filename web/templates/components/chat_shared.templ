@@ -3899,10 +3899,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                             projectInput.dispatchEvent(new Event('change', {bubbles:true}));
                         } else {
                             syncProjectLabel();
-                            // The initial destination check already returned a fresh catalog for this project.
-                            var initialOptions = token === 1 && next && doc.querySelector('#task-detail-content')?.dataset.projectId === next
-                                ? doc.querySelector('#task-thread-form-agent-select + .chat-custom-select-options') : null;
-                            form.dispatchEvent(new CustomEvent('composer-destination-catalog-updated', {detail:{initialOptions:initialOptions}}));
+                            form.dispatchEvent(new CustomEvent('composer-destination-catalog-updated'));
                             if (root) {
                                 var selected = Array.from(root.querySelectorAll('[data-options="destination_project"] button[data-value]')).find(function(item) { return item.dataset.value === next; });
                                 root.querySelector('[data-detail-property="destination_project"] [data-property-label]').textContent = selected ? selected.textContent.trim() : source.dataset.placeholder;

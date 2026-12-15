@@ -21,6 +21,7 @@ import (
 func providerTaskDraftFixture(t *testing.T) (*Handler, *echo.Echo, persistence.LLMConfigStore, string, string, string) {
 	t.Helper()
 	h, e, repo := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
 	ctx := context.Background()
 	personal := &models.LLMConfig{Name: "Personal", Provider: models.ProviderOpenAI, Model: "gpt-5.6-luna", AuthMethod: models.AuthMethodAPIKey, APIKey: "personal-key", IsDefault: true}
 	_, err := repo.CreateProviderConnection(ctx, personal, "Personal")
@@ -52,6 +53,11 @@ func TestTaskDraftOptionsRetainHiddenAccountAndProjectDefault(t *testing.T) {
 	for _, path := range []string{"/tasks/new?project_id=default", "/tasks/new?model_options=1&project_id=default&current_id=" + work} {
 		response := htmxGet(e, path)
 		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		if !strings.Contains(path, "model_options") {
+			require.Contains(t, response.Body.String(), `data-project-default="`+projectDefault+`"`)
+			require.NotContains(t, response.Body.String(), personal)
+			continue
+		}
 		require.Contains(t, response.Body.String(), `data-picker-effective-id="`+projectDefault+`"`)
 		require.Contains(t, response.Body.String(), `data-value="`+personal+`"`)
 		if strings.Contains(path, "model_options") {
@@ -75,7 +81,8 @@ func TestTaskDraftRetiredAccountInChrome(t *testing.T) {
  assert(document.getElementById('task-message-input').value==='Keep my Work draft','lost draft text');
  assert(picker.parentElement.querySelector('li[data-value="default"]').dataset.pickerEffectiveId==='` + projectDefault + `','hidden project default replaced by global default');
  assert(input.value!=='` + personal + `','selected Personal');
- let refreshed=0;const original=window.fetch;window.fetch=async(...args)=>{const response=await original(...args);if(String(args[0]).includes('model_options=1'))refreshed++;return response;};
+ let refreshed=0;const original=window.ovModelPicker.taskCatalogOptions;
+ window.ovModelPicker.taskCatalogOptions=async(...args)=>{refreshed++;return original(...args)};
  form.dispatchEvent(new Event('composer-destination-catalog-updated'));
  await wait(()=>refreshed>0 && form.dataset.destinationModelsPending==='false');
  assert(input.value==='` + work + `','background refresh changed account');
@@ -89,45 +96,44 @@ func TestTaskDraftRetiredAccountInChrome(t *testing.T) {
  // Same-server reconnect reloads lock both pickers and Send, then recover
  // the original account on failure without throwing away the cached options.
  let finishLookup;
- window.fetch=async(...args)=>String(args[0]).includes('model_options=1')?await new Promise(resolve=>finishLookup=resolve):original(...args);
+ window.ovModelPicker.taskCatalogOptions=()=>new Promise((_,reject)=>finishLookup=reject);
  form.dispatchEvent(new Event('composer-destination-catalog-updated'));
  await wait(()=>!!finishLookup);
  assert(picker.disabled,'model picker not disabled during reload');
  assert(form.querySelector('[id$="-primary-action"] button[type="submit"]').disabled,'Send not disabled during reload');
  assert(document.querySelector('[data-detail-property="agent_id"]').disabled,'Details picker not disabled during reload');
- finishLookup(new Response('unavailable',{status:503}));
+ finishLookup(Error('unavailable'));
  await wait(()=>form.dataset.destinationModelsPending==='false');
  assert(!picker.disabled && input.value==='` + work + `','failed lookup lost Work selection');
  // If the saved ID cannot be resolved at all, sending must await an explicit choice.
- window.fetch=async(...args)=>{if(String(args[0]).includes('model_options=1')){const url=new URL(args[0],location.href);url.searchParams.delete('current_id');return original(url.pathname+url.search);}return original(...args);};
+ const without=id=>async(...args)=>{
+  const catalog=document.createElement('div');
+  catalog.innerHTML=await original(...args);
+  catalog.querySelector('li[data-value="'+id+'"]')?.remove();
+  return catalog.innerHTML;
+ };
+ window.ovModelPicker.taskCatalogOptions=without(input.value);
  form.dispatchEvent(new Event('composer-destination-catalog-updated'));
  await wait(()=>form.dataset.destinationModelChoiceRequired==='true');
  assert(input.value==='` + work + `','missing model silently replaced');
  assert(form.dataset.destinationModelsPending==='true','send not blocked');
  const send=form.querySelector('[id$="-primary-action"] button[type="submit"]');
  finishLookup=null;
- window.fetch=async(...args)=>String(args[0]).includes('model_options=1')?await new Promise(resolve=>finishLookup=resolve):original(...args);
+ window.ovModelPicker.taskCatalogOptions=()=>new Promise((_,reject)=>finishLookup=reject);
  form.dispatchEvent(new Event('composer-destination-catalog-updated'));
  await wait(()=>!!finishLookup);
- finishLookup(new Response('unavailable',{status:503}));
+ finishLookup(Error('unavailable'));
  await wait(()=>!picker.disabled);
  assert(send.disabled && form.dataset.destinationModelsPending==='true','failed retry enabled Send for a missing model');
  assert(input.value==='` + work + `','failed retry replaced the missing model');
- window.fetch=original;
+ window.ovModelPicker.taskCatalogOptions=original;
  form.dispatchEvent(new Event('composer-destination-catalog-updated'));
  await wait(()=>!picker.disabled && !send.disabled);
  assert(input.value==='` + work + `' && !form.dataset.destinationModelChoiceRequired,'successful retry did not restore Work');
  // Restore a different draft while the composer still remembers Work.
  const savedModel='` + personal + `';
  sessionStorage.setItem('openvibely.new-task-composer.default',JSON.stringify({message:'Personal draft',model:savedModel}));
- window.fetch=async(...args)=>{
-  const response=await original(...args);
-  if(!String(args[0]).includes('model_options=1'))return response;
-  const catalog=document.createElement('div');
-  catalog.innerHTML=await response.text();
-  catalog.querySelector('li[data-value="'+savedModel+'"]')?.remove();
-  return new Response(catalog.innerHTML);
- };
+ window.ovModelPicker.taskCatalogOptions=without(savedModel);
  // Personal must also be absent from the rendered options for draft restoration
  // to look it up on the server.
  picker.parentElement.querySelector('li[data-value="'+savedModel+'"]').remove();
@@ -137,14 +143,13 @@ func TestTaskDraftRetiredAccountInChrome(t *testing.T) {
  await wait(()=>!picker.disabled);
  assert(input.value===savedModel && send.disabled,'returning from Settings changed the missing draft selection');
  assert(picker.querySelector('.chat-custom-select-label').textContent.includes('Saved model unavailable'),'missing model warning lost');
- window.fetch=original;
+ window.ovModelPicker.taskCatalogOptions=original;
  document.dispatchEvent(new CustomEvent('openvibely:workspace-restored'));
  await wait(()=>!picker.disabled && !send.disabled);
  assert(input.value===savedModel && picker.dataset.currentValue===savedModel,'returning from Settings did not restore the available draft model');
  // An older response still lists Personal after it was removed in Settings.
  const lookups=[];
- window.fetch=(url,...args)=>String(url).includes('model_options=1')
-  ? new Promise(resolve=>lookups.push(resolve)) : original(url,...args);
+ window.ovModelPicker.taskCatalogOptions=()=>new Promise((resolve,reject)=>lookups.push(value=>value instanceof Error?reject(value):resolve(value)));
  const beforeRemoval=picker.parentElement.querySelector('.chat-custom-select-options').innerHTML;
  const afterRemoval=document.createElement('div');
  afterRemoval.innerHTML=beforeRemoval;
@@ -153,14 +158,14 @@ func TestTaskDraftRetiredAccountInChrome(t *testing.T) {
  document.dispatchEvent(new CustomEvent('openvibely:workspace-restored'));
  assert(lookups.length===2,'Settings return reused an older lookup');
  assert(send.disabled,'Send unlocked before the fresh response');
- lookups[1](new Response(afterRemoval.innerHTML));
+ lookups[1](afterRemoval.innerHTML);
  await wait(()=>!picker.disabled && form.dataset.destinationModelChoiceRequired==='true');
- lookups[0](new Response(beforeRemoval));
+ lookups[0](beforeRemoval);
  await new Promise(resolve=>setTimeout(resolve,0));
  assert(send.disabled && input.value===savedModel,'older response unlocked Send or replaced the saved model');
  assert(!picker.parentElement.querySelector('li[data-value="'+savedModel+'"]'),'older response restored the removed menu option');
  document.dispatchEvent(new CustomEvent('openvibely:workspace-restored'));
- lookups[2](new Response(beforeRemoval));
+ lookups[2](beforeRemoval);
  await wait(()=>!send.disabled && !picker.disabled);
  const details=document.querySelector('[data-detail-property="agent_id"]');
  const detailsLabel=details.querySelector('[data-property-label]');
@@ -174,7 +179,7 @@ func TestTaskDraftRetiredAccountInChrome(t *testing.T) {
  assert(picker.dataset.currentValue===savedModel && details.dataset.value===savedModel && detailsLabel.textContent===selectedLabel,'restoring a listed model left Details on the previous choice');
  document.dispatchEvent(new CustomEvent('openvibely:workspace-restored'));
  assert(details.dataset.value===savedModel && detailsLabel.textContent===selectedLabel,'pending Settings refresh replaced the Details model');
- lookups[3](new Response('unavailable',{status:503}));
+ lookups[3](Error('unavailable'));
  await wait(()=>picker.querySelector('.chat-custom-select-label').textContent==='Models unavailable');
  assert(send.disabled && form.dataset.destinationModelsPending==='true','failed Settings refresh enabled Send using cached models');
  assert(input.value===savedModel && details.dataset.value===savedModel && detailsLabel.textContent===selectedLabel,'failed Settings refresh changed the model shown in Details');
@@ -191,22 +196,19 @@ func TestTaskDraftRestoredDuringFailedModelRefreshInChrome(t *testing.T) {
  // Send also waits for the independently loaded destination catalog. Settle
  // startup before isolating failure of the model refresh below.
  await wait(()=>!picker.disabled && form.dataset.destinationModelsPending==='false' && form.dataset.destinationCatalogPending==='false');
- const original=window.fetch;
+ const original=window.ovModelPicker.taskCatalogOptions;
  for(const [model,available] of [['` + personal + `',true],['missing-model',false]]){
   let finishLookup;
   // Only intercept the lookup started by this dispatch. Startup and history
   // restoration may independently refresh the catalog.
-  window.fetch=(url,...args)=>{
-   if(!String(url).includes('model_options=1'))return original(url,...args);
-   return new Promise(resolve=>finishLookup=resolve);
-  };
+  window.ovModelPicker.taskCatalogOptions=()=>new Promise((_,reject)=>finishLookup=reject);
   try { form.dispatchEvent(new Event('composer-destination-catalog-updated')); }
-  finally { window.fetch=original; }
+  finally { window.ovModelPicker.taskCatalogOptions=original; }
   assert(!!finishLookup,'expected the test refresh to start a model lookup');
   sessionStorage.setItem('openvibely.new-task-composer.default',JSON.stringify({message:'Draft for '+model,model}));
   document.body.dispatchEvent(new Event('htmx:historyRestore'));
   assert(input.value===model && send.disabled,'draft was not restored during the refresh');
-  finishLookup(new Response('unavailable',{status:503}));
+  finishLookup(Error('unavailable'));
   await wait(()=>!picker.disabled);
   assert(input.value===model && picker.dataset.currentValue===model && details.dataset.value===model,'failed refresh replaced the restored model');
   const option=Array.from(picker.parentElement.querySelectorAll('li[data-value]')).find(item=>item.dataset.value===model);
@@ -258,24 +260,25 @@ func TestTaskDetailsReplacesUnavailableModelInChrome(t *testing.T) {
    return original(url,...args);
   }
   if(rejectSave && String(url).includes('/details/property'))return new Response('Save failed',{status:503});
-  const response=await original(url,...args);
-  if(!String(url).includes('/conversation/model-options?'))return response;
+  return original(url,...args);
+ };
+ const removeModel=()=>{
   const catalog=document.createElement('div');
-  catalog.innerHTML=await response.text();
+  catalog.innerHTML=picker.parentElement.querySelector('.chat-custom-select-options').innerHTML;
   catalog.querySelector('li[data-value="` + personal + `"]').remove();
   const added=document.createElement('li');
   added.dataset.value='new-model';
   added.dataset.pickerName='New model';
   catalog.appendChild(added);
-  return new Response(catalog.innerHTML);
+  document.dispatchEvent(new CustomEvent('openvibely:task-catalog',{detail:{server:'',user:document.documentElement.dataset.preferenceUserId,options:'{}',selected:'default',html:catalog.innerHTML}}));
  };
  window.taskWorkspace.openPanel('details');
  document.querySelector('[data-detail-editor="prompt"]').click();
  const dialog=document.getElementById('task-detail-text-editor');
  dialog.querySelector('textarea').value='Updated prompt';
  dialog.querySelector('[type="submit"]').click();
- await wait(()=>!!finishPromptSave);
- document.dispatchEvent(new CustomEvent('openvibely:workspace-restored'));
+ await wait(()=>!!finishPromptSave && !picker.disabled);
+ removeModel();
  await wait(()=>form.dataset.modelCatalogPending==='true' && !!picker._ovModelState.catalogError);
  finishPromptSave();
  await wait(()=>!dialog.open);

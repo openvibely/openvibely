@@ -3,7 +3,6 @@ package pages
 import (
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
@@ -19,7 +18,7 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	projects := []models.Project{{ID: "local", Name: "openvibely"}, {ID: remoteid.ID("0123456789abcdef", "one"), Name: "openvibely"}, {ID: remoteid.ID("fedcba9876543210", "two"), Name: "openvibely"}, {ID: "other", Name: "Other project"}}
 	var omitLocalModel atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}
@@ -93,7 +92,7 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.waitFor("project search", `Array.from(document.querySelectorAll('[data-composer-destination-picker] button[data-value]:not([hidden])')).map(el=>el.dataset.value).join('|')`, "other")
 		b.click(`[data-composer-destination-picker] button[data-value="other"]`)
 		b.waitFor("local destination", `document.getElementById('new-task-project').value`, "other")
-		b.evaluate(`window.beforeSwitchFetch=window.fetch;window.fetch=function(url,opts){if(String(url).includes('model_options=1'))return new Promise((resolve,reject)=>window.rejectSwitchedModels=reject);return window.beforeSwitchFetch(url,opts)};'pause switched models'`)
+		b.evaluate(`window.oldOptions=window.ovModelPicker.taskCatalogOptions;window.ovModelPicker.taskCatalogOptions=()=>new Promise((_,reject)=>window.rejectSwitchedModels=reject);'pause switched models'`)
 		b.click("[data-composer-server]")
 		b.click(`[data-composer-destination-picker] button[data-value="0123456789abcdef"]`)
 		b.waitFor("old project cleared", `document.getElementById('new-task-project').value`, "")
@@ -110,7 +109,7 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.waitFor("switch failure shown", `document.querySelector('#task-thread-form-agent-select .chat-custom-select-label').textContent`, "Models unavailable")
 		b.waitFor("failed switch still blocks Send", `String(document.querySelector('#task-thread-form button[type="submit"]').disabled)`, "true")
 		b.waitFor("old server models removed", `String(!!document.querySelector('#task-thread-form-agent-select + ul li[data-value="local-model"]'))`, "false")
-		b.evaluate(`window.fetch=window.beforeSwitchFetch;window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'retry switched models'`)
+		b.evaluate(`window.ovModelPicker.taskCatalogOptions=window.oldOptions;window.dispatchEvent(new Event('openvibely-project-catalog-updated'));'retry switched models'`)
 
 		b.waitFor("server enables model before project", `String(!document.getElementById('task-thread-form-agent-select').disabled && !!document.querySelector('#task-thread-form-agent-select + ul li[data-value="r-0123456789abcdef-model"]'))`, "true")
 		b.click("#task-thread-form-agent-select")
@@ -159,7 +158,7 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.click(`#conversation-model-picker [data-model="auto"]`)
 		b.waitFor("explicit Auto choice releases Send", `String(document.querySelector('#task-thread-form button[type="submit"]').disabled)`, "false")
 		b.waitFor("Auto saved", `JSON.parse(sessionStorage.getItem('openvibely.new-task-composer.__all_projects__')).model`, "auto")
-		b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `const originalModelFetch=window.fetch;let firstModels=true;window.fetch=async function(url,options){const response=await originalModelFetch.apply(this,arguments);if(firstModels&&String(url).includes('model_options=1')){firstModels=false;await new Promise(resolve=>window.releaseSavedModels=resolve);}return response;};`}, nil)
+		b.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `document.addEventListener('openvibely:task-catalog',function hold(e){if(e.detail.server)return;document.removeEventListener('openvibely:task-catalog',hold);const original=window.watchTaskCatalog;const gate=new Promise(resolve=>window.releaseSavedModels=resolve);window.watchTaskCatalog=async request=>{const result=await original(request);if(request.server==='local')await gate;return result}},true);`}, nil)
 		b.reload()
 		b.waitFor("initial catalog delayed", `typeof window.releaseSavedModels`, "function")
 		b.click("[data-composer-server]")
@@ -192,7 +191,7 @@ func TestBrowserFunctional_AllProjectsDefaultServer(t *testing.T) {
 			if tc.remotes > 1 {
 				projects = append(projects, models.Project{ID: remoteid.ID("fedcba9876543210", "three"), Name: "Three"})
 			}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
 				}
@@ -240,7 +239,7 @@ func TestBrowserFunctional_AllProjectsServerAvailability(t *testing.T) {
 			if remotes == 2 {
 				projects = append(projects, models.Project{ID: remoteid.ID("fedcba9876543210", "two"), Name: "Two"})
 			}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
 				}
@@ -283,7 +282,7 @@ func TestBrowserFunctional_ProjectTabServerAvailability(t *testing.T) {
 			if remotes == 2 {
 				projects = append(projects, models.Project{ID: remoteid.ID("fedcba9876543210", "two"), Name: "Two"})
 			}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
 				}
@@ -330,7 +329,7 @@ func TestBrowserFunctional_AllProjectsHidesSoleServer(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			var multiple atomic.Bool
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if static.ServeAsset(w, r) {
 					return
 				}
@@ -385,7 +384,7 @@ func TestBrowserFunctional_NewTaskRemoteStartupRejectsLocalModels(t *testing.T) 
 	projects := []models.Project{{ID: remoteid.ID("0123456789abcdef", "one"), Name: "Remote project"}}
 	localModels := []models.LLMConfig{{ID: "local-model", Name: "Local model", Provider: models.ProviderTest, Model: "test"}}
 	var available atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}
