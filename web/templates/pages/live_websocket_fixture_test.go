@@ -23,6 +23,10 @@ func serveBrowserLiveFixtureWithComputer(w http.ResponseWriter, r *http.Request,
 }
 
 func serveBrowserLiveSubscriptions(w http.ResponseWriter, r *http.Request, events <-chan string, computerEnabled, taskState bool, intercept ...func(string) bool) {
+	serveBrowserLiveSnapshots(w, r, events, computerEnabled, taskState, nil, intercept...)
+}
+
+func serveBrowserLiveSnapshots(w http.ResponseWriter, r *http.Request, events <-chan string, computerEnabled, taskState bool, snapshot func(map[string]any) any, intercept ...func(string) bool) {
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
@@ -60,6 +64,17 @@ func serveBrowserLiveSubscriptions(w http.ResponseWriter, r *http.Request, event
 		case <-ctx.Done():
 			return
 		case cmd := <-commands:
+			if cmd["op"] == "task_snapshot" && snapshot != nil {
+				data := snapshot(cmd)
+				event := "done"
+				if data == nil {
+					event = "error"
+					data = "task snapshot unavailable"
+				}
+				if wsjson.Write(ctx, conn, map[string]any{"id": cmd["id"], "event": event, "data": data}) != nil {
+					return
+				}
+			}
 			if cmd["op"] == "prompt_navigation" {
 				if wsjson.Write(ctx, conn, map[string]any{"id": cmd["id"], "event": "done", "data": map[string]any{"items": []any{}, "has_earlier": false, "has_newer": false}}) != nil {
 					return

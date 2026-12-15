@@ -139,19 +139,25 @@ templ TaskThreadEarlierMessages(task *models.Task, executions []models.Execution
 }
 
 templ TaskThreadView(task *models.Task, executions []models.Execution, agents []models.LLMConfig, agentDef *models.Agent, chatAttachments map[string][]models.ChatAttachment, pendingInputs []models.ThreadInput, hasEarlier bool, windowLimit int, defaultAgentID ...string) {
-	@taskThreadView(task, executions, agents, agentDef, chatAttachments, pendingInputs, hasEarlier, windowLimit, nil, firstString(defaultAgentID))
+	@taskThreadView(task, executions, agents, agentDef, chatAttachments, pendingInputs, hasEarlier, windowLimit, nil, firstString(defaultAgentID), false)
 }
 
 // TaskThreadPollView omits terminal transcript bodies the browser reports as
 // already preserved, keeping event-triggered reconciliation small.
 templ TaskThreadPollView(task *models.Task, executions []models.Execution, agents []models.LLMConfig, agentDef *models.Agent, chatAttachments map[string][]models.ChatAttachment, pendingInputs []models.ThreadInput, hasEarlier bool, windowLimit int, preservedExecIDs map[string]bool, defaultAgentID ...string) {
-	@taskThreadView(task, executions, agents, agentDef, chatAttachments, pendingInputs, hasEarlier, windowLimit, preservedExecIDs, firstString(defaultAgentID))
+	@taskThreadView(task, executions, agents, agentDef, chatAttachments, pendingInputs, hasEarlier, windowLimit, preservedExecIDs, firstString(defaultAgentID), false)
+}
+
+// TaskThreadSocketView preserves the mounted composer and its runtime. Only
+// the action button depends on the new execution state.
+templ TaskThreadSocketView(task *models.Task, executions []models.Execution, agentDef *models.Agent, chatAttachments map[string][]models.ChatAttachment, pendingInputs []models.ThreadInput, hasEarlier bool, windowLimit int, preservedExecIDs map[string]bool) {
+    @taskThreadView(task, executions, nil, agentDef, chatAttachments, pendingInputs, hasEarlier, windowLimit, preservedExecIDs, "", true)
 }
 
 // taskThreadView renders the unified thread interface for a task.
 // Uses shared chat components for message bubbles and input form.
 // chatAttachments map is optional - when nil, no attachment indicators are shown on messages.
-templ taskThreadView(task *models.Task, executions []models.Execution, agents []models.LLMConfig, agentDef *models.Agent, chatAttachments map[string][]models.ChatAttachment, pendingInputs []models.ThreadInput, hasEarlier bool, windowLimit int, preservedExecIDs map[string]bool, defaultAgentID string) {
+templ taskThreadView(task *models.Task, executions []models.Execution, agents []models.LLMConfig, agentDef *models.Agent, chatAttachments map[string][]models.ChatAttachment, pendingInputs []models.ThreadInput, hasEarlier bool, windowLimit int, preservedExecIDs map[string]bool, defaultAgentID string, keepComposer bool) {
 	<div
 		id="task-thread-view"
 		class="flex flex-col flex-1 min-h-0 min-w-0 max-w-full"
@@ -164,7 +170,8 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 		data-task-status={ string(task.Status) }
 		data-task-category={ string(task.Category) }
 		data-task-agent={ derefString(task.AgentID) }
-		data-thread-revision={ ChatTranscriptRevision(executions, nil, fmt.Sprintf("%s|%s|%s", task.Status, task.Category, derefString(task.AgentID))) }
+        data-task-agent-definition={ derefString(task.AgentDefinitionID) }
+		data-thread-revision={ ChatTranscriptRevision(executions, nil, fmt.Sprintf("%s|%s|%s|%s", task.Status, task.Category, derefString(task.AgentID), derefString(task.AgentDefinitionID))) }
 	>
 		<!-- Chat messages area — matches /chat layout (min/max height, padding, spacing) -->
 		<div class="relative flex-1 min-h-0 min-w-0">
@@ -199,26 +206,33 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 			@ChatLatestMessageButton("task-thread-messages", "scrollTracker_task-thread-messages")
 		</div>
 		<!-- Message Input Form (shared component with model selector) -->
-		@ChatInputForm(ChatInputFormConfig{
-			FormID:                 "task-thread-form",
-			InputID:                "task-message-input",
-			PostEndpoint:           threadSendEndpoint(ctx, task),
-			TargetID:               "task-thread-messages",
-			Agents:                 agents,
-			ShowModelSelector:      true,
-			ShowChangesSummary:     threadProjectID(ctx) == "",
- AllowTaskServerMove: threadProjectID(ctx) == "" && task.SwarmRole == "" && task.ParentTaskID == nil,
-			TaskID:                 task.ID,
-			ProjectID:              task.ProjectID,
-			IsRunning:              TaskThreadHasActiveComposerStopState(task, executions),
-			ActiveTurnID:           taskThreadActiveTurnID(executions),
-			StopEndpoint:           threadStopEndpoint(ctx, task),
-			SteerEndpoint:          threadEndpoint(ctx, task, "/steer", "project_id="+url.QueryEscape(task.ProjectID)),
-			SelectedAgentID:        derefString(task.AgentID),
-			DefaultAgentID:         defaultAgentID,
-			PendingInputs:          pendingInputs,
-			QueuedSteerEndpointFor: threadQueuedSteerEndpoint(ctx, task),
-		})
+        if keepComposer {
+            <div id={ "task-thread-composer-" + task.ID } class="contents" hx-preserve="true"></div>
+            @ChatComposerActionButtonOOB("task-thread-form-primary-action", threadStopEndpoint(ctx, task), TaskThreadHasActiveComposerStopState(task, executions), taskThreadActiveTurnID(executions))
+        } else {
+            <div id={ "task-thread-composer-" + task.ID } class="contents">
+				@ChatInputForm(ChatInputFormConfig{
+					FormID:                 "task-thread-form",
+					InputID:                "task-message-input",
+					PostEndpoint:           threadSendEndpoint(ctx, task),
+					TargetID:               "task-thread-messages",
+					Agents:                 agents,
+					ShowModelSelector:      true,
+					ShowChangesSummary:     threadProjectID(ctx) == "",
+					AllowTaskServerMove: threadProjectID(ctx) == "" && task.SwarmRole == "" && task.ParentTaskID == nil,
+					TaskID:                 task.ID,
+					ProjectID:              task.ProjectID,
+					IsRunning:              TaskThreadHasActiveComposerStopState(task, executions),
+					ActiveTurnID:           taskThreadActiveTurnID(executions),
+					StopEndpoint:           threadStopEndpoint(ctx, task),
+					SteerEndpoint:          threadEndpoint(ctx, task, "/steer", "project_id="+url.QueryEscape(task.ProjectID)),
+					SelectedAgentID:        derefString(task.AgentID),
+					DefaultAgentID:         defaultAgentID,
+					PendingInputs:          pendingInputs,
+					QueuedSteerEndpointFor: threadQueuedSteerEndpoint(ctx, task),
+				})
+            </div>
+        }
 		if preservedExecIDs != nil {
 			<div id={ "task-thread-runtime-" + task.ID } class="contents" hx-preserve="true"></div>
 		} else {
@@ -378,17 +392,19 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 					var projectID = (detail && detail.dataset.projectId) || '';
 					if (projectID) url += '&project_id=' + encodeURIComponent(projectID);
 					view.dataset.revisionSyncPending = 'true';
-					return fetch(url, {headers: {'HX-Request': 'true'}}).then(function(response) {
+					var snapshot = window.taskThreadSnapshot(view, 'thread', {limit:Number(limit)});
+                    var content = snapshot ? snapshot.then(data => data.html) : fetch(url, {headers: {'HX-Request': 'true'}}).then(function(response) {
 						if (!response.ok) throw new Error('HTTP ' + response.status);
 						return response.text();
-					}).then(function(html) {
+                    });
+                    return content.then(function(html) {
 						if (generation !== window._taskThreadRevisionSyncGeneration || !view.isConnected) return false;
 						var currentView = document.getElementById('task-thread-view');
 						if (currentView !== view || currentView.getAttribute('data-task-id') !== taskID) return false;
 						var detached = document.createElement('template');
 						detached.innerHTML = html;
 						var nextView = detached.content.querySelector('#task-thread-view');
-						if (!nextView || currentView.getAttribute('data-task-agent') !== nextView.getAttribute('data-task-agent')) return false;
+						if (!nextView || currentView.dataset.taskAgentDefinition !== nextView.dataset.taskAgentDefinition || currentView.getAttribute('data-task-agent') !== nextView.getAttribute('data-task-agent')) return false;
 						if (!window.chatTranscriptSnapshotMatches || !window.chatTranscriptSnapshotMatches(currentView, nextView, 'task-thread-messages', expectedExecID || '')) return false;
 						window.applyChatTranscriptSnapshotRevision(currentView, nextView, 'task-thread-messages', 'data-thread-revision');
 						['data-task-active', 'data-task-status', 'data-task-category'].forEach(function(attribute) {
@@ -460,7 +476,13 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 					var url = view.getAttribute('data-thread-snapshot') || window.taskThreadURL(reconnectTaskId, '', 'poll=1&limit=' + encodeURIComponent(limit));
 					var preserved = window.taskThreadPreservedExecutionIDs ? window.taskThreadPreservedExecutionIDs() : '';
 					url += (url.indexOf('?') === -1 ? '?' : '&') + 'preserved_exec_ids=' + encodeURIComponent(preserved);
-					view._threadRequest = htmx.ajax('GET', url, {target: view, swap: 'morph:outerHTML'}).finally(function() {
+					var snapshot = window.taskThreadSnapshot(view, 'thread', {limit:Number(limit), preserved:preserved});
+                    var request = snapshot ? snapshot.then(function(data) {
+                        if (view.isConnected && view.dataset.taskId === reconnectTaskId) window.applyTaskThreadSnapshot(view, data.html, 'morph:outerHTML');
+                    }) : htmx.ajax('GET', url, {target: view, swap: 'morph:outerHTML'});
+                    view._threadRequest = request.catch(function(error) {
+                        console.warn('[task-thread] Snapshot unavailable', error);
+                    }).finally(function() {
                         delete view._threadRequest;
                         if (view._threadDirty && view.isConnected) {
                             delete view._threadDirty;
@@ -650,7 +672,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 						}
 						var currentRevision = target.getAttribute('data-thread-revision') || '';
 							var revisionXHR = event.detail.xhr;
-							var nextRevision = _taskThreadResponseRevision(revisionXHR ? (revisionXHR.responseText || '') : '');
+							var nextRevision = _taskThreadResponseRevision(event.detail.serverResponse || revisionXHR?.responseText || '');
 							if (currentRevision && nextRevision && currentRevision === nextRevision) {
 								event.detail.shouldSwap = false;
 								return;
@@ -779,6 +801,31 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 templ TaskThreadLiveEventsScript(taskID string) {
 	@templ.Raw("<script>" + templateui.HTTPClientJS + "</script>")
  <script type="text/javascript">
+ // Custom page threads have their own authorized surface. Never route them
+ // through the ordinary task subscription.
+ window.taskThreadSnapshot = function(view, mode, options, signal) {
+  if (!view || !window.openVibelyLive?.taskSnapshot || view.dataset.threadProjectId) return null;
+  return window.openVibelyLive.taskSnapshot(view, mode, options, signal);
+ };
+ window.applyTaskThreadSnapshot = function(target, html, style) {
+  if (!target.isConnected || !html) return;
+  // htmx.swap alone skips beforeSwap. Run the same preservation and duplicate
+  // checks for socket snapshots as for user-initiated form responses.
+  var detail = {target:target, shouldSwap:true, serverResponse:html, swapOverride:style};
+  if (!htmx.trigger(target, 'htmx:beforeSwap', detail) || !detail.shouldSwap) return;
+  htmx.swap(target, detail.serverResponse, {swapStyle:style}, {contextElement:target});
+ };
+ window.refreshTaskComposerAction = function(taskId) {
+  var view = document.getElementById('task-thread-view');
+  var button = view?.querySelector('#task-thread-form-primary-action');
+  if (!button || view.dataset.taskId !== taskId) return;
+  var snapshot = window.taskThreadSnapshot(view, 'composer');
+  if (!snapshot) return htmx.ajax('GET', window.taskThreadURL(taskId, '/composer-action'), {target:button, swap:'outerHTML'});
+  view._composerSnapshot = snapshot;
+  return snapshot.then(function(data) {
+   if (view.isConnected && view._composerSnapshot === snapshot) htmx.swap(view.querySelector('#task-thread-form-primary-action'), data.html, {swapStyle:'outerHTML'});
+  }).catch(function(err) { console.warn('[task-thread] Composer unavailable', err); });
+ };
  window.taskThreadURL = function(taskID, suffix, query) {
   var view = document.getElementById('task-thread-view');
   var base = view && view.getAttribute('data-task-id') === taskID ? view.getAttribute('data-thread-api-base') : '';
@@ -904,6 +951,8 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							if (queueLookup) queueLookup.abort();
 						}
 						function loadPendingInputs(url, signal) {
+                            var snapshot = window.taskThreadSnapshot(currentTaskThreadView(), 'queue', {}, signal);
+                            if (snapshot) return snapshot;
 							return window.openVibelyHTTP(url, {
 								signal: signal,
 								headers: {'HX-Request': 'true'},
@@ -986,7 +1035,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						}
 						function refreshThreadComposerAction() {
 							if (typeof htmx === 'undefined' || !document.getElementById('task-thread-form-primary-action')) return;
-							htmx.ajax('GET', window.taskThreadURL(taskId, '/composer-action'), {target: '#task-thread-form-primary-action', swap: 'outerHTML'});
+							window.refreshTaskComposerAction(taskId);
 						}
 						function stopThreadPollingAfterCompletion() {
 							var view = currentTaskThreadView();
@@ -1196,10 +1245,14 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							if (typeof htmx === 'undefined') return;
 							if (pendingFragmentExecs[data.exec_id] && attempt === 0) return;
 							pendingFragmentExecs[data.exec_id] = true;
-							htmx.ajax('GET', window.taskThreadURL(taskId, '/executions/' + encodeURIComponent(data.exec_id) + '/fragment'), {
+							var snapshot = window.taskThreadSnapshot(currentTaskThreadView(), 'execution', {exec_id:data.exec_id});
+                            var fragment = snapshot ? snapshot.then(function(result) {
+                                if (messages.isConnected) window.applyTaskThreadSnapshot(messages, result.html, 'beforeend');
+                            }) : htmx.ajax('GET', window.taskThreadURL(taskId, '/executions/' + encodeURIComponent(data.exec_id) + '/fragment'), {
 								target: '#task-thread-messages',
 								swap: 'beforeend'
-							}).then(function() {
+                            });
+                            fragment.then(function() {
 								delete pendingFragmentExecs[data.exec_id];
 								if (!currentTaskThreadView() || !messages.isConnected) return;
 								var view = currentTaskThreadView();
@@ -1264,7 +1317,10 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								if (data.type === 'task_thread_input_edited') {
                                     queueRevision++;
                                     var pending = ensureComposerPendingContainer();
-                                    if (pending) reconcilePendingInputs(pending);
+                                    var row = document.getElementById('thread-input-' + data.pending_input_id);
+                                    var preview = pending && row && pending.contains(row) && row.querySelector('[data-pending-input-content]');
+                                    if (preview && typeof data.message === 'string') window.setPendingInputPreview(preview, data.message);
+                                    else if (pending) reconcilePendingInputs(pending);
                                     return;
                                 }
                                 if (data.type === 'task_thread_input_cancelled') {

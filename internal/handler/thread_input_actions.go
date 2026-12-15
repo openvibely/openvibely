@@ -84,7 +84,7 @@ var actInputMutation = defineAction("thread.input.mutate", func(h *Handler, ctx 
 		return inputMutationResult{}, nil
 	}
 	if a.Op == "edit" && input.Scope == models.ThreadInputScopeTask && h.broadcaster != nil {
-		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadInputEdited, ProjectID: input.ProjectID, TaskID: input.TaskID, PendingInputID: input.ID})
+		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadInputEdited, Message: input.Content, ProjectID: input.ProjectID, TaskID: input.TaskID, PendingInputID: input.ID})
 	}
 	if a.Op == "edit" && a.Resume || a.Op == "hold" && !a.Hold {
 		h.resumeInputQueue(ctx, input)

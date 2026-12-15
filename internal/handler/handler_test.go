@@ -857,11 +857,9 @@ func TestHandler_GetTaskDetailStatus(t *testing.T) {
 	}
 	assertCode(t, rec, http.StatusOK)
 	assertContains(t, rec, `id="task-detail-metrics"`)
-	assertContains(t, rec, "hx-trigger")
-	assertContains(t, rec, "/detail-status")
-	if strings.Contains(rec.Body.String(), "Status:") {
-		t.Fatal("never-run task should not show execution information")
-	}
+	assert.NotContains(t, rec.Body.String(), "hx-trigger")
+	assert.NotContains(t, rec.Body.String(), "/detail-status")
+	assertContains(t, rec, "data-timing-row hidden")
 
 	// Test 2: Running task shows running status and elapsed time
 	createExec(t, h, task.ID, agent.ID)

@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -27,6 +28,10 @@ import (
 // A subscription ID belongs to one view generation, not to an execution. Late
 // frames from an unsubscribed view can therefore never modify its replacement.
 type liveCommand struct {
+	Limit         int    `json:"limit,omitempty"`
+	Preserved     string `json:"preserved,omitempty"`
+	Timing        bool   `json:"timing,omitempty"`
+	timingChanged chan struct{}
 	TaskState     bool   `json:"task_state,omitempty"`
 	TaskOnly      bool   `json:"task_only,omitempty"` // Watch thread files independently of project notifications.
 	BacklogSort   string `json:"backlog_sort,omitempty"`
@@ -59,6 +64,13 @@ type liveCommand struct {
 	// Action carries an "op":"action" server action from a desktop/hub client.
 	Action *remote.Action `json:"action,omitempty"`
 }
+
+// One-shot reads authorize inside the worker so a remote lookup cannot
+// block streaming or the connection loop. Access changes cancel the read.
+func (cmd liveCommand) oneShotRead() bool {
+	return cmd.Op == "prompt_navigation" || cmd.Op == "task_snapshot"
+}
+
 type liveFrame struct {
 	// Internal owner identity prevents an old worker's terminal frame from
 	// retiring a replacement that reused the same wire ID.
@@ -352,7 +364,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			if !all && !projects[cmd.ProjectID] && !models.IsAggregateProject(cmd.ProjectID) {
 				continue
 			}
-			if cmd.Op == "prompt_navigation" || !h.liveSubscriptionAllowed(ctx, cmd) {
+			if cmd.oneShotRead() || !h.liveSubscriptionAllowed(ctx, cmd) {
 				subscription.stop()
 				delete(subscriptions, id)
 				writeFrame(liveFrame{ID: id, Event: "error", Data: "access blocked"})
@@ -420,6 +432,9 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				repositorySnapshot = next
 			}
 		case <-serversChanged:
+			for _, sub := range subscriptions {
+				sub.command.signalTiming()
+			}
 			// A saved server came or went: pages reload their project list and content.
 			writeFrame(liveFrame{Event: "servers_changed"})
 		case <-projectChanges:
@@ -476,7 +491,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "subscription limit reached"})
 				continue
 			}
-			if cmd.Op != "execution" && cmd.Op != "live" && cmd.Op != "computer" && cmd.Op != "account_usage" && cmd.Op != "page" && cmd.Op != "prompt_navigation" {
+			if cmd.Op != "execution" && cmd.Op != "live" && cmd.Op != "computer" && cmd.Op != "account_usage" && cmd.Op != "page" && !cmd.oneShotRead() {
 				return nil
 			}
 			if !authorized() {
@@ -504,7 +519,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: map[string]string{"reconnect": "/servers?reconnect=" + url.QueryEscape(server)}})
 				continue
 			}
-			if cmd.Offset < 0 || (cmd.Op != "prompt_navigation" && !h.admitLiveSubscription(ctx, &cmd)) {
+			if cmd.Offset < 0 || (!cmd.oneShotRead() && !h.admitLiveSubscription(ctx, &cmd)) {
 				updateWatchProjects()
 				reason := "subscription denied"
 				if cmd.Offset >= 0 && h.missingLiveTask(ctx, cmd) {
@@ -513,13 +528,13 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: reason})
 				continue
 			}
-			if cmd.Op != "prompt_navigation" && models.IsAggregateProject(cmd.ProjectID) {
+			if !cmd.oneShotRead() && models.IsAggregateProject(cmd.ProjectID) {
 				if err := h.refreshLiveVisibility(ctx, visible); err != nil {
 					updateWatchProjects()
 					writeFrame(liveFrame{ID: cmd.ID, Event: "error", Data: "subscription denied"})
 					continue
 				}
-			} else if cmd.Op != "account_usage" && cmd.Op != "prompt_navigation" {
+			} else if cmd.Op != "account_usage" && !cmd.oneShotRead() {
 				visible[cmd.ProjectID] = true
 			}
 			if cmd.Op == "live" && cmd.TaskState && !cmd.LocalOnly && h.taskSvc != nil {
@@ -527,6 +542,10 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				cmd.taskLoss = make(chan struct{}, 1)
 				cmd.updates = make(chan events.TaskEvent, 256)
 				cmd.resync = make(chan taskSortPreferences, 1)
+			}
+			if cmd.Op == "live" && cmd.TaskOnly && cmd.Timing {
+				cmd.timingChanged = make(chan struct{}, 1)
+				cmd.signalTiming()
 			}
 			subctx, stop := context.WithCancel(ctx)
 			subscription := &liveSubscription{stop: stop, command: cmd}
@@ -553,9 +572,20 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					f.subscription = subscription
 					return send(f)
 				}
-				if cmd.Op == "prompt_navigation" {
+				if cmd.oneShotRead() {
 					requestctx, cancelRequest := context.WithTimeout(subctx, 30*time.Second)
 					defer cancelRequest()
+					if cmd.Op == "task_snapshot" {
+						snapshot, err := h.readTaskSnapshot(requestctx, cmd)
+						if errors.Is(err, authz.ErrDenied) {
+							emit(liveFrame{Event: "error", Data: "access blocked"})
+						} else if err != nil {
+							emit(liveFrame{Event: "error", Data: "task snapshot unavailable"})
+						} else {
+							emit(liveFrame{Event: "done", Data: snapshot})
+						}
+						return
+					}
 					result, err := h.readPromptNavigation(requestctx, cmd)
 					if err != nil {
 						if subctx.Err() == nil {
@@ -580,6 +610,17 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				}
 			}(cmd)
 		case f := <-out:
+			// Use the existing project feed to wake only the matching open thread.
+			if ev, ok := f.Data.(events.TaskEvent); ok && h.liveEventVisible(ctx, visible, f) {
+				switch ev.Type {
+				case events.TaskStatusChanged, events.TaskThreadExecutionStarted, events.TaskThreadExecutionRunning, events.TaskThreadInputApplied:
+					for _, sub := range subscriptions {
+						if sub.command.TaskID == ev.TaskID {
+							sub.command.signalTiming()
+						}
+					}
+				}
+			}
 			// Frames from a subscription retired by revocation are discarded here.
 			if !dispatchLiveFrame(subscriptions, f, writeSubscriptionFrame) {
 				return nil
@@ -857,6 +898,11 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 	if !send(subscribed) {
 		return
 	}
+	if cmd.timingChanged != nil {
+		worker, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go h.streamTaskTiming(worker, cmd, send)
+	}
 	if cmd.changed != nil {
 		worker, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -867,6 +913,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 		case <-ctx.Done():
 			return
 		case <-peerLoss:
+			cmd.signalTiming()
 			// A peer can lose the deletion while the browser stays connected. Only
 			// retire this thread if its authorized owner confirms the task is gone.
 			if h.missingLiveTask(ctx, cmd) {

@@ -121,7 +121,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
  (function() {
   var root = document.getElementById('task-detail-content');
   var picker = root.querySelector('#task-property-picker'), dialog = root.querySelector('#task-detail-text-editor');
-  var current = null, field = '', busy = false, revision = 0;
+  var current = null, field = '', busy = false;
   var search = picker.querySelector('.ov-menu-search input');
   var createTag = picker.querySelector('[data-custom-tag]');
   var tags = picker.querySelector('.ov-menu-list [data-options="tag"]');
@@ -178,7 +178,6 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
   });
   var pickerOpen = pickerUI.isOpen, hidePicker = pickerUI.close, returnToRow = pickerUI.returnFocus;
-  root.addEventListener('htmx:beforeRequest', function(event) { if (event.detail.elt.id === 'task-detail-metrics') event.detail.xhr.detailRevision = revision; });
   var taskID = root.dataset.taskId, projectID = root.dataset.projectId;
   var destination = root.querySelector('#new-task-project');
   root.addEventListener('composer-model-options-updated', function(event) {
@@ -227,7 +226,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
   }
   async function save(name, value, action) {
-   revision++;
+   pendingTask = null;
    var path = name === 'goal' ? '/goal' + (action ? '/' + action : '') : '/details/property';
    var body = new URLSearchParams(name === 'goal' ? {goal:value} : {field:name,value:value});
    var response = await fetch('/tasks/' + encodeURIComponent(taskID) + path + '?project_id=' + encodeURIComponent(projectID), {method:name === 'goal' ? 'POST' : 'PATCH',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body});
@@ -251,10 +250,10 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    catch (error) { input.checked = !input.checked; if (!error.toastOnly) panel.querySelector('[data-auto-merge-error]').textContent = error.message; }
    finally { busy = false; flushMetrics(); panel.querySelectorAll('input').forEach(function(control) { control.disabled = false; }); }
   });
-  function updateDraftTag(value, label, badgeClass) {
+  function updateTagRow(value, label, badgeClass) {
    var button = root.querySelector('#task-tag-picker-trigger') || root.querySelector('[data-detail-property="tag"]');
    var badge = button.closest('[data-tag-badge]');
-   root.querySelector('[data-draft-property="tag"]').value = value;
+   if (!taskID) root.querySelector('[data-draft-property="tag"]').value = value;
    button.dataset.value = value;
    button.querySelector('[data-property-label]').textContent = label;
    button.setAttribute('aria-label', 'Tag: ' + label);
@@ -273,7 +272,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
     errorLabel.textContent = '';
     try {
      if (taskID) await save('tag', '');
-     else updateDraftTag('', 'No tag', '');
+     else updateTagRow('', 'No tag', '');
      returnToRow(root.querySelector('#task-tag-picker-trigger') || root.querySelector('[data-detail-property="tag"]'));
     } catch (error) {
      if (!error.toastOnly) errorLabel.textContent = error.message;
@@ -324,7 +323,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    busy = true; picker.querySelectorAll('button').forEach(function(button) { button.disabled = true; });
    try {
     if (taskID) await save(name, value);
-    else if (name === 'tag') updateDraftTag(value, label, option.dataset.badge || tags.dataset.defaultBadge);
+    else if (name === 'tag') updateTagRow(value, label, option.dataset.badge || tags.dataset.defaultBadge);
     else {
      var input = root.querySelector('[data-draft-property="' + name + '"]'); if (input) { input.value = value; if (name === 'destination_project') input.dispatchEvent(new Event('change', {bubbles:true})); }
      current.dataset.value = value;
@@ -360,29 +359,29 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    finally { busy = false; flushMetrics(); button.disabled = false; }
   });
   // A change during a save or picker interaction must survive until the rows are safe to replace.
-  var metricsDirty = false, metricsTimer;
+  var pendingTask;
   function flushMetrics() {
-   if (!metricsDirty || busy || pickerOpen() || !root.isConnected) return;
+   if (!pendingTask || busy || pickerOpen() || !root.isConnected) return;
    var metrics = root.querySelector('#task-detail-metrics');
-   if (!metrics || !window.htmx) return;
-   metricsDirty = false;
-   htmx.trigger(metrics, 'task-metrics-refresh');
+   if (!metrics) return;
+   var task = pendingTask;
+   pendingTask = null;
+   function apply(field, value, label) {
+    var row = metrics.querySelector('[data-detail-property="' + field + '"]');
+    if (!row) return;
+    row.dataset.value = value;
+    row.querySelector('[data-property-label]').textContent = label;
+   }
+   apply('category', task.category, task.category);
+   apply('priority', task.priority, ['', 'Low', 'Normal', 'High', 'Urgent'][task.priority] || 'Normal');
+   apply('agent_id', task.model_id || '', !task.model_id ? 'Auto' : task.model_id === 'default' ? 'Default' : task.model || 'Unknown model');
+   apply('agent_definition_id', task.agent_id || '', task.agent_id ? task.agent || 'Unknown agent' : 'No agent');
+   metrics.dataset.tagLabel = task.tag || '';
+   updateTagRow(task.tag_value || task.tag || '', task.tag || 'No tag', task.tag_class || 'badge-primary');
   }
-  function requestMetrics() {
-   metricsDirty = true;
-   clearTimeout(metricsTimer);
-   metricsTimer = setTimeout(flushMetrics, 60);
-  }
-  root.addEventListener('task-inspector-changed', requestMetrics);
+  root.addEventListener('task-inspector-changed', function(event) { pendingTask = event.detail; flushMetrics(); });
   picker.addEventListener('toggle', flushMetrics);
   if (!picker.showPopover) new MutationObserver(flushMetrics).observe(picker, {attributes:true, attributeFilter:['data-openvibely-picker-open']});
-  root.addEventListener('htmx:beforeSwap', function(event) {
-   if (event.detail.target?.id !== 'task-detail-metrics') return;
-   if (pickerOpen() || busy || event.detail.xhr.detailRevision !== revision) {
-    event.preventDefault();
-    requestMetrics();
-   }
-  });
   root.addEventListener('chat-select-change', function(event) {
    if (!taskID && event.target.id === 'task-thread-form-agent-select') {
     var row = root.querySelector('[data-detail-property="agent_id"]'), value = event.detail.value;

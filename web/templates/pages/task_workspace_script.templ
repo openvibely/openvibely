@@ -514,10 +514,24 @@ templ TaskWorkspaceScript() {
             if (event.detail.target?.id === 'task-detail-metrics') updateClock();
         });
         on(signal, 'abort', function() { clearTimeout(clock); clearTimeout(refreshTimer); });
-        function refreshDetail(includeThread) {
-            if (!taskID || !root.isConnected) return;
-            root.dispatchEvent(new Event('task-inspector-changed'));
-            if (!includeThread || refreshTimer) return;
+        on(root, 'task-timing', function(event) {
+            var task = event.detail;
+            var value = root.querySelector('[data-time-value]');
+            if (!value || task.task_id !== taskID) return;
+            syncExecutionStatus(task);
+            var running = task.status === 'running' && task.started > 0;
+            var visible = running || task.duration > 0 || ['running','completed','failed'].includes(task.status);
+            root.querySelectorAll('[data-timing-row]').forEach(row => row.hidden = !visible);
+            root.querySelector('[data-time-label]').textContent = running ? 'Elapsed:' : 'Duration:';
+            if (running) value.dataset.executionStarted = task.started;
+            else {
+                delete value.dataset.executionStarted;
+                value.textContent = task.duration > 0 ? task.duration_label : '—';
+            }
+            updateClock();
+        });
+        function refreshThread() {
+            if (!taskID || !root.isConnected || refreshTimer) return;
             refreshTimer = setTimeout(function() {
                 refreshTimer = null;
                 if (root.isConnected) window.reconcileTaskThreadState?.(taskID);
@@ -527,20 +541,14 @@ templ TaskWorkspaceScript() {
         function applyInspectorState(task) {
             var previous = previousTask;
             previousTask = task;
-            var metrics = root.querySelector('#task-detail-metrics');
             var view = root.querySelector('#task-thread-view');
-            var threadChanged = previous ? previous.status !== task.status || previous.category !== task.category || previous.model_id !== task.model_id :
-                view && (view.dataset.taskStatus !== task.status || view.dataset.taskCategory !== task.category || view.dataset.taskAgent !== (task.model_id || ''));
-            var changed;
-            if (previous) {
-                changed = ['status','category','priority','tag','agent','model','agent_id','model_id'].some(key => previous[key] !== task[key]);
-            } else if (metrics) {
-                // The initial board snapshot can arrive after the server-rendered page.
-                var fields = {category:task.category, priority:task.priority, agent_id:task.model_id, agent_definition_id:task.agent_id};
-                changed = metrics.dataset.taskStatus !== task.status || metrics.dataset.tagLabel !== (task.tag || '') ||
-                    Object.entries(fields).some(([key, value]) => metrics.querySelector('[data-detail-property="' + key + '"]')?.dataset.value !== String(value ?? ''));
-            }
-            if (changed || threadChanged) refreshDetail(threadChanged);
+            var metrics = root.querySelector('#task-detail-metrics');
+            var changed = previous ? ['status','category','model_id','agent_id'].some(key => previous[key] !== task[key]) :
+                view && (view.dataset.taskStatus !== task.status || view.dataset.taskCategory !== task.category ||
+                    (metrics && (metrics.querySelector('[data-detail-property="agent_id"]')?.dataset.value !== (task.model_id || '') ||
+                    metrics.querySelector('[data-detail-property="agent_definition_id"]')?.dataset.value !== (task.agent_id || ''))));
+            root.dispatchEvent(new CustomEvent('task-inspector-changed', {detail:task}));
+            if (changed) refreshThread();
             root.dispatchEvent(new CustomEvent('task-live-status', {detail:{type:'task_status_changed',task_id:taskID,status:task.status}}));
         }
         function applyLiveTask(task, merges) {
@@ -563,15 +571,9 @@ templ TaskWorkspaceScript() {
             var data = event.detail || {};
             if (data.task_id !== taskID) return;
             if (!window.openVibelyTasks?.enabled || data.type === 'task_files_changed') invalidation(event);
-            if (data.type === 'task_status_changed' || data.type === 'task_category_changed') refreshDetail(true);
-            else if (data.type === 'task_thread_execution_started' || data.type === 'task_thread_execution_running' ||
-                data.type === 'task_thread_input_applied') refreshDetail(false);
-            else if (data.type === 'task_board_updated' && !window.openVibelyTasks?.enabled) refreshDetail(true);
+            if (data.type === 'task_status_changed' || data.type === 'task_category_changed') refreshThread();
         });
-		on(window, 'sse-live-connected', function(event) {
-            scheduleSummary();
-            if (event.detail?.reconnected) refreshDetail(false);
-        });
+        on(window, 'sse-live-connected', scheduleSummary);
 		on(document, 'htmx:afterSettle', function(event) {
 			var target = event.detail && event.detail.target;
 			// HTMX restores incoming class attributes after scripts initialize.

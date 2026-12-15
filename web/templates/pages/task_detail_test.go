@@ -286,7 +286,7 @@ func TestTaskDetailMetrics_StatusBadgeVisibility(t *testing.T) {
 			}
 
 			// Check if status badge visibility matches expectation
-			hasStatusLabel := strings.Contains(output, "Status:")
+			hasStatusLabel := strings.Contains(output, "Status:") && !strings.Contains(output, "data-timing-row hidden")
 			if hasStatusLabel != tt.shouldShowStatus {
 				t.Errorf("status badge visibility = %v, want %v", hasStatusLabel, tt.shouldShowStatus)
 			}
@@ -842,7 +842,7 @@ func TestTaskDetailContent_LiveConnectedHandler_ReconcilesWithoutForcedThreadRel
 		"if (_isChangesTabActive()) { _updateDiffViewer(); return; }",
 		"if (!_isChatTabActive()) return;",
 		"threadContent.dataset.loaded !== 'true'",
-		"if (event.detail?.reconnected) refreshDetail(false);",
+		"on(root, 'task-timing', function(event)",
 	} {
 		if !strings.Contains(output, required) {
 			t.Fatalf("expected state-aware reconnect hook %q", required)
@@ -900,12 +900,12 @@ func TestTaskDetailContent_TaskEventHandler_DoesNotFullReloadOnExecutionStarted(
 	}
 	output := buf.String()
 
-	branchStart := strings.Index(output, "else if (data.type === 'task_thread_execution_started'")
+	branchStart := strings.Index(output, "on(window, 'live-task-state'")
 	if branchStart < 0 {
-		t.Fatal("missing execution start handler")
+		t.Fatal("missing task state listener")
 	}
-	branch, _, ok := strings.Cut(output[branchStart:], "else if (data.type === 'task_board_updated'")
-	if !ok || !strings.Contains(branch, "task_thread_input_applied") || !strings.Contains(branch, "refreshDetail(false)") || strings.Contains(branch, "_refreshActiveThreadContent") {
+	branch, _, ok := strings.Cut(output[branchStart:], "on(window, 'sse-live-connected'")
+	if !ok || strings.Contains(branch, "task_thread_execution_started") || strings.Contains(branch, "task_thread_input_applied") || strings.Contains(branch, "_refreshActiveThreadContent") {
 		t.Fatal("start and applied events must leave transcript updates to the fragment handler")
 	}
 }
@@ -919,7 +919,7 @@ func TestTaskDetailContent_TaskEventHandler_PreservesPendingAttachmentOnStatusCh
 		t.Fatal(err)
 	}
 	for _, hook := range []string{
-		"if (data.type === 'task_status_changed' || data.type === 'task_category_changed') refreshDetail(true)",
+		"if (data.type === 'task_status_changed' || data.type === 'task_category_changed') refreshThread()",
 		"window.reconcileTaskThreadState?.(taskID)",
 		"if (attachmentSession && attachmentSession.value)",
 		"observer.observe(attachmentSession",

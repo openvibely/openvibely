@@ -1950,18 +1950,6 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				}, 100);
 				})();
 
-				function _refreshTaskDetailActions() {
-					var actions = document.getElementById('task-detail-actions');
-					if (!actions) return;
-					var taskId = _currentTaskIdFromPath();
-					if (!taskId) return;
-					if (typeof htmx === 'undefined') return;
-					htmx.ajax('GET', '/tasks/' + taskId + '/detail-actions', {
-						target: actions,
-						swap: 'outerHTML'
-					});
-				}
-
 				var _prevTaskStatus = document.getElementById('task-detail-metrics')?.dataset.taskStatus;
 					if (window._taskDetailFileChangesHandlers) {
 						if (window._taskDetailFileChangesHandlers.beforeUnload) {
@@ -2068,7 +2056,13 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                     var nowActive = (status === 'running' || status === 'queued');
                     var nowDone = status === 'completed' || status === 'failed' || status === 'cancelled';
                     _prevTaskStatus = status;
-                    if (nowDone || nowActive) _refreshTaskDetailActions();
+                    var run = _taskDetailRoot?.querySelector('#task-detail-actions [data-run-url]');
+                    if (run) {
+                        run.disabled = nowActive;
+                        if (nowActive) { run.removeAttribute('hx-post'); run.title = 'Task is already running or queued'; }
+                        else { run.setAttribute('hx-post', run.dataset.runUrl); run.removeAttribute('title'); }
+                        htmx.process(run);
+                    }
                     if (wasActive && nowDone) {
                         _stopFileChangesSSE();
                         _updateDiffViewer('final');
@@ -2130,25 +2124,19 @@ func taskDetailActionMetadata(task *models.Task) *models.TaskDetailActionMetadat
 // action button state (disabled Run Now) updates in real time when a task finishes.
 templ TaskDetailActions(task *models.TaskDetailActionMetadata) {
 	<div id="task-detail-actions" class="flex flex-shrink-0 justify-start gap-2 pt-3">
-		if task.Status == models.StatusRunning || task.Status == models.StatusQueued {
-			<button
-				class="btn btn-primary btn-sm"
-				disabled
-				title="Task is already running or queued"
-			>
-				Run Now
-			</button>
-		} else {
-			<button
-				class="btn btn-primary btn-sm"
-				hx-post={ fmt.Sprintf("/tasks/%s/run", task.ID) }
-				hx-swap="none"
-				hx-on::after-request={ templ.ComponentScript{Call: fmt.Sprintf("if(event.detail.successful) { window._openTaskThreadAfterRun && window._openTaskThreadAfterRun('%s'); }", task.ID)} }
-			>
-				Run Now
-			</button>
-		}
-		<button type="button" class="btn btn-outline btn-error btn-sm" onclick="document.getElementById('delete-task-modal').showModal()">Delete</button>
+		<button
+            class="btn btn-primary btn-sm"
+            data-run-url={ fmt.Sprintf("/tasks/%s/run",task.ID) }
+            if task.Status == models.StatusRunning || task.Status == models.StatusQueued {
+                disabled
+                title="Task is already running or queued"
+            } else {
+                hx-post={ fmt.Sprintf("/tasks/%s/run", task.ID) }
+            }
+            hx-swap="none"
+            hx-on::after-request={ templ.ComponentScript{Call: fmt.Sprintf("if(event.detail.successful) { window._openTaskThreadAfterRun && window._openTaskThreadAfterRun('%s'); }", task.ID)} }
+        >Run Now</button>
+        <button type="button" class="btn btn-outline btn-error btn-sm" onclick="document.getElementById('delete-task-modal').showModal()">Delete</button>
 	</div>
 }
 
@@ -2164,19 +2152,13 @@ templ TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, 
 	<div
 		id="task-detail-metrics"
 		class="grid gap-3 mb-4 text-sm"
-		if task.ID != "" {
-            hx-get={ fmt.Sprintf("/tasks/%s/detail-status", task.ID) }
-            hx-trigger="task-metrics-refresh"
-        }
-		hx-target="this"
-		hx-swap="morph:outerHTML"
-        data-tag-label={ components.TagLabel(task.Tag) }
+		data-tag-label={ components.TagLabel(task.Tag) }
 		data-task-status={ string(task.Status) }
 	>
 		<style>
 
 			#task-detail-metrics { grid-template-columns:minmax(0,1fr); }
-			#task-detail-metrics > div:not(.inspector-property-row) { display:grid; grid-template-columns:7rem minmax(0,1fr); align-items:baseline; gap:0.75rem; min-width:0; }
+			#task-detail-metrics > div:not(.inspector-property-row):not([hidden]) { display:grid; grid-template-columns:7rem minmax(0,1fr); align-items:baseline; gap:0.75rem; min-width:0; }
 			#task-detail-metrics > div > span:last-child { min-width:0; overflow-wrap:anywhere; }
 			#task-detail-metrics .badge { justify-self:start; margin-left:0; max-width:100%; height:auto; min-height:1.25rem; white-space:normal; overflow-wrap:anywhere; flex-shrink:0; line-height:1.4; }
 		</style>
@@ -2199,29 +2181,36 @@ templ TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, 
         @TaskPropertyRow("Category", "category", string(task.Category), string(task.Category))
         @TaskPropertyRow("Priority", "priority", fmt.Sprint(task.Priority), components.PriorityLabel(task.Priority))
         @TaskPropertyRow("Tag", "tag", string(task.Tag), taskDetailTagLabel(task.Tag))
-        if task.ID != "" && (metrics.LatestStartedAt != nil || metrics.LatestDurationMs > 0 || task.Status == models.StatusRunning || task.Status == models.StatusCompleted || task.Status == models.StatusFailed) {
-        <h3 class="text-sm font-semibold mt-4">Execution</h3>
-        <div>
-            <span class="text-sm opacity-60">Status:</span>
-            <span data-live-execution-status class={ "ml-2 badge badge-sm", components.StatusBadgeClass(task.Status) }>{ components.StatusLabelForTask(task.Status, task.Category) }</span>
-        </div>
-		if task.Status == models.StatusRunning && metrics.LatestStartedAt != nil {
-			<div>
-				<span class="text-sm opacity-60">Elapsed:</span>
-				<span class="min-w-0" data-execution-started={ fmt.Sprint(metrics.LatestStartedAt.UnixMilli()) }>{ components.FormatElapsedTime(*metrics.LatestStartedAt) }</span>
-			</div>
-		}
-        if !(task.Status == models.StatusRunning && metrics.LatestStartedAt != nil) && metrics.LatestDurationMs <= 0 {
-            <div><span class="text-sm opacity-60">Duration:</span><span>—</span></div>
-        }
-		if task.Status != models.StatusRunning && metrics.LatestDurationMs > 0 {
-			if dur := components.FormatDuration(metrics.LatestDurationMs); dur != "" {
-				<div>
-					<span class="text-sm opacity-60">Duration:</span>
-					<span class="min-w-0">{ dur }</span>
-				</div>
-			}
-		}
+        if task.ID != "" {
+            {{ running := task.Status == models.StatusRunning && metrics.LatestStartedAt != nil }}
+            {{ hide := !running && metrics.LatestDurationMs <= 0 && task.Status != models.StatusRunning && task.Status != models.StatusCompleted && task.Status != models.StatusFailed }}
+            <h3 data-timing-row hidden?={ hide } class="text-sm font-semibold mt-4">Execution</h3>
+            <div data-timing-row hidden?={ hide }>
+                <span class="text-sm opacity-60">Status:</span>
+                <span data-live-execution-status class={ "ml-2 badge badge-sm", components.StatusBadgeClass(task.Status) }>{ components.StatusLabelForTask(task.Status, task.Category) }</span>
+            </div>
+            <div data-timing-row hidden?={ hide }>
+                <span data-time-label class="text-sm opacity-60">
+                    if running {
+                        Elapsed:
+                    } else {
+                        Duration:
+                    }
+                </span>
+                <span data-time-value class="min-w-0"
+                    if running {
+                        data-execution-started={ fmt.Sprint(metrics.LatestStartedAt.UnixMilli()) }
+                    }
+                >
+                    if running {
+                        { components.FormatElapsedTime(*metrics.LatestStartedAt) }
+                    } else if metrics.LatestDurationMs > 0 {
+                        { components.FormatDuration(metrics.LatestDurationMs) }
+                    } else {
+                        —
+                    }
+                </span>
+            </div>
         }
 	</div>
 }
