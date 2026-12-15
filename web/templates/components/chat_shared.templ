@@ -4010,6 +4010,10 @@ templ ChatInputForm(config ChatInputFormConfig) {
             }
             function handleFiles(files) {
                 if (!files.length) return;
+                if (form.querySelector('[data-task-server-switch]')?._handoffInFlight) {
+                    window.showToast?.('Wait for the task to move before adding more files.', 'info');
+                    return;
+                }
                 // New Task and retargetable drafts re-stage files when their owner changes.
                 if (retargetableDraft) { addDestinationAttachments(files); return; }
                 var project = projectSelect ? chosenProject() : (projectId || document.getElementById('task-detail-content')?.dataset.projectId || '');
@@ -4452,7 +4456,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							replayAsNormal = true;
 							steerFallbackPending = true;
 						}
-						if (!replayAsNormal) window.ovTaskChecklist?.complete(request._chatSubmittedPayload, accepted);
+						if (!replayAsNormal) window.ovTaskChecklist?.complete(request._chatSubmittedPayload, accepted, request);
 						if (completedIntent === 'normal') normalRequestInFlight = Math.max(0, normalRequestInFlight - 1);
 						if (completedIntent === 'normal' && !accepted) deferredSteer = null;
 						form.setAttribute('hx-post', normalPostEndpoint);
