@@ -31,11 +31,12 @@ func validChecklist(s models.TaskChecklist) bool {
 		return false
 	}
 	ids := map[string]bool{}
-	content := map[string]bool{}
+	type itemKey struct{ content, note, group, legacyFiles string }
+	seen := map[itemKey]bool{}
 	groups := map[string][]string{}
 	for _, item := range s.Items {
 		if item.ID == "" || len(item.ID) > 80 || ids[item.ID] || len(item.Attachments) > 32 ||
-			strings.TrimSpace(item.Content) == "" || content[item.Content] ||
+			strings.TrimSpace(item.Content) == "" ||
 			strings.TrimSpace(item.Title) == "" || len(item.Title) > 1024 {
 			return false
 		}
@@ -54,7 +55,17 @@ func validChecklist(s models.TaskChecklist) bool {
 			groups[key] = item.Attachments
 		}
 		ids[item.ID] = true
-		content[item.Content] = true
+		// Each file group has immutable names and contents. Older attachments
+		// have no group, so compare their task attachment names instead.
+		key := itemKey{content: item.Content, note: item.Note, group: item.FileGroup}
+		if item.FileGroup == "" && len(item.Attachments) > 0 {
+			names, _ := json.Marshal(item.Attachments)
+			key.legacyFiles = string(names)
+		}
+		if seen[key] {
+			return false
+		}
+		seen[key] = true
 	}
 	return true
 }

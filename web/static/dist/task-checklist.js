@@ -18,14 +18,20 @@
         }
         return cache.get(id);
     }
+    // Upload groups identify immutable files. Legacy items only have attachment names.
+    function itemKey(item) {
+        return JSON.stringify([item.content, item.note || '', item.file_group || item.attachments || []]);
+    }
     // Rebase operations, never an old whole snapshot, on another client's save.
     function apply(view, op) {
         const next = {...view};
         if (op.add) {
-            const seen = new Set(view.items.map(i => i.content));
+            const seen = new Set(view.items.map(itemKey));
             next.items = view.items.slice();
-            for (const item of op.add) if (!seen.has(item.content)) {
-                seen.add(item.content);
+            for (const item of op.add) {
+                const key = itemKey(item);
+                if (seen.has(key)) continue;
+                seen.add(key);
                 next.items.push(item);
             }
             next.collapsed = false;
@@ -500,13 +506,6 @@
         if (m.busy || (!save && form._composerSendBlocked())) return;
         syncMini(m,true);
         try {
-            if (save && m.items.every(i => s.view.items.some(row => row.content === i.content))) {
-                if (s.view.collapsed) edit(s,{collapsed:false},true);
-                if (!note && !files.files.length) return close();
-                m.status.textContent = 'Already on the checklist. No changes saved.';
-                syncMini(m,false);
-                return;
-            }
             const batch = [...files.files];
             if (save) {
                 const names = batch.map(file => file.name);
@@ -526,12 +525,19 @@
                 const group = batch.length ? uid() : undefined;
                 const add = m.items.map(i => ({...i,note,attachments:names,file_group:group}));
                 const proposed = apply(s.view,{add});
+                if (proposed.items.length === s.view.items.length) {
+                    if (s.view.collapsed) edit(s,{collapsed:false},true);
+                    if (!note && !batch.length) return close();
+                    m.status.textContent = 'Already on the checklist. No changes saved.';
+                    syncMini(m,false);
+                    return;
+                }
                 if (proposed.items.length > 500 || new Blob([JSON.stringify(proposed)]).size > 510*1024) {
                     m.status.textContent = 'Checklist is full. Remove items or select less text.';
                     syncMini(m,false);
                     return;
                 }
-                if (proposed.items.length !== s.view.items.length || s.view.collapsed) edit(s,{add,files:batch});
+                edit(s,{add,files:batch});
                 close();
             } else {
                 if (batch.length && !m.upload) {
