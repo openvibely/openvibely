@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -16,7 +17,7 @@ import (
 
 type catalogFixture struct {
 	*httptest.Server
-	selected atomic.Pointer[string]
+	selected sync.Map
 	push     atomic.Value
 	socket   atomic.Pointer[websocket.Conn]
 }
@@ -47,12 +48,25 @@ func taskCatalogServer(t *testing.T, page http.Handler, usePageSocket ...func() 
 		}
 		for {
 			var req struct {
-				ID, Op  string
+				ID, Op string
+				Save   struct {
+					AgentID  string `json:"agent_id"`
+					Remember bool   `json:"remember_model"`
+				} `json:"model_save"`
 				Server  string `json:"server_id"`
 				Project string `json:"project_id"`
 			}
 			if wsjson.Read(ctx, c, &req) != nil {
 				return
+			}
+			if req.Op == "task_model_save" {
+				if req.Save.Remember {
+					fixture.selected.Store(req.Server, req.Save.AgentID)
+				}
+				if wsjson.Write(ctx, c, map[string]any{"id": req.ID, "event": "task_model_saved", "data": map[string]bool{"ok": true}}) != nil {
+					return
+				}
+				continue
 			}
 			if req.Op != "task_catalog" {
 				continue
@@ -64,8 +78,8 @@ func taskCatalogServer(t *testing.T, page http.Handler, usePageSocket ...func() 
 				rec := httptest.NewRecorder()
 				page.ServeHTTP(rec, httptest.NewRequest("GET", "/tasks/new?model_options=1&project_id="+url.QueryEscape(req.Project), nil))
 				data := map[string]any{"user": models.BootstrapUserID, "server": req.Server, "selected": "default", "options": "{}"}
-				if selected := fixture.selected.Load(); selected != nil {
-					data["selected"] = *selected
+				if selected, ok := fixture.selected.Load(req.Server); ok {
+					data["selected"] = selected
 				}
 				html := rec.Body.String()
 				if !strings.Contains(html, "<li") {

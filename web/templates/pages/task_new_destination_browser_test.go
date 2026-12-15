@@ -116,7 +116,12 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.typeText("Server model")
 		b.waitFor("remote model menu ready", `String(!!document.querySelector('[data-model="r-0123456789abcdef-model"]'))`, "true")
 		b.waitFor("local model removed from remote menu", `String(!!document.querySelector('#conversation-model-picker [data-model="local-model"]'))`, "false")
+		b.evaluate(`const saveModel=window.saveTaskModel;window.saveTaskModel=async(cmd,...rest)=>{
+          await saveModel(cmd,...rest);
+          window.savedRemoteChoice=cmd.server_id+':'+cmd.model_save.agent_id;
+        };'watch remote save'`)
 		b.click(`[data-model="r-0123456789abcdef-model"]`)
+		b.waitFor("remote choice saved before switching servers", `window.savedRemoteChoice || ""`, "0123456789abcdef:r-0123456789abcdef-model")
 		b.waitFor("favorites belong to selected remote before project", `String(window.modelFavoriteURLs.some(url=>url.includes('project_id=r-0123456789abcdef-one')))`, "true")
 		b.waitFor("model chosen without project", `document.getElementById('task-thread-form-agent-id').value+':'+document.getElementById('new-task-project').value`, "r-0123456789abcdef-model:")
 		b.call("Input.dispatchKeyEvent", map[string]any{"type": "keyDown", "key": "Escape", "code": "Escape"}, nil)
@@ -163,9 +168,9 @@ func TestBrowserFunctional_NewTaskAllProjectsDestinations(t *testing.T) {
 		b.waitFor("initial catalog delayed", `typeof window.releaseSavedModels`, "function")
 		b.click("[data-composer-server]")
 		b.click(`[data-composer-destination-picker] button[data-value="0123456789abcdef"]`)
-		b.waitFor("server choice supersedes saved Auto", `String(!document.getElementById('task-thread-form-agent-select').disabled)+':'+document.getElementById('task-thread-form-agent-id').value`, "true:default")
+		b.waitFor("server choice supersedes saved Auto", `String(!document.getElementById('task-thread-form-agent-select').disabled)+':'+document.getElementById('task-thread-form-agent-id').value`, "true:r-0123456789abcdef-model")
 		b.evaluateAwait(`(async()=>{window.releaseSavedModels();await new Promise(resolve=>setTimeout(resolve,100));return 'released'})()`)
-		b.waitFor("old response cannot restore saved Auto", `document.getElementById('task-thread-form-agent-id').value`, "default")
+		b.waitFor("old response cannot restore saved Auto", `document.getElementById('task-thread-form-agent-id').value`, "r-0123456789abcdef-model")
 
 	})
 }

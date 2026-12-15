@@ -106,7 +106,7 @@ func (h *Handler) SaveUIPreferences(c echo.Context) error {
 		return err
 	}
 	if req.TaskModel != nil {
-		if err := h.saveTaskModelPreference(c, *req.TaskModel); err != nil {
+		if err := h.saveTaskModelPreference(ctx, *req.TaskModel); err != nil {
 			return err
 		}
 	}

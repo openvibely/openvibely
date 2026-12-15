@@ -379,7 +379,7 @@
   function serverScope(server) {
     const id = JSON.stringify([preferenceUser(), server]);
     if (!taskChoices.has(id)) {
-      taskChoices.set(id, {user: preferenceUser(), options: {}, edits: new Map(), jobs: new Map(), saving: new Map(), tail: Promise.resolve()});
+      taskChoices.set(id, {server, user: preferenceUser(), options: {}, edits: new Map(), jobs: new Map(), saving: new Map(), tail: Promise.resolve()});
     }
     return taskChoices.get(id);
   }
@@ -391,11 +391,8 @@
     if (pending?.agent_id === detail.selected) scope.label = pending.label;
     else if (scope.selected !== detail.selected) scope.label = '';
     scope.selected = detail.selected;
-    // The snapshot contains every preference, but only the written fields
-    // supersede pending edits. Full catalogs reconcile completed saves.
-    for (const [slot, edit] of scope.edits) {
-      if (edit.sent && (detail.html ? edit.saved : detail.changed?.[slot])) scope.edits.delete(slot);
-    }
+    // A catalog is shared across windows. Only a matching save reply may
+    // retire an edit initiated by this window.
     if (detail.html) {
       scope.html = detail.html;
       const template = document.createElement('template');
@@ -476,27 +473,35 @@
   async function writeTaskChange(scope, job) {
     const latest = change => change && scope.edits.get(change.slot) === change && change;
     const model = latest(job.model), effort = latest(job.effort), tier = latest(job.tier);
-    // Ignore socket updates during the debounce or while waiting behind an older POST.
-    for (const edit of [model, effort, tier]) if (edit) edit.sent = true;
-    const headers = {'X-Preference-User-ID': scope.user};
-    if (job.endpoint) {
-      if (model) job.body.set('remember_model', 'true');
-      if (effort) job.body.set('remember_effort', 'true');
-      if (tier) job.body.set('remember_tier', 'true');
-      await writeSettings(job.endpoint, {headers, body: job.body, keepalive: true}, 'Could not save model settings. Try again.');
-    } else if (model || effort || tier) {
-      const {server, agent_id, model_key} = model || effort || tier;
-      const task_model = {server, agent_id, model_key, reasoning_effort: (effort || model)?.reasoning_effort || '',
-        service_tier: tier?.service_tier || '', update: model ? (tier ? 'both' : 'model') : effort ? (tier ? 'options' : 'effort') : 'tier'};
-      await window.openVibelyHTTP('/ui/preferences', {
-        method: 'POST', headers: {...headers, 'Content-Type': 'application/json'}, keepalive: true,
-        redirect: 'error', body: JSON.stringify({task_model}), read: () => undefined,
-      });
-    }
+    const change = model || effort || tier;
+    if (!job.endpoint && !change) return;
+    const params = job.endpoint && new URL(job.endpoint, location.href).searchParams;
+    const save = {
+      user: scope.user, model_key: job.key,
+      agent_id: job.body?.get('agent_id') ?? change.agent_id,
+      reasoning_effort: job.body?.get('reasoning_effort') ?? (effort || model)?.reasoning_effort ?? '',
+      service_tier: job.body?.get('service_tier') ?? tier?.service_tier ?? '',
+      remember_model: !!model, remember_effort: !!effort, remember_tier: !!tier,
+    };
+    await window.saveTaskModel({server_id: scope.server === 'local' ? '' : scope.server,
+      project_id: params && params.get('project_id'), task_id: params && params.get('task_id'), model_save: save}, () => {
+      // The reply confirms just this command. Keep any newer edits on top and
+      // leave unrelated fields from other windows intact.
+      if (model) {
+        scope.selected = model.agent_id;
+        scope.label = model.label;
+      }
+      if (job.key && change && save.agent_id !== 'auto') {
+        const options = scope.options[job.key] ??= {};
+        if (model || effort) options.reasoning_effort = save.reasoning_effort;
+        if (tier) options.service_tier = save.service_tier;
+      }
+      for (const edit of [model, effort, tier]) if (latest(edit)) scope.edits.delete(edit.slot);
+    });
   }
 
   // Coalesce edits to one form, never discard another task's own settings.
-  // The shared tail survives HTMX navigation and orders both POST endpoints.
+  // The shared tail survives HTMX navigation and orders task and draft saves.
   function flushTaskChanges(scope) {
     if (!scope) return;
     clearTimeout(scope.timer);
@@ -505,11 +510,10 @@
       scope.tail = scope.tail.then(async () => {
         try {
           await writeTaskChange(scope, job);
-          for (const edit of [job.model, job.effort, job.tier]) if (edit) edit.saved = true;
           job.resolve();
         } catch (err) {
           job.reject(err);
-          if (!job.endpoint) window.showToast?.('Could not remember the model for new tasks.', 'failed');
+          if (!job.endpoint && !err.toastOnly) window.showToast?.('Could not remember the model for new tasks.', 'failed');
           for (const edit of [job.model, job.effort, job.tier]) discardFailedChange(edit);
         } finally {
           if (scope.saving.get(job.endpoint) === job) scope.saving.delete(job.endpoint);
@@ -532,7 +536,7 @@
     }
     if (!job) {
       // Overlapping writes to this task share the last confirmed settings,
-      // including when HTMX replaces the picker before the first POST returns.
+      // including when HTMX replaces the picker before the first reply arrives.
       job = {endpoint, confirmed: scope.saving.get(endpoint)?.confirmed};
       job.promise = new Promise((resolve, reject) => {
         job.resolve = resolve;

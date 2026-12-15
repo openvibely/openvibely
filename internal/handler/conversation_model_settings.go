@@ -64,7 +64,7 @@ func (h *Handler) ConversationModelSettings(c echo.Context) error {
 		req.AgentID = c.QueryParam("agent_id")
 	}
 	req.Previous = previousTaskModel(c)
-	server, remoteTask := remoteid.ServerOf(taskID)
+	server, _ := remoteid.ServerOf(taskID)
 	if req.remembers() {
 		owner, _ := remoteid.ServerOf(req.AgentID)
 		projectServer, _ := remoteid.ServerOf(projectID)
@@ -76,17 +76,30 @@ func (h *Handler) ConversationModelSettings(c echo.Context) error {
 		}
 	}
 	args := conversationModelArgs{ProjectID: projectID, TaskID: taskID, Write: c.Request().Method == http.MethodPost, Request: req}
+	result, err := h.conversationModel(ctx, args)
+	if err != nil {
+		return err
+	}
+	if result.NoContent {
+		return c.NoContent(http.StatusNoContent)
+	}
+	return c.JSON(http.StatusOK, result)
+}
+
+func (h *Handler) conversationModel(ctx context.Context, args conversationModelArgs) (conversationModelResult, error) {
+	server, remoteTask := remoteid.ServerOf(args.TaskID)
+	req := args.Request
 	// The remote action owns the task, while this hub owns the user's picker defaults.
 	if remoteTask {
 		args.Request.RememberModel, args.Request.RememberTier, args.Request.RememberEffort = false, false, false
 	}
 	result, err := actConversationModel(h, ctx, args)
 	if err != nil {
-		return err
+		return result, err
 	}
 	if remoteTask && result.NoContent && req.remembers() && req.Previous == nil {
 		if err := h.settingsRepo.SetMany(ctx, req.taskPreferences(server, result.AgentID, result.Model)); err != nil {
-			return err
+			return result, err
 		}
 	}
 	if result.NoContent && req.remembers() {
@@ -96,10 +109,7 @@ func (h *Handler) ConversationModelSettings(c echo.Context) error {
 		}
 		h.notifyTaskPreferences(ctx, server, key, req.RememberModel, req.RememberEffort || req.RememberModel, req.RememberTier)
 	}
-	if result.NoContent {
-		return c.NoContent(http.StatusNoContent)
-	}
-	return c.JSON(http.StatusOK, result)
+	return result, nil
 }
 
 type conversationModelArgs struct {

@@ -3,7 +3,6 @@ package pages
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"testing"
@@ -47,17 +46,6 @@ func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testin
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		switch r.URL.Path {
 		case "/ui/preferences":
-			var req struct {
-				TaskModel *components.TaskModelPreference `json:"task_model"`
-			}
-			if json.NewDecoder(r.Body).Decode(&req) == nil && req.TaskModel != nil {
-				server.selected.Store(&req.TaskModel.AgentID)
-				if push := server.push.Load(); push != nil {
-					if err := push.(func() error)(); err != nil {
-						t.Error(err)
-					}
-				}
-			}
 			w.WriteHeader(http.StatusNoContent)
 		case "/alerts/unread-count":
 			w.WriteHeader(http.StatusNoContent)
