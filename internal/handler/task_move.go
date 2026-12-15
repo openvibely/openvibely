@@ -677,29 +677,49 @@ func (h *Handler) importTaskMove(ctx context.Context, a taskMoveImportArgs) (tas
 	return result, h.taskRepo.FinishTaskMoveImport(ctx, imported.TaskID, a.TransferID, worktree, branch)
 }
 
+// Only Message is submitted. Unsent belongs to a separate composer draft.
+type moveAttachmentSessions struct{ Message, Unsent string }
+
 // moveTask keeps the destination reserved until follow-up submission returns.
-func (h *Handler) moveTask(ctx context.Context, taskID, serverID, sourceSession string, submit func(context.Context, taskMoveSendArgs)) (result taskMoveResult, moveErr error) {
-	var draft string
+func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, sessions moveAttachmentSessions, submit func(context.Context, taskMoveSendArgs, string)) (result taskMoveResult, moveErr error) {
+	var staged moveAttachmentSessions
+	defer func(ctx context.Context) {
+		if moveErr != nil {
+			for _, session := range []string{staged.Message, staged.Unsent} {
+				if session != "" {
+					h.discardMoveDraft(ctx, session)
+				}
+			}
+		}
+	}(remote.WithServer(ctx, ""))
 	prepareDraft := func(run context.Context, projectID string) error {
-		if sourceSession == "" {
-			return nil
+		transfer := func(session string) (string, error) {
+			if session == "" {
+				return "", nil
+			}
+			id, err := h.transferPendingAttachments(run, session, projectID)
+			if err != nil {
+				return "", actionHTTPError(err)
+			}
+			if id == "" {
+				return "", echo.NewHTTPError(http.StatusConflict, "Draft attachments are unavailable. Reattach the files and retry.")
+			}
+			return id, nil
 		}
 		var err error
-		draft, err = h.transferPendingAttachments(run, sourceSession, projectID)
+		staged.Message, err = transfer(sessions.Message)
 		if err != nil {
-			return actionHTTPError(err)
+			return err
 		}
-		if draft == "" {
-			return echo.NewHTTPError(http.StatusConflict, "Draft attachments are unavailable. Reattach the files and retry.")
-		}
-		return nil
+		staged.Unsent, err = transfer(sessions.Unsent)
+		return err
 	}
 	finish := func(run context.Context, moved taskMoveResult, projectID, lease string) (taskMoveResult, error) {
 		if submit != nil {
 			submit(run, taskMoveSendArgs{
-				Send:       threadSendArgs{TaskRef: TaskRef{TaskID: moved.TaskID, ProjectID: projectID}, SessionID: draft},
+				Send:       threadSendArgs{TaskRef: TaskRef{TaskID: moved.TaskID, ProjectID: projectID}, SessionID: staged.Message},
 				TransferID: moved.TransferID, Lease: lease,
-			})
+			}, staged.Unsent)
 		}
 		return moved, nil
 	}
@@ -815,11 +835,6 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID, sourceSession 
 	if err := prepareDraft(ctx, copied.ProjectID); err != nil {
 		return taskMoveResult{}, err
 	}
-	defer func() {
-		if moveErr != nil && draft != "" {
-			h.discardMoveDraft(ctx, draft)
-		}
-	}()
 	stage = "destination-history"
 	known, err := negotiateTaskMoveHistory(ctx, func(offset int) ([]string, error) {
 		return actTaskMoveKnownCommits(h, ctx, taskMoveHistoryArgs{ProjectID: copied.ProjectID, Branch: task.WorktreeBranch, Offset: offset})
@@ -933,15 +948,24 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 		return echo.NewHTTPError(400, "Message is required")
 	}
 	session := c.FormValue("attachment_session_id")
+	unsent := c.FormValue("draft_attachment_session_id")
+	if unsent != "" && session == unsent {
+		return echo.NewHTTPError(400, "Draft and message attachments must be separate")
+	}
 	ctx := remote.WithServer(h.actionCtx(c), "")
 	var result taskMoveSendResult
 	var sendErr error
-	moved, err := h.moveTask(ctx, c.Param("taskId"), c.FormValue("server_id"), session, func(run context.Context, a taskMoveSendArgs) {
+	moved, err := h.moveTask(ctx, c.Param("taskId"), c.FormValue("server_id"), moveAttachmentSessions{Message: session, Unsent: unsent}, func(run context.Context, a taskMoveSendArgs, movedDraft string) {
 		a.Send.Message = c.FormValue("message")
 		a.Send.Checklist = checklistSelection(c)
 		a.Send.AgentID = c.FormValue("agent_id")
 		a.Send.Effort = parseEffortForm(c)
 		result, sendErr = actSendTaskMove(h, run, a)
+		if movedDraft != "" {
+			c.Response().Header().Set("X-Task-Handoff-Draft-Session", movedDraft)
+			c.Response().Header().Set("X-Task-Handoff-Project", a.Send.ProjectID)
+			h.discardMoveDraft(run, unsent)
+		}
 		if session != "" {
 			if result.Accepted {
 				h.discardMoveDraft(run, session)

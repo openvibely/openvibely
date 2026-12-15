@@ -301,7 +301,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 		// Both the initial import and a retry after finalization must block
 		// destination deletion until the coordinator finishes submitting.
 		submitted := false
-		current, err := h.moveTask(ctx, task.ID, sid, "", func(run context.Context, a taskMoveSendArgs) {
+		current, err := h.moveTask(ctx, task.ID, sid, moveAttachmentSessions{}, func(run context.Context, a taskMoveSendArgs, _ string) {
 			submitted = true
 			require.Equal(t, remoteid.ID(sid, receiving.ID), a.Send.TaskID)
 			_, res := runAction[string](t, owner, run, "task.delete", TaskRef{TaskID: receiving.ID})
@@ -660,7 +660,7 @@ func TestTaskMoveUploadLimit(t *testing.T) {
 func moveRequest(t *testing.T, h *Handler, ctx context.Context, taskID, serverID string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	result, err := h.moveTask(ctx, taskID, serverID, "", nil)
+	result, err := h.moveTask(ctx, taskID, serverID, moveAttachmentSessions{}, nil)
 	if err != nil {
 		var status *echo.HTTPError
 		code := 500
@@ -760,10 +760,29 @@ func TestTaskMoveSingleSendFromRemoteToLocal(t *testing.T) {
 	require.NoError(t, bindPendingProject(session, remoteProject.ID))
 	require.NoError(t, os.MkdirAll(pending, 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(pending, "notes.txt"), []byte("remote draft"), 0600))
+	// A separate, unsent composer draft must survive the popup send.
+	unsent := generateSessionID()
+	unsentDir := filepath.Join(uploadsDir, "chat", "pending", unsent)
+	form.Set("draft_attachment_session_id", remoteid.ID(sid, unsent))
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, form))
+	require.GreaterOrEqual(t, rec.Code, 400)
+	require.Empty(t, rec.Header().Get("X-Task-Handoff-URL"))
+	require.FileExists(t, filepath.Join(pending, "notes.txt"))
+	require.NoError(t, bindPendingProject(unsent, remoteProject.ID))
+	require.NoError(t, os.MkdirAll(unsentDir, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(unsentDir, "notes.txt"), []byte("private unsent draft"), 0600))
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, form))
 	require.Equal(t, 200, rec.Code, rec.Body.String())
 	require.Equal(t, "true", rec.Header().Get("X-Task-Handoff-Accepted"))
+	restored := rec.Header().Get("X-Task-Handoff-Draft-Session")
+	require.NotEmpty(t, restored)
+	require.Equal(t, localProject.ID, rec.Header().Get("X-Task-Handoff-Project"))
+	private, err := os.ReadFile(filepath.Join(uploadsDir, "chat", "pending", restored, "notes.txt"))
+	require.NoError(t, err)
+	require.Equal(t, "private unsent draft", string(private))
+	require.NoDirExists(t, unsentDir)
 	require.Equal(t, "/tasks/"+task.ID+"?tab=chat", rec.Header().Get("X-Task-Handoff-URL"))
 	require.Eventually(t, func() bool {
 		current, err := h.taskRepo.GetByID(ctx, task.ID)

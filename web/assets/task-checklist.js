@@ -159,10 +159,10 @@
             const draft = payload.moveQuote;
             const task = moved ? decodeURIComponent(moved.split('/tasks/')[1].split('?')[0]) : draft.task;
             const sessionID = moved ? request.getResponseHeader('X-Task-Handoff-Session') : draft.sessionID;
-            if (sessionID) {
+            if (sessionID || !draft.sessionID) {
                 state(task).failedQuote = {...draft, task, sessionID,
                     attachments:draft.attachments.map(file => ({...file, session_id:sessionID}))};
-                window.showToast?.('Message not accepted. Reopen the same sparkle to retry with your files.', 'error');
+                window.showToast?.('Message not accepted. Reopen the same sparkle to retry.', 'error');
             }
             return;
         }
@@ -528,7 +528,7 @@
             m.attachments = saved.attachments;
             m.names = m.attachments.map(file => file.filename);
             status.textContent = m.names.join(', ');
-            clear.hidden = false;
+            clear.hidden = !m.names.length;
             syncMini(m);
         }
         files.onchange = () => {
@@ -630,8 +630,8 @@
                 edit(s,{add,sessionID:m.sessionID});
                 close();
             } else {
-                const moveQuote = form.dataset.handoffDestination === 'true' && m.sessionID ? {
-                    task:s.id, text:m.text, note, action:m.action.textContent, sessionID:m.sessionID, attachments:m.attachments
+                const moveQuote = form.dataset.handoffDestination === 'true' ? {
+                    task:s.id, text:m.text, note, action:m.action.textContent, sessionID:m.sessionID, attachments:m.attachments || []
                 } : null;
                 const accepted = await form._submitQuotedMessage({mini:m.id, moveQuote, message:quote(m.text,[prompts[label],note].filter(Boolean).join('\n')),composerText:null,
                     attachmentSessionID:m.sessionID || '',pastedTextSnapshot:[]},() => { if (mini === m) close(); });
