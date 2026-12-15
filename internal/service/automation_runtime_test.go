@@ -5842,3 +5842,39 @@ func TestAutomationIssueClaimFixtureScopes(t *testing.T) {
 		})
 	}
 }
+
+func TestAutomationRuntimeMonthlySpringForwardClaimPersistsGapForwardNextRun(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	restore := time.Local
+	time.Local = loc
+	t.Cleanup(func() { time.Local = restore })
+
+	fixture := newAutomationRuntimeStoreFixture(t, AutomationAdapterNativeSDLC)
+	ctx := context.Background()
+
+	anchor := time.Date(2024, time.January, 10, 2, 30, 0, 0, loc)
+	fixture.schedule.RunAt = anchor.UTC()
+	feb := time.Date(2024, time.February, 10, 2, 30, 0, 0, loc).UTC()
+	fixture.schedule.NextRun = &feb
+	fixture.schedule.RepeatType = models.RepeatMonthly
+	fixture.schedule.RepeatInterval = 1
+	require.NoError(t, fixture.schedRepo.Update(ctx, &fixture.schedule))
+
+	stored, err := fixture.schedRepo.GetByID(ctx, fixture.schedule.ID)
+	require.NoError(t, err)
+	require.NotNil(t, stored.NextRun)
+	due := *stored.NextRun
+	nextRun := stored.ComputeNextRun(due)
+	require.NotNil(t, nextRun)
+
+	invocation, _, err := fixture.repo.ClaimScheduledOccurrence(ctx, *stored, due, nextRun)
+	require.NoError(t, err)
+	require.NotNil(t, invocation)
+
+	persisted, err := fixture.schedRepo.GetByID(ctx, fixture.schedule.ID)
+	require.NoError(t, err)
+	require.NotNil(t, persisted.NextRun)
+	want := time.Date(2024, time.March, 10, 3, 30, 0, 0, loc).UTC() // 03:30 EDT, not 01:30 EST
+	require.True(t, persisted.NextRun.Equal(want), "next_run = %v, want %v", persisted.NextRun, want)
+}
