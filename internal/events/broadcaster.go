@@ -25,6 +25,7 @@ const (
 	TaskThreadInputApplied        TaskEventType = "task_thread_input_applied"
 	TaskThreadInputQueued         TaskEventType = "task_thread_input_queued"
 	TaskThreadInputSteered        TaskEventType = "task_thread_input_steered"
+	TaskThreadInputEdited         TaskEventType = "task_thread_input_edited"
 	TaskThreadInputCancelled      TaskEventType = "task_thread_input_cancelled"
 	TaskLifecycleExecutionChanged TaskEventType = "task_lifecycle_execution_changed"
 	TaskGoalUpdated               TaskEventType = "task_goal_updated"

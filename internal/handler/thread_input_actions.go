@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service/authz"
@@ -81,6 +82,9 @@ var actInputMutation = defineAction("thread.input.mutate", func(h *Handler, ctx 
 	}
 	if input == nil {
 		return inputMutationResult{}, nil
+	}
+	if a.Op == "edit" && input.Scope == models.ThreadInputScopeTask && h.broadcaster != nil {
+		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadInputEdited, ProjectID: input.ProjectID, TaskID: input.TaskID, PendingInputID: input.ID})
 	}
 	if a.Op == "edit" && a.Resume || a.Op == "hold" && !a.Hold {
 		h.resumeInputQueue(ctx, input)

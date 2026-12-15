@@ -497,15 +497,59 @@ templ TaskWorkspaceScript() {
                 badge.textContent = task.status_label;
             }
         }
-        // Metrics may refresh independently for elapsed time. Keep the execution
-        // label and the final-diff transition on the same accepted task state.
-        on(document, 'htmx:afterSwap', () => syncExecutionStatus(window.openVibelyTasks?.tasks.get(taskID)));
+        // Only the clock ticks locally. The server supplies the start and final duration.
+        var clock, refreshTimer;
+        function updateClock() {
+            clearTimeout(clock);
+            var elapsed = root.querySelector('[data-execution-started]');
+            if (!elapsed || !root.isConnected || signal.aborted) return;
+            var ms = Math.max(0, Date.now() - Number(elapsed.dataset.executionStarted));
+            var seconds = Math.floor(ms / 1000), minutes = Math.floor(seconds / 60);
+            elapsed.textContent = [Math.floor(minutes / 60) + 'h', minutes % 60 + 'm', seconds % 60 + 's']
+                .filter(part => part[0] !== '0').join(' ') || ms + 'ms';
+            clock = setTimeout(updateClock, 1000 - ms % 1000);
+        }
+        updateClock();
+        on(root, 'htmx:afterSwap', function(event) {
+            if (event.detail.target?.id === 'task-detail-metrics') updateClock();
+        });
+        on(signal, 'abort', function() { clearTimeout(clock); clearTimeout(refreshTimer); });
+        function refreshDetail(includeThread) {
+            if (!taskID || !root.isConnected) return;
+            root.dispatchEvent(new Event('task-inspector-changed'));
+            if (!includeThread || refreshTimer) return;
+            refreshTimer = setTimeout(function() {
+                refreshTimer = null;
+                if (root.isConnected) window.reconcileTaskThreadState?.(taskID);
+            }, 60);
+        }
+        var previousTask;
+        function applyInspectorState(task) {
+            var previous = previousTask;
+            previousTask = task;
+            var metrics = root.querySelector('#task-detail-metrics');
+            var view = root.querySelector('#task-thread-view');
+            var threadChanged = previous ? previous.status !== task.status || previous.category !== task.category || previous.model_id !== task.model_id :
+                view && (view.dataset.taskStatus !== task.status || view.dataset.taskCategory !== task.category || view.dataset.taskAgent !== (task.model_id || ''));
+            var changed;
+            if (previous) {
+                changed = ['status','category','priority','tag','agent','model','agent_id','model_id'].some(key => previous[key] !== task[key]);
+            } else if (metrics) {
+                // The initial board snapshot can arrive after the server-rendered page.
+                var fields = {category:task.category, priority:task.priority, agent_id:task.model_id, agent_definition_id:task.agent_id};
+                changed = metrics.dataset.taskStatus !== task.status || metrics.dataset.tagLabel !== (task.tag || '') ||
+                    Object.entries(fields).some(([key, value]) => metrics.querySelector('[data-detail-property="' + key + '"]')?.dataset.value !== String(value ?? ''));
+            }
+            if (changed || threadChanged) refreshDetail(threadChanged);
+            root.dispatchEvent(new CustomEvent('task-live-status', {detail:{type:'task_status_changed',task_id:taskID,status:task.status}}));
+        }
         function applyLiveTask(task, merges) {
             if (!task || !root.isConnected) return;
             titleVersion++;
             applyTitle(task.title);
             // The board projection owns execution and merge state. Git-only
             // data and eligibility still come from the detailed endpoints.
+            applyInspectorState(task);
             syncExecutionStatus(task);
             if (task.merge_status === 'merged') {
                 window.ovChangesSplit?.syncMerged?.(changesContent);
@@ -516,9 +560,18 @@ templ TaskWorkspaceScript() {
         on(window, 'live-task-state', event => applyLiveTask(event.detail.tasks[taskID], event.detail.merges));
         applyLiveTask(window.openVibelyTasks?.tasks.get(taskID));
         on(window, 'sse-task-event', function(event) {
-            if (!window.openVibelyTasks?.enabled || event.detail?.type === 'task_files_changed') invalidation(event);
+            var data = event.detail || {};
+            if (data.task_id !== taskID) return;
+            if (!window.openVibelyTasks?.enabled || data.type === 'task_files_changed') invalidation(event);
+            if (data.type === 'task_status_changed' || data.type === 'task_category_changed') refreshDetail(true);
+            else if (data.type === 'task_thread_execution_started' || data.type === 'task_thread_execution_running' ||
+                data.type === 'task_thread_input_applied') refreshDetail(false);
+            else if (data.type === 'task_board_updated' && !window.openVibelyTasks?.enabled) refreshDetail(true);
         });
-		on(window, 'sse-live-connected', scheduleSummary);
+		on(window, 'sse-live-connected', function(event) {
+            scheduleSummary();
+            if (event.detail?.reconnected) refreshDetail(false);
+        });
 		on(document, 'htmx:afterSettle', function(event) {
 			var target = event.detail && event.detail.target;
 			// HTMX restores incoming class attributes after scripts initialize.

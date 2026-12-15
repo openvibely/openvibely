@@ -780,12 +780,9 @@ func TestTaskDetailContent_ThreadStartEventsUseFragmentAppendNotFullReload(t *te
 		"_loadThreadContent(taskId, forceReload, expectedExecId).then(function(loaded) {",
 		"if (!currentThreadContent || currentThreadContent.dataset.taskId !== taskId) return;",
 		"setTimeout(function() { _refreshActiveThreadContent(taskId, true, expectedExecId, attempt + 1); }, 150 * (attempt + 1));",
-		"if (data.type === 'task_thread_execution_started' || data.type === 'task_thread_input_applied') {",
-		"TaskThreadLiveEventsScript owns these events",
-		"without replacing #thread-content or closing the fresh stream",
 		"if (data.type === 'task_status_changed') {",
-		"var activeStatuses = { pending: true, queued: true, running: true };",
-		"_refreshActiveThreadContent(data.task_id, true, data.exec_id || '', 0);",
+		"_applyExecutionStatus(data.status);",
+		"window.reconcileTaskThreadState?.(taskID)",
 		"window.addEventListener('sse-live-connected', _taskDetailLiveConnectedHandler);",
 	}
 	for _, s := range required {
@@ -845,7 +842,7 @@ func TestTaskDetailContent_LiveConnectedHandler_ReconcilesWithoutForcedThreadRel
 		"if (_isChangesTabActive()) { _updateDiffViewer(); return; }",
 		"if (!_isChatTabActive()) return;",
 		"threadContent.dataset.loaded !== 'true'",
-		"window.reconcileTaskThreadState(taskId)",
+		"if (event.detail?.reconnected) refreshDetail(false);",
 	} {
 		if !strings.Contains(output, required) {
 			t.Fatalf("expected state-aware reconnect hook %q", required)
@@ -903,47 +900,34 @@ func TestTaskDetailContent_TaskEventHandler_DoesNotFullReloadOnExecutionStarted(
 	}
 	output := buf.String()
 
-	branchStart := strings.Index(output, "if (data.type === 'task_thread_execution_started' || data.type === 'task_thread_input_applied') {")
+	branchStart := strings.Index(output, "else if (data.type === 'task_thread_execution_started'")
 	if branchStart < 0 {
-		t.Fatal("expected execution start/applied branch")
+		t.Fatal("missing execution start handler")
 	}
-	branchEnd := strings.Index(output[branchStart:], "if (data.type === 'task_status_changed') {")
-	if branchEnd < 0 {
-		t.Fatal("expected status branch after execution start/applied branch")
-	}
-	branch := output[branchStart : branchStart+branchEnd]
-	if !strings.Contains(branch, "TaskThreadLiveEventsScript owns these events") {
-		t.Fatal("expected execution start/applied branch to defer to TaskThreadLiveEventsScript")
-	}
-	if strings.Contains(branch, "_refreshActiveThreadContent") || strings.Contains(branch, "task-thread-form-session-id") {
-		t.Fatal("execution start/applied branch must not full-reload thread content or depend on attachment-session guards")
+	branch, _, ok := strings.Cut(output[branchStart:], "else if (data.type === 'task_board_updated'")
+	if !ok || !strings.Contains(branch, "task_thread_input_applied") || !strings.Contains(branch, "refreshDetail(false)") || strings.Contains(branch, "_refreshActiveThreadContent") {
+		t.Fatal("start and applied events must leave transcript updates to the fragment handler")
 	}
 }
 
-// TestTaskDetailContent_TaskEventHandler_PreservesPendingAttachmentOnStatusChanged
-// verifies that the task_status_changed → active-status branch of
-// _taskDetailTaskEventHandler also guards the full thread reload when a pending
-// attachment upload session is active, covering the analogous live-event path.
+// Status changes and reconnects share the mounted thread's upload guard.
 func TestTaskDetailContent_TaskEventHandler_PreservesPendingAttachmentOnStatusChanged(t *testing.T) {
-	task := &models.Task{
-		ID:        "task-attach-status-change",
-		Title:     "Task",
-		ProjectID: "project-1",
-		Status:    models.StatusRunning,
-		Category:  models.CategoryActive,
-	}
-
+	task := &models.Task{ID: "task-attach-status-change", ProjectID: "project-1", Status: models.StatusRunning, Category: models.CategoryActive}
 	var buf bytes.Buffer
-	if err := TaskDetailContent(task, nil, nil, nil, nil, nil, nil, "chat", nil).Render(context.Background(), &buf); err != nil {
-		t.Fatalf("render failed: %v", err)
+	thread := components.TaskThreadView(task, nil, nil, nil, nil, nil, false, 30)
+	if err := TaskDetailContent(task, nil, nil, nil, nil, nil, nil, "chat", nil, thread).Render(context.Background(), &buf); err != nil {
+		t.Fatal(err)
 	}
-	output := buf.String()
-
-	if !strings.Contains(output, "var sessionInputSC = document.getElementById('task-thread-form-session-id');") {
-		t.Fatal("expected task_status_changed handler to read attachment session input by ID")
-	}
-	if !strings.Contains(output, "if (!sessionInputSC || !sessionInputSC.value) {") {
-		t.Fatal("expected task_status_changed handler to guard _refreshActiveThreadContent behind attachment session check")
+	for _, hook := range []string{
+		"if (data.type === 'task_status_changed' || data.type === 'task_category_changed') refreshDetail(true)",
+		"window.reconcileTaskThreadState?.(taskID)",
+		"if (attachmentSession && attachmentSession.value)",
+		"observer.observe(attachmentSession",
+		"if (view.isConnected) window.reconcileTaskThreadState(reconnectTaskId)",
+	} {
+		if !strings.Contains(buf.String(), hook) {
+			t.Errorf("missing deferred attachment reconciliation hook %q", hook)
+		}
 	}
 }
 

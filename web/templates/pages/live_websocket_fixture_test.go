@@ -19,6 +19,10 @@ func serveBrowserLiveFixture(w http.ResponseWriter, r *http.Request, events <-ch
 	serveBrowserLiveFixtureWithComputer(w, r, events, false, intercept...)
 }
 func serveBrowserLiveFixtureWithComputer(w http.ResponseWriter, r *http.Request, events <-chan string, computerEnabled bool, intercept ...func(string) bool) {
+	serveBrowserLiveSubscriptions(w, r, events, computerEnabled, false, intercept...)
+}
+
+func serveBrowserLiveSubscriptions(w http.ResponseWriter, r *http.Request, events <-chan string, computerEnabled, taskState bool, intercept ...func(string) bool) {
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
@@ -73,7 +77,11 @@ func serveBrowserLiveFixtureWithComputer(w http.ResponseWriter, r *http.Request,
 			if cmd["op"] == "live" {
 				id, _ := cmd["id"].(string)
 				liveIDs[id] = true
-				if wsjson.Write(ctx, conn, map[string]any{"id": id, "event": "subscribed"}) != nil {
+				subscription := map[string]any{"id": id, "event": "subscribed"}
+				if taskState && cmd["task_state"] == true {
+					subscription["data"] = map[string]bool{"task_state": true}
+				}
+				if wsjson.Write(ctx, conn, subscription) != nil {
 					return
 				}
 			}

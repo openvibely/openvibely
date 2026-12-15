@@ -40,6 +40,8 @@ type liveTask struct {
 	Created      int64               `json:"created"`
 	Updated      int64               `json:"updated"`
 	Completed    int64               `json:"completed"`
+	ModelID      string              `json:"model_id,omitempty"`
+	AgentID      string              `json:"agent_id,omitempty"`
 	Model        string              `json:"model,omitempty"`
 	Agent        string              `json:"agent,omitempty"`
 	Tag          string              `json:"tag,omitempty"`
@@ -213,6 +215,13 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 		}
 		if _, remote := remoteid.ServerOf(t.ProjectID); remote {
 			v.Machine = layout.TaskServerName(ctx, t.ProjectID)
+		}
+		// Equal display names can still represent different inspector selections.
+		if t.AgentID != nil {
+			v.ModelID = *t.AgentID
+		}
+		if t.AgentDefinitionID != nil {
+			v.AgentID = *t.AgentDefinitionID
 		}
 		v.Model, v.Agent = components.TaskBadgeLabels(ctx, t, options)
 		if old, ok := previous[t.ID]; ok {
