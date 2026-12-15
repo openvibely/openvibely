@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/labstack/echo/v4"
+	"github.com/openvibely/openvibely/internal/attachmentsession"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/service/authz"
@@ -14,6 +16,7 @@ import (
 
 type checklistArgs struct {
 	TaskRef
+	Files []uploadFile
 	State models.TaskChecklist `remote:"raw"`
 }
 
@@ -29,11 +32,26 @@ func validChecklist(s models.TaskChecklist) bool {
 	}
 	ids := map[string]bool{}
 	content := map[string]bool{}
+	groups := map[string][]string{}
 	for _, item := range s.Items {
 		if item.ID == "" || len(item.ID) > 80 || ids[item.ID] || len(item.Attachments) > 32 ||
 			strings.TrimSpace(item.Content) == "" || content[item.Content] ||
 			strings.TrimSpace(item.Title) == "" || len(item.Title) > 1024 {
 			return false
+		}
+		if key := item.FileGroup; key != "" {
+			if !isValidPendingAttachmentSessionID(key) || len(item.Attachments) == 0 || len(item.Attachments) > maxFilesPerUpload {
+				return false
+			}
+			if names, ok := groups[key]; ok && !slices.Equal(names, item.Attachments) {
+				return false
+			}
+			for _, name := range item.Attachments {
+				if !validChecklistName(name) {
+					return false
+				}
+			}
+			groups[key] = item.Attachments
 		}
 		ids[item.ID] = true
 		content[item.Content] = true
@@ -42,6 +60,7 @@ func validChecklist(s models.TaskChecklist) bool {
 }
 
 var actChecklist = defineAction("task.checklist", ownTaskRef[checklistArgs], func(h *Handler, ctx context.Context, a checklistArgs) (models.TaskChecklist, error) {
+	defer removeStagedUploads(a.TaskID, a.Files)
 	// Gob decodes a remote empty slice as nil.
 	if a.State.Items == nil {
 		a.State.Items = []models.ChecklistItem{}
@@ -59,7 +78,18 @@ var actChecklist = defineAction("task.checklist", ownTaskRef[checklistArgs], fun
 	if err := h.requireActionProject(ctx, task.ProjectID, authz.Edit); err != nil {
 		return models.TaskChecklist{}, err
 	}
+	unlock := attachmentsession.Lock("checklist:" + a.TaskID)
+	defer unlock()
+	previous, err := h.taskRepo.GetTaskChecklist(ctx, a.TaskID)
+	if err != nil || previous.Revision != a.State.Revision || previous.Mutation == a.State.Mutation {
+		return previous, err
+	}
+	finish, err := h.prepareChecklistFiles(a, previous)
+	if err != nil {
+		return models.TaskChecklist{}, err
+	}
 	state, changed, err := h.taskRepo.SaveTaskChecklist(ctx, a.TaskID, a.State)
+	finish(changed)
 	if changed && h.broadcaster != nil {
 		h.broadcaster.Publish(events.TaskEvent{Type: events.ChecklistChanged, ProjectID: task.ProjectID, TaskID: a.TaskID})
 	}
@@ -68,11 +98,32 @@ var actChecklist = defineAction("task.checklist", ownTaskRef[checklistArgs], fun
 
 func (h *Handler) SaveTaskChecklist(c echo.Context) error {
 	var state models.TaskChecklist
+	args := checklistArgs{TaskRef: TaskRef{TaskID: c.Param("taskId"), ProjectID: c.QueryParam("project_id")}}
 	body := http.MaxBytesReader(c.Response(), c.Request().Body, checklistLimit)
-	if err := json.NewDecoder(body).Decode(&state); err != nil {
+	if isMultipartContentType(c.Request().Header.Get("Content-Type")) {
+		if _, err := actTaskExists(h, c.Request().Context(), args.TaskRef); err != nil {
+			return err
+		}
+		form, err := parseTaskAttachmentForm(c, "SaveTaskChecklist")
+		if err != nil {
+			return err
+		}
+		if form == nil || len(form.File["files"]) == 0 || len(form.File["files"]) > maxFilesPerUpload {
+			return echo.NewHTTPError(400, "Invalid checklist files")
+		}
+		raw := c.FormValue("state")
+		if len(raw) > checklistLimit || json.Unmarshal([]byte(raw), &state) != nil || !validChecklist(state) {
+			return echo.NewHTTPError(400, "Invalid checklist")
+		}
+		args.Files, err = h.stageUploads(c.Request().Context(), args.TaskID, "", requestUploads(form.File["files"]))
+		if err != nil {
+			return actionHTTPError(err)
+		}
+	} else if err := json.NewDecoder(body).Decode(&state); err != nil {
 		return echo.NewHTTPError(400, "Invalid checklist")
 	}
-	result, err := actChecklist(h, c.Request().Context(), checklistArgs{TaskRef: TaskRef{TaskID: c.Param("taskId"), ProjectID: c.QueryParam("project_id")}, State: state})
+	args.State = state
+	result, err := actChecklist(h, c.Request().Context(), args)
 	if err != nil {
 		return err
 	}

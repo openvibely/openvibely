@@ -6,6 +6,7 @@ type ChecklistItem struct {
 	Title       string   `json:"title" remote:"raw"`
 	Content     string   `json:"content" remote:"raw"`
 	Note        string   `json:"note,omitempty" remote:"raw"`
+	FileGroup   string   `json:"file_group,omitempty" remote:"raw"`
 	Attachments []string `json:"attachments,omitempty" remote:"raw"`
 }
 
