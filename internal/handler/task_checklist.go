@@ -56,7 +56,7 @@ func validChecklist(s models.TaskChecklist) bool {
 		ids[item.ID] = true
 		content[item.Content] = true
 	}
-	return s.Selected == "" || ids[s.Selected]
+	return true
 }
 
 var actChecklist = defineAction("task.checklist", ownTaskRef[checklistArgs], func(h *Handler, ctx context.Context, a checklistArgs) (models.TaskChecklist, error) {

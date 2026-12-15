@@ -181,7 +181,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dir, 0700))
 	privateFile := filepath.Join(dir, "0")
 	require.NoError(t, os.WriteFile(privateFile, []byte("unsent file"), 0600))
-	checklist, changed, err := h.taskRepo.SaveTaskChecklist(ctx, task.ID, models.TaskChecklist{Items: []models.ChecklistItem{{ID: "first", Title: "First", Content: "Quote", Note: "Note", FileGroup: group, Attachments: []string{"private.txt"}}}, Selected: "first", Collapsed: true, Mutation: "save"})
+	checklist, changed, err := h.taskRepo.SaveTaskChecklist(ctx, task.ID, models.TaskChecklist{Items: []models.ChecklistItem{{ID: "first", Title: "First", Content: "Quote", Note: "Note", FileGroup: group, Attachments: []string{"private.txt"}}}, Collapsed: true, Mutation: "save"})
 	require.NoError(t, err)
 	require.True(t, changed)
 	// Probe Delete from the destination as cloneRemoteProject starts, before
