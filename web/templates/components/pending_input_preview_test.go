@@ -51,6 +51,17 @@ for (const message of ['first\u2028second\u2029third', 'edited\u2029message', '<
  assert.equal(preview['data-pending-input-original'],message);
  assert.equal(preview.textContent,message.replace(/[\u2028\u2029]/g,' '));
 }
+const quote = '> Quoted context\n> First line\n> \n> Last line';
+for (const instruction of ['Explain this', 'Edited instruction\n\nKeep this too']) {
+ const message = quote + '\n\n' + instruction;
+ window.setPendingInputPreview(preview, message);
+ assert.equal(preview['data-pending-input-original'], message);
+ assert.equal(preview.textContent, instruction);
+}
+for (const message of [quote, 'Intro\n' + quote + '\n\nExplain', '> Quoted context\nplain\n\nExplain']) {
+ window.setPendingInputPreview(preview, message);
+ assert.equal(preview.textContent, message);
+}
 window.setPendingInputPreview(preview, 'first\u2028second\u2029third');
 assert.equal(preview.textContent,'first second third');
 `
