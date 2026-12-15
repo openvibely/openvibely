@@ -170,11 +170,14 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 				events <- "disconnect"
 				b.waitFor("recovered reply", `String(!!document.querySelector('[data-exec-id="recovered"] [data-raw-content="Recovered reply"]'))`, "true")
 				if !thread {
+					if revisions.Load() != 0 || actions.Load() != 0 {
+						t.Errorf("reconnect requested %d extra revisions and %d separate buttons", revisions.Load(), actions.Load())
+					}
 					b.evaluate(`window.syncChatTranscriptRevision().then(ok=>window.verified=ok);'ready'`)
 					b.waitFor("revision verified", `String(window.verified)`, "true")
 				}
 				b.waitFor("preserved composer", `String(savedDraft.isConnected && savedDraft.value==='retain me' && !!document.querySelector('#chat-form-primary-action,#task-thread-form-primary-action'))`, "true")
-				if threads.Load() != 1 || queues.Load() == 0 || (!thread && (questions.Load() == 0 || actions.Load() != 1)) {
+				if threads.Load() != 1 || queues.Load() == 0 || (!thread && questions.Load() == 0) {
 					t.Errorf("thread %d queue %d questions %d composer %d", threads.Load(), queues.Load(), questions.Load(), actions.Load())
 				}
 				if page && tc.historyStart != "" {
@@ -273,14 +276,31 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 					if threads.Load() != beforeThreads+1 || actions.Load() != beforeActions {
 						t.Fatalf("missed completion requested %d transcripts and %d separate buttons", threads.Load()-beforeThreads, actions.Load()-beforeActions)
 					}
+					// An idle reconnect snapshot must not replace the button captured by a
+					// newer start. Deliver the stale response first, then the bundled Stop.
+					b.evaluate(`(() => {
+                        const live = window.openVibelyLive, snapshot = live.taskSnapshot;
+                        live.taskSnapshot = async (...args) => {
+                            const result = await snapshot(...args);
+                            if (args[1] === 'thread') await new Promise(resolve => window.releaseIdle = resolve);
+                            if (args[1] === 'execution') await new Promise(resolve => window.releaseRunning = resolve);
+                            return result;
+                        };
+                    })(); 'ready'`)
+					b.waitFor("completion superseded deferred reconnect", `String(!window._chatReconnectCatchupTimer)`, "true")
 					beforeRevisions := revisions.Load()
 					beforeThreads = threads.Load()
+					events <- "disconnect"
+					b.waitFor("idle recovery held", `String(!!window.releaseIdle)`, "true")
 					plain.Store(true)
 					started.Store(true)
 					events <- `{"type":"chat_new_message","project_id":"chat-project","exec_id":"plain-turn","message":"Live followup"}`
+					b.waitFor("newer start held", `String(!!window.releaseRunning)`, "true")
+					b.evaluate(`window.releaseIdle(); 'ready'`)
+					b.evaluate(`window.releaseRunning(); 'ready'`)
 					b.waitFor("plain text start includes Stop", `String(document.querySelectorAll('#chat-execution-plain-turn').length===1 && !!document.querySelector('#chat-form-primary-action[data-active-turn-id="plain-turn"][data-composer-running="true"]') && savedDraft.isConnected && savedDraft.value==='retain me')`, "true")
-					if starts.Load() != 1 || threads.Load() != beforeThreads || actions.Load() != beforeActions || revisions.Load() != beforeRevisions {
-						t.Errorf("plain start requested %d execution, %d transcripts, %d separate buttons and %d revisions", starts.Load(), threads.Load()-beforeThreads, actions.Load()-beforeActions, revisions.Load()-beforeRevisions)
+					if starts.Load() != 1 || threads.Load() != beforeThreads+1 || actions.Load() != beforeActions || revisions.Load() != beforeRevisions {
+						t.Errorf("reconnect and plain start requested %d execution, %d transcripts, %d separate buttons and %d revisions", starts.Load(), threads.Load()-beforeThreads, actions.Load()-beforeActions, revisions.Load()-beforeRevisions)
 					}
 
 				}
