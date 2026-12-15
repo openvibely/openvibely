@@ -821,9 +821,12 @@ templ TaskThreadLiveEventsScript(taskID string) {
   if (!button || view.dataset.taskId !== taskId) return;
   var snapshot = window.taskThreadSnapshot(view, 'composer');
   if (!snapshot) return htmx.ajax('GET', window.taskThreadURL(taskId, '/composer-action'), {target:button, swap:'outerHTML'});
-  view._composerSnapshot = snapshot;
+  // Thread snapshots replace the action even when the view and draft survive.
+  // Only the latest request for this exact button may update it.
+  button._composerSnapshot = snapshot;
   return snapshot.then(function(data) {
-   if (view.isConnected && view._composerSnapshot === snapshot) htmx.swap(view.querySelector('#task-thread-form-primary-action'), data.html, {swapStyle:'outerHTML'});
+   if (!view.isConnected || !view.contains(button) || button._composerSnapshot !== snapshot) return;
+   htmx.swap(button, data.html, {swapStyle:'outerHTML'});
   }).catch(function(err) { console.warn('[task-thread] Composer unavailable', err); });
  };
  window.taskThreadURL = function(taskID, suffix, query) {
