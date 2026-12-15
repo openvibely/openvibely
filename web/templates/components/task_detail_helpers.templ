@@ -228,6 +228,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 					TargetID:               "task-thread-messages",
 					Agents:                 agents,
 					ShowModelSelector:      true,
+					RememberTaskModel: threadProjectID(ctx) == "" && task.SwarmRole == "",
 					ShowChangesSummary:     threadProjectID(ctx) == "",
 					AllowTaskServerMove: threadProjectID(ctx) == "" && task.SwarmRole == "" && task.ParentTaskID == nil,
 					TaskID:                 task.ID,

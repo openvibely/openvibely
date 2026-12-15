@@ -172,7 +172,7 @@ templ TaskServerSwitch(taskID, projectID string) {
      form.dataset.destinationModelsPending='true';form.dataset.handoffDestination=String(destination!==current);
      form.dataset.modelProject=destination==='local'?'__all_projects__':'r-'+destination+'-__all_projects__';
      window.ovModelPicker?.destinationLoading(picker);window.ovModelPicker?.close();
-     picker.disabled=true;field.value='default';picker.querySelector('.chat-custom-select-label').textContent='Loading models…';
+     window.ovModelPicker.pendingTaskModel(picker);field.value='default';
      form.querySelectorAll('[name="reasoning_effort"], [name="service_tier"]').forEach(input=>input.value='');
      try{
       const response=await fetch('/conversation/model-options?server_id='+encodeURIComponent(destination));
@@ -180,10 +180,12 @@ templ TaskServerSwitch(taskID, projectID string) {
       const html=await response.text();if(token!==modelRequest||!root.isConnected)return;
       picker.parentElement.querySelector('.chat-custom-select-options').innerHTML=html;
       window._setChatCustomSelectValue?.(picker,'default');
-      window.ovModelPicker?.changed(picker);
       if(destination===current)await window.ovModelPicker?.restore(picker);
+      else window.ovModelPicker?.changed(picker);
+      if(token!==modelRequest||!root.isConnected)return;
+      window.ovModelPicker.endTaskLoading(picker);
       modelsReady=true;form.dataset.destinationModelsPending='false';picker.disabled=false;
-     }catch(error){if(token===modelRequest){notify(error.message);}}
+     }catch(error){if(token===modelRequest){window.ovModelPicker.endTaskLoading(picker);picker.querySelector('.chat-custom-select-label').textContent='Model';notify(error.message);}}
     }
 
     function label(){button.dataset.currentValue=destination;button.querySelector('.chat-custom-select-label').textContent=servers.find(s=>s.id===destination)?.name||currentName;field.value=destination;}

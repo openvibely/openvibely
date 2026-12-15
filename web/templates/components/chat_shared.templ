@@ -114,6 +114,8 @@ type ChatInputFormConfig struct {
 	TargetID               string
 	Agents                 []models.LLMConfig
 	ShowModelSelector      bool
+ RememberTaskModel bool
+ TaskModelUnknown bool
 	AllowTaskServerMove bool
  ProjectSetupID string
  ShowChangesSummary     bool // task workspace review card above attachments and pending inputs
@@ -1796,6 +1798,12 @@ templ ChatInputForm(config ChatInputFormConfig) {
 								id={ config.FormID + "-agent-select" }
 								class="chat-model-select chat-custom-select-btn btn btn-ghost btn-xs h-7 min-h-0 text-xs font-normal opacity-50 hover:opacity-100 w-auto min-w-0 max-w-[7.5rem] sm:max-w-[140px] rounded-lg flex items-center gap-1 px-2"
 								data-agent-input={ config.FormID + "-agent-id" }
+        if config.RememberTaskModel {
+         data-remember-task-model="true"
+        }
+        if config.TaskModelUnknown {
+         disabled aria-busy="true" data-model-skeleton="true" aria-label="Loading models"
+        }
 								data-current-value={ selectedAgentOrAuto(config.SelectedAgentID) }
 								aria-haspopup="listbox"
 								aria-expanded="false"
@@ -3451,7 +3459,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				if (window.ovModelPicker) window.ovModelPicker.init(agentSelect);
 				agentSelect.addEventListener('chat-select-change', function(e) {
 					agentInput.value = e.detail.value;
-					if (window.ovModelPicker) window.ovModelPicker.changed(agentSelect);
+					if (window.ovModelPicker) window.ovModelPicker.changed(agentSelect, true);
 				});
 			}
 
@@ -3888,7 +3896,10 @@ templ ChatInputForm(config ChatInputFormConfig) {
                             projectInput.dispatchEvent(new Event('change', {bubbles:true}));
                         } else {
                             syncProjectLabel();
-                            form.dispatchEvent(new Event('composer-destination-catalog-updated'));
+                            // The initial destination check already returned a fresh catalog for this project.
+                            var initialOptions = token === 1 && next && doc.querySelector('#task-detail-content')?.dataset.projectId === next
+                                ? doc.querySelector('#task-thread-form-agent-select + .chat-custom-select-options') : null;
+                            form.dispatchEvent(new CustomEvent('composer-destination-catalog-updated', {detail:{initialOptions:initialOptions}}));
                             if (root) {
                                 var selected = Array.from(root.querySelectorAll('[data-options="destination_project"] button[data-value]')).find(function(item) { return item.dataset.value === next; });
                                 root.querySelector('[data-detail-property="destination_project"] [data-property-label]').textContent = selected ? selected.textContent.trim() : source.dataset.placeholder;
@@ -8486,7 +8497,11 @@ func executionAuthorName(executions []models.Execution) string {
 // ComposerModelOptions is also loaded when a draft changes destination server.
 templ ComposerModelOptions(agents []models.LLMConfig, defaultAgentID string) {
 								<li data-value="auto">Auto</li>
-								<li data-value="default" data-picker-effective-id={ pickerDefaultAgent(agents, defaultAgentID).ID } data-picker-detail={ pickerDefaultDetail(agents, defaultAgentID) }>Default</li>
+								<li data-value="default"
+         if pref, ok := ctx.Value(taskModelPreferenceKey{}).(TaskModelPreference); ok {
+          data-task-model={ pref.AgentID } data-task-effort={ pref.Effort } data-task-tier={ pref.Tier }
+         }
+         data-picker-effective-id={ pickerDefaultAgent(agents, defaultAgentID).ID } data-picker-detail={ pickerDefaultDetail(agents, defaultAgentID) }>Default</li>
 								for _, agent := range agents {
 									<li data-value={ agent.ID } data-picker-name={ pickerModelName(agent) } data-picker-display-name={ pickerModelLabel(agent) } data-picker-connection={ agent.ProviderConnectionID } data-picker-account={ agent.ProviderConnectionName } data-picker-hidden={ fmt.Sprint(agent.ProviderConnectionID != "" && !agent.DiscoveryVisible) } data-picker-model={ agent.Model } data-picker-provider={ pickerProvider(agent) } data-picker-efforts={ pickerEfforts(agent) } data-picker-default={ pickerDefaultEffort(agent) } data-picker-fast={ fmt.Sprint(agent.SupportsFastMode()) } data-picker-tier={ agent.EffectiveServiceTier() }>{ pickerModelLabel(agent) }</li>
 								}
