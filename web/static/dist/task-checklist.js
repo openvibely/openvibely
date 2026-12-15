@@ -131,9 +131,12 @@
         if (snapshot.mini || snapshot.checklistCaptured || form.id !== 'task-thread-form') return;
         snapshot.checklistCaptured = true;
         const s = form.previousElementSibling?.store;
-        if (!s?.selected || s.sending === s.version) return;
+        if (!s?.selected) return;
         const item = s.view.items.find(i => i.id === s.selected);
         if (!item) return;
+        // Repeated steering clicks share an identity even while the first send owns the quote.
+        if (snapshot.submitIntent === 'steer') snapshot.steerChecklist = [snapshot.message, item.id, item.file_group];
+        if (s.sending === s.version) return;
         if (item.file_group) {
             snapshot.parameters.checklist_item = item.id;
             snapshot.parameters.checklist_group = item.file_group;
