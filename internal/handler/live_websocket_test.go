@@ -19,6 +19,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/livelimits"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/update"
 	"github.com/stretchr/testify/require"
@@ -752,4 +753,25 @@ func TestLiveWebSocketOpenTaskSnapshots(t *testing.T) {
 	client.next(t, "foreign", "error")
 	client.send(t, liveCommand{ID: "wrong-project", Op: "task_snapshot", Mode: "thread", ProjectID: tc.CreateProject().Build().ID, TaskID: task.ID})
 	client.next(t, "wrong-project", "error")
+}
+
+type snapshotOwnershipStore struct {
+	persistence.TaskStore
+}
+
+func (s snapshotOwnershipStore) IsPageConversation(_ context.Context, id string) (bool, error) {
+	if id == "unavailable" {
+		return false, fmt.Errorf("temporary database failure")
+	}
+	return true, nil
+}
+
+func TestLiveWebSocketSnapshotOwnershipErrors(t *testing.T) {
+	tc, server := liveTestServer(t)
+	tc.handler.taskRepo = snapshotOwnershipStore{tc.handler.taskRepo}
+	client := dialLive(t, server.URL)
+	for id, want := range map[string]string{"unavailable": "task snapshot unavailable", "page": "access blocked"} {
+		client.send(t, liveCommand{ID: id, Op: "task_snapshot", Mode: "thread", ProjectID: "default", TaskID: id})
+		require.Equal(t, want, client.next(t, id, "error").Data)
+	}
 }

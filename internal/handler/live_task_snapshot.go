@@ -102,7 +102,10 @@ func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 		}
 	}
 	owned, err := h.taskRepo.IsPageConversation(ctx, cmd.TaskID)
-	if err != nil || owned {
+	if err != nil {
+		return result, err
+	}
+	if owned {
 		return result, authz.ErrDenied
 	}
 	if h.projectAccessSvc != nil {
