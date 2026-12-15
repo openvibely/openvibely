@@ -398,3 +398,48 @@ func TestBrowserFunctional_ChangesSplitActionLinkedPRPrecedence(t *testing.T) {
 		}
 	})
 }
+
+func TestBrowserFunctional_ChangesSplitActionLinkedPRNavigation(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	task := &models.Task{ID: "layer-task", Status: models.StatusCompleted, WorktreeBranch: "task/layer", MergeStatus: models.MergeStatusPending}
+	pr := &models.TaskPullRequest{PRNumber: 42, PRURL: "https://github.com/upstream/repo/pull/42"}
+	prefs := json.RawMessage(`{"mode":"local","method":"ff","local_branch":"main"}`)
+	server := worktreeActionsFixtureWithPR(t, "", nil, task, pr, prefs)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "linked-pr-navigation", func(b *composerFocusCDP) {
+		b.waitFor("linked composer ready", `String(document.querySelector('#composer-changes-action [data-linked-pr-action][aria-disabled="false"]')?.checkVisibility())`, "true")
+		// Hold each settings response across multiple paints while the project prefers fast-forward.
+		b.evaluate(`(()=>{
+			const original=window.fetch;
+			window.fetch=async (url,options)=>{
+				const response=await original(url,options);
+				if(!new URL(url,location.href).pathname.endsWith('/action-settings'))return response;
+				await new Promise(resolve=>window.releaseSettings=resolve);
+				return response;
+			};
+			window.badFrames=[];
+			window.heldFrames=0;
+			function sample(){
+				const chat=!document.querySelector('#tab-chat').classList.contains('hidden');
+				const host=document.querySelector(chat?'#composer-changes-action':'#changes-content');
+				// The Changes toolbar is lazy-loaded on its first visit.
+				if(chat || host.querySelector('[data-changes-split]')){
+					const labels=Array.from(host.querySelectorAll('[data-linked-pr-action],[data-changes-primary]')).filter(el=>el.checkVisibility()).map(el=>el.textContent);
+					if(labels.join()!=='View PR #42')badFrames.push([host.id,labels]);
+					if(window.releaseSettings)heldFrames++;
+				}
+				window.labelFrame=requestAnimationFrame(sample);
+			}
+			sample();return 'ok';
+		})()`)
+		for _, step := range []struct{ button, host string }{{"[data-review-changes]", "#changes-content"}, {"#task-workspace-back", "#composer-changes-action"}} {
+			b.click(step.button)
+			b.waitFor("settings pending in "+step.host, `String(heldFrames>=3 && document.querySelector('`+step.host+` [data-linked-pr-action][aria-disabled="true"]')?.checkVisibility())`, "true")
+			b.evaluate(`releaseSettings();window.releaseSettings=null;heldFrames=0;'ok'`)
+			b.waitFor("settings applied in "+step.host, `String(document.querySelector('`+step.host+` [data-linked-pr-action][aria-disabled="false"]')?.checkVisibility())`, "true")
+		}
+		if got := b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>{cancelAnimationFrame(labelFrame);resolve(JSON.stringify(badFrames))}))`); got != "[]" {
+			t.Fatalf("linked PR label changed during navigation: %s", got)
+		}
+	})
+}
