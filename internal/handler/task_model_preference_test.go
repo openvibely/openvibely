@@ -346,7 +346,7 @@ func TestTaskModelPreferenceLiveCatalog(t *testing.T) {
 		require.Equal(t, "default", data["selected"])
 	}
 	ctx := t.Context()
-	values := conversationModelRequest{AgentID: a.ID, Effort: "high", Tier: "priority", RememberModel: true, RememberTier: true}.taskPreferences("", a.ID, a.Model)
+	values := conversationModelRequest{AgentID: a.ID, Effort: "high", Tier: "priority", RememberModel: true, RememberEffort: true, RememberTier: true}.taskPreferences("", a.ID, a.Model)
 	require.NoError(t, h.settingsRepo.SetMany(ctx, values))
 	h.notifyTaskPreferences(ctx, "", a.ID+":"+a.Model, true, true, true)
 	for _, c := range []*liveTestClient{one, two} {
@@ -411,7 +411,7 @@ func TestTaskModelPreferenceLiveDraftInChrome(t *testing.T) {
 		m.Model = "gpt-6.2-sol"
 		m.Name = "Second"
 	})
-	require.NoError(t, h.settingsRepo.SetMany(t.Context(), conversationModelRequest{AgentID: a.ID, Effort: "high", Tier: "priority", RememberModel: true, RememberTier: true}.taskPreferences("", a.ID, a.Model)))
+	require.NoError(t, h.settingsRepo.SetMany(t.Context(), conversationModelRequest{AgentID: a.ID, Effort: "high", Tier: "priority", RememberModel: true, RememberEffort: true, RememberTier: true}.taskPreferences("", a.ID, a.Model)))
 	runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
  const picker=()=>document.getElementById('task-thread-form-agent-select');
  const p=picker();
@@ -847,4 +847,65 @@ func TestTaskModelSocketDisconnectInChrome(t *testing.T) {
 	stored, err := h.taskRepo.GetByID(t.Context(), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, &a.ID, stored.AgentID)
+}
+
+func TestTaskModelPreferenceDelayedModelOnlyInChrome(t *testing.T) {
+	for _, kind := range []string{"task", "draft"} {
+		t.Run(kind, func(t *testing.T) {
+			h, e, r := setupTestHandler(t)
+			e.GET("/events/ws", h.LiveWebSocket)
+			a := createAgent(t, r, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
+			b := createAgent(t, r, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-5.5"; m.Name = "Other" })
+			task := createTask(t, h, "default", "Delayed selection", func(tk *models.Task) { tk.AgentID = &b.ID })
+			path := "/tasks/new"
+			if kind == "task" {
+				path = "/tasks/" + task.ID
+			}
+			key := a.ID + ":" + a.Model
+			opt := taskOptionKey("", key)
+			require.NoError(t, h.settingsRepo.SetMany(t.Context(), map[string]string{opt + ".effort": "medium"}))
+			runTaskModelScenario(t, e, path+"?project_id=default", `
+ const p=document.getElementById('task-thread-form-agent-select');
+ await wait(()=>p?._ovModelState && !p.disabled);await p._ovModelState.ready;
+ const value='`+a.ID+`',key='`+key+`',save=window.saveTaskModel;
+ let release,done,updated,changed;
+ window.saveTaskModel=async(cmd,...args)=>{
+   assert(cmd.model_save.remember_model && !cmd.model_save.remember_effort,'expected model-only change');
+   await new Promise(resolve=>release=resolve);await save(cmd,...args);done=true;
+ };
+ const select=value=>{window._setChatCustomSelectValue(p,value);p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}))};
+ select(value);await wait(()=>release);
+ assert(p.form.elements.reasoning_effort.value==='medium','expected initial reasoning');
+ // Another client saves new controls before the original model selection reaches the server.
+ document.addEventListener('openvibely:task-catalog',ev=>{
+   if(JSON.parse(ev.detail.options)[key]?.reasoning_effort==='high') updated=true;
+ });
+ const sock=new WebSocket('ws://'+location.host+'/events/ws');
+ sock.onmessage=ev=>{if(JSON.parse(ev.data).event==='ready') sock.send(JSON.stringify({id:'controls',op:'task_model_save',model_save:{
+   user:document.documentElement.dataset.preferenceUserId,agent_id:value,model_key:key,
+   remember_effort:true,reasoning_effort:'high',remember_tier:true,service_tier:'priority'
+ }}))};
+ await wait(()=>updated);sock.close();
+ // Check the acknowledgment itself before a later catalog could repair the cache.
+ document.addEventListener('openvibely:task-catalog',ev=>{
+   if(ev.detail.changed?.model) changed=ev.detail.changed;
+   ev.stopImmediatePropagation();
+ },true);
+ release();await wait(()=>done && changed);
+ assert(Object.keys(changed).length===1,'model update also announced control changes');
+ select('`+b.ID+`');select(value);
+ assert(p.form.elements.reasoning_effort.value==='high','model acknowledgment replaced newer reasoning');
+ assert(p.form.elements.service_tier.value==='priority','model acknowledgment replaced newer Fast mode');`)
+			if kind == "task" {
+				stored, err := h.taskRepo.TaskModelSettings(t.Context(), task.ID, "")
+				require.NoError(t, err)
+				require.Equal(t, a.ID, stored.Config.ID)
+				require.Equal(t, "medium", stored.Effort)
+			}
+			prefs, err := h.settingsRepo.GetMany(t.Context(), []string{opt + ".effort", opt + ".tier"})
+			require.NoError(t, err)
+			require.Equal(t, "high", prefs[opt+".effort"])
+			require.Equal(t, "priority", prefs[opt+".tier"])
+		})
+	}
 }

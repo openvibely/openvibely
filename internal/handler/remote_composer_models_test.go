@@ -97,7 +97,7 @@ func TestComposerDestinationModelOptions(t *testing.T) {
 	task := createTask(t, owner, project.ID, "Remote preference", backlog)
 	endpoint := "/conversation/model-settings?project_id=" + remoteid.ID(sid, project.ID) + "&task_id=" + remoteid.ID(sid, task.ID)
 	rec = httptest.NewRecorder()
-	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"agent_id": {remoteid.ID(sid, rm.ID)}, "remember_model": {"true"}, "reasoning_effort": {"high"}}))
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"agent_id": {remoteid.ID(sid, rm.ID)}, "remember_model": {"true"}, "remember_effort": {"true"}, "reasoning_effort": {"high"}}))
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 	stored, err := owner.taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, err)
