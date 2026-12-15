@@ -512,6 +512,18 @@ func TestBrowserFunctional_TaskModelPickerPersistence(t *testing.T) {
  assert(replacedButtonSend?.get('message')==='follow-up after button replacement','send survives composer button replacement');
  assert(panel.hidden,'button replacement must not open the models menu');
 
+ // A main composer upload starts while a mini send waits for preferences.
+ const onFailed=form._chatSubmissionFailed;
+ let interrupted;
+ form._chatSubmissionFailed=payload=>{interrupted=payload;};
+ trigger._ovModelState.pending=new Promise(resolve=>{releaseSettings=resolve;});
+ form._submitQuotedMessage({mini:'popup',message:'explain',attachmentSessionID:''});
+ form.dataset.destinationAttachmentsPending='true';
+ releaseSettings();await wait(40);
+ delete form.dataset.destinationAttachmentsPending;
+ form._chatSubmissionFailed=onFailed;
+ assert(interrupted?.mini==='popup'&&!form._chatNextSubmissionPayload,'interrupted mini send releases its controls');
+
  // A failed handoff must not replay its message or attachments on the next Send.
  form._chatNextSubmissionPayload=null;
  message.value='failed original';attachment.value='failed-attachment';

@@ -313,9 +313,12 @@
     document.addEventListener('pointerup', e => {
         if (!mini && e.target !== spark && e.target.closest('#task-thread-messages')) selection();
     });
-    document.addEventListener('pointerdown', e => {
+    function dismissOutside(e) {
         if (hovered && e.target !== spark && !mini?.box.contains(e.target)) close();
-    },true);
+    }
+    document.addEventListener('pointerdown', dismissOutside, true);
+    // External drags skip pointerdown. Let the drop target handle the files.
+    document.addEventListener('drop', dismissOutside, true);
     document.addEventListener('keydown', e => {
         if (e.key === 'Escape' && hovered) { close(); return; }
         if (e.altKey && e.key === 'Enter' && !mini && (selection() || hovered)) {
