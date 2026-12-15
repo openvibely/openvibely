@@ -1643,9 +1643,21 @@
     },
     // A task update already persisted this selection. Do not invoke changed(),
     // which loads preferences and writes the selection back to the server.
-    applyTaskModel(btn, value, label) {
+    applyTaskModel(btn, value, label, effort = "", tier = "") {
       const s = state(btn), form = btn.closest("form");
       if (!s || s.selectionPending || s.failedSave || form.dataset.handoffDestination === "true") return;
+      if (btn.hasAttribute('data-remember-task-model')) {
+        // A board update can arrive while a newer local edit is debouncing or saving.
+        const scope = taskChoices.get(cacheKey(modelProject(btn)));
+        const endpoint = settingsEndpoint(btn);
+        if (scope?.jobs.has(endpoint) || scope?.saving.has(endpoint)) return;
+        if (btn.dataset.savedAgent === value && btn.dataset.savedEffort === effort &&
+            btn.dataset.savedTier === tier && (current(btn)?.effectiveID || btn.dataset.currentValue) === value) return;
+        // Send recovery compares against the last persisted task, not the user's preference.
+        btn.dataset.savedAgent = value;
+        btn.dataset.savedEffort = effort;
+        btn.dataset.savedTier = tier;
+      }
       // An earlier settings response must not restore the old model.
       s.loadToken++;
       s.initialLoad = false;
@@ -1655,7 +1667,12 @@
       s.permissionError = false;
       btn.dataset.currentValue = value;
       form.querySelector('[name="agent_id"]').value = value;
-      if (current(btn)) {
+      const model = current(btn);
+      if (model) {
+        if (btn.hasAttribute('data-remember-task-model')) {
+          s.efforts[key(model)] = effort;
+          s.tiers[key(model)] = tier;
+        }
         window._setChatCustomSelectValue(btn, value);
         sync(btn);
       } else {

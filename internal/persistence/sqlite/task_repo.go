@@ -568,7 +568,7 @@ func (r *TaskRepo) ListByProjectWithSort(ctx context.Context, projectID string, 
 }
 
 func (r *TaskRepo) ListByProjectWithCategorySorts(ctx context.Context, projectID string, category string, backlogSort string, completedSort string) ([]models.Task, error) {
-	return r.listByProjectWithCategorySorts(ctx, taskSelectColumnsWithGoal, projectID, category, backlogSort, completedSort)
+	return r.readTaskRows(ctx, false, projectID, category, backlogSort, completedSort, "")
 }
 
 var boardReads atomic.Uint64
@@ -577,7 +577,7 @@ var boardReads atomic.Uint64
 // Kanban cards while projecting Prompt to a bounded Unicode-safe preview.
 func (r *TaskRepo) ListBoardByProjectWithCategorySorts(ctx context.Context, projectID string, category string, backlogSort string, completedSort string) ([]models.Task, error) {
 	revision := boardReads.Add(1)
-	tasks, err := r.listByProjectWithCategorySorts(ctx, taskBoardSelectColumnsWithGoal, projectID, category, backlogSort, completedSort)
+	tasks, err := r.readTaskRows(ctx, true, projectID, category, backlogSort, completedSort, "")
 	for i := range tasks {
 		tasks[i].BoardRevision = revision
 	}
@@ -629,26 +629,31 @@ func (r *TaskRepo) GetBoardTaskForProject(ctx context.Context, projectID, taskID
 		return nil, fmt.Errorf("board read requires a task and its owning project")
 	}
 	revision := boardReads.Add(1)
-	rows, err := r.readTaskRows(ctx, taskBoardSelectColumnsWithGoal, projectID, "", "", "", taskID)
+	rows, err := r.readTaskRows(ctx, true, projectID, "", "", "", taskID)
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
 	rows[0].BoardRevision = revision
 	return &rows[0], nil
 }
-func (r *TaskRepo) listByProjectWithCategorySorts(ctx context.Context, selectColumns string, projectID string, category string, backlogSort string, completedSort string) ([]models.Task, error) {
-	return r.readTaskRows(ctx, selectColumns, projectID, category, backlogSort, completedSort, "")
-}
-func (r *TaskRepo) readTaskRows(ctx context.Context, selectColumns, projectID, category, backlogSort, completedSort, taskID string) ([]models.Task, error) {
-	query := `SELECT ` + selectColumns + `
-				 FROM tasks t WHERE t.project_id = ?`
+
+func (r *TaskRepo) readTaskRows(ctx context.Context, board bool, projectID, category, backlogSort, completedSort, taskID string) ([]models.Task, error) {
+	// Read the assigned model's controls in the same snapshot as the task.
+	// Non-board lists don't need the model joins.
+	base := `SELECT ` + taskSelectColumnsWithGoal + `, '', '' FROM tasks t`
+	if board {
+		base = `SELECT ` + taskBoardSelectColumnsWithGoal + `,
+			COALESCE(own.effort,inherited.effort,''), COALESCE(own.service_tier,inherited.service_tier,'')
+			FROM tasks t LEFT JOIN agent_configs a ON a.id=t.agent_id` + taskOverrideJoins
+	}
+	query := base + ` WHERE t.project_id = ?`
 	args := []any{projectID}
 	if models.IsAggregateProject(projectID) && category != string(models.CategoryChat) {
-		query = `SELECT ` + selectColumns + ` FROM tasks t WHERE t.category NOT IN ('chat','page_chat') AND ` + aggregateProjectPredicate(ctx, "t.project_id", projectID, false)
+		query = base + ` WHERE t.category NOT IN ('chat','page_chat') AND ` + aggregateProjectPredicate(ctx, "t.project_id", projectID, false)
 		args = nil
 	}
 	if category != "" {
-		query += ` AND category = ?`
+		query += ` AND t.category = ?`
 		args = append(args, category)
 	}
 
@@ -658,7 +663,7 @@ func (r *TaskRepo) readTaskRows(ctx context.Context, selectColumns, projectID, c
 		args = append(args, taskID)
 	}
 	// Fetch in stable default order and apply category-specific sorts in memory.
-	query += ` ORDER BY display_order ASC, created_at ASC`
+	query += ` ORDER BY t.display_order ASC, t.created_at ASC`
 
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -670,7 +675,7 @@ func (r *TaskRepo) readTaskRows(ctx context.Context, selectColumns, projectID, c
 	for rows.Next() {
 		var t models.Task
 		if err := rows.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Category,
-			&t.Priority, &t.Status, &t.Prompt, &t.AgentID, &t.AgentDefinitionID, &t.Tag, &t.DisplayOrder, &t.ParentTaskID, &t.ChainConfig, &t.SwarmRole, &t.SwarmStatus, &t.SwarmConfig, &t.SwarmSequence, &t.WorktreePath, &t.WorktreeBranch, &t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.MergeTargetBranch, &t.MergeStatus, &t.BaseBranch, &t.BaseCommitSHA, &t.LineageDepth, &t.CreatedVia, &t.TelegramChatID, &t.HasGoal, &t.GoalMet, &t.HasOpenPullRequest, &t.AutomationCapacityQueued, &t.WorkerCapacityQueued, &t.BoardExecutionID, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt); err != nil {
+			&t.Priority, &t.Status, &t.Prompt, &t.AgentID, &t.AgentDefinitionID, &t.Tag, &t.DisplayOrder, &t.ParentTaskID, &t.ChainConfig, &t.SwarmRole, &t.SwarmStatus, &t.SwarmConfig, &t.SwarmSequence, &t.WorktreePath, &t.WorktreeBranch, &t.AutoMerge, &t.AutoMergeOnGoalAchieved, &t.MergeTargetBranch, &t.MergeStatus, &t.BaseBranch, &t.BaseCommitSHA, &t.LineageDepth, &t.CreatedVia, &t.TelegramChatID, &t.HasGoal, &t.GoalMet, &t.HasOpenPullRequest, &t.AutomationCapacityQueued, &t.WorkerCapacityQueued, &t.BoardExecutionID, &t.CreatedAt, &t.UpdatedAt, &t.CompletedAt, &t.BoardModelEffort, &t.BoardModelTier); err != nil {
 			return nil, fmt.Errorf("scanning task: %w", err)
 		}
 		tasks = append(tasks, t)
