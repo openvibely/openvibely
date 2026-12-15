@@ -481,7 +481,10 @@
     spark.onpointerdown = e => e.preventDefault();
     spark.onclick = () => mini ? close() : openMini();
     function finishMini(id,success) {
-        if (mini?.id !== id) return;
+        if (mini?.id !== id) {
+            if (!success) window.showToast?.('Could not send the quoted message. Please try again.', 'error');
+            return;
+        }
         if (success) return close();
         syncMini(mini,false);
         mini.status.textContent = 'Could not send. Try again.';
@@ -540,22 +543,11 @@
                 edit(s,{add,files:batch});
                 close();
             } else {
-                if (batch.length && !m.upload) {
-                    const body = new FormData();
-                    batch.forEach(file => body.append('files',file));
-                    body.append('upload_id',uid());
-                    const url = '/chat/attachments?project_id=' + encodeURIComponent(s.project);
-                    const upload = await window.openVibelyHTTP(url,{method:'POST',body,read:r=>r.json()});
-                    if (files.files.length !== batch.length || batch.some((file,i) => files.files[i] !== file)) {
-                        syncMini(m,false);
-                        return;
-                    }
-                    m.upload = upload;
-                }
-                if (m !== mini || !form.isConnected) return;
-                const accepted = form._submitQuotedMessage({mini:m.id, message:quote(m.text,[prompts[label],note].filter(Boolean).join('\n')),composerText:null,
-                    attachmentSessionID:m.upload?.session_id || '',pastedTextSnapshot:[]});
-                if (accepted === false) syncMini(m,false);
+                // Retries reuse this upload only until the file selection changes.
+                if (batch.length && !m.upload) m.upload = {id:uid(), projectID:s.project, files:batch};
+                const accepted = await form._submitQuotedMessage({mini:m.id, message:quote(m.text,[prompts[label],note].filter(Boolean).join('\n')),composerText:null,
+                    attachmentSessionID:'',pastedTextSnapshot:[]},m.upload);
+                if (!accepted) finishMini(m.id,false);
             }
         } catch { finishMini(m.id,false); }
     }
