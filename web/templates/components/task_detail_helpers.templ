@@ -16,6 +16,16 @@ func derefString(v *string) string {
 	return *v
 }
 
+func TaskThreadRevision(task *models.Task, executions []models.Execution) string {
+    return ChatTranscriptRevision(executions, nil, fmt.Sprintf("%s|%s|%s|%s", task.Status, task.Category, derefString(task.AgentID), derefString(task.AgentDefinitionID)))
+}
+
+// The action is swapped out of band even if the send response already appended the pair.
+templ TaskExecutionStart(task *models.Task, executions []models.Execution, index int, earlier bool, attachments map[string][]models.ChatAttachment) {
+    @ChatExecutionPair(executions[index], task, executions, index, earlier, attachments, "task-thread-messages", "task-thread-view", task.ProjectID)
+    @ChatComposerActionButtonOOB("task-thread-form-primary-action", threadStopEndpoint(ctx, task), TaskThreadHasActiveComposerStopState(task, executions), taskThreadActiveTurnID(executions))
+}
+
 func TaskThreadHasActiveComposerStopState(task *models.Task, executions []models.Execution) bool {
 	if task != nil && (task.Status == models.StatusRunning || task.Status == models.StatusQueued || (task.Status == models.StatusPending && task.Category == models.CategoryActive)) {
 		return true
@@ -171,7 +181,7 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 		data-task-category={ string(task.Category) }
 		data-task-agent={ derefString(task.AgentID) }
         data-task-agent-definition={ derefString(task.AgentDefinitionID) }
-		data-thread-revision={ ChatTranscriptRevision(executions, nil, fmt.Sprintf("%s|%s|%s|%s", task.Status, task.Category, derefString(task.AgentID), derefString(task.AgentDefinitionID))) }
+		data-thread-revision={ TaskThreadRevision(task, executions) }
 	>
 		<!-- Chat messages area — matches /chat layout (min/max height, padding, spacing) -->
 		<div class="relative flex-1 min-h-0 min-w-0">
@@ -379,6 +389,39 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 					).filter(function(id) { return id !== ''; }).join(',');
 				};
 
+                // Match the server’s FNV-1a hash for locally streamed UTF-8 text.
+                function taskOutputHash(text) {
+                    var hash = 14695981039346656037n;
+                    for (var byte of new TextEncoder().encode(text)) {
+                        hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 1099511628211n);
+                    }
+                    return hash.toString(16);
+                }
+                window.applyTaskTranscriptState = function(view, state, expectedID) {
+                    if (!state || view.dataset.taskAgent !== (state.model || '') ||
+                        view.dataset.taskAgentDefinition !== (state.agent || '') || view.dataset.taskCategory !== state.category) return false;
+                    var pairs = view.querySelectorAll('#task-thread-messages > [data-execution-pair]');
+                    // Extra pairs are allowed only when earlier history was loaded locally.
+                    var offset = pairs.length - state.pairs.length;
+                    if (offset < 0 || (offset && !state.earlier)) return false;
+                    for (var i = 0; i < state.pairs.length; i++) {
+                        var pair = pairs[offset + i];
+                        if (pair.dataset.executionRevision === state.pairs[i]) continue;
+                        if (pair.dataset.execId !== expectedID || pair.dataset.execStatus !== state.expectedStatus) return false;
+                        // A locally streamed pair has no new server revision until its output matches.
+                        if (!state.outputHash || taskOutputHash(pair.querySelector('[data-raw-content]')?.dataset.rawContent || '') !== state.outputHash) return false;
+                        if (state.expectedStatus === 'failed') {
+                            var error = pair.querySelector('[data-terminal-error]')?.textContent || '';
+                            if ((error ? taskOutputHash(error) : '') !== (state.errorHash || '')) return false;
+                        }
+                    }
+                    state.pairs.forEach((revision, index) => pairs[offset + index].dataset.executionRevision = revision);
+                    view.dataset.threadRevision = state.revision;
+                    view.dataset.taskStatus = state.status;
+                    view.dataset.taskActive = String(['queued','running'].includes(state.status) || (state.status === 'pending' && state.category === 'active'));
+                    return true;
+                };
+
 				window.syncTaskThreadTranscriptRevision = function(expectedExecID) {
 					var view = document.getElementById('task-thread-view');
 					var taskID = view ? (view.getAttribute('data-task-id') || '') : '';
@@ -392,25 +435,32 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 					var projectID = (detail && detail.dataset.projectId) || '';
 					if (projectID) url += '&project_id=' + encodeURIComponent(projectID);
 					view.dataset.revisionSyncPending = 'true';
-					var snapshot = window.taskThreadSnapshot(view, 'thread', {limit:Number(limit)});
-                    var content = snapshot ? snapshot.then(data => data.html) : fetch(url, {headers: {'HX-Request': 'true'}}).then(function(response) {
+					var snapshot = window.taskThreadSnapshot(view, 'revision', {limit:Number(limit), exec_id:expectedExecID});
+                    var content = snapshot || fetch(url, {headers: {'HX-Request': 'true'}}).then(function(response) {
 						if (!response.ok) throw new Error('HTTP ' + response.status);
 						return response.text();
                     });
-                    return content.then(function(html) {
+                    return content.then(function(response) {
 						if (generation !== window._taskThreadRevisionSyncGeneration || !view.isConnected) return false;
 						var currentView = document.getElementById('task-thread-view');
 						if (currentView !== view || currentView.getAttribute('data-task-id') !== taskID) return false;
-						var detached = document.createElement('template');
-						detached.innerHTML = html;
-						var nextView = detached.content.querySelector('#task-thread-view');
-						if (!nextView || currentView.dataset.taskAgentDefinition !== nextView.dataset.taskAgentDefinition || currentView.getAttribute('data-task-agent') !== nextView.getAttribute('data-task-agent')) return false;
-						if (!window.chatTranscriptSnapshotMatches || !window.chatTranscriptSnapshotMatches(currentView, nextView, 'task-thread-messages', expectedExecID || '')) return false;
-						window.applyChatTranscriptSnapshotRevision(currentView, nextView, 'task-thread-messages', 'data-thread-revision');
-						['data-task-active', 'data-task-status', 'data-task-category'].forEach(function(attribute) {
-							currentView.setAttribute(attribute, nextView.getAttribute(attribute) || '');
-						});
-						var catchupTimers = window._taskThreadReconnectCatchupTimers || {};
+                        if (snapshot) {
+                            if (!window.applyTaskTranscriptState(view, response.state, expectedExecID)) {
+                                window.reconcileTaskThreadState(taskID);
+                                return false;
+                            }
+                        } else {
+                            var detached = document.createElement('template');
+                            detached.innerHTML = response;
+                            var nextView = detached.content.querySelector('#task-thread-view');
+                            if (!nextView || currentView.dataset.taskAgentDefinition !== nextView.dataset.taskAgentDefinition || currentView.getAttribute('data-task-agent') !== nextView.getAttribute('data-task-agent')) return false;
+                            if (!window.chatTranscriptSnapshotMatches || !window.chatTranscriptSnapshotMatches(currentView, nextView, 'task-thread-messages', expectedExecID || '')) return false;
+                            window.applyChatTranscriptSnapshotRevision(currentView, nextView, 'task-thread-messages', 'data-thread-revision');
+                            ['data-task-active', 'data-task-status', 'data-task-category'].forEach(function(attribute) {
+                                currentView.setAttribute(attribute, nextView.getAttribute(attribute) || '');
+                            });
+                        }
+                        var catchupTimers = window._taskThreadReconnectCatchupTimers || {};
 						if (catchupTimers[taskID]) {
 							clearTimeout(catchupTimers[taskID]);
 							delete catchupTimers[taskID];
@@ -1236,7 +1286,10 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								rememberPendingExecutionEvent(data);
 								return;
 							}
-							if (document.querySelector('[data-exec-id="' + data.exec_id + '"]')) {
+							var owner = currentTaskThreadView();
+                            var existing = document.querySelector('[data-exec-id="' + data.exec_id + '"]');
+                            if (existing && owner._startedExecution === data.exec_id) return;
+                            if (existing && (!window.openVibelyLive?.taskSnapshot || owner.dataset.threadProjectId)) {
 								delete pendingFragmentExecs[data.exec_id];
 								if (window._initThreadStreaming) window._initThreadStreaming();
 								refreshThreadComposerAction();
@@ -1248,29 +1301,43 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							if (typeof htmx === 'undefined') return;
 							if (pendingFragmentExecs[data.exec_id] && attempt === 0) return;
 							pendingFragmentExecs[data.exec_id] = true;
-							var snapshot = window.taskThreadSnapshot(currentTaskThreadView(), 'execution', {exec_id:data.exec_id});
+							var snapshot = window.taskThreadSnapshot(owner, 'execution', {exec_id:data.exec_id, limit:Number(messages.dataset?.windowLimit || 30)});
+                            if (snapshot) {
+                                owner._pendingStart = snapshot;
+                                // A revision lookup from the previous run cannot describe this start.
+                                window._taskThreadRevisionSyncGeneration = (window._taskThreadRevisionSyncGeneration || 0) + 1;
+                                delete owner.dataset.revisionSyncPending;
+                            }
                             var fragment = snapshot ? snapshot.then(function(result) {
-                                if (messages.isConnected) window.applyTaskThreadSnapshot(messages, result.html, 'beforeend');
+                                if (!messages.isConnected || owner._pendingStart !== snapshot) return false;
+                                delete owner._pendingStart;
+                                owner._startedExecution = data.exec_id;
+                                window.applyTaskThreadSnapshot(messages, result.html, 'beforeend');
+                                if (!window.applyTaskTranscriptState(owner, result.state, data.exec_id)) window.reconcileTaskThreadState(taskId);
                             }) : htmx.ajax('GET', window.taskThreadURL(taskId, '/executions/' + encodeURIComponent(data.exec_id) + '/fragment'), {
 								target: '#task-thread-messages',
 								swap: 'beforeend'
                             });
-                            fragment.then(function() {
+                            fragment.then(function(applied) {
 								delete pendingFragmentExecs[data.exec_id];
+                                if (applied === false) return;
 								if (!currentTaskThreadView() || !messages.isConnected) return;
 								var view = currentTaskThreadView();
-								if (view) view.setAttribute('data-task-active', 'true');
-								if (window._initThreadStreaming) window._initThreadStreaming();
-								refreshThreadComposerAction();
-								if (window.syncTaskThreadTranscriptRevision) window.syncTaskThreadTranscriptRevision(data.exec_id);
-								if (window.htmx) htmx.process(messages);
+								if (!snapshot) {
+                                    if (view) view.setAttribute('data-task-active', 'true');
+                                    refreshThreadComposerAction();
+                                    if (window.syncTaskThreadTranscriptRevision) window.syncTaskThreadTranscriptRevision(data.exec_id);
+                                }
+                                if (window._initThreadStreaming) window._initThreadStreaming();
+                                if (window.htmx) htmx.process(messages);
 								var tracker = window._taskThreadPageTracker;
 								if (window.chatAutoScroll && (!tracker || tracker.shouldAutoScroll())) {
 									window.chatAutoScroll.scrollToBottom(messages, true);
 								}
 							}).catch(function() {
 								delete pendingFragmentExecs[data.exec_id];
-								// Only the HTTP fallback needs its own retry loop.
+								if (snapshot && owner._pendingStart === snapshot) delete owner._pendingStart;
+                                // Only the HTTP fallback needs its own retry loop.
 								if (!snapshot && messages.isConnected && attempt < 5) {
 									setTimeout(function() { ensureStreamingFragment(data, attempt + 1); }, 150 * (attempt + 1));
 								}
@@ -1295,7 +1362,11 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							return;
 						}
 						if (data.type === 'task_status_changed' || data.type === 'task_category_changed') {
-						refreshPendingInputsIfVisible();
+                        if (data.type === 'task_status_changed' && ['completed','failed','cancelled'].includes(data.status)) {
+                            var owner = currentTaskThreadView();
+                            if (owner) delete owner._pendingStart;
+                        }
+                        refreshPendingInputsIfVisible();
 						return;
 					}
 							var workerReady = data.type === 'task_thread_execution_running';

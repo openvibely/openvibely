@@ -3,6 +3,8 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
+	"hash/fnv"
 	"strings"
 	"time"
 
@@ -80,8 +82,28 @@ func (h *Handler) streamTaskTiming(ctx context.Context, cmd liveCommand, send fu
 }
 
 type taskSnapshot struct {
-	HTML   string `json:"html"`
-	TurnID string `json:"turnID,omitempty"`
+	HTML   string               `json:"html,omitempty"`
+	TurnID string               `json:"turnID,omitempty"`
+	State  *taskTranscriptState `json:"state,omitempty"`
+}
+
+type taskTranscriptState struct {
+	Earlier        bool                   `json:"earlier"`
+	Revision       string                 `json:"revision"`
+	Status         models.TaskStatus      `json:"status"`
+	Category       models.TaskCategory    `json:"category"`
+	Model          *string                `json:"model"`
+	Agent          *string                `json:"agent"`
+	Pairs          []string               `json:"pairs"`
+	ExpectedStatus models.ExecutionStatus `json:"expectedStatus,omitempty"`
+	OutputHash     string                 `json:"outputHash,omitempty"`
+	ErrorHash      string                 `json:"errorHash,omitempty"`
+}
+
+func transcriptHash(text string) string {
+	hash := fnv.New64a()
+	hash.Write([]byte(text))
+	return fmt.Sprintf("%x", hash.Sum64())
 }
 
 // The project feed already carries inspector fields. Only request missing
@@ -123,7 +145,7 @@ func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 	}
 	var component templ.Component
 	switch cmd.Mode {
-	case "thread":
+	case "thread", "execution", "revision":
 		limit := cmd.Limit
 		if limit < 1 || limit > taskThreadWindowLimitMax {
 			limit = taskThreadWindowLimitDefault
@@ -132,7 +154,48 @@ func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 		if err != nil {
 			return result, err
 		}
-		component = h.taskThreadComponent(ctx, task, executions, earlier, limit, threadRenderOptions{snapshot: true, keepComposer: true, preserved: cmd.Preserved})
+		if cmd.Mode == "thread" {
+			component = h.taskThreadComponent(ctx, task, executions, earlier, limit, threadRenderOptions{snapshot: true, keepComposer: true, preserved: cmd.Preserved})
+			break
+		}
+		if task.AgentID == nil {
+			agents, err := h.llmConfigRepo.ListPickerOptions(ctx)
+			if err != nil {
+				return result, err
+			}
+			task = h.taskThreadRenderTaskWithEffectiveAgent(ctx, task, agents)
+		}
+		state := &taskTranscriptState{
+			Revision: components.TaskThreadRevision(task, executions),
+			Status:   task.Status, Category: task.Category, Earlier: earlier,
+			Model: task.AgentID, Agent: task.AgentDefinitionID,
+			Pairs: make([]string, len(executions)),
+		}
+		result.State = state
+		index := -1
+		for i, exec := range executions {
+			state.Pairs[i] = components.ChatExecutionRevision(exec)
+			if exec.ID == cmd.ExecID {
+				index = i
+			}
+		}
+		if index < 0 {
+			if cmd.Mode == "revision" {
+				return result, nil
+			}
+			return taskSnapshot{}, errors.New("execution outside task window")
+		}
+		exec := executions[index]
+		state.ExpectedStatus = exec.Status
+		state.OutputHash = transcriptHash(exec.Output)
+		if cmd.Mode == "revision" {
+			if exec.Status == models.ExecFailed && exec.ErrorMessage != "" {
+				state.ErrorHash = transcriptHash("Error: " + exec.ErrorMessage)
+			}
+			return result, nil
+		}
+		attachments := h.loadMessageAttachmentsForTask(ctx, task, []models.Execution{exec}, "TaskExecutionStart")
+		component = components.TaskExecutionStart(task, executions, index, earlier, attachments)
 	case "queue":
 		if h.threadInputRepo == nil {
 			return result, errors.New("queue unavailable")
@@ -149,8 +212,6 @@ func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 			result.TurnID = active.ID
 		}
 		component = components.ChatComposerQueuedInputRowsForTask(inputs, components.TaskQueuedSteerEndpoint, cmd.TaskID)
-	case "execution":
-		component, err = h.taskExecutionFragmentComponent(ctx, task, cmd.ExecID)
 	case "composer":
 		component, err = h.taskThreadComposerActionComponent(ctx, task)
 	default:

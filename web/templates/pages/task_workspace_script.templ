@@ -530,11 +530,19 @@ templ TaskWorkspaceScript() {
             }
             updateClock();
         });
-        function refreshThread() {
+        var needsThread, pendingStatus;
+        function refreshThread(status) {
+            if (!status) needsThread = true;
+            else pendingStatus = status;
             if (!taskID || !root.isConnected || refreshTimer) return;
             refreshTimer = setTimeout(function() {
                 refreshTimer = null;
-                if (root.isConnected) window.reconcileTaskThreadState?.(taskID);
+                var view = root.querySelector('#task-thread-view');
+                // Keep terminal, metadata and recovery refreshes independent of a pending start.
+                var covered = !needsThread && view && ['running','queued'].includes(pendingStatus) &&
+                    (view._pendingStart || view.dataset.taskStatus === pendingStatus);
+                needsThread = false;
+                if (!covered && root.isConnected) window.reconcileTaskThreadState?.(taskID);
             }, 60);
         }
         var previousTask;
@@ -543,12 +551,13 @@ templ TaskWorkspaceScript() {
             previousTask = task;
             var view = root.querySelector('#task-thread-view');
             var metrics = root.querySelector('#task-detail-metrics');
-            var changed = previous ? ['status','category','model_id','agent_id'].some(key => previous[key] !== task[key]) :
-                view && (view.dataset.taskStatus !== task.status || view.dataset.taskCategory !== task.category ||
+            var changed = previous ? ['category','model_id','agent_id'].some(key => previous[key] !== task[key]) :
+                view && (view.dataset.taskCategory !== task.category ||
                     (metrics && (metrics.querySelector('[data-detail-property="agent_id"]')?.dataset.value !== (task.model_id || '') ||
                     metrics.querySelector('[data-detail-property="agent_definition_id"]')?.dataset.value !== (task.agent_id || ''))));
             root.dispatchEvent(new CustomEvent('task-inspector-changed', {detail:task}));
             if (changed) refreshThread();
+            else if ((previous ? previous.status : view?.dataset.taskStatus) !== task.status) refreshThread(task.status);
             root.dispatchEvent(new CustomEvent('task-live-status', {detail:{type:'task_status_changed',task_id:taskID,status:task.status}}));
         }
         function applyLiveTask(task, merges) {
@@ -571,7 +580,8 @@ templ TaskWorkspaceScript() {
             var data = event.detail || {};
             if (data.task_id !== taskID) return;
             if (!window.openVibelyTasks?.enabled || data.type === 'task_files_changed') invalidation(event);
-            if (data.type === 'task_status_changed' || data.type === 'task_category_changed') refreshThread();
+            if (data.type === 'task_status_changed') refreshThread(data.status);
+            if (data.type === 'task_category_changed') refreshThread();
         });
         on(window, 'sse-live-connected', scheduleSummary);
 		on(document, 'htmx:afterSettle', function(event) {
