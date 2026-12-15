@@ -588,7 +588,6 @@
     const s = state(btn);
     const saved = s.pending;
     if (job) {
-      job.user ??= preferenceUser();
       job.confirmed ??= {
         previous_agent_id: btn.dataset.savedAgent || 'auto',
         previous_effort: btn.dataset.savedEffort || '',
@@ -633,18 +632,6 @@
       },
     );
     return s.pending;
-  }
-  function retryTaskSave(btn) {
-    const s = state(btn), job = s.failedJob;
-    const body = new URLSearchParams(job.body);
-    for (const [name, value] of Object.entries(job.confirmed)) body.set(name, value);
-    const scope = taskScope(modelProject(btn));
-    // Retry the original request without registering another manual choice.
-    s.pending = scope.tail.then(() => writeSettings(job.endpoint, {
-      headers: {'X-Preference-User-ID': job.user}, body, keepalive: true,
-    }, 'Could not save model settings. Try again.'));
-    scope.tail = s.pending.catch(() => {});
-    return observeSave(btn, job, body);
   }
   async function load(btn, initial = false) {
     const s = state(btn),
@@ -1138,7 +1125,7 @@
         (Number(slider.value) / Math.max(1, levels.length - 1)) * 100 + "%",
       );
     updateTrack();
-    slider.disabled = s.loading || !!inlineSettingsError(s);
+    slider.disabled = s.loading || (!s.failedSave && !!inlineSettingsError(s));
     slider.setAttribute("aria-label", "Reasoning effort");
     slider.setAttribute(
       "aria-valuetext",
@@ -1188,7 +1175,7 @@
     const reset = el("button", "ov-mp-reset", "Use default");
     reset.type = "button";
     reset.hidden = !override;
-    reset.disabled = s.loading || !!inlineSettingsError(s);
+    reset.disabled = s.loading || (!s.failedSave && !!inlineSettingsError(s));
     reset.onclick = () => {
       delete s.tiers[key(m)];
       save(active, 'tier');
@@ -1202,7 +1189,7 @@
       "aria-checked",
       String((override || m.defaultTier) === "priority"),
     );
-    toggle.disabled = s.loading || !!inlineSettingsError(s);
+    toggle.disabled = s.loading || (!s.failedSave && !!inlineSettingsError(s));
     toggle.onclick = () => {
       s.tiers[key(m)] =
         (override || m.defaultTier) === "priority" ? "default" : "priority";
@@ -1567,12 +1554,9 @@
     search.focus({ preventScroll: true });
     observeOwner();
     const s = state(btn);
-    if (s.error) {
-      s.ready = s.failedSave
-        ? (s.failedJob ? retryTaskSave(btn) : save(btn)).catch(() => {})
-        : s.selectionPending
-          ? loadSelection(btn)
-          : load(btn);
+    // Keep failed writes for Send recovery. Opening the menu only retries failed reads.
+    if (s.error && !s.failedSave) {
+      s.ready = s.selectionPending ? loadSelection(btn) : load(btn);
     }
   }
   window.ovModelPicker = {

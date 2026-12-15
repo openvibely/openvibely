@@ -47,8 +47,7 @@ func (r *TaskRepo) SaveTaskModel(ctx context.Context, taskID string, agent *mode
 				}
 				return persistence.ErrTaskModelConflict
 			}
-			// Opening a picker may retry a first save, but never replace a preference
-			// that has since been saved by this or another window.
+			// Recovery may fill a missing preference but must preserve existing choices.
 			for key, value := range preferences {
 				if _, err := tx.ExecContext(ctx, `INSERT INTO user_preferences(user_id,key,value) VALUES(?,?,?) ON CONFLICT(user_id,key) DO NOTHING`, persistence.PreferenceUser(ctx), key, value); err != nil {
 					return err
