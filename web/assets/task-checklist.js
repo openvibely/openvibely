@@ -509,16 +509,6 @@
         }
         return bytes > limit;
     }
-    function exceededLimit(file) {
-        const mib = 1024 * 1024;
-        if (/\.(png|jpe?g|gif|webp)$/i.test(file.name)) return file.size > 10*mib && '10 MiB';
-        if (/\.(mp4|m4v|mov|webm|ogv)$/i.test(file.name)) return file.size > 200*mib && '200 MiB';
-        if (file.size > 25*mib) return '25 MiB';
-        // The server also detects text in files without a known text type.
-        if (file.type.startsWith('text/') || /\.(txt|md|csv|json|log|yaml|yml|xml)$/i.test(file.name)) {
-            return file.size > 256*1024 && '256 KiB';
-        }
-    }
     async function perform(m,label) {
         const {store:s, form, input, files} = m;
         const save = label === 'Add to checklist';
@@ -527,23 +517,16 @@
         if (!m.items.length || !form.isConnected) return close();
         if (form.dataset.destinationOffline === 'true') { m.status.textContent = 'Server unavailable'; return; }
         if (m.busy || (!save && form._composerSendBlocked())) return;
+        const batch = [...files.files];
+        if (batch.length && !form._validateConversationFiles(batch, 0, save ? m.status : null)) return;
         syncMini(m,true);
         try {
-            const batch = [...files.files];
             if (save) {
                 const names = batch.map(file => file.name);
-                if (names.length > 3 || new Set(names).size !== names.length || names.some(name => new Blob([name]).size > 240)) {
+                if (new Set(names).size !== names.length || names.some(name => new Blob([name]).size > 240)) {
                     m.status.textContent = 'Choose up to three files with distinct names under 241 bytes.';
                     syncMini(m,false);
                     return;
-                }
-                for (const file of batch) {
-                    const limit = exceededLimit(file);
-                    if (limit) {
-                        m.status.textContent = `File exceeds ${limit} limit: ${file.name}`;
-                        syncMini(m,false);
-                        return;
-                    }
                 }
                 const group = batch.length ? uid() : undefined;
                 const add = m.items.map(i => ({...i,note,attachments:names,file_group:group}));
