@@ -317,10 +317,17 @@ func TestTaskChecklistFilesOnlyPublishedOnSend(t *testing.T) {
 	require.NoError(t, bindPendingProject(draft, project.ID))
 	draftDir := filepath.Join(uploadsDir, "chat", "pending", draft)
 	require.NoError(t, os.MkdirAll(draftDir, 0700))
-	require.NoError(t, os.WriteFile(filepath.Join(draftDir, "draft.txt"), []byte("draft"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(draftDir, "Login.txt"), []byte("draft"), 0600))
+	// Case-insensitive volumes need a suffix to preserve both attachments.
+	checklistName := file.Name
+	if _, err := os.Stat(filepath.Join(draftDir, file.Name)); err == nil {
+		checklistName = "login-1.txt"
+	} else {
+		require.True(t, os.IsNotExist(err), err)
+	}
 	_, err = actThreadSend(h, ctx, threadSendArgs{TaskRef: ref, Message: "look", AgentID: "unavailable", ManagedModelSelection: true, SessionID: draft, Checklist: checklistSendFiles{Item: item.ID, Group: group}})
 	require.Error(t, err)
-	require.FileExists(t, filepath.Join(draftDir, "draft.txt"))
+	require.FileExists(t, filepath.Join(draftDir, "Login.txt"))
 	require.FileExists(t, filepath.Join(dir, "0"))
 	files, err = h.attachmentRepo.ListByTask(ctx, task.ID)
 	require.NoError(t, err)
@@ -338,7 +345,7 @@ func TestTaskChecklistFilesOnlyPublishedOnSend(t *testing.T) {
 	for _, att := range files {
 		data, err := os.ReadFile(att.FilePath)
 		require.NoError(t, err)
-		require.Equal(t, map[string]string{"login.txt": "private", "draft.txt": "draft"}[att.FileName], string(data))
+		require.Equal(t, map[string]string{checklistName: "private", "Login.txt": "draft"}[att.FileName], string(data))
 	}
 }
 
