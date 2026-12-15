@@ -19,9 +19,17 @@ import (
 
 func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
-	for _, path := range []string{"/chat", "/plugin-pages/example", "/tasks/page-task"} {
+	for _, tc := range []struct{ path, historyStart string }{
+		{"/chat", ""}, {"/plugin-pages/example", ""}, {"/tasks/page-task", ""},
+		{"/chat", "plain"}, {"/chat", "attachment"}, {"/plugin-pages/example", "plain"}, {"/tasks/page-task", "plain"},
+	} {
+		path := tc.path
+		name := path[1:]
+		if tc.historyStart != "" {
+			name += "-history-" + tc.historyStart
+		}
 		page, thread := path == "/plugin-pages/example", path != "/chat"
-		t.Run(path[1:], func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			project := models.Project{ID: "chat-project", Name: "Chat test"}
 			task := &models.Task{ID: "page-task", ProjectID: project.ID, Category: models.CategoryPageChat, Status: models.StatusCompleted}
 			if thread && !page {
@@ -168,6 +176,44 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 				b.waitFor("preserved composer", `String(savedDraft.isConnected && savedDraft.value==='retain me' && !!document.querySelector('#chat-form-primary-action,#task-thread-form-primary-action'))`, "true")
 				if threads.Load() != 1 || queues.Load() == 0 || (!thread && (questions.Load() == 0 || actions.Load() != 1)) {
 					t.Errorf("thread %d queue %d questions %d composer %d", threads.Load(), queues.Load(), questions.Load(), actions.Load())
+				}
+				if page && tc.historyStart != "" {
+					b.evaluate(`document.querySelector('[data-page-chat-toggle]').click();'ok'`)
+					b.waitFor("visible side chat", `String(document.querySelector('#task-thread-messages').clientHeight>0)`, "true")
+				}
+				if tc.historyStart != "" {
+					// Hold the real bundled response until prompt navigation has replaced the visible rows.
+					b.evaluate(`window.viewport=document.querySelector('#chat-messages,#task-thread-messages');
+                        const live=window.openVibelyLive, snapshot=live.taskSnapshot, navigate=live.promptNavigation;
+                        live.promptNavigation=(scope,mode,...rest)=>mode==='window' ? Promise.resolve({
+                            items:[{id:'past'}],has_newer:true,
+                            html:'<div id="past" data-execution-pair="true" data-exec-id="past" style="height:2400px">Past</div>'
+                        }) : navigate(scope,mode,...rest);
+                        live.taskSnapshot=async (...args)=>{
+                            const data=await snapshot(...args);
+                            if(args[1]==='execution'||args[1]==='thread') await new Promise(resolve=>window.releaseStart=resolve);
+                            return data;
+                        }; 'ready'`)
+					beforeActions, beforeRevisions, beforeThreads := actions.Load(), revisions.Load(), threads.Load()
+					started.Store(true)
+					switch {
+					case thread:
+						events <- `{"type":"task_thread_execution_started","project_id":"chat-project","task_id":"page-task","exec_id":"new-turn"}`
+					case tc.historyStart == "attachment":
+						events <- `{"type":"chat_new_message","project_id":"chat-project","exec_id":"new-turn","has_attachments":true}`
+					default:
+						events <- `{"type":"chat_new_message","project_id":"chat-project","exec_id":"new-turn","message":"Live followup"}`
+					}
+					b.waitFor("held start", `String(!!window.releaseStart)`, "true")
+					b.evaluateAwait(`window.createPromptHistory(viewport,()=>{}).open('past').then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>{viewport.scrollTop=80;resolve('done')}))))`)
+					b.waitFor("opened history", `String(!!document.querySelector('[data-prompt-history] #past') && viewport.scrollTop===80)`, "true")
+					b.evaluate(`window.releaseStart();'ok'`)
+					b.waitForTimeout("bundled Stop in history", `String(!!document.querySelector('[data-active-turn-id="new-turn"][data-composer-running="true"]'))`, "true", 3*time.Second)
+					b.waitFor("history preserved", `String(viewport.isConnected && viewport.scrollTop===80 && viewport.querySelector('#past') && !viewport.querySelector('#chat-execution-new-turn') && savedDraft.isConnected && savedDraft.value==='retain me')`, "true")
+					if starts.Load()+threads.Load()-beforeThreads != 1 || actions.Load() != beforeActions || revisions.Load() != beforeRevisions {
+						t.Errorf("starts %d transcripts %d extra actions %d extra revisions %d", starts.Load(), threads.Load()-beforeThreads, actions.Load()-beforeActions, revisions.Load()-beforeRevisions)
+					}
+					return
 				}
 				if !thread {
 					// A remote turn is never mounted while the reader is in prompt history.

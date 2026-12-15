@@ -1275,6 +1275,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							if (pendingFragmentExecs[data.exec_id] && attempt === 0) return;
 							pendingFragmentExecs[data.exec_id] = true;
 							var snapshot = window.taskThreadSnapshot(owner, 'execution', {exec_id:data.exec_id, limit:Number(messages.dataset?.windowLimit || 30)});
+                            var startButton = snapshot && owner.querySelector('#task-thread-form-primary-action');
                             if (snapshot) {
                                 owner._pendingStart = snapshot;
                                 // A revision lookup from the previous run cannot describe this start.
@@ -1283,6 +1284,10 @@ templ TaskThreadLiveEventsScript(taskID string) {
                             var fragment = snapshot ? snapshot.then(function(result) {
                                 if (!messages.isConnected || owner._pendingStart !== snapshot) return false;
                                 delete owner._pendingStart;
+                                if (messages.hasAttribute('data-prompt-history')) {
+                                    window.openVibelyLive.applySnapshotAction(owner, startButton, result.html);
+                                    return false;
+                                }
                                 owner._startedExecution = data.exec_id;
                                 window.applyTaskThreadSnapshot(messages, result.html, 'beforeend');
                                 if (!window.applyTaskTranscriptState(owner, result.state, data.exec_id)) window.reconcileTaskThreadState(taskId);
