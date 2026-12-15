@@ -514,7 +514,7 @@ func TaskChangesWorktreeContentWithView(diffOutput string, task *models.Task, fi
 func changesMetadataKey(task *models.Task, pr *models.TaskPullRequest, unavailable, conflict, rebase bool) string {
 	prKey := ""
 	if pr != nil {
-		prKey = fmt.Sprintf("%d:%s", pr.PRNumber, pr.PRURL)
+		prKey = fmt.Sprintf("%d:%s:%t", pr.PRNumber, pr.PRURL, service.IsOpenPullRequestState(pr.PRState))
 	}
 	return fmt.Sprintf("%q:%q:%q:%t:%t:%t:%q:%t", task.WorktreeBranch, components.TaskWorktreeMergeTarget(task), task.MergeStatus, unavailable, conflict, rebase, prKey, task.Status == models.StatusRunning)
 }

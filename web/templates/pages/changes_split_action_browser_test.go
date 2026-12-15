@@ -367,3 +367,34 @@ func TestBrowserFunctional_ChangesSplitActionComposer(t *testing.T) {
 		b.waitFor("composer dispatches selected merge once", `String(window.composerActions?.length===1&&window.composerActions[0].merge_type==='merge'&&window.composerActions[0].changes_target==='main')`, "true")
 	})
 }
+
+func TestBrowserFunctional_ChangesSplitActionOpenPRPrecedence(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := worktreeActionsFixture(t, "", nil)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-open-pr", func(b *composerFocusCDP) {
+		b.waitFor("initial action ready", `String(document.querySelector('[data-changes-primary]')?.getAttribute('aria-disabled')==='false')`, "true")
+		b.evaluate(`fetch('/tasks/layer-task/worktree/action-settings',{method:'POST',body:JSON.stringify({mode:'local',method:'ff',local_branch:'main'})}).then(r=>window.saved=r.ok);'ok'`)
+		b.waitFor("project prefers fast-forward", `String(window.saved)`, "true")
+		load := func(query string) {
+			t.Helper()
+			b.evaluate(`window.oldSplit=document.querySelector('[data-changes-split]');htmx.ajax('GET','/tasks/layer-task/changes?` + query + `',{target:'#changes-content',swap:'innerHTML'});'ok'`)
+			b.waitFor("new settings loaded", `String(document.querySelector('[data-changes-split]')!==window.oldSplit && document.querySelector('[data-changes-settings-toggle]')?.disabled===false)`, "true")
+		}
+		const viewPR = `String(document.querySelector('[data-linked-pr-action]:not([hidden])[aria-disabled="false"]')?.textContent==='View PR #42' && document.querySelector('[data-changes-primary]').hidden && document.querySelector('[data-changes-mode="pr"]').getAttribute('aria-pressed')==='true')`
+		const fastForward = `String(document.querySelector('[data-changes-primary]:not([hidden])[aria-disabled="false"]')?.textContent==='Fast-forward')`
+		for _, surface := range []string{"composer_action=1", "composer_action=0"} {
+			load(surface + "&pr_state=open")
+			b.waitFor("open PR takes precedence", viewPR, "true")
+			load(surface)
+			b.waitFor("viewing PR preserved project preference", fastForward, "true")
+			load(surface + "&pr_state=closed")
+			b.waitFor("closed PR does not override local preference", fastForward, "true")
+			load(surface + "&pr_state=open")
+			b.evaluate(`document.querySelector('[data-changes-mode="local"]').click();'ok'`)
+			b.waitFor("manual local action available", fastForward, "true")
+			load(surface + "&pr_state=open")
+			b.waitFor("revisiting restores PR", viewPR, "true")
+		}
+	})
+}
