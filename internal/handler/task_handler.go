@@ -3107,7 +3107,8 @@ var actThreadModel = defineAction("thread.model", ownTaskRef[threadModelArgs], f
 // Persist the parent selection for future swarm children as well as ordinary runs.
 func (h *Handler) persistThreadModel(ctx context.Context, task *models.Task, agentID string, effort effortForm) error {
 
-	if (agentID == "auto" || agentID == "") && task.SwarmRole == models.SwarmRoleParent && h.taskRepo != nil {
+	if h.taskRepo != nil && ((agentID == "auto" && task.SwarmRole == models.SwarmRoleNone) ||
+		((agentID == "auto" || agentID == "") && task.SwarmRole == models.SwarmRoleParent)) {
 		return h.taskRepo.UpdateAgentID(ctx, task.ID, "")
 	}
 
@@ -3393,10 +3394,13 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 	// replay a personal preference or turn an automatic choice into a fixed one.
 	modelSaveFailed := false
 	if managedModelSelection && a.Previous != nil && task.SwarmRole == "" &&
-		agentID != "" && agentID != "auto" && a.Effort.Effort != nil && a.Effort.Tier != nil {
+		agentID != "" && a.Effort.Effort != nil && a.Effort.Tier != nil {
 		if store, ok := h.taskRepo.(persistence.TaskModelSaver); ok {
-			updateAgent := task.AgentID == nil || *task.AgentID != agent.ID
-			if err := store.SaveTaskModel(ctx, taskID, agent, *a.Effort.Effort, *a.Effort.Tier, updateAgent, nil, a.Previous); err != nil {
+			selection := agent
+			if agentID == "auto" {
+				selection = nil // The resolved model is only for this message.
+			}
+			if err := store.SaveTaskModel(ctx, taskID, selection, *a.Effort.Effort, *a.Effort.Tier, true, nil, a.Previous); err != nil {
 				modelSaveFailed = true
 				applog.Infof("[handler] TaskThreadSend failed to recover picker settings for task %s: %v", taskID, err)
 			}
@@ -3681,8 +3685,10 @@ func (h *Handler) getTaskThread(c echo.Context, detail *taskDetailContentData, s
 	}
 	if task.SwarmRole == "" {
 		c.Response().Header().Set("Cache-Control", "no-store")
-		// Remote task settings are available through the authorized conversation action.
-		if saved, err := actConversationModel(h, ctx, conversationModelArgs{ProjectID: task.ProjectID, TaskID: taskID}); err == nil && saved.Saved {
+		// An unassigned task uses Auto. A settings lookup would resolve the project default instead.
+		if task.AgentID == nil {
+			c.SetRequest(c.Request().WithContext(components.WithTaskSelection(c.Request().Context(), components.TaskModelPreference{AgentID: "auto"})))
+		} else if saved, err := actConversationModel(h, ctx, conversationModelArgs{ProjectID: task.ProjectID, TaskID: taskID}); err == nil && saved.Saved {
 			c.SetRequest(c.Request().WithContext(components.WithTaskSelection(c.Request().Context(), components.TaskModelPreference{AgentID: saved.AgentID, Effort: saved.Effort, Tier: saved.Tier})))
 		}
 	}

@@ -502,3 +502,39 @@ func TestLiveTasksComposerSettingsInChrome(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveTasksComposerAutoSurvivesPriorityAndReopen(t *testing.T) {
+	bus := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(bus))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
+	h, e := env.Handler, env.Echo
+	e.GET("/events/ws", h.LiveWebSocket)
+	a := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) {
+		m.Provider = models.ProviderOpenAI
+		m.Model = "gpt-6.1-sol"
+		m.IsDefault = true
+	})
+	task := createTask(t, h, "default", "Auto composer", func(tk *models.Task) { tk.AgentID = &a.ID; tk.Status = models.StatusCompleted })
+	path := "/tasks/" + task.ID + "?project_id=default"
+	setup := `
+ const taskID='` + task.ID + `', p=document.getElementById('task-thread-form-agent-select');
+ await wait(()=>p?._ovModelState && !p.disabled && window.openVibelyTasks?.tasks.has(taskID));
+ await p._ovModelState.ready;
+ const checkAuto=()=>{
+   assert(p.dataset.currentValue==='auto' && p.dataset.savedAgent==='auto','Auto not retained');
+   assert(new FormData(p.form).get('agent_id')==='auto','Send would use a fixed model');
+ };`
+	runTaskModelScenario(t, e, path, setup+`
+ assert(p.dataset.currentValue==='`+a.ID+`','missing initial assignment');
+ p.click();document.getElementById('ov-mp-tab-pins').click();
+ document.querySelector('.ov-mp-pick[data-model="auto"]').click();window.ovModelPicker.close();
+ await p._ovModelState.pending;
+ const res=await fetch('/tasks/'+taskID+'/details/property?project_id=default',{method:'PATCH',body:new URLSearchParams({field:'priority',value:'4'})});
+ assert(res.ok,'priority change failed');
+ await wait(()=>window.openVibelyTasks.tasks.get(taskID)?.priority===4);
+ checkAuto();`)
+	saved, err := h.taskRepo.GetByID(t.Context(), task.ID)
+	require.NoError(t, err)
+	require.Nil(t, saved.AgentID)
+	runTaskModelScenario(t, e, path, setup+`checkAuto();`)
+}

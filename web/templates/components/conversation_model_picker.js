@@ -622,7 +622,7 @@
       () => {
         // Advance the recovery baseline even when a newer edit owns the UI.
         // Coalesced edits share one promise, so read the final request body.
-        if (job && job.body.get('agent_id') !== 'auto') {
+        if (job) {
           const id = job.body.get('agent_id');
           job.confirmed.previous_agent_id = options(btn).find(m => m.id === id)?.effectiveID || id;
           job.confirmed.previous_effort = job.body.get('reasoning_effort');
