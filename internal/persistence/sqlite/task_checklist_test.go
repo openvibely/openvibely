@@ -18,7 +18,6 @@ func TestTaskChecklistConflictsAndOwnership(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, state.Items)
 	state.Items = []models.ChecklistItem{{ID: "a", Title: "First", Content: "Full text", Note: "Suggested fix"}, {ID: "b", Title: "Second", Content: "More text"}}
-	state.Selected = "a"
 	state.Collapsed = true
 	state.Mutation = "one"
 	saved, changed, err := repo.SaveTaskChecklist(ctx, task.ID, state)
