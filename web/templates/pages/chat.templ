@@ -1575,6 +1575,10 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						// buffer was full), the completed message won't be displayed. Detect
 						// this by checking if the exec_id is unknown and refresh if so.
 						if (data.exec_id && !window._chatKnownExecIds[data.exec_id]) {
+							// History intentionally omits new turns. Keep the reader's place.
+							if (document.getElementById('chat-messages').hasAttribute('data-prompt-history')) {
+								return window.refreshChatComposerAction?.();
+							}
 							var chatContainer = document.getElementById('chat-page-root');
 							if (chatContainer) {
 								var pid = chatContainer.getAttribute('data-project-id');
