@@ -1514,7 +1514,10 @@
           !options(btn).some(m => m.id === selected && !m.hidden)) {
         selected = 'default';
         window._setChatCustomSelectValue(btn, selected);
-        taskScope(project).label = '';
+        const scope = taskScope(project);
+        scope.label = '';
+        const fallback = current(btn);
+        if (fallback) applyRememberedSettings(btn, fallback, scope);
       }
       btn.dispatchEvent(new CustomEvent("composer-model-options-updated", {
         bubbles: true,

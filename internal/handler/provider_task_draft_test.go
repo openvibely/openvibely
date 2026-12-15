@@ -454,3 +454,61 @@ func TestTaskDraftLiveCatalogRetainsFollowUpModelInChrome(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskDraftDefaultFallbackSettingsInChrome(t *testing.T) {
+	for _, scenario := range []string{"live", "destination", "draft override"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, e, repo, work, _, _ := providerTaskDraftFixture(t)
+			ctx := t.Context()
+			cfg, err := repo.GetByID(ctx, work)
+			require.NoError(t, err)
+			require.NoError(t, repo.SaveProviderCatalog(ctx, cfg.ProviderConnectionID, []models.DiscoveredModel{{ID: cfg.Model, Visible: true}}, "live"))
+			fallback := createAgent(t, repo, func(m *models.LLMConfig) {
+				m.Name = "Project default"
+				m.Provider = models.ProviderOpenAI
+				m.Model = "gpt-6.1-sol"
+			})
+			project, err := h.projectRepo.GetByID(ctx, "default")
+			require.NoError(t, err)
+			project.DefaultAgentConfigID = &fallback.ID
+			require.NoError(t, h.projectRepo.Update(ctx, project))
+			controls := conversationModelRequest{AgentID: fallback.ID, Tier: "priority", Effort: "high", RememberTier: true, RememberEffort: true}
+			require.NoError(t, h.settingsRepo.SetMany(ctx, controls.taskPreferences("", fallback.ID, fallback.Model)))
+			selection := conversationModelRequest{AgentID: work, RememberModel: true}
+			require.NoError(t, h.settingsRepo.SetMany(ctx, selection.taskPreferences("", work, cfg.Model)))
+			e.POST("/test/discovery", func(c echo.Context) error {
+				if err := repo.SaveProviderCatalog(ctx, cfg.ProviderConnectionID, []models.DiscoveredModel{{ID: "replacement", Visible: true}}, "live"); err != nil {
+					return err
+				}
+				h.broadcastProviderCatalog()
+				return c.NoContent(http.StatusNoContent)
+			})
+			runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
+ const p=document.getElementById('task-thread-form-agent-select'), scenario='`+scenario+`';
+ await wait(()=>p?._ovModelState && !p.disabled);
+ assert(p.dataset.currentValue==='`+work+`','missing inherited model');
+ const key=window.ovModelPicker.modelKey(p,'default');
+ assert(key==='`+fallback.ID+`:`+fallback.Model+`','wrong project default');
+ if(scenario==='draft override'){
+   p.closest('#task-detail-content')._modelOverrides={[key]:{tier:'default'}};
+ }
+ if(scenario==='destination'){
+   // Let discovery complete while the destination picker is loading.
+   const read=window.ovModelPicker.taskCatalogOptions;
+   window.ovModelPicker.taskCatalogOptions=async (...args)=>{
+     window.ovModelPicker.taskCatalogOptions=read;
+     await new Promise(done=>document.addEventListener('openvibely:task-catalog',done,{once:true}));
+     return read(...args);
+   };
+   p.form.dispatchEvent(new Event('composer-destination-catalog-updated'));
+   assert(p.disabled,'destination did not refresh');
+ }
+ assert((await fetch('/test/discovery',{method:'POST'})).ok,'discovery failed');
+ await wait(()=>!p.disabled && p.dataset.currentValue==='default');
+ const data=new FormData(p.form);
+ assert(data.get('agent_id')==='default','did not submit Default');
+ assert(data.get('reasoning_effort')==='high','lost remembered effort');
+ assert(data.get('service_tier')===(scenario==='draft override'?'default':'priority'),'wrong Fast mode');`)
+		})
+	}
+}
