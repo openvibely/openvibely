@@ -2661,6 +2661,11 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							var sourceEvent = event.detail.triggeringEvent;
 							var payload = sourceEvent && sourceEvent._chatSubmissionPayload;
 							if (!payload) return;
+							if (payload.mini && form._composerSendBlocked()) {
+								event.preventDefault();
+								form._chatSubmissionFailed(payload);
+								return;
+							}
 							var parameters = event.detail.parameters;
 							Object.assign(parameters, payload.parameters || {}, {
 								message: payload.message,
@@ -2681,8 +2686,14 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							var submitEvent = new Event('submit', { bubbles: true, cancelable: true });
 							form.dispatchEvent(submitEvent);
 						}
+							function destinationBlocked() {
+								return form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true';
+							}
+							form._composerSendBlocked = function() {
+								return destinationBlocked() || form.dataset.modelCatalogPending === 'true';
+							};
 							function submitComposer(endpoint, intent, payload) {
-								if (!endpoint || (form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true')) return;
+								if (!endpoint || destinationBlocked()) return;
 								var submittedMessage = payload && typeof payload.message === 'string' ? payload.message : composerMessage();
 								if (submittedMessage.trim() === '') return;
 								if (intent === 'steer' && typeof htmx !== 'undefined') {
@@ -2757,7 +2768,9 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							}
 							}
 							form._submitQuotedMessage = function(payload) {
+                                if (!normalPostEndpoint || form._composerSendBlocked()) return false;
                                 submitComposer(normalPostEndpoint, 'normal', payload);
+                                return true;
                             };
                             // A picker failure can end a fallback before HTMX creates a request,
 							// so no afterRequest event will release the steering queue.
@@ -3194,7 +3207,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     var label = preview?.querySelector('[data-attachment-label]');
                     if (label) label.textContent = pending && attachmentRetry.hidden ? 'Uploading…' : 'Attached Files';
                     var send = form.querySelector('button[type="submit"]');
-                    if (send) send.disabled = pending || form.dataset.modelCatalogPending === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true';
+                    if (send) send.disabled = form._composerSendBlocked();
                 }
                 form._renderConversationUpload = function(job) {
                     sessionInput.value = job.files.length ? '' : job.sessionID;
@@ -3540,7 +3553,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 function setDestinationPending(pending) {
                     form.dataset.destinationModelsPending = String(pending);
                     var send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
-                    if (send) send.disabled = pending || form.dataset.modelCatalogPending === 'true' || form.dataset.destinationAttachmentsPending === 'true' || form.dataset.destinationOffline === 'true' || form.dataset.destinationCatalogPending === 'true';
+                    if (send) send.disabled = form._composerSendBlocked();
                 }
                 async function refreshProjectModels() {
                     var token = ++modelRequest;
@@ -3664,7 +3677,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 function setCatalogPending(pending) {
                     form.dataset.destinationCatalogPending = String(pending);
                     var send = form.querySelector('[id$="-primary-action"] button[type="submit"]');
-                    if (send) send.disabled = pending || form.dataset.modelCatalogPending === 'true' || form.dataset.destinationOffline === 'true' || form.dataset.destinationModelsPending === 'true' || form.dataset.destinationAttachmentsPending === 'true';
+                    if (send) send.disabled = form._composerSendBlocked();
                 }
                 var explicitDestination = false;
                 projectSelect.addEventListener('chat-select-change', function() { explicitDestination = true; });
