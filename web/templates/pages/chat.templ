@@ -1206,6 +1206,9 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 							// Never replace a live stream with a partial database sample.
 							if (window._chatStreamInProgress && hasActiveChatStream()) return false;
 						}
+						// A full recovery supersedes any deferred catch-up from an earlier stream.
+						clearTimeout(window._chatReconnectCatchupTimer);
+						window._chatReconnectCatchupTimer = null;
 						// If an answer raced recovery, get a fresh transcript once so
 						// the stale snapshot cannot bring back a resolved question.
 						for (var i = 0; i < 2; i++) {
@@ -1307,8 +1310,11 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 							}
 							if (!pid || typeof fetch === 'undefined' || typeof htmx === 'undefined') return;
 							if (window.openVibelyLive?.chatSnapshots) {
-								window.refreshChatComposerAction?.();
-								return window.syncChatTranscriptRevision();
+								if (chatContainer.querySelector('#chat-messages[data-prompt-history]')) {
+									return window.refreshChatComposerAction?.();
+								}
+								// The transcript and button share a generation so a newer start supersedes both.
+								return window.syncChatTranscriptRevision('', 'thread');
 							}
 							var url = '/chat?project_id=' + encodeURIComponent(pid);
 							var currentRevision = chatContainer.getAttribute('data-chat-revision') || '';
