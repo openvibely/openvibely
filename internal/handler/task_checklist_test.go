@@ -68,6 +68,10 @@ func TestTaskChecklistBrowser(t *testing.T) {
 			r.URL.Path = path
 		}
 		if r.URL.Path == path+"/thread" && r.Method == http.MethodPost {
+			if strings.HasSuffix(r.FormValue("message"), "\n\nsend after dismissal") && r.FormValue("attachment_session_id") == "dismissed-upload" {
+				fmt.Fprint(w, "<div id='sent-dismissed'>Accepted</div>")
+				return
+			}
 			if strings.HasSuffix(r.FormValue("message"), "\n\nlook") && isValidPendingAttachmentSessionID(r.FormValue("checklist_group")) && r.FormValue("checklist_item") != "" {
 				fmt.Fprint(w, "<div id='sent-attachment'>Accepted</div>")
 				return
@@ -219,9 +223,39 @@ func TestTaskChecklistBrowser(t *testing.T) {
    delete form.dataset[key];await pause(0);
    check(!miniSend.disabled && !action.disabled,'stuck lock '+key);
  }
- const pendingHTTP=window.openVibelyHTTP;
- let release;
- window.openVibelyHTTP=(url,opts)=>String(url).startsWith('/chat/attachments?')?new Promise(resolve=>release=resolve):pendingHTTP(url,opts);
+ // Dismissing the popup while a file uploads must leave the original submission intact.
+ const realFetch=window.fetch;
+ let settleUpload;
+ const delayUpload=()=>new Promise(resolve=>{settleUpload=session=>resolve(session?Response.json({session_id:session,attachments:[]}):new Response('',{status:500}))});
+ window.fetch=(url,opts)=>String(url).startsWith('/chat/attachments?')?delayUpload():realFetch(url,opts);
+ input.value='unrelated main draft';draft.value='send after dismissal';miniSend.click();
+ await wait(()=>settleUpload,'upload did not start');
+ document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+ check(!$('.ov-mini'),'popup still open');
+ const openAgain=async()=>{
+   const node=$('.chat-markdown li strong');
+   getSelection().setBaseAndExtent(node.firstChild,0,node.firstChild,5);
+   node.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+   await wait(()=>$('.ov-spark'),'reopen sparkle');$('.ov-spark').click();
+ };
+ await openAgain();$('.ov-mini textarea').value='Keep this draft';
+ settleUpload('dismissed-upload');
+ await wait(()=>$('#sent-dismissed'),'dismissal cancelled send');
+ check(input.value==='unrelated main draft' && $('.ov-mini textarea')?.value==='Keep this draft','old send changed a newer draft');
+ const originalToast=window.showToast;
+ let failedToast=false;
+ window.showToast=(message,type)=>{if(type==='error' && message.includes('quoted message'))failedToast=true};
+ $('.ov-mini input[type=file]').files=transfer.files;
+ $('.ov-mini [aria-label="Send message"]').click();
+ document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+ settleUpload(null);
+ await wait(()=>failedToast,'dismissed upload failed silently');
+ window.showToast=originalToast;
+ await openAgain();$('.ov-mini textarea').value='Keep this draft';
+ input.value='';
+ const retrySend=$('.ov-mini [aria-label="Send message"]'),retryAction=$('.ov-mini .join button');
+ choose('Explain');$('.ov-mini input[type=file]').files=transfer.files;
+ settleUpload=null;
  const clip=$('.ov-mini label'), picker=$('#ov-mini-files');
  let opens=0;
  picker.addEventListener('click',e=>{e.preventDefault();opens++});
@@ -229,17 +263,17 @@ func TestTaskChecklistBrowser(t *testing.T) {
    clip.click();
    for(const key of ['Enter',' ']) clip.dispatchEvent(new KeyboardEvent('keydown',{key,cancelable:true}));
  };
- miniSend.click();
+ retrySend.click();
  tryClip();check(opens===0 && !picker.disabled,'paperclip opened or disabled while sending');
  form.dataset.destinationAttachmentsPending='true';await pause(0);
- check(action.disabled,'upload unlocked early');
- release({session_id:'test-upload'});await pause(0);
- window.openVibelyHTTP=pendingHTTP;
- check(miniSend.disabled,'send unlocked during attachment initialization');
+ check(retryAction.disabled,'upload unlocked early');
+ settleUpload('test-upload');await pause(0);
+ window.fetch=realFetch;
+ check(retrySend.disabled,'send unlocked during attachment initialization');
  tryClip();check(opens===3,'paperclip did not recover after interrupted submission');
  delete form.dataset.destinationAttachmentsPending;await pause(0);
- check(!miniSend.disabled && !action.disabled && draft.value==='Keep this draft' && $('.ov-mini input[type=file]').files[0].name==='sample.txt','draft lost or stuck after upload');
- choose('Add to checklist');action.click();
+ check(!retrySend.disabled && !retryAction.disabled && $('.ov-mini textarea').value==='Keep this draft' && $('.ov-mini input[type=file]').files[0].name==='sample.txt','draft lost or stuck after upload');
+ choose('Add to checklist');retryAction.click();
  await wait(()=>s.base.items.length===1,'save attachment');
  check(s.base.items[0].file_group && s.base.items[0].content==='First' && s.base.items[0].attachments[0]==='sample.txt','selected text or attachment lost');
  $('.ov-list-toggle').click();
