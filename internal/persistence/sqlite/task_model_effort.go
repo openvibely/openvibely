@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 func (r *TaskRepo) SetModelEffort(ctx context.Context, taskID string, agent models.LLMConfig, effort string) error {
@@ -14,10 +16,35 @@ func (r *TaskRepo) SetModelEffort(ctx context.Context, taskID string, agent mode
 // SetModelOverrides saves both controls atomically. Nil preserves the other
 // control; an empty value resets only that control to the model default.
 func (r *TaskRepo) SetModelOverrides(ctx context.Context, taskID string, agent models.LLMConfig, effort, tier *string) error {
-	_, err := execBoundSQLite(ctx, r.db, `INSERT INTO task_model_overrides(task_id,agent_config_id,model,effort,service_tier)
+	_, err := execBoundSQLite(ctx, r.db, upsertTaskModelOverrides, taskID, agent.ID, agent.Model, effort, tier)
+	return err
+}
+
+const upsertTaskModelOverrides = `INSERT INTO task_model_overrides(task_id,agent_config_id,model,effort,service_tier)
  VALUES(?,?,?,?,?) ON CONFLICT(task_id,agent_config_id,model) DO UPDATE SET
  effort=COALESCE(excluded.effort,task_model_overrides.effort),
- service_tier=COALESCE(excluded.service_tier,task_model_overrides.service_tier)`, taskID, agent.ID, agent.Model, effort, tier)
+ service_tier=COALESCE(excluded.service_tier,task_model_overrides.service_tier)`
+
+// SaveTaskModel commits a local selection and its optional personal defaults together.
+func (r *TaskRepo) SaveTaskModel(ctx context.Context, taskID string, agent *models.LLMConfig, effort, tier string, updateAgent bool, preferences map[string]string) error {
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		var id *string
+		if agent != nil {
+			id = &agent.ID
+			if _, err := tx.ExecContext(ctx, upsertTaskModelOverrides, taskID, agent.ID, agent.Model, effort, tier); err != nil {
+				return err
+			}
+		}
+		if updateAgent {
+			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET agent_id = ?, updated_at = datetime('now') WHERE id = ?`, id, taskID); err != nil {
+				return err
+			}
+		}
+		return setPreferences(ctx, tx, persistence.PreferenceUser(ctx), preferences)
+	})
+	if err == nil && updateAgent {
+		r.invalidateBoard(ctx, taskID)
+	}
 	return err
 }
 

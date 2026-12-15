@@ -27,8 +27,8 @@ func TestComposerDestinationModelOptions(t *testing.T) {
 	srv, _, owner := fakeRemoteOV(t, "secret")
 	project := &models.Project{Name: "Remote destination", RepoPath: t.TempDir()}
 	require.NoError(t, owner.remoteExecutor.Stores.Projects.Create(ctx, project))
-	lm := &models.LLMConfig{Name: "Only on desktop", Provider: models.ProviderAnthropic, Model: "claude-sonnet-4-5-20250929"}
-	rm := &models.LLMConfig{Name: "Only on remote", Provider: models.ProviderAnthropic, Model: lm.Model}
+	lm := &models.LLMConfig{Name: "Only on desktop", Provider: models.ProviderOpenAI, Model: "gpt-6.1-sol"}
+	rm := &models.LLMConfig{Name: "Only on remote", Provider: models.ProviderOpenAI, Model: lm.Model}
 	require.NoError(t, local.Stores.LLMConfigs.Create(ctx, lm))
 	require.NoError(t, owner.remoteExecutor.Stores.LLMConfigs.Create(ctx, rm))
 	rec := httptest.NewRecorder()
@@ -92,6 +92,21 @@ func TestComposerDestinationModelOptions(t *testing.T) {
 	require.Equal(t, http.StatusOK, r.Code, r.Body.String())
 	require.Contains(t, r.Body.String(), lm.Name)
 	require.NotContains(t, r.Body.String(), rm.Name)
+	// Existing remote tasks save their own settings on the peer. Only the hub
+	// remembers the selection, under this signed-in user's remote server key.
+	task := createTask(t, owner, project.ID, "Remote preference", backlog)
+	endpoint := "/conversation/model-settings?project_id=" + remoteid.ID(sid, project.ID) + "&task_id=" + remoteid.ID(sid, task.ID)
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, url.Values{"agent_id": {remoteid.ID(sid, rm.ID)}, "remember_model": {"true"}, "reasoning_effort": {"high"}}))
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	stored, err := owner.taskRepo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Equal(t, &rm.ID, stored.AgentID)
+	require.Contains(t, get(remoteid.ID(sid, project.ID)).Body.String(), `data-task-model="`+remoteid.ID(sid, rm.ID)+`" data-task-effort="high"`)
+	require.Contains(t, get("default").Body.String(), `data-task-model="default"`)
+	peer, err := owner.settingsRepo.Get(ctx, taskModelKey(""))
+	require.NoError(t, err)
+	require.Empty(t, peer)
 	hub.Close(models.BootstrapUserID, sid)
 	r = getCatalog(sid, "")
 	require.NotEqual(t, http.StatusOK, r.Code)

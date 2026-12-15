@@ -69,9 +69,7 @@ func (h *Handler) ConversationModelOptions(c echo.Context) error {
 		return err
 	}
 	if c.QueryParam("task_draft") == "1" {
-		if err := h.includeTaskModelPreference(c, server, configs, defaultID); err != nil {
-			return err
-		}
+		h.includeTaskModelPreference(c, server, configs, defaultID)
 	}
 	c.Response().Header().Set("Cache-Control", "no-store")
 	return render(c, http.StatusOK, components.ComposerModelOptions(configs, defaultID))
