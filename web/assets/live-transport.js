@@ -653,6 +653,9 @@
                 if (error) reject(error); else resolve(data);
             }
             function abort() { finish(new DOMException('Aborted', 'AbortError')); }
+            function unavailable(message) {
+                finish(Object.assign(Error(message), {retryable:true}));
+            }
             entry = subscribe(command, {
                 listeners: {
                     done: function (event) {
@@ -664,30 +667,42 @@
                         error.retryable = event.data === 'task snapshot unavailable';
                         finish(error);
                     },
-                    retry: function () { finish(Error('Snapshot request unavailable')); }
+                    retry: function () { unavailable('Snapshot request unavailable'); }
                 }
             });
             signal?.addEventListener('abort', abort, {once:true});
-            timer = setTimeout(function () { finish(Error('Snapshot request timed out')); }, 35000);
+            timer = setTimeout(function () { unavailable('Snapshot request timed out'); }, 35000);
         });
     }
     window.openVibelyLive = {
         promptNavigation: function(scope, mode, anchor, signal) {
             return requestSnapshot(Object.assign({}, scope, {op:'prompt_navigation', mode:mode, anchor:anchor || ''}), signal);
         },
-        taskSnapshot: async function(view, mode, options, signal) {
+        taskSnapshot: function(view, mode, options, signal) {
             const taskID = view.dataset.taskId;
             const command = Object.assign({}, options, {op:'task_snapshot', mode:mode,
                 project_id:view.dataset.projectId, task_id:taskID});
-            // Execution fragments already have their own short start-up retries.
-            for (let attempt = 0; ; attempt++) {
-                if (!view.isConnected || view.dataset.taskId !== taskID) throw new DOMException('Detached', 'AbortError');
-                try { return await requestSnapshot({...command}, signal); }
-                catch (error) {
-                    if (!error.retryable || mode === 'execution' || attempt >= 3 || signal?.aborted) throw error;
-                    await new Promise(resolve => setTimeout(resolve, 1000 * (2 ** attempt)));
-                }
-            }
+            let retry, abort;
+            return new Promise((resolve, reject) => {
+                let retries = 0;
+                abort = () => reject(new DOMException('Aborted', 'AbortError'));
+                retry = window.openVibelyRetry(async attempt => {
+                    if (!view.isConnected || view.dataset.taskId !== taskID || signal?.aborted) return abort();
+                    try {
+                        resolve(await requestSnapshot({...command}, signal));
+                    } catch (error) {
+                        if (!error.retryable || signal?.aborted || retries >= 3) return reject(error);
+                        retries++;
+                        attempt.fail();
+                    }
+                });
+                signal?.addEventListener('abort', abort, {once:true});
+                retry.start();
+            }).finally(() => {
+                // Cancel a scheduled retry even when aborted between attempts.
+                retry.dispose();
+                signal?.removeEventListener('abort', abort);
+            });
         },
         execution: function (execID, offset, projectID) {
             var selector = document.getElementById('project-selector');

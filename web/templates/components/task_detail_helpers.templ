@@ -1270,7 +1270,8 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								}
 							}).catch(function() {
 								delete pendingFragmentExecs[data.exec_id];
-								if (messages.isConnected && attempt < 5) {
+								// Only the HTTP fallback needs its own retry loop.
+								if (!snapshot && messages.isConnected && attempt < 5) {
 									setTimeout(function() { ensureStreamingFragment(data, attempt + 1); }, 150 * (attempt + 1));
 								}
 							});
