@@ -30,24 +30,26 @@ func TestTaskModelPreferenceInChrome(t *testing.T) {
  await wait(()=>picker?._ovModelState && !picker.disabled);
  await picker._ovModelState.ready;
  const writes=[], settings=[], reads=[], original=window.fetch;
- window.fetch=async(url,opts)=>{
-  if(String(url).includes('/conversation/model-settings') && opts?.method!=='POST')reads.push(url);
-  const response=await original(url,opts);
-  if(String(url).includes('/ui/preferences') && opts?.body && JSON.parse(opts.body).task_model)writes.push(response.status);
-  if(String(url).includes('/conversation/model-settings') && opts?.method==='POST')settings.push(response.status);
-  return response;
+ const save=window.saveTaskModel;
+ window.saveTaskModel=async(cmd,...args)=>{
+  await save(cmd,...args);
+  (cmd.task_id?settings:writes).push(cmd);
+ };
+ window.fetch=(url,opts)=>{
+  if(String(url).includes('/conversation/model-settings') || (String(url).includes('/ui/preferences') && opts?.body && JSON.parse(opts.body).task_model))reads.push(url);
+  return original(url,opts);
  };
  const select=async value=>{
   window._setChatCustomSelectValue(picker,value);
   picker.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}));
   await picker._ovModelState.ready;
   await wait(()=>writes.length || settings.length);
-  assert(writes.every(status=>status<300),'preference failed '+writes);
+  assert(!reads.length,'unexpected model HTTP request '+reads);
  };
  `
 	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", setup+`
  await select('`+a.ID+`');
- assert(settings.length===1 && settings[0]===204 && !writes.length,'expected one task POST '+settings+' prefs '+writes);
+ assert(settings.length===1 && settings[0].model_save.remember_model && !writes.length,'expected one task command '+settings+' prefs '+writes);
  picker.click();
  const slider=document.querySelector('#conversation-model-picker input[type=range]');
  slider.value=2;
@@ -158,15 +160,15 @@ func TestTaskModelPreferenceOrderInChrome(t *testing.T) {
  await wait(()=>picker?._ovModelState && !picker.disabled);
  await picker._ovModelState.ready;
  let release; const saved=[], original=window.fetch;
- window.fetch=async(url,opts)=>{
-   if(String(url).includes('/conversation/model-settings')&&opts?.method==='POST')await new Promise(done=>release=done);
-   const r=await original(url,opts);
-   if(String(url).includes('/ui/preferences')&&opts?.body&&JSON.parse(opts.body).task_model)saved.push(JSON.parse(opts.body).task_model.agent_id);
-   return r;
+ const save=window.saveTaskModel;
+ window.saveTaskModel=async(cmd,...args)=>{
+   if(cmd.task_id) await new Promise(done=>release=done);
+   await save(cmd,...args);
+   if(!cmd.task_id)saved.push(cmd.model_save.agent_id);
  };
  const select=(p,value)=>{window._setChatCustomSelectValue(p,value);p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}))};
  select(picker,'`+a.ID+`');await wait(()=>!!release);
- // A second client edits only B's reasoning while the first POST is still in transit.
+ // A second client edits only B's reasoning while the first command is still in transit.
  const pushed=new Promise(done=>document.addEventListener('openvibely:task-catalog',function watch({detail}){
    if (!detail.html) {document.removeEventListener('openvibely:task-catalog',watch);done(detail);}
  }));
@@ -179,7 +181,7 @@ func TestTaskModelPreferenceOrderInChrome(t *testing.T) {
  assert(next.dataset.currentValue==='`+a.ID+`','pending choice missing');
  select(next,'default');select(next,'`+b.ID+`');
  await new Promise(done=>setTimeout(done,400));
- assert(!saved.length,'second POST overtook first');
+ assert(!saved.length,'second command overtook first');
  release();await picker._ovModelState.ready;await wait(()=>saved.length);
  assert(saved.length===1 && saved[0]==='`+b.ID+`','incorrect final choice '+saved);
  `)
@@ -203,10 +205,10 @@ func TestTaskModelPreferenceCoalescedControlsInChrome(t *testing.T) {
  const p=document.getElementById('task-thread-form-agent-select');
  await wait(()=>p?._ovModelState && !p.disabled);
  await p._ovModelState.ready;
- const original=window.fetch, writes=[];
- window.fetch=(url,opts)=>{
-   if(String(url).includes('/conversation/model-settings')&&opts?.method==='POST')writes.push(opts.body);
-   return original(url,opts);
+ const save=window.saveTaskModel, writes=[];
+ window.saveTaskModel=(cmd,...args)=>{
+   writes.push(cmd);
+   return save(cmd,...args);
  };
  const value='`+a.ID+`';
  window._setChatCustomSelectValue(p,value);
@@ -269,11 +271,10 @@ func TestTaskModelPreferenceReopenDoesNotRetryInChrome(t *testing.T) {
  await wait(()=>p?._ovModelState);
  await p._ovModelState.ready;
  let n=0;
- const original=window.fetch;
- window.fetch=(url,o)=>{
-   if(String(url).includes('/conversation/model-settings') && o?.method==='POST' && ++n===1)
-     return Promise.resolve(new Response('failed',{status:500}));
-   return original(url,o);
+ const save=window.saveTaskModel;
+ window.saveTaskModel=async(...args)=>{
+   if(++n===1)throw Error('failed');
+   return save(...args);
  };
  const value='`+a.ID+`';
  window._setChatCustomSelectValue(p,value);
@@ -285,7 +286,7 @@ func TestTaskModelPreferenceReopenDoesNotRetryInChrome(t *testing.T) {
  assert(p.getAttribute('aria-expanded')==='true','menu did not open');
  await p._ovModelState.ready;
  await new Promise(resolve=>setTimeout(resolve,400));
- assert(n===1,'menu retried the failed POST');
+ assert(n===1,'menu retried the failed save');
  assert(p._ovModelState.failedSave && p._ovModelState.failedJob,'lost failed save before Send');
  await htmx.ajax('GET','/tasks/new?project_id=default',{target:'#main-content',swap:'innerHTML'});
  const next=document.getElementById('task-thread-form-agent-select');
@@ -467,13 +468,7 @@ func TestTaskModelPreferenceFailedSaveSendInChrome(t *testing.T) {
  const picker=()=>document.getElementById('task-thread-form-agent-select');
  const p=picker();await wait(()=>p?._ovModelState && !p.disabled);await p._ovModelState.ready;
  let release, writes=0;
- const orig=window.fetch;
- window.fetch=async(u,o)=>{
-  if(String(u).includes('/conversation/model-settings') && o?.method==='POST'){
-   writes++;await new Promise(r=>release=r);return new Response('failed',{status:500});
-  }
-  return orig(u,o);
- };
+ window.saveTaskModel=async()=>{writes++;await new Promise(r=>release=r);throw Error('failed')};
  const value='`+a.ID+`';window._setChatCustomSelectValue(p,value);
  p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}));
  p.click();document.querySelector('.ov-mp-fast-toggle').click();window.ovModelPicker.close();
@@ -582,17 +577,12 @@ func TestTaskModelPreferenceOverlappingSavesInChrome(t *testing.T) {
  const p=document.getElementById('task-thread-form-agent-select');
  await wait(()=>p?._ovModelState && !p.disabled);await p._ovModelState.ready;
  const orig=window.fetch, edit='`+edit+`';
- let release, writes=0, endpoint;
- window.fetch=async(u,o)=>{
-  if(String(u).includes('/conversation/model-settings') && o?.method==='POST'){
-   endpoint=u;
-   if(++writes===1) await new Promise(r=>release=r);
-   else {
-    if(edit==='lost response') assert((await orig(u,o)).ok,'second write failed');
-    return new Response('failed',{status:500});
-   }
-  }
-  return orig(u,o);
+ let release, writes=0;
+ const endpoint='/conversation/model-settings?project_id=default&task_id=`+task.ID+`',save=window.saveTaskModel;
+ window.saveTaskModel=async(...args)=>{
+   if(++writes===1) {await new Promise(r=>release=r);return save(...args)}
+   if(edit==='lost response') await save(args[0]);
+   throw Error('failed');
  };
  const choose=value=>{window._setChatCustomSelectValue(p,value);p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}))};
  choose('`+first.ID+`'); await wait(()=>!!release);
@@ -646,7 +636,7 @@ func TestTaskModelPreferenceLateSaveResponseInChrome(t *testing.T) {
 			})
 			task := createTask(t, h, "default", "Delayed save", backlog)
 			// Keep the same catalog subscription across navigation. A new snapshot
-			// would mask an older POST response overwriting the cached preference.
+			// would mask an delayed completion overwriting the cached preference.
 			runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
  const picker=()=>document.getElementById('task-thread-form-agent-select');
  const navigate=async path=>{
@@ -671,14 +661,10 @@ func TestTaskModelPreferenceLateSaveResponseInChrome(t *testing.T) {
  if(edit!=='model'){
    choose();await p._ovModelState.ready;await wait(()=>selected===a);
  }
- const original=window.fetch;
- window.fetch=async(url,opts)=>{
-   const response=await original(url,opts);
-   if(String(url).includes('/conversation/model-settings') && opts?.method==='POST'){
-     assert(response.ok,'task save failed');
-     await new Promise(resolve=>release=resolve);
-   }
-   return response;
+ const original=window.fetch,save=window.saveTaskModel;
+ window.saveTaskModel=async(...args)=>{
+   await save(...args);
+   await new Promise(resolve=>release=resolve);
  };
  if(edit==='model') choose();
  else {
@@ -728,7 +714,7 @@ func TestTaskModelPreferenceDelayedSocketInChrome(t *testing.T) {
  };
  await wait(()=>picker()?._ovModelState && !picker().disabled);
  const p=await navigate('/tasks/`+task.ID+`'),a='`+a.ID+`';
- // Hold only preference delivery. The real task POST must already have succeeded.
+ // Hold only preference delivery. The real task command must already have succeeded.
  let held;
  const hold=e=>{if(!e.detail.html && e.detail.selected===a){held=e.detail;e.stopImmediatePropagation()}};
  document.addEventListener('openvibely:task-catalog',hold,true);
@@ -758,4 +744,107 @@ func TestTaskModelPreferenceDelayedSocketInChrome(t *testing.T) {
  const next=await navigate('/tasks/new');
  assert(next.dataset.currentValue==='default','stale model after combined update');
  assert(next.form.elements.reasoning_effort.value==='low' && next.form.elements.service_tier.value==='default','stale controls after combined update');`)
+}
+
+func TestTaskModelSocketEarlierUpdateInChrome(t *testing.T) {
+	h, e, repo := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
+	a := createAgent(t, repo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
+	b := createAgent(t, repo, func(m *models.LLMConfig) {
+		m.Name = "Second"
+		m.Provider = models.ProviderOpenAI
+		m.Model = "gpt-6.2-sol"
+	})
+	task := createTask(t, h, "default", "Two quick choices", backlog)
+	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
+ const picker=()=>document.getElementById('task-thread-form-agent-select');
+ await wait(()=>picker()?._ovModelState && !picker().disabled);
+ const p=picker(), a='`+a.ID+`',b='`+b.ID+`';await p._ovModelState.ready;
+ const select=value=>{window._setChatCustomSelectValue(p,value);p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}))};
+ let first,held,release,received;
+ const hold=e=>{if(!e.detail.html && e.detail.selected===a){held=e.detail;e.stopImmediatePropagation()}};
+ document.addEventListener('openvibely:task-catalog',hold,true);
+ const send=WebSocket.prototype.send;
+ WebSocket.prototype.send=function(data){
+   const cmd=JSON.parse(data);
+   if(cmd.op==='task_model_save'){
+     if(!first)first=cmd.id;
+     else {
+       assert(cmd.id!==first && cmd.model_save.agent_id===b,'wrong command');
+       release=()=>send.call(this,data);
+       // A repeated reply must never settle the second save.
+       this.dispatchEvent(new MessageEvent('message',{data:JSON.stringify({event:'task_model_saved',id:first,data:{ok:true}})}));
+       return;
+     }
+   }
+   return send.call(this,data);
+ };
+ select(a);await p._ovModelState.pending;await wait(()=>held);
+ select(b);await wait(()=>release);
+ p._ovModelState.pending.then(()=>received=true);
+ document.removeEventListener('openvibely:task-catalog',hold,true);
+ document.dispatchEvent(new CustomEvent('openvibely:task-catalog',{detail:held}));
+ await htmx.ajax('GET','/tasks/new?project_id=default',{target:'#main-content',swap:'innerHTML'});
+ await wait(()=>picker()!==p && picker()?._ovModelState && !picker().disabled);
+ assert(!received,'earlier reply completed the current save');
+ assert(picker().dataset.currentValue===b,'earlier catalog discarded pending choice');
+ release();await wait(()=>received);`)
+	stored, err := h.taskRepo.GetByID(t.Context(), task.ID)
+	require.NoError(t, err)
+	require.Equal(t, &b.ID, stored.AgentID)
+}
+
+func TestTaskModelSocketRejectsInvalidScope(t *testing.T) {
+	tc, srv := liveTestServer(t)
+	h := tc.handler
+	task := createTask(t, h, "default", "Scope", backlog)
+	a := createAgent(t, h.llmConfigRepo)
+	client := dialLive(t, srv.URL)
+	s := &liveModelSave{User: models.BootstrapUserID, RememberModel: true}
+	s.AgentID = a.ID
+	cmd := liveCommand{Op: "task_model_save", ProjectID: "default", TaskID: task.ID, ModelSave: s}
+	check := func(id string, ok bool) {
+		t.Helper()
+		cmd.ID = id
+		client.send(t, cmd)
+		require.Equal(t, ok, client.next(t, id, "task_model_saved").Data.(map[string]any)["ok"])
+	}
+	s.User = "other-user"
+	check("wrong-user", false)
+	s.User = models.BootstrapUserID
+	cmd.ProjectID = "other-project"
+	check("wrong-project", false)
+	cmd.ProjectID = "default"
+	s.AgentID = "r-1234567890abcdef-foreign"
+	check("wrong-server", false)
+	s.AgentID = a.ID
+	check("valid", true)
+}
+
+func TestTaskModelSocketDisconnectInChrome(t *testing.T) {
+	h, e, repo := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
+	a := createAgent(t, repo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
+	task := createTask(t, h, "default", "Lost connection", backlog)
+	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
+ const p=document.getElementById('task-thread-form-agent-select');
+ await wait(()=>p?._ovModelState && !p.disabled);await p._ovModelState.ready;
+ let saves=0,connected=false;
+ window.addEventListener('live-transport-connected',()=>connected=true,{once:true});
+ const send=WebSocket.prototype.send;
+ WebSocket.prototype.send=function(data){
+   if(JSON.parse(data).op==='task_model_save' && ++saves===1){this.close();return}
+   return send.call(this,data);
+ };
+ const select=value=>{window._setChatCustomSelectValue(p,value);p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}))};
+ select('`+a.ID+`');
+ await wait(()=>p._ovModelState.failedSave);
+ await wait(()=>connected && !p.disabled);
+ await new Promise(done=>setTimeout(done,400));
+ assert(saves===1,'reconnected socket retried a lost save');
+ select('`+a.ID+`');await p._ovModelState.pending;
+ assert(saves===2 && !p._ovModelState.failedSave,'new edit after reconnect failed');`)
+	stored, err := h.taskRepo.GetByID(t.Context(), task.ID)
+	require.NoError(t, err)
+	require.Equal(t, &a.ID, stored.AgentID)
 }

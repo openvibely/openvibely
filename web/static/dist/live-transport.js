@@ -455,6 +455,30 @@
     });
     var socket = null, nextID = 0, connected = false;
     var connectionRetry = window.openVibelyRetry(connect, {initialDelay:250, jitter:250});
+    // Unlike subscriptions, writes are never replayed on reconnect. Send can
+    // recover a failed task save, including one whose reply was lost.
+    const modelSaves = new Map();
+    window.saveTaskModel = function (command, onSaved) {
+        return new Promise((resolve, reject) => {
+            const id = 'task_model_save-' + (++nextID);
+            const fail = () => reject(Error('Could not save model settings. Try again.'));
+            if (!connected || socket?.readyState !== WebSocket.OPEN) return fail();
+            socket.send(JSON.stringify({...command, op:'task_model_save', id}));
+            const timeout = setTimeout(() => modelSaves.get(id)?.(false), 35000);
+            modelSaves.set(id, result => {
+                clearTimeout(timeout);
+                modelSaves.delete(id);
+                if (result?.denied) {
+                    const error = Error('You do not have permission to change these model settings. Ask the project owner or an organization admin for access.');
+                    window.showToast?.(error.message, 'failed');
+                    error.toastOnly = true;
+                    return reject(error);
+                }
+                if (result?.ok !== true) return fail();
+                try { onSaved?.(); resolve(); } catch (err) { reject(err); }
+            });
+        });
+    };
     var subscriptions = new Map();
     // Hold the first snapshot even when the socket connects before the composer mounts.
     let catalog = {server:'local'}, catalogWait;
@@ -564,6 +588,10 @@
                 window.dispatchEvent(new CustomEvent('live-transport-connected'));
                 return;
             }
+            if (frame.event === 'task_model_saved') {
+                modelSaves.get(frame.id)?.(frame.data);
+                return;
+            }
             if (frame.event === 'task_catalog') {
                 const data = frame.data;
                 if (frame.id !== catalog.id || (data.server || 'local') !== catalog.server || data.user !== document.documentElement.dataset.preferenceUserId) return;
@@ -664,6 +692,7 @@
             if (socket !== ws) return;
             socket = null;
             connected = false;
+            modelSaves.forEach(finish => finish(false));
             window.taskCatalogEnabled = false;
             if (window._sidebarSSE) window._sidebarSSE.taskQueue = false;
             window.dispatchEvent(new CustomEvent('live-transport-disconnected'));

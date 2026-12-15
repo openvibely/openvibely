@@ -119,6 +119,13 @@ func TestComposerDestinationModelOptions(t *testing.T) {
 	require.NoError(t, owner.remoteExecutor.Stores.LLMConfigs.Create(ctx, added))
 	owner.broadcastProviderCatalog()
 	require.Contains(t, client.next(t, "task_catalog", "task_catalog").Data.(map[string]any)["html"], remoteid.ID(sid, added.ID))
+	save := &liveModelSave{User: models.BootstrapUserID, RememberEffort: true}
+	save.AgentID, save.Effort = remoteid.ID(sid, rm.ID), "medium"
+	client.send(t, liveCommand{Op: "task_model_save", ID: "remote-model", ServerID: sid, ProjectID: remoteid.ID(sid, project.ID), TaskID: remoteid.ID(sid, task.ID), ModelSave: save})
+	require.Equal(t, true, client.next(t, "remote-model", "task_model_saved").Data.(map[string]any)["ok"])
+	updated, err := owner.taskRepo.TaskModelSettings(ctx, task.ID, rm.ID)
+	require.NoError(t, err)
+	require.Equal(t, "medium", updated.Effort)
 	client.conn.CloseNow()
 	peer, err := owner.settingsRepo.Get(ctx, taskModelKey(""))
 	require.NoError(t, err)

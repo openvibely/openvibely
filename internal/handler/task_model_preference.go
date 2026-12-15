@@ -31,21 +31,12 @@ type taskModelSetting struct {
 	components.TaskModelPreference
 }
 
-func (h *Handler) saveTaskModelPreference(c echo.Context, setting taskModelSetting) error {
+func (h *Handler) saveTaskModelPreference(ctx context.Context, setting taskModelSetting) error {
 	server, p := setting.Server, setting.TaskModelPreference
 	if server == "local" {
 		server = ""
 	} else if !validServerID(server) {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid server")
-	}
-	owner, _ := remoteid.ServerOf(p.AgentID)
-	if p.AgentID != "auto" && p.AgentID != "default" && owner != server {
-		return echo.NewHTTPError(http.StatusBadRequest, "model belongs to a different server")
-	}
-	if len(p.AgentID) > 256 || !isSafeUIPreferenceValue(p.AgentID) ||
-		len(p.ModelKey) > 1024 || len(p.Effort) > 32 ||
-		(p.Tier != "" && p.Tier != "default" && p.Tier != "priority") {
-		return echo.NewHTTPError(http.StatusBadRequest, "invalid task model preference")
 	}
 	var selection, effort, tier bool
 	switch setting.Update {
@@ -62,7 +53,22 @@ func (h *Handler) saveTaskModelPreference(c echo.Context, setting taskModelSetti
 	default:
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid preference update")
 	}
-	ctx := c.Request().Context()
+	return h.writeTaskModelPreference(ctx, server, p, selection, effort, tier)
+}
+
+func (h *Handler) writeTaskModelPreference(ctx context.Context, server string, p components.TaskModelPreference, selection, effort, tier bool) error {
+	owner, _ := remoteid.ServerOf(p.AgentID)
+	if p.AgentID != "auto" && p.AgentID != "default" && owner != server {
+		return echo.NewHTTPError(http.StatusBadRequest, "model belongs to a different server")
+	}
+	if len(p.AgentID) > 256 || !isSafeUIPreferenceValue(p.AgentID) ||
+		len(p.ModelKey) > 1024 || len(p.Effort) > 32 ||
+		(p.Tier != "" && p.Tier != "default" && p.Tier != "priority") {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid task model preference")
+	}
+	if !selection && !effort && !tier || h.settingsRepo == nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid preference update")
+	}
 	if err := h.settingsRepo.SetMany(ctx, taskPreferenceValues(server, p, selection, effort, tier)); err != nil {
 		return err
 	}

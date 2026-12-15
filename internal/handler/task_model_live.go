@@ -9,6 +9,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/components"
 )
 
@@ -81,7 +82,7 @@ func taskCatalogError(ctx context.Context, cmd liveCommand) liveFrame {
 }
 
 // Only render public picker metadata. LLMConfig itself can contain secrets.
-func (h *Handler) pushTaskCatalog(ctx context.Context, cmd liveCommand, changed <-chan taskPreferenceChanges, send func(liveFrame) bool) {
+func (h *Handler) pushTaskCatalog(ctx context.Context, cmd liveCommand, changed <-chan taskPreferenceChanges, order *sync.Mutex, send func(liveFrame) bool) {
 	server, current, defaultID, project := cmd.ServerID, cmd.CurrentID, cmd.DefaultID, cmd.ProjectID
 	ctx = remote.WithServer(ctx, server)
 	var updates <-chan taskPreferenceChanges
@@ -129,9 +130,7 @@ func (h *Handler) pushTaskCatalog(ctx context.Context, cmd liveCommand, changed 
 			}
 			agents = next
 		}
-		prefs := h.taskPreferenceContext(ctx, server, agents, defaultID)
-		data := map[string]any{"server": server, "user": persistence.PreferenceUser(ctx),
-			"selected": components.NewTaskModel(prefs).AgentID, "options": components.TaskOptionsJSON(prefs)}
+		data := map[string]any{"server": server, "user": persistence.PreferenceUser(ctx)}
 		if full {
 			var html strings.Builder
 			if err := components.ComposerModelOptions(agents, defaultID).Render(ctx, &html); err != nil {
@@ -142,7 +141,14 @@ func (h *Handler) pushTaskCatalog(ctx context.Context, cmd liveCommand, changed 
 		} else {
 			data["changed"] = changes
 		}
-		if ctx.Err() != nil || !send(liveFrame{ID: cmd.ID, Event: "task_catalog", Data: data, catalogDone: ctx.Done()}) {
+		// Keep provider discovery and rendering outside the save critical section.
+		order.Lock()
+		prefs := h.taskPreferenceContext(ctx, server, agents, defaultID)
+		data["selected"] = components.NewTaskModel(prefs).AgentID
+		data["options"] = components.TaskOptionsJSON(prefs)
+		sent := ctx.Err() == nil && send(liveFrame{ID: cmd.ID, Event: "task_catalog", Data: data, catalogDone: ctx.Done()})
+		order.Unlock()
+		if !sent {
 			return
 		}
 		select {
@@ -154,4 +160,42 @@ func (h *Handler) pushTaskCatalog(ctx context.Context, cmd liveCommand, changed 
 			full = true
 		}
 	}
+}
+
+// The socket accepts only composer edits, never Chat imports or Send recovery.
+type liveModelSave struct {
+	User           string `json:"user"`
+	RememberModel  bool   `json:"remember_model"`
+	RememberEffort bool   `json:"remember_effort"`
+	RememberTier   bool   `json:"remember_tier"`
+	components.TaskModelPreference
+}
+
+func (h *Handler) saveLiveTaskModel(ctx context.Context, cmd liveCommand) error {
+	s, server := cmd.ModelSave, cmd.ServerID
+	if s == nil || s.User != persistence.PreferenceUser(ctx) || s.AgentID == "" {
+		return authz.ErrDenied
+	}
+	if server != "" && (!validServerID(server) || !h.remoteSignedIn(ctx, server)) {
+		return authz.ErrDenied
+	}
+	if cmd.TaskID == "" {
+		return h.writeTaskModelPreference(ctx, server, s.TaskModelPreference, s.RememberModel, s.RememberModel || s.RememberEffort, s.RememberTier)
+	}
+	taskServer, _ := remoteid.ServerOf(cmd.TaskID)
+	projectServer, _ := remoteid.ServerOf(cmd.ProjectID)
+	owner, _ := remoteid.ServerOf(s.AgentID)
+	if cmd.ProjectID == "" || server != taskServer || server != projectServer || (s.AgentID != "default" && s.AgentID != "auto" && owner != server) {
+		return authz.ErrDenied
+	}
+	// The remote action checks Edit on the owning server. Local socket commands
+	// do not pass through the HTTP project access middleware.
+	if server == "" {
+		if err := h.requireActionProject(ctx, cmd.ProjectID, authz.Edit); err != nil {
+			return err
+		}
+	}
+	req := conversationModelRequest{AgentID: s.AgentID, Effort: s.Effort, Tier: s.Tier, RememberModel: s.RememberModel, RememberEffort: s.RememberEffort, RememberTier: s.RememberTier}
+	_, err := h.conversationModel(ctx, conversationModelArgs{ProjectID: cmd.ProjectID, TaskID: cmd.TaskID, Write: true, Request: req})
+	return err
 }
