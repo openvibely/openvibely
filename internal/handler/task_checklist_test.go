@@ -68,6 +68,10 @@ func TestTaskChecklistBrowser(t *testing.T) {
 			r.URL.Path = path
 		}
 		if r.URL.Path == path+"/thread" && r.Method == http.MethodPost {
+			if r.FormValue("attachment_session_id") == "failed-transfer" {
+				http.Error(w, "transfer failed", http.StatusConflict)
+				return
+			}
 			if strings.HasSuffix(r.FormValue("message"), "\n\nsend after dismissal") && r.FormValue("attachment_session_id") == "dismissed-upload" {
 				fmt.Fprint(w, "<div id='sent-dismissed'>Accepted</div>")
 				return
@@ -281,10 +285,6 @@ func TestTaskChecklistBrowser(t *testing.T) {
  check(errors[2]?.includes('10 MiB') && !settleUpload && draft.isConnected && draft.value==='Keep this draft','oversized Explain lost draft');
  window.showToast=savedToast;
  form.dataset.handoffDestination='true';
- pickFiles(transfer.files);miniSend.click();action.click();
- check(!settleUpload && draft.isConnected && draft.value==='Keep this draft','server switch discarded attached draft');
- check($('.ov-mini output').textContent.includes('server'),'missing transfer warning');
- delete form.dataset.handoffDestination;
  input.value='unrelated main draft';input.dispatchEvent(new Event('input',{bubbles:true}));
  pickFiles(transfer.files);
  check(uploads.length===1 && miniSend.disabled && action.disabled && !send().disabled,'upload not isolated');
@@ -308,6 +308,17 @@ func TestTaskChecklistBrowser(t *testing.T) {
  };
  await openAgain();$('.ov-mini textarea').value='Keep this draft';
  await wait(()=>$('#sent-dismissed'),'dismissal cancelled send');
+ const savedErrorToast=window.showToast;
+ let retryQuote=false;
+ window.showToast=message=>{if(message.includes('Reopen the same sparkle'))retryQuote=true};
+ pickFiles(transfer.files);settleUpload('failed-transfer');
+ await wait(()=>!$('.ov-mini [aria-label="Send message"]').disabled,'transfer upload');
+ $('.ov-mini [aria-label="Send message"]').click();
+ await wait(()=>retryQuote,'transfer failure notification');
+ window.showToast=savedErrorToast;
+ await openAgain();
+ check($('.ov-mini output').textContent.includes('sample.txt') && !$('.ov-mini [aria-label="Send message"]').disabled,'transfer lost attachment');
+ delete form.dataset.handoffDestination;
  check(input.value==='unrelated main draft' && $('.ov-mini textarea')?.value==='Keep this draft','old send changed a newer draft');
  pickFiles(transfer.files);const stale=settleUpload;
  pickFiles(transfer.files);stale('stale-upload');await pause(30);

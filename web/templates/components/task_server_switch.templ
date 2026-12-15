@@ -180,6 +180,19 @@ templ TaskServerSwitch(taskID, projectID string) {
      const input=form.querySelector('textarea[name="message"]');
      window._taskThreadDrafts=window._taskThreadDrafts||{};
      window._taskThreadDrafts['task-thread-draft-'+id]=accepted&&input?.value===submittedText?'':input?.value||'';
+     // Import can succeed even when the destination refuses the follow-up.
+     // Restore only the submitted files, using their new owner for previews and retries.
+     const retrySession=xhr.getResponseHeader('X-Task-Handoff-Session');
+     if(!accepted&&retrySession&&!xhr._chatSubmittedPayload?.mini){
+      const files=window.saveChatPendingAttachmentState?.(form)?.attachments;
+      const key='openvibely-task-thread-attachments-'+id;
+      if(files?.length){
+       const state={sessionID:retrySession,projectID:xhr.getResponseHeader('X-Task-Handoff-Project'),
+        attachments:files.map(file=>({...file,session_id:retrySession}))};
+       window._chatPendingAttachmentStates[key]=state;
+       try{sessionStorage.setItem(key,JSON.stringify(state));}catch(_){}
+      }
+     }
      if(accepted){try{sessionStorage.removeItem(pendingKey);}catch(_){} window._taskThreadDrafts['task-thread-draft-'+root.dataset.taskId]='';}
      // Keep the acknowledgement and draft even if the user left during Send.
      if(!root.isConnected|| (xhr._handoffGeneration!==undefined&&xhr._handoffGeneration!==window.openVibelyNavigationGeneration?.()))return;

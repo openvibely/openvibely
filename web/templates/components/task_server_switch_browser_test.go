@@ -44,10 +44,13 @@ setTimeout(async()=>{try{
  button.dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'cloud'}}));
  await wait(()=>form.dataset.destinationModelsPending==='false');
  const data=new FormData(form);if(data.get('server_id')!=='cloud'||data.get('message')!=='Keep my prompt')throw Error('Send is missing selected server or prompt');
+ const sourceKey=form.dataset.attachmentStateKey;
+ window._chatPendingAttachmentStates[sourceKey]={sessionID:'source',projectID:'local-project',attachments:[{filename:'notes.txt',session_id:'source'}]};
+ window.restoreChatPendingAttachmentState(form);
  const before=new CustomEvent('htmx:beforeRequest',{bubbles:true,cancelable:true,detail:{elt:form,xhr:{}}});form.dispatchEvent(before);
  if(before.defaultPrevented)throw Error('normal Send intercepted');
  form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,successful:false,xhr:{status:503,getResponseHeader:()=>null}}}));
- if(input.value!=='Keep my prompt')throw Error('failed Send lost draft');
+ if(input.value!=='Keep my prompt'||new FormData(form).get('attachment_session_id')!=='source')throw Error('failed Send lost draft');
  const saved=JSON.parse(sessionStorage.getItem('ov.task-handoff.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'));if(saved.destination!=='cloud'||saved.message!=='Keep my prompt')throw Error('retry state not saved');
  const messages=document.getElementById('messages');messages.scrollTop=200;
  let navigations=0;
@@ -56,16 +59,18 @@ setTimeout(async()=>{try{
   if(url!='/tasks/r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?tab=chat')throw Error('wrong destination URL');
   if(!messages.textContent.includes('Existing conversation'))throw Error('conversation cleared before navigation');
   if(window._taskThreadDrafts['task-thread-draft-r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']!==(%t?'':'Keep my prompt'))throw Error('wrong destination draft');
+  const draft=window._chatPendingAttachmentStates['openvibely-task-thread-attachments-r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'];
+  if(%t ? !!draft : draft?.sessionID!=='new-session'||draft.attachments[0].session_id!=='new-session'||draft.projectID!=='new-project')throw Error('wrong destination attachment session');
   window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{task_moved:true,task_id:'r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'}}));
   document.body.dispatchEvent(new CustomEvent('htmx:afterRequest',{detail:{xhr:{getResponseHeader:key=>key==='X-Task-Location'?url:null}}}));
   messages.scrollTop=0;document.body.dispatchEvent(new CustomEvent('htmx:afterSwap'));
   if(messages.scrollTop!==200)throw Error('scroll lost');
   document.body.dataset.testResult='pass';return Promise.resolve();
  };
- form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,successful:true,xhr:{status:200,responseText:'',getResponseHeader:key=>key==='X-Task-Handoff-URL'?'/tasks/r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?tab=chat':key==='X-Task-Handoff-Accepted'?%q:null}}}));
+ form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,successful:true,xhr:{status:200,responseText:'',getResponseHeader:key=>key==='X-Task-Handoff-URL'?'/tasks/r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?tab=chat':key==='X-Task-Handoff-Accepted'?%q:key==='X-Task-Handoff-Session'?'new-session':key==='X-Task-Handoff-Project'?'new-project':null}}}));
  if(navigations!==1)throw Error('duplicate navigation');
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}},100);
-</script>`, accepted, fmt.Sprint(accepted))
+</script>`, accepted, accepted, fmt.Sprint(accepted))
 			}))
 			defer server.Close()
 			runHeadlessChromeCDPFixture(t, chrome, server.URL, "single Send handoff", 1200, 900, 10*time.Second)

@@ -153,7 +153,19 @@
         const c = payload?.checklist;
         if (c) state(c.task).sending = c.version;
     }
-    function complete(payload, success) {
+    function complete(payload, success, request) {
+        if (!success && payload?.moveQuote) {
+            const moved = request?.getResponseHeader('X-Task-Handoff-URL');
+            const draft = payload.moveQuote;
+            const task = moved ? decodeURIComponent(moved.split('/tasks/')[1].split('?')[0]) : draft.task;
+            const sessionID = moved ? request.getResponseHeader('X-Task-Handoff-Session') : draft.sessionID;
+            if (sessionID) {
+                state(task).failedQuote = {...draft, task, sessionID,
+                    attachments:draft.attachments.map(file => ({...file, session_id:sessionID}))};
+                window.showToast?.('Message not accepted. Reopen the same sparkle to retry with your files.', 'error');
+            }
+            return;
+        }
         if (payload?.mini) finishMini(payload.mini, success);
         const c = payload?.checklist;
         if (!c) return;
@@ -499,6 +511,7 @@
             m.upload?.cancel();
             m.upload = null;
             m.sessionID = '';
+            m.attachments = [];
             m.pending = false;
             m.names = [];
             retry.hidden = clear.hidden = true;
@@ -506,6 +519,18 @@
             syncMini(m);
         }
         clear.onclick = resetFiles;
+        const saved = m.store.failedQuote;
+        if (saved && saved.text === m.text) {
+            delete m.store.failedQuote;
+            input.value = saved.note;
+            action.textContent = saved.action;
+            m.sessionID = saved.sessionID;
+            m.attachments = saved.attachments;
+            m.names = m.attachments.map(file => file.filename);
+            status.textContent = m.names.join(', ');
+            clear.hidden = false;
+            syncMini(m);
+        }
         files.onchange = () => {
             const batch = [...files.files];
             resetFiles();
@@ -516,14 +541,11 @@
             status.textContent = batch.map(f => f.name).join(', ');
             const saving = action.textContent === 'Add to checklist';
             if (!form._validateConversationFiles(batch, 0, saving ? status : null)) return;
-            if (form.dataset.handoffDestination === 'true' && !saving) {
-                status.textContent = 'Choose the current server to send attachments.';
-                return;
-            }
             m.upload = form._startQuotedUpload(batch, m.store.project, job => {
                 m.pending = job.files.length > 0;
                 retry.hidden = !job.failed;
                 m.sessionID = job.sessionID;
+                m.attachments = job.attachments;
                 m.names = m.pending ? batch.map(f => f.name) : job.attachments.map(a => a.filename);
                 status.textContent = (job.controller ? 'Uploading… ' : '') + m.names.join(', ');
                 syncMini(m);
@@ -582,10 +604,6 @@
         if (form.dataset.destinationOffline === 'true') { m.status.textContent = 'Server unavailable'; return; }
         if (m.busy || m.pending || (!save && form._composerSendBlocked())) return;
         const names = m.names || [];
-        if (!save && m.sessionID && form.dataset.handoffDestination === 'true') {
-            m.status.textContent = 'Choose the current server to send attachments.';
-            return;
-        }
         syncMini(m,true);
         try {
             if (save) {
@@ -612,7 +630,10 @@
                 edit(s,{add,sessionID:m.sessionID});
                 close();
             } else {
-                const accepted = await form._submitQuotedMessage({mini:m.id, message:quote(m.text,[prompts[label],note].filter(Boolean).join('\n')),composerText:null,
+                const moveQuote = form.dataset.handoffDestination === 'true' && m.sessionID ? {
+                    task:s.id, text:m.text, note, action:m.action.textContent, sessionID:m.sessionID, attachments:m.attachments
+                } : null;
+                const accepted = await form._submitQuotedMessage({mini:m.id, moveQuote, message:quote(m.text,[prompts[label],note].filter(Boolean).join('\n')),composerText:null,
                     attachmentSessionID:m.sessionID || '',pastedTextSnapshot:[]},() => { if (mini === m) close(); });
                 if (!accepted) finishMini(m.id,false);
             }
