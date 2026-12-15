@@ -381,7 +381,6 @@
         const files = cluster.querySelector('input[type=file]').cloneNode();
         attach.htmlFor = files.id = 'ov-mini-files';
         attach.tabIndex = 0;
-        attach.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') files.click(); };
         const mic = cluster.querySelector('.stt-btn').cloneNode(true);
         mic.removeAttribute('id');
         const send = document.createElement('button');
@@ -391,6 +390,12 @@
         send.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M2 3l20 9-20 9 5-9-5-9z"/></svg>';
         controls.append(attach,files,mic,send);
         const m = mini = {box,form,input,status,files,action,send,store:host.store,...passage(node,range),id:uid()};
+        attach.onclick = e => { if (m.busy) e.preventDefault(); };
+        attach.onkeydown = e => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            if (!m.busy) files.click();
+        };
         m.readiness = new MutationObserver(() => syncMini(m));
         m.readiness.observe(form,{attributeFilter:[
             'data-destination-offline','data-destination-catalog-pending','data-destination-models-pending',
@@ -488,7 +493,12 @@
                     batch.forEach(file => body.append('files',file));
                     body.append('upload_id',uid());
                     const url = '/chat/attachments?project_id=' + encodeURIComponent(s.project);
-                    m.upload = await window.openVibelyHTTP(url,{method:'POST',body,read:r=>r.json()});
+                    const upload = await window.openVibelyHTTP(url,{method:'POST',body,read:r=>r.json()});
+                    if (files.files.length !== batch.length || batch.some((file,i) => files.files[i] !== file)) {
+                        syncMini(m,false);
+                        return;
+                    }
+                    m.upload = upload;
                 }
                 if (m !== mini || !form.isConnected) return;
                 const accepted = form._submitQuotedMessage({mini:m.id, message:quote(m.text,[prompts[label],note].filter(Boolean).join('\n')),composerText:null,
