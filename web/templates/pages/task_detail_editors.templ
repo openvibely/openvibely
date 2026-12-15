@@ -261,6 +261,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    var button = root.querySelector('#task-tag-picker-trigger') || root.querySelector('[data-detail-property="tag"]');
    var badge = button.closest('[data-tag-badge]');
    if (!taskID) root.querySelector('[data-draft-property="tag"]').value = value;
+   if (button.dataset.value !== value) root.querySelector('[data-tag-remove-error]').textContent = '';
    button.dataset.value = value;
    button.querySelector('[data-property-label]').textContent = label;
    button.setAttribute('aria-label', 'Tag: ' + label);
