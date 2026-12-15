@@ -134,6 +134,7 @@ func testNewTaskLocalCatalog(t *testing.T, initiallyEmpty bool) {
 		}
 		b.waitFor("background catalog complete", `document.getElementById('task-thread-form').dataset.destinationCatalogPending`, "false")
 		checkPicker("while loading", "true")
+		b.waitFor("known model label remains visible while busy", `document.querySelector('#task-thread-form-agent-select[aria-busy="true"]:not([data-model-skeleton]) .chat-custom-select-label')?.textContent`, "gpt-5.5")
 		b.evaluate(`window.rejectModelRefresh(new Error('temporary failure'));'failed'`)
 		checkPicker("after failure", "false")
 		checkChain("after failure", "local-model", "custom-model")

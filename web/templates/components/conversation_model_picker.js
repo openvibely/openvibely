@@ -366,11 +366,94 @@
       throw Error(fallback);
     }
   }
-  function save(btn) {
+  // The rendered catalog is authoritative. Keep the last label in this window
+  // for server switches, and serialize writes across HTMX form replacements.
+  const taskChoices = new Map();
+  const preferenceWrites = new Map();
+  const preferenceUser = () => document.documentElement.dataset.preferenceUserId || '';
+  const taskServer = project => /^r-([a-f0-9]{16})-/.exec(project)?.[1] || 'local';
+  const cacheKey = project => JSON.stringify([preferenceUser(), taskServer(project)]);
+
+  function taskPreferenceSnapshot(btn) {
+    if (!btn.hasAttribute('data-remember-task-model')) return;
+    const project = modelProject(btn);
+    const m = current(btn);
+    if (!project || !m) return;
+    const id = cacheKey(project);
+    const choice = {
+      server: taskServer(project), agent_id: m.id, model_key: key(m),
+      reasoning_effort: field(btn).value, service_tier: tierField(btn)?.value || '',
+    };
+    const headers = {'Content-Type': 'application/json', 'X-Preference-User-ID': preferenceUser()};
+    return {id, choice, headers, label: m.displayName};
+  }
+  function rememberTaskModel({id, choice, headers, label}) {
+    taskChoices.set(id, {...choice, label});
+    const write = (preferenceWrites.get(id) || Promise.resolve()).then(() =>
+      window.openVibelyHTTP('/ui/preferences', {
+        method: 'POST', headers, keepalive: true, redirect: 'error',
+        body: JSON.stringify({task_model: choice}), read: () => undefined,
+      }),
+    ).catch(() => {
+      if (preferenceWrites.get(id) === write) {
+        taskChoices.delete(id);
+        window.showToast?.('Could not remember the model for new tasks.', 'failed');
+      }
+    }).finally(() => {
+      if (preferenceWrites.get(id) === write) preferenceWrites.delete(id);
+    });
+    preferenceWrites.set(id, write);
+  }
+
+  function applyTaskPreference(btn) {
+    const project = modelProject(btn);
+    const id = cacheKey(project);
+    const data = btn.parentElement.querySelector('li[data-value="default"]')?.dataset;
+    const pending = preferenceWrites.has(id) && taskChoices.get(id);
+    const selected = pending?.agent_id || data?.taskModel;
+    if (!selected) return;
+    const all = options(btn);
+    const m = all.find(item => item.id === selected && !item.hidden) || all.find(item => item.id === 'default');
+    if (!m) return;
+    const s = state(btn);
+    if (pending && pending.model_key === key(m)) {
+      s.efforts[key(m)] = pending.reasoning_effort;
+      s.tiers[key(m)] = pending.service_tier;
+    } else {
+      s.efforts[key(m)] = data?.taskEffort || '';
+      s.tiers[key(m)] = data?.taskTier || '';
+      taskChoices.set(id, {label: m.displayName});
+    }
+    window._setChatCustomSelectValue(btn, m.id);
+    btn.form.querySelector('[name="agent_id"]').value = m.id;
+    sync(btn);
+    return m.id;
+  }
+
+  function pendingTaskModel(btn, project) {
+    const cached = project && taskChoices.get(cacheKey(project));
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+    btn.toggleAttribute('data-model-skeleton', !cached);
+    if (!cached) btn.setAttribute('aria-label', 'Loading models');
+    else btn.removeAttribute('aria-label');
+    btn.querySelector('.chat-custom-select-label').textContent = cached?.label || '';
+  }
+  function endTaskLoading(btn) {
+    btn.removeAttribute('aria-busy');
+    btn.removeAttribute('aria-label');
+    btn.removeAttribute('data-model-skeleton');
+  }
+  function save(btn, manual = false) {
     const s = state(btn);
     sync(btn);
     const endpoint = settingsEndpoint(btn);
+    const preference = manual && taskPreferenceSnapshot(btn);
     if (!endpoint) {
+      if (preference) {
+        rememberTaskModel(preference);
+        btn.dispatchEvent(new CustomEvent('task-model-settings-changed', {bubbles: true}));
+      }
       return Promise.resolve();
     }
     const body = new URLSearchParams({
@@ -380,8 +463,10 @@
     });
     const request = () => writeSettings(endpoint, {body}, "Could not save model settings. Try again.");
     s.pending = (s.pending || Promise.resolve()).catch(() => {}).then(request);
-    s.pending.then(
+    const saved = s.pending;
+    saved.then(
       () => {
+        if (preference && s.pending === saved) rememberTaskModel(preference);
         s.error = "";
         s.permissionError = false;
         s.failedSave = false;
@@ -849,7 +934,7 @@
     reset.disabled = s.loading;
     reset.onclick = () => {
       delete s.efforts[key(m)];
-      save(active);
+      save(active, true);
       renderEffort();
     };
     head.append(reset);
@@ -886,7 +971,7 @@
       );
     };
     slider.onchange = () => {
-      save(active);
+      save(active, true);
       renderEffort();
     };
     const ticks = el("div", "ov-mp-ticks");
@@ -918,7 +1003,7 @@
     reset.disabled = s.loading || !!inlineSettingsError(s);
     reset.onclick = () => {
       delete s.tiers[key(m)];
-      save(active);
+      save(active, true);
       renderEffort();
     };
     const toggle = el("button", "ov-mp-fast-toggle");
@@ -933,7 +1018,7 @@
     toggle.onclick = () => {
       s.tiers[key(m)] =
         (override || m.defaultTier) === "priority" ? "default" : "priority";
-      save(active);
+      save(active, true);
       renderEffort();
     };
     actions.append(reset, toggle);
@@ -1000,7 +1085,7 @@
       btn._ovModelState.ready = load(btn, true);
     } else btn._ovModelState.ready = Promise.resolve();
   }
-  function loadSelection(btn) {
+  function loadSelection(btn, manual = true) {
     const s = state(btn),
       chosen = btn.dataset.currentValue;
     const promise = load(btn),
@@ -1013,7 +1098,7 @@
           s.error
         )
           return effort;
-        return save(btn).then(() => effort);
+        return save(btn, manual).then(() => effort);
       })
       .catch(() => {});
   }
@@ -1101,7 +1186,8 @@
     if (active === btn) close(false);
     btn.disabled = true;
     btn.setAttribute("aria-busy", "true");
-    btn.querySelector(".chat-custom-select-label").textContent = "Loading models…";
+    if (!btn.form.dataset.conversationTaskId)
+      btn.querySelector(".chat-custom-select-label").textContent = "Loading models…";
     s.catalogLoading = true;
     s.catalogError = "";
     const ready = refreshModelCatalog(btn, project).finally(() => {
@@ -1170,12 +1256,21 @@
         token !== btn._ovCatalogToken ||
         project !== modelProject(btn)
       ) return;
-      const selected = btn.dataset.currentValue;
+      let selected = btn.dataset.currentValue;
       if (background && btn.disabled) return;
       // A selection made during the fetch may need a retained, retired option.
       if (background && selected !== requested) return refreshModelCatalog(btn, project, true);
       const previousModel = current(btn);
       container.replaceChildren(incoming);
+      // Only an inherited choice can fall back silently. A draft or existing
+      // task needs its exact saved identity or an explicit replacement.
+      const draft = btn.closest('#task-detail-content[data-task-id=""]');
+      if (draft && !draft._explicitModel && !draft._pendingDraftModel &&
+          !options(btn).some(m => m.id === selected && !m.hidden)) {
+        selected = 'default';
+        window._setChatCustomSelectValue(btn, selected);
+        taskChoices.delete(cacheKey(project));
+      }
       btn.dispatchEvent(new CustomEvent("composer-model-options-updated", {
         bubbles: true,
         detail: options(btn).filter(model => !model.hidden),
@@ -1245,13 +1340,21 @@
     const s = state(btn);
     if (s.error) {
       s.ready = s.failedSave
-        ? save(btn).catch(() => {})
+        ? save(btn, true).catch(() => {})
         : s.selectionPending
           ? loadSelection(btn)
           : load(btn);
     }
   }
   window.ovModelPicker = {
+    applyTaskPreference, pendingTaskModel, endTaskLoading,
+    restoreDraftSettings(btn, saved) {
+      const m = current(btn);
+      if (!m || saved.modelKey !== key(m)) return;
+      state(btn).efforts[key(m)] = saved.effort || '';
+      state(btn).tiers[key(m)] = saved.tier || '';
+      sync(btn);
+    },
     preferencesReady(btn) {
       const s = btn && state(btn);
       // A catalog request alone does not invalidate loaded overrides; the
@@ -1314,7 +1417,7 @@
       }
       if (active === btn) render();
     },
-    changed(btn) {
+    changed(btn, manual = false) {
       init(btn);
       const s = state(btn);
       if (s.catalogError && !s.catalogLoading && !btn._ovModelsStale && current(btn)) {
@@ -1331,8 +1434,8 @@
       // Fetch an existing task/model preference before persisting a newly selected model.
       if (settingsEndpoint(btn)) {
         s.selectionPending = btn.dataset.currentValue;
-        s.ready = loadSelection(btn);
-      } else save(btn);
+        s.ready = loadSelection(btn, manual);
+      } else save(btn, manual);
       // Refresh an open menu in place without resetting its search or tab.
       if (active === btn) render();
     },

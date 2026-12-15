@@ -84,6 +84,7 @@ func (h *Handler) uiDiffViewPreference(ctx context.Context) string {
 }
 
 type uiPreferencesRequest struct {
+	TaskModel        *taskModelSetting `json:"task_model"`
 	ProjectLocations map[string]string `json:"project_locations"`
 	PinnedProjectIDs *[]string         `json:"pinned_project_ids"`
 	Theme            string            `json:"theme"`
@@ -104,10 +105,15 @@ func (h *Handler) SaveUIPreferences(c echo.Context) error {
 	expectedUser := c.Request().Header.Get("X-Preference-User-ID")
 	// Project preference writes may be replayed from browser storage. Require
 	// ownership on these writes so old tabs cannot save into a different account.
-	if expectedUser != "" || (h.organizationSvc != nil && (req.ProjectLocations != nil || req.PinnedProjectIDs != nil || req.ProjectID != "")) {
+	if expectedUser != "" || (h.organizationSvc != nil && (req.ProjectLocations != nil || req.PinnedProjectIDs != nil || req.TaskModel != nil || req.ProjectID != "")) {
 		principal, ok := models.PrincipalFromContext(ctx)
 		if !ok || expectedUser == "" || expectedUser != principal.UserID {
 			return echo.NewHTTPError(http.StatusConflict, "account changed; refresh before saving preferences")
+		}
+	}
+	if req.TaskModel != nil {
+		if err := h.saveTaskModelPreference(c, *req.TaskModel); err != nil {
+			return err
 		}
 	}
 	if req.ProjectLocations != nil {
