@@ -406,3 +406,51 @@ func TestTaskDraftLiveCatalogRetainsExplicitModelInChrome(t *testing.T) {
  assert(!send.disabled && !p._ovModelState.catalogError,'replacement did not unlock Send');
  assert(!performance.getEntriesByType('resource').some(e=>/model_options=1|conversation\/model-options/.test(e.name)),'unexpected catalog GET');`)
 }
+
+func TestTaskDraftLiveCatalogRetainsFollowUpModelInChrome(t *testing.T) {
+	for _, scenario := range []string{"same parent", "different parent", "editor only"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, e, repo, work, _, personal := providerTaskDraftFixture(t)
+			ctx := t.Context()
+			cfg, err := repo.GetByID(ctx, work)
+			require.NoError(t, err)
+			require.NoError(t, repo.SaveProviderCatalog(ctx, cfg.ProviderConnectionID, []models.DiscoveredModel{{ID: cfg.Model, Visible: true}}, "live"))
+			e.POST("/test/discovery", func(c echo.Context) error {
+				if err := repo.SaveProviderCatalog(ctx, cfg.ProviderConnectionID, []models.DiscoveredModel{{ID: "replacement", Visible: true}}, "live"); err != nil {
+					return err
+				}
+				h.broadcastProviderCatalog()
+				return c.NoContent(http.StatusNoContent)
+			})
+			parentID, savedID := personal, work
+			switch scenario {
+			case "same parent":
+				parentID = work
+			case "editor only":
+				savedID = personal
+			}
+			runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
+ const p=document.getElementById('task-thread-form-agent-select');
+ await wait(()=>p?._ovModelState && !p.disabled);
+ const parentID='`+parentID+`', savedID='`+savedID+`', work='`+work+`';
+ window._setChatCustomSelectValue(p,parentID);
+ p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value:parentID}}));
+ const panel=document.querySelector('#task-chain-panel'), form=panel.querySelector('[data-chain-form]');
+ const child=form.elements.chain_child_agent_id, override=form.elements.chain_child_model;
+ panel.querySelector('[data-chain-add]').click();
+ child.value=savedID; override.value='saved'; form.requestSubmit();
+ panel.querySelector('[data-chain-card] [data-chain-open]').click();
+ child.value=work; override.value='editing';
+ assert((await fetch('/test/discovery',{method:'POST'})).ok,'discovery failed');
+ await wait(()=>![...child.options].some(o=>o.value===work && !o.hidden));
+ const data=new FormData(p.form);
+ assert(data.get('chain_child_agent_id')===savedID && data.get('chain_child_model')==='saved','lost submitted follow-up');
+ assert(child.value===work && override.value==='editing','lost editor values');
+ assert(p.form.elements.agent_id.value===parentID,'parent changed');
+ form.requestSubmit();
+ const edited=new FormData(p.form);
+ assert(edited.get('chain_child_agent_id')===work && edited.get('chain_child_model')==='editing','edited follow-up not saved');
+ `)
+		})
+	}
+}
