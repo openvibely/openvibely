@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -234,6 +233,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		}
 		return writeFrame(f)
 	}
+	var snapshots executionReads
 	out := make(chan liveFrame, 128)
 	// A full queue blocks the producer instead of closing the socket. Execution
 	// streams then overflow their hub subscription and catch up from persisted
@@ -576,14 +576,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 					requestctx, cancelRequest := context.WithTimeout(subctx, 30*time.Second)
 					defer cancelRequest()
 					if cmd.Op == "task_snapshot" {
-						snapshot, err := h.readTaskSnapshot(requestctx, cmd)
-						if errors.Is(err, authz.ErrDenied) {
-							emit(liveFrame{Event: "error", Data: "access blocked"})
-						} else if err != nil {
-							emit(liveFrame{Event: "error", Data: "task snapshot unavailable"})
-						} else {
-							emit(liveFrame{Event: "done", Data: snapshot})
-						}
+						h.sendTaskSnapshot(requestctx, cmd, &snapshots, emit)
 						return
 					}
 					result, err := h.readPromptNavigation(requestctx, cmd)
@@ -606,7 +599,10 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 						h.streamComputerStatus(subctx, cmd, emit)
 					}
 				} else {
-					h.streamLive(subctx, cmd, emit)
+					h.streamLive(subctx, cmd, func(f liveFrame) bool {
+						snapshots.beforeNotify(f.Data)
+						return emit(f)
+					})
 				}
 			}(cmd)
 		case f := <-out:

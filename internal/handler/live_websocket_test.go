@@ -785,3 +785,106 @@ func TestLiveWebSocketSnapshotOwnershipErrors(t *testing.T) {
 		require.Equal(t, want, client.next(t, id, "error").Data)
 	}
 }
+
+// Pause after the real display transaction commits so a worker can start
+// while the socket is still preparing the queued execution fragment.
+type delayedExecutionRead struct {
+	persistence.ExecutionStore
+	read   chan struct{}
+	resume chan struct{}
+}
+
+func (r delayedExecutionRead) ListDisplayExecutions(ctx context.Context, project, task, before string, limit, budget int) ([]models.Execution, bool, error) {
+	store := r.ExecutionStore.(interface {
+		ListDisplayExecutions(context.Context, string, string, string, int, int) ([]models.Execution, bool, error)
+	})
+	rows, earlier, err := store.ListDisplayExecutions(ctx, project, task, before, limit, budget)
+	if len(rows) > 0 && rows[0].Status == models.ExecQueued {
+		select {
+		case r.read <- struct{}{}:
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		}
+		select {
+		case <-r.resume:
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		}
+	}
+	return rows, earlier, err
+}
+
+func TestLiveWebSocketRunningDuringExecutionSnapshot(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		kind    events.TaskEventType
+		lagging bool
+	}{
+		{"execution", events.TaskThreadExecutionRunning, false},
+		{"status", events.TaskStatusChanged, false},
+		{"still queued on reread", events.TaskThreadExecutionRunning, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			kind := test.kind
+			tc, server := liveTestServer(t)
+			ctx := context.Background()
+			task := tc.CreateTask("default").WithCategory(models.CategoryActive).WithStatus(models.StatusQueued).Build()
+			agent, err := tc.llmConfigRepo.GetDefault(ctx)
+			require.NoError(t, err)
+			run := tc.CreateExecution(task.ID, agent.ID).WithPromptSent("test").WithStatus(models.ExecQueued).Build()
+			other := tc.CreateTask("default").WithTitle("Independent execution").WithStatus(models.StatusRunning).Build()
+			otherRun := tc.CreateExecution(other.ID, agent.ID).Build()
+			store := delayedExecutionRead{tc.handler.execRepo, make(chan struct{}, 1), make(chan struct{})}
+			tc.handler.execRepo = store
+			client := dialLive(t, server.URL)
+			client.send(t, liveCommand{Op: "live", ID: "project", ProjectID: task.ProjectID})
+			client.next(t, "project", "subscribed")
+			client.send(t, liveCommand{Op: "task_snapshot", Mode: "execution", ID: "start", TaskID: task.ID, ProjectID: task.ProjectID, ExecID: run.ID})
+			select {
+			case <-store.read:
+			case <-time.After(3 * time.Second):
+				t.Fatal("snapshot did not read queued execution")
+			}
+			// The blocked read must not serialize another execution on this socket.
+			client.send(t, liveCommand{Op: "task_snapshot", Mode: "execution", ID: "other", TaskID: other.ID, ProjectID: other.ProjectID, ExecID: otherRun.ID})
+			client.next(t, "other", "done")
+			if !test.lagging {
+				require.NoError(t, store.MarkRunning(ctx, run.ID))
+				require.NoError(t, tc.taskRepo.UpdateStatus(ctx, task.ID, models.StatusRunning))
+			}
+			ev := events.TaskEvent{Type: kind, TaskID: task.ID, ProjectID: task.ProjectID}
+			if kind == events.TaskThreadExecutionRunning {
+				ev.ExecID = run.ID
+			} else {
+				ev.Status = string(models.StatusRunning)
+			}
+			tc.handler.broadcaster.Publish(ev)
+			client.next(t, "project", string(kind))
+			close(store.resume)
+			if test.lagging {
+				require.Equal(t, "task snapshot unavailable", client.next(t, "start", "error").Data)
+				return
+			}
+			data := client.next(t, "start", "done").Data.(map[string]any)
+			state := data["state"].(map[string]any)
+			require.Equal(t, "running", state["expectedStatus"])
+			require.Equal(t, "running", state["status"])
+			require.Contains(t, data["html"], `id="streaming-message-`+run.ID+`"`)
+		})
+	}
+}
+
+func TestExecutionReadsScopeAndCleanup(t *testing.T) {
+	var reads executionReads
+	first, finishFirst := reads.begin(liveCommand{TaskID: "task", ExecID: "first"})
+	second, finishSecond := reads.begin(liveCommand{TaskID: "task", ExecID: "second"})
+	reads.beforeNotify(taskPatch{Tasks: map[string]liveTask{"task": {Status: models.StatusRunning, Execution: "second"}}})
+	require.False(t, first.running)
+	require.True(t, second.running)
+	finishSecond()
+	require.Len(t, reads.byTask["task"], 1)
+	reads.beforeNotify(events.TaskEvent{Type: events.TaskThreadExecutionRunning, TaskID: "task", ExecID: "second"})
+	require.False(t, first.running)
+	finishFirst()
+	require.Empty(t, reads.byTask)
+}
