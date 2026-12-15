@@ -1506,6 +1506,21 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 		b.waitFor("initial pending input", `String(document.querySelector('#pending-thread-inputs')?.textContent.includes('Original queue'))`, "true")
 		events <- `{"type":"task_thread_input_edited","message":"Updated queue","task_id":"live-task","project_id":"live-project","pending_input_id":"edited"}`
 		b.waitFor("edited pending input", `String(document.querySelector('#pending-thread-inputs')?.textContent.includes('Updated queue'))`, "true")
+		// Hold the running button response until a newer thread snapshot renders Send.
+		b.evaluate(`(() => {
+            const live = window.openVibelyLive, request = live.taskSnapshot;
+            live.taskSnapshot = async (...args) => {
+                const result = await request(...args);
+                if (args[1] === 'composer') {
+                    live.taskSnapshot = request;
+                    await new Promise(resolve => window.releaseStop = resolve);
+                }
+                return result;
+            };
+            window.refreshTaskComposerAction('live-task').then(() => window.stopHandled = true);
+            return 'requested';
+        })()`)
+		b.waitFor("held Stop response", `typeof window.releaseStop`, "function")
 		b.evaluate(`document.getElementById('task-thread-form-session-id').value='pending-upload';'attached'`)
 		before := snapshots.Load()
 		finished.Store(true)
@@ -1521,6 +1536,13 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 		b.waitFor("completed thread", `document.querySelector('#task-thread-view').dataset.taskStatus`, "completed")
 		if snapshots.Load() != before+2 || connections.Load() != 1 {
 			t.Fatal("expected one failed snapshot and one retry on the same socket")
+		}
+		const composerRunning = `document.querySelector('#task-thread-form-primary-action')?.dataset.composerRunning`
+		b.waitFor("completion restores Send", composerRunning, "false")
+		b.evaluate(`window.releaseStop(); 'released'`)
+		b.waitFor("delayed response handled", `String(window.stopHandled)`, "true")
+		if got := b.evaluate(composerRunning); got != "false" {
+			t.Fatalf("stale Stop response replaced Send after completion: running=%s", got)
 		}
 		before = snapshots.Load()
 		events <- "disconnect"
