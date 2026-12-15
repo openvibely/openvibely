@@ -27,6 +27,18 @@ func TestTaskChecklistValidation(t *testing.T) {
 	require.True(t, validChecklist(state))
 	state.Items = append(state.Items, item)
 	require.False(t, validChecklist(state))
+	state.Items[1].ID = "b"
+	require.False(t, validChecklist(state), "same content without a distinct note or attachment")
+	state.Items[1].Note = "mobile"
+	require.True(t, validChecklist(state))
+	state.Items[1].Note = ""
+	state.Items[1].Attachments = []string{"desktop.png"}
+	require.True(t, validChecklist(state))
+	state.Items[0].Attachments = []string{"desktop.png"}
+	require.False(t, validChecklist(state))
+	state.Items[0].FileGroup = strings.Repeat("a", 32)
+	state.Items[1].FileGroup = strings.Repeat("b", 32)
+	require.True(t, validChecklist(state))
 	state.Items = state.Items[:1]
 	state.Items[0].Content = strings.Repeat("x", checklistLimit)
 	require.False(t, validChecklist(state))
@@ -245,6 +257,35 @@ func TestTaskChecklistBrowser(t *testing.T) {
  $('#task-message-input').value='look';form.requestSubmit();
  await wait(()=>$('#sent-attachment') && !s.selected,'submitted checklist files');
  await pause(400);check(requests===beforeSend,'successful send persisted deselection');
+ // Commit a competing upload first so the pending add must rebase on a newer revision.
+ let competing=false;
+ window.openVibelyHTTP=async(url,opts)=>{
+   if(!competing && opts.body instanceof FormData && opts.body.get('files')?.name==='screen.txt'){
+     competing=true;
+     const incoming=JSON.parse(opts.body.get('state'));
+     incoming.mutation='competing';
+     const item=incoming.items.at(-1);
+     item.id='other-window';item.file_group='a'.repeat(32);
+     const body=new FormData();body.append('state',JSON.stringify(incoming));
+     body.append('files',new File(['other image'],'screen.txt'));
+     await http(url,{...opts,body});
+   }
+   return http(url,opts);
+ };
+ await saveFile($('.chat-markdown li strong'),'screen.txt');
+ await wait(()=>competing && !s.busy && s.base.items.length===3,'competing upload lost');
+ window.openVibelyHTTP=http;
+ check(s.base.items.every(i=>i.content==='First') && new Set(s.base.items.map(i=>i.file_group)).size===3,'same-name uploads merged');
+ const addNote=async note=>{
+   const node=$('.chat-markdown li strong');
+   getSelection().setBaseAndExtent(node.firstChild,0,node.firstChild,5);
+   node.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+   await wait(()=>$('.ov-spark'),'note hover');$('.ov-spark').click();
+   $('.ov-mini textarea').value=note;$('.ov-mini .join button').click();
+   await wait(()=>!s.busy,'note save');
+ };
+ await addNote('desktop');await addNote('mobile');await addNote('mobile');
+ check(s.base.items.length===5 && s.base.items.slice(-2).map(i=>i.note).join(',')==='desktop,mobile','note deduplication');
  finish('pass');
  }catch(e){finish(String(e)+' '+e.stack)}
  });</script>`)
