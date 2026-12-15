@@ -443,6 +443,16 @@
     s.tiers[id] = overrides?.tier ?? saved.tier;
   }
 
+  function syncCatalogSelection(btn) {
+    // Default can keep its label while resolving to a different model.
+    const m = current(btn);
+    if (m?.id === 'default' && state(btn).currentKey !== key(m) &&
+        btn.closest('#task-detail-content[data-task-id=""]')) {
+      applyRememberedSettings(btn, m, taskScope(modelProject(btn)));
+    }
+    sync(btn);
+  }
+
   function taskChange(btn, kind) {
     const project = modelProject(btn), m = current(btn);
     if (!btn.hasAttribute('data-remember-task-model') || !project || !m) return;
@@ -1501,10 +1511,7 @@
           !options(btn).some(m => m.id === selected && !m.hidden)) {
         selected = 'default';
         window._setChatCustomSelectValue(btn, selected);
-        const scope = taskScope(project);
-        scope.label = '';
-        const fallback = current(btn);
-        if (fallback) applyRememberedSettings(btn, fallback, scope);
+        taskScope(project).label = '';
       }
       btn.dispatchEvent(new CustomEvent("composer-model-options-updated", {
         bubbles: true,
@@ -1525,7 +1532,7 @@
       const value = selected;
       window._setChatCustomSelectValue(btn, value);
       btn.closest("form").querySelector('[name="agent_id"]').value = value;
-      sync(btn);
+      syncCatalogSelection(btn);
       const selectedModel = current(btn);
       if (
         !btn.hasAttribute('data-remember-task-model') && selectedModel &&
@@ -1668,7 +1675,8 @@
       s.error = "";
       s.permissionError = false;
       s.failedSave = false;
-      sync(btn);
+      if (manual) sync(btn);
+      else syncCatalogSelection(btn);
 
       if (manual && btn.hasAttribute('data-remember-task-model') && current(btn)) {
         applyRememberedSettings(btn, current(btn), taskScope(modelProject(btn)));

@@ -455,6 +455,20 @@ func TestTaskDraftLiveCatalogRetainsFollowUpModelInChrome(t *testing.T) {
 	}
 }
 
+const delayDraftDestinationRefresh = `
+ if(scenario==='destination'){
+   // Let the catalog update while the destination picker is loading.
+   const read=window.ovModelPicker.taskCatalogOptions;
+   window.ovModelPicker.taskCatalogOptions=async (...args)=>{
+     window.ovModelPicker.taskCatalogOptions=read;
+     await new Promise(done=>document.addEventListener('openvibely:task-catalog',done,{once:true}));
+     return read(...args);
+   };
+   p.form.dispatchEvent(new Event('composer-destination-catalog-updated'));
+   assert(p.disabled,'destination did not refresh');
+ }
+`
+
 func TestTaskDraftDefaultFallbackSettingsInChrome(t *testing.T) {
 	for _, scenario := range []string{"live", "destination", "draft override"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -492,22 +506,51 @@ func TestTaskDraftDefaultFallbackSettingsInChrome(t *testing.T) {
  if(scenario==='draft override'){
    p.closest('#task-detail-content')._modelOverrides={[key]:{tier:'default'}};
  }
- if(scenario==='destination'){
-   // Let discovery complete while the destination picker is loading.
-   const read=window.ovModelPicker.taskCatalogOptions;
-   window.ovModelPicker.taskCatalogOptions=async (...args)=>{
-     window.ovModelPicker.taskCatalogOptions=read;
-     await new Promise(done=>document.addEventListener('openvibely:task-catalog',done,{once:true}));
-     return read(...args);
-   };
-   p.form.dispatchEvent(new Event('composer-destination-catalog-updated'));
-   assert(p.disabled,'destination did not refresh');
- }
+`+delayDraftDestinationRefresh+`
  assert((await fetch('/test/discovery',{method:'POST'})).ok,'discovery failed');
  await wait(()=>!p.disabled && p.dataset.currentValue==='default');
  const data=new FormData(p.form);
  assert(data.get('agent_id')==='default','did not submit Default');
  assert(data.get('reasoning_effort')==='high','lost remembered effort');
+ assert(data.get('service_tier')===(scenario==='draft override'?'default':'priority'),'wrong Fast mode');`)
+		})
+	}
+}
+
+func TestTaskDraftDefaultResolutionChangeInChrome(t *testing.T) {
+	for _, scenario := range []string{"live", "destination", "draft override"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, e, repo := setupTestHandler(t)
+			e.GET("/events/ws", h.LiveWebSocket)
+			a := createAgent(t, repo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
+			b := createAgent(t, repo, func(m *models.LLMConfig) {
+				m.Name = "Second"
+				m.Provider = models.ProviderOpenAI
+				m.Model = "gpt-6.2-sol"
+			})
+			ctx := t.Context()
+			require.NoError(t, repo.SetDefault(ctx, a.ID))
+			controls := conversationModelRequest{AgentID: b.ID, Tier: "priority", Effort: "high", RememberTier: true, RememberEffort: true}
+			require.NoError(t, h.settingsRepo.SetMany(ctx, controls.taskPreferences("", b.ID, b.Model)))
+			e.POST("/test/default", func(c echo.Context) error {
+				if err := repo.SetDefault(ctx, b.ID); err != nil {
+					return err
+				}
+				h.broadcastProviderCatalog()
+				return c.NoContent(http.StatusNoContent)
+			})
+			runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
+ const p=document.getElementById('task-thread-form-agent-select'), scenario='`+scenario+`';
+ await wait(()=>p?._ovModelState && !p.disabled);
+ const key=()=>window.ovModelPicker.modelKey(p,'default'), next='`+b.ID+`:`+b.Model+`';
+ assert(p.dataset.currentValue==='default' && key()==='`+a.ID+`:`+a.Model+`','wrong initial Default');
+ if(scenario==='draft override') p.closest('#task-detail-content')._modelOverrides={[next]:{tier:'default'}};
+`+delayDraftDestinationRefresh+`
+ assert((await fetch('/test/default',{method:'POST'})).ok,'default change failed');
+ await wait(()=>!p.disabled && key()===next);
+ const data=new FormData(p.form);
+ assert(data.get('agent_id')==='default','selection changed');
+ assert(data.get('reasoning_effort')==='high','missing remembered reasoning');
  assert(data.get('service_tier')===(scenario==='draft override'?'default':'priority'),'wrong Fast mode');`)
 		})
 	}
