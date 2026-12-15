@@ -467,3 +467,97 @@ console.log(JSON.stringify(fixtures));`).Output()
 		}
 	})
 }
+
+// pdfZoomRepaintServer serves a two-page landscape PDF on a page with a file preview.
+func pdfZoomRepaintServer() *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/fixture/landscape.pdf" {
+			if r.URL.Query().Get("view") == "1" {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_ = components.FilePreview("landscape.pdf", "pdf", "", r.URL.String()).Render(r.Context(), w)
+				return
+			}
+			w.Header().Set("Content-Type", "application/pdf")
+			_, _ = io.WriteString(w, fileViewerPDFWithPageHeights([]int{225, 225}))
+			return
+		}
+		if r.URL.Path != "/pdf-zoom" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		child := templ.ComponentFunc(func(ctx context.Context, w io.Writer) error {
+			_, err := io.WriteString(w, `<main><a href="/fixture/landscape.pdf" data-file-preview>landscape</a></main>`)
+			return err
+		})
+		_ = layout.Base("PDF zoom", []models.Project{{ID: "p", Name: "P"}}, "p").Render(templ.WithChildren(r.Context(), child), w)
+	}))
+}
+
+// pdfSlotVisibleJS reports whether the page slot intersects the viewer and has a painted canvas.
+func pdfSlotVisibleJS(slot int) string {
+	return fmt.Sprintf(`(()=>{const v=document.querySelector('[data-pdf-viewer]').getBoundingClientRect(),s=document.querySelector('[data-pdf-slot="%d"]');if(!s)return 'false';const r=s.getBoundingClientRect();return String(r.bottom>v.top+1&&r.top<v.bottom-1&&!!s.querySelector('canvas'))})()`, slot)
+}
+
+func TestBrowserFunctional_PDFZoomRepaintsVisibleNeighbor(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := pdfZoomRepaintServer()
+	defer server.Close()
+
+	runComposerFocusCDP(t, chrome, server.URL+"/pdf-zoom", "pdf-zoom-visible-neighbor", func(b *composerFocusCDP) {
+		b.waitFor("PDF viewer API ready", `String(!!window.OVFileViewer&&!!window.OVFilesPDF)`, "true")
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 900, "height": 700, "deviceScaleFactor": 1, "mobile": false}, nil)
+		b.evaluate(`window.OVFileViewer.open('/fixture/landscape.pdf');'opened'`)
+		b.waitFor("two-page landscape PDF opens", `document.querySelector('[data-pdf-page-number]')?.textContent||''`, "1 / 2")
+		b.waitFor("both landscape pages paint before zoom", `String(!!document.querySelector('[data-pdf-slot="1"] canvas')&&!!document.querySelector('[data-pdf-slot="2"] canvas'))`, "true")
+		const secondVisible = `(()=>{const v=document.querySelector('[data-pdf-viewer]').getBoundingClientRect(),s=document.querySelector('[data-pdf-slot="2"]').getBoundingClientRect();return String(s.bottom>v.top+1&&s.top<v.bottom-1)})()`
+		b.waitFor("second page is visible before zoom", secondVisible, "true")
+		b.click("[data-pdf-zoom=out]")
+		b.waitFor("visible second page repaints after zoom out", `(()=>{const v=document.querySelector('[data-pdf-viewer]').getBoundingClientRect(),s=document.querySelector('[data-pdf-slot="2"]');const r=s.getBoundingClientRect();return String(r.bottom>v.top+1&&r.top<v.bottom-1&&!!s.querySelector('canvas'))})()`, "true")
+	})
+}
+
+func TestBrowserFunctional_PDFWidthChangeRepaintsVisibleNeighbor(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := pdfZoomRepaintServer()
+	defer server.Close()
+
+	runComposerFocusCDP(t, chrome, server.URL+"/pdf-zoom", "pdf-width-visible-neighbor", func(b *composerFocusCDP) {
+		b.waitFor("PDF viewer API ready", `String(!!window.OVFileViewer&&!!window.OVFilesPDF)`, "true")
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 900, "height": 700, "deviceScaleFactor": 1, "mobile": false}, nil)
+		b.evaluate(`window.OVFileViewer.open('/fixture/landscape.pdf');'opened'`)
+		b.waitFor("two-page landscape PDF opens", `document.querySelector('[data-pdf-page-number]')?.textContent||''`, "1 / 2")
+		b.waitFor("both landscape pages paint before width change", `String(!!document.querySelector('[data-pdf-slot="1"] canvas')&&!!document.querySelector('[data-pdf-slot="2"] canvas'))`, "true")
+		b.waitFor("second page is visible before width change", pdfSlotVisibleJS(2), "true")
+		b.evaluate(`window.pdfWidthBefore=document.querySelector('[data-pdf-viewer]').clientWidth;'recorded'`)
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 640, "height": 700, "deviceScaleFactor": 1, "mobile": false}, nil)
+		b.waitFor("PDF viewer width changes", `String(document.querySelector('[data-pdf-viewer]').clientWidth!==window.pdfWidthBefore)`, "true")
+		b.waitFor("first page repaints after width change", pdfSlotVisibleJS(1), "true")
+		b.waitFor("visible second page repaints after width change", pdfSlotVisibleJS(2), "true")
+	})
+}
+
+func TestBrowserFunctional_PDFRapidZoomKeepsLatestScaleVisible(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := pdfZoomRepaintServer()
+	defer server.Close()
+
+	runComposerFocusCDP(t, chrome, server.URL+"/pdf-zoom", "pdf-rapid-zoom-latest-scale", func(b *composerFocusCDP) {
+		b.waitFor("PDF viewer API ready", `String(!!window.OVFileViewer&&!!window.OVFilesPDF)`, "true")
+		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 900, "height": 700, "deviceScaleFactor": 1, "mobile": false}, nil)
+		b.evaluate(`window.OVFileViewer.open('/fixture/landscape.pdf');'opened'`)
+		b.waitFor("two-page landscape PDF opens", `document.querySelector('[data-pdf-page-number]')?.textContent||''`, "1 / 2")
+		b.waitFor("both landscape pages paint before rapid zoom", `String(!!document.querySelector('[data-pdf-slot="1"] canvas')&&!!document.querySelector('[data-pdf-slot="2"] canvas'))`, "true")
+		b.evaluate(`window.pdfStartHeight=parseFloat(document.querySelector('[data-pdf-slot="1"] canvas').style.height);'recorded'`)
+		// Net zoom 1 -> 0.5 through four clicks with no waits between them.
+		b.click("[data-pdf-zoom=out]")
+		b.click("[data-pdf-zoom=in]")
+		b.click("[data-pdf-zoom=out]")
+		b.click("[data-pdf-zoom=out]")
+		// Both visible canvases must sit at the latest scale: half the starting height, equal to each other.
+		b.waitFor("rapid zoom leaves both visible pages at the latest scale", `(()=>{const h=n=>{const c=document.querySelector('[data-pdf-slot="'+n+'"] canvas');return c?parseFloat(c.style.height):NaN};const a=h(1),c2=h(2);return String(Number.isFinite(a)&&Number.isFinite(c2)&&Math.abs(c2-a)<1&&Math.abs(a/window.pdfStartHeight-.5)<.02)})()`, "true")
+		b.waitFor("visible second page repaints after rapid zoom", pdfSlotVisibleJS(2), "true")
+	})
+}
