@@ -56,6 +56,7 @@ type Hub struct {
 	// OnChange runs after a server's socket connects or drops.
 	OnChange           func(userID, serverID string)
 	OnProjectionChange func(userID, serverID string)
+	OnProviderCatalog  func(userID, serverID string)
 
 	mu             sync.Mutex
 	conns          map[connKey]*Conn
@@ -487,6 +488,12 @@ func (h *Hub) WatchReconcile(userID, serverID string, changed chan<- struct{}) f
 }
 
 func (c *Conn) dispatch(f Frame) {
+	if f.ID == "" && f.Event == "provider_models_updated" {
+		if c.hub.OnProviderCatalog != nil {
+			c.hub.OnProviderCatalog(c.userID, c.serverID)
+		}
+		return
+	}
 	if f.ID == "" && f.Event == "reconcile" {
 		// Loss is socket-wide. Wake local readers without relaying the signal
 		// to peers or discarding the versions used for incremental board reads.

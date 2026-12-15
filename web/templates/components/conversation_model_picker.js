@@ -374,52 +374,80 @@
   const cacheKey = project => JSON.stringify([preferenceUser(), taskServer(project)]);
 
   function taskScope(project) {
-    const id = cacheKey(project);
+    return serverScope(taskServer(project));
+  }
+  function serverScope(server) {
+    const id = JSON.stringify([preferenceUser(), server]);
     if (!taskChoices.has(id)) {
-      taskChoices.set(id, {user: preferenceUser(), jobs: new Map(), saving: new Map(), tail: Promise.resolve()});
+      taskChoices.set(id, {user: preferenceUser(), options: {}, edits: new Map(), jobs: new Map(), saving: new Map(), tail: Promise.resolve()});
     }
     return taskChoices.get(id);
   }
 
-  // Mark intent before the per-model lookup. A slow lookup from a previous
-  // task may still save that task, but cannot reclaim the shared preference.
+  function watchTaskCatalog(btn) {
+    const project = modelProject(btn);
+    const scope = taskScope(project);
+    const data = btn.parentElement.querySelector('li[data-value="default"]')?.dataset;
+    if (data?.taskOptions && btn._ovPreferenceSource !== data) {
+      btn._ovPreferenceSource = data;
+      scope.options = JSON.parse(data.taskOptions);
+      scope.selected = data.taskModel;
+    }
+    window.ovModelPicker.catalogServer = taskServer(project);
+    window.watchTaskCatalog?.(taskServer(project));
+    return scope;
+  }
+
+  function remembered(scope, m) {
+    const id = key(m), saved = scope.options[id];
+    return {
+      effort: scope.edits.get('effort:' + id)?.reasoning_effort ?? saved?.reasoning_effort ?? '',
+      tier: scope.edits.get('tier:' + id)?.service_tier ?? saved?.service_tier ?? '',
+    };
+  }
+
   function taskChange(btn, kind) {
     const project = modelProject(btn), m = current(btn);
     if (!btn.hasAttribute('data-remember-task-model') || !project || !m) return;
     const scope = taskScope(project);
     const change = {scope, kind, server: taskServer(project), agent_id: m.id,
       model_key: key(m), reasoning_effort: field(btn).value, service_tier: tierField(btn)?.value || ''};
-    if (kind === 'model') {
-      scope.label = m.displayName;
-      scope.model = change;
-    } else if (kind === 'tier') scope.tier = change;
+    change.slot = kind === 'model' ? 'model' : kind + ':' + change.model_key;
+    scope.edits.set(change.slot, change);
+    if (kind === 'model') scope.label = m.displayName;
     return change;
   }
 
   function finishChange(change, failed) {
     if (!change) return;
-    const {scope, kind} = change;
-    if (scope[kind] === change) {
-      delete scope[kind];
-      if (failed && kind === 'model') scope.label = '';
+    const {scope, kind, slot, model_key} = change;
+    if (scope.edits.get(slot) !== change) return;
+    scope.edits.delete(slot);
+    if (failed) {
+      if (kind === 'model') scope.label = '';
+      return;
+    }
+    if (kind === 'model') scope.selected = change.agent_id;
+    else {
+      const saved = scope.options[model_key] ||= {};
+      if (kind === 'tier') saved.service_tier = change.service_tier;
+      else saved.reasoning_effort = change.reasoning_effort;
     }
   }
 
   async function writeTaskChange(scope, job) {
-    const model = job.model === scope.model && job.model;
-    const tier = job.tier === scope.tier && job.tier;
+    const latest = change => change && scope.edits.get(change.slot) === change && change;
+    const model = latest(job.model), effort = latest(job.effort), tier = latest(job.tier);
     const headers = {'X-Preference-User-ID': scope.user};
     if (job.endpoint) {
-      if (model) {
-        job.body.set('remember_model', 'true');
-        job.body.set('remembered_effort', model.reasoning_effort);
-      }
+      if (model) job.body.set('remember_model', 'true');
+      if (effort) job.body.set('remember_effort', 'true');
       if (tier) job.body.set('remember_tier', 'true');
       await writeSettings(job.endpoint, {headers, body: job.body, keepalive: true}, 'Could not save model settings. Try again.');
-    } else if (model || tier) {
-      const {server, agent_id, model_key, reasoning_effort} = model || tier;
-      const task_model = {server, agent_id, model_key, reasoning_effort,
-        service_tier: tier?.service_tier || '', update: model && tier ? 'both' : model ? 'model' : 'tier'};
+    } else if (model || effort || tier) {
+      const {server, agent_id, model_key} = model || effort || tier;
+      const task_model = {server, agent_id, model_key, reasoning_effort: (effort || model)?.reasoning_effort || '',
+        service_tier: tier?.service_tier || '', update: model ? (tier ? 'both' : 'model') : effort ? (tier ? 'options' : 'effort') : 'tier'};
       await window.openVibelyHTTP('/ui/preferences', {
         method: 'POST', headers: {...headers, 'Content-Type': 'application/json'}, keepalive: true,
         redirect: 'error', body: JSON.stringify({task_model}), read: () => undefined,
@@ -433,7 +461,7 @@
     if (!scope) return;
     clearTimeout(scope.timer);
     for (const job of scope.jobs.values()) {
-      scope.saving.set(job.endpoint, job.promise);
+      scope.saving.set(job.endpoint, job);
       scope.tail = scope.tail.then(async () => {
         try {
           await writeTaskChange(scope, job);
@@ -441,11 +469,10 @@
         } catch (err) {
           job.reject(err);
           if (!job.endpoint) window.showToast?.('Could not remember the model for new tasks.', 'failed');
-          if (job.model && scope.model === job.model) scope.label = '';
+          job.failed = true;
         } finally {
-          if (scope.saving.get(job.endpoint) === job.promise) scope.saving.delete(job.endpoint);
-          finishChange(job.model);
-          finishChange(job.tier);
+          if (scope.saving.get(job.endpoint) === job) scope.saving.delete(job.endpoint);
+          for (const edit of [job.model, job.effort, job.tier]) finishChange(edit, job.failed);
         }
       });
     }
@@ -456,6 +483,13 @@
   function scheduleTaskChange(change, endpoint, body) {
     const {scope, kind} = change;
     let job = scope.jobs.get(endpoint);
+    if (job && job.key !== change.model_key) {
+      // Save explicit controls for the previous model before switching away.
+      if (job.effort || job.tier) {
+        flushTaskChanges(scope);
+        job = null;
+      } else delete job.model;
+    }
     if (!job) {
       job = {endpoint};
       job.promise = new Promise((resolve, reject) => {
@@ -464,28 +498,26 @@
       });
       scope.jobs.set(endpoint, job);
     }
+    job.key = change.model_key;
     job.body = body;
     job[kind] = change;
     clearTimeout(scope.timer);
     scope.timer = setTimeout(() => flushTaskChanges(scope), 320);
-    return job.promise;
+    return job;
   }
 
   function applyTaskPreference(btn, draft = {}) {
-    const scope = taskScope(modelProject(btn));
-    const data = btn.parentElement.querySelector('li[data-value="default"]')?.dataset;
-    const pending = scope.model;
-    const selected = pending?.agent_id || data?.taskModel;
+    const scope = watchTaskCatalog(btn);
+    if (!btn.parentElement.querySelector('li[data-task-model]') && !scope.edits.has('model')) return;
+    const selected = scope.edits.get('model')?.agent_id || scope.selected;
     if (!selected) return;
     const all = options(btn);
     const m = draft._explicitModel ? current(btn) :
       all.find(item => item.id === selected && !item.hidden) || all.find(item => item.id === 'default');
     if (!m) return;
-    const s = state(btn);
-    if (!draft._explicitEffort && !draft._explicitModel)
-      s.efforts[key(m)] = pending ? (pending.model_key === key(m) ? pending.reasoning_effort : '') : data?.taskEffort || '';
-    if (!draft._explicitTier) s.draftTier = scope.tier?.service_tier ?? data?.taskTier ?? '';
-    if (s.draftTier !== undefined) s.tiers[key(m)] = s.draftTier;
+    const s = state(btn), saved = remembered(scope, m);
+    if (!draft._explicitEffort) s.efforts[key(m)] = saved.effort;
+    if (!draft._explicitTier) s.tiers[key(m)] = saved.tier;
     if (!draft._explicitModel) scope.label = m.displayName;
     window._setChatCustomSelectValue(btn, m.id);
     btn.form.querySelector('[name="agent_id"]').value = m.id;
@@ -507,16 +539,14 @@
     btn.removeAttribute('aria-label');
     btn.removeAttribute('data-model-skeleton');
   }
-  function save(btn, kind, change) {
+  function save(btn, kind) {
     const s = state(btn);
     sync(btn);
     const endpoint = settingsEndpoint(btn);
-    if (kind && !change) change = taskChange(btn, kind);
-    if (change && kind === 'model') change.reasoning_effort = field(btn).value;
+    const change = kind && taskChange(btn, kind);
     if (!endpoint) {
       if (change) {
-        if (kind === 'tier') s.draftTier = change.service_tier;
-        if (kind !== 'effort') scheduleTaskChange(change, '', null).catch(() => {});
+        scheduleTaskChange(change, '', null).promise.catch(() => {});
         btn.dispatchEvent(new CustomEvent('task-model-settings-changed', {bubbles: true, detail: {kind}}));
       }
       return Promise.resolve();
@@ -527,7 +557,8 @@
       service_tier: tierField(btn)?.value || "",
     });
     const request = () => writeSettings(endpoint, {body}, "Could not save model settings. Try again.");
-    s.pending = change ? scheduleTaskChange(change, endpoint, body) : s.pending.catch(() => {}).then(request);
+    const job = change && scheduleTaskChange(change, endpoint, body);
+    s.pending = job ? job.promise : s.pending.catch(() => {}).then(request);
     if (s.flushOnReady && change) flushTaskChanges(change.scope);
     s.flushOnReady = false;
     const saved = s.pending;
@@ -537,6 +568,11 @@
         s.error = "";
         s.permissionError = false;
         s.failedSave = false;
+        if (job) {
+          btn.dataset.savedAgent = body.get('agent_id');
+          btn.dataset.savedEffort = body.get('reasoning_effort');
+          btn.dataset.savedTier = body.get('service_tier');
+        }
         if (s.selectionPending === body.get("agent_id"))
           s.selectionPending = null;
         if (active === btn) {
@@ -549,6 +585,7 @@
         s.error = err.message;
         s.permissionError = !!err.toastOnly;
         s.failedSave = true;
+        s.retryKinds = ['model','effort','tier'].filter(k => job?.[k]);
         if (active === btn) {
           status.textContent = inlineSettingsError(s);
           renderEffort();
@@ -571,10 +608,24 @@
       // A failed write must not poison subsequent refreshes or selections.
       const scope = taskChoices.get(cacheKey(modelProject(btn)));
       const queued = scope?.jobs.get(endpoint);
+      if (initial && btn.hasAttribute('data-remember-task-model') && btn.hasAttribute('data-saved-agent')) {
+        const body = (queued || scope?.saving.get(endpoint))?.body;
+        const id = body?.get('agent_id') ?? (btn.dataset.savedAgent || 'auto');
+        const selected = options(btn).find(item => item.id === id);
+        if (selected) {
+          window._setChatCustomSelectValue(btn, id);
+          btn.form.elements.agent_id.value = id;
+          s.efforts[key(selected)] = body?.get('reasoning_effort') ?? btn.dataset.savedEffort;
+          s.tiers[key(selected)] = body?.get('service_tier') ?? btn.dataset.savedTier;
+          s.initialLoad = false;
+          if (body) s.pending = (queued || scope.saving.get(endpoint)).promise;
+          return;
+        }
+      }
       // A new model can replace a pending selection. Flush edits to the old
       // model first so its own effort and Fast mode survive a switch back.
       if (queued && (initial || queued.effort || queued.tier)) flushTaskChanges(scope);
-      if (scope?.saving.has(endpoint)) await scope.saving.get(endpoint).catch(() => {});
+      if (scope?.saving.has(endpoint)) await scope.saving.get(endpoint).promise.catch(() => {});
       else if (!queued) await s.pending.catch(() => {});
       if (initial) await importLegacyPreferences(btn);
       const url = new URL(endpoint, window.location.href);
@@ -1154,6 +1205,7 @@
     btn.setAttribute("aria-haspopup", "dialog");
     btn.setAttribute("aria-controls", panel.id);
     sync(btn);
+    if (btn.hasAttribute('data-remember-task-model')) watchTaskCatalog(btn);
     if (settingsEndpoint(btn)) {
       btn._ovModelState.ready = load(btn, true);
     } else btn._ovModelState.ready = Promise.resolve();
@@ -1161,7 +1213,6 @@
   function loadSelection(btn, manual = true) {
     const s = state(btn),
       chosen = btn.dataset.currentValue;
-    const change = manual && taskChange(btn, 'model');
     const promise = load(btn),
       token = s.loadToken;
     return promise
@@ -1171,10 +1222,9 @@
           chosen !== btn.dataset.currentValue ||
           s.error
         ) {
-          finishChange(change, true);
           return effort;
         }
-        return save(btn, manual && 'model', change).then(() => effort);
+        return save(btn, manual && 'model').then(() => effort);
       })
       .catch(() => {});
   }
@@ -1216,9 +1266,53 @@
     }
     attempt();
   }
+  document.addEventListener('openvibely:task-catalog', ({detail}) => {
+    const server = detail.server || 'local';
+    if (detail.user !== preferenceUser()) return;
+    const scope = serverScope(server);
+    scope.options = JSON.parse(detail.options);
+    scope.selected = detail.selected;
+    if (detail.html) scope.html = detail.html;
+    document.querySelectorAll('.chat-model-select[data-remember-task-model]').forEach(btn => {
+      const project = modelProject(btn);
+      if (!project || taskServer(project) !== server || btn.disabled || !state(btn)) return;
+      const draft = btn.closest('#task-detail-content[data-task-id=""]');
+      if (detail.html) {
+        const template = document.createElement('template');
+        template.innerHTML = scope.html;
+        const incoming = template.content;
+        const fallback = incoming.querySelector('li[data-value="default"]');
+        fallback.dataset.taskModel = detail.selected;
+        const old = btn.parentElement.querySelector('li[data-value="default"]');
+        // The socket carries a server catalog. Preserve this project's default.
+        const projectID = old?.dataset.projectDefault;
+        if (projectID) {
+          const option = [...incoming.children].find(li => li.dataset.value === projectID);
+          if (option) {
+            fallback.dataset.projectDefault = projectID;
+            fallback.dataset.pickerEffectiveId = projectID;
+            fallback.dataset.pickerDetail = option.dataset.pickerDisplayName + ' · ' + (option.dataset.pickerAccount || option.dataset.pickerProvider);
+          }
+        }
+        // A retired account may still be valid for a saved task or explicit draft.
+        const selected = btn.dataset.currentValue;
+        if ((!draft || draft._explicitModel) && ![...incoming.children].some(li => li.dataset.value === selected)) {
+          refreshBackgroundCatalog(btn, {});
+          return;
+        }
+        refreshModelCatalog(btn, project, true, incoming);
+      }
+      if (draft && !draft._pendingDraftModel && !state(btn).catalogError) {
+        applyTaskPreference(btn, draft);
+        btn.dispatchEvent(new CustomEvent('composer-model-options-updated', {bubbles:true, detail:options(btn).filter(m => !m.hidden)}));
+        if (btn === active) render();
+      }
+    });
+  });
   function refreshComposerModels(event) {
     document.querySelectorAll(".chat-model-select").forEach((btn) => {
       if (event.detail?.background) {
+        if (btn.hasAttribute('data-remember-task-model') && window.taskCatalogEnabled && event.detail.revision !== undefined) return;
         refreshBackgroundCatalog(btn, event.detail);
         return;
       }
@@ -1313,7 +1407,7 @@
       throw Error(errorMessage);
     }
   }
-  async function refreshModelCatalog(btn, project, background = false) {
+  async function refreshModelCatalog(btn, project, background = false, snapshot = null) {
     const s = state(btn);
     btn._ovCatalogController?.abort();
     const controller = new AbortController();
@@ -1326,7 +1420,7 @@
     try {
       const requested = btn.dataset.currentValue;
       const params = catalogParams(btn, project);
-      const incoming = await fetchModelOptions(params, "Could not refresh models. Reopen the picker to retry.", controller.signal);
+      const incoming = snapshot || await fetchModelOptions(params, "Could not refresh models. Reopen the picker to retry.", controller.signal);
       if (
         !btn.isConnected ||
         token !== btn._ovCatalogToken ||
@@ -1338,6 +1432,7 @@
       if (background && selected !== requested) return refreshModelCatalog(btn, project, true);
       const previousModel = current(btn);
       container.replaceChildren(incoming);
+      if (snapshot) btn._ovPreferenceSource = container.querySelector('li[data-value="default"]').dataset;
       // Only an inherited choice can fall back silently. A draft or existing
       // task needs its exact saved identity or an explicit replacement.
       const draft = btn.closest('#task-detail-content[data-task-id=""]');
@@ -1369,7 +1464,7 @@
       sync(btn);
       const selectedModel = current(btn);
       if (
-        selectedModel &&
+        !btn.hasAttribute('data-remember-task-model') && selectedModel &&
         (!previousModel || key(previousModel) !== key(selectedModel))
       ) {
         // Default can now resolve to another model, or the old selection may
@@ -1416,7 +1511,7 @@
     const s = state(btn);
     if (s.error) {
       s.ready = s.failedSave
-        ? save(btn).catch(() => {})
+        ? Promise.all((s.retryKinds?.length ? s.retryKinds : [null]).map(kind => save(btn, kind))).catch(() => {})
         : s.selectionPending
           ? loadSelection(btn)
           : load(btn);
@@ -1427,10 +1522,10 @@
     restoreDraftSettings(btn, saved) {
       const m = current(btn);
       if (!m) return;
-      const s = state(btn);
-      if (saved.modelKey === key(m) && 'effort' in saved) s.efforts[key(m)] = saved.effort;
-      if ('tier' in saved) s.draftTier = saved.tier;
-      if (s.draftTier !== undefined) s.tiers[key(m)] = s.draftTier;
+      const s = state(btn), id = key(m);
+      const inherited = remembered(watchTaskCatalog(btn), m);
+      s.efforts[id] = saved.modelKey === id && 'effort' in saved ? saved.effort : inherited.effort;
+      s.tiers[id] = saved.modelKey === id && 'tier' in saved ? saved.tier : inherited.tier;
       sync(btn);
     },
     preferencesReady(btn) {
@@ -1467,6 +1562,7 @@
     restore(btn) {
       init(btn);
       const s = state(btn);
+      if (btn.hasAttribute('data-remember-task-model')) watchTaskCatalog(btn);
       s.ready = load(btn, true);
       return s.ready;
     },
@@ -1509,15 +1605,16 @@
       s.permissionError = false;
       s.failedSave = false;
       sync(btn);
-      // Fetch an existing task/model preference before persisting a newly selected model.
-      if (settingsEndpoint(btn)) {
+      if (btn.hasAttribute('data-remember-task-model')) watchTaskCatalog(btn);
+      if (manual && btn.hasAttribute('data-remember-task-model') && current(btn)) {
+        const m = current(btn), saved = remembered(taskScope(modelProject(btn)), m);
+        s.efforts[key(m)] = saved.effort;
+        s.tiers[key(m)] = saved.tier;
+        s.ready = save(btn, 'model').catch(() => {});
+      } else if (settingsEndpoint(btn)) {
         s.selectionPending = btn.dataset.currentValue;
         s.ready = loadSelection(btn, manual);
-      } else {
-        const m = current(btn);
-        if (manual && m && s.draftTier !== undefined) s.tiers[key(m)] = s.draftTier;
-        save(btn, manual && 'model');
-      }
+      } else save(btn, manual && 'model');
       // Refresh an open menu in place without resetting its search or tab.
       if (active === btn) render();
     },

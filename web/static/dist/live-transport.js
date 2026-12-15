@@ -456,6 +456,16 @@
     var socket = null, nextID = 0, connected = false;
     var connectionRetry = window.openVibelyRetry(connect, {initialDelay:250, jitter:250});
     var subscriptions = new Map();
+    var taskCatalogServer = window.ovModelPicker?.catalogServer || 'local';
+    function subscribeTaskCatalog() {
+        if (!window.taskCatalogEnabled) return;
+        send({op:'task_catalog', id:'task_catalog', server_id:taskCatalogServer === 'local' ? '' : taskCatalogServer});
+    }
+    window.watchTaskCatalog = function (server) {
+        if (server === taskCatalogServer) return;
+        taskCatalogServer = server;
+        if (connected) subscribeTaskCatalog();
+    };
     var catalogAnnounced = false, catalogTimer;
     function providerCatalogChanged(revision, reconnect) {
         // Replay on reconnect. Each composer knows which revision it applied.
@@ -533,8 +543,15 @@
                 providerCatalogChanged(frame.data?.provider_catalog_revision || '', true);
                 attempt.success();
                 connected = true;
+                window.taskCatalogEnabled = frame.data?.task_catalog === '1';
+                subscribeTaskCatalog();
                 subscriptions.forEach(function (entry) { entry.retry.cancel(); entry.retry.start(); });
                 window.dispatchEvent(new CustomEvent('live-transport-connected'));
+                return;
+            }
+            if (frame.event === 'task_catalog') {
+                if ((frame.data.server || 'local') === taskCatalogServer)
+                    document.dispatchEvent(new CustomEvent('openvibely:task-catalog', {detail:frame.data}));
                 return;
             }
             if (frame.event === 'provider_models_updated') {
@@ -619,6 +636,7 @@
             if (socket !== ws) return;
             socket = null;
             connected = false;
+            window.taskCatalogEnabled = false;
             if (window._sidebarSSE) window._sidebarSSE.taskQueue = false;
             window.dispatchEvent(new CustomEvent('live-transport-disconnected'));
             // Connection failures are not execution failures. Keep buffers and

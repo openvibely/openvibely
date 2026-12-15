@@ -318,6 +318,10 @@ func runTaskModelScenario(t *testing.T, e *echo.Echo, path, scenario string) {
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)});}
  })();</script>`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/events/ws" {
+			e.ServeHTTP(w, signedIn(r))
+			return
+		}
 		if static.ServeAsset(w, r) {
 			return
 		}
