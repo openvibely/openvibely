@@ -391,10 +391,10 @@
     if (pending?.agent_id === detail.selected) scope.label = pending.label;
     else if (scope.selected !== detail.selected) scope.label = '';
     scope.selected = detail.selected;
-    // Preference pushes can combine several saves. A full catalog on navigation
-    // can predate an in-flight POST, so keep those edits until the save succeeds.
+    // The snapshot contains every preference, but only the written fields
+    // supersede pending edits. Full catalogs reconcile completed saves.
     for (const [slot, edit] of scope.edits) {
-      if (edit.sent && (!detail.html || edit.saved)) scope.edits.delete(slot);
+      if (edit.sent && (detail.html ? edit.saved : detail.changed?.[slot])) scope.edits.delete(slot);
     }
     if (detail.html) {
       scope.html = detail.html;

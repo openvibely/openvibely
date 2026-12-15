@@ -66,7 +66,7 @@ func (h *Handler) saveTaskModelPreference(c echo.Context, setting taskModelSetti
 	if err := h.settingsRepo.SetMany(ctx, taskPreferenceValues(server, p, selection, effort, tier)); err != nil {
 		return err
 	}
-	h.notifyTaskPreferences(ctx, server)
+	h.notifyTaskPreferences(ctx, server, p.ModelKey, selection, effort, tier)
 	return nil
 }
 
