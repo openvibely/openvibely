@@ -441,19 +441,11 @@
 
   function finishChange(change, failed) {
     if (!change) return;
-    const {scope, kind, slot, model_key} = change;
+    const {scope, kind, slot} = change;
     if (scope.edits.get(slot) !== change) return;
+    // The socket may already have delivered a newer preference from another window.
     scope.edits.delete(slot);
-    if (failed) {
-      if (kind === 'model') scope.label = '';
-      return;
-    }
-    if (kind === 'model') scope.selected = change.agent_id;
-    else {
-      const saved = scope.options[model_key] ||= {};
-      if (kind === 'tier') saved.service_tier = change.service_tier;
-      else saved.reasoning_effort = change.reasoning_effort;
-    }
+    if (failed && kind === 'model') scope.label = '';
   }
 
   async function writeTaskChange(scope, job) {

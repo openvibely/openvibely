@@ -598,3 +598,75 @@ func TestTaskModelPreferenceOverlappingSavesInChrome(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskModelPreferenceLateSaveResponseInChrome(t *testing.T) {
+	for _, edit := range []string{"model", "tier", "effort"} {
+		t.Run(edit, func(t *testing.T) {
+			h, e, r := setupTestHandler(t)
+			e.GET("/events/ws", h.LiveWebSocket)
+			a := createAgent(t, r, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
+			b := createAgent(t, r, func(m *models.LLMConfig) {
+				m.Name = "Second"
+				m.Provider = models.ProviderOpenAI
+				m.Model = "gpt-6.2-sol"
+			})
+			task := createTask(t, h, "default", "Delayed save", backlog)
+			// Keep the same catalog subscription across navigation. A new snapshot
+			// would mask an older POST response overwriting the cached preference.
+			runTaskModelScenario(t, e, "/tasks/new?project_id=default", `
+ const picker=()=>document.getElementById('task-thread-form-agent-select');
+ const navigate=async path=>{
+   const before=picker();
+   await htmx.ajax('GET',path+'?project_id=default',{target:'#main-content',swap:'innerHTML'});
+   await wait(()=>picker()!==before && picker()?._ovModelState && !picker().disabled);
+   await picker()._ovModelState.ready;
+   return picker();
+ };
+ await wait(()=>picker()?._ovModelState && !picker().disabled);
+ const p=await navigate('/tasks/`+task.ID+`');
+ const edit='`+edit+`', a='`+a.ID+`', b='`+b.ID+`', key=a+':`+a.Model+`';
+ let release,selected,options;
+ document.addEventListener('openvibely:task-catalog',({detail})=>{
+   selected=detail.selected;
+   options=JSON.parse(detail.options)[key] || {};
+ });
+ const choose=()=>{
+   window._setChatCustomSelectValue(p,a);
+   p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value:a}}));
+ };
+ if(edit!=='model'){
+   choose();await p._ovModelState.ready;await wait(()=>selected===a);
+ }
+ const original=window.fetch;
+ window.fetch=async(url,opts)=>{
+   const response=await original(url,opts);
+   if(String(url).includes('/conversation/model-settings') && opts?.method==='POST'){
+     assert(response.ok,'task save failed');
+     await new Promise(resolve=>release=resolve);
+   }
+   return response;
+ };
+ if(edit==='model') choose();
+ else {
+   p.click();
+   if(edit==='tier') document.querySelector('.ov-mp-fast-toggle').click();
+   else {
+     const slider=document.querySelector('#conversation-model-picker input[type=range]');
+     slider.value=2;slider.dispatchEvent(new Event('input'));slider.dispatchEvent(new Event('change'));
+   }
+   window.ovModelPicker.close();
+ }
+ await wait(()=>release && selected===a && (edit==='model' || (edit==='tier' ? options.service_tier==='priority' : options.reasoning_effort==='high')));
+ // Simulate a second client saving while the first response is in transit.
+ const task_model={server:'local',agent_id:edit==='model'?b:a,model_key:key,update:edit,service_tier:'default',reasoning_effort:'low'};
+ const response=await original('/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_model})});
+ assert(response.ok,'second client save failed');
+ await wait(()=>edit==='model'?selected===b:edit==='tier'?options.service_tier==='default':options.reasoning_effort==='low');
+ release();await p._ovModelState.pending;
+ const next=await navigate('/tasks/new');
+ assert(next.dataset.currentValue===task_model.agent_id,'late response reverted the model');
+ if(edit==='tier') assert(next.form.elements.service_tier.value==='default','late response reverted Fast mode');
+ if(edit==='effort') assert(next.form.elements.reasoning_effort.value==='low','late response reverted reasoning');`)
+		})
+	}
+}
