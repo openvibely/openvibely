@@ -162,6 +162,7 @@ type AutomationStore interface {
 	RecomputeAutomationHealth(ctx context.Context, projectID string, automationID string, now time.Time) (models.AutomationHealth, error)
 	RecomputeAutomationHealthForAll(ctx context.Context, now time.Time, limit int) error
 	ReconcileInvocationCompletions(ctx context.Context, limit int) (int64, error)
+	RestorePullRequestReview(ctx context.Context, projectID, taskID, resourceID string) error
 	RecordProjectionEvent(ctx context.Context, in AutomationProjectionEvent) (*models.AutomationWorkItem, *models.AutomationActivity, error)
 	ReleaseExternalActivityReservation(ctx context.Context, projectID string, binding models.AutomationBinding, activityKey string) error
 	ReleaseGitHubIssueDedupLease(ctx context.Context, projectID string, repositoryFullName string, titleFingerprint string, ownerToken string) error

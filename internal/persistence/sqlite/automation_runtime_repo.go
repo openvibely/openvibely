@@ -2190,6 +2190,19 @@ func appendAutomationTransition(ctx context.Context, exec sqlExecutor, in persis
 			return err
 		}
 	}
+	// Each reopening starts a new closure cycle. Repeated refreshes within
+	// the same cycle must still deduplicate the closure transition.
+	if in.ActivityType == "pull_request_state" && in.Transition == models.AutomationTransitionFailed && activity != nil {
+		var reopened string
+		err := exec.QueryRowContext(ctx, `SELECT id FROM automation_transitions
+   WHERE work_item_id = ? AND activity_id = ? AND state = 'waiting' ORDER BY rowid DESC LIMIT 1`, item.ID, activity.ID).Scan(&reopened)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if reopened != "" {
+			in.EventKey += ":after:" + reopened
+		}
+	}
 	result, err := exec.ExecContext(ctx, `INSERT INTO automation_transitions
 		(project_id, automation_id, version_id, work_item_id, invocation_id, activity_id, from_node_id, to_node_id,
 		 edge_id, event_key, state, metadata_json)

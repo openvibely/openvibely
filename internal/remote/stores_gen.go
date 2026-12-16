@@ -275,6 +275,7 @@ var paramNames = map[string]map[string][]string{
 		"RepairExecutionProjection":                    {"repair"},
 		"ReplayAutomationTransitionPage":               {"projectID", "automationID", "workItemID", "cursorValue", "transitions"},
 		"ReserveExternalActivity":                      {"projectID", "binding", "activityKey", "activityType", "resourceType"},
+		"RestorePullRequestReview":                     {"projectID", "taskID", "resourceID"},
 		"ResumeAutomation":                             {"projectID", "automationID"},
 		"SaveCurrentGraph":                             {"in"},
 		"SetAutomationLifecycle":                       {"projectID", "automationID", "state"},
@@ -2340,6 +2341,13 @@ func (s *AutomationStore) ReserveExternalActivity(ctx context.Context, a1 string
 		return
 	}
 	return s.local.ReserveExternalActivity(ctx, a1, a2, a3, a4, a5)
+}
+
+func (s *AutomationStore) RestorePullRequestReview(ctx context.Context, a1 string, a2 string, a3 string) (r0 error) {
+	if s.r.Remote(ctx, "Automations", "RestorePullRequestReview", []any{a1, a2, a3}, func() []any { r0 = s.local.RestorePullRequestReview(ctx, a1, a2, a3); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.RestorePullRequestReview(ctx, a1, a2, a3)
 }
 
 func (s *AutomationStore) ResumeAutomation(ctx context.Context, a1 string, a2 string) (r0 []models.Task, r1 error) {

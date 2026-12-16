@@ -40,6 +40,7 @@ type TaskPullRequestService struct {
 	github             TaskPullRequestGitHubProvider
 	repo               persistence.TaskPullRequestStore
 	taskCommitStatRepo persistence.TaskCommitStatStore
+	externalState      *AutomationExternalStateService
 }
 
 type OpenTaskPullRequestOptions struct {
@@ -79,6 +80,11 @@ func NewTaskPullRequestService(github TaskPullRequestGitHubProvider, repo persis
 
 func (s *TaskPullRequestService) SetTaskCommitStatRepo(repo persistence.TaskCommitStatStore) *TaskPullRequestService {
 	s.taskCommitStatRepo = repo
+	return s
+}
+
+func (s *TaskPullRequestService) SetAutomationExternalStateService(external *AutomationExternalStateService) *TaskPullRequestService {
+	s.externalState = external
 	return s
 }
 
@@ -543,6 +549,16 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 			return nil, fmt.Errorf("checking reopened pull request: %w", err)
 		}
 		validatedExistingPR = reopened
+		// Reopening is durable on GitHub even if publication subsequently fails.
+		if err := s.repo.UpdateRemoteState(ctx, task.ID, reopened.Number, existingPR.PRURL, "open", existingPR.PRURL); err != nil {
+			return nil, fmt.Errorf("saving reopened PR status: %w", err)
+		}
+		existingPR.PRState = "open"
+		if s.externalState != nil && s.externalState.automations != nil {
+			if err := s.externalState.automations.RestorePullRequestReview(ctx, project.ID, task.ID, githubPullRequestResourceID(repoRef, reopened.Number)); err != nil {
+				applog.Infof("[automation] restoring review for reopened PR task=%s: %v", task.ID, err)
+			}
+		}
 	}
 	request := GitHubPublishBranchRequest{
 		ExpectedRemoteHead:   expectedRemote,

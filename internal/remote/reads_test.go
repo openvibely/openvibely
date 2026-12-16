@@ -27,7 +27,7 @@ var writeMethods = map[string][]string{
 		"FailDispatch", "LeaseNextDispatch", "MarkAutomationConfirmationInput", "MarkDispatchQueued",
 		"MarkDispatchSubmitted", "MarkGitHubIssueDedupDispatched", "PruneTerminalizedAutomationPositions",
 		"PublishInvalidation", "PublishRegistered", "RecomputeAutomationHealth", "RecomputeAutomationHealthForAll",
-		"ReconcileInvocationCompletions", "RecordProjectionEvent", "ReleaseExternalActivityReservation",
+		"ReconcileInvocationCompletions", "RecordProjectionEvent", "ReleaseExternalActivityReservation", "RestorePullRequestReview",
 		"ReleaseGitHubIssueDedupLease", "RepairExecutionProjection", "ReserveExternalActivity", "ResumeAutomation",
 		"SaveCurrentGraph", "SetAutomationLifecycle",
 	},

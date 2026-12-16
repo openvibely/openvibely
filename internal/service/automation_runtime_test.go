@@ -4370,7 +4370,7 @@ func TestAutomationExternalRefreshClosedPullRequestWithoutMergeReconcilesFailure
 	openPR := automationNodeByKey(t, fixture.definition, "open_pr")
 	review := automationNodeByKey(t, fixture.definition, "review")
 	binding := models.AutomationBinding{AutomationID: fixture.definition.Automation.ID, VersionID: fixture.definition.Version.ID, NodeID: openPR.ID}
-	_, _, err := fixture.repo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
+	item, _, err := fixture.repo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
 		Context: models.AutomationContext{ProjectID: fixture.project.ID, Bindings: []models.AutomationBinding{binding}}, Binding: binding,
 		WorkItemKey: "github:example/runtime:issue:77", ActivityKey: "github:example/runtime:pull:77:open",
 		ActivityType: "open_pull_request", ActivityStatus: models.AutomationActivityCompleted,
@@ -4396,6 +4396,43 @@ func TestAutomationExternalRefreshClosedPullRequestWithoutMergeReconcilesFailure
 	require.Equal(t, "closed", stored.PRState, "closed but unmerged pull requests must remain closed")
 	require.NotZero(t, fixture.matchingActivities(t, storefixture.ActivityMatch{AutomationID: fixture.definition.Automation.ID, Type: "pull_request_state", Status: "failed"}), "closed pull requests must project a failed state")
 	require.Zero(t, fixture.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: fixture.definition.Automation.ID, Status: "completed"}), "closed but unmerged pull requests must not complete their work item")
+	countStatus := func(status string) int {
+		return fixture.matchingWorkItems(t, storefixture.WorkItemMatch{AutomationID: binding.AutomationID, Status: status})
+	}
+	require.Equal(t, 1, countStatus("failed"))
+	restore := func(task, resource string) {
+		t.Helper()
+		require.NoError(t, fixture.repo.RestorePullRequestReview(ctx, fixture.project.ID, task, resource))
+	}
+	const resource = "github:example/runtime:pull:77"
+	restore("different-task", resource)
+	restore(fixture.task.ID, "github:other/repo:pull:77")
+	require.Equal(t, 1, countStatus("failed"))
+	refresh := func(state string) {
+		t.Helper()
+		provider.pull.State = state
+		require.NoError(t, fixture.stores.Fixtures.SetTaskPullRequestUpdatedAt(ctx, fixture.task.ID, now.Add(-time.Hour)))
+		_, err := external.Refresh(ctx, fixture.project.ID, binding.AutomationID, now)
+		require.NoError(t, err)
+	}
+	refresh("open")
+	restore(fixture.task.ID, resource)
+	require.Equal(t, 1, countStatus("waiting"))
+	require.Zero(t, fixture.matchingActivities(t, storefixture.ActivityMatch{AutomationID: binding.AutomationID, Type: "pull_request_state", Status: "failed"}))
+	refresh("closed")
+	require.Equal(t, 1, countStatus("failed"))
+	// A subsequent unrelated failure at the same review step takes precedence.
+	binding.WorkItemID = item.ID
+	binding.NodeID = review.ID
+	_, _, err = fixture.repo.RecordProjectionEvent(ctx, persistence.AutomationProjectionEvent{
+		Context: models.AutomationContext{ProjectID: fixture.project.ID}, Binding: binding,
+		ActivityKey: "other-failure", ActivityType: "review", ActivityStatus: models.AutomationActivityFailed,
+		EventKey: "other-failure", FromNodeID: review.ID, ToNodeID: review.ID, Transition: models.AutomationTransitionFailed,
+	})
+	require.NoError(t, err)
+	refresh("open")
+	require.Equal(t, 1, countStatus("failed"))
+
 }
 
 func TestAutomationExternalRefreshAndLiveLoadDefinitionOnce(t *testing.T) {

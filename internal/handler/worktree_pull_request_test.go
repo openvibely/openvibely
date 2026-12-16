@@ -947,9 +947,23 @@ func (p *manualPRProvider) ReopenPullRequest(_ context.Context, repo *service.Gi
 	return p.reopen(repo, number)
 }
 
+type reviewRestoreTracker struct {
+	persistence.AutomationStore
+	calls                         int
+	projectID, taskID, resourceID string
+}
+
+func (r *reviewRestoreTracker) RestorePullRequestReview(ctx context.Context, projectID, taskID, resourceID string) error {
+	r.calls++
+	r.projectID, r.taskID, r.resourceID = projectID, taskID, resourceID
+	return r.AutomationStore.RestorePullRequestReview(ctx, projectID, taskID, resourceID)
+}
+
 func TestTaskPullRequestManualUpdate(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	h.SetTaskPullRequestRepo(db.TaskPullRequests)
+	reviews := &reviewRestoreTracker{AutomationStore: db.Automations}
+	h.SetAutomationExternalStateService(service.NewAutomationExternalStateService(reviews, db.TaskPullRequests, db.Projects, nil))
 	ctx := context.Background()
 	dir := t.TempDir()
 	runGit(t, dir, "init", "-b", "main")
@@ -1090,6 +1104,9 @@ func TestTaskPullRequestManualUpdate(t *testing.T) {
 	}
 	check("")
 	post(form)
+	if reviews.calls != 1 || reviews.projectID != project.ID || reviews.taskID != task.ID || reviews.resourceID != "github:example/repo:pull:42" {
+		t.Fatalf("review restore: %+v", reviews)
+	}
 	if calls != 2 || creates != 1 || reopens != 1 {
 		t.Fatalf("published %d, created %d", calls, creates)
 	}
@@ -1171,7 +1188,7 @@ func TestTaskPullRequestManualUpdate(t *testing.T) {
 	live.State = "closed"
 	live.Merged = true
 	form.Set("update_head", commit("seventh"))
-	if msg := post(form); !strings.Contains(msg, "already been merged") || reopens != 2 || calls != 7 || creates != 1 || readRecord().PRState != "merged" {
+	if msg := post(form); !strings.Contains(msg, "already been merged") || reopens != 2 || calls != 7 || creates != 1 || reviews.calls != 2 || readRecord().PRState != "merged" {
 		t.Fatalf("merged PR handling failed: %s", msg)
 	}
 	check("")

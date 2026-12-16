@@ -79,7 +79,7 @@ func (s *AutomationExternalStateService) refreshAfterValidation(ctx context.Cont
 		if targetErr != nil {
 			return models.AutomationExternalState{}, targetErr
 		}
-		fullName = targetRepo.FullName
+		resourceID := githubPullRequestResourceID(targetRepo, pull.PRNumber)
 		if pull.UpdatedAt.UTC().Before(cacheCutoff) {
 			live, getErr := s.github.GetPullRequest(ctx, targetRepo, pull.PRNumber)
 			if getErr != nil {
@@ -99,8 +99,13 @@ func (s *AutomationExternalStateService) refreshAfterValidation(ctx context.Cont
 			if err := s.pulls.UpdateRemoteState(ctx, pull.TaskID, pull.PRNumber, previousURL, pull.PRState, pull.PRURL); err != nil {
 				return models.AutomationExternalState{}, err
 			}
+			// Retry a missed reopening receipt only after a fresh GitHub read.
+			if IsOpenPullRequestState(pull.PRState) {
+				if err := s.automations.RestorePullRequestReview(ctx, projectID, pull.TaskID, resourceID); err != nil {
+					return models.AutomationExternalState{}, err
+				}
+			}
 		}
-		resourceID := fmt.Sprintf("github:%s:pull:%d", fullName, pull.PRNumber)
 		if err := s.reconcilePullRequestState(ctx, projectID, automationID, pull.TaskID, resourceID, pull.PRState); err != nil {
 			return models.AutomationExternalState{}, err
 		}
