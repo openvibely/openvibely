@@ -78,7 +78,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
     @components.ChatInputForm(components.ChatInputFormConfig{
      FormID: "task-thread-form", InputID: "task-message-input",
      PostEndpoint: newTaskPostURL(ctx, project.ID),
-     TargetID: "main-content", DiscardDraftOnLeave: true, SelectedAgentID: components.NewTaskModel(ctx).AgentID, RememberTaskModel: true, TaskModelUnknown: true, DefaultAgentID: projectDefaultAgentID(project), Agents: agents, ShowModelSelector: true,
+     TargetID: "main-content", DiscardDraftOnLeave: true, SelectedAgentID: "default", RememberTaskModel: true, TaskModelUnknown: true, DefaultAgentID: projectDefaultAgentID(project), Agents: agents, ShowModelSelector: true,
      ProjectServerOnly: models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, project.ID)),
      DestinationScope: layout.WorkspaceProjectID(ctx, project.ID),
      ProjectSetupID: layout.WorkspaceProjectID(ctx, project.ID),
@@ -775,7 +775,7 @@ templ NewTaskAdvancedOptions() {
 
 templ NewTaskDetails(agents []models.LLMConfig, agentDefs []persistence.AgentTaskUIOption, projectRows ...templ.Component) {
  <div class="min-w-0">
-  @TaskDetailMetrics(&models.Task{Category:models.CategoryActive, Priority:2, AgentID: newTaskDefaultModel(ctx)}, models.TaskExecutionMetrics{}, agents, "", projectRows...)
+  @TaskDetailMetrics(&models.Task{Category:models.CategoryActive, Priority:2, AgentID: new("default")}, models.TaskExecutionMetrics{}, agents, "", projectRows...)
   for _, field := range []struct{ Name, Value string }{{"agent_definition_id",""},{"category","active"},{"priority","2"},{"tag",""},{"goal",""}} {
    <input type="hidden" name={ field.Name } value={ field.Value } data-draft-property={ field.Name } form="task-thread-form"/>
   }
@@ -786,7 +786,6 @@ templ NewTaskDetails(agents []models.LLMConfig, agentDefs []persistence.AgentTas
  </div>
 }
 
-func newTaskDefaultModel(ctx context.Context) *string { value := components.NewTaskModel(ctx).AgentID; return &value }
 
 func projectDefaultAgentID(project *models.Project) string {
 	if project == nil || project.DefaultAgentConfigID == nil {

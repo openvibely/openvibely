@@ -238,7 +238,7 @@ func NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDef
 		templ_7745c5c3_Err = components.ChatInputForm(components.ChatInputFormConfig{
 			FormID: "task-thread-form", InputID: "task-message-input",
 			PostEndpoint: newTaskPostURL(ctx, project.ID),
-			TargetID:     "main-content", DiscardDraftOnLeave: true, SelectedAgentID: components.NewTaskModel(ctx).AgentID, RememberTaskModel: true, TaskModelUnknown: true, DefaultAgentID: projectDefaultAgentID(project), Agents: agents, ShowModelSelector: true,
+			TargetID:     "main-content", DiscardDraftOnLeave: true, SelectedAgentID: "default", RememberTaskModel: true, TaskModelUnknown: true, DefaultAgentID: projectDefaultAgentID(project), Agents: agents, ShowModelSelector: true,
 			ProjectServerOnly:   models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, project.ID)),
 			DestinationScope:    layout.WorkspaceProjectID(ctx, project.ID),
 			ProjectSetupID:      layout.WorkspaceProjectID(ctx, project.ID),
@@ -549,7 +549,7 @@ func NewTaskDetails(agents []models.LLMConfig, agentDefs []persistence.AgentTask
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = TaskDetailMetrics(&models.Task{Category: models.CategoryActive, Priority: 2, AgentID: newTaskDefaultModel(ctx)}, models.TaskExecutionMetrics{}, agents, "", projectRows...).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = TaskDetailMetrics(&models.Task{Category: models.CategoryActive, Priority: 2, AgentID: new("default")}, models.TaskExecutionMetrics{}, agents, "", projectRows...).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -622,11 +622,6 @@ func NewTaskDetails(agents []models.LLMConfig, agentDefs []persistence.AgentTask
 	})
 }
 
-func newTaskDefaultModel(ctx context.Context) *string {
-	value := components.NewTaskModel(ctx).AgentID
-	return &value
-}
-
 func projectDefaultAgentID(project *models.Project) string {
 	if project == nil || project.DefaultAgentConfigID == nil {
 		return ""
@@ -669,7 +664,7 @@ func NewTaskProjectRow(project *models.Project, projects []models.Project) templ
 		var templ_7745c5c3_Var25 string
 		templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression(newTaskDestinationValue(project)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 800, Col: 244}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 799, Col: 244}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var25)
 		if templ_7745c5c3_Err != nil {
@@ -682,7 +677,7 @@ func NewTaskProjectRow(project *models.Project, projects []models.Project) templ
 		var templ_7745c5c3_Var26 string
 		templ_7745c5c3_Var26, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.ComposerDestinationPrompt(models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, project.ID)))).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 800, Col: 395}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 799, Col: 395}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var26)
 		if templ_7745c5c3_Err != nil {
@@ -703,7 +698,7 @@ func NewTaskProjectRow(project *models.Project, projects []models.Project) templ
 		var templ_7745c5c3_Var27 string
 		templ_7745c5c3_Var27, templ_7745c5c3_Err = templruntime.NewAttributeExpression(newTaskDestinationValue(project)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 802, Col: 179}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_new.templ`, Line: 801, Col: 179}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var27)
 		if templ_7745c5c3_Err != nil {

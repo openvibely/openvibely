@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -9,10 +10,23 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/stretchr/testify/require"
 )
+
+func checkTaskCatalogPreference(t *testing.T, e *echo.Echo, a *models.LLMConfig, effort, tier string) {
+	t.Helper()
+	snapshot := taskCatalogSnapshot(t, e, "default", "")
+	require.Equal(t, a.ID, snapshot["selected"])
+	var options map[string]components.TaskModelPreference
+	require.NoError(t, json.Unmarshal([]byte(snapshot["options"].(string)), &options))
+	setting := options[a.ID+":"+a.Model]
+	require.Equal(t, effort, setting.Effort)
+	require.Equal(t, tier, setting.Tier)
+}
 
 func TestTaskModelPreferenceInChrome(t *testing.T) {
 	h, e, repo := setupTestHandler(t)
@@ -66,7 +80,7 @@ func TestTaskModelPreferenceInChrome(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "high", stored.Effort)
 	path := "/tasks/new?project_id=default"
-	require.Contains(t, htmxGet(e, path+"&model_options=1").Body.String(), `data-task-model="`+a.ID+`" data-task-effort="high" data-task-tier="priority"`)
+	checkTaskCatalogPreference(t, e, a, "high", "priority")
 	runTaskModelScenario(t, e, path, setup+`
  assert(picker.dataset.currentValue==='`+a.ID+`','new task did not inherit selection');
  assert(picker.form.elements.reasoning_effort.value==='high' && picker.form.elements.service_tier.value==='priority','missing effort or fast mode');
@@ -92,7 +106,7 @@ func TestTaskModelPreferenceInChrome(t *testing.T) {
  assert(picker.form.elements.reasoning_effort.value==='high' && picker.form.elements.service_tier.value==='','draft lost settings');
  assert(writes.length===beforeRestore,'restoring a draft changed the preference');
  `)
-	require.Contains(t, htmxGet(e, path+"&model_options=1").Body.String(), `data-task-model="auto"`)
+	require.Equal(t, "auto", taskCatalogSnapshot(t, e, "default", "")["selected"])
 }
 
 func TestTaskModelPreferenceScopeAndFallback(t *testing.T) {
@@ -108,9 +122,7 @@ func TestTaskModelPreferenceScopeAndFallback(t *testing.T) {
 	}
 	check := func(id string) {
 		t.Helper()
-		rec := htmxGet(e, "/tasks/new?project_id=default&model_options=1&current_id="+hidden)
-		require.Equal(t, http.StatusOK, rec.Code)
-		require.Contains(t, rec.Body.String(), `data-task-model="`+id+`"`)
+		require.Equal(t, id, taskCatalogSnapshot(t, e, "default", hidden)["selected"])
 	}
 	check("default")
 	require.Equal(t, http.StatusConflict, save("local", visible, "changed-account"))
@@ -142,12 +154,9 @@ func TestTaskModelPreferenceReadFailure(t *testing.T) {
 	for _, path := range []string{"/tasks/new?project_id=default", "/tasks/new?project_id=default&model_options=1", "/conversation/model-options?server_id=local&task_draft=1"} {
 		rec := htmxGet(e, path)
 		require.Equal(t, http.StatusOK, rec.Code, path)
-		if path == "/tasks/new?project_id=default" {
-			require.NotContains(t, rec.Body.String(), `data-task-model=`)
-		} else {
-			require.Contains(t, rec.Body.String(), `data-task-model="default"`, path)
-		}
+		require.NotContains(t, rec.Body.String(), `data-task-model=`)
 	}
+	require.Equal(t, "default", taskCatalogSnapshot(t, e, "default", "")["selected"])
 }
 
 func TestTaskModelPreferenceOrderInChrome(t *testing.T) {
@@ -189,7 +198,7 @@ func TestTaskModelPreferenceOrderInChrome(t *testing.T) {
 	stored, err := h.taskRepo.GetByID(t.Context(), task.ID)
 	require.NoError(t, err)
 	require.Equal(t, &a.ID, stored.AgentID)
-	require.Contains(t, htmxGet(e, "/tasks/new?project_id=default&model_options=1").Body.String(), `data-task-model="`+b.ID+`"`)
+	require.Equal(t, b.ID, taskCatalogSnapshot(t, e, "default", "")["selected"])
 }
 
 func TestTaskModelPreferenceCoalescedControlsInChrome(t *testing.T) {
@@ -226,8 +235,7 @@ func TestTaskModelPreferenceCoalescedControlsInChrome(t *testing.T) {
 	stored, err := h.taskRepo.TaskModelSettings(t.Context(), task.ID, a.ID)
 	require.NoError(t, err)
 	require.Equal(t, "high", stored.Effort)
-	path := "/tasks/new?project_id=default"
-	require.Contains(t, htmxGet(e, path+"&model_options=1").Body.String(), `data-task-model="`+a.ID+`" data-task-effort="high"`)
+	checkTaskCatalogPreference(t, e, a, "high", "")
 	other := createTask(t, h, "default", "Other", func(tk *models.Task) { tk.AgentID = &b.ID })
 	endpoint := "/conversation/model-settings?project_id=default&task_id=" + other.ID
 	for _, user := range []string{"stale-account", ""} {
@@ -242,7 +250,7 @@ func TestTaskModelPreferenceCoalescedControlsInChrome(t *testing.T) {
 			require.Equal(t, http.StatusNoContent, rec.Code)
 		}
 	}
-	require.Contains(t, htmxGet(e, path+"&model_options=1").Body.String(), `data-task-model="`+a.ID+`" data-task-effort="high" data-task-tier=""`)
+	checkTaskCatalogPreference(t, e, a, "high", "")
 }
 
 func TestTaskModelPreferenceReopenDoesNotRetryInChrome(t *testing.T) {
@@ -308,19 +316,21 @@ func TestTaskModelPreferenceReopenDoesNotRetryInChrome(t *testing.T) {
 	}
 }
 
-func TestTaskModelPreferenceCombinedFields(t *testing.T) {
-	var h Handler
+func TestTaskModelPreferenceNotificationsCoalesce(t *testing.T) {
+	var hub taskPreferenceHub
 	ctx := t.Context()
-	updates, stop := h.taskPreferences.watch(ctx, "")
+	user := persistence.PreferenceUser(ctx)
+	updates, stop := hub.watch(ctx, "")
 	defer stop()
-	h.notifyTaskPreferences(ctx, "", "a:gpt", false, true, false)
-	h.notifyTaskPreferences(ctx, "", "b:claude", true, false, true)
-	h.notifyTaskPreferences(ctx, "other", "c:gpt", false, false, true)
+	hub.notify(user, "other")
+	hub.notify(user+"-other", "")
+	require.Empty(t, updates)
+	hub.notify(user, "")
+	hub.notify(user, "")
 	require.Len(t, updates, 1)
-	require.Equal(t, taskPreferenceChanges{"effort:a:gpt": true, "model": true, "tier:b:claude": true}, <-updates)
-	h.notifyTaskPreferences(ctx, "", "a:gpt", false, false, true)
+	<-updates
+	hub.notify(user, "")
 	require.Len(t, updates, 1)
-	require.Equal(t, taskPreferenceChanges{"tier:a:gpt": true}, <-updates)
 }
 
 func TestTaskModelPreferenceLiveCatalog(t *testing.T) {
@@ -349,11 +359,10 @@ func TestTaskModelPreferenceLiveCatalog(t *testing.T) {
 	ctx := t.Context()
 	values := conversationModelRequest{AgentID: a.ID, Effort: "high", Tier: "priority", RememberModel: true, RememberEffort: true, RememberTier: true}.taskPreferences("", a.ID, a.Model)
 	require.NoError(t, h.settingsRepo.SetMany(ctx, values))
-	h.notifyTaskPreferences(ctx, "", a.ID+":"+a.Model, true, true, true)
+	h.taskPreferences.notify(persistence.PreferenceUser(ctx), "")
 	for _, c := range []*liveTestClient{one, two} {
 		data := snapshot(c)
 		require.NotContains(t, data, "html")
-		require.Equal(t, map[string]any{"model": true, "effort:" + a.ID + ":" + a.Model: true, "tier:" + a.ID + ":" + a.Model: true}, data["changed"])
 		require.Equal(t, a.ID, data["selected"])
 		require.Contains(t, data["options"], "high")
 		require.Contains(t, data["options"], "priority")
@@ -889,11 +898,10 @@ func TestTaskModelPreferenceDelayedModelOnlyInChrome(t *testing.T) {
  await wait(()=>updated);sock.close();
  // Check the acknowledgment itself before a later catalog could repair the cache.
  document.addEventListener('openvibely:task-catalog',ev=>{
-   if(ev.detail.changed?.model) changed=ev.detail.changed;
+   if(!ev.detail.html && ev.detail.selected===value) changed=true;
    ev.stopImmediatePropagation();
  },true);
  release();await wait(()=>done && changed);
- assert(Object.keys(changed).length===1,'model update also announced control changes');
  select('`+b.ID+`');select(value);
  assert(p.form.elements.reasoning_effort.value==='high','model acknowledgment replaced newer reasoning');
  assert(p.form.elements.service_tier.value==='priority','model acknowledgment replaced newer Fast mode');`)

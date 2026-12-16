@@ -8,6 +8,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service/authz"
 )
@@ -103,11 +104,7 @@ func (h *Handler) conversationModel(ctx context.Context, args conversationModelA
 		}
 	}
 	if result.NoContent && req.remembers() {
-		key := ""
-		if result.AgentID != "" {
-			key = result.AgentID + ":" + result.Model
-		}
-		h.notifyTaskPreferences(ctx, server, key, req.RememberModel, req.RememberEffort, req.RememberTier)
+		h.taskPreferences.notify(persistence.PreferenceUser(ctx), server)
 	}
 	return result, nil
 }

@@ -102,8 +102,6 @@ func TestComposerDestinationModelOptions(t *testing.T) {
 	stored, err := owner.taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, &rm.ID, stored.AgentID)
-	require.Contains(t, get(remoteid.ID(sid, project.ID)).Body.String(), `data-task-model="`+remoteid.ID(sid, rm.ID)+`" data-task-effort="high"`)
-	require.Contains(t, get("default").Body.String(), `data-task-model="default"`)
 	// A remote picker receives its catalog via the same browser socket, with
 	// the hub's preferences. Provider changes travel back through the peer hub.
 	e.GET("/events/ws", h.LiveWebSocket)
@@ -115,6 +113,8 @@ func TestComposerDestinationModelOptions(t *testing.T) {
 	require.Contains(t, snapshot["html"], remoteid.ID(sid, rm.ID))
 	require.NotContains(t, snapshot["html"], lm.Name)
 	require.Contains(t, snapshot["options"], "high")
+	require.Equal(t, remoteid.ID(sid, rm.ID), snapshot["selected"])
+	require.Equal(t, "default", taskCatalogSnapshot(t, e, "default", "")["selected"])
 	added := &models.LLMConfig{Name: "Discovered later", Provider: models.ProviderOpenAI, Model: "gpt-5.5"}
 	require.NoError(t, owner.remoteExecutor.Stores.LLMConfigs.Create(ctx, added))
 	owner.broadcastProviderCatalog()

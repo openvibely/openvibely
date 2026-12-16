@@ -534,8 +534,6 @@ func (h *Handler) renderNewTask(c echo.Context) error {
 		if err != nil {
 			return err
 		}
-		server, _ := remoteid.ServerOf(project.ID)
-		h.includeTaskModelPreference(c, server, agents, defaultID)
 		if models.IsAggregateProject(project.ID) {
 			return echo.NewHTTPError(http.StatusBadRequest, "Choose a destination project.")
 		}
