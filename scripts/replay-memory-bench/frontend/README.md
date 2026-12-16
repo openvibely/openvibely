@@ -274,3 +274,13 @@ The `fallback` field records whether initial display used the renderer's plain-t
 fallback. A run can pass transport/paging checks yet fall back instead of displaying
 normal tool cards; report that separately, rather than describing it as successful
 normal rendering. Large-item cases explicitly exercise this limitation.
+
+## Markdown line scanning
+
+From the repository root, compare a trusted baseline revision with the working copy (including uncommitted renderer edits) using Node.js:
+
+```sh
+node scripts/replay-memory-bench/frontend/markdown-lines.mjs main > /tmp/markdown-lines.jsonl
+```
+
+The script verifies exact UTF-16 line offsets and code ranges against the baseline, then measures the scanner and `codeRanges(text, true)` independently. Each JSON row includes nine alternating-order samples and median milliseconds per call. Inputs include short prose, a single 1 MiB line, and 5k/10k/20k lines of prose with inline and fenced code using LF, CRLF, or rotating CR/LF/CRLF endings. These timings exclude worker startup, DOM updates and painting.
