@@ -33,30 +33,17 @@ func TestBrowserFunctional_ChatBubbleNavigation(t *testing.T) {
   host.innerHTML='<div class="transcript" id="'+id+'">` + bubbles.String() + `</div><form data-input-id="composer" hx-target="#'+id+'"><textarea id="composer">my draft</textarea></form>';
   document.body.appendChild(host);
   var el=document.getElementById(id), input=host.querySelector('textarea'), tracker=new window.ChatScrollTracker(el);
-  var items=el.querySelectorAll('.chat-bubble-user-msg,.chat-bubble-assistant-msg');
-  input.focus(); el.scrollTop=el.scrollHeight;
-  var bottom=el.scrollTop;
-  assert(!key(input,'ArrowUp'),id+' Command+Up intercepted in composer');
-  assert(!key(document.body,'ArrowUp'),id+' Command+Up intercepted on body');
-  assert(el.scrollTop===bottom && !tracker._bubbleJump,id+' Command+Up moved transcript');
-  el.scrollTop=0;
-  assert(key(input,'ArrowDown') && el.scrollTop===110,id+' next bubble');
-  key(input,'ArrowDown'); key(input,'ArrowDown');
-  assert(tracker._bubbleJump.bubble===items[3],id+' clamped bottom navigation skipped bubble');
-  key(input,'ArrowDown'); assert(tracker._bubbleJump.bubble===items[3],id+' must not wrap');
+  input.focus(); el.scrollTop=50;
+  for (var name of ['ArrowUp','ArrowDown']) {
+   assert(!key(input,name),id+' Command+'+name+' intercepted in composer');
+   assert(!key(document.body,name),id+' Command+'+name+' intercepted on body');
+   assert(el.scrollTop===50,id+' Command+'+name+' moved transcript');
+   assert(!key(input,name,{metaKey:false}),id+' plain arrow intercepted');
+   assert(!key(input,name,{shiftKey:true}),id+' selection shortcut intercepted');
+   assert(!key(input,name,{isComposing:true}),id+' composition intercepted');
+  }
   assert(input.value==='my draft' && document.activeElement===input,id+' draft or focus changed');
-  assert(!tracker.shouldAutoScroll(),id+' streaming must remain parked');
-  assert(!key(input,'ArrowDown',{metaKey:false}),id+' plain arrow intercepted');
-  assert(!key(input,'ArrowDown',{shiftKey:true}),id+' selection shortcut intercepted');
-  assert(!key(input,'ArrowDown',{isComposing:true}),id+' composition intercepted');
-  el.scrollTop=50; key(document.body,'ArrowDown'); assert(el.scrollTop===110,id+' manual scroll not respected');
-  host.dataset.workspaceHidden='true'; assert(!key(document.body,'ArrowDown'),id+' hidden workspace intercepted'); delete host.dataset.workspaceHidden;
-  var dialog=document.createElement('dialog'); document.body.appendChild(dialog); dialog.showModal();
-  assert(!key(document.body,'ArrowDown'),id+' modal shortcut intercepted'); dialog.remove();
-  // Replacement bubbles must be discovered without rebinding listeners.
-  el.innerHTML=el.innerHTML; el.scrollTop=0; key(input,'ArrowDown'); assert(el.scrollTop===110,id+' swapped transcript failed');
-  tracker.returnToLatest(false); assert(tracker.shouldAutoScroll(),id+' latest did not restore streaming');
-  tracker.destroy(); assert(!key(input,'ArrowDown'),id+' destroyed tracker still listening'); host.remove();
+  tracker.destroy(); host.remove();
  }
  document.body.setAttribute('data-test-result','pass'); document.getElementById('browser-result').textContent='PASS';
  } catch(error) { document.body.setAttribute('data-test-result','fail'); document.body.setAttribute('data-test-error',error.stack || String(error)); }
