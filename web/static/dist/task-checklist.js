@@ -453,15 +453,21 @@
         Explain:'Explain this in plain language. Do not make changes.',
         Plan:'Plan the implementation. Wait for approval before making changes.',
         Do:'Implement this and verify the result.',
-        'Add to checklist':''
+        'Add to checklist':'',
+        Custom:''
     };
+    const actionKey = 'openvibely-sparkle-action';
+    let lastAction = 'Add to checklist';
+    try {
+        const saved = sessionStorage.getItem(actionKey);
+        if (saved && Object.hasOwn(prompts, saved)) lastAction = saved;
+    } catch {}
     const button = 'btn join-item btn-ghost btn-xs h-6 min-h-0 text-xs font-normal px-2';
     function syncMini(m, busy = m.busy) {
         m.busy = busy;
-        const blocked = m.form._composerSendBlocked();
-        m.send.disabled = busy || m.pending || blocked;
-        m.action.disabled = busy || m.pending || (m.action.textContent === 'Add to checklist'
-            ? m.form.dataset.destinationOffline === 'true' : blocked);
+        const saving = m.action.textContent === 'Add to checklist';
+        m.send.disabled = m.action.disabled = busy || m.pending || (saving
+            ? m.form.dataset.destinationOffline === 'true' : m.form._composerSendBlocked());
     }
     function openMini() {
         const {host} = hovered;
@@ -473,7 +479,7 @@
         box.setAttribute('aria-label','Work with this text');
         box.innerHTML = `<textarea rows="2" aria-label="Instruction or checklist note" placeholder="Add a note or instruction…"></textarea><output></output>
             <div class="flex items-center justify-between" data-composer-action="true">
-            <div class="join ov-changes-split"><button class="${button}" type="button">Add to checklist</button><button type="button" class="${button}" data-changes-settings-toggle aria-label="Choose action" aria-expanded="false">${arrow}</button></div>
+            <div class="join ov-changes-split"><button class="${button}" type="button">${lastAction}</button><button type="button" class="${button}" data-changes-settings-toggle aria-label="Choose action" aria-expanded="false">${arrow}</button></div>
             <div class="ov-menu" hidden></div><div class="flex items-center gap-2 flex-shrink-0"></div></div>`;
         const input = box.querySelector('textarea'), status = box.querySelector('output');
         const [action, toggle] = box.querySelectorAll('button');
@@ -524,7 +530,13 @@
         for (const label of Object.keys(prompts)) {
             const option = document.createElement('button');
             option.textContent = label;
-            option.onclick = () => { action.textContent = label; syncMini(m); showMenu(false); action.focus(); };
+            option.onclick = () => {
+                action.textContent = lastAction = label;
+                try { sessionStorage.setItem(actionKey, label); } catch {}
+                syncMini(m);
+                showMenu(false);
+                input.focus({preventScroll:true});
+            };
             menu.append(option);
         }
         toggle.onclick = () => showMenu(menu.hidden);
@@ -592,8 +604,7 @@
             rec.onend = () => { m.recognition = null; mic.classList.remove('stt-recording'); };
             rec.start(); mic.classList.add('stt-recording');
         };
-        action.onclick = () => perform(m,action.textContent);
-        send.onclick = () => perform(m,'');
+        action.onclick = send.onclick = () => perform(m,action.textContent);
         input.onkeydown = e => {
             if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send.click(); }
         };
@@ -627,7 +638,7 @@
         const {store:s, form, input} = m;
         const save = label === 'Add to checklist';
         const note = input.value.trim();
-        if (!label && !note) return input.focus();
+        if (label === 'Custom' && !note) return input.focus();
         if (!m.items.length || !form.isConnected || moving(form)) return close();
         if (form.dataset.destinationOffline === 'true') { m.status.textContent = 'Server unavailable'; return; }
         if (m.busy || m.pending || (!save && form._composerSendBlocked())) return;
