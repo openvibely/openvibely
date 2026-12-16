@@ -191,7 +191,11 @@ templ TaskServerSwitch(taskID, projectID string) {
      const input=form.querySelector('textarea[name="message"]');
      event.detail.xhr._handoffGeneration=window.openVibelyNavigationGeneration?.();
      submittedText=input?.value||'';button.disabled=true;root._handoffInFlight=true;
-     try{sessionStorage.setItem(pendingKey,JSON.stringify({destination,message:input?.value||''}));}catch(_){}
+     // The popup temporarily installs its quote in the main textarea and owns its own retry state.
+     const payload=event.detail.requestConfig?.triggeringEvent?._chatSubmissionPayload||event.detail.xhr._chatSubmittedPayload||form._chatNextSubmissionPayload;
+     if(!payload?.mini){
+      try{sessionStorage.setItem(pendingKey,JSON.stringify({destination,message:submittedText}));}catch(_){}
+     }
      notify('Moving task and code to '+(servers.find(s=>s.id===destination)?.name||currentName)+'…');
     });
     form.addEventListener('htmx:afterRequest',event=>{
