@@ -14,7 +14,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const latestMigrationVersion = 251
+const latestMigrationVersion = 252
 
 func openMigrationTestDB(tb testing.TB, dbPath string) *sql.DB {
 	tb.Helper()
@@ -4451,5 +4451,69 @@ func TestMigration244PreservesManagedOAuth(t *testing.T) {
 		if err := db.QueryRow(`SELECT oauth_access_token FROM agent_configs WHERE id='managed'`).Scan(&access); err != nil || access != "access" {
 			t.Fatalf("rollback: %q %v", access, err)
 		}
+	}
+}
+
+func TestMigration252TaskPRPublication(t *testing.T) {
+	goose.SetBaseFS(migrations.FS)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []int{246, 249, 250, 251} {
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			db := openMigrationTestDB(t, ":memory:")
+			if err := goose.UpTo(db, ".", int64(min(version, 249))); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`
+				INSERT INTO projects(id,name) VALUES ('p','project');
+				INSERT INTO tasks(id,project_id,title,prompt) VALUES ('t','p','task','prompt');
+				INSERT INTO task_pull_requests(task_id,pr_number,pr_url) VALUES ('t',42,'https://github.com/org/repo/pull/42');
+			`); err != nil {
+				t.Fatal(err)
+			}
+			var want [3]string
+			if version >= 250 {
+				if _, err := db.Exec(`
+					ALTER TABLE task_pull_requests ADD COLUMN published_local_head_sha TEXT NOT NULL DEFAULT '';
+					UPDATE task_pull_requests SET published_local_head_sha='published';
+					INSERT INTO goose_db_version(version_id,is_applied) VALUES(250,1);
+				`); err != nil {
+					t.Fatal(err)
+				}
+				want[0] = "published"
+			}
+			if version == 251 {
+				if _, err := db.Exec(`
+					ALTER TABLE task_pull_requests ADD COLUMN pending_head_sha TEXT NOT NULL DEFAULT '';
+					ALTER TABLE task_pull_requests ADD COLUMN pending_local_head_sha TEXT NOT NULL DEFAULT '';
+					UPDATE task_pull_requests SET pending_head_sha='remote',pending_local_head_sha='local';
+					INSERT INTO goose_db_version(version_id,is_applied) VALUES(251,1);
+				`); err != nil {
+					t.Fatal(err)
+				}
+				want[1], want[2] = "remote", "local"
+			}
+			if err := goose.UpTo(db, ".", 252); err != nil {
+				t.Fatal(err)
+			}
+			var got [3]string
+			if err := db.QueryRow(`SELECT published_local_head_sha,pending_head_sha,pending_local_head_sha FROM task_pull_requests WHERE task_id='t'`).Scan(&got[0], &got[1], &got[2]); err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Fatalf("publication history = %q, want %q", got, want)
+			}
+			if version == 249 {
+				if err := goose.Down(db, "."); err != nil {
+					t.Fatal(err)
+				}
+				for _, column := range []string{"published_local_head_sha", "pending_head_sha", "pending_local_head_sha"} {
+					if tableHasColumn(t, db, "task_pull_requests", column) {
+						t.Fatalf("rollback left column %s", column)
+					}
+				}
+			}
+		})
 	}
 }
