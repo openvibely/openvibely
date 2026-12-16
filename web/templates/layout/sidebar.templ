@@ -945,7 +945,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
                                                 }
                                             } catch (_) {}
                                         }
-                                        if (id === activeProject) handleLiveEvent(event);
+                                        if (id === activeProject) liveSSEHandlers.listeners[type](event);
                                         else if (type === 'task_files_changed' || type === 'task_chain_changed' || type === 'task_schedule_changed' || type.startsWith('task_goal_')) {
                                             // Visible panes already receive their own notifications.
                                             let data;
