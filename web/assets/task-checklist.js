@@ -350,13 +350,18 @@
         if (moving(host.nextElementSibling)) return close();
         // Use the hover gutter even when the selection starts mid-line or inside bold text.
         const block = node.getBoundingClientRect();
-        const rect = range ? range.getBoundingClientRect() : block;
+        // Center the 24px button on the first text line in either state.
+        const text = range || document.createRange();
+        if (!range) text.selectNodeContents(node);
         const bounds = root.querySelector(messagesSelector).getBoundingClientRect();
+        const rect = range ? range.getBoundingClientRect() : block;
         if (rect.bottom < bounds.top || rect.top > bounds.bottom) return close();
+        const line = text.getClientRects()[0] || rect;
         hovered = {node, range, selectedText, host};
         const left = block.left - (node.matches('li') ? 54 : 34);
         spark.style.left = Math.max(bounds.left, left) + 'px';
-        spark.style.top = Math.max(bounds.top, Math.min(bounds.bottom-24, !range && left < bounds.left ? rect.top-25 : rect.top)) + 'px';
+        const top = left < bounds.left ? line.top - 25 : line.top + (line.height - 24) / 2;
+        spark.style.top = Math.max(bounds.top, Math.min(bounds.bottom-24, top)) + 'px';
         if (!spark.isConnected) document.body.append(spark);
     }
     function listItemAt(list, y) {
