@@ -538,3 +538,26 @@ func TestLiveTasksComposerAutoSurvivesPriorityAndReopen(t *testing.T) {
 	require.Nil(t, saved.AgentID)
 	runTaskModelScenario(t, e, path, setup+`checkAuto();`)
 }
+
+func TestLiveTasksDeletedModelReplacementInChrome(t *testing.T) {
+	bus := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(bus))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: bus})
+	h, e := env.Handler, env.Echo
+	e.GET("/events/ws", h.LiveWebSocket)
+	replacement := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) { m.Provider = models.ProviderOpenAI; m.Model = "gpt-6.1-sol" })
+	old := createAgent(t, env.LLMConfigRepo, func(m *models.LLMConfig) { m.Name = "Retired"; m.IsDefault = false })
+	task := createTask(t, h, "default", "Live replacement", func(tk *models.Task) { tk.AgentID = &old.ID; tk.Status = models.StatusCompleted })
+	effort, tier := "high", "priority"
+	require.NoError(t, h.taskRepo.SetModelOverrides(t.Context(), task.ID, *replacement, &effort, &tier))
+	runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id=default", `
+ const p=document.getElementById('task-thread-form-agent-select');
+ await wait(()=>p?._ovModelState && !p.disabled && window.openVibelyTasks?.tasks.has('`+task.ID+`'));
+ assert(p.dataset.currentValue==='`+old.ID+`','wrong initial model');
+ const res=await fetch('/models/`+old.ID+`',{method:'DELETE',headers:{'HX-Request':'true'}});
+ assert(res.ok,'delete failed '+res.status);
+ await wait(()=>p.dataset.currentValue==='`+replacement.ID+`' && p.form.dataset.modelCatalogPending!=='true');
+ const data=new FormData(p.form);
+ assert(data.get('agent_id')==='`+replacement.ID+`','wrong replacement');
+ assert(data.get('reasoning_effort')==='high' && data.get('service_tier')==='priority','missing settings');`)
+}

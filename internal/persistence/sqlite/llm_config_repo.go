@@ -3,16 +3,19 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 type LLMConfigRepo struct {
-	db *sql.DB
+	broadcaster *events.Broadcaster
+	db          *sql.DB
 }
 
 func NewLLMConfigRepo(db *sql.DB) *LLMConfigRepo {
@@ -839,7 +842,40 @@ func (r *LLMConfigRepo) ensureDefaultModelTx(ctx context.Context, tx sqlExecutor
 	return nil
 }
 
-func (r *LLMConfigRepo) deleteWithTx(ctx context.Context, tx sqlExecutor, id string) error {
+// Keep the affected task IDs until the whole deletion (possibly a provider
+// with several models) has finished and the surviving defaults are known.
+type deletedModelTasks map[string][]string
+
+func (r *LLMConfigRepo) commitModelDeletion(ctx context.Context, tx *manualTx, affected deletedModelTasks) error {
+	if err := r.ensureDefaultModelTx(ctx, tx); err != nil {
+		return err
+	}
+	for project, ids := range affected {
+		encoded, err := json.Marshal(ids)
+		if err != nil {
+			return err
+		}
+		// Project references to deleted models have already been cleared by the FK.
+		// Leave an empty assignment if there is no replacement. Never choose Auto.
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET agent_id = COALESCE(
+      (SELECT default_agent_config_id FROM projects WHERE id = ?),
+      (SELECT id FROM agent_configs WHERE is_default = 1)), updated_at = datetime('now')
+    WHERE id IN (SELECT value FROM json_each(?))`, project, string(encoded)); err != nil {
+			return fmt.Errorf("assigning replacement task models: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing model deletion: %w", err)
+	}
+	if r.broadcaster != nil {
+		for project := range affected {
+			r.broadcaster.Publish(events.TaskEvent{Type: events.TaskProjectionChanged, ProjectID: project})
+		}
+	}
+	return nil
+}
+
+func (r *LLMConfigRepo) deleteWithTx(ctx context.Context, tx sqlExecutor, id string, affected deletedModelTasks) error {
 	var builtin bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM provider_connections p JOIN app_settings s ON s.value=p.id AND s.key='builtin_openvibely_provider' WHERE p.config_id=?)`, id).Scan(&builtin); err != nil {
 		return err
@@ -851,8 +887,24 @@ func (r *LLMConfigRepo) deleteWithTx(ctx context.Context, tx sqlExecutor, id str
 	// Nullify FK references in tasks and executions before deleting. Agent model
 	// overrides are legacy string references, so reset them in the same transaction
 	// rather than leaving a protected or reusable Agent pointed at a deleted config.
-	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET agent_id = NULL WHERE agent_id = ?`, id); err != nil {
-		return fmt.Errorf("nullifying model config in tasks: %w", err)
+	rows, err := tx.QueryContext(ctx, `UPDATE tasks SET agent_id = NULL WHERE agent_id = ?
+  RETURNING project_id,id,COALESCE(swarm_role,'') = '' AND category NOT IN ('chat','page_chat')`, id)
+	if err != nil {
+		return fmt.Errorf("clearing deleted task model: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var project, task string
+		var regular bool
+		if err := rows.Scan(&project, &task, &regular); err != nil {
+			return err
+		}
+		if regular {
+			affected[project] = append(affected[project], task)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE executions SET agent_config_id = NULL WHERE agent_config_id = ?`, id); err != nil {
 		return fmt.Errorf("nullifying model config in executions: %w", err)
@@ -1426,16 +1478,11 @@ func (r *LLMConfigRepo) TransferDefaultAndDelete(ctx context.Context, deleteID, 
 		return fmt.Errorf("setting new default: %w", err)
 	}
 	// Now delete the old default.
-	if err := r.deleteWithTx(ctx, tx, deleteID); err != nil {
+	affected := deletedModelTasks{}
+	if err := r.deleteWithTx(ctx, tx, deleteID, affected); err != nil {
 		return err
 	}
-	if err := r.ensureDefaultModelTx(ctx, tx); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit transfer default tx: %w", err)
-	}
-	return nil
+	return r.commitModelDeletion(ctx, tx, affected)
 }
 
 func (r *LLMConfigRepo) GetByIDs(ctx context.Context, ids []string) (map[string]*models.LLMConfig, error) {
@@ -1502,18 +1549,13 @@ func (r *LLMConfigRepo) DeleteBulk(ctx context.Context, ids []string) error {
 	if defaults > 0 {
 		return fmt.Errorf("default models cannot be deleted in bulk")
 	}
+	affected := deletedModelTasks{}
 	for _, id := range ids {
-		if err := r.deleteWithTx(ctx, tx, id); err != nil {
+		if err := r.deleteWithTx(ctx, tx, id, affected); err != nil {
 			return err
 		}
 	}
-	if err := r.ensureDefaultModelTx(ctx, tx); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit bulk delete model config tx: %w", err)
-	}
-	return nil
+	return r.commitModelDeletion(ctx, tx, affected)
 }
 
 func (r *LLMConfigRepo) Delete(ctx context.Context, id string) error {
@@ -1523,17 +1565,11 @@ func (r *LLMConfigRepo) Delete(ctx context.Context, id string) error {
 	}
 	defer cleanup()
 
-	if err := r.deleteWithTx(ctx, tx, id); err != nil {
+	affected := deletedModelTasks{}
+	if err := r.deleteWithTx(ctx, tx, id, affected); err != nil {
 		return err
 	}
-	if err := r.ensureDefaultModelTx(ctx, tx); err != nil {
-		return err
-	}
-	err = tx.Commit()
-	if err != nil {
-		return fmt.Errorf("commit delete model config tx: %w", err)
-	}
-	return nil
+	return r.commitModelDeletion(ctx, tx, affected)
 }
 
 // Only the saved thinking boolean is needed by the composer; omit other extras.

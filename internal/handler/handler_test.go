@@ -2069,8 +2069,9 @@ func TestHandler_DeleteModel_WithTaskReferences(t *testing.T) {
 	if gotTask == nil {
 		t.Fatal("expected task to still exist")
 	}
-	if gotTask.AgentID != nil {
-		t.Errorf("expected task agent_id to be NULL, got %v", *gotTask.AgentID)
+	replacement, err := llmConfigRepo.GetDefault(ctx)
+	if err != nil || replacement == nil || gotTask.ModelChoice() != replacement.ID {
+		t.Fatalf("expected task pinned to remaining default, got %s (lookup error %v)", gotTask.ModelChoice(), err)
 	}
 }
 
