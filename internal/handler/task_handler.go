@@ -3413,6 +3413,18 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 	h.resumeUserStoppedGoalForManualStart(ctx, taskID, models.TaskOriginWeb, "")
 	h.reactivateAchievedGoalForManualFollowup(ctx, taskID, models.TaskOriginWeb, "")
 
+	// Only the sender receives the HTTP fragment. Notify other open views
+	// once attachments are ready, before the worker can start streaming.
+	if h.broadcaster != nil {
+		h.broadcaster.Publish(events.TaskEvent{
+			Type:      events.TaskThreadExecutionStarted,
+			ProjectID: task.ProjectID,
+			TaskID:    task.ID,
+			TaskName:  task.Title,
+			ExecID:    exec.ID,
+		})
+	}
+
 	// Spawn LLM processing goroutine (acquires per-model worker slot in processStreamingResponse).
 	// DeferHistoryLoad=true moves the full ListByTaskChronological scan, agent-definition
 	// loading, system/goal context building, and worktree resolution out of the
