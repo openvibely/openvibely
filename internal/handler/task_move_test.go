@@ -206,7 +206,8 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	linkedPR := &models.TaskPullRequest{TaskID: task.ID, PRNumber: 42,
 		PRURL: "https://github.com/acme/task-move/pull/42", PRState: "open",
 		HeadRepoURL: "https://github.com/acme/task-move", BaseBranch: "main",
-		PublishedHeadSHA: initial.Head, NeedsRepublish: false,
+		PublishedHeadSHA: initial.Head, PublishedLocalHeadSHA: initial.Head,
+		PendingHeadSHA: strings.Repeat("a", 40), PendingLocalHeadSHA: strings.Repeat("b", 40),
 		IssueNumber: &issueNumber, IssueURL: "https://github.com/acme/task-move/issues/17"}
 	require.NoError(t, h.taskPullRequestRepo.Upsert(ctx, linkedPR))
 	github := owner.githubSvc.(*fakeGitHubService)

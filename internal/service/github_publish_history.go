@@ -85,6 +85,11 @@ func (s *GitHubService) publishTaskHistory(ctx context.Context, repo *GitHubRepo
 	if !isGitHubCommitSHA(sha) {
 		return nil, fmt.Errorf("task HEAD is not a GitHub commit SHA")
 	}
+	if req.BeforeBranchUpdate != nil {
+		if err := req.BeforeBranchUpdate(sha); err != nil {
+			return nil, err
+		}
+	}
 	// An explicit SHA pins this request's publication. A normal push rejects
 	// divergent remote history; publication never silently force-pushes.
 	if _, err := s.runGit(ctx, dir, gitHubTokenEnvForURL(token, remote), "push", "--no-follow-tags", remote, sha+":refs/heads/"+branch); err != nil {

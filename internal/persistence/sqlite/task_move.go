@@ -243,9 +243,9 @@ func (r *TaskRepo) ImportTaskMove(ctx context.Context, snapshot models.TaskMoveS
 		}
 		if pr := snapshot.PullRequest; pr != nil {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO task_pull_requests
-                (task_id, pr_number, pr_url, pr_state, published_head_sha, needs_republish, issue_number, issue_url, head_repo_url, base_branch)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				task.ID, pr.PRNumber, pr.PRURL, pr.PRState, pr.PublishedHeadSHA, pr.NeedsRepublish, pr.IssueNumber, pr.IssueURL, pr.HeadRepoURL, pr.BaseBranch); err != nil {
+                (task_id, pr_number, pr_url, pr_state, published_head_sha, published_local_head_sha, pending_head_sha, pending_local_head_sha, needs_republish, issue_number, issue_url, head_repo_url, base_branch)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				task.ID, pr.PRNumber, pr.PRURL, pr.PRState, pr.PublishedHeadSHA, pr.PublishedLocalHeadSHA, pr.PendingHeadSHA, pr.PendingLocalHeadSHA, pr.NeedsRepublish, pr.IssueNumber, pr.IssueURL, pr.HeadRepoURL, pr.BaseBranch); err != nil {
 				return err
 			}
 			if !pr.CreatedAt.IsZero() && !pr.UpdatedAt.IsZero() {

@@ -171,9 +171,11 @@ type GitHubCreatePullRequestRequest struct {
 }
 
 type GitHubPublishBranchRequest struct {
-	ExpectedRemoteHead   string // Manual updates must not overwrite newer remote work.
-	PreserveLocalHistory bool   // Publish the actual task commits rather than rebuilding a remote tree.
-	LocalBaseBranch      string // Local diff baseline, independent of the remote PR target.
+	// BeforeBranchUpdate must succeed before moving the remote ref.
+	BeforeBranchUpdate   func(sha string) error `json:"-"`
+	ExpectedRemoteHead   string                 // Manual updates must not overwrite newer remote work.
+	PreserveLocalHistory bool                   // Publish the actual task commits rather than rebuilding a remote tree.
+	LocalBaseBranch      string                 // Local diff baseline, independent of the remote PR target.
 	RepoPath             string
 	WorktreePath         string
 	Branch               string
@@ -986,6 +988,11 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 		return nil, err
 	}
 	if publishReq.ExpectedRemoteHead != "" {
+		if publishReq.BeforeBranchUpdate != nil {
+			if err := publishReq.BeforeBranchUpdate(commitSHA); err != nil {
+				return nil, err
+			}
+		}
 		// A manual update cannot recreate a deleted branch or retry on a new parent.
 		if err := s.patchBranchRef(ctx, token, repo, branch, commitSHA, false); err != nil {
 			return nil, err

@@ -87,7 +87,7 @@ func PendingTaskPRHead(ctx context.Context, task *models.Task, pr *models.TaskPu
 		return ""
 	}
 	head, err := worktreeHeadSHA(ctx, task)
-	if err != nil || head == "" || head == pr.PublishedLocalHeadSHA || head == pr.PublishedHeadSHA {
+	if err != nil || head == "" || (pr.PendingHeadSHA == "" && (head == pr.PublishedLocalHeadSHA || head == pr.PublishedHeadSHA)) {
 		return ""
 	}
 	if GetCurrentBranch(task.WorktreePath) != task.WorktreeBranch {
@@ -97,6 +97,24 @@ func PendingTaskPRHead(ctx context.Context, task *models.Task, pr *models.TaskPu
 		return ""
 	}
 	return head
+}
+
+// If the last push succeeded, confirm it in the same write that records the
+// next attempt. A failed save leaves the previous recovery information intact.
+func (s *TaskPullRequestService) recordPendingPRUpdate(ctx context.Context, pr *models.TaskPullRequest, previous, remote, local string) error {
+	if !isGitHubCommitSHA(remote) {
+		return fmt.Errorf("invalid pending PR commit SHA")
+	}
+	pending := *pr
+	if previous == pending.PendingHeadSHA {
+		pending.PublishedHeadSHA, pending.PublishedLocalHeadSHA = previous, pending.PendingLocalHeadSHA
+	}
+	pending.PendingHeadSHA, pending.PendingLocalHeadSHA = remote, local
+	if err := s.repo.Upsert(ctx, &pending); err != nil {
+		return fmt.Errorf("saving pending PR update: %w", err)
+	}
+	*pr = pending
+	return nil
 }
 
 func ValidateTaskPullRequestLiveState(project *models.Project, task *models.Task, repoRef *GitHubRepoRef, pr *GitHubPullRequest) error {
@@ -268,6 +286,7 @@ func (s *TaskPullRequestService) replaceBranchHeadForTask(ctx context.Context, p
 	}
 	existingPR.PublishedHeadSHA = replacementHead
 	existingPR.PublishedLocalHeadSHA = replacementHead
+	existingPR.PendingHeadSHA, existingPR.PendingLocalHeadSHA = "", ""
 	if err := s.repo.Upsert(ctx, existingPR); err != nil {
 		return nil, fmt.Errorf("recording replacement pull request branch head: %w", err)
 	}
@@ -402,6 +421,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	}
 	var validatedExistingPR *GitHubPullRequest
 	var expectedRemote string
+	var alreadyPublished bool
 	if opts.UpdateLocalHead != "" {
 		if opts.RequireExistingOpenPR <= 0 || PendingTaskPRHead(ctx, task, existingPR) != opts.UpdateLocalHead {
 			return nil, fmt.Errorf("task changes are no longer eligible for publication. Refresh the Changes tab")
@@ -419,8 +439,18 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		if err := ValidateTaskPullRequestLiveState(project, task, headRepo, livePR); err != nil {
 			return nil, fmt.Errorf("linked pull request #%d is unavailable: %w", opts.RequireExistingOpenPR, err)
 		}
-		if opts.UpdateLocalHead != "" && (livePR.Number != opts.RequireExistingOpenPR || !strings.EqualFold(livePR.HeadSHA, expectedRemote)) {
-			return nil, fmt.Errorf("PR #%d changed on GitHub. Review the remote changes before updating", opts.RequireExistingOpenPR)
+		if opts.UpdateLocalHead != "" {
+			if livePR.Number != opts.RequireExistingOpenPR {
+				return nil, fmt.Errorf("unexpected pull request #%d", livePR.Number)
+			}
+			// A previous update may have reached GitHub before the final local save.
+			// Only accept the exact commit recorded before that branch update.
+			if existingPR.PendingHeadSHA != "" && existingPR.PendingLocalHeadSHA != "" && strings.EqualFold(livePR.HeadSHA, existingPR.PendingHeadSHA) {
+				expectedRemote = existingPR.PendingHeadSHA
+				alreadyPublished = existingPR.PendingLocalHeadSHA == opts.UpdateLocalHead
+			} else if !strings.EqualFold(livePR.HeadSHA, expectedRemote) {
+				return nil, fmt.Errorf("PR #%d changed on GitHub. Review the remote changes before updating", opts.RequireExistingOpenPR)
+			}
 		}
 		validatedExistingPR = livePR
 	}
@@ -468,7 +498,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	if opts.UpdateLocalHead != "" && localHead != opts.UpdateLocalHead {
 		return nil, fmt.Errorf("task branch changed before publication")
 	}
-	publishResult, err := s.github.PublishBranch(ctx, headRepo, GitHubPublishBranchRequest{
+	request := GitHubPublishBranchRequest{
 		ExpectedRemoteHead:   expectedRemote,
 		RepoPath:             project.RepoPath,
 		WorktreePath:         task.WorktreePath,
@@ -479,9 +509,24 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		CommitMessage:        commitMessage,
 		CommitterName:        "OpenVibely Bot",
 		CommitterEmail:       "bot@openvibely.ai",
-	})
-	if err != nil {
-		return nil, fmt.Errorf("publishing branch: %w", err)
+	}
+	if opts.UpdateLocalHead != "" {
+		preserveHistory := request.PreserveLocalHistory
+		request.BeforeBranchUpdate = func(sha string) error {
+			if preserveHistory {
+				localHead = sha
+			}
+			return s.recordPendingPRUpdate(ctx, existingPR, expectedRemote, sha, localHead)
+		}
+	}
+	var publishResult *GitHubPublishBranchResult
+	if alreadyPublished {
+		publishResult = &GitHubPublishBranchResult{HeadSHA: expectedRemote}
+	} else {
+		publishResult, err = s.github.PublishBranch(ctx, headRepo, request)
+		if err != nil {
+			return nil, fmt.Errorf("publishing branch: %w", err)
+		}
 	}
 	publishedHeadSHA := ""
 	if publishResult != nil {
@@ -522,7 +567,8 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 			}
 			liveURL := strings.TrimSpace(livePR.URL)
 			liveState := strings.TrimSpace(livePR.State)
-			changed := existingPR.HeadRepoURL != headRepo.HTMLURL || existingPR.PublishedLocalHeadSHA != localHead
+			changed := existingPR.HeadRepoURL != headRepo.HTMLURL || existingPR.PublishedLocalHeadSHA != localHead || existingPR.PendingHeadSHA != ""
+			existingPR.PendingHeadSHA, existingPR.PendingLocalHeadSHA = "", ""
 			existingPR.PublishedLocalHeadSHA = localHead
 			existingPR.HeadRepoURL = headRepo.HTMLURL
 			if livePR.BaseRef != "" && existingPR.BaseBranch != livePR.BaseRef {

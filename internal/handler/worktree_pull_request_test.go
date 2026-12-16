@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 )
@@ -928,6 +929,17 @@ func TestCreateTaskPullRequest_ChangesRechecksRunningStatusInsideLease(t *testin
 	}
 }
 
+type failPRConfirmationStore struct {
+	persistence.TaskPullRequestStore
+}
+
+func (s failPRConfirmationStore) Upsert(ctx context.Context, pr *models.TaskPullRequest) error {
+	if pr.PendingHeadSHA == "" {
+		return fmt.Errorf("simulated confirmation failure")
+	}
+	return s.TaskPullRequestStore.Upsert(ctx, pr)
+}
+
 func TestTaskPullRequestManualUpdate(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	h.SetTaskPullRequestRepo(db.TaskPullRequests)
@@ -959,6 +971,8 @@ func TestTaskPullRequestManualUpdate(t *testing.T) {
 	remote := strings.Repeat("a", 40)
 	live := &service.GitHubPullRequest{Number: 42, URL: project.RepoURL + "/pull/42", State: "open", HeadRef: task.WorktreeBranch, HeadRepoFullName: "example/repo", HeadSHA: remote, BaseRef: "main"}
 	calls, creates := 0, 0
+	candidate := strings.Repeat("b", 40)
+	rejectPush := false
 	h.SetGitHubService(&fakeGitHubService{
 		resolveRepoFn: func(context.Context, string, string) (*service.GitHubRepoRef, error) {
 			return &service.GitHubRepoRef{Owner: "example", Name: "repo", FullName: "example/repo", HTMLURL: project.RepoURL}, nil
@@ -979,7 +993,16 @@ func TestTaskPullRequestManualUpdate(t *testing.T) {
 				if r.ExpectedRemoteHead != remote || r.Branch != task.WorktreeBranch || r.BaseBranch != "main" {
 					t.Fatalf("unexpected publication %+v", r)
 				}
-				live.HeadSHA = strings.Repeat("b", 40)
+				if r.BeforeBranchUpdate == nil {
+					t.Fatal("missing pending update callback")
+				}
+				if err := r.BeforeBranchUpdate(candidate); err != nil {
+					return nil, err
+				}
+				if rejectPush {
+					return nil, fmt.Errorf("simulated push failure")
+				}
+				live.HeadSHA = candidate
 			}
 			return &service.GitHubPublishBranchResult{HeadSHA: live.HeadSHA}, nil
 		},
@@ -1026,4 +1049,66 @@ func TestTaskPullRequestManualUpdate(t *testing.T) {
 	if calls != 2 || creates != 1 {
 		t.Fatalf("published %d, created %d", calls, creates)
 	}
+
+	// Lose the confirmation after GitHub accepts a commit. The next request
+	// must recover from SQLite, without creating a second remote commit.
+	readRecord := func() *models.TaskPullRequest {
+		t.Helper()
+		record, err := db.TaskPullRequests.GetByTaskID(ctx, task.ID)
+		if err != nil || record == nil {
+			t.Fatalf("read publication: %v", err)
+		}
+		return record
+	}
+	interrupt := func(content, sha string) {
+		t.Helper()
+		remote = live.HeadSHA
+		candidate = sha
+		head := commit(content)
+		form.Set("update_head", head)
+		h.SetTaskPullRequestRepo(failPRConfirmationStore{db.TaskPullRequests})
+		msg := post(form)
+		h.SetTaskPullRequestRepo(db.TaskPullRequests)
+		if !strings.Contains(msg, "simulated confirmation failure") {
+			t.Fatalf("unexpected response %q", msg)
+		}
+		record := readRecord()
+		if record.PublishedHeadSHA != remote || record.PendingHeadSHA != candidate || record.PendingLocalHeadSHA != head || live.HeadSHA != candidate {
+			t.Fatalf("missing recovery pair: %+v", record)
+		}
+		check(head)
+	}
+	interrupt("third", strings.Repeat("d", 40))
+	live.HeadSHA = strings.Repeat("e", 40)
+	if msg := post(form); !strings.Contains(msg, "changed on GitHub") || calls != 3 {
+		t.Fatalf("unrelated remote accepted: %q calls=%d", msg, calls)
+	}
+	live.HeadSHA = candidate
+	if msg := post(form); !strings.Contains(msg, "updated (#42)") || calls != 3 {
+		t.Fatalf("duplicate publication: %q calls=%d", msg, calls)
+	}
+	check("")
+	if record := readRecord(); record.PendingHeadSHA != "" || record.PendingLocalHeadSHA != "" || record.PublishedHeadSHA != candidate {
+		t.Fatalf("not confirmed: %+v", record)
+	}
+	// A newer follow-up can immediately publish on top of the recovered commit.
+	interrupt("fourth", strings.Repeat("f", 40))
+	previousLocal := form.Get("update_head")
+	form.Set("update_head", commit("fifth"))
+	remote = live.HeadSHA
+	candidate = strings.Repeat("1", 40)
+	rejectPush = true
+	if msg := post(form); !strings.Contains(msg, "simulated push failure") {
+		t.Fatal(msg)
+	}
+	if record := readRecord(); record.PublishedHeadSHA != remote || record.PublishedLocalHeadSHA != previousLocal || record.PendingHeadSHA != candidate {
+		t.Fatalf("previous update not recovered: %+v", record)
+	}
+	// GitHub still has the old commit. Retry normally, even if the API creates a new SHA.
+	rejectPush = false
+	candidate = strings.Repeat("2", 40)
+	if msg := post(form); !strings.Contains(msg, "updated (#42)") || calls != 6 || creates != 1 {
+		t.Fatalf("retry failed: %q calls=%d creates=%d", msg, calls, creates)
+	}
+	check("")
 }

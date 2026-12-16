@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,6 +81,17 @@ func TestPublishForkHistoryWithoutRemoteBaseBranch(t *testing.T) {
 	if _, err := defaultRunGit(ctx, fork, nil, "show-ref", "--verify", "refs/heads/develop"); err == nil {
 		t.Fatal("publication created an unrelated base branch")
 	}
+	saveErr := errors.New("failed to record pending push")
+	req.BeforeBranchUpdate = func(sha string) error {
+		if sha != head {
+			t.Fatalf("recording wrong commit %q", sha)
+		}
+		return saveErr
+	}
+	if _, err := svc.PublishBranch(ctx, &repo, req); !errors.Is(err, saveErr) || pushes != 1 {
+		t.Fatalf("push after failed save: pushes=%d err=%v", pushes, err)
+	}
+	req.BeforeBranchUpdate = nil
 	again, err := svc.PublishBranch(ctx, &repo, req)
 	if err != nil || again.HeadSHA != head || again.CreatedCommit {
 		t.Fatalf("repeat publication: %+v %v", again, err)

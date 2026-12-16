@@ -2465,6 +2465,22 @@ func TestPublishBranchPublishesCleanCommittedLocalBranchChanges(t *testing.T) {
 	if !sawBlob || !sawTree || !sawCommit || !sawRef {
 		t.Fatalf("expected blob/tree/commit/ref API calls, got blob=%v tree=%v commit=%v ref=%v", sawBlob, sawTree, sawCommit, sawRef)
 	}
+	// Creating the Git object is harmless, but the branch must not move until
+	// the application has durably recorded its exact SHA.
+	sawRef = false
+	saveErr := errors.New("failed to record pending update")
+	_, err = svc.PublishBranch(ctx, &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}, GitHubPublishBranchRequest{
+		RepoPath: repoDir, Branch: "task/api-publish", BaseBranch: "main", CommitMessage: "Update PR", ExpectedRemoteHead: remoteBranchSHA,
+		BeforeBranchUpdate: func(sha string) error {
+			if sha != "new-commit" {
+				t.Fatalf("wrong pending commit: %s", sha)
+			}
+			return saveErr
+		},
+	})
+	if !errors.Is(err, saveErr) || sawRef {
+		t.Fatalf("branch update after failed save: patched=%v err=%v", sawRef, err)
+	}
 }
 
 func TestPublishBranchParentsBaseWhenRemoteTaskBranchIsBehind(t *testing.T) {
