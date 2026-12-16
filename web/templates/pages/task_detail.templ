@@ -373,10 +373,13 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								<select name="agent_id" class="select select-bordered">
 									<option
 										value=""
-										if task.AgentID == nil {
+										if task.AgentID == nil && task.ModelSelection != models.TaskModelAuto {
 											selected
 										}
 									>Use Default Model</option>
+         if task.SwarmRole == "" {
+          <option value="auto" selected?={ task.ModelSelection == models.TaskModelAuto }>Auto</option>
+         }
 									for _, agent := range agents {
 										<option
 											value={ agent.ID }
@@ -2155,7 +2158,7 @@ templ TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, 
                 <span class="opacity-60">Server:</span><span>{ layout.TaskServerName(ctx, task.ProjectID) }</span>
             </section>
         }
-        @TaskPropertyRow("Model", "agent_id", detailPointerValue(task.AgentID), taskModelLabel(task, agents))
+        @TaskPropertyRow("Model", "agent_id", taskDetailModelValue(task), taskModelLabel(task, agents))
         @TaskPropertyRow("Agent", "agent_definition_id", detailPointerValue(task.AgentDefinitionID), taskAgentLabel(task, agentLabel))
         @TaskPropertyRow("Category", "category", string(task.Category), string(task.Category))
         @TaskPropertyRow("Priority", "priority", fmt.Sprint(task.Priority), components.PriorityLabel(task.Priority))
@@ -2300,8 +2303,13 @@ func goalStatusLabel(goal *models.TaskGoal) string {
 	return string(goal.Status)
 }
 
+func taskDetailModelValue(task *models.Task) string {
+ if task.AgentID == nil && task.ModelSelection == models.TaskModelDefault && task.SwarmRole == "" {return models.TaskModelDefault}
+ return detailPointerValue(task.AgentID)
+}
+
 func taskModelLabel(task *models.Task, agents []models.LLMConfig) string {
- if task != nil && task.AgentID != nil && *task.AgentID == "default" { return "Default" }
+ if task != nil && taskDetailModelValue(task) == "default" { return "Default" }
 	if task == nil || task.AgentID == nil || *task.AgentID == "" {
 		return "Auto"
 	}

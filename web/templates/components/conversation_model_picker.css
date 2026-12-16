@@ -304,3 +304,27 @@
   outline: 2px solid var(--ov-primary-action-color, #7480ff);
   outline-offset: 3px;
 }
+
+/* Reserve the label slot while the destination's selection is unknown. */
+.chat-model-select[data-model-skeleton] .chat-custom-select-label {
+  --shimmer-ink: var(--fallback-bc, oklch(var(--bc) / 1));
+  --shimmer-base: color-mix(in srgb, var(--ov-text-muted, var(--shimmer-ink)) var(--shimmer-low, 30%), transparent);
+  --shimmer-peak: color-mix(in srgb, var(--ov-text, var(--shimmer-ink)) var(--shimmer-high, 46%), transparent);
+  flex: none;
+  width: 78px;
+  height: 12px;
+  border-radius: 5px;
+  color: transparent;
+  background: linear-gradient(103deg, var(--shimmer-base) 25%, var(--shimmer-peak) 49%, var(--shimmer-base) 73%) 100% 0 / 240% 100%;
+}
+[data-theme="light"] .chat-model-select[data-model-skeleton] {
+  --shimmer-low: 20%;
+  --shimmer-high: 32%;
+}
+.chat-model-select[data-model-skeleton] svg { visibility: hidden; }
+@keyframes ov-model-shimmer { to { background-position: 0% 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-model-select[data-model-skeleton] .chat-custom-select-label {
+    animation: ov-model-shimmer 1.75s ease-in-out infinite;
+  }
+}

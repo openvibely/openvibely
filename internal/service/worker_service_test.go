@@ -456,6 +456,13 @@ func TestWorkerService_ResolveAgentConfigID(t *testing.T) {
 		t.Errorf("expected resolved agent=%s (default), got %s", defaultAgent.ID, resolved)
 	}
 
+	// A scheduled Auto task should reserve the model chosen for its prompt,
+	// even when a different provider default is configured.
+	auto := models.Task{ProjectID: "default", Category: models.CategoryScheduled, ModelSelection: models.TaskModelAuto, Prompt: "Plan a comprehensive architecture redesign, refactor, migration, security audit and performance optimization across multiple files."}
+	if got := ws.resolveAgentConfigID(ctx, auto); got != specificAgent.ID {
+		t.Errorf("Auto selected %q, expected %q", got, specificAgent.ID)
+	}
+
 	// Test 3: Task with non-existent agent ID falls back to default
 	badID := "nonexistent-id"
 	task3 := models.Task{

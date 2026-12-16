@@ -85,7 +85,7 @@ func TestTaskDefaultSelectionUsesProjectModel(t *testing.T) {
 		t.Fatal(rec.Code, rec.Body.String())
 	}
 	stored, err := h.taskRepo.GetByID(ctx, task.ID)
-	if err != nil || stored.AgentID == nil || *stored.AgentID != projectModel.ID {
+	if err != nil || stored.AgentID == nil || *stored.AgentID != projectModel.ID || stored.ModelSelection != models.TaskModelExplicit {
 		t.Fatalf("project default not assigned: %v %v", stored, err)
 	}
 	form = url.Values{"message": {"Use the project model"}, "agent_id": {"default"}}
@@ -98,7 +98,7 @@ func TestTaskDefaultSelectionUsesProjectModel(t *testing.T) {
 		t.Fatal(rec.Code, rec.Body.String())
 	}
 	stored, err = h.taskRepo.GetByID(ctx, rec.Header().Get("X-Created-Task-ID"))
-	if err != nil || stored == nil || stored.AgentID == nil || *stored.AgentID != projectModel.ID {
+	if err != nil || stored == nil || stored.AgentID == nil || *stored.AgentID != projectModel.ID || stored.ModelSelection != models.TaskModelExplicit {
 		t.Fatalf("first send default not assigned: %v %v", stored, err)
 	}
 	selected, err := h.selectTaskAgent(ctx, project.ID, global.ID, "", false)

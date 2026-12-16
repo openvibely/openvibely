@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"runtime"
 	"strings"
 	"testing"
@@ -21,7 +20,7 @@ import (
 func TestBrowserFunctional_SharedImageGallery(t *testing.T) {
 	chrome := chatNavigationChromePath(t)
 	project := models.Project{ID: "images", Name: "Images"}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/wails/runtime.js" {
 			w.Header().Set("Content-Type", "application/javascript")
 			io.WriteString(w, `export const Events={On:()=>{},Emit:(name,data)=>{window.nativeControlEvents=window.nativeControlEvents||{};window.nativeControlEvents[name]=data;}};`)

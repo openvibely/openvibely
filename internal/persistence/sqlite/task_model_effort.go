@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 func (r *TaskRepo) SetModelEffort(ctx context.Context, taskID string, agent models.LLMConfig, effort string) error {
@@ -14,10 +16,79 @@ func (r *TaskRepo) SetModelEffort(ctx context.Context, taskID string, agent mode
 // SetModelOverrides saves both controls atomically. Nil preserves the other
 // control; an empty value resets only that control to the model default.
 func (r *TaskRepo) SetModelOverrides(ctx context.Context, taskID string, agent models.LLMConfig, effort, tier *string) error {
-	_, err := execBoundSQLite(ctx, r.db, `INSERT INTO task_model_overrides(task_id,agent_config_id,model,effort,service_tier)
+	_, err := execBoundSQLite(ctx, r.db, upsertTaskModelOverrides, taskID, agent.ID, agent.Model, effort, tier)
+	return err
+}
+
+const upsertTaskModelOverrides = `INSERT INTO task_model_overrides(task_id,agent_config_id,model,effort,service_tier)
  VALUES(?,?,?,?,?) ON CONFLICT(task_id,agent_config_id,model) DO UPDATE SET
  effort=COALESCE(excluded.effort,task_model_overrides.effort),
- service_tier=COALESCE(excluded.service_tier,task_model_overrides.service_tier)`, taskID, agent.ID, agent.Model, effort, tier)
+ service_tier=COALESCE(excluded.service_tier,task_model_overrides.service_tier)`
+
+// SaveTaskModel commits a local selection and its optional personal defaults together.
+func (r *TaskRepo) SaveTaskModel(ctx context.Context, taskID string, agent *models.LLMConfig, effort, tier, choice string, preferences map[string]string, previous *models.TaskModelSnapshot) error {
+	changed := false
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+		// Compare inside the write transaction. A queued send may still use its
+		// captured model, but cannot revert a more recent picker edit.
+		if previous != nil {
+			current, err := taskModelSettings(ctx, tx, taskID, "")
+			if err != nil {
+				return err
+			}
+			if current == nil {
+				return persistence.ErrTaskModelConflict
+			}
+			saved := models.TaskModelSnapshot{AgentID: current.Config.ID, Effort: current.Effort, ServiceTier: current.ServiceTier}
+			if current.ModelSelection == models.TaskModelDefault {
+				saved.AgentID = models.TaskModelDefault
+			}
+			requested := models.TaskModelSnapshot{}
+			if agent != nil {
+				requested = models.TaskModelSnapshot{AgentID: choice, Effort: effort, ServiceTier: tier}
+			}
+			if saved != *previous {
+				// A lost response can leave the requested settings already committed.
+				if saved == requested {
+					return nil
+				}
+				return persistence.ErrTaskModelConflict
+			}
+			// Recovery may fill a missing preference but must preserve existing choices.
+			for key, value := range preferences {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO user_preferences(user_id,key,value) VALUES(?,?,?) ON CONFLICT(user_id,key) DO NOTHING`, persistence.PreferenceUser(ctx), key, value); err != nil {
+					return err
+				}
+			}
+			preferences = nil
+			if saved.AgentID == requested.AgentID {
+				choice = ""
+			}
+			if saved == requested {
+				return nil
+			}
+		}
+		var id *string
+		if agent != nil {
+			if _, err := tx.ExecContext(ctx, upsertTaskModelOverrides, taskID, agent.ID, agent.Model, effort, tier); err != nil {
+				return err
+			}
+		}
+		changed = agent != nil || choice != ""
+		if choice != "" {
+			mode := choice
+			if choice != models.TaskModelAuto && choice != models.TaskModelDefault {
+				mode, id = models.TaskModelExplicit, &choice
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET agent_id = ?, model_selection = ?, updated_at = datetime('now') WHERE id = ?`, id, mode, taskID); err != nil {
+				return err
+			}
+		}
+		return setPreferences(ctx, tx, persistence.PreferenceUser(ctx), preferences)
+	})
+	if err == nil && changed {
+		r.invalidateBoard(ctx, taskID)
+	}
 	return err
 }
 
@@ -84,19 +155,24 @@ func (r *TaskRepo) ApplyModelEffort(ctx context.Context, taskID string, agent *m
 // TaskModelSettings reads task, configuration defaults, and both overrides in
 // one statement. The picker can request another configuration before selecting it.
 func (r *TaskRepo) TaskModelSettings(ctx context.Context, taskID, selectedID string) (*models.TaskModelSettings, error) {
+	return taskModelSettings(ctx, r.db, taskID, selectedID)
+}
+
+func taskModelSettings(ctx context.Context, db modelOverrideQuerier, taskID, selectedID string) (*models.TaskModelSettings, error) {
 	var out models.TaskModelSettings
-	err := r.db.QueryRowContext(ctx, `SELECT t.project_id,COALESCE(a.id,''),COALESCE(a.provider,''),COALESCE(a.model,''),
+	err := db.QueryRowContext(ctx, `SELECT t.model_selection,t.project_id,COALESCE(a.id,''),COALESCE(a.provider,''),COALESCE(a.model,''),
  COALESCE(a.reasoning_effort,''),COALESCE(a.service_tier,''),
  COALESCE(a.preset_slug,''), COALESCE(a.model_capabilities_json,''), `+managedThinkingProjection("a.")+`,
  COALESCE(own.effort,inherited.effort,''),COALESCE(own.service_tier,inherited.service_tier,'')
  FROM tasks t
  LEFT JOIN projects p ON p.id=t.project_id
  LEFT JOIN agent_configs a ON a.id=CASE
+ WHEN ?='' AND t.model_selection='auto' THEN NULL
  WHEN ?='default' THEN COALESCE(p.default_agent_config_id,
      (SELECT id FROM agent_configs ORDER BY is_default DESC,name ASC,id ASC LIMIT 1))
  WHEN ?='' THEN COALESCE(t.agent_id,p.default_agent_config_id,
-     (SELECT id FROM agent_configs WHERE is_default=1 ORDER BY name,id LIMIT 1)) ELSE ? END`+taskOverrideJoins+` WHERE t.id=? AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id"), selectedID, selectedID, selectedID, taskID).Scan(
-		&out.ProjectID, &out.Config.ID, &out.Config.Provider, &out.Config.Model, &out.Config.ReasoningEffort, &out.Config.ServiceTier, &out.Config.PresetSlug, &out.Config.ModelCapabilitiesJSON, &out.Config.ExtraBodyJSON, &out.Effort, &out.ServiceTier)
+     (SELECT id FROM agent_configs ORDER BY is_default DESC,name,id LIMIT 1)) ELSE ? END`+taskOverrideJoins+` WHERE t.id=? AND `+workspaceChatPredicate(ctx, "t.project_id", "t.chat_owner_user_id"), selectedID, selectedID, selectedID, selectedID, taskID).Scan(
+		&out.ModelSelection, &out.ProjectID, &out.Config.ID, &out.Config.Provider, &out.Config.Model, &out.Config.ReasoningEffort, &out.Config.ServiceTier, &out.Config.PresetSlug, &out.Config.ModelCapabilitiesJSON, &out.Config.ExtraBodyJSON, &out.Effort, &out.ServiceTier)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

@@ -330,13 +330,17 @@ func (r *OrganizationRepo) Preferences(ctx context.Context, id string, keys []st
 }
 func (r *OrganizationRepo) SetPreferences(ctx context.Context, id string, values map[string]string) error {
 	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
-		for key, value := range values {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO user_preferences(user_id,key,value) VALUES(?,?,?) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value`, id, key, value); err != nil {
-				return err
-			}
-		}
-		return nil
+		return setPreferences(ctx, tx, id, values)
 	})
+}
+
+func setPreferences(ctx context.Context, tx sqlExecutor, id string, values map[string]string) error {
+	for key, value := range values {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO user_preferences(user_id,key,value) VALUES(?,?,?) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value`, id, key, value); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *OrganizationRepo) ComparePreferences(ctx context.Context, userID string, expected, values, guards map[string]string) (bool, error) {

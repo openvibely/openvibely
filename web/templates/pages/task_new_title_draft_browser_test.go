@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/a-h/templ"
@@ -39,13 +38,16 @@ func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testin
 		}
 		return out.String()
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var server *catalogFixture
+	server = taskCatalogServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		switch r.URL.Path {
-		case "/ui/preferences", "/alerts/unread-count":
+		case "/ui/preferences":
+			w.WriteHeader(http.StatusNoContent)
+		case "/alerts/unread-count":
 			w.WriteHeader(http.StatusNoContent)
 		case "/events/live":
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -106,7 +108,7 @@ func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testin
 		b.click("#task-message-input")
 		b.typeText("Project A message")
 		b.evaluate(`(function(){var picker=document.getElementById('task-thread-form-agent-select');window._setChatCustomSelectValue(picker,'draft-model');picker.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value:'draft-model'}}));return 'selected';})()`)
-		b.waitFor("message and model saved", `sessionStorage.getItem('openvibely.new-task-composer.title-project-a')`, `{"message":"Project A message","model":"draft-model"}`)
+		b.waitFor("message and model saved", `(function(){const d=JSON.parse(sessionStorage.getItem('openvibely.new-task-composer.title-project-a'));return d?.message+':'+d?.model})()`, `Project A message:draft-model`)
 
 		// Keep the cached page script from reinitializing so the historyRestore
 		// lifecycle handler is responsible for hydrating the restored title.
@@ -124,7 +126,7 @@ func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testin
 		b.waitFor("switch to Project B", `location.pathname+':'+new URLSearchParams(location.search).get('project_id')+':'+String(!!document.getElementById('project-b-chat'))`, "/chat:title-project-b:true")
 		b.evaluateAwait(`window.openVibelyNavigate('/tasks/new?project_id=title-project-b').then(function(){return 'navigated';})`)
 		b.waitFor("Project B new task form", `(function(){var root=document.querySelector('#task-detail-content');return String(!!(root && root.dataset.projectId==='title-project-b' && root.querySelector('input[name="title"]')))})()`, "true")
-		b.waitFor("Project B composer starts independently", `document.getElementById('task-message-input').value+':'+document.getElementById('task-thread-form-agent-id').value`, ":default")
+		b.waitFor("Project B inherits the model without copying the message", `document.getElementById('task-message-input').value+':'+document.getElementById('task-thread-form-agent-id').value`, ":draft-model")
 		b.click("#task-message-input")
 		b.typeText("Project B message")
 		b.click(`input[name="title"]`)
@@ -148,7 +150,7 @@ func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testin
 
 		navigateHistory(2, "/tasks/new:title-project-b")
 		b.waitFor("cached Project B title restored independently", `(function(){var root=document.getElementById('task-detail-content'),input=root&&root.querySelector('input[name="title"]');return location.pathname+':'+(root&&root.dataset.projectId)+':'+(input&&input.value)})()`, "/tasks/new:title-project-b:Project B draft")
-		b.waitFor("Project B message restored independently", `document.getElementById('task-message-input').value+':'+document.getElementById('task-thread-form-agent-id').value`, "Project B message:default")
+		b.waitFor("Project B message restored independently", `document.getElementById('task-message-input').value+':'+document.getElementById('task-thread-form-agent-id').value`, "Project B message:draft-model")
 		b.waitFor("Project A draft remains isolated", `sessionStorage.getItem('openvibely.new-task-title.title-project-a')`, "Project A revised")
 
 		b.evaluate(`(function(){var form=document.getElementById('task-thread-form');form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,successful:false,xhr:{status:500}}}));return 'failed request dispatched';})()`)
@@ -174,7 +176,7 @@ func TestBrowserFunctional_NewTaskTitleDraftRestoredFromProjectHistory(t *testin
 		b.evaluateAwait(`window.openVibelyNavigate('/tasks/new?project_id=title-project-a').then(function(){return 'navigated';})`)
 		b.waitFor("fresh Project A navigation restores composer", `document.getElementById('task-message-input').value+':'+document.getElementById('task-thread-form-agent-id').value`, "Project A message:draft-model")
 		b.evaluateAwait(`window.openVibelyNavigate('/tasks/new?project_id=title-project-b').then(function(){return 'navigated';})`)
-		b.waitFor("submitted Project B starts empty", `document.getElementById('task-message-input').value+':'+document.getElementById('task-thread-form-agent-id').value`, ":default")
+		b.waitFor("submitted Project B starts empty", `document.getElementById('task-message-input').value+':'+document.getElementById('task-thread-form-agent-id').value`, ":draft-model")
 		b.evaluateAwait(`window.openVibelyNavigate('/tasks/new?project_id=title-project-a').then(function(){return 'navigated';})`)
 		b.evaluate(`(function(){var form=document.getElementById('task-thread-form');form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,xhr:{status:200,getResponseHeader:function(name){return name==='HX-Location'?'/tasks/created-swarm?project_id=title-project-a':'';}}}}));return 'swarm created';})()`)
 		b.waitFor("swarm creation clears draft", `String(sessionStorage.getItem('openvibely.new-task-title.title-project-a')===null && sessionStorage.getItem('openvibely.new-task-composer.title-project-a')===null)`, "true")

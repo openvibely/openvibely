@@ -455,7 +455,56 @@
     });
     var socket = null, nextID = 0, connected = false;
     var connectionRetry = window.openVibelyRetry(connect, {initialDelay:250, jitter:250});
+    // Unlike subscriptions, writes are never replayed on reconnect. Send can
+    // recover a failed task save, including one whose reply was lost.
+    const modelSaves = new Map();
+    window.saveTaskModel = function (command, onSaved) {
+        return new Promise((resolve, reject) => {
+            const id = 'task_model_save-' + (++nextID);
+            const fail = () => reject(Error('Could not save model settings. Try again.'));
+            if (!connected || socket?.readyState !== WebSocket.OPEN) return fail();
+            socket.send(JSON.stringify({...command, op:'task_model_save', id}));
+            const timeout = setTimeout(() => modelSaves.get(id)?.(false), 35000);
+            modelSaves.set(id, result => {
+                clearTimeout(timeout);
+                modelSaves.delete(id);
+                if (result?.denied) {
+                    const error = Error('You do not have permission to change these model settings. Ask the project owner or an organization admin for access.');
+                    window.showToast?.(error.message, 'failed');
+                    error.toastOnly = true;
+                    return reject(error);
+                }
+                if (result?.ok !== true) return fail();
+                try { onSaved?.(); resolve(); } catch (err) { reject(err); }
+            });
+        });
+    };
     var subscriptions = new Map();
+    // Hold the first snapshot even when the socket connects before the composer mounts.
+    let catalog = {server:'local'}, catalogWait;
+    function subscribeTaskCatalog() {
+        if (!window.taskCatalogEnabled) return;
+        catalog.id = 'task_catalog-' + (++nextID);
+        send({op:'task_catalog', id:catalog.id, server_id:catalog.server === 'local' ? '' : catalog.server,
+            follow_up_ids:[catalog.followUp, catalog.editingFollowUp],
+            current_id:catalog.current, default_id:catalog.defaultID, project_id:catalog.project});
+    }
+    window.watchTaskCatalog = function (request) {
+        const changed = ['server','current','defaultID','project','followUp','editingFollowUp'].some(key => (request[key] || '') !== (catalog[key] || ''));
+        if (changed || catalog.error) {
+            catalogWait?.reject(Error('Destination changed'));
+            catalogWait = null;
+            catalog = {...request};
+            if (connected) subscribeTaskCatalog();
+        }
+        if (catalog.snapshot) return Promise.resolve(catalog.snapshot);
+        if (!catalogWait) {
+            const wait = {};
+            wait.promise = new Promise((resolve,reject) => Object.assign(wait,{resolve,reject}));
+            catalogWait = wait;
+        }
+        return catalogWait.promise;
+    };
     var catalogAnnounced = false, catalogTimer;
     function providerCatalogChanged(revision, reconnect) {
         // Replay on reconnect. Each composer knows which revision it applied.
@@ -533,8 +582,32 @@
                 providerCatalogChanged(frame.data?.provider_catalog_revision || '', true);
                 attempt.success();
                 connected = true;
+                window.taskCatalogEnabled = frame.data?.task_catalog === '1';
+                subscribeTaskCatalog();
                 subscriptions.forEach(function (entry) { entry.retry.cancel(); entry.retry.start(); });
                 window.dispatchEvent(new CustomEvent('live-transport-connected'));
+                return;
+            }
+            if (frame.event === 'task_model_saved') {
+                modelSaves.get(frame.id)?.(frame.data);
+                return;
+            }
+            if (frame.event === 'task_catalog') {
+                const data = frame.data;
+                if (frame.id !== catalog.id || (data.server || 'local') !== catalog.server || data.user !== document.documentElement.dataset.preferenceUserId) return;
+                if (data.error) {
+                    catalog.error = true;
+                    catalogWait?.reject(Error('Could not load destination models. Choose the server again to retry.'));
+                    catalogWait = null;
+                    return;
+                }
+                if (!data.html && !catalog.snapshot) return;
+                if (data.html) data.checkedFollowUps = [catalog.followUp, catalog.editingFollowUp];
+                catalog.snapshot = {...catalog.snapshot, ...data};
+                catalog.error = false;
+                catalogWait?.resolve(catalog.snapshot);
+                catalogWait = null;
+                document.dispatchEvent(new CustomEvent('openvibely:task-catalog', {detail:data}));
                 return;
             }
             if (frame.event === 'provider_models_updated') {
@@ -619,6 +692,8 @@
             if (socket !== ws) return;
             socket = null;
             connected = false;
+            modelSaves.forEach(finish => finish(false));
+            window.taskCatalogEnabled = false;
             if (window._sidebarSSE) window._sidebarSSE.taskQueue = false;
             window.dispatchEvent(new CustomEvent('live-transport-disconnected'));
             // Connection failures are not execution failures. Keep buffers and

@@ -307,6 +307,7 @@ func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, rep
 	// Remote model IDs, command-line sessions and installation identities are
 	// not portable. The destination chooses its own configured default model.
 	s.Task.AgentID = nil
+	s.Task.ModelSelection = models.TaskModelDefault
 	s.Task.AgentDefinitionID = nil
 	project, err := h.projectRepo.GetByID(ctx, task.ProjectID)
 	if err != nil {
@@ -932,6 +933,13 @@ var actSendTaskMove = defineAction("task.move.send", func(h *Handler, ctx contex
 	claimed, err := h.taskRepo.ClaimTaskMoveFollowup(ctx, a.Send.TaskID, a.TransferID)
 	if err != nil || !claimed {
 		return taskMoveSendResult{}, err
+	}
+	// The picker cannot autosave on the destination before import. Persist Auto
+	// here so the model resolved for this turn stays specific to the message.
+	if a.Send.AgentID == models.TaskModelAuto {
+		if err := h.taskRepo.UpdateAgentID(ctx, a.Send.TaskID, models.TaskModelAuto); err != nil {
+			return taskMoveSendResult{}, fmt.Errorf("saving Auto on transferred task: %w", err)
+		}
 	}
 	result, err := actThreadSend(h, ctx, a.Send)
 	return taskMoveSendResult{Accepted: err == nil && (result.Execution != nil || result.Queued != nil || result.Swarm)}, err

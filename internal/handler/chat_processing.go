@@ -1962,7 +1962,7 @@ func (h *Handler) resolveQueuedInputAgent(ctx context.Context, input models.Thre
 	}
 	agent, err := h.selectDefaultAgent(ctx, false)
 	if err != nil {
-		if strings.Contains(err.Error(), "no agents configured") {
+		if errors.Is(err, errNoModels) {
 			return nil, true, nil
 		}
 		return nil, false, err
@@ -2005,7 +2005,7 @@ func (h *Handler) resolveTaskThreadExecutionAgentBase(ctx context.Context, task 
 	}
 	agent, err := h.selectDefaultAgent(ctx, false)
 	if err != nil {
-		if strings.Contains(err.Error(), "no agents configured") {
+		if errors.Is(err, errNoModels) {
 			return nil, true, nil
 		}
 		return nil, false, err
@@ -3113,7 +3113,7 @@ func (h *Handler) selectTaskAgent(ctx context.Context, projectID, agentID, messa
 		}
 		if project != nil && project.DefaultAgentConfigID != nil {
 			model, err := h.llmConfigRepo.GetByID(ctx, *project.DefaultAgentConfigID)
-			if err != nil || model != nil {
+			if err != nil || (model != nil && model.Model != "pending-discovery" && model.SupportedForConnection()) {
 				return model, err
 			}
 		}
@@ -3126,17 +3126,17 @@ func (h *Handler) selectDefaultAgent(ctx context.Context, hasImages bool) (*mode
 	if err != nil {
 		return nil, fmt.Errorf("failed to get default agent: %w", err)
 	}
-	if agent == nil {
-		// No default configured — fall back to first available
+	if agent == nil || agent.Model == "pending-discovery" || !agent.SupportedForConnection() {
 		agents, err := h.llmConfigRepo.List(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("failed to list agents: %w", err)
 		}
-		if len(agents) == 0 {
-			return nil, fmt.Errorf("no agents configured - please add at least one agent/model in settings")
+		for _, candidate := range agents {
+			if candidate.DiscoveryVisible && candidate.Model != "pending-discovery" && candidate.SupportedForConnection() {
+				return &candidate, nil
+			}
 		}
-		applog.Infof("[handler] selectDefaultAgent no default configured, falling back to first agent: %s", agents[0].Name)
-		return &agents[0], nil
+		return nil, errNoModels
 	}
 	if hasImages && !agent.IsAnthropicAPIKey() && !agent.IsOAuth() {
 		applog.Infof("[handler] selectDefaultAgent warning: agent %s may not support vision with image attachments", agent.Name)
@@ -3161,26 +3161,10 @@ func (h *Handler) selectExplicitAgent(ctx context.Context, agentID string, hasIm
 
 // autoSelectAgent automatically selects an agent based on message complexity and vision requirements.
 func (h *Handler) autoSelectAgent(ctx context.Context, message string, hasImages bool) (*models.LLMConfig, error) {
-	agents, err := h.listAutoSelectionOptions(ctx, hasImages)
+	selectedID, err := service.AutoModelID(ctx, h.llmConfigRepo, message, hasImages)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list agents for auto-selection: %w", err)
+		return nil, err
 	}
-	if len(agents) == 0 {
-		return nil, fmt.Errorf("no agents configured - please add at least one agent/model in settings")
-	}
-	agents = service.SupportedSelectionConfigs(agents)
-	if len(agents) == 0 {
-		return nil, fmt.Errorf("no supported models configured; select a supported model in Models")
-	}
-
-	selectedID := agents[0].ID
-	complexity := service.AnalyzeComplexity(message)
-	if result := service.SelectLLMWithVision(complexity, agents, hasImages); result != nil && result.LLMConfig != nil {
-		selectedID = result.LLMConfig.ID
-	} else if hasImages {
-		applog.Infof("[handler] autoSelectAgent has images but no vision-capable agents, falling back to first available")
-	}
-
 	agent, err := h.llmConfigRepo.GetByID(ctx, selectedID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to hydrate selected agent %s: %w", selectedID, err)
@@ -3189,13 +3173,6 @@ func (h *Handler) autoSelectAgent(ctx context.Context, message string, hasImages
 		return nil, fmt.Errorf("selected agent %s not found", selectedID)
 	}
 	return agent, nil
-}
-
-func (h *Handler) listAutoSelectionOptions(ctx context.Context, hasImages bool) ([]models.LLMConfig, error) {
-	if hasImages {
-		return h.llmConfigRepo.ListVisionSelectionOptions(ctx)
-	}
-	return h.llmConfigRepo.ListChatSelectionOptions(ctx)
 }
 
 // resolveWorkDir retrieves the repository path for a project to use as the

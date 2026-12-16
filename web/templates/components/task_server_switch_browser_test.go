@@ -19,7 +19,7 @@ func TestBrowserFunctional_TaskServerSwitchSingleSend(t *testing.T) {
 		t.Run(fmt.Sprintf("accepted=%t/mini=%t", accepted, mini), func(t *testing.T) {
 			chrome := testChromePath(t)
 			var content bytes.Buffer
-			if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ProjectID: "local-project", AllowTaskServerMove: true, ShowModelSelector: true}).Render(context.Background(), &content); err != nil {
+			if err := ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "message", PostEndpoint: "/send", TargetID: "messages", TaskID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ProjectID: "local-project", AllowTaskServerMove: true, ShowModelSelector: true, RememberTaskModel: true}).Render(WithTaskSelection(context.Background(), TaskModelPreference{AgentID: "auto"}), &content); err != nil {
 				t.Fatal(err)
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -29,13 +29,18 @@ func TestBrowserFunctional_TaskServerSwitchSingleSend(t *testing.T) {
 				}
 				fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script src="/task-checklist.js"></script><script>
 sessionStorage.clear();let calls=[];
+window.watchTaskCatalog=async({server})=>server==='local'
+ ? {user:'',server,selected:'auto',options:'{}',html:'<li data-value="auto">Auto</li><li data-value="default">Default</li>'}
+ : ({user:'',server,selected:'auto',
+ options:JSON.stringify({'r-bbbbbbbbbbbbbbbb-model:gpt-6.2-sol':{reasoning_effort:'high',service_tier:'priority'}}),
+ html:'<li data-value="auto">Auto</li><li data-value="default" data-picker-effective-id="r-bbbbbbbbbbbbbbbb-model">Default</li>'+
+ '<li data-value="other" data-picker-provider="openai">Other</li><li data-value="r-bbbbbbbbbbbbbbbb-model" data-picker-provider="openai" data-picker-model="gpt-6.2-sol" data-picker-efforts="medium,high" data-picker-fast="true">Cloud model</li>'});
 window.fetch=async(url,options)=>{
  calls.push(url);
  if(options?.method==='POST')throw Error('composer must not make setup/move/send requests');
- if(url==='/ui/project-catalog')return {ok:true,text:async()=>'<select data-project-catalog-servers><option value="cloud">Cloud</option></select>'};
+ if(url==='/ui/project-catalog')return {ok:true,text:async()=>'<select data-project-catalog-servers><option value="bbbbbbbbbbbbbbbb">Cloud</option></select>'};
  if(url.startsWith('/ui/model-favorites'))return new Response('{}');
  if(url.startsWith('/conversation/model-settings'))return new Response(JSON.stringify({agent_id:'default',reasoning_effort:'',service_tier:''}));
- if(url.startsWith('/conversation/model-options?'))return new Response('<li data-value="default">Auto</li><li data-value="cloud-model">Cloud model</li>');
  throw Error('unexpected endpoint '+url);
 };
 </script><div id="messages" style="height:100px;overflow:auto"><div style="height:2000px">Existing conversation</div></div>`+content.String())
@@ -46,9 +51,21 @@ setTimeout(async()=>{try{
  await wait(()=>root.dataset.loaded==='true');await document.querySelector('.chat-model-select')._ovModelState.ready;
  if(document.querySelector('dialog, [data-copy-open], [data-move-open]'))throw Error('extra controls');
  input.value='Keep my prompt';input.dispatchEvent(new Event('input',{bubbles:true}));
- button.dispatchEvent(new CustomEvent('chat-select-change',{detail:{value:'cloud'}}));
- await wait(()=>form.dataset.destinationModelsPending==='false');
- const data=new FormData(form);if(data.get('server_id')!=='cloud'||data.get('message')!=='Keep my prompt')throw Error('Send is missing selected server or prompt');
+ const picker=form.querySelector('.chat-model-select');
+ const switchTo=async value=>{
+  button.dispatchEvent(new CustomEvent('chat-select-change',{detail:{value}}));
+  await wait(()=>form.dataset.destinationModelsPending==='false');
+  return new FormData(form);
+ };
+ const remote=await switchTo('bbbbbbbbbbbbbbbb');
+ if(remote.get('agent_id')!=='r-bbbbbbbbbbbbbbbb-model'||picker.innerText.trim()!=='Cloud model')throw Error('destination model '+remote.get('agent_id')+' label '+picker.innerText);
+ if(remote.get('reasoning_effort')!=='high'||remote.get('service_tier')!=='priority')throw Error('missing destination settings');
+ const local=await switchTo('local');
+ if(local.get('agent_id')!=='auto'||local.get('reasoning_effort')||local.get('service_tier'))throw Error('original task settings lost');
+ const data=await switchTo('bbbbbbbbbbbbbbbb');
+ if(data.get('agent_id')!==remote.get('agent_id')||data.get('reasoning_effort')!=='high'||data.get('service_tier')!=='priority')throw Error('destination settings lost on return');
+ if(calls.some(url=>url.startsWith('/conversation/model-settings')))throw Error('unexpected settings lookup');
+ if(data.get('server_id')!=='bbbbbbbbbbbbbbbb'||data.get('message')!=='Keep my prompt')throw Error('Send is missing selected server or prompt');
  const sourceKey=form.dataset.attachmentStateKey;
  window._chatPendingAttachmentStates[sourceKey]={sessionID:'source',projectID:'local-project',attachments:[{filename:'notes.txt',session_id:'source'}]};
  window.restoreChatPendingAttachmentState(form);
@@ -75,7 +92,7 @@ setTimeout(async()=>{try{
  form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,successful:false,xhr:failed}}));
  if(input.value!=='Keep my prompt'||new FormData(form).get('attachment_session_id')!=='source')throw Error('failed Send lost draft');
  failPopup();
- const saved=JSON.parse(sessionStorage.getItem(recoveryKey));if(saved.destination!=='cloud'||saved.message!=='Keep my prompt')throw Error('retry state not saved');
+ const saved=JSON.parse(sessionStorage.getItem(recoveryKey));if(saved.destination!=='bbbbbbbbbbbbbbbb'||saved.message!=='Keep my prompt')throw Error('retry state not saved');
  const mini=%t,accepted=%t;
  const payload=mini?{mini:'popup',unsentDraft:window.saveChatPendingAttachmentState(form)}:{};
  if(!source.store.selected)throw Error('failed move cleared checklist selection');
@@ -151,6 +168,7 @@ func TestBrowserFunctional_TaskServerPickerAfterCreation(t *testing.T) {
 			return
 		}
 		fmt.Fprintf(w, `<!doctype html><body data-test-result="pending" hx-ext="morph"><script src="/static/vendor/htmx.min.js"></script><script src="%s"></script><script>
+window.watchTaskCatalog=async({server})=>({user:'',server,options:'{}',selected:'default',html:'<li data-value="auto">Auto</li><li data-value="default">Default</li>'});
 window.fetch=async(url)=>{
  if(url==='/ui/project-catalog')return new Response('<select data-project-catalog-servers><option value="cloud">Cloud</option></select>');
  if(url.startsWith('/ui/model-favorites'))return new Response('{}');

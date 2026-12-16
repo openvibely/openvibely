@@ -423,9 +423,8 @@ func TestBrowserFunctional_TaskModelPickerPersistence(t *testing.T) {
  failNextWrite=true;choose('b');await trigger._ovModelState.ready;
  assert(!!trigger._ovModelState.error,'failed save reported');
  window.ovModelPicker.close(false);trigger.click();await trigger._ovModelState.ready;
- assert(!trigger._ovModelState.error,'reopen recovers after failed save');
- assert(posts.at(-1)==='b','reopen retries the failed model selection');
- assert(!panel.querySelector('input[type=range]').disabled,'effort controls recover after retry');
+ assert(trigger._ovModelState.failedSave && trigger._ovModelState.error,'reopen preserves the failed save');
+ assert(!panel.querySelector('input[type=range]').disabled,'user can still change effort after a failed save');
  choose('a');await trigger._ovModelState.ready;assert(posts.at(-1)==='a','can save after failure');
  const writesBeforeDenial=posts.length;
  denyNextWrite=true;choose('b');await trigger._ovModelState.ready;

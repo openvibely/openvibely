@@ -187,7 +187,7 @@ func (r *TaskRepo) ImportTaskMove(ctx context.Context, snapshot models.TaskMoveS
 			if _, err = tx.ExecContext(ctx, `DELETE FROM executions WHERE task_id=?`, task.ID); err != nil {
 				return err
 			}
-			if _, err = tx.ExecContext(ctx, `UPDATE tasks SET title=?,prompt=?,tag=?,priority=?,status='blocked',category='backlog',agent_id=NULL,agent_definition_id=NULL,auto_merge=0,auto_merge_on_goal_achieved=0,merge_target_branch=?,base_branch=?,base_commit_sha=? WHERE id=?`, task.Title, task.Prompt, task.Tag, task.Priority, task.MergeTargetBranch, task.BaseBranch, task.BaseCommitSHA, task.ID); err != nil {
+			if _, err = tx.ExecContext(ctx, `UPDATE tasks SET title=?,prompt=?,tag=?,priority=?,status='blocked',category='backlog',agent_id=NULL,model_selection='default',agent_definition_id=NULL,auto_merge=0,auto_merge_on_goal_achieved=0,merge_target_branch=?,base_branch=?,base_commit_sha=? WHERE id=?`, task.Title, task.Prompt, task.Tag, task.Priority, task.MergeTargetBranch, task.BaseBranch, task.BaseCommitSHA, task.ID); err != nil {
 				return err
 			}
 		} else if err := r.createWithID(ctx, tx, task, original.ID); err != nil {

@@ -1356,6 +1356,10 @@ func (w *WorkerService) getProjectMaxWorkers(projectID string) int {
 // resolveAgentConfigID determines which agent config ID will be used for a task.
 // It mirrors the resolution logic in LLMService.ExecuteTask.
 func (w *WorkerService) resolveAgentConfigID(ctx context.Context, task models.Task) string {
+	if task.AgentID == nil && task.ModelSelection == models.TaskModelAuto && task.SwarmRole == "" && w.llmConfigRepo != nil {
+		id, _ := AutoModelID(ctx, w.llmConfigRepo, task.Prompt, false)
+		return id
+	}
 	// Priority 1: Task's assigned agent
 	if task.AgentID != nil && *task.AgentID != "" {
 		if w.llmConfigRepo != nil {

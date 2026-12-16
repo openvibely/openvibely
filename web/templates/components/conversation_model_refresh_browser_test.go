@@ -239,7 +239,7 @@ window.fetch=async(url,opts)=>{
  const sent=[];
  assert(picker.disabled,'picker must be disabled while catalog loads');
  assert(form.querySelector('[id$="-primary-action"] button[type="submit"]').disabled,'Send must be disabled while catalog loads');
- assert(picker.querySelector('.chat-custom-select-label').textContent==='Loading models…','loading label');
+ assert(picker.querySelector('.chat-custom-select-label').textContent===(form.dataset.conversationTaskId?'Default':'Loading models…'),'loading label');
  window.ovModelPicker.open(picker);
  assert(document.getElementById('conversation-model-picker').hidden,'disabled picker cannot reopen');
  form.addEventListener('submit',event=>{event.preventDefault();sent.push(Object.fromEntries(new FormData(form)));});
