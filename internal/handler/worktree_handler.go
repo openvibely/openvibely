@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode/utf16"
 
@@ -228,6 +229,7 @@ type mutationOutcome struct {
 	ToastAlways    bool
 	ToastTask      bool
 	RefreshChanges bool
+	ClickURL       string
 	LinkURL        string
 	LinkText       string
 	View           string
@@ -259,7 +261,7 @@ func (h *Handler) respondMutation(c echo.Context, taskID string, o mutationOutco
 		if o.ToastTask {
 			toastTask = taskID
 		}
-		setHTMXToastWithOptionsAndTriggers(c, o.Message, o.Toast, o.LinkURL, o.LinkText, toastTask, "", "", triggers)
+		setHTMXToastWithOptionsAndTriggers(c, o.Message, o.Toast, o.LinkURL, o.LinkText, toastTask, "", o.ClickURL, triggers)
 	}
 	switch o.View {
 	case viewCard:
@@ -1000,7 +1002,11 @@ var actPullRequest = defineAction("task.pullrequest", func(h *Handler, ctx conte
 	if a.FromTaskCard {
 		view = viewBoard
 	}
-	return mutationOutcome{View: view, Message: msg, Toast: "success", ToastAlways: true}, nil
+	out := mutationOutcome{View: view, Message: msg, Toast: "success", ToastAlways: true}
+	if u, err := url.Parse(strings.TrimSpace(result.PullRequest.URL)); err == nil && u.Hostname() != "" && (u.Scheme == "https" || u.Scheme == "http") {
+		out.ClickURL = u.String()
+	}
+	return out, nil
 })
 
 func formatTaskPullRequestError(err error) string {
