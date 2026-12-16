@@ -526,7 +526,7 @@ func diffTotalCounts(metas []DiffFileRenderMeta) diffStatCount {
 
 templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, reviewComments []models.ReviewComment, initialView string, revision string, actions ...templ.Component) {
     {{ totals := diffTotalCounts(metas) }}
-	<div id="diff-viewer" data-diff-revision={ revision } hx-history="false" class="flex flex-col h-full" data-file-count={ fmt.Sprintf("%d", len(metas)) } data-task-id={ taskID } data-state-key={ diffViewerStateKey(metas, taskID) } data-initial-view={ normalizeDiffViewMode(initialView) }>
+	<div id="diff-viewer" data-diff-viewer data-diff-revision={ revision } hx-history="false" class="flex flex-col h-full" data-file-count={ fmt.Sprintf("%d", len(metas)) } data-task-id={ taskID } data-state-key={ diffViewerStateKey(metas, taskID) } data-initial-view={ normalizeDiffViewMode(initialView) }>
 		<!-- Toolbar -->
 		<div data-diff-toolbar class="flex flex-wrap items-center gap-2 mb-4" style="background-color: var(--board-page-bg, var(--ov-content-bg, var(--fallback-b1, oklch(var(--b1) / 1))));">
 			<div class="flex items-center gap-2 flex-1">
@@ -544,14 +544,14 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 					<button
 						class={ diffViewButtonClass("inline", initialView) }
 						id="diff-btn-inline"
-						onclick="switchDiffView('inline')"
+						onclick="switchDiffView('inline',true,this)"
 					>
 						Inline
 					</button>
 					<button
 						class={ diffViewButtonClass("split", initialView) }
 						id="diff-btn-split"
-						onclick="switchDiffView('split')"
+						onclick="switchDiffView('split',true,this)"
 					>
 						Split
 					</button>
@@ -578,11 +578,19 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 		@diffFileStateScript()
 		<script>
 
+        window.initializeDiffViewer = window.initializeDiffViewer || function(viewer) {
+            if (!viewer || viewer._diffControls) return;
+            var pane = viewer.closest('[data-task-pane]');
+            if (pane) viewer.dataset.diffNamespace = '--' + Array.from(new TextEncoder().encode(pane.dataset.taskId), function(byte) { return byte.toString(16).padStart(2,'0'); }).join('');
+            window.namespaceDiffElements(viewer,viewer);
+            function element(id) { return window.diffElement(viewer,id); }
+            function diffFileStateBucket() { return window.diffFileStateBucket(viewer); }
+
 			function toggleDiffFile(idx, deferRefresh) {
-				var inlineBody = document.getElementById('diff-body-' + idx);
-				var splitBody = document.getElementById('diff-body-split-' + idx);
-				var chevron = document.getElementById('diff-chevron-' + idx);
-				var chevronSplit = document.getElementById('diff-chevron-split-' + idx);
+				var inlineBody = element('diff-body-' + idx);
+				var splitBody = element('diff-body-split-' + idx);
+				var chevron = element('diff-chevron-' + idx);
+				var chevronSplit = element('diff-chevron-split-' + idx);
 
 				var isExpanded = diffFileStateBucket()[idx] !== false;
 				var newState = !isExpanded;
@@ -597,15 +605,15 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 				if (!newState) {
 					var card = null;
 					[
-						document.getElementById('diff-file-' + idx),
-						document.getElementById('diff-file-split-' + idx)
+						element('diff-file-' + idx),
+						element('diff-file-split-' + idx)
 					].some(function(candidate) {
 						if (!candidate || candidate.getClientRects().length === 0) return false;
 						card = candidate;
 						return true;
 					});
-					var viewer = document.getElementById('diff-viewer');
-					var scroller = card && (card.closest('#tab-changes') || document.getElementById('main-content'));
+
+					var scroller = card && (card.closest(':is(#tab-changes,[id^=tab-changes--])') || document.getElementById('main-content'));
 					if (card && scroller) {
 						var cardTop = card.getBoundingClientRect().top + card.clientTop;
 						var toolbarHeight = viewer ? (parseFloat(viewer.style.getPropertyValue('--diff-toolbar-height')) || 0) : 0;
@@ -641,46 +649,46 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 				if (chevron) chevron.classList.toggle('rotate-90', newState);
 				if (chevronSplit) chevronSplit.classList.toggle('rotate-90', newState);
 
-				document.querySelectorAll('[data-diff-toggle="' + idx + '"]').forEach(function(el) {
+				viewer.querySelectorAll('[data-diff-toggle="' + idx + '"]').forEach(function(el) {
 					if (newState) el.removeAttribute('data-collapsed');
 					else el.setAttribute('data-collapsed', '1');
 				});
 
-				if (!newState) [document.getElementById('diff-file-' + idx), document.getElementById('diff-file-split-' + idx)].forEach(function(card) { if (card) { card.style.minHeight = ''; delete card._diffScrollAnchor; delete card._diffReadingAnchor; } });
+				if (!newState) [element('diff-file-' + idx), element('diff-file-split-' + idx)].forEach(function(card) { if (card) { card.style.minHeight = ''; delete card._diffScrollAnchor; delete card._diffReadingAnchor; } });
                 diffFileStateBucket()[idx] = newState;
-                if (window._setDiffSlotState) [document.getElementById('diff-file-' + idx), document.getElementById('diff-file-split-' + idx)].forEach(function(slot) { window._setDiffSlotState(slot,newState); });
-                if (!deferRefresh && window._refreshDiffPerformance) window._refreshDiffPerformance();
+                if (window._setDiffSlotState) [element('diff-file-' + idx), element('diff-file-split-' + idx)].forEach(function(slot) { window._setDiffSlotState(slot,newState); });
+                if (!deferRefresh && window._refreshDiffPerformance) window._refreshDiffPerformance(viewer);
 			}
 
 			function toggleAllDiffFiles(expand) {
-                var viewer = document.getElementById('diff-viewer');
+
                 if (!viewer) return;
                 var count = parseInt(viewer.dataset.fileCount || '0');
                 for (var i=0; i<count; i++) {
                     if ((diffFileStateBucket()[i] !== false) !== expand) toggleDiffFile(i,true);
                 }
-                if (window._refreshDiffPerformance) window._refreshDiffPerformance();
+                if (window._refreshDiffPerformance) window._refreshDiffPerformance(viewer);
             }
 
 			// Restore persisted expand/collapse state after initial render and after
 			// HTMX swaps. Deferred file-card swaps render expanded by default, so the
 			// saved state must be re-applied to the body, chevrons, and header shape.
-			window._restoreDiffFileState = window._restoreDiffFileState || function() {
-				var viewer = document.getElementById('diff-viewer');
+			function restoreFileState() {
+
 				if (!viewer || !window._diffFileState) return;
 				var state = diffFileStateBucket();
 				var count = parseInt(viewer.dataset.fileCount || '0');
 				for (var i = 0; i < count; i++) {
 					if (state.hasOwnProperty(i)) {
 						var savedExpanded = state[i];
-                        if (window._setDiffSlotState) [document.getElementById('diff-file-' + i), document.getElementById('diff-file-split-' + i)].forEach(function(slot) { window._setDiffSlotState(slot,savedExpanded); });
+                        if (window._setDiffSlotState) [element('diff-file-' + i), element('diff-file-split-' + i)].forEach(function(slot) { window._setDiffSlotState(slot,savedExpanded); });
 						var bodies = [
-							document.getElementById('diff-body-' + i),
-							document.getElementById('diff-body-split-' + i)
+							element('diff-body-' + i),
+							element('diff-body-split-' + i)
 						];
 						var chevrons = [
-							document.getElementById('diff-chevron-' + i),
-							document.getElementById('diff-chevron-split-' + i)
+							element('diff-chevron-' + i),
+							element('diff-chevron-split-' + i)
 						];
 						bodies.forEach(function(body) {
 							if (!body) return;
@@ -696,20 +704,14 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 							c.classList.toggle('rotate-90', savedExpanded);
 							c.style.transition = previousTransition;
 						});
-						document.querySelectorAll('[data-diff-toggle="' + i + '"]').forEach(function(el) {
+						viewer.querySelectorAll('[data-diff-toggle="' + i + '"]').forEach(function(el) {
 							if (savedExpanded) el.removeAttribute('data-collapsed');
 							else el.setAttribute('data-collapsed', '1');
 						});
 					}
 				}
 			};
-			window._restoreDiffFileState();
-			if (!window._diffFileStateRestoreRegistered) {
-				window._diffFileStateRestoreRegistered = true;
-				['htmx:afterSwap', 'htmx:afterSettle'].forEach(function(eventName) {
-					document.body.addEventListener(eventName, window._restoreDiffFileState);
-				});
-			}
+            restoreFileState();
 
 			function copyDiffFilePath(ev, button) {
 				if (ev) {
@@ -779,13 +781,13 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 			}
 
 			function switchDiffView(mode, persist) {
-				var inlineEl = document.getElementById('diff-content-inline');
-				var splitEl = document.getElementById('diff-content-split');
-				var btnInline = document.getElementById('diff-btn-inline');
-				var btnSplit = document.getElementById('diff-btn-split');
+				var inlineEl = element('diff-content-inline');
+				var splitEl = element('diff-content-split');
+				var btnInline = element('diff-btn-inline');
+				var btnSplit = element('diff-btn-split');
 				if (!inlineEl || !splitEl || !btnInline || !btnSplit) return;
 
-				var scroll = window._captureDiffScroll ? window._captureDiffScroll() : null;
+				var scroll = window._captureDiffScroll ? window._captureDiffScroll(viewer) : null;
                 if (mode === 'split') {
 					inlineEl.classList.add('hidden');
 					splitEl.classList.remove('hidden');
@@ -797,8 +799,8 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 					btnInline.classList.add('btn-active');
 					btnSplit.classList.remove('btn-active');
 				}
-				if (window._refreshDiffPerformance) window._refreshDiffPerformance();
-				if (window._restoreDiffScroll) window._restoreDiffScroll(scroll, true);
+				if (window._refreshDiffPerformance) window._refreshDiffPerformance(viewer);
+				if (window._restoreDiffScroll) window._restoreDiffScroll(scroll, true, viewer);
                 if (persist !== false) {
 					persistDiffViewPreference(mode === 'split' ? 'split' : 'inline');
 				}
@@ -827,7 +829,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 			}
 
 			function closeOpenReviewForms(exceptForm) {
-				var viewer = document.getElementById('diff-viewer');
+
 				if (!viewer) return;
 				viewer.querySelectorAll('.review-comment-form').forEach(function(formRow) {
 					if (formRow !== exceptForm) {
@@ -894,7 +896,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 			}
 
 			function openInlineCommentForm(row) {
-				var viewer = document.getElementById('diff-viewer');
+
 				if (!viewer) return;
 
 				var filePath = row.dataset.filePath;
@@ -939,7 +941,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 			}
 
 			function cancelReview() {
-				var viewer = document.getElementById('diff-viewer');
+
 				if (!viewer) return;
 				var taskId = viewer.dataset.taskId;
 				if (!taskId) return;
@@ -1043,7 +1045,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 			}
 
 			function setReviewToolbarEnabled(commentCountOrFlag) {
-				var toolbar = document.getElementById('review-toolbar');
+				var toolbar = element('review-toolbar');
 				if (!toolbar) return;
 				var submitBtn = toolbar.querySelector('button[hx-post]');
 				if (!submitBtn) return;
@@ -1086,7 +1088,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 			}
 
 			function syncReviewCommentsFromListHtml(html) {
-				var viewer = document.getElementById('diff-viewer');
+
 				if (!viewer) return;
 				var comments = parseReviewCommentsFromListHtml(html);
 				var grouped = {};
@@ -1155,7 +1157,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 				}
 				return commentRow;
 			}
-	
+
 			function insertInlineCommentRow(lineRow, comment) {
 				if (!lineRow) return;
 				var layout = (lineRow.dataset && lineRow.dataset.reviewLayout) ? lineRow.dataset.reviewLayout : 'inline';
@@ -1185,7 +1187,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 				closeOpenReviewForms();
 				var lineRow = findLineRowForComment(row);
 				if (!lineRow) return;
-				var viewer = document.getElementById('diff-viewer');
+
 				if (!viewer || !viewer.dataset) return;
 				var textEl = row.querySelector('.review-comment-text');
 				var currentText = textEl ? textEl.textContent : '';
@@ -1209,7 +1211,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 			}
 
 			function scopedReviewURL(path) {
-                var detail = document.getElementById('task-detail-content');
+                var detail = viewer.closest('[data-task-workspace-root], #task-detail-content');
                 var projectId = detail && detail.dataset ? detail.dataset.projectId : '';
                 if (!projectId) projectId = new URLSearchParams(window.location.search).get('project_id') || '';
                 return path + (projectId ? '?project_id=' + encodeURIComponent(projectId) : '');
@@ -1225,7 +1227,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 
             function updateReviewComment(formRow) {
 				if (!formRow) return;
-				var viewer = document.getElementById('diff-viewer');
+
 				var taskId = viewer && viewer.dataset ? viewer.dataset.taskId : '';
 				var commentId = formRow.dataset.commentId;
 				if (!commentId) return;
@@ -1279,7 +1281,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 				ev.stopPropagation();
 				var row = ev.target.closest('tr.review-inline-comment, tr.review-comment-form');
 				if (!row) return;
-				var viewer = document.getElementById('diff-viewer');
+
 				var taskId = viewer && viewer.dataset ? viewer.dataset.taskId : '';
 				var commentId = row.dataset.commentId;
 				if (!commentId) return;
@@ -1349,6 +1351,20 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 					console.error(err);
 				});
 			}
+
+            viewer._diffControls = {toggleDiffFile: toggleDiffFile, toggleAllDiffFiles: toggleAllDiffFiles, restoreFileState: restoreFileState, copyDiffFilePath: copyDiffFilePath, persistDiffViewPreference: persistDiffViewPreference, switchDiffView: switchDiffView, closeReviewForm: closeReviewForm, closeOpenReviewForms: closeOpenReviewForms, reviewFormInnerHtml: reviewFormInnerHtml, buildReviewFormRow: buildReviewFormRow, openInlineCommentForm: openInlineCommentForm, handleAddCommentClick: handleAddCommentClick, cancelReview: cancelReview, escapeHtml: escapeHtml, findLineRowForComment: findLineRowForComment, findInlineCommentRows: findInlineCommentRows, extractCreatedComment: extractCreatedComment, parseReviewCommentsFromListHtml: parseReviewCommentsFromListHtml, reviewCommentLineKey: reviewCommentLineKey, setReviewToolbarEnabled: setReviewToolbarEnabled, applyDiffReviewComments: applyDiffReviewComments, syncReviewCommentsFromListHtml: syncReviewCommentsFromListHtml, refreshReviewComments: refreshReviewComments, renderInlineCommentBox: renderInlineCommentBox, buildInlineCommentRow: buildInlineCommentRow, insertInlineCommentRow: insertInlineCommentRow, startEditReviewComment: startEditReviewComment, scopedReviewURL: scopedReviewURL, deleteReviewComment: deleteReviewComment, submitReviewComment: submitReviewComment, taskReviewURL: taskReviewURL, reviewMutationURL: reviewMutationURL, updateReviewComment: updateReviewComment};
+            Object.keys(viewer._diffControls).forEach(function(name) {
+                if (name === 'restoreFileState') return;
+                window[name] = function() {
+                    var args = Array.from(arguments);
+                    var source = args.find(function(arg) { return arg && (arg.nodeType || arg.target?.nodeType); });
+                    var owner = window.diffViewerFor(source);
+                    window.initializeDiffViewer(owner);
+                    return owner?._diffControls?.[name]?.apply(null,args);
+                };
+            });
+        };
+        window.initializeDiffViewer(document.currentScript.closest('[data-diff-viewer]'));
 
 		</script>
 		@diffViewerPerformanceScript()
@@ -1522,7 +1538,7 @@ templ diffViewerWithReviewContent(metas []DiffFileRenderMeta, taskID string, rev
 templ diffFileHeader(f DiffFile, idx int, defaultExpanded bool, splitChevron bool) {
 	<div
 		class="diff-file-header sticky z-20 bg-base-200 px-4 py-2 border-b border-base-300 flex items-center gap-2 cursor-pointer select-none hover:bg-base-300/50 transition-colors"
-		onclick={ templ.ComponentScript{Call: fmt.Sprintf("toggleDiffFile(%d)", idx)} }
+		onclick={ templ.ComponentScript{Call: fmt.Sprintf("toggleDiffFile(%d,false,this)", idx)} }
 		data-diff-toggle={ fmt.Sprintf("%d", idx) }
 		data-diff-status={ diffFileStatusValue(f.Status) }
 		if !defaultExpanded {
@@ -2066,8 +2082,8 @@ templ diffFileStateScript() {
 			// Session-level state for diff file expand/collapse, scoped by viewer and capped LRU.
 			if (!window.diffFileStateBucket) {
 				window._diffFileState = window._diffFileState || {};
-				window.diffFileStateBucket = function() {
-					var viewer = document.getElementById('diff-viewer');
+				window.diffFileStateBucket = function(source) {
+                    var viewer = window.diffViewerFor(source);
 					var key = viewer ? (viewer.dataset.stateKey || 'default') : 'default';
 					var bucket = window._diffFileState[key] || {};
 					delete window._diffFileState[key];
@@ -2077,6 +2093,13 @@ templ diffFileStateScript() {
 					return bucket;
 				};
 			}
-			var diffFileStateBucket = window.diffFileStateBucket;
+            if (!window._restoreDiffFileState) {
+                window._restoreDiffFileState = function(source) {
+                    var owner = source?.nodeType ? window.diffViewerFor(source) : null;
+                    (owner ? [owner] : Array.from(document.querySelectorAll('[data-diff-viewer]'))).forEach(function(viewer) { viewer._diffControls?.restoreFileState(); });
+                };
+                ['htmx:afterSwap','htmx:afterSettle'].forEach(function(name) { document.body.addEventListener(name, window._restoreDiffFileState); });
+            }
+
 	</script>
 }

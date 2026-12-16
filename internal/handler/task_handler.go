@@ -2232,7 +2232,7 @@ func (h *Handler) DeleteTask(c echo.Context) error {
 	applog.Infof("[handler] DeleteTask success id=%s", taskID)
 
 	// If redirect=list (from task detail page), redirect to the safe return target.
-	if isHTMX(c) && c.QueryParam("redirect") == "list" {
+	if isHTMX(c) && c.QueryParam("redirect") == "list" && c.Request().Header.Get("X-Task-Pane") != "1" && c.QueryParam("task_pane") != "1" {
 		redirectURL := workspaceListReturnURL(c, "/tasks", "/tasks?project_id="+layout.WorkspaceProjectID(c.Request().Context(), projectID))
 		if c.QueryParam("return_to") == "schedule" {
 			redirectURL = "/schedule?project_id=" + projectID
@@ -2248,6 +2248,9 @@ func (h *Handler) DeleteTask(c echo.Context) error {
 			return err
 		}
 		c.Response().Header().Set("HX-Trigger", string(trigger))
+		if c.Request().Header.Get("X-Task-Pane") == "1" || c.QueryParam("task_pane") == "1" {
+			return c.NoContent(http.StatusOK)
+		}
 		if liveTaskListRequest(c) {
 			return c.NoContent(http.StatusNoContent)
 		}
@@ -2426,7 +2429,7 @@ func (h *Handler) CancelTask(c echo.Context) error {
 
 	if isHTMX(c) {
 		if args.ComposerStop {
-			return render(c, http.StatusOK, components.ChatComposerActionButtonOOB("task-thread-form-primary-action", fmt.Sprintf("/tasks/%s/cancel?composer_stop=1", taskID), false, ""))
+			return render(c, http.StatusOK, components.ChatComposerActionButtonOOB(taskPaneDOMID(c, taskID, "task-thread-form-primary-action"), fmt.Sprintf("/tasks/%s/cancel?composer_stop=1", taskID), false, ""))
 		}
 		if liveTaskListRequest(c) {
 			return c.NoContent(http.StatusNoContent)
@@ -2984,7 +2987,7 @@ func (h *Handler) UpdateTaskChainConfig(c echo.Context) error {
 		if err != nil {
 			return err
 		}
-		return pages.TaskChainPanel(task, agents).Render(c.Request().Context(), c.Response().Writer)
+		return pages.TaskChainPanel(task, agents).Render(taskPaneContext(c), c.Response().Writer)
 	}
 	if isHTMX(c) {
 		return h.renderTaskDetailContent(c, taskID, "chaining")
@@ -3057,7 +3060,7 @@ func (h *Handler) TaskThreadComposerAction(c echo.Context) error {
 	if task == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "task not found")
 	}
-	component, err := h.taskThreadComposerActionComponent(c.Request().Context(), task)
+	component, err := h.taskThreadComposerActionComponent(taskPaneContext(c), task)
 	if err != nil {
 		return err
 	}
@@ -3083,7 +3086,7 @@ func (h *Handler) taskThreadComposerActionComponent(ctx context.Context, task *m
 	if activeTurnID == "" {
 		activeTurnID = queuedTurnID
 	}
-	return components.ChatComposerActionButtonOOB("task-thread-form-primary-action", components.SwarmParentStopEndpoint(task, fmt.Sprintf("/tasks/%s/cancel?composer_stop=1", taskID)), components.TaskThreadHasActiveComposerStopState(task, executions), activeTurnID), nil
+	return components.ChatComposerActionButtonOOB(components.TaskPaneDOMID(ctx, taskID, "task-thread-form-primary-action"), components.SwarmParentStopEndpoint(task, fmt.Sprintf("/tasks/%s/cancel?composer_stop=1", taskID)), components.TaskThreadHasActiveComposerStopState(task, executions), activeTurnID), nil
 }
 
 // TaskThreadSelectModel persists a task-thread composer model selection
@@ -3218,7 +3221,7 @@ func (h *Handler) TaskThreadSend(c echo.Context) error {
 		c.Response().Header().Set("X-Task-Model-Save-Failed", "1")
 	}
 	if out.Swarm {
-		return render(c, http.StatusOK, templ.Join(components.TaskThreadQueuedFollowupResponse(out.Message, nil, out.Task.ProjectID, out.AuthorName), components.ChatComposerActionButtonOOB("task-thread-form-primary-action", fmt.Sprintf("/tasks/%s/cancel?composer_stop=1", taskID), false, "")))
+		return render(c, http.StatusOK, templ.Join(components.TaskThreadQueuedFollowupResponse(out.Message, nil, out.Task.ProjectID, out.AuthorName), components.ChatComposerActionButtonOOB(taskPaneDOMID(c, taskID, "task-thread-form-primary-action"), fmt.Sprintf("/tasks/%s/cancel?composer_stop=1", taskID), false, "")))
 	}
 	if q := out.Queued; q != nil {
 		if acknowledgeLiveQueue(c, taskID, out.QueuePublished) {
@@ -3233,7 +3236,7 @@ func (h *Handler) TaskThreadSend(c echo.Context) error {
 		c.Response().Header().Set("HX-Push-Url", "/tasks/"+taskID+"?project_id="+url.QueryEscape(layout.WorkspaceProjectID(ctx, out.Task.ProjectID)))
 		return h.GetTaskThread(c)
 	}
-	return render(c, http.StatusOK, templ.Join(components.TaskThreadFollowupResponse(out.Message, out.Execution.ID, out.Attachments, out.Task.ProjectID, *out.Execution), components.ChatComposerActionButtonOOB("task-thread-form-primary-action", fmt.Sprintf("/tasks/%s/cancel?composer_stop=1", taskID), true, out.Execution.ID)))
+	return render(c, http.StatusOK, templ.Join(components.TaskThreadFollowupResponse(out.Message, out.Execution.ID, out.Attachments, out.Task.ProjectID, *out.Execution), components.ChatComposerActionButtonOOB(taskPaneDOMID(c, taskID, "task-thread-form-primary-action"), fmt.Sprintf("/tasks/%s/cancel?composer_stop=1", taskID), true, out.Execution.ID)))
 }
 
 type selectedThreadAgentKey struct{}
@@ -3945,7 +3948,7 @@ func (h *Handler) GetTaskThreadExecutionFragment(c echo.Context) error {
 	if task == nil {
 		return echo.NewHTTPError(http.StatusNotFound, "task not found")
 	}
-	component, err := h.taskExecutionFragmentComponent(c.Request().Context(), task, execID)
+	component, err := h.taskExecutionFragmentComponent(taskPaneContext(c), task, execID)
 	if err != nil {
 		return err
 	}
@@ -3972,8 +3975,8 @@ func (h *Handler) taskExecutionFragmentComponent(ctx context.Context, task *mode
 		0,
 		true,
 		attachmentsByExecution,
-		"task-thread-messages",
-		"task-thread-view",
+		components.TaskPaneDOMID(ctx, task.ID, "task-thread-messages"),
+		components.TaskPaneDOMID(ctx, task.ID, "task-thread-view"),
 		task.ProjectID,
 	), nil
 }

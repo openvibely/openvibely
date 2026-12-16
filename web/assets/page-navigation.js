@@ -14,13 +14,18 @@
     });
     // Capture runs before HTMX restores cached history or starts a
     // cache-miss request. A late response must not replace history.
-    if (window.addEventListener) window.addEventListener('popstate', function() {
+    function cancelPageNavigation() {
         const previous = currentPageRequest;
         currentPageRequest = null;
         pageNavigationGeneration++;
         syncNavigationSelection(null);
         if (previous && previous.readyState !== 4) previous.abort();
-    }, true);
+    }
+    if (window.addEventListener) window.addEventListener('popstate', cancelPageNavigation, true);
+    window.openVibelyCancelPageNavigation = function() {
+        cancelPageNavigation();
+        clearPageLoading();
+    };
     document.addEventListener('htmx:beforeRequest', function(event) {
         const detail = event.detail;
         if (event.defaultPrevented || !detail.target || detail.target.id !== 'main-content') return;
@@ -179,7 +184,7 @@
         source.setAttribute('hx-get', url);
         source.setAttribute('hx-target', '#main-content');
         source.setAttribute('hx-swap', 'innerHTML');
-        source.setAttribute('hx-push-url', historyURL || 'true');
+        source.setAttribute(options?.replaceHistory ? 'hx-replace-url' : 'hx-push-url', historyURL || 'true');
         document.body.appendChild(source);
         let response = null;
         let navigationXHR = null;
@@ -257,6 +262,12 @@
             ? root
             : root.querySelector && root.querySelector('[data-openvibely-page-title]');
         if (!marker) return;
+        // A pane's HTMX swap can finish after another conversation gained focus.
+        const pane = marker.closest?.('[data-task-pane]');
+        if (pane) {
+            const current = window.openVibelyTaskWorkspaces?.current();
+            if (!current || current !== window.openVibelyTaskWorkspaces.get(pane)) return;
+        }
         document.title = marker.getAttribute('data-openvibely-page-title');
     };
 

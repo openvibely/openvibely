@@ -112,7 +112,7 @@ templ TaskWorktreeMergeActionItem(task *models.Task, action TaskWorktreeMergeAct
 				hx-vals={ taskWorktreeMergeActionValues(action, mergeSource) }
 			}
 		>
-			<span class="htmx-indicator" id={ taskWorktreeMergeIndicatorID(action, surface) }>
+			<span class="htmx-indicator" id={ TaskPaneDOMID(ctx, task.ID, taskWorktreeMergeIndicatorID(action, surface)) }>
 				<span class="loading loading-spinner loading-xs"></span>
 			</span>
 			{ action.DisplayLabel(TaskWorktreeMergeTarget(task)) }

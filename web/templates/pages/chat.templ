@@ -1102,7 +1102,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 					if (pendingInputsRoot) pendingInputsRoot.addEventListener('htmx:beforeRequest', function(event) {
 						var detail = event.detail || {};
 						var trigger = detail.elt;
-						if (!trigger || !detail.xhr || !trigger.closest || !(trigger.id === 'chat-form' || trigger.closest('#pending-thread-inputs'))) return;
+						if (!trigger || !detail.xhr || !trigger.closest || !(trigger.id === 'chat-form' || trigger.closest(':is(#pending-thread-inputs,[data-pending-thread-inputs])'))) return;
 						// Steering events can refresh the list before the acknowledgment arrives.
 						if (detail.xhr._chatSubmittedIntent === 'steer' || /^\/chat\/queued\/[^/]+\/steer(?:\?|$)/.test(trigger.getAttribute('hx-post') || '')) {
 							detail.xhr.setRequestHeader('X-OpenVibely-Live-Save', 'chat');

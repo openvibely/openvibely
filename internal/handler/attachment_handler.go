@@ -428,7 +428,7 @@ func (h *Handler) renderTaskAttachmentList(c echo.Context, taskID, projectID str
 	if err != nil {
 		return err
 	}
-	return render(c, http.StatusOK, components.TaskFilesList(attachments, projectID, [][]models.ChatAttachment{messages}, generated))
+	return render(c, http.StatusOK, components.TaskFilesList(attachments, projectID, [][]models.ChatAttachment{messages}, generated, taskID))
 }
 
 type taskAttachmentUploadResult struct {

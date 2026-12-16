@@ -893,7 +893,7 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 		b.waitFor("breadcrumb returns to thread without opening menu", `String(document.getElementById('task-breadcrumb-changes').hidden && document.getElementById('task-breadcrumb-title').disabled && !document.querySelector('#task-resource-selector-dialog').open && !document.getElementById('tab-chat').classList.contains('hidden'))`, "true")
 		// A pinned thread must follow content received while Changes was visible.
 		for _, returnControl := range []string{"#task-workspace-back", "#task-breadcrumb-title", "history"} {
-			b.evaluate(`window._taskThreadPageTracker.returnToLatest(false); 'pinned'`)
+			b.evaluate(`window.resolveScrollTracker('scrollTracker_task-thread-messages', document.getElementById('task-thread-messages')).returnToLatest(false); 'pinned'`)
 			b.click(".task-change-summary")
 			b.evaluate(`var added=document.createElement('div');added.style.height='400px';added.textContent='Incoming message';document.getElementById('task-thread-messages').appendChild(added); 'appended'`)
 			if returnControl == "history" {
@@ -901,7 +901,7 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 			} else {
 				b.click(returnControl)
 			}
-			b.waitFor("return follows latest via "+returnControl, `(function(){var m=document.getElementById('task-thread-messages');return String(!document.getElementById('tab-chat').classList.contains('hidden') && Math.abs(m.scrollHeight-m.clientHeight-m.scrollTop)<=2 && !window._taskThreadPageTracker.userScrolledUp)})()`, "true")
+			b.waitFor("return follows latest via "+returnControl, `(function(){var m=document.getElementById('task-thread-messages');return String(!document.getElementById('tab-chat').classList.contains('hidden') && Math.abs(m.scrollHeight-m.clientHeight-m.scrollTop)<=2 && !window.resolveScrollTracker('scrollTracker_task-thread-messages', document.getElementById('task-thread-messages')).userScrolledUp)})()`, "true")
 		}
 		b.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": true}, nil)
 		b.waitFor("mobile changes controls contained in composer", `(function(){var form=document.getElementById('task-thread-form').getBoundingClientRect();return String(Array.from(document.querySelectorAll('#task-change-activity button, #task-thread-form-primary-action button')).every(function(el){var r=el.getBoundingClientRect();return r.width>0 && r.left>=form.left && r.right<=form.right && r.bottom<=form.bottom}))})()`, "true")

@@ -5,6 +5,7 @@ import (
 	templateui "github.com/openvibely/openvibely/web/templates"
 	"fmt"
  "net/url"
+ "strings"
 	"github.com/openvibely/openvibely/internal/models"
 	"time"
 )
@@ -22,8 +23,8 @@ func TaskThreadRevision(task *models.Task, executions []models.Execution) string
 
 // The action is swapped out of band even if the send response already appended the pair.
 templ TaskExecutionStart(task *models.Task, executions []models.Execution, index int, earlier bool, attachments map[string][]models.ChatAttachment) {
-    @ChatExecutionPair(executions[index], task, executions, index, earlier, attachments, "task-thread-messages", "task-thread-view", task.ProjectID)
-    @ChatComposerActionButtonOOB("task-thread-form-primary-action", threadStopEndpoint(ctx, task), TaskThreadHasActiveComposerStopState(task, executions), taskThreadActiveTurnID(executions))
+    @ChatExecutionPair(executions[index], task, executions, index, earlier, attachments, TaskPaneDOMID(ctx, task.ID, "task-thread-messages"), TaskPaneDOMID(ctx, task.ID, "task-thread-view"), task.ProjectID)
+    @ChatComposerActionButtonOOB(TaskPaneDOMID(ctx, task.ID, "task-thread-form-primary-action"), threadStopEndpoint(ctx, task), TaskThreadHasActiveComposerStopState(task, executions), taskThreadActiveTurnID(executions))
 }
 
 func TaskThreadHasActiveComposerStopState(task *models.Task, executions []models.Execution) bool {
@@ -143,9 +144,9 @@ templ TaskPrimaryAgentBanner(agentDef *models.Agent) {
 
 templ TaskThreadEarlierMessages(task *models.Task, executions []models.Execution, chatAttachments map[string][]models.ChatAttachment, hasEarlier bool, windowLimit int) {
 	if hasEarlier && len(executions) > 0 {
-		@ChatEarlierMessagesLoader("task-thread-messages", threadEndpoint(ctx, task, "", fmt.Sprintf("before=%s&limit=%d", executions[0].ID, windowLimit)), windowLimit)
+		@ChatEarlierMessagesLoader(TaskPaneDOMID(ctx, task.ID, "task-thread-messages"), threadEndpoint(ctx, task, "", fmt.Sprintf("before=%s&limit=%d", executions[0].ID, windowLimit)), windowLimit)
 	}
-	@ChatMessages(executions, task, chatAttachments, "task-thread-messages", "task-thread-view", hasEarlier, task.ProjectID)
+	@ChatMessages(executions, task, chatAttachments, TaskPaneDOMID(ctx, task.ID, "task-thread-messages"), TaskPaneDOMID(ctx, task.ID, "task-thread-view"), hasEarlier, task.ProjectID)
 }
 
 templ TaskThreadView(task *models.Task, executions []models.Execution, agents []models.LLMConfig, agentDef *models.Agent, chatAttachments map[string][]models.ChatAttachment, pendingInputs []models.ThreadInput, hasEarlier bool, windowLimit int, defaultAgentID ...string) {
@@ -169,7 +170,12 @@ templ TaskThreadSocketView(task *models.Task, executions []models.Execution, age
 // chatAttachments map is optional - when nil, no attachment indicators are shown on messages.
 templ taskThreadView(task *models.Task, executions []models.Execution, agents []models.LLMConfig, agentDef *models.Agent, chatAttachments map[string][]models.ChatAttachment, pendingInputs []models.ThreadInput, hasEarlier bool, windowLimit int, preservedExecIDs map[string]bool, defaultAgentID string, keepComposer bool) {
 	<div
-		id="task-thread-view"
+		id={ TaskPaneDOMID(ctx, task.ID, "task-thread-view") }
+        data-task-thread-view
+        data-thread-id-suffix={ strings.TrimPrefix(TaskPaneDOMID(ctx, task.ID, "task-thread-view"), "task-thread-view") }
+        if TaskPaneDOMID(ctx, task.ID, "task-thread-view") != "task-thread-view" {
+            hx-headers={ `{"X-Task-Pane":"1"}` }
+        }
 		class="flex flex-col flex-1 min-h-0 min-w-0 max-w-full"
 		data-thread-snapshot={ threadEndpoint(ctx, task, "", fmt.Sprintf("poll=1&limit=%d", windowLimit)) }
 		data-project-id={ task.ProjectID }
@@ -183,10 +189,11 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
         data-task-agent-definition={ derefString(task.AgentDefinitionID) }
 		data-thread-revision={ TaskThreadRevision(task, executions) }
 	>
-		<!-- Chat messages area — matches /chat layout (min/max height, padding, spacing) -->
+		@TaskPaneDOMScript()
+        <!-- Chat messages area — matches /chat layout (min/max height, padding, spacing) -->
 		<div class="relative flex-1 min-h-0 min-w-0">
 			<div
-				id="task-thread-messages" data-chat-transcript
+				id={ TaskPaneDOMID(ctx, task.ID, "task-thread-messages") } data-thread-role="task-thread-messages" data-chat-transcript
 				class="h-full overflow-y-auto pt-4 pb-2 space-y-4 min-h-0"
 				if preservedExecIDs == nil {
 					data-transcript-hydrating="true"
@@ -199,33 +206,33 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 			>
 				@TaskPrimaryAgentBanner(agentDef)
 				if hasEarlier && len(executions) > 0 {
-					@ChatEarlierMessagesLoader("task-thread-messages", threadEndpoint(ctx, task, "", fmt.Sprintf("before=%s&limit=%d", executions[0].ID, windowLimit)), windowLimit)
+					@ChatEarlierMessagesLoader(TaskPaneDOMID(ctx, task.ID, "task-thread-messages"), threadEndpoint(ctx, task, "", fmt.Sprintf("before=%s&limit=%d", executions[0].ID, windowLimit)), windowLimit)
 				}
 				if len(executions) == 0 && len(pendingInputs) == 0 {
 					@ChatEmptyState(threadEmptyMessage(ctx))
 				} else {
 					if preservedExecIDs != nil {
-						@ChatMessagesPoll(executions, task, chatAttachments, "task-thread-messages", "task-thread-view", hasEarlier, task.ProjectID, preservedExecIDs)
+						@ChatMessagesPoll(executions, task, chatAttachments, TaskPaneDOMID(ctx, task.ID, "task-thread-messages"), TaskPaneDOMID(ctx, task.ID, "task-thread-view"), hasEarlier, task.ProjectID, preservedExecIDs)
 					} else {
-						@ChatMessages(executions, task, chatAttachments, "task-thread-messages", "task-thread-view", hasEarlier, task.ProjectID)
+						@ChatMessages(executions, task, chatAttachments, TaskPaneDOMID(ctx, task.ID, "task-thread-messages"), TaskPaneDOMID(ctx, task.ID, "task-thread-view"), hasEarlier, task.ProjectID)
 					}
 					@PendingThreadInputRows(pendingInputs, threadQueuedSteerEndpoint(ctx, task))
 					@TaskThreadStatusIndicator(task, executions)
 				}
 			</div>
-			@ChatLatestMessageButton("task-thread-messages", "scrollTracker_task-thread-messages")
+			@ChatLatestMessageButton(TaskPaneDOMID(ctx, task.ID, "task-thread-messages"), "scrollTracker_task-thread-messages")
 		</div>
 		<!-- Message Input Form (shared component with model selector) -->
         if keepComposer {
             <div id={ "task-thread-composer-" + task.ID } class="contents" hx-preserve="true"></div>
-            @ChatComposerActionButtonOOB("task-thread-form-primary-action", threadStopEndpoint(ctx, task), TaskThreadHasActiveComposerStopState(task, executions), taskThreadActiveTurnID(executions))
+            @ChatComposerActionButtonOOB(TaskPaneDOMID(ctx, task.ID, "task-thread-form-primary-action"), threadStopEndpoint(ctx, task), TaskThreadHasActiveComposerStopState(task, executions), taskThreadActiveTurnID(executions))
         } else {
             <div id={ "task-thread-composer-" + task.ID } class="contents">
 				@ChatInputForm(ChatInputFormConfig{
-					FormID:                 "task-thread-form",
-					InputID:                "task-message-input",
+					FormID:                 TaskPaneDOMID(ctx, task.ID, "task-thread-form"),
+					InputID:                TaskPaneDOMID(ctx, task.ID, "task-message-input"),
 					PostEndpoint:           threadSendEndpoint(ctx, task),
-					TargetID:               "task-thread-messages",
+					TargetID:               TaskPaneDOMID(ctx, task.ID, "task-thread-messages"),
 					Agents:                 agents,
 					ShowModelSelector:      true,
 					RememberTaskModel: threadProjectID(ctx) == "" && task.SwarmRole == "",
@@ -252,571 +259,9 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 			@ChatAutoScrollScript()
 			@ChatStreamingResumeInitScript()
 			@TaskThreadLiveEventsScript(task.ID)
-			<script>
-			function _taskThreadTaskId() {
-				// Resolve identity from the mounted thread, never the URL: /tasks/new
-				// shares the composer IDs but must not participate in saved-task drafts.
-				var view = document.getElementById('task-thread-view');
-				return view ? (view.getAttribute('data-task-id') || '') : '';
-			}
-
-			function _taskThreadDraftStorageKey() {
-				var taskId = _taskThreadTaskId();
-				return taskId ? 'task-thread-draft-' + taskId : '';
-			}
-
-			function _taskThreadScrollStateKey(taskId) {
-				return taskId ? 'task-thread-scroll-' + taskId : '';
-			}
-
-			function _getTaskThreadScrollState(taskId) {
-				window._taskThreadScrollStates = window._taskThreadScrollStates || {};
-				var key = _taskThreadScrollStateKey(taskId || _taskThreadTaskId());
-				return key ? window._taskThreadScrollStates[key] : null;
-			}
-
-			function _saveTaskThreadScrollState() {
-				var taskId = _taskThreadTaskId();
-				var key = _taskThreadScrollStateKey(taskId);
-				var messages = document.getElementById('task-thread-messages');
-				if (!key || !messages || !window.chatAutoScroll) return;
-				var tracker = window._taskThreadPageTracker;
-				var userScrolledUp = tracker
-					? !!tracker.userScrolledUp
-					: !!window._taskThreadUserScrolledUp;
-				var snapshot = tracker && typeof tracker.snapshot === 'function'
-					? tracker.snapshot()
-					: { scrollTop: messages.scrollTop || 0, userScrolledUp: userScrolledUp, pinned: !userScrolledUp };
-				window._taskThreadScrollStates = window._taskThreadScrollStates || {};
-				window._taskThreadScrollStates[key] = snapshot;
-				window._taskThreadUserScrolledUp = !!snapshot.userScrolledUp;
-			}
-
-			function _restoreTaskThreadScrollState(messages, state) {
-				if (!messages || !state) return false;
-				messages.scrollTop = state.userScrolledUp ? (state.scrollTop || 0) : messages.scrollHeight;
-				return true;
-			}
-
-			function _consumeTaskThreadSendScrollIntent() {
-				var sentByUser = window.consumeChatSendScrollIntent ? window.consumeChatSendScrollIntent('task-thread-messages', _taskThreadTaskId()) : false;
-				if (!sentByUser) return false;
-				if (window._taskThreadPageTracker && window._taskThreadPageTracker.resetOnUserSend) {
-					window._taskThreadPageTracker.resetOnUserSend();
-				}
-				window._taskThreadUserScrolledUp = false;
-				window._taskThreadScrollStates = window._taskThreadScrollStates || {};
-				var key = _taskThreadScrollStateKey(_taskThreadTaskId());
-				if (key) delete window._taskThreadScrollStates[key];
-				return true;
-			}
-
-				function _finishTaskThreadRenderScroll(messages, renderPromise) {
-					if (!messages) return Promise.resolve(false);
-					var taskId = _taskThreadTaskId();
-					var stateKey = _taskThreadScrollStateKey(taskId);
-					var state = _getTaskThreadScrollState(taskId);
-					var tracker = window._taskThreadPageTracker;
-					var userScrolledUp = tracker ? !!tracker.userScrolledUp : !!window._taskThreadUserScrolledUp;
-					if (!window.openVibelyThreadController) return Promise.resolve(renderPromise);
-					return window.openVibelyThreadController.hydrate({
-						messages: messages,
-						tracker: tracker,
-						getTracker: function() { return window._taskThreadPageTracker; },
-						stateKey: stateKey,
-						state: state,
-						defaultPinned: !userScrolledUp,
-						waitForImages: true,
-						renderPromise: renderPromise
-					}).then(function(restored) {
-						_saveTaskThreadScrollState();
-						return restored;
-					});
-				}
-
-			function _syncTaskThreadDraftFromTextarea(event) {
-				window._taskThreadDrafts = window._taskThreadDrafts || {};
-				// A send can finish after navigation. Its detached textarea still owns
-				// the draft; only reconcile a replacement composer for the same task.
-				var textarea = event ? event.target : document.getElementById('task-message-input');
-				var view = textarea && textarea.closest('#task-thread-view');
-				var taskId = view && view.getAttribute('data-task-id');
-				if (!taskId) return;
-				// Retain an empty value so a cached history snapshot cannot revive a sent draft.
-				var key = 'task-thread-draft-' + taskId;
-				if (!textarea.isConnected && window._taskThreadDrafts[key] !== textarea._taskDraftValue) return;
-				var previousValue = textarea._taskDraftValue;
-				window._taskThreadDrafts[key] = textarea.value;
-				textarea._taskDraftValue = textarea.value;
-				if (!textarea.isConnected) {
-					var current = document.getElementById('task-message-input');
-					var currentView = current && current.closest('#task-thread-view');
-					// Returning before acceptance can mount a copy of the submitted draft.
-					// Reconcile that copy without overwriting text edited since the return.
-					if (currentView && currentView.getAttribute('data-task-id') === taskId && current.value === previousValue) {
-						current.value = textarea.value;
-						current.dispatchEvent(new Event('input', { bubbles: true }));
-					}
-				}
-			}
-
-			function _restoreTaskThreadDraftToTextarea() {
-				var key = _taskThreadDraftStorageKey();
-				if (!key) return;
-				window._taskThreadDrafts = window._taskThreadDrafts || {};
-				var textarea = document.getElementById('task-message-input');
-				if (!textarea) return;
-
-				if (Object.prototype.hasOwnProperty.call(window._taskThreadDrafts, key)) {
-					var restoreValue = window._taskThreadDrafts[key];
-					if (textarea.value !== restoreValue) { textarea.value = restoreValue; if (window.syncChatComposerHeight) window.syncChatComposerHeight(textarea); }
-				}
-				// DOM properties are not copied into HTMX's history cache, unlike data attributes.
-				textarea._taskDraftValue = textarea.value;
-				if (!textarea._taskDraftSyncBound) {
-					textarea._taskDraftSyncBound = true;
-					textarea.addEventListener('input', _syncTaskThreadDraftFromTextarea);
-					textarea.addEventListener('change', _syncTaskThreadDraftFromTextarea);
-				}
-				window._taskThreadSavedInput = '';
-			}
-
-				window.taskThreadPreservedExecutionIDs = function() {
-					var view = document.getElementById('task-thread-view');
-					if (!view) return '';
-					return Array.prototype.map.call(
-						view.querySelectorAll('#task-thread-messages > [data-execution-pair="true"][hx-preserve]:not([data-repair-output])'),
-						function(pair) { return pair.getAttribute('data-exec-id') || ''; }
-					).filter(function(id) { return id !== ''; }).join(',');
-				};
-
-                window.applyTaskTranscriptState = function(view, state, expectedID) {
-                    if (!state) return false;
-                    // Check the completed stream before metadata or history differences
-                    // can trigger recovery. Keep the marker across deferred requests.
-                    var expected = expectedID && document.getElementById('chat-execution-' + expectedID);
-                    var terminal = expected && view.contains(expected) && expected.hasAttribute('hx-preserve');
-                    if (terminal && !window.openVibelyLive.streamMatches(expected, state)) {
-                        expected.dataset.repairOutput = 'true';
-                        return false;
-                    }
-                    if (view.dataset.taskAgent !== (state.model || '') ||
-                        view.dataset.taskAgentDefinition !== (state.agent || '') || view.dataset.taskCategory !== state.category) return false;
-                    var pairs = view.querySelectorAll('#task-thread-messages > [data-execution-pair]');
-                    // Extra pairs are allowed only when earlier history was loaded locally.
-                    var offset = pairs.length - state.pairs.length;
-                    if (offset < 0 || (offset && !state.earlier)) return false;
-                    for (var i = 0; i < state.pairs.length; i++) {
-                        var pair = pairs[offset + i];
-                        if (pair.dataset.executionRevision === state.pairs[i]) continue;
-                        if (pair !== expected || (!terminal && !window.openVibelyLive.streamMatches(pair, state))) return false;
-                    }
-                    state.pairs.forEach((revision, index) => pairs[offset + index].dataset.executionRevision = revision);
-                    view.dataset.threadRevision = state.revision;
-                    view.dataset.taskStatus = state.status;
-                    return true;
-                };
-
-				window.syncTaskThreadTranscriptRevision = function(expectedExecID) {
-					var view = document.getElementById('task-thread-view');
-					var taskID = view ? (view.getAttribute('data-task-id') || '') : '';
-					if (!view || !taskID || typeof fetch === 'undefined') return Promise.resolve(false);
-					window._taskThreadRevisionSyncGeneration = (window._taskThreadRevisionSyncGeneration || 0) + 1;
-					var generation = window._taskThreadRevisionSyncGeneration;
-					var messages = document.getElementById('task-thread-messages');
-					var limit = messages ? (messages.getAttribute('data-window-limit') || '30') : '30';
-					var url = window.taskThreadURL(taskID, '', 'poll=1&limit=' + encodeURIComponent(limit));
-					var detail = document.getElementById('task-detail-content');
-					var projectID = (detail && detail.dataset.projectId) || '';
-					if (projectID) url += '&project_id=' + encodeURIComponent(projectID);
-					var snapshot = window.taskThreadSnapshot(view, 'revision', {limit:Number(limit), exec_id:expectedExecID});
-                    var content = snapshot || fetch(url, {headers: {'HX-Request': 'true'}}).then(function(response) {
-						if (!response.ok) throw new Error('HTTP ' + response.status);
-						return response.text();
-                    });
-                    return content.then(function(response) {
-						if (generation !== window._taskThreadRevisionSyncGeneration || !view.isConnected) return false;
-						var currentView = document.getElementById('task-thread-view');
-						if (currentView !== view || currentView.getAttribute('data-task-id') !== taskID) return false;
-                        if (snapshot) {
-                            if (!window.applyTaskTranscriptState(view, response.state, expectedExecID)) {
-                                window.reconcileTaskThreadState(taskID);
-                                return false;
-                            }
-                        } else {
-                            var detached = document.createElement('template');
-                            detached.innerHTML = response;
-                            var nextView = detached.content.querySelector('#task-thread-view');
-                            if (!nextView || currentView.dataset.taskAgentDefinition !== nextView.dataset.taskAgentDefinition || currentView.getAttribute('data-task-agent') !== nextView.getAttribute('data-task-agent')) return false;
-                            if (!window.chatTranscriptSnapshotMatches || !window.chatTranscriptSnapshotMatches(currentView, nextView, 'task-thread-messages', expectedExecID || '')) return false;
-                            window.applyChatTranscriptSnapshotRevision(currentView, nextView, 'task-thread-messages', 'data-thread-revision');
-                            ['data-task-status', 'data-task-category'].forEach(function(attribute) {
-                                currentView.setAttribute(attribute, nextView.getAttribute(attribute) || '');
-                            });
-                        }
-                        var catchupTimers = window._taskThreadReconnectCatchupTimers || {};
-						if (catchupTimers[taskID]) {
-							clearTimeout(catchupTimers[taskID]);
-							delete catchupTimers[taskID];
-						}
-						return true;
-					}).catch(function(err) {
-						console.error('[task-thread] transcript revision sync failed:', err);
-						return false;
-					});
-				};
-
-				window.reconcileTaskThreadState = function(reconnectTaskId) {
-					var view = document.getElementById('task-thread-view');
-					if (!view || !reconnectTaskId || view.getAttribute('data-task-id') !== reconnectTaskId) return Promise.resolve(false);
-					var attachmentSession = document.getElementById('task-thread-form-session-id');
-					if (attachmentSession && attachmentSession.value) {
-                        // Hidden inputs reflect value changes to their attribute, including upload removal.
-                        if (!attachmentSession._threadResume) {
-                            var observer = new MutationObserver(function() {
-                                if (attachmentSession.value) return;
-                                observer.disconnect();
-                                delete attachmentSession._threadResume;
-                                if (view.isConnected) window.reconcileTaskThreadState(reconnectTaskId);
-                            });
-                            attachmentSession._threadResume = observer;
-                            observer.observe(attachmentSession, {attributes:true, attributeFilter:['value']});
-                        }
-                        return Promise.resolve(true);
-                    }
-					// A tracked per-execution stream owns durable offset catch-up. Do not
-					// replace its active bubble when a task event or reconnect arrives.
-					if (window._taskThreadStreamingActive) {
-						if (window._initThreadStreaming) window._initThreadStreaming();
-						window._taskThreadReconnectCatchupTimers = window._taskThreadReconnectCatchupTimers || {};
-						if (!window._taskThreadReconnectCatchupTimers[reconnectTaskId]) {
-							window._taskThreadReconnectCatchupTimers[reconnectTaskId] = setTimeout(function waitForActiveCatchup() {
-								var currentView = document.getElementById('task-thread-view');
-								if (currentView !== view || currentView.getAttribute('data-task-id') !== reconnectTaskId) {
-									delete window._taskThreadReconnectCatchupTimers[reconnectTaskId];
-									return;
-								}
-								if (window._taskThreadStreamingActive) {
-									window._taskThreadReconnectCatchupTimers[reconnectTaskId] = setTimeout(waitForActiveCatchup, 500);
-									return;
-								}
-								delete window._taskThreadReconnectCatchupTimers[reconnectTaskId];
-								window.reconcileTaskThreadState(reconnectTaskId);
-							}, 500);
-						}
-						return Promise.resolve(true);
-					}
-					if (typeof htmx === 'undefined') return Promise.resolve(false);
-                    if (view._threadRequest) {
-                        view._threadDirty = true;
-                        return view._threadRequest;
-                    }
-					var messages = document.getElementById('task-thread-messages');
-					var limit = messages ? (messages.getAttribute('data-window-limit') || '30') : '30';
-					var url = view.getAttribute('data-thread-snapshot') || window.taskThreadURL(reconnectTaskId, '', 'poll=1&limit=' + encodeURIComponent(limit));
-					var preserved = window.taskThreadPreservedExecutionIDs ? window.taskThreadPreservedExecutionIDs() : '';
-					url += (url.indexOf('?') === -1 ? '?' : '&') + 'preserved_exec_ids=' + encodeURIComponent(preserved);
-					var snapshot = window.taskThreadSnapshot(view, 'thread', {limit:Number(limit), preserved:preserved});
-                    var request = snapshot ? snapshot.then(function(data) {
-                        if (view.isConnected && view.dataset.taskId === reconnectTaskId) window.applyTaskThreadSnapshot(view, data.html, 'morph:outerHTML');
-                    }) : htmx.ajax('GET', url, {target: view, swap: 'morph:outerHTML'});
-                    view._threadRequest = request.catch(function(error) {
-                        console.warn('[task-thread] Snapshot unavailable', error);
-                    }).finally(function() {
-                        delete view._threadRequest;
-                        if (view._threadDirty && view.isConnected) {
-                            delete view._threadDirty;
-                            window.reconcileTaskThreadState(reconnectTaskId);
-                        }
-                    });
-                    return view._threadRequest;
-				};
-
-				// Apply cleaning and scroll on load
-				(function() {
-					var chatMessages = document.getElementById('task-thread-messages');
-					var cleanPromise = null;
-					var resumeRenderPromises = [];
-					if (chatMessages) {
-						cleanPromise = window.openVibelyThreadController.prepareTranscript(chatMessages);
-						if (window.initChatEarlierLoader) window.initChatEarlierLoader(chatMessages);
-						if (window.pruneChatExecutionWindow) window.pruneChatExecutionWindow(chatMessages);
-							var taskId = _taskThreadTaskId();
-							window._taskThreadFreshOpenTasks = window._taskThreadFreshOpenTasks || {};
-							var freshOpen = !!window._taskThreadFreshOpenTasks[taskId];
-							if (freshOpen) {
-								delete window._taskThreadFreshOpenTasks[taskId];
-								window._taskThreadScrollStates = window._taskThreadScrollStates || {};
-								var freshStateKey = _taskThreadScrollStateKey(taskId);
-								if (freshStateKey) {
-									delete window._taskThreadScrollStates[freshStateKey];
-									if (window._chatTranscriptScrollStates) delete window._chatTranscriptScrollStates[freshStateKey];
-								}
-								window._taskThreadUserScrolledUp = false;
-							}
-							var preservedScrollState = freshOpen ? null : _getTaskThreadScrollState(taskId);
-
-							// Set up the page tracker before applying initial state so a scoped
-							// successful send can supersede a stale navigation snapshot.
-							if (window.ChatScrollTracker) {
-								window._taskThreadPageTracker = window.resolveScrollTracker('scrollTracker_task-thread-messages', chatMessages);
-								if (freshOpen && window._taskThreadPageTracker && window._taskThreadPageTracker.resetOnUserSend) {
-									window._taskThreadPageTracker.resetOnUserSend();
-								}
-							}
-						var initialScrollState = window.initializeChatTranscriptScrollState
-							? window.initializeChatTranscriptScrollState({
-								messages: chatMessages,
-								tracker: window._taskThreadPageTracker,
-								state: preservedScrollState,
-								scope: taskId
-							})
-							: { sentByUser: false, restoredScrollState: _restoreTaskThreadScrollState(chatMessages, preservedScrollState), userScrolledUp: !!(preservedScrollState && preservedScrollState.userScrolledUp) };
-						if (!initialScrollState.restoredScrollState && !initialScrollState.sentByUser && window.chatAutoScroll) {
-							window.chatAutoScroll.scrollToBottom(chatMessages, false);
-						}
-						var preservedUserScrolledUp = !!initialScrollState.userScrolledUp;
-						if (initialScrollState.sentByUser) {
-							window._taskThreadScrollStates = window._taskThreadScrollStates || {};
-							var sentStateKey = _taskThreadScrollStateKey(taskId);
-							if (sentStateKey) delete window._taskThreadScrollStates[sentStateKey];
-						}
-						if (window._taskThreadPageTracker) window._taskThreadPageTracker.userScrolledUp = preservedUserScrolledUp;
-						if (window.bindAttachmentImageSmartScroll) window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', window._taskThreadPageTracker);
-
-						// Keep global flag as fallback source of truth across partial re-inits.
-						window._taskThreadUserScrolledUp = preservedUserScrolledUp;
-					}
-					// Render tool/thinking transcript controls and initialize SSE for any running executions.
-					// Content is in data-raw-content attribute (not textContent) to prevent raw text flash.
-					var resumeContainers = document.querySelectorAll('[data-streaming-resume="true"]');
-						resumeContainers.forEach(function(c) {
-							var raw = c.getAttribute('data-raw-content') || '';
-							var revision = c.getAttribute('data-raw-revision') || raw;
-							var hasRenderedContent = !!(c.textContent && c.textContent.trim()) || !!c.querySelector('*');
-							var hasCurrentRenderedContent = hasRenderedContent && c._renderedRevision === revision;
-							var renderPromise = c._activeLiveChatRender && c._activeLiveChatRender.promise;
-							if (raw.trim() && !hasCurrentRenderedContent && !c._activeLiveChatRender && window.renderStreamingContent) {
-								var liveRenderer = window.renderLiveChatContent || window.renderStreamingContent;
-								var renderPromise = liveRenderer(c, raw);
-							}
-							if (renderPromise && typeof renderPromise.then === 'function') {
-								resumeRenderPromises.push(Promise.resolve(renderPromise).catch(function() {
-									c.textContent = raw;
-									return false;
-								}));
-							}
-					});
-					var initialRenderPromises = [];
-					if (cleanPromise && typeof cleanPromise.then === 'function') initialRenderPromises.push(cleanPromise);
-					initialRenderPromises = initialRenderPromises.concat(resumeRenderPromises);
-					if (chatMessages) _finishTaskThreadRenderScroll(chatMessages, Promise.all(initialRenderPromises));
-					if (window._initThreadStreaming) window._initThreadStreaming();
-					_restoreTaskThreadDraftToTextarea();
-				})();
-					function _initializeFreshTaskThreadOpen() {
-						var chatMessages = document.getElementById('task-thread-messages');
-						if (!chatMessages) return;
-						var taskId = _taskThreadTaskId();
-						window._taskThreadScrollStates = window._taskThreadScrollStates || {};
-					var stateKey = _taskThreadScrollStateKey(taskId);
-					if (stateKey) {
-						delete window._taskThreadScrollStates[stateKey];
-						if (window._chatTranscriptScrollStates) delete window._chatTranscriptScrollStates[stateKey];
-					}
-						window._taskThreadUserScrolledUp = false;
-						if (window.ChatScrollTracker) {
-							window._taskThreadPageTracker = window.resolveScrollTracker('scrollTracker_task-thread-messages', chatMessages);
-							if (window._taskThreadPageTracker && window._taskThreadPageTracker.resetOnUserSend) {
-								window._taskThreadPageTracker.resetOnUserSend();
-							}
-						}
-						var renderPromise = window.openVibelyThreadController.prepareTranscript(chatMessages);
-						if (window.initChatEarlierLoader) window.initChatEarlierLoader(chatMessages);
-						if (window.pruneChatExecutionWindow) window.pruneChatExecutionWindow(chatMessages);
-						if (window.bindAttachmentImageSmartScroll) window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', window._taskThreadPageTracker);
-						_finishTaskThreadRenderScroll(chatMessages, renderPromise);
-						if (window._initThreadStreaming) window._initThreadStreaming();
-					}
-
-					// Intelligent auto-scroll: only scroll when user hasn't manually scrolled up
-			if (!window._taskThreadScrollHandlerAttached) {
-				window._taskThreadScrollHandlerAttached = true;
-
-					function _closeTaskThreadEventSources() {
-						if (!window._threadEventSources) return;
-						window._threadEventSources.slice().forEach(function(es) {
-							try { es.close(); } catch(e) {}
-						});
-						window._threadEventSources = [];
-					}
-
-					function _taskThreadResponseRevision(html, detail) {
-						if (!html) return '';
-						var detached = document.createElement('template');
-						detached.innerHTML = html;
-                        // Never discard a partial message for an empty preservation placeholder.
-                        var marked = detail.target.querySelectorAll('#task-thread-messages > [data-repair-output]');
-                        detail.outputRepairs = Array.from(marked).filter(function(pair) {
-                            return detached.content.getElementById(pair.id)?.childElementCount;
-                        });
-                        if (detail.outputRepairs.length) return '';
-						var nextView = detached.content.querySelector('#task-thread-view');
-						return nextView ? (nextView.getAttribute('data-thread-revision') || '') : '';
-					}
-
-					// Before swaps, reject unchanged authoritative snapshots before capturing
-					// state or closing streams, then preserve state for a real replacement.
-				document.body.addEventListener('htmx:beforeSwap', function(event) {
-                    if (event.detail.shouldSwap === false) return;
-					var target = event.detail.target;
-                    // A live-start fragment and the send response can arrive in either order.
-                    // Keep one execution row without suppressing composer OOB updates.
-                    var source = event.detail.requestConfig && event.detail.requestConfig.elt;
-                    var swapOwner = source && source.closest('[hx-swap]');
-                    var swap = event.detail.swapOverride || (swapOwner && swapOwner.getAttribute('hx-swap')) || '';
-                    if (target && target.id === 'task-thread-messages' && swap.split(' ')[0] === 'beforeend') {
-                        var incoming = document.createElement('template');
-                        incoming.innerHTML = event.detail.serverResponse || '';
-                        var pairs = Array.from(incoming.content.children).filter(function(el) { return el.matches('[data-execution-pair]'); });
-                        if (pairs.length) {
-                            target.querySelectorAll('[data-chat-empty-state]').forEach(function(el) { el.remove(); });
-                            pairs.forEach(function(pair) {
-                                if (Array.from(target.querySelectorAll('[data-execution-pair]')).some(function(existing) { return existing.dataset.execId === pair.dataset.execId; })) pair.remove();
-                            });
-                            event.detail.serverResponse = incoming.innerHTML;
-                        }
-                    }
-					if (target && target.id === 'task-thread-view') {
-						var attachmentSession = document.getElementById('task-thread-form-session-id');
-						if ((attachmentSession && attachmentSession.value) || window._taskThreadStreamingActive || target._threadDirty) {
-                            target._threadDirty = true;
-                            event.detail.shouldSwap = false;
-							return;
-						}
-						var currentRevision = target.getAttribute('data-thread-revision') || '';
-							var revisionXHR = event.detail.xhr;
-							var nextRevision = _taskThreadResponseRevision(event.detail.serverResponse || revisionXHR?.responseText || '', event.detail);
-							if (currentRevision && nextRevision && currentRevision === nextRevision) {
-								event.detail.shouldSwap = false;
-								return;
-							}
-						}
-						if (target && (target.id === 'task-thread-messages' || target.id === 'task-detail-content' || target.id === 'task-thread-view' || target.id === 'thread-content' || target.id === 'main-content')) {
-						// Capture the current draft before replacement. The shared composer clears
-						// only the accepted message, through its scoped input listener.
-						_syncTaskThreadDraftFromTextarea();
-						_saveTaskThreadScrollState();
-					}
-						// Clean up thread EventSource connections before replacing active thread DOM.
-						if (target && (target.id === 'thread-content' || target.id === 'task-thread-view' || target.id === 'task-detail-content' || target.id === 'main-content')) {
-							_closeTaskThreadEventSources();
-							window._taskThreadStreamingActive = false;
-						}
-
-							// Release detached task-thread runtime owners when navigating away.
-							// A later open is a fresh reading session and must settle at the true
-							// bottom instead of restoring an old upward position from this task.
-							if (target && target.id === 'main-content' && !event.detail._ovThreadRefresh) {
-								var outgoingTaskId = _taskThreadTaskId();
-								window._taskThreadFreshOpenTasks = window._taskThreadFreshOpenTasks || {};
-								if (outgoingTaskId) window._taskThreadFreshOpenTasks[outgoingTaskId] = true;
-								window._taskThreadScrollStates = window._taskThreadScrollStates || {};
-								var outgoingStateKey = _taskThreadScrollStateKey(outgoingTaskId);
-								if (outgoingStateKey) {
-									delete window._taskThreadScrollStates[outgoingStateKey];
-									if (window._chatTranscriptScrollStates) delete window._chatTranscriptScrollStates[outgoingStateKey];
-								}
-								window._taskThreadUserScrolledUp = false;
-								window._taskThreadSavedInput = '';
-								if (window._taskThreadPageTracker) {
-									window._taskThreadPageTracker.destroy();
-									window._taskThreadPageTracker = null;
-								}
-								delete window['scrollTracker_task-thread-messages'];
-							}
-					});
-
-						document.body.addEventListener('htmx:afterSwap', function(event) {
-							var target = event.detail.target;
-							if (target && target.id === 'task-thread-messages') {
-								// Skip expensive DOM work if navigating away via sidebar
-								if (window._sidebarNavigating) return;
-								// Re-attach tracker if the DOM element changed before binding image load handlers.
-								if (target !== (window._taskThreadPageTracker && window._taskThreadPageTracker.element)) {
-									if (window.ChatScrollTracker) {
-										if (window._taskThreadPageTracker) window._taskThreadPageTracker.destroy();
-										window._taskThreadPageTracker = window.resolveScrollTracker('scrollTracker_task-thread-messages', target);
-										window._taskThreadPageTracker.userScrolledUp = !!window._taskThreadUserScrolledUp;
-										_saveTaskThreadScrollState();
-									}
-								}
-									var renderPromise = window.openVibelyThreadController.prepareTranscript(target);
-									if (window.initChatEarlierLoader) window.initChatEarlierLoader(target);
-									if (window.pruneChatExecutionWindow) window.pruneChatExecutionWindow(target);
-									if (window.bindAttachmentImageSmartScroll) window.bindAttachmentImageSmartScroll(target, 'scrollTracker_task-thread-messages', window._taskThreadPageTracker);
-								// A deliberate send resets both the live tracker and stale saved reading state.
-								_consumeTaskThreadSendScrollIntent();
-								_finishTaskThreadRenderScroll(target, renderPromise);
-							}
-							// Restore the thread after a live snapshot changes the transcript.
-							else if (target && target.id === 'task-thread-view') {
-								// Skip expensive DOM work if navigating away via sidebar
-								if (window._sidebarNavigating) return;
-								var chatMessages = document.getElementById('task-thread-messages');
-								if (chatMessages) {
-									// Re-attach tracker if the DOM element changed before binding image load handlers.
-									if (chatMessages !== (window._taskThreadPageTracker && window._taskThreadPageTracker.element)) {
-										if (window.ChatScrollTracker) {
-											if (window._taskThreadPageTracker) window._taskThreadPageTracker.destroy();
-											window._taskThreadPageTracker = window.resolveScrollTracker('scrollTracker_task-thread-messages', chatMessages);
-											window._taskThreadPageTracker.userScrolledUp = !!window._taskThreadUserScrolledUp;
-											_saveTaskThreadScrollState();
-										}
-									}
-										var renderPromise = window.openVibelyThreadController.prepareTranscript(chatMessages);
-										if (window.initChatEarlierLoader) window.initChatEarlierLoader(chatMessages);
-										if (window.pruneChatExecutionWindow) window.pruneChatExecutionWindow(chatMessages);
-										if (window.bindAttachmentImageSmartScroll) window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', window._taskThreadPageTracker);
-										_consumeTaskThreadSendScrollIntent();
-										_finishTaskThreadRenderScroll(chatMessages, renderPromise);
-									}
-									if (window._initThreadStreaming) window._initThreadStreaming();
-							}
-						// Also handle full page refreshes on task-detail-content
-						else if (target && target.id === 'task-detail-content') {
-							var chatMessages = document.getElementById('task-thread-messages');
-							if (chatMessages) {
-								// Re-attach tracker if the DOM element changed before binding image load handlers.
-								if (chatMessages !== (window._taskThreadPageTracker && window._taskThreadPageTracker.element)) {
-									if (window.ChatScrollTracker) {
-										if (window._taskThreadPageTracker) window._taskThreadPageTracker.destroy();
-										window._taskThreadPageTracker = window.resolveScrollTracker('scrollTracker_task-thread-messages', chatMessages);
-										window._taskThreadPageTracker.userScrolledUp = !!window._taskThreadUserScrolledUp;
-										_saveTaskThreadScrollState();
-									}
-								}
-									var renderPromise = window.openVibelyThreadController.prepareTranscript(chatMessages);
-									if (window.initChatEarlierLoader) window.initChatEarlierLoader(chatMessages);
-									if (window.pruneChatExecutionWindow) window.pruneChatExecutionWindow(chatMessages);
-									if (window.bindAttachmentImageSmartScroll) window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', window._taskThreadPageTracker);
-									_consumeTaskThreadSendScrollIntent();
-									_finishTaskThreadRenderScroll(chatMessages, renderPromise);
-							}
-						}
-							else if (target && target.id === 'main-content' && !event.detail._ovThreadRefresh) {
-								_initializeFreshTaskThreadOpen();
-							}
-							// Restore the draft after a thread swap or page refresh
-							_restoreTaskThreadDraftToTextarea();
-						});
-
-						document.body.addEventListener('htmx:historyRestore', function() {
-							_initializeFreshTaskThreadOpen();
-							_restoreTaskThreadDraftToTextarea();
-						});
-			}
-			</script>
+			@TaskThreadDraftScript()
+            @TaskThreadReconciliationScript()
+            @TaskThreadTranscriptScript()
 			</div>
 		}
 	</div>
@@ -845,15 +290,15 @@ templ TaskThreadLiveEventsScript(taskID string) {
   detail.outputRepairs?.forEach(pair => pair.remove());
   // Supply the same target as an HTMX response so afterSwap renders the saved Markdown.
   var options = {contextElement:target};
-  if (target.id === 'task-thread-view') options.eventInfo = {target:target};
+  if (target.matches(':is(#task-thread-view,[data-task-thread-view])')) options.eventInfo = {target:target};
   htmx.swap(target, detail.serverResponse, {swapStyle:style}, options);
  };
  window.refreshTaskComposerAction = function(taskId) {
-  var view = document.getElementById('task-thread-view');
-  var button = view?.querySelector('#task-thread-form-primary-action');
+  var view = Array.from(document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view])')).find(candidate => candidate.dataset.taskId === taskId);
+  var button = view && (window.taskPaneElement ? window.taskPaneElement(view, 'task-thread-form-primary-action') : view.querySelector('#task-thread-form-primary-action'));
   if (!button || view.dataset.taskId !== taskId) return;
   var snapshot = window.taskThreadSnapshot(view, 'composer');
-  if (!snapshot) return htmx.ajax('GET', window.taskThreadURL(taskId, '/composer-action'), {target:button, swap:'outerHTML'});
+  if (!snapshot) return htmx.ajax('GET', window.taskThreadURL(taskId, '/composer-action'), {source:button, target:button, swap:'outerHTML'});
   // Thread snapshots replace the action even when the view and draft survive.
   // Only the latest request for this exact button may update it.
   button._composerSnapshot = snapshot;
@@ -863,31 +308,35 @@ templ TaskThreadLiveEventsScript(taskID string) {
   }).catch(function(err) { console.warn('[task-thread] Composer unavailable', err); });
  };
  window.taskThreadURL = function(taskID, suffix, query) {
-  var view = document.getElementById('task-thread-view');
+  var view = Array.from(document.querySelectorAll('[data-task-thread-view][data-task-id], #task-thread-view[data-task-id]')).find(function(candidate) { return candidate.dataset.taskId === taskID; });
   var base = view && view.getAttribute('data-task-id') === taskID ? view.getAttribute('data-thread-api-base') : '';
   var project = view && view.getAttribute('data-task-id') === taskID ? view.getAttribute('data-thread-project-id') : '';
   var params = query || '';
+  if (view && view.dataset.threadIdSuffix) params += (params ? '&' : '') + 'task_pane=1';
   if (project && !new URLSearchParams(params).has('project_id')) params += (params ? '&' : '') + 'project_id=' + encodeURIComponent(project);
   return (base || '/tasks/' + encodeURIComponent(taskID) + '/thread') + (suffix || '') + (params ? '?' + params : '');
  };
 			(function() {
-					var threadView = document.getElementById('task-thread-view');
+					var runtime = document.currentScript?.closest('[id^="task-thread-runtime-"]');
+                    var threadView = document.currentScript?.closest(':is(#task-thread-view,[data-task-thread-view])') || document.getElementById('task-thread-view');
 					var taskId = threadView ? (threadView.getAttribute('data-task-id') || '') : '';
 					if (!taskId) return;
 					var disposed = false;
 						var queuedSteerInFlight = {};
 						var queuedSteerClearTimers = {};
 						var directSteerInFlight = false;
-						var directSteerClearTimer = null;					function taskQueuedSteerInputID(triggerEl) {
+						var directSteerClearTimer = null;
+						function taskQueuedSteerInputID(triggerEl) {
 						if (!triggerEl || !triggerEl.getAttribute) return '';
 						var hxPost = triggerEl.getAttribute('hx-post') || '';
 						var match = hxPost.match(/\/thread\/queued\/([^\/]+)\/steer(?:\?.*)?$/);
 						return match ? match[1] : '';
 					}
 						var queuedSteerBeforeRequestHandler = function(event) {
-							if (!currentTaskThreadView()) return;
-							var triggerEl = event.detail && event.detail.elt;
-							if (triggerEl && triggerEl.id === 'task-thread-form' && triggerEl.getAttribute('data-submit-intent') === 'steer') {
+							var view = currentTaskThreadView();
+                            var triggerEl = event.detail && event.detail.elt;
+                            if (!view || !triggerEl || !view.contains(triggerEl)) return;
+							if (triggerEl && triggerEl.matches(':is(#task-thread-form,form[id^="task-thread-form--"])') && triggerEl.getAttribute('data-submit-intent') === 'steer') {
 								directSteerInFlight = true;
 								if (directSteerClearTimer) clearTimeout(directSteerClearTimer);
 							}
@@ -897,8 +346,10 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							if (queuedSteerClearTimers[inputID]) clearTimeout(queuedSteerClearTimers[inputID]);
 						};
 						var queuedSteerAfterRequestHandler = function(event) {
-							var triggerEl = event.detail && event.detail.elt;
-							if (triggerEl && triggerEl.id === 'task-thread-form' && directSteerInFlight) {
+                            var view = currentTaskThreadView();
+                            var triggerEl = event.detail && event.detail.elt;
+                            if (!view || !triggerEl || !view.contains(triggerEl)) return;
+							if (triggerEl && triggerEl.matches(':is(#task-thread-form,form[id^="task-thread-form--"])') && directSteerInFlight) {
 								directSteerClearTimer = setTimeout(function() {
 									directSteerInFlight = false;
 									directSteerClearTimer = null;
@@ -934,29 +385,35 @@ templ TaskThreadLiveEventsScript(taskID string) {
 					}
 						function currentTaskThreadView() {
 							if (disposed) return null;
-							var view = document.getElementById('task-thread-view');
-							return view && view.getAttribute('data-task-id') === taskId ? view : null;
+							var view = runtime ? runtime.closest(':is(#task-thread-view,[data-task-thread-view])') : threadView;
+							return view && view.isConnected && view.getAttribute('data-task-id') === taskId ? view : null;
 						}
+                        function threadQuery(selector) {
+                            var view = currentTaskThreadView();
+                            return view ? view.querySelector(selector) : null;
+                        }
+                        function threadElement(id) { var view = currentTaskThreadView(); return window.taskPaneElement ? window.taskPaneElement(view, id) : threadQuery('#' + CSS.escape(id)); }
 						function scopedPendingContainerSelector() {
-							return '#pending-thread-inputs[data-task-id="' + taskId.replace(/"/g, '\\"') + '"]';
+							return ':is(#pending-thread-inputs,[data-pending-thread-inputs])[data-task-id="' + taskId.replace(/"/g, '\\"') + '"]';
 						}
 						function currentPendingContainer() {
-							return currentTaskThreadView() ? document.querySelector(scopedPendingContainerSelector()) : null;
+							return currentTaskThreadView() ? threadQuery(scopedPendingContainerSelector()) : null;
 						}
 						function removePendingRow(inputId) {
 							if (!inputId || !currentTaskThreadView()) return;
-							var row = document.querySelector('[data-thread-input-id="' + inputId.replace(/"/g, '\\"') + '"][data-task-id="' + taskId.replace(/"/g, '\\"') + '"]');
+							var row = threadQuery('[data-thread-input-id="' + inputId.replace(/"/g, '\\"') + '"][data-task-id="' + taskId.replace(/"/g, '\\"') + '"]');
 							if (row) row.remove();
 						}
 						function ensureComposerPendingContainer() {
 							if (!currentTaskThreadView()) return null;
 							var pendingContainer = currentPendingContainer();
 							if (pendingContainer) return pendingContainer;
-							var form = document.getElementById('task-thread-form');
-							var textarea = document.getElementById('task-message-input');
+							var form = threadElement('task-thread-form');
+							var textarea = threadElement('task-message-input');
 							if (!form || !textarea) return null;
 							pendingContainer = document.createElement('div');
-							pendingContainer.id = 'pending-thread-inputs';
+							pendingContainer.id = 'pending-thread-inputs' + (currentTaskThreadView().dataset.threadIdSuffix || '');
+                            pendingContainer.setAttribute('data-pending-thread-inputs', '');
 							pendingContainer.className = 'space-y-1.5';
 							pendingContainer.setAttribute('data-task-id', taskId);
 								var textareaWrap = textarea.parentElement;
@@ -1070,21 +527,21 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							scheduleSteerSync();
 						}
 						function refreshThreadComposerAction() {
-							if (typeof htmx === 'undefined' || !document.getElementById('task-thread-form-primary-action')) return;
+							if (typeof htmx === 'undefined' || !threadElement('task-thread-form-primary-action')) return;
 							window.refreshTaskComposerAction(taskId);
 						}
 						function showCompletedThreadTerminalStatus(status) {
-							var form = document.getElementById('task-thread-form');
+							var form = threadElement('task-thread-form');
 							if (form) {
-								var textarea = document.getElementById('task-message-input');
+								var textarea = threadElement('task-message-input');
 								if (textarea && window.refreshChatComposerShortcutHint) window.refreshChatComposerShortcutHint(textarea);
 								refreshThreadComposerAction();
 							}
-							var messages = document.getElementById('task-thread-messages');
+							var messages = threadElement('task-thread-messages');
 							if (status !== 'failed' && status !== 'cancelled') return;
-							if (!messages || document.getElementById('task-thread-terminal-status')) return;
+							if (!messages || threadElement('task-thread-terminal-status')) return;
 							var wrap = document.createElement('div');
-							wrap.id = 'task-thread-terminal-status';
+							wrap.id = 'task-thread-terminal-status' + (messages.closest('[data-task-thread-view]')?.dataset.threadIdSuffix || '');
 							wrap.className = 'flex items-center justify-center gap-2 py-2';
 							var inner = document.createElement('div');
 							var statusClass = status === 'failed' ? 'text-error' : (status === 'cancelled' ? 'text-warning' : 'text-success');
@@ -1102,7 +559,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							function syncCompletedThreadOutput(execId, completedOutput, status) {
 								if (!currentTaskThreadView() || !execId) return;
 								var terminalStatus = status === 'failed' || status === 'cancelled' || status === 'completed' ? status : '';
-								var completedPair = document.getElementById('chat-execution-' + execId);
+								var completedPair = threadElement('chat-execution-' + execId);
 								if (window.applyChatExecutionTerminalStatus) terminalStatus = window.applyChatExecutionTerminalStatus(completedPair, terminalStatus);
 								else if (completedPair) {
 									var currentStatus = completedPair.getAttribute('data-exec-status') || '';
@@ -1111,7 +568,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 									completedPair.setAttribute('hx-preserve', 'true');
 								}
 								if (!terminalStatus) terminalStatus = 'completed';
-								var streamContainer = document.getElementById('streaming-message-' + execId);
+								var streamContainer = threadElement('streaming-message-' + execId);
 								if (streamContainer && typeof completedOutput === 'string') {
 									if (window.setChatRawContent) window.setChatRawContent(streamContainer, completedOutput);
 									else streamContainer.setAttribute('data-raw-content', completedOutput);
@@ -1133,7 +590,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 									streamContainer.classList.remove('hidden');
 									var bubble = streamContainer.closest('.chat-bubble-assistant-msg');
 									if (bubble) {
-										var thinkingWrap = document.getElementById('streaming-thinking-' + execId) || document.getElementById('streaming-thinking-resume-' + execId);
+										var thinkingWrap = threadElement('streaming-thinking-' + execId) || threadElement('streaming-thinking-resume-' + execId);
 										if (thinkingWrap) {
 											thinkingWrap.classList.add('hidden');
 										} else {
@@ -1152,7 +609,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							}
 							function renderQueuedRow(data) {
 							if (!data || data.task_id !== taskId || !data.pending_input_id || !currentTaskThreadView()) return;
-							if (document.querySelector('[data-thread-input-id="' + data.pending_input_id + '"][data-task-id="' + taskId + '"]')) return;
+							if (threadQuery('[data-thread-input-id="' + data.pending_input_id + '"][data-task-id="' + taskId + '"]')) return;
 							var pendingContainer = ensureComposerPendingContainer();						if (!pendingContainer) return;
 							var queuedRow = document.createElement('div');
 							queuedRow.id = 'thread-input-' + data.pending_input_id;
@@ -1204,7 +661,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						function renderSteeringRow(data) {
 							if (!data || data.task_id !== taskId || !data.pending_input_id || !currentTaskThreadView()) return;
 							var selector = '[data-thread-input-id="' + data.pending_input_id + '"][data-task-id="' + taskId + '"]';
-								var existing = document.querySelector(selector);
+								var existing = threadQuery(selector);
 									if (existing && existing.getAttribute('data-input-mode') === 'steering') return;
 									if (directSteerInFlight && !existing) return;
 									if (queuedSteerInFlight[data.pending_input_id]) return;								var pendingContainer = ensureComposerPendingContainer();							if (!pendingContainer) return;
@@ -1259,15 +716,15 @@ templ TaskThreadLiveEventsScript(taskID string) {
 						function ensureStreamingFragment(data, attempt) {
 							attempt = attempt || 0;
 							if (!currentTaskThreadView()) return;
-							var messages = document.getElementById('task-thread-messages');
-                            if (messages && messages.hasAttribute('data-prompt-history')) { refreshThreadComposerAction(); return; }
+							var messages = threadElement('task-thread-messages');
+							if (messages && messages.hasAttribute('data-prompt-history')) { refreshThreadComposerAction(); return; }
 							if (!data || data.task_id !== taskId || !data.exec_id) return;
 							if (!messages) {
 								rememberPendingExecutionEvent(data);
 								return;
 							}
 							var owner = currentTaskThreadView();
-                            var existing = document.querySelector('[data-exec-id="' + data.exec_id + '"]');
+                            var existing = threadQuery('[data-exec-id="' + data.exec_id + '"]');
                             if (existing && owner._startedExecution === data.exec_id) return;
                             if (existing && !supportsThreadSnapshots(owner)) {
 								delete pendingFragmentExecs[data.exec_id];
@@ -1276,17 +733,17 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								return;
 							}
 							removePendingRow(data.pending_input_id);
-							document.getElementById('task-thread-terminal-status')?.remove();
-							document.querySelector('#task-thread-messages > [data-task-terminal-status]')?.remove();
+							threadElement('task-thread-terminal-status')?.remove();
+							threadQuery(':is(#task-thread-messages,[data-thread-role="task-thread-messages"]) > [data-task-terminal-status]')?.remove();
 							if (typeof htmx === 'undefined') return;
 							if (pendingFragmentExecs[data.exec_id] && attempt === 0) return;
 							pendingFragmentExecs[data.exec_id] = true;
 							var snapshot = window.taskThreadSnapshot(owner, 'execution', {exec_id:data.exec_id, limit:Number(messages.dataset?.windowLimit || 30)});
-                            var startButton = snapshot && owner.querySelector('#task-thread-form-primary-action');
+                            var startButton = snapshot && threadElement('task-thread-form-primary-action');
                             if (snapshot) {
                                 owner._pendingStart = snapshot;
                                 // A revision lookup from the previous run cannot describe this start.
-                                window._taskThreadRevisionSyncGeneration = (window._taskThreadRevisionSyncGeneration || 0) + 1;
+                                owner._revisionSyncGeneration = (owner._revisionSyncGeneration || 0) + 1;
                             }
                             var fragment = snapshot ? snapshot.then(function(result) {
                                 if (!messages.isConnected || owner._pendingStart !== snapshot) return false;
@@ -1299,7 +756,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
                                 window.applyTaskThreadSnapshot(messages, result.html, 'beforeend');
                                 if (!window.applyTaskTranscriptState(owner, result.state, data.exec_id)) window.reconcileTaskThreadState(taskId);
                             }) : htmx.ajax('GET', window.taskThreadURL(taskId, '/executions/' + encodeURIComponent(data.exec_id) + '/fragment'), {
-								target: '#task-thread-messages',
+								source: messages, target: messages,
 								swap: 'beforeend'
                             });
                             fragment.then(function(applied) {
@@ -1308,11 +765,11 @@ templ TaskThreadLiveEventsScript(taskID string) {
 								if (!currentTaskThreadView() || !messages.isConnected) return;
 								if (!snapshot) {
                                     refreshThreadComposerAction();
-                                    if (window.syncTaskThreadTranscriptRevision) window.syncTaskThreadTranscriptRevision(data.exec_id);
+                                    if (window.syncTaskThreadTranscriptRevision) window.syncTaskThreadTranscriptRevision(data.exec_id, messages);
                                 }
                                 if (window._initThreadStreaming) window._initThreadStreaming();
                                 if (window.htmx) htmx.process(messages);
-								var tracker = window._taskThreadPageTracker;
+								var tracker = window.resolveScrollTracker ? window.resolveScrollTracker('scrollTracker_task-thread-messages', messages) : null;
 								if (window.chatAutoScroll && (!tracker || tracker.shouldAutoScroll())) {
 									window.chatAutoScroll.scrollToBottom(messages, true);
 								}
@@ -1334,7 +791,8 @@ templ TaskThreadLiveEventsScript(taskID string) {
 							} catch (err) {
 								console.error('[task-thread] completed-output reconciliation failed:', err);
 							}
-							if (window.syncTaskThreadTranscriptRevision) window.syncTaskThreadTranscriptRevision(data.exec_id);
+                            var messages = threadElement('task-thread-messages');
+							if (messages && window.syncTaskThreadTranscriptRevision) window.syncTaskThreadTranscriptRevision(data.exec_id, messages);
 						};
 						var handler = function(event) {
 						var data = event.detail || {};
@@ -1448,6 +906,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 					}
 					var reconnectHandler = function(event) {
 						var detail = event.detail || {};
+						if (detail.task_id && detail.task_id !== taskId) return;
 						var view = currentTaskThreadView();
 						// A send can precede the very first subscription and miss its queue event.
 						if (!view || (!detail.reconnected && !view._queueNeedsSync)) return;
@@ -1464,26 +923,40 @@ templ TaskThreadLiveEventsScript(taskID string) {
 				}
 				window._taskThreadReconnectHandlers[taskId] = reconnectHandler;
 				window.addEventListener('sse-live-connected', reconnectHandler);
+                var paneRoot = threadView.closest('[data-task-pane]');
+                paneRoot?.addEventListener('task-pane-connected', reconnectHandler);
 
-					var cleanupTaskThreadLiveHandlers = function(event) {
+                    function disposeLiveHandlers() {
+                        if (disposed) return;
+                        disposed = true;
+                        cancelPendingLookups();
+                        document.body.removeEventListener('htmx:afterProcessNode', queuedSteerMounted);
+                        window.removeEventListener('sse-task-event', handler);
+                        window.removeEventListener('sse-chat-live-event', chatHandler);
+                        window.removeEventListener('sse-live-connected', reconnectHandler);
+                        paneRoot?.removeEventListener('task-pane-connected', reconnectHandler);
+                        if (window._taskThreadLiveHandlers[taskId] === handler) delete window._taskThreadLiveHandlers[taskId];
+                        if (window._taskThreadReconnectHandlers[taskId] === reconnectHandler) delete window._taskThreadReconnectHandlers[taskId];
+                        var guards = window._taskThreadQueuedSteerRequestHandlers[taskId];
+                        if (guards && guards.beforeRequest === queuedSteerBeforeRequestHandler) delete window._taskThreadQueuedSteerRequestHandlers[taskId];
+                        document.body.removeEventListener('htmx:beforeRequest', queuedSteerBeforeRequestHandler);
+                        document.body.removeEventListener('htmx:afterRequest', queuedSteerAfterRequestHandler);
+                        clearQueuedSteerRequestGuards();
+                        document.body.removeEventListener('htmx:beforeSwap', cleanupTaskThreadLiveHandlers);
+                        document.body.removeEventListener('htmx:beforeCleanupElement', cleanupRuntime);
+                    }
+                    function cleanupTaskThreadLiveHandlers(event) {
                         if (event.detail && event.detail.shouldSwap === false) return;
-						var target = event.detail && event.detail.target;
-						if (target && (target.id === 'main-content' || target.id === 'task-detail-content' || target.id === 'thread-content')) {
-							disposed = true;
-							cancelPendingLookups();
-							window.removeEventListener('sse-task-event', handler);
-							window.removeEventListener('sse-chat-live-event', chatHandler);
-							delete window._taskThreadLiveHandlers[taskId];
-								window.removeEventListener('sse-live-connected', reconnectHandler);
-								delete window._taskThreadReconnectHandlers[taskId];
-								document.body.removeEventListener('htmx:afterProcessNode', queuedSteerMounted);
-								document.body.removeEventListener('htmx:beforeRequest', queuedSteerBeforeRequestHandler);
-								document.body.removeEventListener('htmx:afterRequest', queuedSteerAfterRequestHandler);
-								delete window._taskThreadQueuedSteerRequestHandlers[taskId];
-								clearQueuedSteerRequestGuards();
-								document.body.removeEventListener('htmx:beforeSwap', cleanupTaskThreadLiveHandlers);						}
-					};
-					document.body.addEventListener('htmx:beforeSwap', cleanupTaskThreadLiveHandlers);
+                        var target = event.detail && event.detail.target;
+                        var view = currentTaskThreadView();
+                        if (target && view && target.contains(view) && (target.id === 'main-content' || target.matches(':is(#task-detail-content,[id^=task-detail-content--])') || target.matches(':is(#thread-content,[id^=thread-content--])'))) disposeLiveHandlers();
+                    }
+                    function cleanupRuntime(event) {
+                        var target = event.detail && event.detail.elt || event.target;
+                        if (runtime && (target === runtime || target.contains(runtime))) disposeLiveHandlers();
+                    }
+                    document.body.addEventListener('htmx:beforeSwap', cleanupTaskThreadLiveHandlers);
+                    document.body.addEventListener('htmx:beforeCleanupElement', cleanupRuntime);
 			})();
 		</script>
 }
@@ -1491,7 +964,7 @@ templ TaskThreadLiveEventsScript(taskID string) {
 // TaskThreadFollowupResponse renders user message + streaming assistant for a task thread follow-up.
 // Delegates to the shared ChatFollowupResponse component with thread settings.
 templ TaskThreadFollowupResponse(message string, execID string, attachments []models.ChatAttachment, projectID string, execution ...models.Execution) {
-	@ChatFollowupResponse(message, execID, "task-thread-messages", "task-thread-view", true, attachments, projectID, execution...)
+	@ChatFollowupResponse(message, execID, TaskPaneDOMID(ctx, taskThreadResponseTaskID(execution), "task-thread-messages"), TaskPaneDOMID(ctx, taskThreadResponseTaskID(execution), "task-thread-view"), true, attachments, projectID, execution...)
 }
 
 templ TaskThreadQueuedFollowupResponse(message string, attachments []models.ChatAttachment, projectID string, author ...string) {
@@ -1644,4 +1117,619 @@ func firstString(values []string) string {
 		return ""
 	}
 	return values[0]
+}
+
+// TaskThreadDraftScript keeps drafts keyed by task ownership rather than the
+// currently selected project or the first textarea in the document.
+templ TaskThreadDraftScript() {
+ <script>
+ function _syncTaskThreadDraftFromTextarea(event) {
+  if (!event) {
+   document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view]) :is(#task-message-input,textarea[id^="task-message-input--"])').forEach(function(input) {
+    _syncTaskThreadDraftFromTextarea({target: input});
+   });
+   return;
+  }
+  var textarea = event.target;
+  var view = textarea && textarea.closest(':is(#task-thread-view,[data-task-thread-view])');
+  var taskID = view && view.getAttribute('data-task-id');
+  if (!taskID) return;
+  var drafts = window._taskThreadDrafts = window._taskThreadDrafts || {};
+  var key = 'task-thread-draft-' + taskID;
+  // A detached send may clear its accepted draft, but never newer edits.
+  if (!textarea.isConnected && drafts[key] !== textarea._taskDraftValue) return;
+  var previous = textarea._taskDraftValue;
+  drafts[key] = textarea.value;
+  textarea._taskDraftValue = textarea.value;
+  if (!textarea.isConnected) {
+   document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view]) :is(#task-message-input,textarea[id^="task-message-input--"])').forEach(function(current) {
+    if (current.closest(':is(#task-thread-view,[data-task-thread-view])').dataset.taskId !== taskID || current.value !== previous) return;
+    current.value = textarea.value;
+    current.dispatchEvent(new Event('input', {bubbles: true}));
+   });
+  }
+ }
+ function _restoreTaskThreadDraftToTextarea() {
+  var drafts = window._taskThreadDrafts = window._taskThreadDrafts || {};
+  document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view]) :is(#task-message-input,textarea[id^="task-message-input--"])').forEach(function(textarea) {
+   var taskID = textarea.closest(':is(#task-thread-view,[data-task-thread-view])').dataset.taskId;
+   if (!taskID) return;
+   var key = 'task-thread-draft-' + taskID;
+   // Already bound composers own their current value. Mounting or refreshing
+   // another pane must not reset their in-progress edits.
+   if (textarea._taskDraftSyncBound) return;
+   if (Object.prototype.hasOwnProperty.call(drafts, key)) { textarea.value = drafts[key]; if (window.syncChatComposerHeight) window.syncChatComposerHeight(textarea); }
+   textarea._taskDraftValue = textarea.value;
+   textarea._taskDraftSyncBound = true;
+   textarea.addEventListener('input', _syncTaskThreadDraftFromTextarea);
+   textarea.addEventListener('change', _syncTaskThreadDraftFromTextarea);
+  });
+ }
+ </script>
+}
+
+
+// TaskThreadReconciliationScript routes stateless requests by explicit task/view.
+templ TaskThreadReconciliationScript() {
+<script>
+				window.taskThreadPreservedExecutionIDs = function(view) {
+                    view = view || document.getElementById('task-thread-view');
+					if (!view) return '';
+					return Array.prototype.map.call(
+						view.querySelectorAll(':is(#task-thread-messages,[data-thread-role="task-thread-messages"]) > [data-execution-pair="true"][hx-preserve]:not([data-repair-output])'),
+						function(pair) { return pair.getAttribute('data-exec-id') || ''; }
+					).filter(function(id) { return id !== ''; }).join(',');
+				};
+
+                window.applyTaskTranscriptState = function(view, state, expectedID) {
+                    if (!state) return false;
+                    // Check the completed stream before metadata or history differences
+                    // can trigger recovery. Keep the marker across deferred requests.
+                    var expected = expectedID && document.getElementById('chat-execution-' + expectedID);
+                    var terminal = expected && view.contains(expected) && expected.hasAttribute('hx-preserve');
+                    if (terminal && !window.openVibelyLive.streamMatches(expected, state)) {
+                        expected.dataset.repairOutput = 'true';
+                        return false;
+                    }
+                    if (view.dataset.taskAgent !== (state.model || '') ||
+                        view.dataset.taskAgentDefinition !== (state.agent || '') || view.dataset.taskCategory !== state.category) return false;
+                    var pairs = view.querySelectorAll(':is(#task-thread-messages,[data-thread-role="task-thread-messages"]) > [data-execution-pair]');
+                    // Extra pairs are allowed only when earlier history was loaded locally.
+                    var offset = pairs.length - state.pairs.length;
+                    if (offset < 0 || (offset && !state.earlier)) return false;
+                    for (var i = 0; i < state.pairs.length; i++) {
+                        var pair = pairs[offset + i];
+                        if (pair.dataset.executionRevision === state.pairs[i]) continue;
+                        if (pair !== expected || (!terminal && !window.openVibelyLive.streamMatches(pair, state))) return false;
+                    }
+                    state.pairs.forEach((revision, index) => pairs[offset + index].dataset.executionRevision = revision);
+                    view.dataset.threadRevision = state.revision;
+                    view.dataset.taskStatus = state.status;
+                    return true;
+                };
+
+				window.syncTaskThreadTranscriptRevision = function(expectedExecID, source) {
+					var view = source ? source.closest(':is(#task-thread-view,[data-task-thread-view])') : document.getElementById('task-thread-view');
+					var taskID = view ? (view.getAttribute('data-task-id') || '') : '';
+					if (!view || !taskID || typeof fetch === 'undefined') return Promise.resolve(false);
+					view._revisionSyncGeneration = (view._revisionSyncGeneration || 0) + 1;
+					var generation = view._revisionSyncGeneration;
+					var messages = view.querySelector(':is(#task-thread-messages,[data-thread-role="task-thread-messages"])');
+					var limit = messages ? (messages.getAttribute('data-window-limit') || '30') : '30';
+					var url = window.taskThreadURL(taskID, '', 'poll=1&limit=' + encodeURIComponent(limit));
+					var detail = view.closest(':is(#task-detail-content,[id^=task-detail-content--])');
+					var projectID = (detail && detail.dataset.projectId) || '';
+					if (projectID) url += '&project_id=' + encodeURIComponent(projectID);
+					var snapshot = window.taskThreadSnapshot(view, 'revision', {limit:Number(limit), exec_id:expectedExecID});
+                    var content = snapshot || fetch(url, {headers: {'HX-Request': 'true'}}).then(function(response) {
+						if (!response.ok) throw new Error('HTTP ' + response.status);
+						return response.text();
+                    });
+                    return content.then(function(response) {
+						if (generation !== view._revisionSyncGeneration || !view.isConnected) return false;
+						var currentView = view.isConnected ? view : null;
+						if (currentView !== view || currentView.getAttribute('data-task-id') !== taskID) return false;
+                        if (snapshot) {
+                            if (!window.applyTaskTranscriptState(view, response.state, expectedExecID)) {
+                                window.reconcileTaskThreadState(taskID);
+                                return false;
+                            }
+                        } else {
+                            var detached = document.createElement('template');
+                            detached.innerHTML = response;
+                            var nextView = detached.content.querySelector(':is(#task-thread-view,[data-task-thread-view])');
+                            if (!nextView || currentView.dataset.taskAgentDefinition !== nextView.dataset.taskAgentDefinition || currentView.getAttribute('data-task-agent') !== nextView.getAttribute('data-task-agent')) return false;
+                            if (!window.chatTranscriptSnapshotMatches || !window.chatTranscriptSnapshotMatches(currentView, nextView, messages.id, expectedExecID || '')) return false;
+                            window.applyChatTranscriptSnapshotRevision(currentView, nextView, messages.id, 'data-thread-revision');
+                            ['data-task-status', 'data-task-category'].forEach(function(attribute) {
+                                currentView.setAttribute(attribute, nextView.getAttribute(attribute) || '');
+                            });
+                        }
+                        var catchupTimers = window._taskThreadReconnectCatchupTimers || {};
+						if (catchupTimers[taskID]) {
+							clearTimeout(catchupTimers[taskID]);
+							delete catchupTimers[taskID];
+						}
+						return true;
+					}).catch(function(err) {
+						console.error('[task-thread] transcript revision sync failed:', err);
+						return false;
+					});
+				};
+
+				window.reconcileTaskThreadState = function(reconnectTaskId) {
+					var view = Array.from(document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view])')).find(candidate => candidate.dataset.taskId === reconnectTaskId);
+					if (!view || !reconnectTaskId || view.getAttribute('data-task-id') !== reconnectTaskId) return Promise.resolve(false);
+					var attachmentSession = window.taskPaneElement ? window.taskPaneElement(view, 'task-thread-form-session-id') : view.querySelector('#task-thread-form-session-id');
+					if (attachmentSession && attachmentSession.value) {
+                        // Hidden inputs reflect value changes to their attribute, including upload removal.
+                        if (!attachmentSession._threadResume) {
+                            var observer = new MutationObserver(function() {
+                                if (attachmentSession.value) return;
+                                observer.disconnect();
+                                delete attachmentSession._threadResume;
+                                if (view.isConnected) window.reconcileTaskThreadState(reconnectTaskId);
+                            });
+                            attachmentSession._threadResume = observer;
+                            observer.observe(attachmentSession, {attributes:true, attributeFilter:['value']});
+                        }
+                        return Promise.resolve(true);
+                    }
+					// A tracked per-execution stream owns durable offset catch-up. Do not
+					// replace its active bubble when a task event or reconnect arrives.
+					if (window.openVibelyThreadController && window.openVibelyThreadController.hasStreams(view)) {
+						if (window._initThreadStreaming) window._initThreadStreaming();
+						window._taskThreadReconnectCatchupTimers = window._taskThreadReconnectCatchupTimers || {};
+						if (!window._taskThreadReconnectCatchupTimers[reconnectTaskId]) {
+							window._taskThreadReconnectCatchupTimers[reconnectTaskId] = setTimeout(function waitForActiveCatchup() {
+								var currentView = view.isConnected ? view : null;
+								if (currentView !== view || currentView.getAttribute('data-task-id') !== reconnectTaskId) {
+									delete window._taskThreadReconnectCatchupTimers[reconnectTaskId];
+									return;
+								}
+								if (window.openVibelyThreadController && window.openVibelyThreadController.hasStreams(view)) {
+									window._taskThreadReconnectCatchupTimers[reconnectTaskId] = setTimeout(waitForActiveCatchup, 500);
+									return;
+								}
+								delete window._taskThreadReconnectCatchupTimers[reconnectTaskId];
+								window.reconcileTaskThreadState(reconnectTaskId);
+							}, 500);
+						}
+						return Promise.resolve(true);
+					}
+					if (typeof htmx === 'undefined') return Promise.resolve(false);
+                    if (view._threadRequest) {
+                        view._threadDirty = true;
+                        return view._threadRequest;
+                    }
+					var messages = view.querySelector(':is(#task-thread-messages,[data-thread-role="task-thread-messages"])');
+					var limit = messages ? (messages.getAttribute('data-window-limit') || '30') : '30';
+					var url = (!view.dataset.threadIdSuffix && view.getAttribute('data-thread-snapshot')) || window.taskThreadURL(reconnectTaskId, '', 'poll=1&limit=' + encodeURIComponent(limit));
+					var preserved = window.taskThreadPreservedExecutionIDs ? window.taskThreadPreservedExecutionIDs(view) : '';
+					url += (url.indexOf('?') === -1 ? '?' : '&') + 'preserved_exec_ids=' + encodeURIComponent(preserved);
+					var snapshot = window.taskThreadSnapshot(view, 'thread', {limit:Number(limit), preserved:preserved});
+                    var request = snapshot ? snapshot.then(function(data) {
+                        if (view.isConnected && view.dataset.taskId === reconnectTaskId) window.applyTaskThreadSnapshot(view, data.html, 'morph:outerHTML');
+                    }) : htmx.ajax('GET', url, {source: view, target: view, swap: 'morph:outerHTML'});
+                    view._threadRequest = request.catch(function(error) {
+                        console.warn('[task-thread] Snapshot unavailable', error);
+                    }).finally(function() {
+                        delete view._threadRequest;
+                        if (view._threadDirty && view.isConnected) {
+                            delete view._threadDirty;
+                            window.reconcileTaskThreadState(reconnectTaskId);
+                        }
+                    });
+                    return view._threadRequest;
+				};
+</script>
+}
+
+// TaskThreadTranscriptScript owns one preserved thread runtime and its listeners.
+templ TaskThreadTranscriptScript() {
+
+			<script>
+            (function() {
+                var runtime = document.currentScript.closest('[id^="task-thread-runtime-"]');
+                if (!runtime) return;
+                if (runtime._transcript) runtime._transcript.dispose();
+                var lifetime = new AbortController();
+                var threadState = {tracker:null, userScrolledUp:false, dispose:dispose};
+                runtime._transcript = threadState;
+                function currentView() {
+                    return !lifetime.signal.aborted && runtime.isConnected ? runtime.closest(':is(#task-thread-view,[data-task-thread-view])') : null;
+                }
+                function threadElement(id) {
+                    var view = currentView();
+                    if (window.taskPaneElement) return window.taskPaneElement(view, id);
+                    return view ? (view.id === id ? view : view.querySelector('[id="' + CSS.escape(id) + '"]')) : null;
+                }
+                function listen(type, handler) {
+                    document.body.addEventListener(type, function(event) {
+                        var view = currentView();
+                        if (!view) return;
+                        var target = event.detail && (type === 'htmx:beforeRequest' ? event.detail.elt : event.detail.target);
+                        if (target && target !== view && !view.contains(target) && !target.contains(view)) return;
+                        handler(event);
+                    }, {signal:lifetime.signal});
+                }
+                function releaseTracker() {
+                    var tracker = threadState.tracker;
+                    var view = currentView();
+                    var owner = view && (view.closest(':is(#task-detail-content,[id^=task-detail-content--])') || view);
+                    if (owner && owner._scrollTrackers && owner._scrollTrackers['scrollTracker_task-thread-messages'] === tracker) delete owner._scrollTrackers['scrollTracker_task-thread-messages'];
+                    if (tracker) tracker.destroy();
+                    threadState.tracker = null;
+                }
+                function dispose() {
+                    if (lifetime.signal.aborted) return;
+                    _saveTaskThreadScrollState();
+                    var view = currentView();
+                    var taskID = view && view.dataset.taskId;
+                    var timers = window._taskThreadReconnectCatchupTimers;
+                    if (taskID && timers && timers[taskID]) { clearTimeout(timers[taskID]); delete timers[taskID]; }
+                    if (view && window.openVibelyThreadController) window.openVibelyThreadController.detachWithin(view);
+                    releaseTracker();
+                    lifetime.abort();
+                    if (runtime._transcript === threadState) delete runtime._transcript;
+                }
+                document.body.addEventListener('htmx:beforeCleanupElement', function(event) {
+                    var target = event.detail && event.detail.elt;
+                    if (target && (target === runtime || target.contains(runtime))) dispose();
+                }, {signal:lifetime.signal});
+
+			function _taskThreadTaskId() {
+				// Resolve identity from the mounted thread, never the URL: /tasks/new
+				// shares the composer IDs but must not participate in saved-task drafts.
+				var view = threadElement('task-thread-view');
+				return view ? (view.getAttribute('data-task-id') || '') : '';
+			}
+
+			function _taskThreadScrollStateKey(taskId) {
+				return taskId ? 'task-thread-scroll-' + taskId : '';
+			}
+
+			function _getTaskThreadScrollState(taskId) {
+				window._taskThreadScrollStates = window._taskThreadScrollStates || {};
+				var key = _taskThreadScrollStateKey(taskId || _taskThreadTaskId());
+				return key ? window._taskThreadScrollStates[key] : null;
+			}
+
+			function _saveTaskThreadScrollState() {
+				var taskId = _taskThreadTaskId();
+				var key = _taskThreadScrollStateKey(taskId);
+				var messages = threadElement('task-thread-messages');
+				if (!key || !messages || !window.chatAutoScroll) return;
+				var tracker = threadState.tracker;
+				var userScrolledUp = tracker
+					? !!tracker.userScrolledUp
+					: !!threadState.userScrolledUp;
+				var snapshot = tracker && typeof tracker.snapshot === 'function'
+					? tracker.snapshot()
+					: { scrollTop: messages.scrollTop || 0, userScrolledUp: userScrolledUp, pinned: !userScrolledUp };
+				window._taskThreadScrollStates = window._taskThreadScrollStates || {};
+				window._taskThreadScrollStates[key] = snapshot;
+				threadState.userScrolledUp = !!snapshot.userScrolledUp;
+			}
+
+			function _restoreTaskThreadScrollState(messages, state) {
+				if (!messages || !state) return false;
+				messages.scrollTop = state.userScrolledUp ? (state.scrollTop || 0) : messages.scrollHeight;
+				return true;
+			}
+
+			function _consumeTaskThreadSendScrollIntent() {
+				var sentByUser = window.consumeChatSendScrollIntent ? window.consumeChatSendScrollIntent(threadElement('task-thread-messages').id, _taskThreadTaskId()) : false;
+				if (!sentByUser) return false;
+				if (threadState.tracker && threadState.tracker.resetOnUserSend) {
+					threadState.tracker.resetOnUserSend();
+				}
+				threadState.userScrolledUp = false;
+				window._taskThreadScrollStates = window._taskThreadScrollStates || {};
+				var key = _taskThreadScrollStateKey(_taskThreadTaskId());
+				if (key) delete window._taskThreadScrollStates[key];
+				return true;
+			}
+
+				function _finishTaskThreadRenderScroll(messages, renderPromise) {
+					if (!messages) return Promise.resolve(false);
+					var taskId = _taskThreadTaskId();
+					var stateKey = _taskThreadScrollStateKey(taskId);
+					var state = _getTaskThreadScrollState(taskId);
+					var tracker = threadState.tracker;
+					var userScrolledUp = tracker ? !!tracker.userScrolledUp : !!threadState.userScrolledUp;
+					if (!window.openVibelyThreadController) return Promise.resolve(renderPromise);
+					return window.openVibelyThreadController.hydrate({
+						messages: messages,
+						tracker: tracker,
+						getTracker: function() { return threadState.tracker; },
+						stateKey: stateKey,
+						state: state,
+						defaultPinned: !userScrolledUp,
+						waitForImages: true,
+						renderPromise: renderPromise
+					}).then(function(restored) {
+						_saveTaskThreadScrollState();
+						return restored;
+					});
+				}
+
+				// Apply cleaning and scroll on load
+				(function() {
+					var chatMessages = threadElement('task-thread-messages');
+					var cleanPromise = null;
+					var resumeRenderPromises = [];
+					if (chatMessages) {
+						cleanPromise = window.openVibelyThreadController.prepareTranscript(chatMessages);
+						if (window.initChatEarlierLoader) window.initChatEarlierLoader(chatMessages);
+						if (window.pruneChatExecutionWindow) window.pruneChatExecutionWindow(chatMessages);
+							var taskId = _taskThreadTaskId();
+							window._taskThreadFreshOpenTasks = window._taskThreadFreshOpenTasks || {};
+							var freshOpen = !!window._taskThreadFreshOpenTasks[taskId];
+							if (freshOpen) {
+								delete window._taskThreadFreshOpenTasks[taskId];
+								window._taskThreadScrollStates = window._taskThreadScrollStates || {};
+								var freshStateKey = _taskThreadScrollStateKey(taskId);
+								if (freshStateKey) {
+									delete window._taskThreadScrollStates[freshStateKey];
+									if (window._chatTranscriptScrollStates) delete window._chatTranscriptScrollStates[freshStateKey];
+								}
+								threadState.userScrolledUp = false;
+							}
+							var preservedScrollState = freshOpen ? null : _getTaskThreadScrollState(taskId);
+
+							// Set up the page tracker before applying initial state so a scoped
+							// successful send can supersede a stale navigation snapshot.
+							if (window.ChatScrollTracker) {
+								threadState.tracker = window.resolveScrollTracker('scrollTracker_task-thread-messages', chatMessages);
+								if (freshOpen && threadState.tracker && threadState.tracker.resetOnUserSend) {
+									threadState.tracker.resetOnUserSend();
+								}
+							}
+						var initialScrollState = window.initializeChatTranscriptScrollState
+							? window.initializeChatTranscriptScrollState({
+								messages: chatMessages,
+								tracker: threadState.tracker,
+								state: preservedScrollState,
+								scope: taskId
+							})
+							: { sentByUser: false, restoredScrollState: _restoreTaskThreadScrollState(chatMessages, preservedScrollState), userScrolledUp: !!(preservedScrollState && preservedScrollState.userScrolledUp) };
+						if (!initialScrollState.restoredScrollState && !initialScrollState.sentByUser && window.chatAutoScroll) {
+							window.chatAutoScroll.scrollToBottom(chatMessages, false);
+						}
+						var preservedUserScrolledUp = !!initialScrollState.userScrolledUp;
+						if (initialScrollState.sentByUser) {
+							window._taskThreadScrollStates = window._taskThreadScrollStates || {};
+							var sentStateKey = _taskThreadScrollStateKey(taskId);
+							if (sentStateKey) delete window._taskThreadScrollStates[sentStateKey];
+						}
+						if (threadState.tracker) threadState.tracker.userScrolledUp = preservedUserScrolledUp;
+						if (window.bindAttachmentImageSmartScroll) window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', threadState.tracker);
+
+						// Keep global flag as fallback source of truth across partial re-inits.
+						threadState.userScrolledUp = preservedUserScrolledUp;
+					}
+					// Render tool/thinking transcript controls and initialize SSE for any running executions.
+					// Content is in data-raw-content attribute (not textContent) to prevent raw text flash.
+					var resumeContainers = currentView().querySelectorAll('[data-streaming-resume="true"]');
+						resumeContainers.forEach(function(c) {
+							var raw = c.getAttribute('data-raw-content') || '';
+							var revision = c.getAttribute('data-raw-revision') || raw;
+							var hasRenderedContent = !!(c.textContent && c.textContent.trim()) || !!c.querySelector('*');
+							var hasCurrentRenderedContent = hasRenderedContent && c._renderedRevision === revision;
+							var renderPromise = c._activeLiveChatRender && c._activeLiveChatRender.promise;
+							if (raw.trim() && !hasCurrentRenderedContent && !c._activeLiveChatRender && window.renderStreamingContent) {
+								var liveRenderer = window.renderLiveChatContent || window.renderStreamingContent;
+								var renderPromise = liveRenderer(c, raw);
+							}
+							if (renderPromise && typeof renderPromise.then === 'function') {
+								resumeRenderPromises.push(Promise.resolve(renderPromise).catch(function() {
+									c.textContent = raw;
+									return false;
+								}));
+							}
+					});
+					var initialRenderPromises = [];
+					if (cleanPromise && typeof cleanPromise.then === 'function') initialRenderPromises.push(cleanPromise);
+					initialRenderPromises = initialRenderPromises.concat(resumeRenderPromises);
+					if (chatMessages) _finishTaskThreadRenderScroll(chatMessages, Promise.all(initialRenderPromises));
+					if (window._initThreadStreaming) window._initThreadStreaming();
+					_restoreTaskThreadDraftToTextarea();
+				})();
+					function _initializeFreshTaskThreadOpen() {
+						var chatMessages = threadElement('task-thread-messages');
+						if (!chatMessages) return;
+						var taskId = _taskThreadTaskId();
+						window._taskThreadScrollStates = window._taskThreadScrollStates || {};
+					var stateKey = _taskThreadScrollStateKey(taskId);
+					if (stateKey) {
+						delete window._taskThreadScrollStates[stateKey];
+						if (window._chatTranscriptScrollStates) delete window._chatTranscriptScrollStates[stateKey];
+					}
+						threadState.userScrolledUp = false;
+						if (window.ChatScrollTracker) {
+							threadState.tracker = window.resolveScrollTracker('scrollTracker_task-thread-messages', chatMessages);
+							if (threadState.tracker && threadState.tracker.resetOnUserSend) {
+								threadState.tracker.resetOnUserSend();
+							}
+						}
+						var renderPromise = window.openVibelyThreadController.prepareTranscript(chatMessages);
+						if (window.initChatEarlierLoader) window.initChatEarlierLoader(chatMessages);
+						if (window.pruneChatExecutionWindow) window.pruneChatExecutionWindow(chatMessages);
+						if (window.bindAttachmentImageSmartScroll) window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', threadState.tracker);
+						_finishTaskThreadRenderScroll(chatMessages, renderPromise);
+						if (window._initThreadStreaming) window._initThreadStreaming();
+					}
+
+					// Intelligent auto-scroll: only scroll when user hasn't manually scrolled up
+			{
+
+				// Preserve scroll intent while requests are pending. The shared composer
+				// commits deliberate-send pinning only after an accepted response.
+				function _closeTaskThreadEventSources(target) {
+                        if (window.openVibelyThreadController) window.openVibelyThreadController.detachWithin(target);
+                    }
+
+					function _taskThreadResponseRevision(html, detail) {
+						if (!html) return '';
+						var detached = document.createElement('template');
+						detached.innerHTML = html;
+						// Never discard a partial message for an empty preservation placeholder.
+                        var marked = detail.target.querySelectorAll(':is(#task-thread-messages,[data-thread-role="task-thread-messages"]) > [data-repair-output]');
+                        detail.outputRepairs = Array.from(marked).filter(function(pair) {
+                            return detached.content.getElementById(pair.id)?.childElementCount;
+                        });
+                        if (detail.outputRepairs.length) return '';
+						var nextView = detached.content.querySelector(':is(#task-thread-view,[data-task-thread-view])');
+						return nextView ? (nextView.getAttribute('data-thread-revision') || '') : '';
+					}
+
+					// Before swaps, reject unchanged authoritative snapshots before capturing
+					// state or closing streams, then preserve state for a real replacement.
+				listen('htmx:beforeSwap', function(event) {
+                    if (event.detail.shouldSwap === false) return;
+					var target = event.detail.target;
+                    // A live-start fragment and the send response can arrive in either order.
+                    // Keep one execution row without suppressing composer OOB updates.
+                    var source = event.detail.requestConfig && event.detail.requestConfig.elt;
+                    var swapOwner = source && source.closest('[hx-swap]');
+                    var swap = event.detail.swapOverride || (swapOwner && swapOwner.getAttribute('hx-swap')) || '';
+                    if (target && target.matches(':is(#task-thread-messages,[data-thread-role="task-thread-messages"])') && swap.split(' ')[0] === 'beforeend') {
+                        var incoming = document.createElement('template');
+                        incoming.innerHTML = event.detail.serverResponse || '';
+                        var pairs = Array.from(incoming.content.children).filter(function(el) { return el.matches('[data-execution-pair]'); });
+                        if (pairs.length) {
+                            target.querySelectorAll('[data-chat-empty-state]').forEach(function(el) { el.remove(); });
+                            pairs.forEach(function(pair) {
+                                if (Array.from(target.querySelectorAll('[data-execution-pair]')).some(function(existing) { return existing.dataset.execId === pair.dataset.execId; })) pair.remove();
+                            });
+                            event.detail.serverResponse = incoming.innerHTML;
+                        }
+                    }
+					if (target && target.matches(':is(#task-thread-view,[data-task-thread-view])')) {
+						var attachmentSession = threadElement('task-thread-form-session-id');
+						if (attachmentSession && attachmentSession.value) {
+							event.detail.shouldSwap = false;
+							delete target.dataset.reconcilePending;
+							return;
+						}
+						var currentRevision = target.getAttribute('data-thread-revision') || '';
+							var revisionXHR = event.detail.xhr;
+							var nextRevision = _taskThreadResponseRevision(event.detail.serverResponse || revisionXHR?.responseText || '', event.detail);
+							if (currentRevision && nextRevision && currentRevision === nextRevision) {
+								event.detail.shouldSwap = false;
+								delete target.dataset.reconcilePending;
+								return;
+							}
+						}
+						if (target && (target.matches(':is(#task-thread-messages,[data-thread-role="task-thread-messages"])') || target.matches(':is(#task-detail-content,[id^=task-detail-content--])') || target.matches(':is(#task-thread-view,[data-task-thread-view])') || target.matches(':is(#thread-content,[id^=thread-content--])') || target.id === 'main-content')) {
+						// Capture the current draft before replacement. The shared composer clears
+						// only the accepted message, through its scoped input listener.
+						_syncTaskThreadDraftFromTextarea();
+						_saveTaskThreadScrollState();
+					}
+						// Clean up thread EventSource connections before replacing active thread DOM.
+						if (target && (target.matches(':is(#thread-content,[id^=thread-content--])') || target.matches(':is(#task-thread-view,[data-task-thread-view])') || target.matches(':is(#task-detail-content,[id^=task-detail-content--])') || target.id === 'main-content')) {
+							_closeTaskThreadEventSources(target);
+						}
+
+							// Release detached task-thread runtime owners when navigating away.
+							// A later open is a fresh reading session and must settle at the true
+							// bottom instead of restoring an old upward position from this task.
+							if (target && target.id === 'main-content' && !event.detail._ovThreadRefresh) {
+								var outgoingTaskId = _taskThreadTaskId();
+								window._taskThreadFreshOpenTasks = window._taskThreadFreshOpenTasks || {};
+								if (outgoingTaskId) window._taskThreadFreshOpenTasks[outgoingTaskId] = true;
+								window._taskThreadScrollStates = window._taskThreadScrollStates || {};
+								var outgoingStateKey = _taskThreadScrollStateKey(outgoingTaskId);
+								if (outgoingStateKey) {
+									delete window._taskThreadScrollStates[outgoingStateKey];
+									if (window._chatTranscriptScrollStates) delete window._chatTranscriptScrollStates[outgoingStateKey];
+								}
+								threadState.userScrolledUp = false;
+								releaseTracker();
+							}
+					});
+
+						listen('htmx:afterSwap', function(event) {
+							var target = event.detail.target;
+							if (target && target.matches(':is(#task-thread-messages,[data-thread-role="task-thread-messages"])')) {
+								// Skip expensive DOM work if navigating away via sidebar
+								if (window._sidebarNavigating) return;
+								// Re-attach tracker if the DOM element changed before binding image load handlers.
+								if (target !== (threadState.tracker && threadState.tracker.element)) {
+									if (window.ChatScrollTracker) {
+										if (threadState.tracker) threadState.tracker.destroy();
+										threadState.tracker = window.resolveScrollTracker('scrollTracker_task-thread-messages', target);
+										threadState.tracker.userScrolledUp = !!threadState.userScrolledUp;
+										_saveTaskThreadScrollState();
+									}
+								}
+									var renderPromise = window.openVibelyThreadController.prepareTranscript(target);
+									if (window.initChatEarlierLoader) window.initChatEarlierLoader(target);
+									if (window.pruneChatExecutionWindow) window.pruneChatExecutionWindow(target);
+									if (window.bindAttachmentImageSmartScroll) window.bindAttachmentImageSmartScroll(target, 'scrollTracker_task-thread-messages', threadState.tracker);
+								// A deliberate send resets both the live tracker and stale saved reading state.
+								_consumeTaskThreadSendScrollIntent();
+								_finishTaskThreadRenderScroll(target, renderPromise);
+							}
+							// Handle polling updates to task-thread-view (e.g., task completion status)
+							else if (target && target.matches(':is(#task-thread-view,[data-task-thread-view])')) {
+								// Skip expensive DOM work if navigating away via sidebar
+								if (window._sidebarNavigating) return;
+								var chatMessages = threadElement('task-thread-messages');
+								if (chatMessages) {
+									// Re-attach tracker if the DOM element changed before binding image load handlers.
+									if (chatMessages !== (threadState.tracker && threadState.tracker.element)) {
+										if (window.ChatScrollTracker) {
+											if (threadState.tracker) threadState.tracker.destroy();
+											threadState.tracker = window.resolveScrollTracker('scrollTracker_task-thread-messages', chatMessages);
+											threadState.tracker.userScrolledUp = !!threadState.userScrolledUp;
+											_saveTaskThreadScrollState();
+										}
+									}
+										var renderPromise = window.openVibelyThreadController.prepareTranscript(chatMessages);
+										if (window.initChatEarlierLoader) window.initChatEarlierLoader(chatMessages);
+										if (window.pruneChatExecutionWindow) window.pruneChatExecutionWindow(chatMessages);
+										if (window.bindAttachmentImageSmartScroll) window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', threadState.tracker);
+										_consumeTaskThreadSendScrollIntent();
+										_finishTaskThreadRenderScroll(chatMessages, renderPromise);
+									}
+									if (window._initThreadStreaming) window._initThreadStreaming();
+							}
+						// Also handle full page refreshes on task-detail-content
+						else if (target && target.matches(':is(#task-detail-content,[id^=task-detail-content--])')) {
+							var chatMessages = threadElement('task-thread-messages');
+							if (chatMessages) {
+								// Re-attach tracker if the DOM element changed before binding image load handlers.
+								if (chatMessages !== (threadState.tracker && threadState.tracker.element)) {
+									if (window.ChatScrollTracker) {
+										if (threadState.tracker) threadState.tracker.destroy();
+										threadState.tracker = window.resolveScrollTracker('scrollTracker_task-thread-messages', chatMessages);
+										threadState.tracker.userScrolledUp = !!threadState.userScrolledUp;
+										_saveTaskThreadScrollState();
+									}
+								}
+									var renderPromise = window.openVibelyThreadController.prepareTranscript(chatMessages);
+									if (window.initChatEarlierLoader) window.initChatEarlierLoader(chatMessages);
+									if (window.pruneChatExecutionWindow) window.pruneChatExecutionWindow(chatMessages);
+									if (window.bindAttachmentImageSmartScroll) window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', threadState.tracker);
+									_consumeTaskThreadSendScrollIntent();
+									_finishTaskThreadRenderScroll(chatMessages, renderPromise);
+							}
+						}
+							else if (target && target.id === 'main-content' && !event.detail._ovThreadRefresh) {
+								_initializeFreshTaskThreadOpen();
+							}
+							// Restore textarea value after morph polling or full page refresh
+							_restoreTaskThreadDraftToTextarea();
+						});
+
+						listen('htmx:historyRestore', function() {
+							_initializeFreshTaskThreadOpen();
+							_restoreTaskThreadDraftToTextarea();
+						});
+			}
+			})();
+            </script>
 }

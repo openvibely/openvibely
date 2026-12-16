@@ -40,7 +40,7 @@
   return node;
  };
  function projectID(root) {
-  return root?.closest('#chat-page-root, #task-detail-content, #task-thread-view')?.dataset.projectId || document.getElementById('project-selector')?.value || new URLSearchParams(location.search).get('project_id') || '';
+  return root?.closest('#chat-page-root, #task-detail-content, #task-thread-view, [data-task-pane][data-project-id], [data-task-thread-view][data-project-id]')?.dataset.projectId || document.getElementById('project-selector')?.value || new URLSearchParams(location.search).get('project_id') || '';
  }
  async function request(url, body) {
   const response = await fetch(url, body === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json','X-OpenVibely-UI':'chat-input-answer'},body:JSON.stringify(body)});
@@ -135,7 +135,7 @@
   const generation=(Number(root.dataset.skillApprovalsGeneration)||0)+1;root.dataset.skillApprovalsGeneration=String(generation);
   const revision=window._chatInputRevision || 0;
   try {
-   const thread=root.closest('#task-thread-view');
+   const thread=root.closest('#task-thread-view, [data-task-thread-view]');
    const live=window.openVibelyLive;
    let html;
    if(thread && (thread.dataset.threadInstanceId ? live?.chatSnapshots : live?.taskQuestions)){
@@ -168,7 +168,7 @@
  // Active turns stay mounted across reconnects, so the normal scan skips them.
  window.addEventListener('sse-live-connected',event=>{
   if(!event.detail?.reconnected)return;
-  document.querySelectorAll('#task-thread-view [data-execution-pair][data-exec-id]').forEach(root=>{
+  document.querySelectorAll(':is(#task-thread-view,[data-task-thread-view]) [data-execution-pair][data-exec-id]').forEach(root=>{
    if(root.dataset.execStatus==='running' || root.dataset.execStatus==='queued' || root.querySelector('[data-chat-input-request-id]'))load(root,true);
   });
  });

@@ -769,12 +769,16 @@ func TestSidebar_ScopesAndRetargetsLiveEvents(t *testing.T) {
 
 	for _, want := range []string{
 		"function retargetLiveEvents(projectID, taskID = currentTaskID(projectID))",
-		"project?.command.project_id !== projectID",
-		"window.openVibelyLive.live(projectID, '', liveSSEHandlers)",
 		"window.openVibelyLive.thread(projectID, taskID, threadHandlers)",
 		"function currentTaskID(projectID)",
 		"window.openVibelyProjectInScope(owner, projectID)",
 		"thread.command.task_id !== taskID",
+		"var projectLives = new Map();",
+		"wanted.add(ref.project_id)",
+		"window.openVibelyLive.live(id, '',",
+		"window.openVibelyTaskTabs?.revalidateProject(id)",
+		"if (projectLives.has(id)) return;",
+		"record.source.close(); projectLives.delete(id);",
 		"window.openVibelyRetargetLiveEvents(newProjectId, '');",
 		"if (target && target.id === 'main-content') retargetLiveEventsForCurrentLocation();",
 	} {

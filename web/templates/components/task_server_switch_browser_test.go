@@ -616,3 +616,73 @@ window.addEventListener('load',async()=>{try{
 		t.Errorf("expected two final destination attempts, got %d", n)
 	}
 }
+
+func TestBrowserFunctional_TaskServerPickerSplitPanes(t *testing.T) {
+	chrome := testChromePath(t)
+	forms := map[string]string{}
+	for _, id := range []string{"left", "right"} {
+		var content bytes.Buffer
+		config := ChatInputFormConfig{
+			FormID: "task-thread-form--" + id, InputID: "task-message-input--" + id,
+			PostEndpoint: "/send", TargetID: "messages--" + id, TaskID: id,
+			ProjectID: "local-project", AllowTaskServerMove: true, ShowModelSelector: true,
+		}
+		if err := ChatInputForm(config).Render(context.Background(), &content); err != nil {
+			t.Fatal(err)
+		}
+		forms["/"+id] = content.String()
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		if form, ok := forms[r.URL.Path]; ok {
+			fmt.Fprint(w, form)
+			return
+		}
+		fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script src="/static/vendor/htmx.min.js"></script>
+<section id="left" data-task-pane></section><section id="right" data-task-pane></section><script>
+const catalogs=new Map();
+window.watchTaskCatalog=async({server},pane)=>{
+ catalogs.set(pane,server);
+ return {user:'',server,options:'{}',selected:'default',html:'<li data-value="auto">Auto</li><li data-value="default">Default</li>'};
+};
+window.fetch=async url=>{
+ if(url==='/ui/project-catalog')return new Response('<select data-project-catalog-servers><option value="cloud">Cloud</option></select>');
+ return new Response('{}');
+};
+window.addEventListener('load',async()=>{try{
+ const wait=async fn=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setTimeout(r,20))}throw Error('timeout '+fn)};
+ const mount=async id=>{
+  await htmx.ajax('GET','/'+id,{target:'#'+id,swap:'innerHTML'});
+  const form=document.querySelector('#'+id+' form');
+  await wait(()=>form.querySelector('[data-task-server-switch]').dataset.loaded==='true');
+  if(!form.querySelector('[data-task-server-picker] [data-value="cloud"]'))throw Error('missing option in '+id);
+  return form;
+ };
+ const choose=async(form,value)=>{
+  const pane=form.closest('[data-task-pane]');
+  catalogs.delete(pane);
+  form.querySelector('[data-composer-server]').dispatchEvent(new CustomEvent('chat-select-change',{detail:{value}}));
+  await wait(()=>form.dataset.destinationModelsPending==='false');
+  if(catalogs.get(pane)!==value)throw Error('wrong model catalog for '+pane.id);
+ };
+ const server=form=>new FormData(form).get('server_id');
+ const left=await mount('left'),right=await mount('right');
+ await choose(right,'cloud');
+ if(server(left)!=='local'||server(right)!=='cloud')throw Error('right selection leaked');
+ right.parentElement.hidden=true;
+ await choose(left,'cloud');
+ right.parentElement.hidden=false;
+ await choose(right,'local');
+ if(server(left)!=='cloud'||server(right)!=='local')throw Error('selection lost after showing pane');
+ const replacement=await mount('right');
+ await choose(replacement,'cloud');
+ if(server(replacement)!=='cloud'||server(left)!=='cloud')throw Error('replacement picker not bound');
+ document.body.dataset.testResult='pass';
+}catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}});
+</script>`)
+	}))
+	defer server.Close()
+	runHeadlessChromeCDPFixture(t, chrome, server.URL, "split server pickers", 1400, 900, 12*time.Second)
+}

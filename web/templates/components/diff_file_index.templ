@@ -6,6 +6,31 @@ templ diffFileIndexScript() {
  <script>
  (function() {
   if (window._prepareDiffPanel) return;
+  window.diffViewerFor = function(source) {
+   var node = source && (source.target || source);
+   if (node && node.closest) return node.closest('[data-diff-viewer], #diff-viewer');
+   var roots = Array.from(document.querySelectorAll('[data-task-workspace-root]'));
+   var current = window.openVibelyTaskWorkspaces?.current();
+   var root = current && roots.find(function(root) { return window.openVibelyTaskWorkspaces.get(root) === current; });
+   return (root && root.querySelector('[data-diff-viewer], #diff-viewer')) || Array.from(document.querySelectorAll('[data-diff-viewer], #diff-viewer')).find(function(viewer) { return !viewer.closest('[hidden], [inert]'); });
+  };
+  window.diffElement = function(viewer, id) {
+   if (!viewer) return null;
+   if (id === 'diff-viewer') return viewer;
+   return viewer.querySelector('[data-diff-id="' + id + '"], #' + CSS.escape(id));
+  };
+  window.namespaceDiffElements = function(viewer, content) {
+   var suffix = viewer.dataset.diffNamespace;
+   if (!suffix) return;
+   var nodes = Array.from(content.querySelectorAll('[id]'));
+   if (content.nodeType === 1 && content.id) nodes.unshift(content);
+   nodes.forEach(function(node) {
+    if (!/^(diff-|review-toolbar)/.test(node.id)) return;
+    var role = node.dataset.diffId || node.id;
+    node.dataset.diffId = role;
+    node.id = role + suffix;
+   });
+  };
   function state(viewer) {
    window._diffFileState = window._diffFileState || {};
    var key = viewer.dataset.stateKey || 'default';
@@ -36,7 +61,7 @@ templ diffFileIndexScript() {
   window._prepareDiffPanel = function(viewer, panel) {
    if (!viewer || !panel || !viewer.dataset.taskId || panel.dataset.diffFilesReady) return;
    panel.dataset.diffFilesReady = 'true';
-   var split = panel.id === 'diff-content-split', bucket = state(viewer);
+   var split = (panel.dataset.diffId || panel.id) === 'diff-content-split', bucket = state(viewer);
    var fragment = document.createDocumentFragment();
    window._diffFileIndex(viewer).forEach(function(file) {
     if (file.tooLarge) {
@@ -67,15 +92,16 @@ templ diffFileIndexScript() {
     slot.dataset.diffAdds = file.adds; slot.dataset.diffDels = file.dels;
     slot.textContent = file.path;
     slot.setAttribute('role','button'); slot.tabIndex = 0;
-    slot.onclick = function(event) { if (event.target === slot && slot.classList.contains('diff-file-slot')) toggleDiffFile(file.index); };
+    slot.onclick = function(event) { if (event.target === slot && slot.classList.contains('diff-file-slot')) toggleDiffFile(file.index, false, slot); };
     slot.onkeydown = function(event) {
      if (event.target === slot && slot.classList.contains('diff-file-slot') && (event.key === 'Enter' || event.key === ' ')) {
-      event.preventDefault(); toggleDiffFile(file.index);
+      event.preventDefault(); toggleDiffFile(file.index, false, slot);
      }
     };
     window._setDiffSlotState(slot, bucket[file.index] !== false);
     fragment.appendChild(slot);
    });
+   window.namespaceDiffElements(viewer, fragment);
    panel.appendChild(fragment);
   };
   window._reconcileDiffFiles = function(previous, next) {
@@ -88,7 +114,7 @@ templ diffFileIndexScript() {
     if (old && Object.prototype.hasOwnProperty.call(oldState,old.index)) nextState[file.index] = oldState[old.index];
    });
    ['inline','split'].forEach(function(mode) {
-    var oldPanel = previous.querySelector('#diff-content-'+mode), panel = next.querySelector('#diff-content-'+mode);
+    var oldPanel = window.diffElement(previous,'diff-content-'+mode), panel = window.diffElement(next,'diff-content-'+mode);
     if (!oldPanel || !oldPanel.childElementCount || !panel) return;
     window._prepareDiffPanel(next,panel);
     var slots = new Map(Array.from(panel.children, function(slot) { return [slot.dataset.diffFilePath,slot]; }));
@@ -96,18 +122,19 @@ templ diffFileIndexScript() {
      var path = window._diffCardPath(card);
      var slot = slots.get(path);
      if (!slot || !card.dataset.fileRevision || card.dataset.fileRevision !== slot.dataset.fileRevision) return;
-     var index = Number(slot.id.replace('diff-file-','').replace('split-',''));
-     card.id = slot.id;
+     var index = Number((slot.dataset.diffId || slot.id).replace('diff-file-','').replace('split-',''));
+     card.id = slot.id; card.dataset.diffId = slot.dataset.diffId || slot.id;
      card.dataset.diffFilePath = path;
      if (card.dataset.diffLazyUrl) card.dataset.diffLazyUrl = slot.dataset.diffLazyUrl;
      if (card.dataset.chunkUrl) card.dataset.chunkUrl = slot.dataset.diffLazyUrl;
      var header = card.querySelector('[data-diff-toggle]');
-     if (header) { header.dataset.diffToggle = String(index); header.setAttribute('onclick','toggleDiffFile('+index+')'); }
+     if (header) { header.dataset.diffToggle = String(index); header.setAttribute('onclick','toggleDiffFile('+index+',false,this)'); }
      var chevron = card.querySelector('[id^="diff-chevron-"]');
-     if (chevron) chevron.id = 'diff-chevron-' + (mode==='split'?'split-':'') + index;
+     if (chevron) { chevron.id = 'diff-chevron-' + (mode==='split'?'split-':'') + index; delete chevron.dataset.diffId; }
      var body = card.querySelector('.diff-file-body');
-     if (body) body.id = 'diff-body-' + (mode==='split'?'split-':'') + index;
+     if (body) { body.id = 'diff-body-' + (mode==='split'?'split-':'') + index; delete body.dataset.diffId; }
      card.querySelectorAll('[data-chunk-index]').forEach(function(chunk) { chunk.dataset.diffLazyUrl = slot.dataset.diffLazyUrl; });
+     window.namespaceDiffElements(next,card);
      slot.replaceWith(card);
     });
    });
