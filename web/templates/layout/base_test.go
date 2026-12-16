@@ -2282,3 +2282,48 @@ func TestBaseDefersConversationAssets(t *testing.T) {
 		t.Fatal("missing shared lazy loader")
 	}
 }
+
+func TestToastExternalAndTaskClicks(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is required to execute toast click tests")
+	}
+	var buf bytes.Buffer
+	if err := Base("Test", nil, "").Render(context.Background(), &buf); err != nil {
+		t.Fatal(err)
+	}
+	_, renderer, ok := strings.Cut(buf.String(), "window.showToast = function(title, status, taskId, options) {")
+	body, _, found := strings.Cut(renderer, "(function showProjectCleanupWarningAfterRedirect()")
+	if !ok || !found {
+		t.Fatal("missing toast renderer")
+	}
+	script := `
+const assert = require('node:assert/strict');
+const calls = [];
+const window = {
+ openExternalURL(url) { calls.push(['external',url]); },
+ async openVibelyNavigate(url) { calls.push(['internal',url]); }
+};
+let toast;
+const document = {createElement: () => ({classList:{add(){}},setAttribute(){},addEventListener(type,fn){this[type]=fn;}})};
+const getToastContainer = () => ({appendChild(el){toast=el;},querySelectorAll(){return [];}});
+const escapeToastHtml = s => s, shouldSuppressDuplicateToast = () => false, findVisibleTaskToast = () => false;
+function dismissToast(el){assert.equal(el,toast); calls.push('dismiss');}
+function closeOpenModalsForToastNavigation(){calls.push('close');}
+window.showToast = function(title, status, taskId, options) {` + body + `
+const url = 'https://github.example.com/org/repo/pull/7';
+window.showToast('PR created','completed','',{clickURL:url,sticky:true});
+toast.click();
+assert.deepEqual(calls,[['external',url],'dismiss']);
+calls.length = 0;
+const close = toast.innerHTML.match(/onclick="([^"]+)"/)[1];
+new Function('event','dismissToast',close).call({parentElement:toast},{stopPropagation(){calls.push('stop');}},dismissToast);
+assert.deepEqual(calls,['stop','dismiss']);
+calls.length = 0;
+window.showToast('Task','completed','abc',{sticky:true});
+toast.click();
+assert.deepEqual(calls,['close',['internal','/tasks/abc'],'dismiss']);`
+	if output, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("toast click: %v\n%s", err, output)
+	}
+}
