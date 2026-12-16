@@ -430,6 +430,14 @@ console.log(JSON.stringify(fixtures));`).Output()
 		if static.ServeAsset(w, r) {
 			return
 		}
+		if r.URL.Path == "/fixture/notes.tsv" {
+			if r.URL.Query().Get("view") == "1" {
+				_ = components.FilePreview("notes.tsv", components.FilePreviewKind("notes.tsv"), "", r.URL.String()).Render(r.Context(), w)
+			} else {
+				w.Write([]byte("Name\tNote\nAda\ta,b,c,d\n"))
+			}
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/fixture/data.") {
 			format := strings.TrimPrefix(r.URL.Path, "/fixture/data.")
 			if r.URL.Query().Get("view") == "1" {
@@ -465,6 +473,14 @@ console.log(JSON.stringify(fixtures));`).Output()
 			b.waitFor(format+" copy all includes first row", `window.__copiedText`, "Alice\t42\nBob\t55")
 			b.click("[data-file-close]")
 		}
+		t.Log("checking comma-rich TSV display and copy")
+		b.evaluate(`window.OVFileViewer.open('/fixture/notes.tsv'); 'ok'`)
+		b.waitFor("tsv neutral headers", `JSON.stringify(Array.from(document.querySelectorAll('[data-sheet-grid] [role=columnheader]'),c=>c.textContent))`, `["A","B"]`)
+		b.waitFor("tsv comma-rich row cells", `JSON.stringify(Array.from(document.querySelectorAll('[data-sheet-grid] tbody [role=gridcell]'),c=>[c.getAttribute('aria-label'),c.textContent]))`, `[["A1","Name"],["B1","Note"],["A2","Ada"],["B2","a,b,c,d"]]`)
+		b.evaluate(`window.__copiedText=''; navigator.clipboard.writeText=text=>{window.__copiedText=text;return Promise.resolve()}; 'ok'`)
+		b.click("[data-sheet-grid] [aria-label=B2]")
+		b.click("[data-sheet-copy]")
+		b.waitFor("tsv copy B2", `window.__copiedText`, "a,b,c,d")
 	})
 }
 
