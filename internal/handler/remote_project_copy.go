@@ -192,7 +192,7 @@ func (h *Handler) prepareNewTaskDestination(next echo.HandlerFunc) echo.HandlerF
 			return actionHTTPError(err)
 		}
 		if session := c.FormValue("attachment_session_id"); session != "" {
-			transferred, err := h.transferPendingAttachments(ctx, session, result.ProjectID)
+			transferred, err := h.transferPendingAttachments(ctx, session, result.ProjectID, false)
 			if err != nil {
 				return actionHTTPError(err)
 			}

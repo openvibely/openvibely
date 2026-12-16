@@ -3272,6 +3272,9 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 		}()
 		ctx = h.updateWorkTracker.AdmittedContext(ctx)
 	}
+	// A failed handoff returns this session to the composer for retry. When
+	// checklist files are combined, only the temporary combined copy is disposable.
+	movedDraft := isMoveDraft(sessionID)
 	if a.Checklist.Group != "" {
 		draft := sessionID
 		sessionID, err = h.checklistMessageSession(ctx, task, a.Checklist.Item, a.Checklist.Group, draft)
@@ -3316,7 +3319,7 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 		if err != nil {
 			return threadSendResult{}, err
 		}
-		if a.Checklist.Group != "" {
+		if a.Checklist.Group != "" || movedDraft {
 			h.discardChecklistSession(ctx, sessionID)
 		}
 		principal, _ := models.PrincipalFromContext(ctx)
@@ -3384,16 +3387,15 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 				return threadSendResult{}, echo.NewHTTPError(http.StatusInternalServerError, "failed to check task queue")
 			case taskFollowupAdmissionOpQueueUnavailable:
 				return threadSendResult{}, echo.NewHTTPError(http.StatusInternalServerError, "thread input queue is unavailable")
-			case taskFollowupAdmissionOpQueueCreate:
-				applog.Infof("[handler] TaskThreadSend error creating queued input: %v", admissionErr.Err)
-				if cleanupErr := h.cleanupUnpublishedPendingAttachmentSession(ctx, sessionID); cleanupErr != nil {
-					applog.Infof("[handler] TaskThreadSend error cleaning unpublished attachment session %s: %v", sessionID, cleanupErr)
+			case taskFollowupAdmissionOpQueueCreate, taskFollowupAdmissionOpDirectAdmission:
+				applog.Infof("[handler] TaskThreadSend admission %s failed: %v", admissionErr.Op, admissionErr.Err)
+				if !movedDraft && a.Checklist.Group == "" {
+					if cleanupErr := h.cleanupUnpublishedPendingAttachmentSession(ctx, sessionID); cleanupErr != nil {
+						applog.Infof("[handler] TaskThreadSend error cleaning unpublished attachment session %s: %v", sessionID, cleanupErr)
+					}
 				}
-				return threadSendResult{}, echo.NewHTTPError(http.StatusInternalServerError, "failed to queue follow-up")
-			case taskFollowupAdmissionOpDirectAdmission:
-				applog.Infof("[handler] TaskThreadSend error admitting execution: %v", admissionErr.Err)
-				if cleanupErr := h.cleanupUnpublishedPendingAttachmentSession(ctx, sessionID); cleanupErr != nil {
-					applog.Infof("[handler] TaskThreadSend error cleaning unpublished attachment session %s after admission failure: %v", sessionID, cleanupErr)
+				if admissionErr.Op == taskFollowupAdmissionOpQueueCreate {
+					return threadSendResult{}, echo.NewHTTPError(http.StatusInternalServerError, "failed to queue follow-up")
 				}
 				return threadSendResult{}, echo.NewHTTPError(http.StatusInternalServerError, "failed to admit execution")
 			case taskFollowupAdmissionOpSwarmChildRouting:
@@ -3418,13 +3420,13 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 	if sessionID != "" {
 		applog.Infof("[handler] TaskThreadSend processing attachments for session=%s", sessionID)
 		var attErr error
-		if a.Checklist.Group != "" {
+		if a.Checklist.Group != "" || movedDraft {
 			var finish func(bool)
 			attachmentContext, imageAttachments, chatAttachments, finish, attErr = h.stageMessageAttachments(ctx, sessionID, exec.ID)
 			if attErr != nil {
-				applog.Infof("[checklist] staging message attachments: %v", attErr)
-				h.completeWithFailure(ctx, exec.ID, taskID, "Could not attach checklist files", 0)
-				return threadSendResult{}, echo.NewHTTPError(500, "Could not attach checklist files")
+				applog.Infof("[handler] staging message attachments: %v", attErr)
+				h.completeWithFailure(ctx, exec.ID, taskID, "Could not attach message files", 0)
+				return threadSendResult{}, echo.NewHTTPError(500, "Could not attach message files")
 			}
 			defer func() { finish(sendErr == nil) }()
 		} else {

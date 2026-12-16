@@ -19,6 +19,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
@@ -675,7 +676,18 @@ func moveRequest(t *testing.T, h *Handler, ctx context.Context, taskID, serverID
 	return rec
 }
 
+type rejectMoveExecution struct{ persistence.ExecutionStore }
+
+func (rejectMoveExecution) CreateDirectTaskFollowupOrQueue(context.Context, *models.Execution, *models.ThreadInput) (bool, error) {
+	return false, errors.New("temporary admission failure")
+}
+
 func TestTaskMoveSingleSendFromRemoteToLocal(t *testing.T) {
+	t.Run("accepted", func(t *testing.T) { testTaskMoveSend(t, false) })
+	t.Run("retry transferred draft", func(t *testing.T) { testTaskMoveSend(t, true) })
+}
+
+func testTaskMoveSend(t *testing.T, reject bool) {
 	hub := &remote.Hub{}
 	stores := remote.Wrap(teststores.New(t).Stores, &remote.Router{Hub: hub})
 	env := wireTestHandler(t, stores, testHandlerOptions{})
@@ -772,10 +784,35 @@ func TestTaskMoveSingleSendFromRemoteToLocal(t *testing.T) {
 	require.NoError(t, bindPendingProject(unsent, remoteProject.ID))
 	require.NoError(t, os.MkdirAll(unsentDir, 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(unsentDir, "notes.txt"), []byte("private unsent draft"), 0600))
+	execStore := h.execRepo
+	if reject {
+		h.execRepo = rejectMoveExecution{execStore}
+	}
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, serversRequest(http.MethodPost, endpoint, form))
 	require.Equal(t, 200, rec.Code, rec.Body.String())
-	require.Equal(t, "true", rec.Header().Get("X-Task-Handoff-Accepted"))
+	if reject {
+		require.Empty(t, rec.Header().Get("X-Task-Handoff-Accepted"))
+		retrySession := rec.Header().Get("X-Task-Handoff-Session")
+		require.NotEmpty(t, retrySession)
+		dir := filepath.Join(uploadsDir, "chat", "pending", retrySession)
+		retry := url.Values{"message": {"Continue locally"}, "agent_id": {agent.ID}, "attachment_session_id": {retrySession}}
+		for _, code := range []int{500, 200} {
+			data, err := os.ReadFile(filepath.Join(dir, "notes.txt"))
+			require.NoError(t, err)
+			require.Equal(t, "remote draft", string(data))
+			if code == 200 {
+				h.execRepo = execStore
+			}
+			response := httptest.NewRecorder()
+			e.ServeHTTP(response, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", retry))
+			require.Equal(t, code, response.Code, response.Body.String())
+		}
+		require.NoDirExists(t, dir)
+	} else {
+		require.Equal(t, "true", rec.Header().Get("X-Task-Handoff-Accepted"))
+		require.NoDirExists(t, pending)
+	}
 	restored := rec.Header().Get("X-Task-Handoff-Draft-Session")
 	require.NotEmpty(t, restored)
 	require.Equal(t, localProject.ID, rec.Header().Get("X-Task-Handoff-Project"))
@@ -804,7 +841,6 @@ func TestTaskMoveSingleSendFromRemoteToLocal(t *testing.T) {
 	turns, err := h.execRepo.ListByTaskChronological(ctx, task.ID)
 	require.NoError(t, err)
 	require.Len(t, turns, 2)
-	require.NoDirExists(t, pending)
 	files, err := h.attachmentRepo.ListByTask(ctx, task.ID)
 	require.NoError(t, err)
 	require.Len(t, files, 1)

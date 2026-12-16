@@ -119,6 +119,7 @@ func (h *Handler) UploadChatAttachment(c echo.Context) error {
 }
 
 type pendingUploadArgs struct {
+	TaskMove  bool
 	UploadID  string `remote:"raw"`
 	ProjectID string
 	SessionID string
@@ -276,6 +277,15 @@ func (h *Handler) publishPendingUpload(ctx context.Context, a pendingUploadArgs)
 		}
 		if err := os.WriteFile(receiptPath, data, 0600); err != nil {
 			_ = os.Remove(receiptPath)
+			return pendingUploadResult{}, err
+		}
+	}
+	if a.TaskMove {
+		dir := filepath.Join(sessionDir, uploadReceiptDir)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return pendingUploadResult{}, err
+		}
+		if err := os.WriteFile(filepath.Join(dir, moveDraftReceipt), nil, 0600); err != nil {
 			return pendingUploadResult{}, err
 		}
 	}

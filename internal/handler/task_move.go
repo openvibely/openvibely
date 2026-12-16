@@ -697,7 +697,7 @@ func (h *Handler) moveTask(ctx context.Context, taskID, serverID string, session
 			if session == "" {
 				return "", nil
 			}
-			id, err := h.transferPendingAttachments(run, session, projectID)
+			id, err := h.transferPendingAttachments(run, session, projectID, true)
 			if err != nil {
 				return "", actionHTTPError(err)
 			}
