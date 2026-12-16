@@ -177,13 +177,18 @@ func (h *Handler) saveConversationTaskModel(ctx context.Context, task *models.Ta
 		id, model = agent.ID, agent.Model
 	}
 	prefs := req.taskPreferences("", id, model)
-	updateAgent := task.SwarmRole == models.SwarmRoleParent ||
-		(task.SwarmRole == models.SwarmRoleNone && req.AgentID == "auto" && task.AgentID != nil)
-	if agent != nil {
-		updateAgent = task.AgentID == nil || *task.AgentID != agent.ID
+	choice := req.AgentID
+	if task.SwarmRole != models.SwarmRoleNone {
+		choice = id
+		if agent == nil && task.SwarmRole == models.SwarmRoleParent {
+			choice = models.TaskModelAuto
+		}
+	}
+	if choice == task.ModelChoice() && req.Previous == nil {
+		choice = ""
 	}
 	if local, ok := h.taskRepo.(persistence.TaskModelSaver); ok {
-		err := local.SaveTaskModel(ctx, task.ID, agent, req.Effort, req.Tier, updateAgent, prefs, req.Previous)
+		err := local.SaveTaskModel(ctx, task.ID, agent, req.Effort, req.Tier, choice, prefs, req.Previous)
 		if errors.Is(err, persistence.ErrTaskModelConflict) {
 			return statusErr(http.StatusConflict, err.Error())
 		}
@@ -198,8 +203,8 @@ func (h *Handler) saveConversationTaskModel(ctx context.Context, task *models.Ta
 			return err
 		}
 	}
-	if updateAgent {
-		if err := h.taskRepo.UpdateAgentID(ctx, task.ID, id); err != nil {
+	if choice != "" {
+		if err := h.taskRepo.UpdateAgentID(ctx, task.ID, choice); err != nil {
 			return err
 		}
 	}

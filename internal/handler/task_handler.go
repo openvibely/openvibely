@@ -891,6 +891,13 @@ func (h *Handler) createTask(ctx context.Context, a createTaskArgs) (createdTask
 	if autoName {
 		t.Title = service.ProvisionalTaskTitle(t.Prompt)
 	}
+	if a.Swarm == nil {
+		if t.AgentID != nil && (*t.AgentID == models.TaskModelAuto || *t.AgentID == models.TaskModelDefault) {
+			t.ModelSelection, t.AgentID = *t.AgentID, nil
+		} else if draft != nil && draft.AgentID == models.TaskModelAuto {
+			t.ModelSelection = models.TaskModelAuto
+		}
+	}
 	if a.Chain != nil {
 		config, err := a.Chain.config(t)
 		if err != nil {
@@ -2140,11 +2147,13 @@ var actUpdateTask = defineAction("task.update", ownTaskRef[updateTaskArgs], func
 		return struct{}{}, statusErr(http.StatusBadRequest, "Task priority must be between 1 and 4")
 	}
 	task.Priority = priority
-	if a.AgentID != "" {
-		agentID := a.AgentID
-		task.AgentID = &agentID
-	} else {
-		task.AgentID = nil
+	switch a.AgentID {
+	case "", models.TaskModelDefault:
+		task.AgentID, task.ModelSelection = nil, models.TaskModelDefault
+	case models.TaskModelAuto:
+		task.AgentID, task.ModelSelection = nil, models.TaskModelAuto
+	default:
+		task.AgentID, task.ModelSelection = &a.AgentID, models.TaskModelExplicit
 	}
 	agentDefID, err := h.resolvePrimaryAgentDefinition(ctx, task.ProjectID, a.AgentDefinitionID)
 	if err != nil {
@@ -3077,9 +3086,7 @@ func (h *Handler) taskThreadComposerActionComponent(ctx context.Context, task *m
 // threads intentionally do not use the Chat page's localStorage persistence
 // (which is keyed by ProjectID), navigating away and back would otherwise
 // re-render the composer from the task's unchanged Task.AgentID and silently
-// revert the visible selection. "auto" and "" are one-off routing choices and
-// are not persisted for ordinary tasks. For swarms they clear the fixed parent
-// assignment; each follow-up resolves its planner model from the message.
+// revert the visible selection. Regular tasks persist Default and Auto separately.
 func (h *Handler) TaskThreadSelectModel(c echo.Context) error {
 	_, err := actThreadModel(h, h.actionCtx(c), threadModelArgs{TaskRef: TaskRef{TaskID: c.Param("taskId")}, AgentID: c.FormValue("agent_id"), Effort: parseEffortForm(c)})
 	if err != nil {
@@ -3120,8 +3127,12 @@ func (h *Handler) persistThreadModel(ctx context.Context, task *models.Task, age
 		if err := h.applyEffort(ctx, task.ID, agent, effort); err != nil {
 			return err
 		}
-		if task.AgentID == nil || *task.AgentID != agent.ID {
-			if updErr := h.taskRepo.UpdateAgentID(ctx, task.ID, agent.ID); updErr != nil {
+		choice := agent.ID
+		if task.SwarmRole == "" && agentID == models.TaskModelDefault {
+			choice = models.TaskModelDefault
+		}
+		if task.ModelChoice() != choice {
+			if updErr := h.taskRepo.UpdateAgentID(ctx, task.ID, choice); updErr != nil {
 				applog.Infof("[handler] TaskThreadSelectModel error persisting selected model task=%s agent=%s: %v", task.ID, agent.ID, updErr)
 				return echo.NewHTTPError(http.StatusInternalServerError, "failed to persist model selection")
 			}
@@ -3400,7 +3411,7 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 			if agentID == "auto" {
 				selection = nil // The resolved model is only for this message.
 			}
-			if err := store.SaveTaskModel(ctx, taskID, selection, *a.Effort.Effort, *a.Effort.Tier, true, nil, a.Previous); err != nil {
+			if err := store.SaveTaskModel(ctx, taskID, selection, *a.Effort.Effort, *a.Effort.Tier, agentID, nil, a.Previous); err != nil {
 				modelSaveFailed = true
 				applog.Infof("[handler] TaskThreadSend failed to recover picker settings for task %s: %v", taskID, err)
 			}
@@ -3412,11 +3423,18 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 	// Each queued/direct execution carries the resolved agent.ID independently.
 	if !managedModelSelection && agentID != "" && agentID != "auto" && h.taskRepo != nil {
 		newAgentID := agent.ID
-		if task.AgentID == nil || *task.AgentID != newAgentID {
+		if agentID == models.TaskModelDefault {
+			newAgentID = models.TaskModelDefault
+		}
+		if task.ModelChoice() != newAgentID {
 			if updErr := h.taskRepo.UpdateAgentID(ctx, taskID, newAgentID); updErr != nil {
 				applog.Infof("[handler] TaskThreadSend error persisting selected model task=%s agent=%s: %v", taskID, newAgentID, updErr)
 			} else {
-				task.AgentID = &newAgentID
+				if newAgentID == models.TaskModelDefault {
+					task.AgentID, task.ModelSelection = nil, models.TaskModelDefault
+				} else {
+					task.AgentID, task.ModelSelection = &newAgentID, models.TaskModelExplicit
+				}
 			}
 		}
 	}
@@ -3685,12 +3703,14 @@ func (h *Handler) getTaskThread(c echo.Context, detail *taskDetailContentData, s
 	}
 	if task.SwarmRole == "" {
 		c.Response().Header().Set("Cache-Control", "no-store")
-		// An unassigned task uses Auto. A settings lookup would resolve the project default instead.
-		if task.AgentID == nil {
-			c.SetRequest(c.Request().WithContext(components.WithTaskSelection(c.Request().Context(), components.TaskModelPreference{AgentID: "auto"})))
-		} else if saved, err := actConversationModel(h, ctx, conversationModelArgs{ProjectID: task.ProjectID, TaskID: taskID}); err == nil && saved.Saved {
-			c.SetRequest(c.Request().WithContext(components.WithTaskSelection(c.Request().Context(), components.TaskModelPreference{AgentID: saved.AgentID, Effort: saved.Effort, Tier: saved.Tier})))
+		choice := task.ModelChoice()
+		selection := components.TaskModelPreference{AgentID: choice}
+		if choice != models.TaskModelAuto {
+			if saved, err := actConversationModel(h, ctx, conversationModelArgs{ProjectID: task.ProjectID, TaskID: taskID, Request: conversationModelRequest{AgentID: choice}}); err == nil && saved.Saved {
+				selection.Effort, selection.Tier = saved.Effort, saved.Tier
+			}
 		}
+		c.SetRequest(c.Request().WithContext(components.WithTaskSelection(c.Request().Context(), selection)))
 	}
 	if detail == nil && c.Get("newTaskThread") == true {
 		detail, err = h.loadTaskDetailContentData(ctx, taskID)
@@ -3781,7 +3801,7 @@ func (h *Handler) taskThreadComponent(ctx context.Context, task *models.Task, ex
 }
 
 func (h *Handler) taskThreadRenderTaskWithEffectiveAgent(ctx context.Context, task *models.Task, agents []models.LLMConfig) *models.Task {
-	if task == nil || task.AgentID != nil {
+	if task == nil || task.AgentID != nil || task.ModelSelection == models.TaskModelAuto {
 		return task
 	}
 	resolvedID := ""

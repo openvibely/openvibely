@@ -539,7 +539,7 @@ func TestTaskModelPreferenceQueuedRecoveryKeepsLaterEdits(t *testing.T) {
 
 type failingTaskModelRecovery struct{ persistence.TaskStore }
 
-func (failingTaskModelRecovery) SaveTaskModel(context.Context, string, *models.LLMConfig, string, string, bool, map[string]string, *models.TaskModelSnapshot) error {
+func (failingTaskModelRecovery) SaveTaskModel(context.Context, string, *models.LLMConfig, string, string, string, map[string]string, *models.TaskModelSnapshot) error {
 	return errors.New("model settings unavailable")
 }
 
@@ -936,7 +936,13 @@ func TestTaskModelPreferenceAutoSendRecovery(t *testing.T) {
 		{"leave newer Auto", nil, first.ID, other.ID, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			task := createTask(t, h, "default", tc.name, func(tk *models.Task) { tk.Status = models.StatusRunning; tk.AgentID = tc.assigned })
+			task := createTask(t, h, "default", tc.name, func(tk *models.Task) {
+				tk.Status = models.StatusRunning
+				tk.AgentID = tc.assigned
+				if tc.assigned == nil {
+					tk.ModelSelection = models.TaskModelAuto
+				}
+			})
 			createExec(t, h, task.ID, first.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning; ex.PromptSent = "active turn" })
 			res := postForm(e, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Check Auto"}, "model_selection_managed": {"1"}, "agent_id": {tc.selection}, "reasoning_effort": {""}, "service_tier": {""}, "previous_agent_id": {tc.previous}})
 			assertCode(t, res, http.StatusOK)
@@ -946,4 +952,131 @@ func TestTaskModelPreferenceAutoSendRecovery(t *testing.T) {
 			require.Equal(t, tc.want, saved.AgentID)
 		})
 	}
+}
+
+func TestTaskModelDefaultOnReopen(t *testing.T) {
+	for _, mode := range []string{"backlog", "scheduled", "active"} {
+		t.Run(mode, func(t *testing.T) {
+			h, e, r := setupTestHandler(t)
+			e.GET("/events/ws", h.LiveWebSocket)
+			createAgent(t, r, func(a *models.LLMConfig) {
+				a.Provider = models.ProviderOpenAI
+				a.Model = "gpt-6.1-sol"
+				a.IsDefault = true
+			})
+			a := createAgent(t, r, func(a *models.LLMConfig) {
+				a.Name = "Project model"
+				a.Provider = models.ProviderOpenAI
+				a.Model = "gpt-6.2-sol"
+				a.IsDefault = false
+			})
+			p := createProject(t, h, "Project default")
+			p.DefaultAgentConfigID = &a.ID
+			require.NoError(t, h.projectRepo.Update(t.Context(), p))
+			form := url.Values{"message": {"Future work"}, "category": {"backlog"}, "agent_id": {"default"}, "reasoning_effort": {"high"}, "service_tier": {"priority"}}
+			if mode == "scheduled" {
+				form.Set("add_schedule", "on")
+				form.Set("run_at", "2035-01-02T09:30")
+				form.Set("repeat_type", "once")
+			}
+			if mode == "active" {
+				form.Set("category", "active")
+			}
+			response := htmxPost(e, "/tasks?project_id="+p.ID+"&from=new&thread=1", form)
+			require.Equal(t, http.StatusOK, response.Code)
+			id := response.Header().Get("X-Created-Task-ID")
+			require.NotEmpty(t, id)
+			task, err := h.taskRepo.GetByID(t.Context(), id)
+			require.NoError(t, err)
+			saved, err := h.taskRepo.TaskModelSettings(t.Context(), id, "")
+			require.NoError(t, err)
+			require.Nil(t, task.AgentID)
+			require.Equal(t, models.TaskModelDefault, task.ModelSelection)
+			require.Equal(t, a.ID, saved.Config.ID)
+			require.Equal(t, "high", saved.Effort)
+			require.Equal(t, "priority", saved.ServiceTier)
+			runTaskModelScenario(t, e, "/tasks/"+id+"?project_id="+p.ID, `
+ const b=document.getElementById('task-thread-form-agent-select');
+ await wait(()=>b?._ovModelState && !b.disabled);
+ await b._ovModelState.ready;
+ const data=new FormData(b.form),fields=['agent_id','reasoning_effort','service_tier'].map(k=>data.get(k));
+ assert(fields[0]==='default' && b.dataset.savedAgent==='default' && fields[1]==='high'&&fields[2]==='priority','reopened='+JSON.stringify(fields));`)
+		})
+	}
+}
+
+func TestTaskModelDefaultFollowsProviderUntilPinned(t *testing.T) {
+	h, e, r := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
+	a := createAgent(t, r, func(m *models.LLMConfig) {
+		m.Provider = models.ProviderOpenAI
+		m.Model = "gpt-6.1-sol"
+		m.IsDefault = true
+	})
+	b := createAgent(t, r, func(m *models.LLMConfig) {
+		m.Provider = models.ProviderOpenAI
+		m.Model = "gpt-6.2-sol"
+		m.Name = "Replacement"
+		m.IsDefault = false
+	})
+	task := createTask(t, h, "default", "Follow default", func(tk *models.Task) { tk.AgentID = &a.ID; tk.Status = models.StatusCompleted })
+	path := "/tasks/" + task.ID + "?project_id=default"
+	setup := `const p=document.getElementById('task-thread-form-agent-select');await wait(()=>p?._ovModelState && !p.disabled);await p._ovModelState.ready;
+ const select=async(value)=>{window._setChatCustomSelectValue(p,value);p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}));await p._ovModelState.pending;};`
+	runTaskModelScenario(t, e, path, setup+`await select('default');assert(p.dataset.savedAgent==='default','pinned the resolved ID');`)
+	ctx := t.Context()
+	check := func(mode, model string) {
+		t.Helper()
+		stored, err := h.taskRepo.GetByID(ctx, task.ID)
+		require.NoError(t, err)
+		require.Equal(t, mode, stored.ModelSelection)
+		saved, err := h.taskRepo.TaskModelSettings(ctx, task.ID, "")
+		require.NoError(t, err)
+		require.Equal(t, model, saved.Config.ID)
+	}
+	check("default", a.ID)
+	require.NoError(t, r.SetDefault(ctx, b.ID))
+	check("default", b.ID)
+	runTaskModelScenario(t, e, path, setup+`assert(p.dataset.currentValue==='default','Default lost');await select('`+b.ID+`');`)
+	require.NoError(t, r.SetDefault(ctx, a.ID))
+	check("explicit", b.ID)
+	runTaskModelScenario(t, e, path, setup+`await select('auto');`)
+	require.NoError(t, r.SetDefault(ctx, b.ID))
+	check("auto", "")
+}
+
+func TestTaskModelDefaultRecoveryAndQueuedSend(t *testing.T) {
+	h, e, r := setupTestHandler(t)
+	a := createAgent(t, r, func(m *models.LLMConfig) {
+		m.Provider = models.ProviderOpenAI
+		m.Model = "gpt-6.1-sol"
+		m.IsDefault = true
+	})
+	b := createAgent(t, r, func(m *models.LLMConfig) {
+		m.Provider = models.ProviderOpenAI
+		m.Model = "gpt-6.2-sol"
+		m.Name = "Replacement"
+		m.IsDefault = false
+	})
+	ctx := t.Context()
+	task := createTask(t, h, "default", "Recovery to Default", func(tk *models.Task) { tk.AgentID = &a.ID; tk.Status = models.StatusRunning })
+	createExec(t, h, task.ID, a.ID, func(ex *models.Execution) { ex.Status = models.ExecRunning; ex.PromptSent = "active turn" })
+	send := func(previous string) {
+		t.Helper()
+		res := postForm(e, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Use default"}, "model_selection_managed": {"1"}, "agent_id": {"default"}, "reasoning_effort": {"high"}, "service_tier": {"priority"}, "previous_agent_id": {previous}})
+		assertCode(t, res, http.StatusOK)
+		require.Empty(t, res.Header().Get("X-Task-Model-Save-Failed"))
+	}
+	send(a.ID)
+	stored, err := h.taskRepo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Nil(t, stored.AgentID)
+	require.Equal(t, models.TaskModelDefault, stored.ModelSelection)
+	require.NoError(t, r.SetDefault(ctx, b.ID))
+	send("")
+	queued, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
+	require.NoError(t, err)
+	require.Len(t, queued, 2)
+	require.Equal(t, a.ID, queued[0].AgentConfigID)
+	require.Equal(t, b.ID, queued[1].AgentConfigID)
 }

@@ -1,10 +1,13 @@
 package service
 
 import (
+	"context"
+	"fmt"
 	"strings"
 
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 // ComplexityLevel represents the assessed complexity of a task.
@@ -384,4 +387,35 @@ func countSteps(text string) int {
 		}
 	}
 	return count
+}
+
+// AutoModelID uses the same routing for composer messages and deferred tasks.
+func AutoModelID(ctx context.Context, repo persistence.LLMConfigStore, message string, hasImages bool) (string, error) {
+	var agents []models.LLMConfig
+	var err error
+	if hasImages {
+		agents, err = repo.ListVisionSelectionOptions(ctx)
+	} else {
+		agents, err = repo.ListChatSelectionOptions(ctx)
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to list agents for auto-selection: %w", err)
+	}
+	if len(agents) == 0 {
+		return "", fmt.Errorf("no agents configured - please add at least one agent/model in settings")
+	}
+	agents = SupportedSelectionConfigs(agents)
+	if len(agents) == 0 {
+		return "", fmt.Errorf("no supported models configured; select a supported model in Models")
+	}
+
+	selectedID := agents[0].ID
+	complexity := AnalyzeComplexity(message)
+	if result := SelectLLMWithVision(complexity, agents, hasImages); result != nil && result.LLMConfig != nil {
+		selectedID = result.LLMConfig.ID
+	} else if hasImages {
+		applog.Infof("[handler] autoSelectAgent has images but no vision-capable agents, falling back to first available")
+	}
+
+	return selectedID, nil
 }
