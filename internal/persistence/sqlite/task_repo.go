@@ -15,6 +15,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/persistence/sqlite/internal/modeldefaults"
 )
 
 // TaskExecutionHistoryCutoff is the run admission watermark used to reject a
@@ -1003,9 +1004,8 @@ func (r *TaskRepo) createWithID(ctx context.Context, exec sqlExecutor, t *models
 	}
 	// Resolve once, including for scheduled tasks and non-composer callers.
 	if t.AgentID == nil && t.ModelSelection != models.TaskModelAuto && t.SwarmRole == "" && t.Category != models.CategoryChat && t.Category != models.CategoryPageChat {
-		if err := exec.QueryRowContext(ctx, `SELECT COALESCE(
-			(SELECT default_agent_config_id FROM projects WHERE id=?),
-			(SELECT id FROM agent_configs WHERE is_default=1 OR (discovery_visible=1 AND model!='pending-discovery') ORDER BY is_default DESC, name, id LIMIT 1))`, t.ProjectID).Scan(&t.AgentID); err != nil {
+		t.AgentID, err = modeldefaults.ForTask(ctx, exec, t.ProjectID)
+		if err != nil {
 			return fmt.Errorf("resolve initial task model: %w", err)
 		}
 	}
