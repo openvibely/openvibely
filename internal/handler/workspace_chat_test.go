@@ -105,6 +105,19 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 		t.Fatal("queued lifecycle event was not published to its owner")
 	}
 
+	_, err = actInputMutation(h, bobCtx, inputMutationArgs{InputID: queued.ID, Op: "edit", Content: "Bob revised"})
+	require.NoError(t, err)
+	select {
+	case event := <-sub:
+		require.Equal(t, events.ChatThreadInputEdited, event.Type)
+		require.Equal(t, queued.ID, event.PendingInputID)
+		require.Equal(t, "Bob revised", event.Message)
+		require.True(t, h.liveEventVisible(bobCtx, nil, liveFrame{Data: event}))
+		require.False(t, h.liveEventVisible(aliceCtx, nil, liveFrame{Data: event}))
+	case <-time.After(time.Second):
+		t.Fatal("missing private chat edit notification")
+	}
+
 	pending, err := h.threadInputRepo.ListPendingForChat(aliceCtx, models.AllProjectsID)
 	require.NoError(t, err)
 	require.Empty(t, pending)
@@ -154,6 +167,14 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 	require.False(t, h.liveEventVisible(aliceCtx, nil, liveFrame{Data: events.ChatEvent{ProjectID: models.AllProjectsID}}))
 	response = orgRequest(app, http.MethodDelete, "/chat/history?project_id="+models.AllProjectsID, nil, aliceCookie)
 	require.Equal(t, 200, response.Code, response.Body.String())
+	select {
+	case event := <-sub:
+		require.Equal(t, events.ChatHistoryCleared, event.Type)
+		require.True(t, h.liveEventVisible(aliceCtx, nil, liveFrame{Data: event}))
+		require.False(t, h.liveEventVisible(bobCtx, nil, liveFrame{Data: event}))
+	case <-time.After(time.Second):
+		t.Fatal("missing private chat clear notification")
+	}
 	history, err = h.execRepo.ListChatHistory(ctx, models.AllProjectsID, 10)
 	require.NoError(t, err)
 	require.Len(t, history, 4)
@@ -165,4 +186,19 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 	require.Len(t, pending, 1, "clearing Alice must not cancel Bob's pending message")
 	require.Equal(t, remaining.ID, pending[0].ID)
 
+	direct, err := actChatSteer(h, bobCtx, chatSteerArgs{ProjectID: models.AllProjectsID, ExpectedTurnID: run.ID, Message: "direct steer"})
+	require.NoError(t, err)
+	converted, err := actQueuedChatSteer(h, bobCtx, queuedSteerArgs{InputID: remaining.ID, ExpectedTurnID: run.ID})
+	require.NoError(t, err)
+	for _, id := range []string{direct.ID, converted.ID} {
+		select {
+		case ev := <-sub:
+			require.Equal(t, events.ChatTurnSteered, ev.Type)
+			require.Equal(t, id, ev.PendingInputID)
+			require.True(t, h.liveEventVisible(bobCtx, nil, liveFrame{Data: ev}))
+			require.False(t, h.liveEventVisible(aliceCtx, nil, liveFrame{Data: ev}))
+		case <-time.After(time.Second):
+			t.Fatal("missing personal steering event for " + id)
+		}
+	}
 }

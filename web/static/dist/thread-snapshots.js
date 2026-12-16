@@ -335,6 +335,11 @@
         } catch (_) { /* Reconcile on the next tick or reconnect. */ }
         finally { clearTimeout(deadline); if (discovery === controller) discovery = null; }
     }
+    function clearChat(project) {
+        const key = threadKey(project, 'chat');
+        pages.forEach((page, id) => { if (page.threadKey === key) pages.delete(id); });
+        runs.forEach(run => { if (group(run) === key) discard(run); });
+    }
     function clear() {
         // Ignore late responses as well as aborting fetch: a response body may
         // already be buffered, and a new discovery may start before it settles.
@@ -347,7 +352,7 @@
         clearTimeout(sweepTimer); sweepTimer = null;
     }
     window.openVibelyThreadCache = {pages, runs, prompts, execution, sweep, discover, threadKey,
-        source: key => runs.get(key), suppressReplay, clear};
+        source: key => runs.get(key), suppressReplay, clearChat, clear};
     document.addEventListener('htmx:afterSwap', scheduleSweep);
     document.addEventListener('htmx:historyRestore', scheduleSweep);
     window.addEventListener('live-transport-connected', discover);

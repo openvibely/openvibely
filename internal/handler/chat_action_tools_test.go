@@ -2999,6 +2999,10 @@ func TestCreateAgentRuntimeTool_WebAPICreatesProjectScopedAgentAndMaterializes(t
 
 	for _, surface := range []chatcontrol.Surface{chatcontrol.SurfaceWeb, chatcontrol.SurfaceAPI} {
 		t.Run(string(surface), func(t *testing.T) {
+			h.broadcaster = events.NewBroadcaster()
+			sub, subErr := h.broadcaster.SubscribeProject(project.ID)
+			require.NoError(t, subErr)
+			defer h.broadcaster.Unsubscribe(sub)
 			name := "Accessibility Runtime Reviewer " + string(surface)
 			handler := h.chatActionHandlers(streamingResponseParams{ProjectID: project.ID}, nil, models.ChatModeOrchestrate, surface)["create_agent"]
 			require.NotNil(t, handler)
@@ -3006,6 +3010,8 @@ func TestCreateAgentRuntimeTool_WebAPICreatesProjectScopedAgentAndMaterializes(t
 			out, err := handler(ctx, json.RawMessage(fmt.Sprintf(`{"name":%q,"description":"Reviews docs and UI accessibility.","system_prompt":"Review accessibility evidence with concise recommendations.","model":"Runtime Agent Model","tools":["Read","Grep"],"scoped_files":[{"directory":"docs","permissions":["read"]}],"scope":"project"}`, name)))
 			require.NoError(t, err, out)
 			require.Contains(t, out, `"ok":true`)
+			require.Len(t, sub, 1)
+			require.Equal(t, events.AgentsChanged, (<-sub).Type)
 
 			stored, err := agentRepo.GetUniqueSelectableByName(ctx, name)
 			require.NoError(t, err)
@@ -3028,6 +3034,8 @@ func TestCreateAgentRuntimeTool_WebAPICreatesProjectScopedAgentAndMaterializes(t
 			out, err = updateHandler(ctx, json.RawMessage(fmt.Sprintf(`{"agent_id":%q,"system_prompt":"Tightened prompt.","model":"inherit","tools":["Read"],"selectable_as_primary":false}`, stored.ID)))
 			require.NoError(t, err, out)
 			require.Contains(t, out, `"ok":true`)
+			require.Len(t, sub, 1)
+			require.Equal(t, events.AgentsChanged, (<-sub).Type)
 
 			updated, err := agentRepo.GetByID(ctx, stored.ID)
 			require.NoError(t, err)

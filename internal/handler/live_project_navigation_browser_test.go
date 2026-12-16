@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os/exec"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/openvibely/openvibely/web/templates/pages"
@@ -407,6 +409,11 @@ func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {
 
 func runLiveBoardBrowser(t *testing.T, chrome string, app http.Handler, projectID, runner string) {
 	t.Helper()
+	runLiveProjectBrowser(t, chrome, app, "/tasks", projectID, runner)
+}
+
+func runLiveProjectBrowser(t *testing.T, chrome string, app http.Handler, path, projectID, runner string) {
+	t.Helper()
 	result := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -417,7 +424,7 @@ func runLiveBoardBrowser(t *testing.T, chrome string, app http.Handler, projectI
 			result <- string(body)
 			return
 		}
-		if r.URL.Path != "/tasks" || r.Header.Get("HX-Request") == "true" {
+		if r.URL.Path != path || r.Header.Get("HX-Request") == "true" {
 			app.ServeHTTP(w, signedIn(r))
 			return
 		}
@@ -430,7 +437,7 @@ func runLiveBoardBrowser(t *testing.T, chrome string, app http.Handler, projectI
 		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
 	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+"/tasks?project_id="+projectID)
+	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+path+"?project_id="+projectID)
 	require.NoError(t, startHandlerBrowserProcess(t, cmd))
 	defer stopHandlerBrowserProcess(t, cmd)
 	select {
@@ -439,4 +446,500 @@ func runLiveBoardBrowser(t *testing.T, chrome string, app http.Handler, projectI
 	case <-time.After(45 * time.Second):
 		t.Fatal("browser timed out")
 	}
+}
+
+// Hold the originating browser's save response until a newer change has
+// arrived over the live feed. Other clients' writes pass through normally.
+func delayLiveSave(app http.Handler) http.Handler {
+	release := make(chan int)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/release-save" {
+			select {
+			case status := <-release:
+				fmt.Fprint(w, status)
+			case <-time.After(5 * time.Second):
+				http.Error(w, "missing live save", 500)
+			}
+			return
+		}
+		if r.Header.Get("X-OpenVibely-Live-Save") == "" {
+			app.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, r)
+		if rec.Code < 400 {
+			select {
+			case release <- rec.Code:
+			case <-r.Context().Done():
+				return
+			case <-time.After(10 * time.Second):
+				http.Error(w, "save was never released", 500)
+				return
+			}
+		}
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		if rec.Body.Len() > 0 {
+			_, _ = w.Write(rec.Body.Bytes())
+		}
+	})
+}
+
+const releaseLiveSave = `
+ const releaseSave=async()=>{
+   const status=await (await fetch('/release-save')).text();
+   if(status!=='204')throw Error('expected live save acknowledgment, got '+status);
+ };
+`
+
+func liveChatWithPendingEdits(t *testing.T) (string, *TestContext, *models.Execution, *models.ThreadInput, *models.ThreadInput) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	tc := testContextFromHandler(t, env, stores)
+	tc.handler.SetChatBroadcaster(events.NewChatBroadcaster())
+	tc.handler.SetExecutionStreamHub(events.NewExecutionStreamHub())
+	first := createChatStreamExecution(t, tc, models.ExecCompleted, models.StatusCompleted, "visible-reply", "")
+	active := createRunningChatStreamExecution(t, tc, "partial")
+	queued := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", RunExecutionID: active.ID, AgentConfigID: active.AgentConfigID, InputMode: models.ThreadInputModeQueued, InputStatus: models.ThreadInputPending, Content: "queued follow-up"}
+	require.NoError(t, tc.handler.threadInputRepo.CreateQueued(t.Context(), queued))
+	steering := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", RunExecutionID: active.ID, AgentConfigID: active.AgentConfigID, InputMode: models.ThreadInputModeSteering, InputStatus: models.ThreadInputPending, TurnID: active.ID, ExpectedTurnID: active.ID, Content: "pending steering"}
+	require.NoError(t, tc.handler.threadInputRepo.CreateSteeringForActiveExecution(t.Context(), steering, active.ID))
+	return chrome, tc, first, queued, steering
+}
+
+func TestLiveWebSocketBrowserChatSteering(t *testing.T) {
+	chrome, tc, _, queued, _ := liveChatWithPendingEdits(t)
+	runner := `<script>window.addEventListener('load',async()=>{` + releaseLiveSave + `
+ const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
+ const find=s=>document.querySelector(s), codes=[];let result='pass';
+ try{
+  const row='#thread-input-` + queued.ID + `';
+  await wait(()=>window._sidebarSSE?.taskQueue && find(row) && find("#chat-form")._captureChatSubmission && find("#chat-form-primary-action")?.dataset.activeTurnId);
+  document.body.addEventListener('htmx:beforeRequest',e=>{const xhr=e.detail.xhr;if(e.detail.requestConfig.path.includes('/steer')) xhr.addEventListener('loadend',()=>codes.push(xhr.status))});
+  // The composer ignores submit shortcuts while destination setup is pending.
+  const form=find('#chat-form');
+  await wait(()=>!['destinationOffline','destinationCatalogPending','destinationModelsPending','destinationAttachmentsPending'].some(key=>form.dataset[key]==='true'));
+  const input=find('#chat-form textarea[name=message]');
+  input.focus();input.value='direct steer';input.dispatchEvent(new Event('input',{bubbles:true}));
+  input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,metaKey:true,bubbles:true,cancelable:true}));
+  await wait(()=>find('#pending-thread-inputs').textContent.includes('direct steer'));
+  await releaseSave();await wait(()=>codes.length===1 && input.value==='');
+  find(row+' [hx-post*="/steer"]').click();
+  await wait(()=>find(row)?.dataset.inputMode==='steering');
+  await releaseSave();await wait(()=>codes.length===2);
+  if(codes.join()!=='204,204')throw Error('steering responses '+codes);
+  if(document.querySelectorAll('#pending-thread-inputs [data-input-mode=steering]').length!==3)throw Error('unexpected steering row count');
+ }catch(e){result=String(e)+' codes='+codes}
+ await fetch('/browser-result',{method:'POST',body:result});
+ });</script>`
+	runLiveProjectBrowser(t, chrome, delayLiveSave(tc.echo), "/chat", "default", runner)
+}
+
+func TestLiveWebSocketBrowserChatSaveOverlap(t *testing.T) {
+	chrome, tc, _, queued, steering := liveChatWithPendingEdits(t)
+	tc.echo.POST("/later", func(c echo.Context) error {
+		ctx := c.Request().Context()
+		task := &models.Task{ProjectID: "default", Title: "Later", Category: models.CategoryChat, Status: models.StatusRunning, Prompt: "stream"}
+		if err := tc.taskRepo.Create(ctx, task); err != nil {
+			return err
+		}
+		x := &models.Execution{TaskID: task.ID, AgentConfigID: queued.AgentConfigID, Status: models.ExecRunning, PromptSent: "stream"}
+		if err := tc.execRepo.Create(ctx, x); err != nil {
+			return err
+		}
+		tc.handler.publishChatEvent(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: "default", TaskID: x.TaskID, ExecID: x.ID, Message: "stream", Source: "web"})
+		return c.String(200, x.ID)
+	})
+	runner := `<script>window.addEventListener('load',async()=>{` + releaseLiveSave + `
+ const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
+ const find=s=>document.querySelector(s);let result='pass';
+ try{
+  await wait(()=>window._sidebarSSE?.taskQueue && find('#pending-thread-inputs')?.textContent.includes('queued follow-up'));
+  for(const id of ['` + queued.ID + `','` + steering.ID + `']){
+   const preview=()=>document.getElementById('thread-input-'+id)?.querySelector('[data-pending-input-content]');
+   await window.editPendingThreadInput(preview());await wait(()=>find('#pending-input-editor textarea'));
+   find('#pending-input-editor textarea').value='FirstEdit';
+   find('#pending-input-editor [type=submit]').click();
+   await wait(()=>preview()?.textContent==='FirstEdit');
+   const post=async(action,body)=>{
+    const response=await fetch('/thread-inputs/'+id+'/'+action+'?project_id=default',{method:'POST',body:new URLSearchParams({...body,edit_token:'seconduser'})});
+    if(!response.ok)throw Error(action+' '+response.status);
+   };
+   await post('edit-hold',{});
+   await post('edit',{content:'SecondEdit',resume:'true'});
+   await wait(()=>preview()?.textContent==='SecondEdit');
+   await releaseSave();await wait(()=>!find('#pending-input-editor'));
+   if(preview()?.textContent!=='SecondEdit')throw Error('late response reverted '+id);
+  }
+  const done=new Promise(resolve=>find('[hx-delete^="/chat/history"]').addEventListener('htmx:afterRequest',resolve,{once:true}));
+  find('[hx-delete^="/chat/history"]').click();
+  await wait(()=>find('#clear_chat_confirm_modal').open);
+  find('#clear_chat_confirm_modal').close('confirm');
+  await wait(()=>find('#chat-messages [data-chat-empty-state]'));
+  const id=await(await fetch('/later',{method:'POST'})).text();
+  const visible=()=>!!find('[data-exec-id="'+id+'"]')||!!document.getElementById('chat-execution-'+id);
+  await wait(visible);await releaseSave();await done;
+  if(!visible())throw Error('late clear removed new message');
+ }catch(e){result=String(e)}
+ await fetch('/browser-result',{method:'POST',body:result});
+ });</script>`
+	runLiveProjectBrowser(t, chrome, delayLiveSave(tc.echo), "/chat", "default", runner)
+}
+
+func TestLiveWebSocketBrowserClearChatAcrossTabs(t *testing.T) {
+	chrome, tc, first, queued, steering := liveChatWithPendingEdits(t)
+	out := make(chan string, 1)
+	ready := make(chan struct{}, 1)
+	script := `<script>window.addEventListener('load',async()=>{
+ const check=(value,msg)=>{if(!value)throw Error(msg)};
+ const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
+ const reply=()=>document.getElementById('chat-execution-` + first.ID + `');
+ const queue=()=>document.getElementById('pending-thread-inputs');
+ let result='pass';
+ try {
+  await wait(()=>window._sidebarSSE?.taskQueue && reply() && queue()?.textContent.includes('queued follow-up'));
+  const draft=document.getElementById('message-input');
+  const session=document.querySelector('#chat-form [name=attachment_session_id]');
+  draft.value='unsent';draft.dispatchEvent(new Event('input',{bubbles:true}));
+  session.value='pending-upload';
+  window.dispatchEvent(new CustomEvent('sse-chat-live-event',{detail:{type:'chat_history_cleared',project_id:'other'}}));
+  check(reply(),'other project cleared this chat');
+  const preview=id=>document.getElementById('thread-input-'+id)?.querySelector('[data-pending-input-content]');
+  const queued=preview('` + queued.ID + `'), steering=preview('` + steering.ID + `');
+  check(queued && steering,'missing pending rows');
+  await fetch('/ready');
+  await wait(()=>queued.textContent==='revised queue' && steering.textContent==='revised steering');
+  check(queued.isConnected && steering.isConnected,'pending rows replaced');
+  check(queued.dataset.pendingInputOriginal==='revised queue' && steering.dataset.pendingInputOriginal==='revised steering','stale editor text');
+  await fetch('/ready');
+  await wait(()=>document.querySelector('#chat-messages [data-chat-empty-state]'));
+  check(!reply()&&!queue()?.children.length,'stale messages');
+  check(document.querySelector('#chat-form-primary-action .chat-send-button'),'missing Send');
+  check(draft.isConnected&&draft.value==='unsent','draft lost');
+  check(session.isConnected&&session.value==='pending-upload','attachment session lost');
+ } catch(e){result=String(e)}
+ await fetch('/result?value='+encodeURIComponent(result));
+});</script></body>`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/ready":
+			ready <- struct{}{}
+			w.WriteHeader(204)
+		case "/result":
+			out <- r.URL.Query().Get("value")
+			w.WriteHeader(204)
+		case "/chat":
+			rec := httptest.NewRecorder()
+			tc.echo.ServeHTTP(rec, r)
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, strings.Replace(rec.Body.String(), "</body>", script, 1))
+		default:
+			tc.echo.ServeHTTP(w, r)
+		}
+	}))
+	defer server.Close()
+	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--user-data-dir="+t.TempDir(), server.URL+"/chat?project_id=default")
+	require.NoError(t, startHandlerBrowserProcess(t, cmd))
+	defer stopHandlerBrowserProcess(t, cmd)
+	select {
+	case <-ready:
+	case res := <-out:
+		t.Fatal(res)
+	case <-time.After(10 * time.Second):
+		t.Fatal("startup timeout")
+	}
+	for id, content := range map[string]string{queued.ID: "revised queue", steering.ID: "revised steering"} {
+		rec := htmxPost(tc.echo, "/thread-inputs/"+id+"/edit", url.Values{"content": {content}, "resume": {"true"}})
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	}
+	select {
+	case <-ready:
+	case res := <-out:
+		t.Fatal(res)
+	case <-time.After(8 * time.Second):
+		t.Fatal("pending edits did not arrive")
+	}
+	rec := htmxDelete(tc.echo, "/chat/history?project_id=default")
+	require.Equal(t, 200, rec.Code)
+	require.NotContains(t, rec.Body.String(), "visible-reply")
+	select {
+	case res := <-out:
+		require.Equal(t, "pass", res)
+	case <-time.After(8 * time.Second):
+		t.Fatal("no browser result")
+	}
+}
+
+func TestLiveWebSocketBrowserInspectorRemoteEdits(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	task := createTask(t, env.Handler, "default", "Remote inspector edits", func(tk *models.Task) { tk.Category = models.CategoryBacklog })
+	path := "/tasks/" + task.ID
+	// Use a separate HTTP client so the browser only sees the task feed.
+	env.Echo.POST("/remote-edit", func(c echo.Context) error {
+		rec := htmxPatch(env.Echo, path+"/details/property?project_id=default", url.Values{"field": {c.FormValue("field")}, "value": {c.FormValue("value")}})
+		return c.NoContent(rec.Code)
+	})
+	runner := `<script>window.addEventListener('load',async()=>{
+ const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
+ const edit=async(field,value)=>{if(!(await fetch('/remote-edit',{method:'POST',body:new URLSearchParams({field,value})})).ok)throw Error('failed '+field)};
+ const prompt=document.querySelector('#task-prompt-panel button');
+ const dialog=document.getElementById('task-detail-text-editor'), text=dialog.querySelector('textarea');
+ let result='pass';
+ try {
+  await wait(()=>window._sidebarSSE?.taskQueue);
+  prompt.click(); text.value='unsaved draft';
+  await edit('prompt','Remote prompt');
+  await wait(()=>prompt.dataset.value==='Remote prompt');
+  if(!dialog.open||text.value!=='unsaved draft')throw Error('lost draft');
+  dialog.close(); prompt.click();
+  await wait(()=>dialog.open&&text.value==='Remote prompt'); dialog.close();
+  for(const field of ['auto_merge','auto_merge_on_goal_achieved']){
+   const toggle=document.querySelector('[data-auto-merge-toggle][name='+field+']');
+   for(const value of [true,false]){await edit(field,value);await wait(()=>toggle.checked===value)}
+  }
+  const prefix='🙂'.repeat(300);
+  for(const suffix of ['first','second']){
+   await edit('prompt',prefix+suffix);
+   await wait(()=>window.openVibelyTasks.tasks.get(document.getElementById('task-detail-content').dataset.taskId)?.prompt===prefix);
+   prompt.click(); await wait(()=>dialog.open&&text.value===prefix+suffix); dialog.close();
+  }
+ }catch(e){result=String(e)}
+ await fetch('/browser-result',{method:'POST',body:result});
+});</script>`
+	runLiveProjectBrowser(t, chrome, env.Echo, path, task.ProjectID, runner)
+}
+
+func TestLiveWebSocketBrowserTaskPanels(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b, taskGoals: true})
+	task := createTask(t, env.Handler, "default", "Live task panels", func(tk *models.Task) { tk.Category = models.CategoryBacklog })
+	app := env.Echo
+	path := "/tasks/" + task.ID
+	query := "?project_id=default&from=task-panel"
+	// Simulate the other computer. Only return the status to the viewing browser.
+	app.POST("/other/:action", func(c echo.Context) error {
+		var rec *httptest.ResponseRecorder
+		switch c.Param("action") {
+		case "goal":
+			rec = htmxPost(app, path+"/goal"+query, url.Values{"goal": {"Verify all tests"}})
+		case "pause", "clear":
+			rec = htmxPost(app, path+"/goal/"+c.Param("action")+query, nil)
+		case "tool-enable", "tool-disable":
+			chain := &models.ChainConfiguration{Enabled: c.Param("action") == "tool-enable", Trigger: "on_completion", ChildTitle: "Tool child"}
+			summary := service.ExecuteTaskEdits(c.Request().Context(), []service.TaskEditRequest{{ID: task.ID, Chain: chain}}, task.ProjectID, env.Handler.taskSvc, nil, "")
+			if !strings.Contains(summary, "[TASK_EDITED:"+task.ID+"]") {
+				return c.NoContent(500)
+			}
+			return c.NoContent(200)
+		case "chain", "disable":
+			rec = htmxPut(app, path+"/chain"+query, url.Values{"chain_enabled": {fmt.Sprint(c.Param("action") == "chain")}, "chain_trigger": {"on_completion"}, "chain_child_category": {"backlog"}})
+		case "schedule":
+			rec = htmxPost(app, path+"/schedule"+query, url.Values{"run_at": {futureScheduleFormTime().Format("2006-01-02T15:04")}, "repeat_type": {"weekly"}, "repeat_interval": {"1"}})
+		case "toggle", "delete":
+			rows, err := env.ScheduleRepo.ListByTask(c.Request().Context(), task.ID)
+			if err != nil || len(rows) != 1 {
+				return c.NoContent(500)
+			}
+			endpoint := "/schedules/" + rows[0].ID
+			if c.Param("action") == "toggle" {
+				rec = htmxPost(app, endpoint+"/toggle"+query, nil)
+			} else {
+				rec = htmxDelete(app, endpoint+query)
+			}
+		default:
+			return c.NoContent(404)
+		}
+		return c.NoContent(rec.Code)
+	})
+	runner := `<script>window.addEventListener('load',async()=>{
+ const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
+ const edit=async action=>{if(!(await fetch('/other/'+action,{method:'POST'})).ok)throw Error('failed '+action)};
+ const find=s=>document.querySelector(s), goal=()=>find('#task-goal-panel button'),chain=()=>find('[data-chain-toggle]'),schedule=()=>find('#task-schedule-panel [aria-label="Schedule enabled"]');
+ let result='pass';
+ try {
+  await wait(()=>window._sidebarSSE?.taskQueue);
+  ` + releaseLiveSave + `
+  goal().click();const first=find('#task-detail-text-editor');
+  const invalid='x'.repeat(2001);
+  first.querySelector('textarea').value=invalid;first.querySelector('[type=submit]').click();
+  await wait(()=>first.querySelector('[data-editor-error]').textContent);
+  if(!first.open||first.querySelector('textarea').value!==invalid)throw Error('rejection lost goal draft');
+  first.querySelector('textarea').value='First goal';first.querySelector('[type=submit]').click();
+  await wait(()=>goal().dataset.value==='First goal');
+  await edit('goal'); await wait(()=>goal().dataset.value==='Verify all tests');
+  await releaseSave();await wait(()=>!first.open);
+  if(goal().dataset.value!=='Verify all tests')throw Error('late save reverted goal');
+  goal().click();const dialog=find('#task-detail-text-editor'),text=dialog.querySelector('textarea');text.value='draft';
+  await edit('pause');await wait(()=>goal().dataset.goalStatus==='paused');
+  if(!dialog.open||text.value!=='draft')throw Error('lost draft');dialog.close();
+  await edit('clear');await wait(()=>goal().dataset.value==='');
+  await edit('chain');await wait(()=>chain().checked);
+  find('[data-chain-card] [data-chain-open]').click();const editor=find('#task-chain-editor');
+  if(!editor.open)throw Error('inactive follow-up editor');
+  await edit('disable');await edit('schedule');await wait(()=>schedule()?.checked);
+  if(!editor.open||!editor.isConnected)throw Error('lost follow-up editor');editor.close();
+  await wait(()=>!chain().checked);
+  await edit('tool-enable');await wait(()=>chain().checked);
+  await edit('tool-disable');await wait(()=>!chain().checked);
+  // Simulate stale controls left by a disconnect, with no new change event.
+  goal().dataset.value='outdated';chain().checked=true;schedule().checked=false;
+  window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));
+  await wait(()=>goal().dataset.value===''&&!chain().checked&&schedule()?.checked);
+  await edit('toggle');await wait(()=>schedule()?.checked===false);
+  await edit('delete');await wait(()=>!schedule()&&find('#task-schedule-panel [data-schedule-empty]'));
+ }catch(e){result=String(e)}
+ await fetch('/browser-result',{method:'POST',body:result});
+});</script>`
+	runLiveProjectBrowser(t, chrome, delayLiveSave(app), path, task.ProjectID, runner)
+}
+
+func TestLiveWebSocketBrowserReviewComments(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	h, app, repo, exec, _, id := setupReviewHandler(t)
+	ctx := context.Background()
+	task, err := h.taskRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	path := "/tasks/" + id
+	query := "?project_id=" + task.ProjectID
+	ex := &models.Execution{TaskID: id, Status: models.ExecCompleted}
+	require.NoError(t, exec.Create(ctx, ex))
+	require.NoError(t, exec.UpdateDiffOutput(ctx, ex.ID, "diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n@@ -1 +1,2 @@\n-old\n+new\n+more\n"))
+	comment := &models.ReviewComment{TaskID: id, FilePath: "main.go", LineNumber: 1, LineType: "new", CommentText: "PriorText", ReviewedBy: "user"}
+	require.NoError(t, repo.Create(ctx, comment))
+	// Only the other client receives the mutation response HTML.
+	app.POST("/other/:op", func(c echo.Context) error {
+		var rec *httptest.ResponseRecorder
+		switch c.Param("op") {
+		case "add":
+			rec = htmxPost(app, path+"/reviews"+query, url.Values{"file_path": {"main.go"}, "line_number": {"2"}, "line_type": {"new"}, "comment_text": {"AddedText"}})
+		case "edit", "again":
+			rec = htmxPatch(app, "/reviews/"+comment.ID+query, url.Values{"comment_text": {"RevisedText" + c.Param("op")}})
+		case "delete":
+			rec = htmxDelete(app, "/reviews/"+comment.ID+query)
+		default:
+			return c.NoContent(404)
+		}
+		return c.NoContent(rec.Code)
+	})
+	runner := `<script>window.addEventListener('load',async()=>{
+ const pause=ms=>new Promise(r=>setTimeout(r,ms));
+ const wait=async f=>{for(let i=0;i<100;i++){if(f())return;await pause(50)}throw Error('timeout '+f)};
+ const find=s=>document.querySelector(s), view=()=>find('#diff-viewer')?.innerText||'';
+ const count=n=>find('[data-change-comments]')?.textContent.startsWith(n+' ')&&find('[data-review-comment-count]')?.textContent===String(n);
+ const change=async k=>{let r=await fetch('/other/'+k,{method:'POST'});if(!r.ok)throw Error(k+r.status)};
+ let result='pass';
+ try {
+  await wait(()=>window._sidebarSSE?.taskQueue&&find('[data-change-comments]')?.textContent.includes('1 comment'));
+  find('[data-review-changes]').click();
+  await wait(()=>view().includes('PriorText'));
+  await change('edit');await wait(()=>view().includes('RevisedText')&&!view().includes('PriorText'));
+  find('#diff-viewer .review-comment-text').click();
+  const first=find('.review-comment-textarea');first.value='draft';
+  await change('again');await wait(()=>first.closest('tr')?.dataset.originalText==='RevisedTextagain');
+  if(first.value!=='draft')throw Error('edit overwritten');
+  find('.review-cancel-btn').click();await wait(()=>view().includes('RevisedTextagain'));
+  find('#diff-viewer .review-comment-text').click();
+  const draft=find('.review-comment-textarea');draft.value='unsaved draft';
+  await change('add');await wait(()=>count(2)&&view().includes('AddedText'));
+  await change('delete');await wait(()=>count(1));
+  if(!draft.isConnected||draft.value!=='unsaved draft')throw Error('lost draft');
+  find('.review-cancel-btn').click();
+  if(view().includes('RevisedText')||!view().includes('AddedText'))throw Error('cancel restored a deleted comment');
+ }catch(e){result=String(e)+' '+view().slice(0,300)}
+ await fetch('/browser-result',{method:'POST',body:result});
+});</script>`
+	runLiveProjectBrowser(t, chrome, app, path, task.ProjectID, runner)
+}
+
+func TestLiveWebSocketBrowserAgentChanges(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	t.Setenv("HOME", t.TempDir())
+	b := events.NewBroadcaster()
+	s := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, s.Stores, testHandlerOptions{broadcaster: b})
+	env.Handler.SetAgentRepo(s.Agents)
+	runner := `<script>window.addEventListener('load',async()=>{
+ let result='pass';
+ const wait=async (label, predicate)=>{
+   for(let i=0;i<120;i++) { if(predicate())return; await new Promise(r=>setTimeout(r,50)); }
+   throw Error('timeout waiting for '+label);
+ };
+ const card=()=>document.querySelector('#agents-card-list [data-agent-name="LiveAmber"][data-agent-description]');
+ // Submit without applying the response, as if another browser made the change.
+ const mutate=async(method,path,description)=>{
+   const body=new URLSearchParams({name:'LiveAmber',description,model:'inherit',system_prompt:'Test',tools_json:'["Read"]',plugins_json:'[]',skills_json:'[]',mcp_servers_json:'[]'});
+   const response=await fetch('/agents'+path+'?project_id=default',{method,headers:{'HX-Request':'true'},body});
+   if(!response.ok)throw Error(method+' '+response.status+' '+(await response.text()).slice(0,180));
+ };
+ try{
+   await wait('live connection',()=>window._sidebarSSE?.taskQueue);
+   const modal=document.getElementById('agent_modal'), draft=document.getElementById('agent_description');
+   ` + releaseLiveSave + `
+   openNewAgentModal();
+   document.getElementById('agent_name').value='FirstAgent';
+   document.getElementById('agent_system_prompt').value='Review my code';
+   draft.value='Review';
+   await wait('form ready',()=>canSubmitAgentForm());
+   document.getElementById('agent_form').requestSubmit();
+   await wait('first agent',()=>document.querySelector('[data-agent-name="FirstAgent"]'));
+   await mutate('POST','','Initial');
+   await wait('creation',()=>card()?.dataset.agentDescription==='Initial');
+   await releaseSave();await wait('editor closed',()=>!modal.open);
+   if(!card())throw Error('late save removed newer agent');
+   openNewAgentModal();draft.value='Unsaved edit';
+   const path='/'+card().dataset.agentId;
+   await mutate('PUT',path,'Updated');
+   await wait('edit',()=>card()?.dataset.agentDescription==='Updated');
+   await mutate('DELETE',path,'');
+   await wait('deletion',()=>!card());
+   if(!modal.open||!draft.isConnected||draft.value!=='Unsaved edit')throw Error('lost agent draft');
+   if(!canSubmitAgentForm())throw Error('previous close disabled the reopened form');
+ }catch(e){result=String(e)}
+ await fetch('/browser-result',{method:'POST',body:result});
+});</script>`
+	runLiveProjectBrowser(t, chrome, delayLiveSave(env.Echo), "/agents", "default", runner)
 }

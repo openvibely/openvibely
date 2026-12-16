@@ -29,6 +29,9 @@ func (h *Handler) EditThreadInput(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	if out.ChatEditPublished && c.Request().Header.Get("X-OpenVibely-Live-Save") == "chat" {
+		return c.NoContent(http.StatusNoContent)
+	}
 	return c.JSON(http.StatusOK, map[string]string{"content": out.Content})
 }
 
@@ -169,6 +172,9 @@ func (h *Handler) ChatQueuedInputSteer(c echo.Context) error {
 	if steering.InputStatus == models.ThreadInputApplied {
 		return c.NoContent(http.StatusOK)
 	}
+	if steering.Published && c.Request().Header.Get("X-OpenVibely-Live-Save") == "chat" {
+		return c.NoContent(http.StatusNoContent)
+	}
 	return render(c, http.StatusOK, components.ChatSteeringInputRow(steering.ID, steering.Content, steering.AttachmentSessionID != "", steering.AuthorName))
 }
 
@@ -256,7 +262,7 @@ func ownQueuedSteer(h *Handler, ctx context.Context, a queuedSteerArgs) (string,
 	return project, permission, err
 }
 
-var actQueuedChatSteer = defineAction("chat.input.steer", ownQueuedSteer, func(h *Handler, ctx context.Context, a queuedSteerArgs) (*models.ThreadInput, error) {
+var actQueuedChatSteer = defineAction("chat.input.steer", ownQueuedSteer, func(h *Handler, ctx context.Context, a queuedSteerArgs) (*chatSteerResult, error) {
 	inputID := a.InputID
 	if inputID == "" {
 		return nil, echo.NewHTTPError(http.StatusBadRequest, "input id is required")
@@ -279,21 +285,13 @@ var actQueuedChatSteer = defineAction("chat.input.steer", ownQueuedSteer, func(h
 	steering, err := h.steerOrSendQueuedInput(ctx, input, expected, func() (*models.Execution, error) {
 		return h.execRepo.FindLatestActiveChatExecution(ctx, input.ProjectID)
 	})
-	if err != nil || steering.InputStatus == models.ThreadInputApplied {
-		return steering, err
+	if err != nil {
+		return nil, err
 	}
-	if h.chatBroadcaster != nil {
-		h.publishChatEvent(events.ChatEvent{
-			Type:           events.ChatTurnSteered,
-			ProjectID:      steering.ProjectID,
-			ExecID:         steering.ID,
-			Message:        steering.Content,
-			Source:         string(steering.Source),
-			Steering:       true,
-			HasAttachments: steering.AttachmentSessionID != "",
-		})
+	if steering.InputStatus == models.ThreadInputApplied {
+		return &chatSteerResult{ThreadInput: *steering}, nil
 	}
-	return steering, nil
+	return h.publishChatSteering(steering, steering.Source), nil
 })
 var actQueuedTaskSteer = defineAction("thread.input.steer", ownQueuedSteer, func(h *Handler, ctx context.Context, a queuedSteerArgs) (*models.ThreadInput, error) {
 	taskID := a.TaskID

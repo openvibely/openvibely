@@ -378,6 +378,8 @@ func New(
 		taskSvc.SetBulkDeletionReservation(h.reserveTaskDeletion)
 		taskSvc.SetQueuedTaskThreadFollowupHook(h.StartPendingTaskThreadFollowup)
 		taskSvc.SetTaskInputQueuedHook(h.publishTaskInputQueued)
+		taskSvc.SetTaskChainChangedHook(h.publishTaskChainChanged)
+		taskSvc.SetAgentSavedHook(func(agent *models.Agent) { h.publishAgentChanges(agent) })
 		taskSvc.SetFailedTaskThreadFollowupRetryHook(h.RetryLatestFailedTaskThreadFollowup)
 	}
 	if projectRepo != nil {

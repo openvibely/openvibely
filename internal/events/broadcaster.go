@@ -14,6 +14,7 @@ type TaskEventType string
 const (
 	ComputerStatusChanged         TaskEventType = "computer_status_changed"
 	AccountUsageUpdated           TaskEventType = "account_usage_updated"
+	AgentsChanged                 TaskEventType = "agents_changed"
 	PluginPagesChanged            TaskEventType = "plugin_pages_changed"
 	SkillDependencyApproval       TaskEventType = "skill_dependency_approval"
 	SkillDependencyProgress       TaskEventType = "skill_dependency_progress"
@@ -28,6 +29,9 @@ const (
 	TaskThreadInputEdited         TaskEventType = "task_thread_input_edited"
 	TaskThreadInputCancelled      TaskEventType = "task_thread_input_cancelled"
 	TaskLifecycleExecutionChanged TaskEventType = "task_lifecycle_execution_changed"
+	TaskReviewsChanged            TaskEventType = "task_reviews_changed"
+	TaskChainChanged              TaskEventType = "task_chain_changed"
+	TaskScheduleChanged           TaskEventType = "task_schedule_changed"
 	TaskGoalUpdated               TaskEventType = "task_goal_updated"
 	TaskGoalPaused                TaskEventType = "task_goal_paused"
 	TaskGoalResumed               TaskEventType = "task_goal_resumed"
@@ -204,4 +208,14 @@ func (b *Broadcaster) SubscribeAccountUsage() (Subscriber, error) {
 	return b.core.subscribeFiltered("", func(event TaskEvent) bool {
 		return event.Type == AccountUsageUpdated && event.ProjectID == ""
 	})
+}
+
+// PublishGlobalAgentsChanged invalidates server-local agent lists in every
+// project. Never include agent details in this cross-project notification.
+func (b *Broadcaster) PublishGlobalAgentsChanged() {
+	b.core.mu.RLock()
+	defer b.core.mu.RUnlock()
+	for _, subscribers := range b.core.scopedSnapshots {
+		b.core.deliverLocked(subscribers, TaskEvent{Type: AgentsChanged})
+	}
 }
