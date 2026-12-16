@@ -208,6 +208,18 @@ func TestTaskChecklistBrowser(t *testing.T) {
  input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));
  $('.ov-list-row .btn').click();$('.ov-list-row .btn').click();
  $('.ov-list-row .btn').click();await wait(()=>!s.busy && !host.firstChild,'cleanup upload');
+ // A repeated bold severity prefix must not hide the rest of the first line.
+ const findings=document.createElement('ol');
+ findings.innerHTML='<li><strong>[P2]</strong> Login fails on mobile<br>More details</li><li><strong>[P2]</strong> Logout fails on desktop</li>';
+ $('.chat-markdown').prepend(findings);
+ findings.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
+ await wait(()=>$('.ov-spark'),'findings hover');
+ $('.ov-spark').click();$('.ov-mini .join button').click();
+ await wait(()=>!s.busy && s.base.items.length===2,'save severity list');
+ check(s.base.items[0].title==='[P2] Login fails on mobile' && s.base.items[1].title==='[P2] Logout fails on desktop','indistinguishable finding titles: '+s.base.items.map(i=>i.title));
+ check(s.base.items[0].content==='[P2] Login fails on mobile\nMore details','lost detail line');
+ findings.remove();$('.ov-list-row .btn').click();$('.ov-list-row .btn').click();
+ await wait(()=>!s.busy && !host.firstChild,'cleanup findings');
  // DOM Range.toString() drops rendered breaks, including between adjacent paragraphs.
  const fixture=document.createElement('div');
  fixture.innerHTML='<p>Start Old value: 10<br>New value: 20</p><p>End here</p>';
