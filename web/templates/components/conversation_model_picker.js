@@ -444,7 +444,18 @@
   function initialTaskModel(btn) {
     const all = options(btn);
     const id = all.find(m => m.id === 'default')?.effectiveID;
-    return all.find(m => m.id === id) || all.find(m => m.provider && !m.hidden) || all.find(m => m.id === 'auto');
+    const model = all.find(m => m.id && m.id === id) || all.find(m => m.provider && !m.hidden);
+    if (model) return model;
+    if (!btn.closest('#task-detail-content[data-task-id=""]')) return all.find(m => m.id === 'auto');
+    // An empty catalog must not turn an unassigned draft into an explicit Auto choice.
+    const existing = all.find(m => m.id === '');
+    if (existing) return existing;
+    const placeholder = el('li', '', 'No model available');
+    placeholder.dataset.value = '';
+    placeholder.dataset.pickerHidden = 'true';
+    placeholder.hidden = true;
+    btn.parentElement.querySelector('.chat-custom-select-options').append(placeholder);
+    return options(btn).find(m => m.id === '');
   }
 
   function pickerChoices(btn) {

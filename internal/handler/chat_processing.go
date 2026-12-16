@@ -1962,7 +1962,7 @@ func (h *Handler) resolveQueuedInputAgent(ctx context.Context, input models.Thre
 	}
 	agent, err := h.selectDefaultAgent(ctx, false)
 	if err != nil {
-		if strings.Contains(err.Error(), "no agents configured") {
+		if errors.Is(err, errNoModels) {
 			return nil, true, nil
 		}
 		return nil, false, err
@@ -2005,7 +2005,7 @@ func (h *Handler) resolveTaskThreadExecutionAgentBase(ctx context.Context, task 
 	}
 	agent, err := h.selectDefaultAgent(ctx, false)
 	if err != nil {
-		if strings.Contains(err.Error(), "no agents configured") {
+		if errors.Is(err, errNoModels) {
 			return nil, true, nil
 		}
 		return nil, false, err
@@ -3113,7 +3113,7 @@ func (h *Handler) selectTaskAgent(ctx context.Context, projectID, agentID, messa
 		}
 		if project != nil && project.DefaultAgentConfigID != nil {
 			model, err := h.llmConfigRepo.GetByID(ctx, *project.DefaultAgentConfigID)
-			if err != nil || model != nil {
+			if err != nil || (model != nil && model.Model != "pending-discovery" && model.SupportedForConnection()) {
 				return model, err
 			}
 		}
@@ -3126,17 +3126,17 @@ func (h *Handler) selectDefaultAgent(ctx context.Context, hasImages bool) (*mode
 	if err != nil {
 		return nil, fmt.Errorf("failed to get default agent: %w", err)
 	}
-	if agent == nil {
-		// No default configured — fall back to first available
+	if agent == nil || agent.Model == "pending-discovery" || !agent.SupportedForConnection() {
 		agents, err := h.llmConfigRepo.List(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("failed to list agents: %w", err)
 		}
-		if len(agents) == 0 {
-			return nil, fmt.Errorf("no agents configured - please add at least one agent/model in settings")
+		for _, candidate := range agents {
+			if candidate.DiscoveryVisible && candidate.Model != "pending-discovery" && candidate.SupportedForConnection() {
+				return &candidate, nil
+			}
 		}
-		applog.Infof("[handler] selectDefaultAgent no default configured, falling back to first agent: %s", agents[0].Name)
-		return &agents[0], nil
+		return nil, errNoModels
 	}
 	if hasImages && !agent.IsAnthropicAPIKey() && !agent.IsOAuth() {
 		applog.Infof("[handler] selectDefaultAgent warning: agent %s may not support vision with image attachments", agent.Name)

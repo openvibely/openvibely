@@ -1117,3 +1117,64 @@ func TestTaskModelProjectLabelInChrome(t *testing.T) {
  assert(label() && label()!==first,'destination label did not change');
  `)
 }
+
+func TestTaskModelUnsupportedFallback(t *testing.T) {
+	h, e, r := setupTestHandler(t)
+	e.GET("/events/ws", h.LiveWebSocket)
+	ctx := t.Context()
+	old := createAgent(t, r, func(m *models.LLMConfig) {
+		m.Name = "A retired model"
+		m.Model = "gpt-5.2-codex"
+		m.Provider = models.ProviderOpenAI
+		m.IsDefault = false
+	})
+	require.False(t, old.SupportedForConnection())
+	all, err := r.List(ctx)
+	require.NoError(t, err)
+	for _, m := range all {
+		if m.ID != old.ID {
+			require.NoError(t, r.Delete(ctx, m.ID))
+		}
+	}
+	const path = "/tasks?project_id=default&from=new&thread=1"
+	t.Run("unassigned", func(t *testing.T) {
+		runTaskModelScenario(t, e, "/tasks/new?project_id=default", `const p=document.getElementById('task-thread-form-agent-select');await wait(()=>p?._ovModelState && !p.disabled);
+ const f=new FormData(p.form);assert(f.get('agent_id')==='' && p.innerText.includes('No model available'), 'expected no model, got '+p.innerText);
+ f.set('message','Unassigned backlog');f.set('category','backlog');const resp=await fetch(p.form.getAttribute('hx-post'),{method:'POST',headers:{'HX-Request':'true'},body:new URLSearchParams(f)});assert(resp.headers.get('X-Created-Task-ID'),'missing task');`)
+		tasks, err := h.taskRepo.ListByProject(ctx, "default", "backlog")
+		require.NoError(t, err)
+		require.Len(t, tasks, 1)
+		require.Nil(t, tasks[0].AgentID)
+		require.NotEqual(t, models.TaskModelAuto, tasks[0].ModelSelection)
+	})
+	t.Run("toast", func(t *testing.T) {
+		resp := htmxPost(e, path, url.Values{"message": {"Run now"}, "category": {"active"}})
+		require.Equal(t, http.StatusNoContent, resp.Code)
+		require.Contains(t, resp.Header().Get("HX-Trigger"), noModelsConfiguredMessage)
+	})
+	t.Run("scheduled", func(t *testing.T) {
+		resp := htmxPost(e, path, url.Values{"message": {"Future work"}, "category": {"backlog"}, "add_schedule": {"on"}, "run_at": {"2035-01-02T09:30"}, "repeat_type": {"once"}, "agent_id": {"default"}})
+		id := resp.Header().Get("X-Created-Task-ID")
+		require.NotEmpty(t, id)
+		task, err := h.taskRepo.GetByID(ctx, id)
+		require.NoError(t, err)
+		require.Nil(t, task.AgentID)
+	})
+	good := createAgent(t, r, func(m *models.LLMConfig) {
+		m.Name = "Valid"
+		m.IsDefault = false
+		m.Model = "gpt-6.1-sol"
+		m.Provider = models.ProviderOpenAI
+	})
+	require.True(t, good.SupportedForConnection())
+	available, err := r.HasAny(ctx)
+	require.NoError(t, err)
+	require.True(t, available)
+	p := createProject(t, h, "Stale project default")
+	p.DefaultAgentConfigID = &old.ID
+	require.NoError(t, h.projectRepo.Update(ctx, p))
+	resolved, err := h.selectTaskAgent(ctx, p.ID, "default", "", false)
+	require.NoError(t, err)
+	require.Equal(t, good.ID, resolved.ID)
+	runTaskModelScenario(t, e, "/tasks/new?project_id="+p.ID, `const p=document.getElementById('task-thread-form-agent-select');await wait(()=>p?._ovModelState && !p.disabled);assert(new FormData(p.form).get('agent_id')==='`+good.ID+`','expected supported fallback, got '+p.innerText);`)
+}

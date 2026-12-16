@@ -132,7 +132,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        loading: loading,
        preserve: preserve,
        models: Array.from(options.querySelectorAll('li[data-value]')).filter(function(option) {
-        return option.dataset.value !== 'default' && option.dataset.value !== 'auto';
+        return option.dataset.value && option.dataset.value !== 'default' && option.dataset.value !== 'auto';
        }).map(function(option) { return {id: option.dataset.value, name: option.dataset.pickerName || option.textContent, hidden: option.dataset.pickerHidden === 'true'}; })
       }}));
       var menu = root.querySelector('#task-property-picker [data-options="agent_id"]');
@@ -218,7 +218,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       // background refresh must not discard it or block submission on failure.
       // After a server switch the disabled picker cannot supply that fallback.
       var options = picker.parentElement.querySelector('.chat-custom-select-options');
-      var keepModels = preserve && !root._pendingDraftModel && !picker.disabled && !!options.querySelector('li[data-value]:not([data-value="default"]):not([data-value="auto"])');
+      var keepModels = preserve && !root._pendingDraftModel && !picker.disabled && !!options.querySelector('li[data-picker-provider]');
       // Keep cached options for recovery, but do not allow choices during reload.
       form.dataset.destinationModelsPending = 'true';
       if (send) send.disabled = true;
@@ -291,7 +291,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        return option.dataset.value === desiredModel && option.dataset.pickerHidden !== 'true';
       });
       if (fellBack || desiredModel === 'default') {
-       desiredModel = window.ovModelPicker.initialTaskModel(picker)?.id || 'auto';
+       desiredModel = window.ovModelPicker.initialTaskModel(picker)?.id ?? '';
        fellBack = true;
       }
       syncDetailModels(options, false, preserve);

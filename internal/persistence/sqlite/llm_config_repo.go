@@ -54,7 +54,7 @@ const llmConfigCardColumns = `id, name, provider, model, reasoning_effort, servi
 // and task/Agent dialogs. It includes grouping and effort metadata but excludes credentials,
 // endpoint settings, arbitrary request JSON, custom-auth state, worker fields, timestamps,
 // and mixture definitions. Only the managed thinking boolean is projected from extras.
-var llmConfigPickerColumns = `id, name, model, provider, preset_slug, reasoning_effort, service_tier, is_default,
+var llmConfigPickerColumns = `id, name, model, provider, preset_slug, reasoning_effort, service_tier, is_default, auth_method,
  substr(model_capabilities_json, 1, 8192), ` + managedThinkingProjection("") + `, provider_connection_id, COALESCE((SELECT name FROM provider_connections pc WHERE pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json, 1, 16384), discovery_visible`
 
 const providerModelProjection = `, provider_connection_id, COALESCE((SELECT name FROM provider_connections pc WHERE pc.id = agent_configs.provider_connection_id), ''), substr(discovered_model_json,1,16384)`
@@ -283,13 +283,26 @@ func (r *LLMConfigRepo) ListUnrefreshableOpenAIOAuth(ctx context.Context) ([]per
 	return configs, rows.Err()
 }
 
+// An existing configuration may no longer support its model or sign-in method.
+const availableModelQuery = `SELECT provider, model, auth_method, provider_connection_id, discovered_model_json
+ FROM agent_configs WHERE (discovery_visible=1 OR is_default=1) AND model!='pending-discovery'`
+
 func (r *LLMConfigRepo) HasAny(ctx context.Context) (bool, error) {
-	var exists bool
-	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_configs WHERE discovery_visible=1 OR is_default=1)`).Scan(&exists)
+	rows, err := r.db.QueryContext(ctx, availableModelQuery)
 	if err != nil {
-		return false, fmt.Errorf("checking model configs exist: %w", err)
+		return false, fmt.Errorf("checking model configs: %w", err)
 	}
-	return exists, nil
+	defer rows.Close()
+	for rows.Next() {
+		var m models.LLMConfig
+		if err := rows.Scan(&m.Provider, &m.Model, &m.AuthMethod, &m.ProviderConnectionID, &m.DiscoveredModelJSON); err != nil {
+			return false, err
+		}
+		if m.SupportedForConnection() {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func (r *LLMConfigRepo) OAuthProviderPresence(ctx context.Context) (persistence.OAuthProviderPresence, error) {
@@ -497,7 +510,7 @@ func (r *LLMConfigRepo) ListPickerOptions(ctx context.Context) ([]models.LLMConf
 	var configs []models.LLMConfig
 	for rows.Next() {
 		var a models.LLMConfig
-		if err := rows.Scan(&a.ID, &a.Name, &a.Model, &a.Provider, &a.PresetSlug, &a.ReasoningEffort, &a.ServiceTier, &a.IsDefault, &a.ModelCapabilitiesJSON, &a.ExtraBodyJSON, &a.ProviderConnectionID, &a.ProviderConnectionName, &a.DiscoveredModelJSON, &a.DiscoveryVisible); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Model, &a.Provider, &a.PresetSlug, &a.ReasoningEffort, &a.ServiceTier, &a.IsDefault, &a.AuthMethod, &a.ModelCapabilitiesJSON, &a.ExtraBodyJSON, &a.ProviderConnectionID, &a.ProviderConnectionName, &a.DiscoveredModelJSON, &a.DiscoveryVisible); err != nil {
 			return nil, fmt.Errorf("scanning model picker option: %w", err)
 		}
 		configs = append(configs, a)

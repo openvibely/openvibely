@@ -9,6 +9,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
 	"github.com/openvibely/openvibely/web/templates/components"
 )
@@ -128,7 +129,7 @@ func (h *Handler) pushTaskCatalog(ctx context.Context, cmd liveCommand, changed 
 				send(taskCatalogError(ctx, cmd))
 				return
 			}
-			agents = next
+			agents = service.SupportedSelectionConfigs(next)
 		}
 		data := map[string]any{"server": server, "user": persistence.PreferenceUser(ctx)}
 		if full {
