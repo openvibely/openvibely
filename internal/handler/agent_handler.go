@@ -1673,6 +1673,14 @@ func (h *Handler) publishAgentChanges(agents ...*models.Agent) {
 	}
 }
 
+// A live client's agents_changed refresh may already contain newer cards.
+func (h *Handler) agentSaveResponse(c echo.Context) error {
+	if h.broadcaster != nil && c.Request().Header.Get("X-OpenVibely-Live-Save") == "agents" {
+		return c.NoContent(http.StatusNoContent)
+	}
+	return h.ListAgents(c)
+}
+
 func (h *Handler) ListAgents(c echo.Context) error {
 	// applog.Debugf("[handler] ListAgents requested htmx=%v", isHTMX(c))
 
@@ -1872,7 +1880,7 @@ func (h *Handler) CreateAgent(c echo.Context) error {
 	}
 
 	h.publishAgentChanges(&agent)
-	return h.ListAgents(c)
+	return h.agentSaveResponse(c)
 }
 
 func protectedSystemAgentLockedFieldsChanged(existing, candidate *models.Agent) bool {
@@ -2017,7 +2025,7 @@ func (h *Handler) UpdateAgent(c echo.Context) error {
 	}
 	if existing.GeneratedStatus == models.AgentStatusProtected {
 		h.publishAgentChanges(&previous, existing)
-		return h.ListAgents(c)
+		return h.agentSaveResponse(c)
 	}
 	if err := h.saveAgentLifecycleHooksFromForm(c, existing.ID); err != nil {
 		return err
@@ -2030,7 +2038,7 @@ func (h *Handler) UpdateAgent(c echo.Context) error {
 	}
 
 	h.publishAgentChanges(&previous, existing)
-	return h.ListAgents(c)
+	return h.agentSaveResponse(c)
 }
 
 func (h *Handler) DeleteAgentsBulk(c echo.Context) error {
@@ -2056,7 +2064,7 @@ func (h *Handler) DeleteAgent(c echo.Context) error {
 		if err := h.deleteManagedAgents(c, []string{id}); err != nil {
 			return err
 		}
-		return h.ListAgents(c)
+		return h.agentSaveResponse(c)
 	}
 
 	if h.agentRepo == nil {
@@ -2117,7 +2125,7 @@ func (h *Handler) DeleteAgent(c echo.Context) error {
 	}
 
 	h.publishAgentChanges(agent)
-	return h.ListAgents(c)
+	return h.agentSaveResponse(c)
 }
 
 // GetAgentJSON returns a single agent as JSON (for edit modal population).

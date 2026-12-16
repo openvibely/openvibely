@@ -21,8 +21,9 @@ type inputMutationArgs struct {
 	Hold      bool
 }
 type inputMutationResult struct {
-	Content string `remote:"raw"`
-	Status  string
+	Content           string `remote:"raw"`
+	Status            string
+	ChatEditPublished bool
 }
 
 func inputOwner(h *Handler, ctx context.Context, id string) (string, authz.Permission, error) {
@@ -86,8 +87,9 @@ var actInputMutation = defineAction("thread.input.mutate", func(h *Handler, ctx 
 	if a.Op == "edit" && input.Scope == models.ThreadInputScopeTask && h.broadcaster != nil {
 		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskThreadInputEdited, Message: input.Content, ProjectID: input.ProjectID, TaskID: input.TaskID, PendingInputID: input.ID})
 	}
+	result := inputMutationResult{Content: input.Content}
 	if a.Op == "edit" && input.Scope == models.ThreadInputScopeChat {
-		h.publishChatEvent(events.ChatEvent{
+		result.ChatEditPublished = h.publishChatEvent(events.ChatEvent{
 			Type: events.ChatThreadInputEdited, ProjectID: input.ProjectID,
 			PendingInputID: input.ID, Message: input.Content,
 		})
@@ -95,5 +97,5 @@ var actInputMutation = defineAction("thread.input.mutate", func(h *Handler, ctx 
 	if a.Op == "edit" && a.Resume || a.Op == "hold" && !a.Hold {
 		h.resumeInputQueue(ctx, input)
 	}
-	return inputMutationResult{Content: input.Content}, nil
+	return result, nil
 })

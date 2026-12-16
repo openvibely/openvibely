@@ -29,6 +29,9 @@ func (h *Handler) EditThreadInput(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	if out.ChatEditPublished && c.Request().Header.Get("X-OpenVibely-Live-Save") == "chat" {
+		return c.NoContent(http.StatusNoContent)
+	}
 	return c.JSON(http.StatusOK, map[string]string{"content": out.Content})
 }
 

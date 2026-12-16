@@ -198,12 +198,12 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 					Tasks using this agent will be unlinked.
 				}
 
-			<dialog id="agent_modal" class="modal" onclose="if (typeof syncToastContainerHost === 'function') syncToastContainerHost(); invalidateAgentModalHydration()">			<div class="modal-box max-w-4xl p-0 overflow-hidden">
+			<dialog id="agent_modal" class="modal" onclose="if (typeof syncToastContainerHost === 'function') syncToastContainerHost(); if (!this.open) invalidateAgentModalHydration()">			<div class="modal-box max-w-4xl p-0 overflow-hidden">
 				@ModalCloseButton("agent_modal", "Close agent dialog")
 				<div class="px-6 pt-6 pb-2 pr-14">
 					<h3 id="agent_modal_title" class="font-bold text-lg">New Agent</h3>
 				</div>
-				<form id="agent_form" method="post" action="/agents" class="flex flex-col h-[78vh]" onsubmit="return canSubmitAgentForm()">
+				<form id="agent_form" hx-headers={ `{"X-OpenVibely-Live-Save":"agents"}` } method="post" action="/agents" class="flex flex-col h-[78vh]" onsubmit="return canSubmitAgentForm()">
 					<div class="px-6 pb-3 border-b border-base-300">
 						<div role="tablist" class="tabs tabs-bordered tabs-sm w-full overflow-x-auto flex-nowrap">
 							<button type="button" role="tab" class="tab tab-active" data-agent-section-tab="details" aria-selected="true" onclick="setAgentSection('details')">Agent Details</button>
@@ -562,21 +562,23 @@ templ agentsContent(agents []models.Agent, modelOptions []models.AgentModelOptio
 					try {
 						const response = await fetch(deleteURL, {
 							method: 'DELETE',
-							headers: { 'HX-Request': 'true' }
+							headers: { 'HX-Request': 'true', 'X-OpenVibely-Live-Save': 'agents' }
 						});
 						if (!response.ok) {
 							throw new Error(await response.text() || 'Delete failed');
 						}
-						const html = await response.text();
-						if (container && typeof window.replaceSearchableCardContainer === 'function') {
-							window.replaceSearchableCardContainer('#agents-container', html);
-						} else if (container) {
-							if (typeof window.destroyCardPagination === 'function') window.destroyCardPagination(container, true);
-							container.outerHTML = html;
-							const refreshedContainer = document.getElementById('agents-container');
-							if (window.htmx) htmx.process(refreshedContainer);
-							if (window.refreshCardSearches) window.refreshCardSearches(refreshedContainer);
-							if (window.refreshCardPagination) window.refreshCardPagination(refreshedContainer);
+						if (response.status !== 204) {
+							const html = await response.text();
+							if (container && typeof window.replaceSearchableCardContainer === 'function') {
+								window.replaceSearchableCardContainer('#agents-container', html);
+							} else if (container) {
+								if (typeof window.destroyCardPagination === 'function') window.destroyCardPagination(container, true);
+								container.outerHTML = html;
+								const refreshedContainer = document.getElementById('agents-container');
+								if (window.htmx) htmx.process(refreshedContainer);
+								if (window.refreshCardSearches) window.refreshCardSearches(refreshedContainer);
+								if (window.refreshCardPagination) window.refreshCardPagination(refreshedContainer);
+							}
 						}
 						deleteAgentID = '';
 						if (window.showToast) window.showToast('Agent deleted', 'completed');
@@ -2038,6 +2040,14 @@ window.renderSkillDependencyDetails?.(document.getElementById('agent_skill_depen
 				    if (element && modalRoot && (element === modalRoot || element.contains(modalRoot))) cleanup();
 				}, {signal: controller.signal});
 				window.addEventListener('pagehide', cleanup, {once: true, signal: controller.signal});
+				modalRoot?.addEventListener('htmx:beforeRequest', function(event) {
+					if (event.detail.elt.id !== 'agent_form') return;
+					const generation = agentModalGeneration;
+					const xhr = event.detail.xhr;
+					xhr.addEventListener('load', function() {
+						if (xhr.status === 204 && generation === agentModalGeneration && modalRoot.open) modalRoot.close();
+					}, {once: true});
+				}, {signal: controller.signal});
 				document.body.addEventListener('htmx:responseError', function(event) {
 					if (!event.detail || !event.detail.target || event.detail.target.id !== 'agents-container') return;
 					const xhr = event.detail.xhr;

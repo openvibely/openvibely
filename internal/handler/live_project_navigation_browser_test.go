@@ -447,7 +447,55 @@ func runLiveProjectBrowser(t *testing.T, chrome string, app http.Handler, path, 
 	}
 }
 
-func TestLiveWebSocketBrowserClearChatAcrossTabs(t *testing.T) {
+// Hold the originating browser's save response until a newer change has
+// arrived over the live feed. Other clients' writes pass through normally.
+func delayLiveSave(app http.Handler) http.Handler {
+	release := make(chan int)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/release-save" {
+			select {
+			case status := <-release:
+				fmt.Fprint(w, status)
+			case <-time.After(5 * time.Second):
+				http.Error(w, "missing live save", 500)
+			}
+			return
+		}
+		if r.Header.Get("X-OpenVibely-Live-Save") == "" {
+			app.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, r)
+		if rec.Code < 400 {
+			select {
+			case release <- rec.Code:
+			case <-r.Context().Done():
+				return
+			case <-time.After(10 * time.Second):
+				http.Error(w, "save was never released", 500)
+				return
+			}
+		}
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		if rec.Body.Len() > 0 {
+			_, _ = w.Write(rec.Body.Bytes())
+		}
+	})
+}
+
+const releaseLiveSave = `
+ const releaseSave=async()=>{
+   const status=await (await fetch('/release-save')).text();
+   if(status!=='204')throw Error('expected live save acknowledgment, got '+status);
+ };
+`
+
+func liveChatWithPendingEdits(t *testing.T) (string, *TestContext, *models.Execution, *models.ThreadInput, *models.ThreadInput) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("browser regression")
 	}
@@ -467,6 +515,62 @@ func TestLiveWebSocketBrowserClearChatAcrossTabs(t *testing.T) {
 	require.NoError(t, tc.handler.threadInputRepo.CreateQueued(t.Context(), queued))
 	steering := &models.ThreadInput{Scope: models.ThreadInputScopeChat, ProjectID: "default", RunExecutionID: active.ID, AgentConfigID: active.AgentConfigID, InputMode: models.ThreadInputModeSteering, InputStatus: models.ThreadInputPending, TurnID: active.ID, ExpectedTurnID: active.ID, Content: "pending steering"}
 	require.NoError(t, tc.handler.threadInputRepo.CreateSteeringForActiveExecution(t.Context(), steering, active.ID))
+	return chrome, tc, first, queued, steering
+}
+
+func TestLiveWebSocketBrowserChatSaveOverlap(t *testing.T) {
+	chrome, tc, _, queued, steering := liveChatWithPendingEdits(t)
+	tc.echo.POST("/later", func(c echo.Context) error {
+		ctx := c.Request().Context()
+		task := &models.Task{ProjectID: "default", Title: "Later", Category: models.CategoryChat, Status: models.StatusRunning, Prompt: "stream"}
+		if err := tc.taskRepo.Create(ctx, task); err != nil {
+			return err
+		}
+		x := &models.Execution{TaskID: task.ID, AgentConfigID: queued.AgentConfigID, Status: models.ExecRunning, PromptSent: "stream"}
+		if err := tc.execRepo.Create(ctx, x); err != nil {
+			return err
+		}
+		tc.handler.publishChatEvent(events.ChatEvent{Type: events.ChatNewMessage, ProjectID: "default", TaskID: x.TaskID, ExecID: x.ID, Message: "stream", Source: "web"})
+		return c.String(200, x.ID)
+	})
+	runner := `<script>window.addEventListener('load',async()=>{` + releaseLiveSave + `
+ const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
+ const find=s=>document.querySelector(s);let result='pass';
+ try{
+  await wait(()=>window._sidebarSSE?.taskQueue && find('#pending-thread-inputs')?.textContent.includes('queued follow-up'));
+  for(const id of ['` + queued.ID + `','` + steering.ID + `']){
+   const preview=()=>document.getElementById('thread-input-'+id)?.querySelector('[data-pending-input-content]');
+   await window.editPendingThreadInput(preview());await wait(()=>find('#pending-input-editor textarea'));
+   find('#pending-input-editor textarea').value='FirstEdit';
+   find('#pending-input-editor [type=submit]').click();
+   await wait(()=>preview()?.textContent==='FirstEdit');
+   const post=async(action,body)=>{
+    const response=await fetch('/thread-inputs/'+id+'/'+action+'?project_id=default',{method:'POST',body:new URLSearchParams({...body,edit_token:'seconduser'})});
+    if(!response.ok)throw Error(action+' '+response.status);
+   };
+   await post('edit-hold',{});
+   await post('edit',{content:'SecondEdit',resume:'true'});
+   await wait(()=>preview()?.textContent==='SecondEdit');
+   await releaseSave();await wait(()=>!find('#pending-input-editor'));
+   if(preview()?.textContent!=='SecondEdit')throw Error('late response reverted '+id);
+  }
+  const done=new Promise(resolve=>find('[hx-delete^="/chat/history"]').addEventListener('htmx:afterRequest',resolve,{once:true}));
+  find('[hx-delete^="/chat/history"]').click();
+  await wait(()=>find('#clear_chat_confirm_modal').open);
+  find('#clear_chat_confirm_modal').close('confirm');
+  await wait(()=>find('#chat-messages [data-chat-empty-state]'));
+  const id=await(await fetch('/later',{method:'POST'})).text();
+  const visible=()=>!!find('[data-exec-id="'+id+'"]')||!!document.getElementById('chat-execution-'+id);
+  await wait(visible);await releaseSave();await done;
+  if(!visible())throw Error('late clear removed new message');
+ }catch(e){result=String(e)}
+ await fetch('/browser-result',{method:'POST',body:result});
+ });</script>`
+	runLiveProjectBrowser(t, chrome, delayLiveSave(tc.echo), "/chat", "default", runner)
+}
+
+func TestLiveWebSocketBrowserClearChatAcrossTabs(t *testing.T) {
+	chrome, tc, first, queued, steering := liveChatWithPendingEdits(t)
 	out := make(chan string, 1)
 	ready := make(chan struct{}, 1)
 	script := `<script>window.addEventListener('load',async()=>{
@@ -650,7 +754,17 @@ func TestLiveWebSocketBrowserTaskPanels(t *testing.T) {
  let result='pass';
  try {
   await wait(()=>window._sidebarSSE?.taskQueue);
+  ` + releaseLiveSave + `
+  goal().click();const first=find('#task-detail-text-editor');
+  const invalid='x'.repeat(2001);
+  first.querySelector('textarea').value=invalid;first.querySelector('[type=submit]').click();
+  await wait(()=>first.querySelector('[data-editor-error]').textContent);
+  if(!first.open||first.querySelector('textarea').value!==invalid)throw Error('rejection lost goal draft');
+  first.querySelector('textarea').value='First goal';first.querySelector('[type=submit]').click();
+  await wait(()=>goal().dataset.value==='First goal');
   await edit('goal'); await wait(()=>goal().dataset.value==='Verify all tests');
+  await releaseSave();await wait(()=>!first.open);
+  if(goal().dataset.value!=='Verify all tests')throw Error('late save reverted goal');
   goal().click();const dialog=find('#task-detail-text-editor'),text=dialog.querySelector('textarea');text.value='draft';
   await edit('pause');await wait(()=>goal().dataset.goalStatus==='paused');
   if(!dialog.open||text.value!=='draft')throw Error('lost draft');dialog.close();
@@ -670,7 +784,7 @@ func TestLiveWebSocketBrowserTaskPanels(t *testing.T) {
  }catch(e){result=String(e)}
  await fetch('/browser-result',{method:'POST',body:result});
 });</script>`
-	runLiveProjectBrowser(t, chrome, app, path, task.ProjectID, runner)
+	runLiveProjectBrowser(t, chrome, delayLiveSave(app), path, task.ProjectID, runner)
 }
 
 func TestLiveWebSocketBrowserReviewComments(t *testing.T) {
@@ -766,17 +880,28 @@ func TestLiveWebSocketBrowserAgentChanges(t *testing.T) {
  try{
    await wait('live connection',()=>window._sidebarSSE?.taskQueue);
    const modal=document.getElementById('agent_modal'), draft=document.getElementById('agent_description');
-   modal.showModal(); draft.value='Unsaved edit';
+   ` + releaseLiveSave + `
+   openNewAgentModal();
+   document.getElementById('agent_name').value='FirstAgent';
+   document.getElementById('agent_system_prompt').value='Review my code';
+   draft.value='Review';
+   await wait('form ready',()=>canSubmitAgentForm());
+   document.getElementById('agent_form').requestSubmit();
+   await wait('first agent',()=>document.querySelector('[data-agent-name="FirstAgent"]'));
    await mutate('POST','','Initial');
    await wait('creation',()=>card()?.dataset.agentDescription==='Initial');
+   await releaseSave();await wait('editor closed',()=>!modal.open);
+   if(!card())throw Error('late save removed newer agent');
+   openNewAgentModal();draft.value='Unsaved edit';
    const path='/'+card().dataset.agentId;
    await mutate('PUT',path,'Updated');
    await wait('edit',()=>card()?.dataset.agentDescription==='Updated');
    await mutate('DELETE',path,'');
    await wait('deletion',()=>!card());
    if(!modal.open||!draft.isConnected||draft.value!=='Unsaved edit')throw Error('lost agent draft');
+   if(!canSubmitAgentForm())throw Error('previous close disabled the reopened form');
  }catch(e){result=String(e)}
  await fetch('/browser-result',{method:'POST',body:result});
 });</script>`
-	runLiveProjectBrowser(t, chrome, env.Echo, "/agents", "default", runner)
+	runLiveProjectBrowser(t, chrome, delayLiveSave(env.Echo), "/agents", "default", runner)
 }

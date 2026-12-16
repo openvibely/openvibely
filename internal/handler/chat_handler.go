@@ -933,6 +933,10 @@ func (h *Handler) ClearChat(c echo.Context) error {
 		return err
 	}
 
+	if h.chatBroadcaster != nil && c.Request().Header.Get("X-OpenVibely-Live-Save") == "chat" {
+		return c.NoContent(http.StatusNoContent)
+	}
+
 	// Return updated chat content
 	agents, err := h.llmConfigRepo.ListPickerOptions(c.Request().Context())
 	if err != nil {
