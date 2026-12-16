@@ -3702,7 +3702,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame] .desktop-project-tab [role="tab"][aria-selected="true"]::before { display: none !important; }
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab [role="tab"],
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab:not([data-selected="true"]):hover [role="tab"] { padding: 0 40px 1px 16px; border: 0; border-radius: inherit; }
-				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab [data-close-project],
+				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab :is([data-close-project],[data-close-workspace-task]),
 				html[data-shell-frame]:not([data-tab-style="attached"]) .desktop-project-tab:not([data-selected="true"])::after { top: 50%; }
 				html[data-shell-frame] #desktop-project-titlebar #project-selector-trigger { transform: none; }
 				html[data-shell-frame] .desktop-project-tab[data-selected="true"] { outline: 1px solid var(--ov-surface-layered-border, transparent); outline-offset: -1px; }
@@ -3722,7 +3722,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"]) [role="tab"] { height: calc(100% - 4px); align-self: flex-start; padding-bottom: 6px; }
 				html[data-shell-frame][data-tab-style="attached"] #desktop-project-tabs .desktop-project-tab:not([data-selected="true"]):hover [role="tab"] { height: 35px; width: calc(100% - 4px); align-self: flex-start; margin: -0.5px 2px 0; border: 0; padding: 0 38px 0 14px; border-radius: 999px; }
 				html[data-shell-frame][data-tab-style="attached"] #desktop-project-tabs .desktop-project-tab:not([data-selected="true"])[style*="--attached-tab-hover-clip"]:hover [role="tab"] { border-radius: 0; clip-path: var(--attached-tab-hover-clip); }
-				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab [data-close-project],
+				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab :is([data-close-project],[data-close-workspace-task]),
 				html[data-shell-frame][data-tab-style="attached"] .desktop-project-tab:not([data-selected="true"])::after { top: calc(50% - 5px); }
 
 				#plugin-frame { border-radius: 28px 28px 0 0; }
@@ -3739,7 +3739,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame] [data-side-panel-divider]::after { left: 0; }
 				html[data-shell-frame] [data-side-panel] { right: var(--shell-gap); bottom: var(--shell-gap); background-color: var(--shell-page) !important; border-color: oklch(var(--bc) / .08); }
 				html[data-shell-frame] [data-side-panel][data-overlay="true"] { inset: var(--side-panel-top, 0px) var(--shell-gap) var(--shell-gap) auto; width: calc(100% - var(--rail-width) - var(--shell-gap)); }
-				html[data-shell-frame] [data-side-panel-root][data-inspector-docked="true"] { padding-right: calc(var(--side-panel-reserved-width) + var(--shell-gap)); }
+				html[data-shell-frame] [data-side-panel-root][data-inspector-docked="true"]:not([data-task-pane-group] *) { padding-right: calc(var(--side-panel-reserved-width) + var(--shell-gap)); }
 				html[data-shell-frame] :is(#task-detail-content,[id^=task-detail-content--])[data-inspector-overlay="true"] :is(#task-details-opener,[id^=task-details-opener--]) { right: var(--shell-gap); }
 				html[data-surface-step] .chat-bubble-user-msg,
 				html[data-surface-step] .chat-bubble-assistant-msg { --chat-user-bg: var(--shell-card); background-color: var(--shell-card) !important; }

@@ -61,6 +61,35 @@ func TestBrowserFunctional_WorkspaceTabWebLaunch(t *testing.T) {
 	}
 }
 
+func checkSplitLayout(t *testing.T, b *composerFocusCDP) {
+	t.Helper()
+	b.evaluate(`window.splitBar=document.querySelector('[data-task-split-divider]');
+window.splitWidths=()=>Array.from(document.querySelectorAll('[data-task-pane]'),pane=>pane.querySelector('textarea[name=message]').getBoundingClientRect().width);
+window.equalSplit=()=>{const [a,b]=splitWidths();return a>300 && Math.abs(a-b)<2};
+window.tabTextTop=el=>{const range=document.createRange();range.selectNodeContents(el);return range.getBoundingClientRect().top};'ready'`)
+	b.waitFor("split labels align with project labels", `String(document.querySelectorAll('.workspace-paired-tab span').length===2 && [...document.querySelectorAll('.workspace-paired-tab span')].every(span=>Math.abs(tabTextTop(span)-tabTextTop(document.querySelector('[data-project-tab]')))<2))`, "true")
+	b.waitFor("equal composers before Details", `String(equalSplit())`, "true")
+	b.click(`[data-task-group-toggle]`)
+	b.waitFor("Details reserves space only once", `String(document.documentElement.hasAttribute('data-shell-frame') && !!document.querySelector('[data-side-panel]:not([hidden])') && equalSplit())`, "true")
+	var center struct{ X, Y float64 }
+	if err := json.Unmarshal([]byte(b.evaluate(`JSON.stringify((()=>{const r=splitBar.getBoundingClientRect();return {X:r.x+r.width/2,Y:r.y+r.height/2}})())`)), &center); err != nil {
+		t.Fatal(err)
+	}
+	mouse := func(kind string, dx, buttons int) {
+		b.call("Input.dispatchMouseEvent", map[string]any{"type": kind, "x": center.X + float64(dx), "y": center.Y, "button": "left", "buttons": buttons, "clickCount": 1}, nil)
+	}
+	mouse("mouseMoved", 0, 0)
+	b.waitFor("divider appears on hover", `String(Number(getComputedStyle(splitBar,'::after').opacity)>0)`, "true")
+	mouse("mousePressed", 0, 1)
+	mouse("mouseMoved", 80, 1)
+	mouse("mouseReleased", 80, 0)
+	b.waitFor("drag widens left conversation", `String(splitWidths()[0]-splitWidths()[1]>140)`, "true")
+	b.click(`[data-task-group-toggle]`)
+	b.waitFor("closing Details preserves resize", `String(!document.querySelector('[data-side-panel]:not([hidden])') && splitWidths()[0]>splitWidths()[1])`, "true")
+	b.evaluate(`splitBar.dispatchEvent(new MouseEvent('dblclick'));'reset'`)
+	b.waitFor("double click restores equal widths", `String(equalSplit())`, "true")
+}
+
 func TestBrowserFunctional_WorkspaceTabDesktopLaunch(t *testing.T) {
 	for _, mode := range []string{"desktop-split", "desktop-single", "desktop-project", "desktop-explicit-new", "web-new"} {
 		t.Run(mode, func(t *testing.T) { runWorkspaceTabBar(t, mode) })
@@ -481,6 +510,9 @@ func runWorkspaceTabBar(t *testing.T, deletedSide string) {
 				b.waitFor("explicit Tasks links keep their list and filters", `String(!!document.querySelector('[data-project-page]') && !!document.querySelector('[data-workspace-tab]') && openVibelyTaskTabs.snapshot().selected==='project:p1' && !new URLSearchParams(location.search).has('workspace_tab') && [...new URLSearchParams(`+fmt.Sprintf("%q", strings.TrimPrefix(startURL, "/tasks?"))+`)].every(([key,value])=>new URLSearchParams(location.search).get(key)===value))`, "true")
 			case "desktop-split", "web-tab":
 				b.waitFor("restore selected split and focus", `String(document.querySelectorAll('[data-task-pane]').length===2 && new URLSearchParams(location.search).get('workspace_task')==='right')`, "true")
+				if deletedSide == "desktop-split" {
+					checkSplitLayout(t, b)
+				}
 			case "desktop-single":
 				b.waitFor("restore selected task", `String(!!document.querySelector('[data-task-pane][data-task-id=left]') && new URLSearchParams(location.search).get('workspace_task')==='left')`, "true")
 			default:

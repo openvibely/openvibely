@@ -220,7 +220,11 @@ right.querySelector('[data-task-change-activity]').hidden=false;'show right summ
 		b.waitFor("focus respects closed inspector", `String(control(left,'task-details-panel').hidden && control(right,'task-details-panel').hidden)`, "true")
 		b.evaluate(`control(left,'task-message-input').value='left draft';control(right,'task-message-input').value='right draft';control(right,'task-message-input').focus();sharedToggle().click();right.querySelector('[data-tab=schedules]').click();'schedules'`)
 		b.waitFor("inspector navigation stays within its owner", `String(!control(right,'tab-schedules').classList.contains('hidden') && control(left,'task-message-input').value==='left draft' && control(right,'task-message-input').value==='right draft')`, "true")
-		b.evaluate(`window.originalLeft=left;host.show({tasks:[pair.tasks[1]]});host.show(pair);'restored'`)
+		b.evaluate(`window.originalLeft=left;window.splitHandle=document.querySelector('[data-task-split-divider]');
+splitHandle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft'}));
+host.show({tasks:[pair.tasks[1]]});window.singleWithoutDivider=!splitHandle.isConnected;host.show(pair);'restored'`)
+		b.waitFor("only the pair restores its resized divider", `String(singleWithoutDivider && splitHandle.isConnected && splitHandle.getAttribute('aria-valuenow')==='45' && left.offsetWidth<right.offsetWidth)`, "true")
+		b.evaluate(`splitHandle.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));'reset split'`)
 		b.waitFor("selection restores the mounted draft without reloading", `String(document.querySelector('[data-task-pane][data-task-id=left]')===originalLeft && control(left,'task-message-input').value==='left draft')`, "true")
 		b.evaluate(`host.show({tasks:[pair.tasks[0]]});if(control(left,'task-details-panel').hidden)control(left,'task-details-opener').click();'left preference'`)
 		b.waitFor("single task toggle persists its own preference", `String(localStorage.getItem('task-inspector-open-left')==='true' && !control(left,'task-details-panel').hidden)`, "true")
