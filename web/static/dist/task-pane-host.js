@@ -38,16 +38,28 @@
             divider.setAttribute('role', 'separator');
             divider.setAttribute('aria-label', 'Resize conversations');
             divider.setAttribute('aria-orientation', 'vertical');
-            divider.setAttribute('aria-valuemin', '25');
-            divider.setAttribute('aria-valuemax', '75');
+            // Keep the user's preferred ratio when Details or the window temporarily
+            // leaves less space. The host content box already excludes Details.
+            let preferredShare = 50;
             function resizeSplit(percent) {
+                if (divider.parentNode !== host) return;
                 const left = divider.previousElementSibling, right = divider.nextElementSibling;
-                const share = Math.max(25, Math.min(75, percent));
-                splitSizes.set(left, {partner: right.dataset.taskPaneSlot, share});
+                const available = left.getBoundingClientRect().width + right.getBoundingClientRect().width;
+                if (!available) return;
+                const minimum = Math.min(50, Math.max(25, 100 * 320 / available));
+                if (percent !== undefined && (minimum < 50 || percent === 50)) {
+                    preferredShare = Math.max(minimum, Math.min(100 - minimum, percent));
+                }
+                const share = Math.max(minimum, Math.min(100 - minimum, preferredShare));
+                splitSizes.set(left, {partner: right.dataset.taskPaneSlot, share: preferredShare});
                 left.style.flexGrow = share;
                 right.style.flexGrow = 100 - share;
+                divider.setAttribute('aria-valuemin', String(Math.round(minimum)));
+                divider.setAttribute('aria-valuemax', String(Math.round(100 - minimum)));
                 divider.setAttribute('aria-valuenow', String(Math.round(share)));
             }
+            const splitObserver = new ResizeObserver(() => resizeSplit());
+            splitObserver.observe(host);
             divider.addEventListener('pointerdown', event => {
                 if (event.button !== 0 || !event.isPrimary) return;
                 event.preventDefault();
@@ -228,6 +240,7 @@
                 document.removeEventListener('htmx:beforeCleanupElement', onCleanup);
                 for (const pane of panes.values()) cleanup(pane);
                 panes.clear();
+                splitObserver.disconnect();
                 divider.remove();
                 host.querySelector(':scope > [data-task-group-toggle]')?.remove();
             }
@@ -306,7 +319,8 @@
                         host.insertBefore(divider, right);
                         // Flex weights divide only the space remaining beside Details.
                         const saved = splitSizes.get(divider.previousElementSibling);
-                        resizeSplit(saved?.partner === right.dataset.taskPaneSlot ? saved.share : 50);
+                        preferredShare = saved?.partner === right.dataset.taskPaneSlot ? saved.share : 50;
+                        resizeSplit();
                     } else {
                         divider.remove();
                         panes.get(tab.tasks[0].task_id).element.style.flexGrow = '1';

@@ -45,9 +45,18 @@ templ SidePanelScript() {
 			// with the workspace without overwriting the user's preferred width.
 			var split = group && group.dataset.paneCount === '2';
 			var available = layoutRoot.clientWidth;
+			var main = root.closest('#main-content');
+			var bounds = layoutRoot.getBoundingClientRect();
+			var gutter = main ? bounds.left - main.getBoundingClientRect().left : 24;
+			var inset = gutter - (window.innerWidth - bounds.right);
 			var displayedWidth = width;
-			if (split) displayedWidth = Math.min(width, Math.max(available * 0.4, available - 640));
-			else if (titlebar) displayedWidth = Math.min(width, Math.max(340, available - 320));
+			if (split) {
+				// Reserve two 320px conversations plus the divider. Keep Details
+				// usable when even an equal split cannot fit both minimums.
+				var splitDivider = group.querySelector('[data-task-split-divider]');
+				var room = available - inset - 2 * 320 - (splitDivider ? splitDivider.offsetWidth : 12);
+				displayedWidth = Math.min(width, Math.max(Math.min(200, available * 0.4), room));
+			} else if (titlebar) displayedWidth = Math.min(width, Math.max(340, available - 320));
 			root.style.setProperty('--side-panel-width', displayedWidth + 'px');
 			divider.setAttribute('aria-valuenow', String(width));
 			store(options.storageKey, width);
@@ -55,9 +64,7 @@ templ SidePanelScript() {
 			panel.dataset.overlay = String(overlay);
 			root.dataset.inspectorDocked = String(!overlay && !panel.hidden);
 			root.dataset.inspectorOverlay = String(overlay && !panel.hidden);
-			var main = root.closest('#main-content');
-			var gutter = main ? layoutRoot.getBoundingClientRect().left - main.getBoundingClientRect().left : 24;
-			var reserved = Math.max(0, displayedWidth - (window.innerWidth - layoutRoot.getBoundingClientRect().right) + gutter);
+			var reserved = Math.max(0, displayedWidth + inset);
             root.style.setProperty('--side-panel-reserved-width', reserved + 'px');
             if (group && (!panel.hidden || group._inspectorLayoutOwner === root)) {
                 group._inspectorLayoutOwner = panel.hidden ? null : root;
