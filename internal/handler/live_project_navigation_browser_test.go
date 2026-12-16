@@ -408,6 +408,11 @@ func TestLiveWebSocketBrowserSwarmExpansion(t *testing.T) {
 
 func runLiveBoardBrowser(t *testing.T, chrome string, app http.Handler, projectID, runner string) {
 	t.Helper()
+	runLiveProjectBrowser(t, chrome, app, "/tasks", projectID, runner)
+}
+
+func runLiveProjectBrowser(t *testing.T, chrome string, app http.Handler, path, projectID, runner string) {
+	t.Helper()
 	result := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
@@ -418,7 +423,7 @@ func runLiveBoardBrowser(t *testing.T, chrome string, app http.Handler, projectI
 			result <- string(body)
 			return
 		}
-		if r.URL.Path != "/tasks" || r.Header.Get("HX-Request") == "true" {
+		if r.URL.Path != path || r.Header.Get("HX-Request") == "true" {
 			app.ServeHTTP(w, signedIn(r))
 			return
 		}
@@ -431,7 +436,7 @@ func runLiveBoardBrowser(t *testing.T, chrome string, app http.Handler, projectI
 		_, _ = io.WriteString(w, strings.Replace(rec.Body.String(), "</body>", runner+"</body>", 1))
 	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+"/tasks?project_id="+projectID)
+	cmd := exec.Command(chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--window-size=1280,900", server.URL+path+"?project_id="+projectID)
 	require.NoError(t, startHandlerBrowserProcess(t, cmd))
 	defer stopHandlerBrowserProcess(t, cmd)
 	select {
@@ -545,4 +550,52 @@ func TestLiveWebSocketBrowserClearChatAcrossTabs(t *testing.T) {
 	case <-time.After(8 * time.Second):
 		t.Fatal("no browser result")
 	}
+}
+
+func TestLiveWebSocketBrowserInspectorRemoteEdits(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b})
+	task := createTask(t, env.Handler, "default", "Remote inspector edits", func(tk *models.Task) { tk.Category = models.CategoryBacklog })
+	path := "/tasks/" + task.ID
+	// Use a separate HTTP client so the browser only sees the task feed.
+	env.Echo.POST("/remote-edit", func(c echo.Context) error {
+		rec := htmxPatch(env.Echo, path+"/details/property?project_id=default", url.Values{"field": {c.FormValue("field")}, "value": {c.FormValue("value")}})
+		return c.NoContent(rec.Code)
+	})
+	runner := `<script>window.addEventListener('load',async()=>{
+ const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
+ const edit=async(field,value)=>{if(!(await fetch('/remote-edit',{method:'POST',body:new URLSearchParams({field,value})})).ok)throw Error('failed '+field)};
+ const prompt=document.querySelector('#task-prompt-panel button');
+ const dialog=document.getElementById('task-detail-text-editor'), text=dialog.querySelector('textarea');
+ let result='pass';
+ try {
+  await wait(()=>window._sidebarSSE?.taskQueue);
+  prompt.click(); text.value='unsaved draft';
+  await edit('prompt','Remote prompt');
+  await wait(()=>prompt.dataset.value==='Remote prompt');
+  if(!dialog.open||text.value!=='unsaved draft')throw Error('lost draft');
+  dialog.close(); prompt.click();
+  await wait(()=>dialog.open&&text.value==='Remote prompt'); dialog.close();
+  for(const field of ['auto_merge','auto_merge_on_goal_achieved']){
+   const toggle=document.querySelector('[data-auto-merge-toggle][name='+field+']');
+   for(const value of [true,false]){await edit(field,value);await wait(()=>toggle.checked===value)}
+  }
+  const prefix='🙂'.repeat(300);
+  for(const suffix of ['first','second']){
+   await edit('prompt',prefix+suffix);
+   await wait(()=>window.openVibelyTasks.tasks.get(document.getElementById('task-detail-content').dataset.taskId)?.prompt===prefix);
+   prompt.click(); await wait(()=>dialog.open&&text.value===prefix+suffix); dialog.close();
+  }
+ }catch(e){result=String(e)}
+ await fetch('/browser-result',{method:'POST',body:result});
+});</script>`
+	runLiveProjectBrowser(t, chrome, env.Echo, path, task.ProjectID, runner)
 }

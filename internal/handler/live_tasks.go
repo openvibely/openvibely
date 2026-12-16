@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/openvibely/openvibely/internal/applog"
 	"github.com/openvibely/openvibely/internal/events"
@@ -23,8 +24,8 @@ import (
 type liveTask struct {
 	Target       string              `json:"-"`
 	Branch       string              `json:"worktree_branch"`
-	AutoMerge    bool                `json:"-"`
-	GoalMerge    bool                `json:"-"`
+	AutoMerge    bool                `json:"auto_merge"`
+	GoalMerge    bool                `json:"auto_merge_on_goal_achieved"`
 	StatusLabel  string              `json:"status_label"`
 	StatusClass  string              `json:"status_class"`
 	Project      string              `json:"project_id"`
@@ -35,6 +36,7 @@ type liveTask struct {
 	Execution    string              `json:"-"`
 	Revision     uint64              `json:"revision"`
 	Prompt       string              `json:"prompt"`
+	PreviewOnly  bool                `json:"prompt_preview"`
 	Priority     int                 `json:"priority"`
 	Order        int                 `json:"order"`
 	Created      int64               `json:"created"`
@@ -191,6 +193,7 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 			Revision:     t.BoardRevision,
 			Execution:    t.BoardExecutionID,
 			Prompt:       t.Prompt,
+			PreviewOnly:  utf8.RuneCountInString(t.Prompt) >= models.BoardPromptPreviewCodePoints,
 			Priority:     t.Priority,
 			Order:        t.DisplayOrder,
 			Created:      t.CreatedAt.UnixMicro(),
