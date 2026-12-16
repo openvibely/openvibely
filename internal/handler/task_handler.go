@@ -3131,6 +3131,16 @@ func (h *Handler) processTaskThreadAttachments(ctx context.Context, sessionID, e
 	return h.processAttachmentsWithReturn(ctx, sessionID, executionID)
 }
 
+// Older owners omit QueuePublished. Keep rendering the queued row for them
+// and for clients without a live subscription for this task.
+func acknowledgeLiveQueue(c echo.Context, taskID string, published bool) bool {
+	if !published || taskID == "" || c.Request().Header.Get("X-OpenVibely-Live-Queue") != taskID {
+		return false
+	}
+	c.Response().Header().Set("X-OpenVibely-Queued", "1")
+	return true
+}
+
 // TaskThreadSend handles sending a follow-up message in the task thread.
 // Uses shared agent selection and streaming response processing from chat_processing.go.
 func (h *Handler) TaskThreadSend(c echo.Context) error {
@@ -3176,6 +3186,9 @@ func (h *Handler) TaskThreadSend(c echo.Context) error {
 		return render(c, http.StatusOK, templ.Join(components.TaskThreadQueuedFollowupResponse(out.Message, nil, out.Task.ProjectID, out.AuthorName), components.ChatComposerActionButtonOOB("task-thread-form-primary-action", fmt.Sprintf("/tasks/%s/cancel?composer_stop=1", taskID), false, "")))
 	}
 	if q := out.Queued; q != nil {
+		if acknowledgeLiveQueue(c, taskID, out.QueuePublished) {
+			return c.NoContent(http.StatusNoContent)
+		}
 		return render(c, http.StatusOK, components.ChatQueuedInputRowOOBForTask(q.ID, out.Message, components.TaskQueuedSteerEndpoint(*q), q.AttachmentSessionID != "", taskID, q.RunExecutionID, q.AuthorName))
 	}
 	if c.Get("newTaskThread") == true {
@@ -3209,13 +3222,14 @@ type threadSendArgs struct {
 func (a threadSendArgs) ref() TaskRef { return a.TaskRef }
 
 type threadSendResult struct {
-	Task        *models.Task
-	Execution   *models.Execution
-	Queued      *models.ThreadInput
-	Message     string `remote:"raw"`
-	Attachments []models.ChatAttachment
-	Swarm       bool
-	AuthorName  string `remote:"raw"`
+	Task           *models.Task
+	Execution      *models.Execution
+	Queued         *models.ThreadInput
+	QueuePublished bool
+	Message        string `remote:"raw"`
+	Attachments    []models.ChatAttachment
+	Swarm          bool
+	AuthorName     string `remote:"raw"`
 }
 
 var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func(h *Handler, ctx context.Context, a threadSendArgs) (threadSendResult, error) {
@@ -3390,7 +3404,7 @@ var actThreadSend = defineAction("thread.send", ownTaskRef[threadSendArgs], func
 	}
 	if admission.Queued != nil {
 		queued := admission.Queued
-		return threadSendResult{Task: task, Message: message, Queued: queued}, nil
+		return threadSendResult{Task: task, Message: message, Queued: queued, QueuePublished: h.broadcaster != nil}, nil
 	}
 	exec := admission.Execution
 	task = admission.Task

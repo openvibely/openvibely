@@ -4317,7 +4317,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							// acknowledges acceptance and supplies the new task's history scope.
 							if (createdTaskID) messageHistoryStorageKey = 'openvibely-task-thread-message-history-' + createdTaskID;
 							// Keep user draft intact for empty model-setup guard responses.
-							if (responseText.trim() !== '' || createdTaskID || handoffAccepted) {
+							if (responseText.trim() !== '' || createdTaskID || handoffAccepted || request.getResponseHeader('X-OpenVibely-Queued') === '1') {
 								accepted = true;
                                 document.body.dispatchEvent(new Event('taskAttachmentsChanged'));
 								if (window.markChatSendScrollIntent) window.markChatSendScrollIntent(form);
