@@ -337,6 +337,8 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     var active = tabFor(select.value);
     // Restoring a task tab changes the sidebar without opening a project tab.
     if (taskTab && !ids.includes(active)) closedActive = active;
+    // Ordinary task pages live in the project tab, even when opened from a split's sidebar.
+    if (!taskTab && active === closedActive && document.querySelector('#main-content #task-detail-content')) closedActive = '';
     if (active && !ids.includes(active) && active !== closedActive) { ids.push(active); saveTabs(); render(); return; }
     list.querySelectorAll('[data-project-tab]').forEach(function(tab, index) {
      tab.dataset.ovTooltip = 'Next project (' + projectTabShortcut + '→)\nPrevious project (' + projectTabShortcut + '←)';
