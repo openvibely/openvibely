@@ -113,6 +113,7 @@ var actAgentSave = defineAction("agent.save", func(h *Handler, ctx context.Conte
 		return agentSaveResult{}, err
 	}
 	if protected {
+		h.publishAgentChanges(agent)
 		return agentSaveResult{ID: agent.ID}, nil
 	}
 	project := a.ProjectID
@@ -140,6 +141,7 @@ var actAgentSave = defineAction("agent.save", func(h *Handler, ctx context.Conte
 		}
 		return agentSaveResult{}, err
 	}
+	h.publishAgentChanges(agent)
 	return agentSaveResult{ID: agent.ID}, nil
 })
 

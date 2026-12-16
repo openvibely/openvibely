@@ -586,6 +586,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 					const projectSelector = document.getElementById('project-selector');
 					let liveSSEHasConnected = false;
                     window.addEventListener('sse-live-connected', function(event) {
+                        if (event.detail?.reconnected || event.detail?.reconciliation) window.refreshLiveAgents?.();
                         if(event.detail?.reconciliation)document.body.dispatchEvent(new CustomEvent('accountUsageUpdated'));
                     });
 
@@ -818,6 +819,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 									console.error('[SSE-Live] Connection error:', err);
 								},
 								listeners: {
+                                    'agents_changed': function() { window.refreshLiveAgents?.(); },
                                     'plugin_pages_changed': handleLiveEvent,
                                     'task_merged': handleLiveEvent,
                                 'task_deleted': handleLiveEvent,
