@@ -4160,9 +4160,21 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					micBtn.classList.remove('hover:opacity-100', 'hover:bg-base-300');
 					micBtn.setAttribute('aria-label', 'Speech-to-text not supported');
 					micBtn.onclick = function() {
-						alert('Speech-to-text is not supported in this browser. Please use Chrome, Edge, or Safari.');
+						window.showToast('Dictation is unavailable here. Try opening OpenVibely in Chrome or Safari.', 'error');
 					};
 					return;
+				}
+
+				function reportSpeechError(code) {
+					var message = 'Dictation failed. Please try again.';
+					if (code === 'not-allowed' || code === 'NotAllowedError' || code === 'service-not-allowed') {
+						message = 'Dictation was denied. Check microphone and speech recognition permissions in your system or browser settings.';
+					} else if (code === 'audio-capture') {
+						message = 'Cannot access the microphone. Check your audio input device and permissions.';
+					} else if (code === 'network') {
+						message = 'Dictation lost its connection. Check your network and try again.';
+					}
+					window.showToast(message, 'error');
 				}
 
 				function startRecording() {
@@ -4207,12 +4219,9 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					};
 
 					recognition.onerror = function(event) {
-						if (event.error === 'not-allowed') {
-							alert('Microphone access was denied. Please allow microphone access in your browser settings.');
-						} else if (event.error === 'no-speech') {
-							// Silence detected - this is normal, don't alert
-						} else if (event.error !== 'aborted') {
+						if (event.error !== 'no-speech' && event.error !== 'aborted') {
 							console.error('Speech recognition error:', event.error);
+							reportSpeechError(event.error);
 						}
 						stopListening();
 					};
@@ -4226,23 +4235,19 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							} catch (e) {
 								console.error('[STT] Failed to restart recognition:', e);
 								stopListening();
+								reportSpeechError(e.name);
 							}
 						}
 					};
 
-					try {
-						recognition.start();
-						isRecording = true;
-						micBtn.classList.add('stt-recording');
-						micBtn.classList.remove('opacity-50');
-						micBtn.setAttribute('aria-label', 'Stop recording');
-						micBtn.title = 'Stop recording';
-						if (micIcon) micIcon.classList.add('hidden');
-						if (stopIcon) stopIcon.classList.remove('hidden');
-					} catch (err) {
-						console.error('Failed to start speech recognition:', err);
-						alert('Failed to start speech recognition. Please try again.');
-					}
+					recognition.start();
+					isRecording = true;
+					micBtn.classList.add('stt-recording');
+					micBtn.classList.remove('opacity-50');
+					micBtn.setAttribute('aria-label', 'Stop recording');
+					micBtn.title = 'Stop recording';
+					if (micIcon) micIcon.classList.add('hidden');
+					if (stopIcon) stopIcon.classList.remove('hidden');
 				}
 
 				function startAudioAnalysis() {
@@ -4409,7 +4414,13 @@ templ ChatInputForm(config ChatInputFormConfig) {
 						manualStop = true;
 						stopListening();
 					} else {
-						startRecording();
+						try {
+							startRecording();
+						} catch (err) {
+							console.error('Failed to start speech recognition:', err);
+							stopListening();
+							reportSpeechError(err.name);
+						}
 					}
 				});
 
