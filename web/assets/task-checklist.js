@@ -5,7 +5,7 @@
     const cache = new Map();
     const empty = {items: [], collapsed: false, revision: 0};
     const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
-    const endpoint = (s, path) => `/tasks/${encodeURIComponent(s.id)}/${path}?project_id=${encodeURIComponent(s.project)}`;
+    const checklistEndpoint = s => `/tasks/${encodeURIComponent(s.id)}/checklist?project_id=${encodeURIComponent(s.project)}`;
     function state(id) {
         if (!cache.has(id)) cache.set(id, {id, base: empty, view: empty, edits: [], selected: '', version: 0, hosts: new Set()});
         // Bound retained text when paging through many long audits. Never evict
@@ -113,7 +113,7 @@
                     attachment_session_id:promote ? upload.sessionID : undefined})
             };
             if (promote) options.timeoutMs = options.deadlineMs = 120000;
-            const reply = await window.openVibelyHTTP(endpoint(s, 'checklist'), options);
+            const reply = await window.openVibelyHTTP(checklistEndpoint(s), options);
             if (reply.mutation === mutation) s.flight.committed = true;
             if (reply.revision >= s.base.revision) s.base = reply;
         } catch {
@@ -174,7 +174,7 @@
             }
             return;
         }
-        if (payload?.mini) finishMini(payload.mini, success);
+        if (!success && payload?.mini) miniSendFailed(payload.mini);
         const c = payload?.checklist;
         if (!c) return;
         const s = state(c.task);
@@ -587,12 +587,11 @@
     }
     spark.onpointerdown = e => e.preventDefault();
     spark.onclick = () => mini ? close() : openMini();
-    function finishMini(id,success) {
+    function miniSendFailed(id) {
         if (mini?.id !== id) {
-            if (!success) window.showToast?.('Could not send the quoted message. Please try again.', 'error');
+            window.showToast?.('Could not send the quoted message. Please try again.', 'error');
             return;
         }
-        if (success) return close();
         syncMini(mini,false);
         mini.status.textContent = 'Could not send. Try again.';
     }
@@ -650,8 +649,8 @@
                 } : null;
                 const accepted = await form._submitQuotedMessage({mini:m.id, moveQuote, message:quote(m.text,[prompts[label],note].filter(Boolean).join('\n')),composerText:null,
                     attachmentSessionID:m.sessionID || '',pastedTextSnapshot:[]},() => { if (mini === m) close(); });
-                if (!accepted) finishMini(m.id,false);
+                if (!accepted) miniSendFailed(m.id);
             }
-        } catch { finishMini(m.id,false); }
+        } catch { miniSendFailed(m.id); }
     }
 })();
