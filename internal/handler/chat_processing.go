@@ -300,6 +300,21 @@ func (h *Handler) buildStreamingResponseActionRuntime(ctx context.Context, param
 	return runtime
 }
 
+// startDirectTaskFollowup announces an admitted turn to other open views
+// before the worker can stream. Queued turns are announced on promotion.
+func (h *Handler) startDirectTaskFollowup(task *models.Task, params streamingResponseParams) error {
+	if h.broadcaster != nil {
+		h.broadcaster.Publish(events.TaskEvent{
+			Type:      events.TaskThreadExecutionStarted,
+			ProjectID: task.ProjectID,
+			TaskID:    task.ID,
+			TaskName:  task.Title,
+			ExecID:    params.ExecID,
+		})
+	}
+	return h.startStreamingResponse(params)
+}
+
 func (h *Handler) startStreamingResponse(params streamingResponseParams) error {
 	if h.startStreamingResponseOverride != nil {
 		return h.startStreamingResponseOverride(params)
