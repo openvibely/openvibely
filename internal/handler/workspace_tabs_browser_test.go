@@ -430,11 +430,15 @@ const workspaceTabsRealBrowserScript = `
   const paragraph=()=>Array.from(root(i).querySelectorAll('.chat-bubble-assistant-msg .chat-markdown p')).find(p=>p.textContent.includes(text));
   await wait(paragraph,'rendered reply '+i);
   const p=paragraph();p.scrollIntoView({block:'center'});
+  const log=index=>root(index).querySelector('[data-thread-role="task-thread-messages"]');
   const range=document.createRange();range.selectNodeContents(p);
   const selection=getSelection();selection.removeAllRanges();selection.addRange(range);
   p.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
   await wait(()=>document.querySelector('.ov-spark'),'quote control '+i);
-  document.querySelector('.ov-spark').click();
+  const spark=document.querySelector('.ov-spark');
+  log(1-i).dispatchEvent(new Event('scroll'));
+  if(!spark.isConnected)throw Error('other pane dismissed sparkle '+i);
+  spark.click();
   document.querySelector('.ov-mini .join button').click();
   selection.removeAllRanges();
   await wait(()=>host.store.base.items[0]?.content===text,'saved checklist item '+i);

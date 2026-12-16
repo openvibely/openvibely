@@ -153,6 +153,13 @@ func TestTaskChecklistBrowser(t *testing.T) {
  log.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:rect.left-48,clientY:rect.top+6}));
  await wait(()=>$('.ov-spark'),'gutter hover '+document.elementFromPoint(rect.left+150,rect.top+6)?.tagName);
  check(!$('.ov-mini'),'hover opened popup');
+ const otherLog=document.createElement('div');
+ otherLog.dataset.threadRole='task-thread-messages';document.body.append(otherLog);
+ otherLog.dispatchEvent(new Event('scroll'));otherLog.remove();
+ check($('.ov-spark'),'other transcript dismissed hover sparkle');
+ log.dispatchEvent(new Event('scroll'));
+ check(!$('.ov-spark'),'own scroll kept hover sparkle');
+ p.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));await wait(()=>$('.ov-spark'),'hover after scroll');
  const paragraphTop=$('.ov-spark').style.top;
  getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5);
  p.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));

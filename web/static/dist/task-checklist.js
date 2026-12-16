@@ -439,7 +439,9 @@
         }
     });
     document.addEventListener('scroll', e => {
-        if ((hovered || frame) && !mini && e.target.matches?.(messagesSelector)) close();
+        if (mini || !e.target.matches?.(messagesSelector)) return;
+        const anchor = pointer?.target ?? hovered?.node;
+        if (anchor && e.target.contains(anchor)) close();
     }, {capture:true,passive:true});
     document.addEventListener('htmx:afterSwap', () => {
         if (hovered && (!hovered.host.isConnected || !hovered.node.isConnected)) close();
