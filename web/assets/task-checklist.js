@@ -164,11 +164,11 @@
         // the source selection even if the destination rejected the message.
         if (moved && payload?.moveQuote) clearMovedSelection(payload.moveQuote.task);
         if (!success && payload?.moveQuote) {
-            const draft = payload.moveQuote;
-            const task = moved || draft.task;
+            const {task: source, ...draft} = payload.moveQuote;
+            const task = moved || source;
             const sessionID = moved ? request.getResponseHeader('X-Task-Handoff-Session') : draft.sessionID;
             if (sessionID || !draft.sessionID) {
-                state(task).failedQuote = {...draft, task, sessionID,
+                state(task).failedQuote = {...draft, sessionID,
                     attachments:draft.attachments.map(file => ({...file, session_id:sessionID}))};
                 window.showToast?.('Message not accepted. Reopen the same sparkle to retry.', 'error');
             }
@@ -341,7 +341,7 @@
         const rect = (range || node).getBoundingClientRect();
         const bounds = root.querySelector('#task-thread-messages').getBoundingClientRect();
         if (rect.bottom < bounds.top || rect.top > bounds.bottom) return close();
-        hovered = {node, range, selectedText, host, root};
+        hovered = {node, range, selectedText, host};
         const left = rect.left - (node.matches('li') ? 54 : 34);
         spark.style.left = Math.max(bounds.left, left) + 'px';
         spark.style.top = Math.max(bounds.top, Math.min(bounds.bottom-24, left < bounds.left || range ? rect.top-25 : rect.top)) + 'px';
@@ -351,7 +351,7 @@
         frame = 0;
         const {target, clientX, clientY} = pointer;
         pointer = null;
-        if (mini || target === spark || hovered?.range && !getSelection().isCollapsed) return;
+        if (mini || hovered?.range && !getSelection().isCollapsed) return;
         const log = target.closest('#task-thread-messages');
         if (!log) return close();
         let el = target;
