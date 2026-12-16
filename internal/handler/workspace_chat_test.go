@@ -60,6 +60,12 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 		}
 	}
 
+	snapshot, err := h.readTaskSnapshot(aliceCtx, liveCommand{ProjectID: models.AllProjectsID, Chat: true, Mode: "thread"})
+	require.NoError(t, err)
+	require.Contains(t, snapshot.HTML, alice.PromptSent)
+	for _, ex := range []*models.Execution{legacy, admin, bob} {
+		require.NotContains(t, snapshot.HTML, ex.PromptSent)
+	}
 	index := promptNavigationResponse(t, h, aliceCtx, liveCommand{ProjectID: models.AllProjectsID, Mode: "index"})
 	require.Equal(t, http.StatusOK, index.Code, index.Body.String())
 	var page models.PromptNavigationPage

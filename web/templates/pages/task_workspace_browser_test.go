@@ -693,6 +693,9 @@ func TestBrowserFunctional_TaskWorkspacePanelAndDiff(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 		case "/events/ws":
 			serveBrowserLiveSnapshots(w, r, fileEvents, true, false, func(cmd map[string]any) any {
+				if cmd["mode"] == "questions" {
+					return map[string]any{"html": ""}
+				}
 				if cmd["mode"] == "queue" {
 					return map[string]any{"html": render(components.ChatComposerQueuedInputRowsForTask(nil, components.TaskQueuedSteerEndpoint, task.ID))}
 				}
@@ -1425,6 +1428,9 @@ func TestBrowserFunctional_TaskWorkspaceLiveRefresh(t *testing.T) {
 		case "/events/ws":
 			connections.Add(1)
 			serveBrowserLiveSnapshots(w, r, events, false, true, func(cmd map[string]any) any {
+				if cmd["mode"] == "questions" {
+					return map[string]any{"html": ""}
+				}
 				if cmd["task_id"] != task.ID || cmd["project_id"] != project.ID {
 					t.Errorf("invalid scope %v", cmd)
 				}
@@ -1657,6 +1663,9 @@ func TestBrowserFunctional_TaskThreadRepairsIncompleteOutput(t *testing.T) {
 		switch r.URL.Path {
 		case "/events/ws":
 			serveBrowserLiveSnapshots(w, r, nil, false, true, func(cmd map[string]any) any {
+				if cmd["mode"] == "questions" {
+					return map[string]any{"html": ""}
+				}
 				if cmd["mode"] == "revision" {
 					return map[string]any{"state": state}
 				}

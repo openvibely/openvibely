@@ -135,9 +135,17 @@
   const generation=(Number(root.dataset.skillApprovalsGeneration)||0)+1;root.dataset.skillApprovalsGeneration=String(generation);
   const revision=window._chatInputRevision || 0;
   try {
-   const response=await fetch('/chat/input-requests?project_id='+encodeURIComponent(project)+'&execution_id='+encodeURIComponent(exec));
-   if(!response.ok)throw new Error('Unable to load questions');
-   const html=await response.text();
+   const thread=root.closest('#task-thread-view');
+   const live=window.openVibelyLive;
+   let html;
+   if(thread && (thread.dataset.threadInstanceId ? live?.chatSnapshots : live?.taskQuestions)){
+    const snapshot=await live.taskSnapshot(thread,'questions',{exec_id:exec});
+    html=snapshot.html || '';
+   }else{
+    const response=await fetch('/chat/input-requests?project_id='+encodeURIComponent(project)+'&execution_id='+encodeURIComponent(exec));
+    if(!response.ok)throw new Error('Unable to load questions');
+    html=await response.text();
+   }
    if(!root.isConnected || projectID(root)!==project || Number(root.dataset.skillApprovalsGeneration)!==generation)return;
    if(revision!==(window._chatInputRevision || 0)){load(root,true);return;}
    const fragment=document.createElement('template');fragment.innerHTML=html;
@@ -157,6 +165,13 @@
  });
  let scheduled=false;
  new MutationObserver(()=>{if(scheduled)return;scheduled=true;requestAnimationFrame(()=>{scheduled=false;scan();});}).observe(document.documentElement,{childList:true,subtree:true});
+ // Active turns stay mounted across reconnects, so the normal scan skips them.
+ window.addEventListener('sse-live-connected',event=>{
+  if(!event.detail?.reconnected)return;
+  document.querySelectorAll('#task-thread-view [data-execution-pair][data-exec-id]').forEach(root=>{
+   if(root.dataset.execStatus==='running' || root.dataset.execStatus==='queued' || root.querySelector('[data-chat-input-request-id]'))load(root,true);
+  });
+ });
  // Ordinary agent questions use the same execution-scoped loader as approvals.
  window.addEventListener('sse-chat-live-event',event=>{
   const update=event.detail;
