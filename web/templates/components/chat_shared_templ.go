@@ -1890,7 +1890,7 @@ func ChatStreamingResumeInitScript() templ.Component {
 // Normalize only the preview; the original is retained for composer history.
 func pendingInputPreview(message string) string {
 	if _, instruction, quoted := splitTaskQuote(message); quoted {
-		return instruction
+		message = instruction
 	}
 	return strings.NewReplacer("\u2028", " ", "\u2029", " ").Replace(message)
 }
