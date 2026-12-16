@@ -90,6 +90,10 @@ func TestBrowserFunctional_ProjectTabsDragCachedPages(t *testing.T) {
 								t.Fatal(err)
 							}
 							b.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": p.X, "y": p.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
+							if got := b.evaluate(`String(window.tabPreviewCount)`); got != fmt.Sprint(i) {
+								t.Fatalf("press navigated before release: %s", got)
+							}
+							b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": p.X, "y": p.Y, "button": "left", "buttons": 0, "clickCount": 1}, nil)
 							b.waitFor("cached preview mounted before response", `String(window.tabPreviewCount)`, fmt.Sprint(i+1))
 							// History still belongs to the outgoing project. The preview must not
 							// roll the selector back and make switchProject reject the drag.
@@ -103,6 +107,7 @@ func TestBrowserFunctional_ProjectTabsDragCachedPages(t *testing.T) {
 							if got := b.evaluate(`document.getElementById('project-selector').value`); got != id {
 								t.Fatalf("cached preview reverted pressed project: got %s, want %s", got, id)
 							}
+							b.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": p.X, "y": p.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
 							for step := 1; step <= 10; step++ {
 								b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": p.X - 24.6*float64(step), "y": p.Y, "buttons": 1}, nil)
 							}

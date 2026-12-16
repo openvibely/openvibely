@@ -154,13 +154,13 @@ func testTaskPagedCachedNavigation(t *testing.T, mode string, modes ...string) {
    m.dispatchEvent(new WheelEvent('wheel',{deltaY:-100,bubbles:true}));
    m.scrollTop+=fold.getBoundingClientRect().top-m.getBoundingClientRect().top-60;
    m.dispatchEvent(new Event('scroll'));await settled('reading activity');
-   if(!window._taskThreadPageTracker?.userScrolledUp)throw Error('Fixture must establish a history reading position');
+   if(!window.resolveScrollTracker('scrollTracker_task-thread-messages', m)?.userScrolledUp)throw Error('Fixture must establish a history reading position');
    const top=fold.getBoundingClientRect().top;
    fold.click();await until(()=>group.querySelector('.stream-tool'),'expanded activity');await settled('expanded tools');
    const count=group.querySelectorAll('.stream-tool').length;
    if(count>=40)throw Error('Expanded group rendered all tools: '+count);
    if(!group.textContent.includes('compact tool output'))throw Error('Wrong expanded output');
-   if(Math.abs(fold.getBoundingClientRect().top-top)>3)throw Error('Expansion moved reading position '+JSON.stringify({before:top,after:fold.getBoundingClientRect().top,scroll:m.scrollTop,tracker:window._taskThreadPageTracker?.userScrolledUp}));
+   if(Math.abs(fold.getBoundingClientRect().top-top)>3)throw Error('Expansion moved reading position '+JSON.stringify({before:top,after:fold.getBoundingClientRect().top,scroll:m.scrollTop,tracker:window.resolveScrollTracker('scrollTracker_task-thread-messages', m)?.userScrolledUp}));
    fold.click();await settled('collapsed tools');
    if(group.querySelector('.stream-tool'))throw Error('Collapse retained tool DOM');
    if(Math.abs(fold.getBoundingClientRect().top-top)>3)throw Error('Collapse moved reading position');

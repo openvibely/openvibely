@@ -269,6 +269,10 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 	return p, nil
 }
 
+func (cmd liveCommand) paneInspector() bool {
+	return cmd.TaskPane && !cmd.TaskState && !cmd.TaskOnly && cmd.TaskID != "" && cmd.ProjectID != "" && !models.IsAggregateProject(cmd.ProjectID)
+}
+
 func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(liveFrame) bool) {
 	if server, remote := remoteid.ServerOf(cmd.ProjectID); remote || models.IsAggregateProject(cmd.ProjectID) {
 		if hub := h.remoteHub(); hub != nil && !cmd.LocalOnly {
@@ -282,7 +286,12 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 	sorts := taskSortPreferences{Backlog: cmd.BacklogSort, Completed: cmd.CompletedSort}
 	for {
 		readCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		p, err := h.readTaskChanges(readCtx, cmd.ProjectID, sorts, dirty, last)
+		// Pane subscriptions always read just the authorized task, even on recovery.
+		targets := dirty
+		if cmd.paneInspector() {
+			targets = map[string]string{cmd.TaskID: cmd.ProjectID}
+		}
+		p, err := h.readTaskChanges(readCtx, cmd.ProjectID, sorts, targets, last)
 		cancel()
 		if ctx.Err() != nil {
 			return
@@ -290,7 +299,7 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 		if err != nil {
 			applog.Infof("[live] task read unavailable project=%s: %v", cmd.ProjectID, err)
 			// Peers predating targeted reads still support board snapshots.
-			if dirty != nil {
+			if dirty != nil && !cmd.paneInspector() {
 				dirty = nil
 				continue
 			}
@@ -322,7 +331,18 @@ func (h *Handler) streamTasks(ctx context.Context, cmd liveCommand, send func(li
 			}
 			delete(pending, id)
 		}
-		if p.Snapshot || len(p.Tasks)+len(p.Removed)+len(p.Positions) > 0 {
+		if cmd.paneInspector() {
+			if t, ok := last[cmd.TaskID]; ok && len(p.Tasks)+len(p.Positions) > 0 {
+				fields := map[string]any{
+					"task_id": cmd.TaskID, "project_id": t.Project, "status": t.Status, "category": t.Category, "priority": t.Priority,
+					"model_id": t.ModelID, "model": t.Model, "agent_id": t.AgentID, "agent": t.Agent,
+					"tag_value": t.TagValue, "tag": t.Tag, "tag_class": t.TagClass,
+				}
+				if !send(liveFrame{Event: "task_inspector", Data: fields}) {
+					return
+				}
+			}
+		} else if p.Snapshot || len(p.Tasks)+len(p.Removed)+len(p.Positions) > 0 {
 			seq++
 			p.Sequence = seq
 			if !send(liveFrame{Event: "task_state", Data: p}) {

@@ -98,7 +98,7 @@ func taskTagCreateRow() templ.Component {
 	})
 }
 
-func TaskPropertyRow(label, field, value, text string) templ.Component {
+func TaskPropertyRow(label, field, value, text string, taskIDs ...string) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -115,6 +115,10 @@ func TaskPropertyRow(label, field, value, text string) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
+		taskID := ""
+		if len(taskIDs) > 0 {
+			taskID = taskIDs[0]
+		}
 		if field == "tag" {
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<div class=\"task-property-row inspector-property-row task-tag-row\"><span class=\"opacity-60\">")
 			if templ_7745c5c3_Err != nil {
@@ -123,7 +127,7 @@ func TaskPropertyRow(label, field, value, text string) templ.Component {
 			var templ_7745c5c3_Var5 string
 			templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(label + ":")
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 26, Col: 41}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 27, Col: 41}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 			if templ_7745c5c3_Err != nil {
@@ -169,100 +173,126 @@ func TaskPropertyRow(label, field, value, text string) templ.Component {
 				}
 				templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "><button type=\"button\" id=\"task-tag-picker-trigger\" data-detail-property=\"tag\" data-value=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "><button type=\"button\" id=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var8 string
-			templ_7745c5c3_Var8, templ_7745c5c3_Err = templruntime.NewAttributeExpression(value).Resolve(ctx)
+			templ_7745c5c3_Var8, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, taskID, "task-tag-picker-trigger")).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 28, Col: 100}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 29, Col: 95}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var8)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "\" aria-haspopup=\"dialog\" aria-label=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "\" data-detail-property=\"tag\" data-value=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var9 string
-			templ_7745c5c3_Var9, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Tag: " + text).Resolve(ctx)
+			templ_7745c5c3_Var9, templ_7745c5c3_Err = templruntime.NewAttributeExpression(value).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 28, Col: 153}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 29, Col: 143}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var9)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "\"><span data-property-label>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "\" aria-haspopup=\"dialog\" aria-label=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var10 string
-			templ_7745c5c3_Var10, templ_7745c5c3_Err = templ.JoinStringErrs(text)
+			templ_7745c5c3_Var10, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Tag: " + text).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 28, Col: 188}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 29, Col: 196}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var10))
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var10)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "</span></button> <button type=\"button\" data-remove-tag aria-label=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "\"><span data-property-label>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var11 string
-			templ_7745c5c3_Var11, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Remove tag " + text).Resolve(ctx)
+			templ_7745c5c3_Var11, templ_7745c5c3_Err = templ.JoinStringErrs(text)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 29, Col: 75}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 29, Col: 231}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var11)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "\" title=\"Remove tag\"")
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var11))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			if value == "" {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, " hidden")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"m2 2 6 6m0-6-6 6\"></path></svg></button></span> <label for=\"task-tag-picker-trigger\" class=\"cursor-pointer\" aria-hidden=\"true\">›</label></div><p data-tag-remove-error role=\"alert\" class=\"text-error text-sm\"></p>")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "<button type=\"button\" class=\"task-property-row inspector-property-row\" data-detail-property=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "</span></button> <button type=\"button\" data-remove-tag aria-label=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var12 string
-			templ_7745c5c3_Var12, templ_7745c5c3_Err = templruntime.NewAttributeExpression(field).Resolve(ctx)
+			templ_7745c5c3_Var12, templ_7745c5c3_Err = templruntime.NewAttributeExpression("Remove tag " + text).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 37, Col: 101}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 30, Col: 75}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var12)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "\" data-value=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "\" title=\"Remove tag\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			if value == "" {
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, " hidden")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"m2 2 6 6m0-6-6 6\"></path></svg></button></span> <label for=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			var templ_7745c5c3_Var13 string
-			templ_7745c5c3_Var13, templ_7745c5c3_Err = templruntime.NewAttributeExpression(value).Resolve(ctx)
+			templ_7745c5c3_Var13, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, taskID, "task-tag-picker-trigger")).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 37, Col: 122}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 34, Col: 80}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var13)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "\" aria-haspopup=\"dialog\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "\" class=\"cursor-pointer\" aria-hidden=\"true\">›</label></div><p data-tag-remove-error role=\"alert\" class=\"text-error text-sm\"></p>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+		} else {
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "<button type=\"button\" class=\"task-property-row inspector-property-row\" data-detail-property=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var14 string
+			templ_7745c5c3_Var14, templ_7745c5c3_Err = templruntime.NewAttributeExpression(field).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 38, Col: 101}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var14)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "\" data-value=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var15 string
+			templ_7745c5c3_Var15, templ_7745c5c3_Err = templruntime.NewAttributeExpression(value).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 38, Col: 122}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var15)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "\" aria-haspopup=\"dialog\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -270,7 +300,7 @@ func TaskPropertyRow(label, field, value, text string) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "</button>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "</button>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -296,7 +326,7 @@ func TaskAutoMergeSwitches(task *models.Task) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "<div class=\"form-control mt-2\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "<div class=\"form-control mt-2\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -307,48 +337,48 @@ func TaskAutoMergeSwitches(task *models.Task) templ.Component {
 			{"auto_merge", "Auto-merge on successful completion", task.AutoMerge},
 			{"auto_merge_on_goal_achieved", "Auto-merge when goal is achieved", task.AutoMergeOnGoalAchieved},
 		} {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "<label class=\"label cursor-pointer justify-start gap-2\"><input type=\"checkbox\" name=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 24, "<label class=\"label cursor-pointer justify-start gap-2\"><input type=\"checkbox\" name=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var15 string
-			templ_7745c5c3_Var15, templ_7745c5c3_Err = templruntime.NewAttributeExpression(option.Name).Resolve(ctx)
+			var templ_7745c5c3_Var17 string
+			templ_7745c5c3_Var17, templ_7745c5c3_Err = templruntime.NewAttributeExpression(option.Name).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 50, Col: 45}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 51, Col: 45}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var15)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var17)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "\" class=\"toggle toggle-sm toggle-primary shrink-0\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, "\" class=\"toggle toggle-sm toggle-primary shrink-0\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if option.Checked {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 24, " checked")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, " checked")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, " data-auto-merge-toggle> <span class=\"label-text\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, " data-auto-merge-toggle> <span class=\"label-text\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var16 string
-			templ_7745c5c3_Var16, templ_7745c5c3_Err = templ.JoinStringErrs(option.Label)
+			var templ_7745c5c3_Var18 string
+			templ_7745c5c3_Var18, templ_7745c5c3_Err = templ.JoinStringErrs(option.Label)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 51, Col: 43}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 52, Col: 43}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var16))
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var18))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "</span></label>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "</span></label>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "</div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, "</div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -373,7 +403,20 @@ func TaskAutoMergePanel(task *models.Task) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "<section id=\"task-auto-merge-panel\" class=\"mb-4\"><h3 class=\"text-sm font-semibold\">Auto-merge</h3>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, "<section id=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var20 string
+		templ_7745c5c3_Var20, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-auto-merge-panel")).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 59, Col: 78}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var20)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, "\" data-workspace-role=\"task-auto-merge-panel\" class=\"mb-4\"><h3 class=\"text-sm font-semibold\">Auto-merge</h3>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -381,7 +424,7 @@ func TaskAutoMergePanel(task *models.Task) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, "<p data-auto-merge-error role=\"alert\" class=\"text-error text-sm\"></p></section>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "<p data-auto-merge-error role=\"alert\" class=\"text-error text-sm\"></p></section>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -406,7 +449,7 @@ func TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definitions
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Var19 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_Var22 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 			templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 			templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
 			if !templ_7745c5c3_IsBuffer {
@@ -419,306 +462,306 @@ func TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definitions
 			}
 			ctx = templ.InitializeContext(ctx)
 			if task.ID == "" {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, "<div data-options=\"destination_project\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, "<div data-options=\"destination_project\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				for _, project := range templateui.ProjectOptions(ctx) {
 					if templateui.ComposerDestinationEnabled(ctx, project.ID) {
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, "<button type=\"button\" data-value=\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 34, "<button type=\"button\" data-value=\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						var templ_7745c5c3_Var20 string
-						templ_7745c5c3_Var20, templ_7745c5c3_Err = templruntime.NewAttributeExpression(project.ID).Resolve(ctx)
+						var templ_7745c5c3_Var23 string
+						templ_7745c5c3_Var23, templ_7745c5c3_Err = templruntime.NewAttributeExpression(project.ID).Resolve(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 71, Col: 51}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 72, Col: 51}
 						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var20)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "\" class=\"ov-menu-option w-full\">")
+						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var23)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						var templ_7745c5c3_Var21 string
-						templ_7745c5c3_Var21, templ_7745c5c3_Err = templ.JoinStringErrs(components.ComposerDestinationLabel(ctx, project, models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, task.ProjectID))))
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 71, Col: 209}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var21))
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 35, "\" class=\"ov-menu-option w-full\">")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, "</button>")
+						var templ_7745c5c3_Var24 string
+						templ_7745c5c3_Var24, templ_7745c5c3_Err = templ.JoinStringErrs(components.ComposerDestinationLabel(ctx, project, models.IsSharedProjectID(layout.WorkspaceProjectID(ctx, task.ProjectID))))
+						if templ_7745c5c3_Err != nil {
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 72, Col: 209}
+						}
+						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var24))
+						if templ_7745c5c3_Err != nil {
+							return templ_7745c5c3_Err
+						}
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "</button>")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 34, "</div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, "</div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 35, " <div data-options=\"agent_id\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, " <div data-options=\"agent_id\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if task.SwarmRole != "" {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "<button type=\"button\" data-value=\"default\" class=\"ov-menu-option w-full\">Default</button> ")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "<button type=\"button\" data-value=\"default\" class=\"ov-menu-option w-full\">Default</button> ")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, "<button type=\"button\" data-value=\"\" class=\"ov-menu-option w-full\">Auto</button> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "<button type=\"button\" data-value=\"\" class=\"ov-menu-option w-full\">Auto</button> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			for _, model := range agents {
 				if model.ProviderConnectionID == "" || model.DiscoveryVisible {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "<button type=\"button\" data-value=\"")
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					var templ_7745c5c3_Var22 string
-					templ_7745c5c3_Var22, templ_7745c5c3_Err = templruntime.NewAttributeExpression(model.ID).Resolve(ctx)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 83, Col: 49}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var22)
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "\" class=\"ov-menu-option w-full\">")
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					var templ_7745c5c3_Var23 string
-					templ_7745c5c3_Var23, templ_7745c5c3_Err = templ.JoinStringErrs(model.ModelDisplayName())
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 83, Col: 108}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var23))
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "</button>")
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-				}
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, "</div><div data-options=\"agent_definition_id\"><button type=\"button\" data-value=\"\" class=\"ov-menu-option w-full\">No agent</button> ")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			for _, agent := range definitions {
-				if agent.Enabled && agent.SelectableAsPrimary && agent.GeneratedStatus != models.AgentStatusArchived && agent.ArchivedAt == nil {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "<button type=\"button\" data-value=\"")
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					var templ_7745c5c3_Var24 string
-					templ_7745c5c3_Var24, templ_7745c5c3_Err = templruntime.NewAttributeExpression(agent.ID).Resolve(ctx)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 91, Col: 49}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var24)
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 43, "\" data-agent-scope=\"")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, "<button type=\"button\" data-value=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var25 string
-					templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression(string(agent.Scope)).Resolve(ctx)
+					templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression(model.ID).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 91, Col: 90}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 84, Col: 49}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var25)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "\" data-agent-project=\"")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "\" class=\"ov-menu-option w-full\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var26 string
-					templ_7745c5c3_Var26, templ_7745c5c3_Err = templruntime.NewAttributeExpression(agent.ProjectID).Resolve(ctx)
+					templ_7745c5c3_Var26, templ_7745c5c3_Err = templ.JoinStringErrs(model.ModelDisplayName())
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 91, Col: 129}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 84, Col: 108}
 					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var26)
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var26))
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "\" class=\"ov-menu-option w-full\">")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 43, "</button>")
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+				}
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "</div><div data-options=\"agent_definition_id\"><button type=\"button\" data-value=\"\" class=\"ov-menu-option w-full\">No agent</button> ")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			for _, agent := range definitions {
+				if agent.Enabled && agent.SelectableAsPrimary && agent.GeneratedStatus != models.AgentStatusArchived && agent.ArchivedAt == nil {
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "<button type=\"button\" data-value=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var27 string
-					templ_7745c5c3_Var27, templ_7745c5c3_Err = templ.JoinStringErrs(agent.Name)
+					templ_7745c5c3_Var27, templ_7745c5c3_Err = templruntime.NewAttributeExpression(agent.ID).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 91, Col: 174}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 92, Col: 49}
 					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var27))
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var27)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "</button>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "\" data-agent-scope=\"")
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+					var templ_7745c5c3_Var28 string
+					templ_7745c5c3_Var28, templ_7745c5c3_Err = templruntime.NewAttributeExpression(string(agent.Scope)).Resolve(ctx)
+					if templ_7745c5c3_Err != nil {
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 92, Col: 90}
+					}
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var28)
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 47, "\" data-agent-project=\"")
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+					var templ_7745c5c3_Var29 string
+					templ_7745c5c3_Var29, templ_7745c5c3_Err = templruntime.NewAttributeExpression(agent.ProjectID).Resolve(ctx)
+					if templ_7745c5c3_Err != nil {
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 92, Col: 129}
+					}
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var29)
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "\" class=\"ov-menu-option w-full\">")
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+					var templ_7745c5c3_Var30 string
+					templ_7745c5c3_Var30, templ_7745c5c3_Err = templ.JoinStringErrs(agent.Name)
+					if templ_7745c5c3_Err != nil {
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 92, Col: 174}
+					}
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var30))
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 49, "</button>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 47, "</div><div data-options=\"category\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, "</div><div data-options=\"category\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			for _, category := range models.SelectableCategories {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "<button type=\"button\" data-value=\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				var templ_7745c5c3_Var28 string
-				templ_7745c5c3_Var28, templ_7745c5c3_Err = templruntime.NewAttributeExpression(string(category)).Resolve(ctx)
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 97, Col: 56}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var28)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 49, "\" class=\"ov-menu-option w-full\">")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				var templ_7745c5c3_Var29 string
-				templ_7745c5c3_Var29, templ_7745c5c3_Err = templ.JoinStringErrs(string(category))
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 97, Col: 107}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var29))
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, "</button>")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 51, "</div><div data-options=\"priority\">")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			for i, label := range []string{"Low", "Normal", "High", "Urgent"} {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 52, "<button type=\"button\" data-value=\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				var templ_7745c5c3_Var30 string
-				templ_7745c5c3_Var30, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(i + 1)).Resolve(ctx)
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 102, Col: 55}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var30)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 53, "\" class=\"ov-menu-option w-full\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 51, "<button type=\"button\" data-value=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var31 string
-				templ_7745c5c3_Var31, templ_7745c5c3_Err = templ.JoinStringErrs(label)
+				templ_7745c5c3_Var31, templ_7745c5c3_Err = templruntime.NewAttributeExpression(string(category)).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 102, Col: 95}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 98, Col: 56}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var31))
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 54, "</button>")
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var31)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 52, "\" class=\"ov-menu-option w-full\">")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var32 string
+				templ_7745c5c3_Var32, templ_7745c5c3_Err = templ.JoinStringErrs(string(category))
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 98, Col: 107}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var32))
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 53, "</button>")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, "</div><div data-tag-loading role=\"status\" aria-label=\"Loading tags\" class=\"flex justify-center py-2\" hidden><span class=\"loading loading-spinner loading-sm opacity-50\" aria-hidden=\"true\"></span></div><div data-options=\"tag\" data-prefer-exact-value data-default-badge=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 54, "</div><div data-options=\"priority\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var32 string
-			templ_7745c5c3_Var32, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TagBadgeClass(models.TagFeature)).Resolve(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 108, Col: 115}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var32)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 56, "\">")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			for _, option := range []struct{ Value, Label string }{{"feature", "Feature"}, {"bug", "Bug"}} {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 57, "<button type=\"button\" data-value=\"")
+			for i, label := range []string{"Low", "Normal", "High", "Urgent"} {
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, "<button type=\"button\" data-value=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var33 string
-				templ_7745c5c3_Var33, templ_7745c5c3_Err = templruntime.NewAttributeExpression(option.Value).Resolve(ctx)
+				templ_7745c5c3_Var33, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(i + 1)).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 110, Col: 52}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 103, Col: 55}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var33)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 58, "\" data-badge=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 56, "\" class=\"ov-menu-option w-full\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var34 string
-				templ_7745c5c3_Var34, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TagBadgeClass(models.TaskTag(option.Value))).Resolve(ctx)
+				templ_7745c5c3_Var34, templ_7745c5c3_Err = templ.JoinStringErrs(label)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 110, Col: 122}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 103, Col: 95}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var34)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 59, "\" class=\"ov-menu-option w-full\">")
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var34))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var35 string
-				templ_7745c5c3_Var35, templ_7745c5c3_Err = templ.JoinStringErrs(option.Label)
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 110, Col: 169}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var35))
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 60, "</button>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 57, "</button>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 61, "</div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 58, "</div><div data-tag-loading role=\"status\" aria-label=\"Loading tags\" class=\"flex justify-center py-2\" hidden><span class=\"loading loading-spinner loading-sm opacity-50\" aria-hidden=\"true\"></span></div><div data-options=\"tag\" data-prefer-exact-value data-default-badge=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var35 string
+			templ_7745c5c3_Var35, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TagBadgeClass(models.TagFeature)).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 109, Col: 115}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var35)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 59, "\">")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			for _, option := range []struct{ Value, Label string }{{"feature", "Feature"}, {"bug", "Bug"}} {
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 60, "<button type=\"button\" data-value=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var36 string
+				templ_7745c5c3_Var36, templ_7745c5c3_Err = templruntime.NewAttributeExpression(option.Value).Resolve(ctx)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 111, Col: 52}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var36)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 61, "\" data-badge=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var37 string
+				templ_7745c5c3_Var37, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TagBadgeClass(models.TaskTag(option.Value))).Resolve(ctx)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 111, Col: 122}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var37)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 62, "\" class=\"ov-menu-option w-full\">")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var38 string
+				templ_7745c5c3_Var38, templ_7745c5c3_Err = templ.JoinStringErrs(option.Label)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail_editors.templ`, Line: 111, Col: 169}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var38))
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 63, "</button>")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 64, "</div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = components.InspectorPicker("task-property-picker", taskTagCreateRow()).Render(templ.WithChildren(ctx, templ_7745c5c3_Var19), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = components.InspectorPicker(components.TaskPaneDOMID(ctx, task.ID, "task-property-picker"), taskTagCreateRow()).Render(templ.WithChildren(ctx, templ_7745c5c3_Var22), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Var36 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_Var39 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 			templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 			templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
 			if !templ_7745c5c3_IsBuffer {
@@ -730,17 +773,17 @@ func TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definitions
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 62, "<form method=\"post\"><textarea aria-label=\"Value\" class=\"textarea textarea-bordered w-full h-48\" required></textarea><p data-editor-error role=\"alert\" class=\"text-error text-sm\"></p><div class=\"modal-action\"><button type=\"button\" class=\"btn btn-ghost\" data-goal-action=\"pause\" hidden>Pause</button><button type=\"button\" class=\"btn btn-ghost\" data-goal-action=\"resume\" hidden>Resume</button><button type=\"button\" class=\"btn btn-outline btn-error\" data-goal-action=\"clear\" hidden>Clear goal</button><button type=\"button\" class=\"btn btn-ghost\" data-editor-cancel>Cancel</button><button type=\"submit\" class=\"btn btn-primary\">Save</button></div></form>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 65, "<form method=\"post\"><textarea aria-label=\"Value\" class=\"textarea textarea-bordered w-full h-48\" required></textarea><p data-editor-error role=\"alert\" class=\"text-error text-sm\"></p><div class=\"modal-action\"><button type=\"button\" class=\"btn btn-ghost\" data-goal-action=\"pause\" hidden>Pause</button><button type=\"button\" class=\"btn btn-ghost\" data-goal-action=\"resume\" hidden>Resume</button><button type=\"button\" class=\"btn btn-outline btn-error\" data-goal-action=\"clear\" hidden>Clear goal</button><button type=\"button\" class=\"btn btn-ghost\" data-editor-cancel>Cancel</button><button type=\"submit\" class=\"btn btn-primary\">Save</button></div></form>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = components.InspectorDialog("task-detail-text-editor", "").Render(templ.WithChildren(ctx, templ_7745c5c3_Var36), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = components.InspectorDialog(components.TaskPaneDOMID(ctx, task.ID, "task-detail-text-editor"), "").Render(templ.WithChildren(ctx, templ_7745c5c3_Var39), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 63, "<script>\n (function() {\n  var root = document.getElementById('task-detail-content');\n  var picker = root.querySelector('#task-property-picker'), dialog = root.querySelector('#task-detail-text-editor');\n  var promptPreview = false;\n  var current = null, field = '', busy = false;\n  var search = picker.querySelector('.ov-menu-search input');\n  var createTag = picker.querySelector('[data-custom-tag]');\n  var tags = picker.querySelector('.ov-menu-list [data-options=\"tag\"]');\n  function customTagOption(value) {\n   var option = document.createElement('button');\n   option.type = 'button';\n   option.className = 'ov-menu-option w-full';\n   option.dataset.customOption = '';\n   option.dataset.value = value;\n   option.textContent = value;\n   return option;\n  }\n  var tagLoading = picker.querySelector('[data-tag-loading]');\n  var tagRequest = 0, tagsLoaded = false;\n  async function refreshTags(row) {\n   var request = ++tagRequest;\n   var scope = destination?.value || projectID;\n   try {\n    var response = await fetch('/api/tasks/tags?project_id=' + encodeURIComponent(scope));\n    if (!response.ok) throw new Error();\n    var values = await response.json();\n    if (request !== tagRequest || !root.isConnected || !pickerOpen() || current !== row) return;\n    var currentValue = pickerUI.searchPattern(row.dataset.value, true);\n    var options = document.createDocumentFragment();\n    for (var value of values) {\n     if (!currentValue.test(value)) options.appendChild(customTagOption(value));\n    }\n    tags.appendChild(options);\n    tagsLoaded = true;\n    tagLoading.hidden = true;\n    tags.hidden = false;\n    search.dispatchEvent(new Event('input'));\n   } catch (_) {\n    if (request !== tagRequest || current !== row || !pickerOpen()) return;\n    tagLoading.hidden = true;\n    tags.hidden = false;\n    search.dispatchEvent(new Event('input'));\n    picker.querySelector('[data-property-error]').textContent = 'Could not refresh project tags.';\n   }\n  }\n  function updateTagAction() {\n   var query = search.value.trim();\n   createTag.dataset.value = query;\n   createTag.querySelector('span').textContent = 'Add tag “' + query + '”';\n  }\n  search.addEventListener('input', updateTagAction);\n  var pickerUI = window.createInspectorPicker(root, picker, function() { return busy; }, available);\n  search.addEventListener('keydown', function(event) {\n   if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || field !== 'tag' || tagsLoaded) return;\n   var query = search.value.trim();\n   var highlighted = tags.querySelector('[data-active]');\n   if (query && (!highlighted || !pickerUI.searchPattern(query, true).test(highlighted.dataset.value))) {\n    event.preventDefault();\n   }\n  });\n  var pickerOpen = pickerUI.isOpen, hidePicker = pickerUI.close, returnToRow = pickerUI.returnFocus;\n  var taskID = root.dataset.taskId, projectID = root.dataset.projectId;\n  var destination = root.querySelector('#new-task-project');\n  root.addEventListener('composer-model-options-updated', function(event) {\n   if (!taskID || event.target.id !== 'task-thread-form-agent-select') return;\n   var menu = picker.querySelector('[data-options=\"agent_id\"]');\n   menu.replaceChildren(...event.detail.map(function(model) {\n    var option = document.createElement('button');\n    option.type = 'button';\n    option.className = 'ov-menu-option w-full';\n    option.dataset.value = model.id === 'auto' ? '' : model.id;\n    option.textContent = model.name;\n    if (field === 'agent_id' && pickerOpen()) option.setAttribute('aria-pressed', String(option.dataset.value === current.dataset.value));\n    return option;\n   }));\n   if (field === 'agent_id' && pickerOpen()) search.dispatchEvent(new Event('input'));\n  });\n  function available(option) {\n   if (option === createTag) {\n    var query = search.value.trim();\n    if (field !== 'tag' || !tagsLoaded || !query) return false;\n    var exact = pickerUI.searchPattern(query, true);\n    return !Array.from(tags.children).some(tag => exact.test(tag.dataset.value));\n   }\n   return !destination || option.dataset.agentScope !== 'project' || (!!destination.value && option.dataset.agentProject === destination.value);\n  }\n  if (destination) destination.addEventListener('change', function() {\n   hidePicker();\n   var input = root.querySelector('[data-draft-property=\"agent_definition_id\"]');\n   var selectedOption = Array.from(picker.querySelectorAll('[data-options=\"agent_definition_id\"] button')).find(function(option) { return option.dataset.value === input.value; });\n   if (input.value && (!selectedOption || !available(selectedOption))) {\n    input.value = '';\n    var row = root.querySelector('[data-detail-property=\"agent_definition_id\"]');\n    row.dataset.value = '';\n    row.querySelector('[data-property-label]').textContent = 'No agent';\n   }\n\n  });\n  function composerModel(value, label) {\n   var input = root.querySelector('#task-thread-form-agent-id'), button = root.querySelector('#task-thread-form-agent-select');\n   if (input) input.value = value || 'auto';\n   if (button) {\n    button.dataset.currentValue = value || 'auto';\n    var text = button.querySelector('.chat-custom-select-label');\n    if (text) text.textContent = label;\n    button.dispatchEvent(new CustomEvent('chat-select-change', {bubbles:true, detail:{value:button.dataset.currentValue}}));\n   }\n  }\n  async function save(name, value, action) {\n   var path = name === 'goal' ? '/goal' + (action ? '/' + action : '') : '/details/property';\n   var body = new URLSearchParams(name === 'goal' ? {goal:value} : {field:name,value:value});\n   var headers = {'Content-Type':'application/x-www-form-urlencoded'};\n   if (name === 'goal') headers['X-OpenVibely-Live-Save'] = 'goal';\n   var response = await fetch('/tasks/' + encodeURIComponent(taskID) + path + '?project_id=' + encodeURIComponent(projectID), {method:name === 'goal' ? 'POST' : 'PATCH',headers:headers,body:body});\n   if (await window.openVibelyPermissionErrors?.fetch(response)) { var denied = new Error('Permission denied'); denied.toastOnly = true; throw denied; }\n   if (!response.ok) { var error = await response.text(); try { error = JSON.parse(error).message || error; } catch (_) {} throw new Error(error); }\n   if (response.status === 204) return;\n   var editInput = root.querySelector('#task-detail-edit [name=\"' + name + '\"]');\n   if (editInput) editInput.value = value;\n   // Inspector rows are owned by the task feed, including updates deferred during this save.\n   if (name !== 'goal' && name !== 'prompt' && !name.startsWith('auto_merge')) return;\n   var html = await response.text();\n   var target = root.querySelector(name === 'goal' ? '#task-goal-panel' : name === 'prompt' ? '#task-prompt-panel' : '#task-auto-merge-panel');\n   if (target && root.isConnected) {\n    var fragment = document.createElement('template');\n    fragment.innerHTML = html;\n    var replacement = fragment.content.firstElementChild;\n    target.replaceWith(replacement);\n    if (window.htmx) htmx.process(replacement);\n   }\n  }\n  root.addEventListener('change', async function(event) {\n   var input = event.target.closest('[data-auto-merge-toggle]');\n   if (!input || !taskID) return;\n   if (busy) { input.checked = !input.checked; return; }\n   var panel = input.closest('#task-auto-merge-panel');\n   busy = true;\n   panel.querySelector('[data-auto-merge-error]').textContent = '';\n   panel.querySelectorAll('input').forEach(function(control) { control.disabled = true; });\n   try { await save(input.name, String(input.checked)); }\n   catch (error) { input.checked = !input.checked; if (!error.toastOnly) panel.querySelector('[data-auto-merge-error]').textContent = error.message; }\n   finally { busy = false; flushMetrics(); panel.querySelectorAll('input').forEach(function(control) { control.disabled = false; }); }\n  });\n  function updateTagRow(value, label, badgeClass) {\n   var button = root.querySelector('#task-tag-picker-trigger') || root.querySelector('[data-detail-property=\"tag\"]');\n   var badge = button.closest('[data-tag-badge]');\n   if (!taskID) root.querySelector('[data-draft-property=\"tag\"]').value = value;\n   if (button.dataset.value !== value) root.querySelector('[data-tag-remove-error]').textContent = '';\n   button.dataset.value = value;\n   button.querySelector('[data-property-label]').textContent = label;\n   button.setAttribute('aria-label', 'Tag: ' + label);\n   badge.className = value ? 'badge badge-sm ' + badgeClass : '';\n   var remove = badge.querySelector('[data-remove-tag]');\n   remove.hidden = !value;\n   remove.setAttribute('aria-label', 'Remove tag ' + label);\n  }\n  root.addEventListener('click', async function(event) {\n   var remove = event.target.closest('[data-remove-tag]');\n   if (remove) {\n    if (busy) return;\n    busy = true;\n    remove.disabled = true;\n    var errorLabel = root.querySelector('[data-tag-remove-error]');\n    errorLabel.textContent = '';\n    try {\n     if (taskID) await save('tag', '');\n     else updateTagRow('', 'No tag', '');\n     returnToRow(root.querySelector('#task-tag-picker-trigger') || root.querySelector('[data-detail-property=\"tag\"]'));\n    } catch (error) {\n     if (!error.toastOnly) errorLabel.textContent = error.message;\n     remove.disabled = false;\n     if (document.activeElement === document.body) remove.focus({preventScroll:true});\n    } finally { busy = false; flushMetrics(); remove.disabled = false; }\n    return;\n   }\n   if (busy && event.target.closest('[data-detail-property], [data-detail-editor]')) { event.preventDefault(); return; }\n   var row = event.target.closest('[data-detail-property]');\n   if (row) {\n    current = row; field = row.dataset.detailProperty;\n    picker.querySelectorAll('[data-options]').forEach(function(group) { group.hidden = group.dataset.options !== field; });\n    tagLoading.hidden = field !== 'tag';\n    if (field === 'tag') {\n     tags.hidden = true;\n     tagsLoaded = false;\n     tags.querySelectorAll('[data-custom-option]').forEach(option => option.remove());\n     var value = row.dataset.value;\n     var exact = pickerUI.searchPattern(value, true);\n     if (value && !Array.from(tags.children).some(option => exact.test(option.dataset.value))) {\n      tags.appendChild(customTagOption(value));\n     }\n    }\n    search.placeholder = field === 'tag' ? 'Search tags' : 'Search…';\n    search.setAttribute('aria-label', field === 'tag' ? 'Search tags' : 'Search options');\n    pickerUI.open(row);\n    if (field === 'tag' && pickerOpen()) refreshTags(row);\n    return;\n   }\n   var editor = event.target.closest('[data-detail-editor]');\n   if (!editor) return;\n   // Edits beyond the board preview can leave that preview identical.\n   if (editor.dataset.detailEditor === 'prompt' && promptPreview) {\n    busy = true;\n    try {\n     var snapshot = await window.openVibelyLive.taskSnapshot(root, 'prompt');\n     if (!editor.isConnected) return;\n     editor.dataset.value = snapshot.prompt || '';\n    } catch (error) {\n     if (editor.isConnected) window.showToast?.('Could not load the full prompt. Please try again.', 'error');\n     return;\n    } finally { busy = false; flushMetrics(); }\n   }\n   current = editor; field = editor.dataset.detailEditor;\n   dialog.querySelector('[data-editor-title]').textContent = field === 'goal' ? 'Goal' : 'Prompt';\n   dialog.querySelector('textarea').value = editor.dataset.value || '';\n   dialog.querySelector('textarea').required = field !== 'goal';\n   dialog.querySelectorAll('[data-goal-action]').forEach(function(button) {\n    var status = editor.dataset.goalStatus;\n    button.hidden = field !== 'goal' || !taskID || !editor.dataset.value || (button.dataset.goalAction === 'pause' && status !== 'active') || (button.dataset.goalAction === 'resume' && status !== 'blocked' && !String(status).toLowerCase().startsWith('paused'));\n   });\n   dialog.querySelector('[data-editor-error]').textContent = '';\n   dialog.showModal(); dialog.querySelector('textarea').focus();\n  });\n  picker.addEventListener('click', async function(event) {\n   var option = event.target.closest('button[data-value], button[data-custom-tag]'); if (!option || busy) return;\n   var name = field, value = option.dataset.value;\n   var label = option === createTag ? value : option.textContent;\n   busy = true; picker.querySelectorAll('button').forEach(function(button) { button.disabled = true; });\n   try {\n    if (taskID) await save(name, value);\n    else if (name === 'tag') updateTagRow(value, label, option.dataset.badge || tags.dataset.defaultBadge);\n    else {\n     var input = root.querySelector('[data-draft-property=\"' + name + '\"]'); if (input) { input.value = value; if (name === 'destination_project') input.dispatchEvent(new Event('change', {bubbles:true})); }\n     current.dataset.value = value;\n     var propertyLabel = current.querySelector('[data-property-label]');\n     propertyLabel.textContent = label;\n    }\n    if (name === 'agent_id') composerModel(value, label);\n    hidePicker(); var row = (current && current.isConnected) ? current : (root.querySelector('#tab-details [data-detail-property=\"' + name + '\"]') || root.querySelector('[data-detail-property=\"' + name + '\"]')); returnToRow(row);\n   } catch (error) { if (!error.toastOnly) picker.querySelector('[data-property-error]').textContent = error.message; }\n   finally { busy = false; flushMetrics(); picker.querySelectorAll('button').forEach(function(button) { button.disabled = false; }); }\n  });\n  dialog.querySelectorAll('[data-goal-action]').forEach(function(button) {\n   button.onclick = async function() {\n    if (busy) return;\n    busy = true;\n    dialog.querySelectorAll('button').forEach(function(control) { control.disabled = true; });\n    try { await save('goal', '', button.dataset.goalAction); dialog.close(); }\n    catch (error) { if (!error.toastOnly) dialog.querySelector('[data-editor-error]').textContent = error.message; }\n    finally { busy = false; flushMetrics(); dialog.querySelectorAll('button').forEach(function(control) { control.disabled = false; }); }\n   };\n  });\n  dialog.querySelector('[data-editor-cancel]').onclick = function() { dialog.close(); };\n  dialog.querySelector('form').addEventListener('submit', async function(event) {\n   event.preventDefault(); if (busy) return; busy = true;\n   var button = dialog.querySelector('[type=\"submit\"]'); button.disabled = true;\n   try {\n    var value = dialog.querySelector('textarea').value;\n    if (taskID) await save(field, value, field === 'goal' && !value.trim() ? 'clear' : '');\n    else { root.querySelector('[data-draft-property=\"goal\"]').value = value; current.dataset.value = value; current.textContent = value ? 'Edit' : '+'; }\n    dialog.close();\n    var trigger = root.querySelector('[data-detail-editor=\"' + field + '\"]'); if (trigger) trigger.focus({preventScroll:true});\n   } catch (error) { if (!error.toastOnly) dialog.querySelector('[data-editor-error]').textContent = error.message; }\n   finally { busy = false; flushMetrics(); button.disabled = false; }\n  });\n  // A change during a save or picker interaction must survive until the rows are safe to replace.\n  var pendingTask;\n  function flushMetrics() {\n   if (!pendingTask || busy || pickerOpen() || !root.isConnected) return;\n   var metrics = root.querySelector('#task-detail-metrics');\n   if (!metrics) return;\n   var task = pendingTask;\n   pendingTask = null;\n   function apply(field, value, label) {\n    var row = metrics.querySelector('[data-detail-property=\"' + field + '\"]');\n    if (!row) return;\n    row.dataset.value = value;\n    row.querySelector('[data-property-label]').textContent = label;\n   }\n   apply('category', task.category, task.category);\n   apply('priority', task.priority, ['', 'Low', 'Normal', 'High', 'Urgent'][task.priority] || 'Normal');\n   var prompt = root.querySelector('#task-prompt-panel [data-detail-editor=\"prompt\"]');\n   if (prompt && typeof task.prompt_preview === 'boolean') {\n    promptPreview = task.prompt_preview;\n    // Update the next edit without touching an open dialog's draft.\n    if (!promptPreview) prompt.dataset.value = task.prompt;\n   }\n   root.querySelectorAll('#task-auto-merge-panel [data-auto-merge-toggle]').forEach(function(input) {\n    if (typeof task[input.name] === 'boolean') input.checked = task[input.name];\n   });\n   var model = task.model_id || '';\n   var modelLabel = !model ? 'Auto' : model === 'default' ? 'Default' : task.model || 'Unknown model';\n   var modelRow = metrics.querySelector('[data-detail-property=\"agent_id\"]');\n   var selector = root.querySelector('#task-thread-form-agent-select');\n   if (selector && modelRow && (modelRow.dataset.value !== model || (model && selector.hasAttribute('data-remember-task-model')))) {\n    window.ovModelPicker?.applyTaskModel(selector, model || 'auto', modelLabel, task.reasoning_effort, task.service_tier);\n   }\n   apply('agent_id', model, modelLabel);\n   apply('agent_definition_id', task.agent_id || '', task.agent_id ? task.agent || 'Unknown agent' : 'No agent');\n   updateTagRow(task.tag_value || task.tag || '', task.tag || 'No tag', task.tag_class || 'badge-primary');\n  }\n  root.addEventListener('task-inspector-changed', function(event) { pendingTask = event.detail; flushMetrics(); });\n  picker.addEventListener('toggle', flushMetrics);\n  if (!picker.showPopover) new MutationObserver(flushMetrics).observe(picker, {attributes:true, attributeFilter:['data-openvibely-picker-open']});\n  root.addEventListener('chat-select-change', function(event) {\n   if (!taskID && event.target.id === 'task-thread-form-agent-select') {\n    var row = root.querySelector('[data-detail-property=\"agent_id\"]'), value = event.detail.value;\n    var option = Array.from(picker.querySelectorAll('[data-options=\"agent_id\"] button')).find(function(item) { return item.dataset.value === value; });\n    row.dataset.value = option ? value : ''; row.querySelector('[data-property-label]').textContent = option ? option.textContent : 'Auto';\n   }\n  });\n })();\n </script>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 66, "<script>\n (function() {\n  var root = document.currentScript.closest('[data-task-workspace-root], :is(#task-detail-content,[id^=task-detail-content--])');\n  if (!root) return;\n  root._taskDetailEditors?.dispose();\n  var requests = new AbortController();\n  var disposed = false;\n  function on(element, name, handler) { element.addEventListener(name, handler, {signal:requests.signal}); }\n  function dispose() {\n   if (disposed) return;\n   disposed = true;\n   requests.abort();\n   pickerUI?.dispose();\n   if (dialog.open) dialog.close();\n   root.removeEventListener('htmx:beforeCleanupElement', cleanup);\n   if (root._taskDetailEditors?.dispose === dispose) delete root._taskDetailEditors;\n  }\n  function cleanup(event) { if (event.detail?.elt === root || event.target === root) dispose(); }\n  root._taskDetailEditors = {dispose:dispose};\n  on(root, 'htmx:beforeCleanupElement', cleanup);\n  var picker = root.querySelector(':is(#task-property-picker,[id^=\"task-property-picker--\"])'), dialog = root.querySelector(':is(#task-detail-text-editor,[id^=\"task-detail-text-editor--\"])');\n  var promptPreview = false;\n  var current = null, field = '', busy = false;\n  var search = picker.querySelector('.ov-menu-search input');\n  var createTag = picker.querySelector('[data-custom-tag]');\n  var tags = picker.querySelector('.ov-menu-list [data-options=\"tag\"]');\n  function customTagOption(value) {\n   var option = document.createElement('button');\n   option.type = 'button';\n   option.className = 'ov-menu-option w-full';\n   option.dataset.customOption = '';\n   option.dataset.value = value;\n   option.textContent = value;\n   return option;\n  }\n  var tagLoading = picker.querySelector('[data-tag-loading]');\n  var tagRequest = 0, tagsLoaded = false;\n  async function refreshTags(row) {\n   var request = ++tagRequest;\n   var scope = destination?.value || projectID;\n   try {\n    var response = await fetch('/api/tasks/tags?project_id=' + encodeURIComponent(scope), {signal:requests.signal});\n    if (!response.ok) throw new Error();\n    var values = await response.json();\n    if (request !== tagRequest || !root.isConnected || !pickerOpen() || current !== row) return;\n    var currentValue = pickerUI.searchPattern(row.dataset.value, true);\n    var options = document.createDocumentFragment();\n    for (var value of values) {\n     if (!currentValue.test(value)) options.appendChild(customTagOption(value));\n    }\n    tags.appendChild(options);\n    tagsLoaded = true;\n    tagLoading.hidden = true;\n    tags.hidden = false;\n    search.dispatchEvent(new Event('input'));\n   } catch (_) {\n    if (disposed || request !== tagRequest || current !== row || !pickerOpen()) return;\n    tagLoading.hidden = true;\n    tags.hidden = false;\n    search.dispatchEvent(new Event('input'));\n    picker.querySelector('[data-property-error]').textContent = 'Could not refresh project tags.';\n   }\n  }\n  function updateTagAction() {\n   var query = search.value.trim();\n   createTag.dataset.value = query;\n   createTag.querySelector('span').textContent = 'Add tag “' + query + '”';\n  }\n  on(search, 'input', updateTagAction);\n  var pickerUI = window.createInspectorPicker(root, picker, function() { return busy; }, available);\n  on(search, 'keydown', function(event) {\n   if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229 || field !== 'tag' || tagsLoaded) return;\n   var query = search.value.trim();\n   var highlighted = tags.querySelector('[data-active]');\n   if (query && (!highlighted || !pickerUI.searchPattern(query, true).test(highlighted.dataset.value))) {\n    event.preventDefault();\n   }\n  });\n  var pickerOpen = pickerUI.isOpen, hidePicker = pickerUI.close, returnToRow = pickerUI.returnFocus;\n  var taskID = root.dataset.taskId, projectID = root.dataset.projectId;\n  var destination = root.querySelector('#new-task-project');\n  on(root, 'composer-model-options-updated', function(event) {\n   if (!taskID || event.target !== window.taskPaneElement(root, 'task-thread-form-agent-select')) return;\n   var menu = picker.querySelector('[data-options=\"agent_id\"]');\n   menu.replaceChildren(...event.detail.map(function(model) {\n    var option = document.createElement('button');\n    option.type = 'button';\n    option.className = 'ov-menu-option w-full';\n    option.dataset.value = model.id === 'auto' ? '' : model.id;\n    option.textContent = model.name;\n    if (field === 'agent_id' && pickerOpen()) option.setAttribute('aria-pressed', String(option.dataset.value === current.dataset.value));\n    return option;\n   }));\n   if (field === 'agent_id' && pickerOpen()) search.dispatchEvent(new Event('input'));\n  });\n  function available(option) {\n   if (option === createTag) {\n    var query = search.value.trim();\n    if (field !== 'tag' || !tagsLoaded || !query) return false;\n    var exact = pickerUI.searchPattern(query, true);\n    return !Array.from(tags.children).some(tag => exact.test(tag.dataset.value));\n   }\n   return !destination || option.dataset.agentScope !== 'project' || (!!destination.value && option.dataset.agentProject === destination.value);\n  }\n  if (destination) on(destination, 'change', function() {\n   hidePicker();\n   var input = root.querySelector('[data-draft-property=\"agent_definition_id\"]');\n   var selectedOption = Array.from(picker.querySelectorAll('[data-options=\"agent_definition_id\"] button')).find(function(option) { return option.dataset.value === input.value; });\n   if (input.value && (!selectedOption || !available(selectedOption))) {\n    input.value = '';\n    var row = root.querySelector('[data-detail-property=\"agent_definition_id\"]');\n    row.dataset.value = '';\n    row.querySelector('[data-property-label]').textContent = 'No agent';\n   }\n\n  });\n  function composerModel(value, label) {\n   var thread = root.querySelector('[data-task-thread-view], #task-thread-view');\n   var input = window.taskPaneElement?.(thread, 'task-thread-form-agent-id') || root.querySelector('#task-thread-form-agent-id');\n   var button = window.taskPaneElement?.(thread, 'task-thread-form-agent-select') || root.querySelector(':is(#task-thread-form-agent-select,[id$=\"-agent-select\"])');\n   if (input) input.value = value || 'auto';\n   if (button) {\n    button.dataset.currentValue = value || 'auto';\n    var text = button.querySelector('.chat-custom-select-label');\n    if (text) text.textContent = label;\n    button.dispatchEvent(new CustomEvent('chat-select-change', {bubbles:true, detail:{value:button.dataset.currentValue}}));\n   }\n  }\n  async function save(name, value, action) {\n   var path = name === 'goal' ? '/goal' + (action ? '/' + action : '') : '/details/property';\n   var body = new URLSearchParams(name === 'goal' ? {goal:value} : {field:name,value:value});\n   var headers = {'Content-Type':'application/x-www-form-urlencoded'};\n   if (root.hasAttribute('data-task-pane')) headers['X-Task-Pane'] = '1';\n   if (name === 'goal') headers['X-OpenVibely-Live-Save'] = 'goal';\n   var response = await fetch('/tasks/' + encodeURIComponent(taskID) + path + '?project_id=' + encodeURIComponent(projectID), {signal:requests.signal,method:name === 'goal' ? 'POST' : 'PATCH',headers:headers,body:body});\n   if (await window.openVibelyPermissionErrors?.fetch(response)) { var denied = new Error('Permission denied'); denied.toastOnly = true; throw denied; }\n   if (!response.ok) { var error = await response.text(); try { error = JSON.parse(error).message || error; } catch (_) {} throw new Error(error); }\n   if (response.status === 204) return;\n   var editInput = root.querySelector(':is(#task-detail-edit,[id^=task-detail-edit--]) [name=\"' + name + '\"]');\n   if (editInput) editInput.value = value;\n   // Inspector rows are owned by the task feed, including updates deferred during this save.\n   if (name !== 'goal' && name !== 'prompt' && !name.startsWith('auto_merge')) return;\n   var html = await response.text();\n   var target = root.querySelector(name === 'goal' ? ':is(#task-goal-panel,[id^=\"task-goal-panel--\"])' : name === 'prompt' ? ':is(#task-prompt-panel,[id^=\"task-prompt-panel--\"])' : ':is(#task-auto-merge-panel,[id^=\"task-auto-merge-panel--\"])');\n   if (target && root.isConnected) {\n    var fragment = document.createElement('template');\n    fragment.innerHTML = html;\n    var replacement = fragment.content.firstElementChild;\n    target.replaceWith(replacement);\n    if (window.htmx) htmx.process(replacement);\n   }\n  }\n  on(root, 'change', async function(event) {\n   var input = event.target.closest('[data-auto-merge-toggle]');\n   if (!input || !taskID) return;\n   if (busy) { input.checked = !input.checked; return; }\n   var panel = input.closest(':is(#task-auto-merge-panel,[id^=\"task-auto-merge-panel--\"])');\n   busy = true;\n   panel.querySelector('[data-auto-merge-error]').textContent = '';\n   panel.querySelectorAll('input').forEach(function(control) { control.disabled = true; });\n   try { await save(input.name, String(input.checked)); }\n   catch (error) { input.checked = !input.checked; if (!disposed && !error.toastOnly) panel.querySelector('[data-auto-merge-error]').textContent = error.message; }\n   finally { busy = false; flushMetrics(); panel.querySelectorAll('input').forEach(function(control) { control.disabled = false; }); }\n  });\n  function updateTagRow(value, label, badgeClass) {\n   var button = root.querySelector(':is(#task-tag-picker-trigger,[id^=\"task-tag-picker-trigger--\"])') || root.querySelector('[data-detail-property=\"tag\"]');\n   var badge = button.closest('[data-tag-badge]');\n   if (!taskID) root.querySelector('[data-draft-property=\"tag\"]').value = value;\n   if (button.dataset.value !== value) root.querySelector('[data-tag-remove-error]').textContent = '';\n   button.dataset.value = value;\n   button.querySelector('[data-property-label]').textContent = label;\n   button.setAttribute('aria-label', 'Tag: ' + label);\n   badge.className = value ? 'badge badge-sm ' + badgeClass : '';\n   var remove = badge.querySelector('[data-remove-tag]');\n   remove.hidden = !value;\n   remove.setAttribute('aria-label', 'Remove tag ' + label);\n  }\n  on(root, 'click', async function(event) {\n   var remove = event.target.closest('[data-remove-tag]');\n   if (remove) {\n    if (busy) return;\n    busy = true;\n    remove.disabled = true;\n    var errorLabel = root.querySelector('[data-tag-remove-error]');\n    errorLabel.textContent = '';\n    try {\n     if (taskID) await save('tag', '');\n     else updateTagRow('', 'No tag', '');\n     returnToRow(root.querySelector(':is(#task-tag-picker-trigger,[id^=\"task-tag-picker-trigger--\"])') || root.querySelector('[data-detail-property=\"tag\"]'));\n    } catch (error) {\n     if (!disposed && !error.toastOnly) errorLabel.textContent = error.message;\n     remove.disabled = false;\n     if (document.activeElement === document.body) remove.focus({preventScroll:true});\n    } finally { busy = false; flushMetrics(); remove.disabled = false; }\n    return;\n   }\n   if (busy && event.target.closest('[data-detail-property], [data-detail-editor]')) { event.preventDefault(); return; }\n   var row = event.target.closest('[data-detail-property]');\n   if (row) {\n    current = row; field = row.dataset.detailProperty;\n    picker.querySelectorAll('[data-options]').forEach(function(group) { group.hidden = group.dataset.options !== field; });\n    tagLoading.hidden = field !== 'tag';\n    if (field === 'tag') {\n     tags.hidden = true;\n     tagsLoaded = false;\n     tags.querySelectorAll('[data-custom-option]').forEach(option => option.remove());\n     var value = row.dataset.value;\n     var exact = pickerUI.searchPattern(value, true);\n     if (value && !Array.from(tags.children).some(option => exact.test(option.dataset.value))) {\n      tags.appendChild(customTagOption(value));\n     }\n    }\n    search.placeholder = field === 'tag' ? 'Search tags' : 'Search…';\n    search.setAttribute('aria-label', field === 'tag' ? 'Search tags' : 'Search options');\n    pickerUI.open(row);\n    if (field === 'tag' && pickerOpen()) refreshTags(row);\n    return;\n   }\n   var editor = event.target.closest('[data-detail-editor]');\n   if (!editor) return;\n   // Edits beyond the board preview can leave that preview identical.\n   if (editor.dataset.detailEditor === 'prompt' && promptPreview) {\n    busy = true;\n    try {\n     var snapshot = await window.openVibelyLive.taskSnapshot(root, 'prompt');\n     if (!editor.isConnected) return;\n     editor.dataset.value = snapshot.prompt || '';\n    } catch (error) {\n     if (editor.isConnected) window.showToast?.('Could not load the full prompt. Please try again.', 'error');\n     return;\n    } finally { busy = false; flushMetrics(); }\n   }\n   current = editor; field = editor.dataset.detailEditor;\n   dialog.querySelector('[data-editor-title]').textContent = field === 'goal' ? 'Goal' : 'Prompt';\n   dialog.querySelector('textarea').value = editor.dataset.value || '';\n   dialog.querySelector('textarea').required = field !== 'goal';\n   dialog.querySelectorAll('[data-goal-action]').forEach(function(button) {\n    var status = editor.dataset.goalStatus;\n    button.hidden = field !== 'goal' || !taskID || !editor.dataset.value || (button.dataset.goalAction === 'pause' && status !== 'active') || (button.dataset.goalAction === 'resume' && status !== 'blocked' && !String(status).toLowerCase().startsWith('paused'));\n   });\n   dialog.querySelector('[data-editor-error]').textContent = '';\n   dialog.showModal(); dialog.querySelector('textarea').focus();\n  });\n  on(picker, 'click', async function(event) {\n   var option = event.target.closest('button[data-value], button[data-custom-tag]'); if (!option || busy) return;\n   var name = field, value = option.dataset.value;\n   var label = option === createTag ? value : option.textContent;\n   busy = true; picker.querySelectorAll('button').forEach(function(button) { button.disabled = true; });\n   try {\n    if (taskID) await save(name, value);\n    else if (name === 'tag') updateTagRow(value, label, option.dataset.badge || tags.dataset.defaultBadge);\n    else {\n     var input = root.querySelector('[data-draft-property=\"' + name + '\"]'); if (input) { input.value = value; if (name === 'destination_project') input.dispatchEvent(new Event('change', {bubbles:true})); }\n     current.dataset.value = value;\n     var propertyLabel = current.querySelector('[data-property-label]');\n     propertyLabel.textContent = label;\n    }\n    if (disposed) return;\n    if (name === 'agent_id') composerModel(value, label);\n    hidePicker(); var row = (current && current.isConnected) ? current : (root.querySelector('#tab-details [data-detail-property=\"' + name + '\"]') || root.querySelector('[data-detail-property=\"' + name + '\"]')); returnToRow(row);\n   } catch (error) { if (!disposed && !error.toastOnly) picker.querySelector('[data-property-error]').textContent = error.message; }\n   finally { busy = false; flushMetrics(); picker.querySelectorAll('button').forEach(function(button) { button.disabled = false; }); }\n  });\n  dialog.querySelectorAll('[data-goal-action]').forEach(function(button) {\n   button.onclick = async function() {\n    if (busy) return;\n    busy = true;\n    dialog.querySelectorAll('button').forEach(function(control) { control.disabled = true; });\n    try { await save('goal', '', button.dataset.goalAction); dialog.close(); }\n    catch (error) { if (!disposed && !error.toastOnly) dialog.querySelector('[data-editor-error]').textContent = error.message; }\n    finally { busy = false; flushMetrics(); dialog.querySelectorAll('button').forEach(function(control) { control.disabled = false; }); }\n   };\n  });\n  dialog.querySelector('[data-editor-cancel]').onclick = function() { dialog.close(); };\n  on(dialog.querySelector('form'), 'submit', async function(event) {\n   event.preventDefault(); if (busy) return; busy = true;\n   var button = dialog.querySelector('[type=\"submit\"]'); button.disabled = true;\n   try {\n    var value = dialog.querySelector('textarea').value;\n    if (taskID) await save(field, value, field === 'goal' && !value.trim() ? 'clear' : '');\n    else { root.querySelector('[data-draft-property=\"goal\"]').value = value; current.dataset.value = value; current.textContent = value ? 'Edit' : '+'; }\n    dialog.close();\n    var trigger = root.querySelector('[data-detail-editor=\"' + field + '\"]'); if (trigger) trigger.focus({preventScroll:true});\n   } catch (error) { if (!disposed && !error.toastOnly) dialog.querySelector('[data-editor-error]').textContent = error.message; }\n   finally { busy = false; flushMetrics(); button.disabled = false; }\n  });\n  // A change during a save or picker interaction must survive until the rows are safe to replace.\n  var pendingTask;\n  function flushMetrics() {\n   if (!pendingTask || busy || pickerOpen() || !root.isConnected) return;\n   var metrics = root.querySelector(':is(#task-detail-metrics,[data-workspace-role=task-detail-metrics])');\n   if (!metrics) return;\n   var task = pendingTask;\n   pendingTask = null;\n   function apply(field, value, label) {\n    var row = metrics.querySelector('[data-detail-property=\"' + field + '\"]');\n    if (!row) return;\n    row.dataset.value = value;\n    row.querySelector('[data-property-label]').textContent = label;\n   }\n   apply('category', task.category, task.category);\n   apply('priority', task.priority, ['', 'Low', 'Normal', 'High', 'Urgent'][task.priority] || 'Normal');\n   var prompt = root.querySelector(':is(#task-prompt-panel,[id^=\"task-prompt-panel--\"]) [data-detail-editor=\"prompt\"]');\n   if (prompt && typeof task.prompt_preview === 'boolean') {\n    promptPreview = task.prompt_preview;\n    // Update the next edit without touching an open dialog's draft.\n    if (!promptPreview) prompt.dataset.value = task.prompt;\n   }\n   root.querySelectorAll(':is(#task-auto-merge-panel,[id^=\"task-auto-merge-panel--\"]) [data-auto-merge-toggle]').forEach(function(input) {\n    if (typeof task[input.name] === 'boolean') input.checked = task[input.name];\n   });\n   var model = task.model_id || '';\n   var modelLabel = !model ? 'Auto' : model === 'default' ? 'Default' : task.model || 'Unknown model';\n   var modelRow = metrics.querySelector('[data-detail-property=\"agent_id\"]');\n   var selector = root.querySelector(':is(#task-thread-form-agent-select,[id$=\"-agent-select\"])');\n   if (selector && modelRow && (modelRow.dataset.value !== model || (model && selector.hasAttribute('data-remember-task-model')))) {\n    window.ovModelPicker?.applyTaskModel(selector, model || 'auto', modelLabel, task.reasoning_effort, task.service_tier);\n   }\n   apply('agent_id', model, modelLabel);\n   apply('agent_definition_id', task.agent_id || '', task.agent_id ? task.agent || 'Unknown agent' : 'No agent');\n   updateTagRow(task.tag_value || task.tag || '', task.tag || 'No tag', task.tag_class || 'badge-primary');\n  }\n  on(root, 'task-inspector-changed', function(event) { pendingTask = event.detail; flushMetrics(); });\n  on(picker, 'toggle', flushMetrics);\n  if (!picker.showPopover) new MutationObserver(flushMetrics).observe(picker, {attributes:true, attributeFilter:['data-openvibely-picker-open']});\n  on(root, 'chat-select-change', function(event) {\n   if (!taskID && event.target.id === 'task-thread-form-agent-select') {\n    var row = root.querySelector('[data-detail-property=\"agent_id\"]'), value = event.detail.value;\n    var option = Array.from(picker.querySelectorAll('[data-options=\"agent_id\"] button')).find(function(item) { return item.dataset.value === value; });\n    row.dataset.value = option ? value : ''; row.querySelector('[data-property-label]').textContent = option ? option.textContent : 'Auto';\n   }\n  });\n })();\n </script>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

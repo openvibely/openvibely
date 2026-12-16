@@ -214,8 +214,8 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 						t.Fatal("tab width must stay unchanged", got)
 					}
 					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": divider.X + 1, "y": divider.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
-					browser.waitFor("divider activates tab", `document.querySelector('[data-project-tab][aria-selected="true"]').dataset.projectTab`, "p01")
 					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": divider.X + 1, "y": divider.Y, "button": "left", "buttons": 0, "clickCount": 1}, nil)
+					browser.waitFor("divider activates tab", `document.querySelector('[data-project-tab][aria-selected="true"]').dataset.projectTab`, "p01")
 					browser.waitFor("divider navigation", `new URLSearchParams(location.search).get('project_id')`, "p01")
 					browser.click(`[data-project-tab="p00"]`)
 					browser.waitFor("restore project after divider check", `new URLSearchParams(location.search).get('project_id')`, "p00")
@@ -294,14 +294,16 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				if got := browser.evaluate(`(function(){var reference=document.createElement('span');reference.style.outline='1px solid oklch(var(--bc) / .5)';document.body.append(reference);var neutral=getComputedStyle(reference).outlineColor;reference.remove();var controls=Array.from(document.querySelectorAll('#desktop-project-titlebar button:not([data-project-tab]):not(#project-selector-trigger)')).filter(e=>e.getClientRects().length&&!e.disabled);return String(controls.length>0&&controls.every(e=>{e.focus({preventScroll:true});var s=getComputedStyle(e);return e.matches(':focus-visible')&&s.outlineWidth==='1px'&&s.outlineColor===neutral}));})()`); got != "true" {
 					t.Fatal("title-bar controls must have thin neutral keyboard focus", got)
 				}
-				// Selection happens on press, before release or drag movement.
+				// Selection happens on release; pressing must preserve the destination.
 				for _, id := range []string{"p01", "p00"} {
 					var point struct{ X, Y float64 }
 					if err := json.Unmarshal([]byte(browser.evaluate(`JSON.stringify((function(){var r=document.querySelector('[data-project-tab="`+id+`"] ').getBoundingClientRect();return {X:r.x+80,Y:r.y+15};})())`)), &point); err != nil {
 						t.Fatal(err)
 					}
 					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mousePressed", "x": point.X, "y": point.Y, "button": "left", "buttons": 1, "clickCount": 1}, nil)
-					browser.waitFor("activate tab before mouse release", `document.querySelector('[data-project-tab][aria-selected="true"]').dataset.projectTab`, id)
+					if got := browser.evaluate(`document.querySelector('[data-project-tab][aria-selected="true"]').dataset.projectTab`); got == id {
+						t.Fatal("press activated inactive project before release")
+					}
 					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": point.X, "y": point.Y, "button": "left", "buttons": 0, "clickCount": 1}, nil)
 					browser.waitFor("project navigation after press", `new URLSearchParams(location.search).get('project_id')`, id)
 				}
@@ -353,6 +355,7 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				refreshDuringDrag := false
 				var beforeDrop func()
 				dragTab := func(id string, delta float64) {
+					previousProject := browser.evaluate(`document.getElementById('project-selector').value`)
 					browser.waitFor("tab motion settled", `String(document.querySelectorAll('.desktop-project-tab').length > 0 && Array.from(document.querySelectorAll('.desktop-project-tab')).every(t=>t.getAnimations().length===0))`, "true")
 					var p struct{ X, Y float64 }
 					if err := json.Unmarshal([]byte(browser.evaluate(`JSON.stringify((function(){var r=document.querySelector('[data-project-tab="`+id+`"] ').getBoundingClientRect();return {X:r.x+80,Y:r.y+15};})())`)), &p); err != nil {
@@ -376,6 +379,12 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 						beforeDrop()
 					}
 					browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": p.X + delta, "y": p.Y, "button": "left", "buttons": 0, "clickCount": 1}, nil)
+					if got := browser.evaluate(`document.getElementById('project-selector').value`); got != previousProject && beforeDrop == nil {
+						t.Fatalf("reorder switched project: %s -> %s", previousProject, got)
+					}
+					browser.waitFor("reorder motion settled", `String(Array.from(document.querySelectorAll('.desktop-project-tab')).every(t=>t.getAnimations().length===0))`, "true")
+					browser.click(`[data-project-tab="` + id + `"]`)
+
 				}
 				browser.evaluate(`String(document.getElementById('desktop-project-tabs').scrollLeft = 0)`)
 				dragTab("p00", 130)
@@ -396,13 +405,13 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 				}
 				dragTab("p00", -130)
 				browser.waitFor("drag left", `Array.from(document.querySelectorAll('[data-project-tab]')).filter(t=>t.dataset.projectTab!=='__all_projects__').slice(0,2).map(t=>t.dataset.projectTab).join(',')`, "p00,p01")
-				// Repeatedly press the inactive tab and drag it left, switching projects
-				// during each gesture (including revisits to cached project pages).
+				// Reorder inactive tabs without switching, then explicitly click them
+				// (including revisits to cached project pages).
 				for i, id := range []string{"p01", "p00", "p01", "p00"} {
 					refreshDuringDrag = i > 0
 					dragTab(id, -130)
 					browser.waitFor("inactive tab dragged left", `document.querySelector('[data-project-tab]').dataset.projectTab`, id)
-					browser.waitFor("drag switches project", `new URLSearchParams(location.search).get('project_id')`, id)
+					browser.waitFor("explicit click after reorder switches project", `new URLSearchParams(location.search).get('project_id')`, id)
 				}
 				// Catalog membership can change while the tab DOM is deliberately
 				// retained. Unavailable and newly available pins must keep their slots.
@@ -443,9 +452,8 @@ func TestBrowserFunctional_ProjectTabsAndBrowserScope(t *testing.T) {
 					t.Fatal("last tab must stop at its resting position", got)
 				}
 				browser.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseReleased", "x": 1200, "y": wall.Y, "button": "left", "buttons": 0, "clickCount": 1}, nil)
-				// Pressing p23 starts navigation, whose completion scrolls it back into view.
-				// Finish that navigation before measuring and clicking p00.
-				browser.waitFor("wall drag navigation settled", `String(new URLSearchParams(location.search).get('project_id') === 'p23' && !window.openVibelyProtectedProjectID)`, "true")
+				// Reordering p23 leaves the current project selected.
+				browser.waitFor("wall drag navigation settled", `String(new URLSearchParams(location.search).get('project_id') === 'p01' && !window.openVibelyProtectedProjectID)`, "true")
 				browser.evaluate(`document.querySelector('[data-project-tab="p00"]').scrollIntoView({block:'nearest',inline:'start'}); 'ready'`)
 				browser.waitFor("wall drag settled", `String(Array.from(document.querySelectorAll(".desktop-project-tab")).every(t=>t.getAnimations().length===0))`, "true")
 				browser.click(`[data-project-tab="p00"]`)

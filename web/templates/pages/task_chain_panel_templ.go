@@ -12,6 +12,7 @@ import templruntime "github.com/a-h/templ/runtime"
 import (
 	"fmt"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/web/templates/components"
 )
 
 func taskPanelChain(task *models.Task) models.ChainConfiguration {
@@ -41,238 +42,335 @@ func TaskChainPanel(task *models.Task, agents []models.LLMConfig) templ.Componen
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
 		config := taskPanelChain(task)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div id=\"task-chain-panel\" data-draft=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 1, "<div id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var2 string
-		templ_7745c5c3_Var2, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(task.ID == "")).Resolve(ctx)
+		templ_7745c5c3_Var2, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-chain-panel")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 17, Col: 66}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 18, Col: 69}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var2)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "\" data-configured=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "\" data-workspace-role=\"task-chain-panel\" data-draft=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var3 string
-		templ_7745c5c3_Var3, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(config.Enabled || config.Trigger != "")).Resolve(ctx)
+		templ_7745c5c3_Var3, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(task.ID == "")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 17, Col: 137}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 18, Col: 149}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var3)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "\"><style>\n   .task-chain-edit { display:grid; grid-template-columns:minmax(0,1fr) 1rem; align-items:center; column-gap:12px; text-align:left; width:calc(100% + 24px); margin-inline:-12px; padding:4px 12px; border-radius:8px; }\n   .task-chain-edit:hover { background:var(--ov-hover-subtle); background:color-mix(in srgb,currentColor 5%,transparent); }\n  </style><div class=\"flex items-center justify-between mb-3\" style=\"height:20px\"><h3 class=\"text-sm font-semibold\">Follow-up task</h3><button type=\"button\" class=\"btn btn-ghost btn-xs\" data-chain-open data-chain-add aria-label=\"Add follow-up task\">+</button></div><p class=\"text-sm opacity-60\" data-chain-empty>No follow-up configured.</p><div data-chain-card hidden><button type=\"button\" class=\"task-chain-edit\" data-chain-open aria-label=\"Edit follow-up task\"><span><span class=\"block text-sm font-semibold\" data-chain-trigger></span><span class=\"block text-sm opacity-60 mt-1\" data-chain-model></span><span class=\"block text-sm opacity-60 mt-1\" data-chain-category></span></span><span aria-hidden=\"true\">›</span></button> <label class=\"label cursor-pointer justify-start gap-2 mt-2\"><input type=\"checkbox\" class=\"toggle toggle-sm toggle-primary shrink-0\" data-chain-toggle aria-label=\"Follow-up enabled\"><span class=\"label-text\">Enabled</span></label> ")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "\" data-configured=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var4 string
+		templ_7745c5c3_Var4, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(config.Enabled || config.Trigger != "")).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 18, Col: 220}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var4)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "\"><style>\n   .task-chain-edit { display:grid; grid-template-columns:minmax(0,1fr) 1rem; align-items:center; column-gap:12px; text-align:left; width:calc(100% + 24px); margin-inline:-12px; padding:4px 12px; border-radius:8px; }\n   .task-chain-edit:hover { background:var(--ov-hover-subtle); background:color-mix(in srgb,currentColor 5%,transparent); }\n  </style><div class=\"flex items-center justify-between mb-3\" style=\"height:20px\"><h3 class=\"text-sm font-semibold\">Follow-up task</h3><button type=\"button\" class=\"btn btn-ghost btn-xs\" data-chain-open data-chain-add aria-label=\"Add follow-up task\">+</button></div><p class=\"text-sm opacity-60\" data-chain-empty>No follow-up configured.</p><div data-chain-card hidden><button type=\"button\" class=\"task-chain-edit\" data-chain-open aria-label=\"Edit follow-up task\"><span><span class=\"block text-sm font-semibold\" data-chain-trigger></span><span class=\"block text-sm opacity-60 mt-1\" data-chain-model></span><span class=\"block text-sm opacity-60 mt-1\" data-chain-category></span></span><span aria-hidden=\"true\">›</span></button> <label class=\"label cursor-pointer justify-start gap-2 mt-2\"><input type=\"checkbox\" class=\"toggle toggle-sm toggle-primary shrink-0\" data-chain-toggle aria-label=\"Follow-up enabled\"><span class=\"label-text\">Enabled</span></label> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if task.ID == "" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "<p class=\"text-xs opacity-60 mt-2\">Saved when you create the task.</p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "<p class=\"text-xs opacity-60 mt-2\">Saved when you create the task.</p>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "</div><p role=\"alert\" data-chain-error class=\"text-error text-sm\"></p>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "</div><p role=\"alert\" data-chain-error class=\"text-error text-sm\"></p>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if task.ID == "" {
 			for _, name := range []string{"chain_enabled", "chain_trigger", "chain_child_category", "chain_child_agent_id", "chain_child_model"} {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "<input type=\"hidden\" name=\"")
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				var templ_7745c5c3_Var4 string
-				templ_7745c5c3_Var4, templ_7745c5c3_Err = templruntime.NewAttributeExpression(name).Resolve(ctx)
-				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 34, Col: 36}
-				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var4)
-				if templ_7745c5c3_Err != nil {
-					return templ_7745c5c3_Err
-				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "\" form=\"task-thread-form\" data-chain-draft=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "<input type=\"hidden\" name=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var5 string
 				templ_7745c5c3_Var5, templ_7745c5c3_Err = templruntime.NewAttributeExpression(name).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 34, Col: 86}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 35, Col: 36}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var5)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "\"> ")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "\" form=\"task-thread-form\" data-chain-draft=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var6 string
+				templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression(name).Resolve(ctx)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 35, Col: 86}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var6)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "\"> ")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "<dialog id=\"task-chain-editor\" class=\"modal\" aria-labelledby=\"task-chain-title\"><div class=\"modal-box\">")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = ModalCloseButton("document.getElementById('task-chain-editor')", "Close follow-up editor").Render(ctx, templ_7745c5c3_Buffer)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "<h3 id=\"task-chain-title\" class=\"font-semibold text-lg mb-4 pr-10\">Follow-up task</h3><form method=\"post\" data-chain-form")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		if task.ID != "" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, " hx-put=\"")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			var templ_7745c5c3_Var6 string
-			templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s/chain?project_id=%s&from=task-panel", task.ID, task.ProjectID)).Resolve(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 43, Col: 98}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var6)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "\" hx-target=\"#task-chain-panel\" hx-swap=\"outerHTML settle:0\"")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "><input type=\"hidden\" name=\"chain_enabled\" value=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "<dialog id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var7 string
-		templ_7745c5c3_Var7, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(config.Enabled)).Resolve(ctx)
+		templ_7745c5c3_Var7, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-chain-editor")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 46, Col: 81}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 38, Col: 74}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var7)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "\"> <input type=\"hidden\" name=\"chain_remove\" value=\"false\"> <label class=\"form-control mb-4\"><span class=\"label\">Trigger</span><select name=\"chain_trigger\" class=\"select select-bordered select-sm\"><option value=\"on_completion\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "\" data-workspace-role=\"task-chain-editor\" class=\"modal\" aria-labelledby=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var8 string
+		templ_7745c5c3_Var8, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-chain-title")).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 38, Col: 207}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var8)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "\"><div class=\"modal-box\">")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = ModalCloseButton("this.closest('dialog')", "Close follow-up editor").Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "<h3 id=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var9 string
+		templ_7745c5c3_Var9, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-chain-title")).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 41, Col: 71}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var9)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "\" data-workspace-role=\"task-chain-title\" class=\"font-semibold text-lg mb-4 pr-10\">Follow-up task</h3><form method=\"post\" data-chain-form")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		if task.ID != "" {
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, " hx-put=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var10 string
+			templ_7745c5c3_Var10, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s/chain?project_id=%s&from=task-panel", task.ID, task.ProjectID)).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 44, Col: 98}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var10)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "\" hx-target=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var11 string
+			templ_7745c5c3_Var11, templ_7745c5c3_Err = templruntime.NewAttributeExpression("#" + components.TaskPaneDOMID(ctx, task.ID, "task-chain-panel")).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 44, Col: 177}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var11)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "\" hx-swap=\"outerHTML settle:0\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "><input type=\"hidden\" name=\"chain_enabled\" value=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var12 string
+		templ_7745c5c3_Var12, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(config.Enabled)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 47, Col: 81}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var12)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "\"> <input type=\"hidden\" name=\"chain_remove\" value=\"false\"> <label class=\"form-control mb-4\"><span class=\"label\">Trigger</span><select name=\"chain_trigger\" class=\"select select-bordered select-sm\"><option value=\"on_completion\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if config.Trigger != "on_planning_complete" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, " selected")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, " selected")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, ">On task completion</option><option value=\"on_planning_complete\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, ">On task completion</option><option value=\"on_planning_complete\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if config.Trigger == "on_planning_complete" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, " selected")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, " selected")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, ">On planning complete</option></select></label> <label class=\"form-control mb-4\"><span class=\"label\">Child task category</span><select name=\"chain_child_category\" class=\"select select-bordered select-sm\"><option value=\"\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, ">On planning complete</option></select></label> <label class=\"form-control mb-4\"><span class=\"label\">Child task category</span><select name=\"chain_child_category\" class=\"select select-bordered select-sm\"><option value=\"\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if config.ChildCategory == "" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, " selected")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 24, " selected")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, ">Same as parent</option><option value=\"active\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, ">Same as parent</option><option value=\"active\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if config.ChildCategory == "active" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, " selected")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, " selected")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, ">Active (run immediately)</option><option value=\"backlog\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, ">Active (run immediately)</option><option value=\"backlog\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if config.ChildCategory == "backlog" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, " selected")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, " selected")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 24, ">Backlog</option></select></label> <label class=\"form-control mb-4\"><span class=\"label\">Child task model</span><select name=\"chain_child_agent_id\" class=\"select select-bordered select-sm\"><option value=\"\">Use default model</option> ")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, ">Backlog</option></select></label> <label class=\"form-control mb-4\"><span class=\"label\">Child task model</span><select name=\"chain_child_agent_id\" class=\"select select-bordered select-sm\"><option value=\"\">Use default model</option> ")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		for _, agent := range agents {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, "<option value=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, "<option value=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var8 string
-			templ_7745c5c3_Var8, templ_7745c5c3_Err = templruntime.NewAttributeExpression(agent.ID).Resolve(ctx)
+			var templ_7745c5c3_Var13 string
+			templ_7745c5c3_Var13, templ_7745c5c3_Err = templruntime.NewAttributeExpression(agent.ID).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 52, Col: 31}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 53, Col: 31}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var8)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var13)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, "\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if config.ChildAgentID == agent.ID {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, " selected")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, " selected")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, ">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, ">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var9 string
-			templ_7745c5c3_Var9, templ_7745c5c3_Err = templ.JoinStringErrs(agent.Name)
+			var templ_7745c5c3_Var14 string
+			templ_7745c5c3_Var14, templ_7745c5c3_Err = templ.JoinStringErrs(agent.Name)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 52, Col: 92}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 53, Col: 92}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var9))
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, "</option>")
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var14))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 34, "</option>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, "</select></label> <label class=\"form-control mb-4\"><span class=\"label\">Child task model override</span><input type=\"text\" name=\"chain_child_model\" value=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 35, "</select></label> <label class=\"form-control mb-4\"><span class=\"label\">Child task model override</span><input type=\"text\" name=\"chain_child_model\" value=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var10 string
-		templ_7745c5c3_Var10, templ_7745c5c3_Err = templruntime.NewAttributeExpression(config.ChildModel).Resolve(ctx)
+		var templ_7745c5c3_Var15 string
+		templ_7745c5c3_Var15, templ_7745c5c3_Err = templruntime.NewAttributeExpression(config.ChildModel).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 55, Col: 159}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_chain_panel.templ`, Line: 56, Col: 159}
 		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var10)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, "\" class=\"input input-bordered input-sm\" placeholder=\"Optional model override\"></label><p role=\"alert\" data-chain-form-error class=\"text-error text-sm\"></p><div class=\"flex items-center gap-2 mt-4\"><button type=\"button\" class=\"btn btn-sm btn-outline btn-error\" data-chain-remove onclick=\"window.openDestructiveConfirmDialog('task-chain-delete', '', '')\">Delete follow-up</button><button type=\"button\" class=\"btn btn-sm btn-ghost ml-auto\" onclick=\"this.closest('dialog').close()\">Cancel</button><button type=\"submit\" class=\"btn btn-primary btn-sm\" data-chain-save>Save</button></div></form></div><form method=\"dialog\" class=\"modal-backdrop\"><button aria-label=\"Close follow-up editor\">close</button></form></dialog>")
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var15)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Var11 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "\" class=\"input input-bordered input-sm\" placeholder=\"Optional model override\"></label><p role=\"alert\" data-chain-form-error class=\"text-error text-sm\"></p><div class=\"flex items-center gap-2 mt-4\">")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		{
+			templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
+			templ_7745c5c3_Buffer := templ.GetBuffer()
+			var templ_7745c5c3_ElementScripts []templ.ComponentScript
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, "<button type=\"button\" class=\"btn btn-sm btn-outline btn-error\" data-chain-remove onclick=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var16 templ.ComponentScript = templ.ComponentScript{Call: "window.openDestructiveConfirmDialog('" + components.TaskPaneDOMID(ctx, task.ID, "task-chain-delete") + "', '', '')"}
+			templ_7745c5c3_ElementScripts = append(templ_7745c5c3_ElementScripts, templ_7745c5c3_Var16)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var16.Call)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templ.RenderScriptItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_ElementScripts...)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteTo(templ_7745c5c3_ElementWriter)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ.ReleaseBuffer(templ_7745c5c3_Buffer)
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, ">Delete follow-up</button><button type=\"button\" class=\"btn btn-sm btn-ghost ml-auto\" onclick=\"this.closest('dialog').close()\">Cancel</button><button type=\"submit\" class=\"btn btn-primary btn-sm\" data-chain-save>Save</button></div></form></div><form method=\"dialog\" class=\"modal-backdrop\"><button aria-label=\"Close follow-up editor\">close</button></form></dialog>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Var17 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 			templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 			templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
 			if !templ_7745c5c3_IsBuffer {
@@ -284,13 +382,13 @@ func TaskChainPanel(task *models.Task, agents []models.LLMConfig) templ.Componen
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "<p>Any waiting follow-up task will be removed. Tasks that have already started will be kept.</p>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "<p>Any waiting follow-up task will be removed. Tasks that have already started will be kept.</p>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = DestructiveConfirmDialog("task-chain-delete", "Close delete follow-up confirmation", "Delete follow-up", "Delete the follow-up configuration for ", "", task.Title, "?", templ.ComponentScript{Call: "this.closest('dialog').close()"}, templ.ComponentScript{Call: "this.closest('dialog').dispatchEvent(new Event('confirm-chain-remove'))"}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var11), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = DestructiveConfirmDialog(components.TaskPaneDOMID(ctx, task.ID, "task-chain-delete"), "Close delete follow-up confirmation", "Delete follow-up", "Delete the follow-up configuration for ", "", task.Title, "?", templ.ComponentScript{Call: "this.closest('dialog').close()"}, templ.ComponentScript{Call: "this.closest('dialog').dispatchEvent(new Event('confirm-chain-remove'))"}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var17), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -298,7 +396,7 @@ func TaskChainPanel(task *models.Task, agents []models.LLMConfig) templ.Componen
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, "</div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, "</div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -323,7 +421,7 @@ func TaskChainPanelScript() templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 34, "<script>\n (function(){\n  var root=document.currentScript.closest('#task-chain-panel'),draft=root.dataset.draft==='true',exists=root.dataset.configured==='true';\n  var dialog=root.querySelector('#task-chain-editor'),form=root.querySelector('[data-chain-form]'),toggle=root.querySelector('[data-chain-toggle]');\n  var names=['chain_enabled','chain_trigger','chain_child_category','chain_child_agent_id','chain_child_model'],values={};\n  names.forEach(function(name){values[name]=form.elements[name].value;});\n  function render(){\n   root.querySelector('[data-chain-add]').hidden=exists;root.querySelector('[data-chain-empty]').hidden=exists;root.querySelector('[data-chain-card]').hidden=!exists;\n   toggle.checked=values.chain_enabled==='true';\n   root.querySelector('[data-chain-trigger]').textContent=values.chain_trigger==='on_planning_complete'?'After planning completes':'After task completion';\n   var select=form.elements.chain_child_agent_id,option=Array.from(select.options).find(function(o){return o.value===values.chain_child_agent_id;});\n   root.querySelector('[data-chain-model]').textContent='Model: '+(option?option.textContent:'Use default model')+(values.chain_child_model?' · '+values.chain_child_model:'');\n   root.querySelector('[data-chain-category]').textContent='Category: '+(values.chain_child_category||'Same as parent');\n   if(draft)names.forEach(function(name){root.querySelector('[data-chain-draft=\"'+name+'\"]').value=exists?values[name]:'';});\n  }\n  function populate(){names.forEach(function(name){form.elements[name].value=values[name];});form.elements.chain_remove.value='false';}\n  if(draft)root.addEventListener('draft-destination-models',function(event){\n   // A same-server refresh is not a destination change. Keep saved settings\n   // and any open editor intact until an authoritative model list arrives.\n   if(event.detail.preserve && event.detail.loading)return;\n   var select=form.elements.chain_child_agent_id;\n   var editingModel=select.value,editingOverride=form.elements.chain_child_model.value;\n   select.replaceChildren(new Option('Use default model',''));\n   // Keep retired provider accounts only for existing choices, never as new options.\n   event.detail.models.forEach(function(model){\n    if(model.hidden && !(event.detail.preserve && ((exists && model.id===values.chain_child_agent_id) || (dialog.open && model.id===editingModel))))return;\n    var option=new Option(model.name,model.id);\n    option.hidden=!!model.hidden;\n    select.add(option);\n   });\n   select.disabled=event.detail.loading;\n   function available(id){return !id || event.detail.models.some(function(model){return model.id===id;});}\n   if(!event.detail.preserve || !available(values.chain_child_agent_id)){\n    values.chain_child_agent_id='';\n    values.chain_child_model='';\n   }\n   if(!event.detail.preserve || !available(editingModel)){\n    editingModel='';\n    editingOverride='';\n   }\n   select.value=editingModel;\n   form.elements.chain_child_model.value=editingOverride;\n   render();\n  });\n  root.querySelectorAll('[data-chain-open]').forEach(function(button){button.onclick=function(){populate();if(!exists)form.elements.chain_enabled.value='true';root.querySelector('[data-chain-remove]').hidden=!exists;root.querySelector('[data-chain-save]').textContent=exists?'Save':'Add';root.querySelector('[data-chain-form-error]').textContent='';dialog.showModal();};});\n  if(draft)form.addEventListener('submit',function(event){event.preventDefault();exists=form.elements.chain_remove.value!=='true';names.forEach(function(name){values[name]=form.elements[name].value;});render();dialog.close();});\n  toggle.onchange=function(){populate();form.elements.chain_enabled.value=String(toggle.checked);form.requestSubmit();};\n  var confirmation=root.querySelector('#task-chain-delete');confirmation.addEventListener('confirm-chain-remove',function(){confirmation.__openVibelyDestructiveTrigger=null;confirmation.close();populate();form.elements.chain_remove.value='true';form.elements.chain_enabled.value='false';form.requestSubmit();});\n  root.addEventListener('htmx:beforeRequest',function(event){if(event.target!==form)return;root.querySelectorAll('button,input[type=checkbox]').forEach(function(el){el.disabled=true;});});\n  root.addEventListener('htmx:afterRequest',function(event){if(event.target!==form)return;root.querySelectorAll('button,input[type=checkbox]').forEach(function(el){el.disabled=false;});if(!event.detail.successful){toggle.checked=values.chain_enabled==='true';var message='Could not save the follow-up. Please try again.';root.querySelector('[data-chain-error]').textContent=message;root.querySelector('[data-chain-form-error]').textContent=message;}});\n  render();\n })();\n </script>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "<script>\n (function(){\n  var root=document.currentScript.closest(':is(#task-chain-panel,[id^=\"task-chain-panel--\"])'),draft=root.dataset.draft==='true',exists=root.dataset.configured==='true';\n  var dialog=root.querySelector(':is(#task-chain-editor,[id^=\"task-chain-editor--\"])'),form=root.querySelector('[data-chain-form]'),toggle=root.querySelector('[data-chain-toggle]');\n  var names=['chain_enabled','chain_trigger','chain_child_category','chain_child_agent_id','chain_child_model'],values={};\n  names.forEach(function(name){values[name]=form.elements[name].value;});\n  function render(){\n   root.querySelector('[data-chain-add]').hidden=exists;root.querySelector('[data-chain-empty]').hidden=exists;root.querySelector('[data-chain-card]').hidden=!exists;\n   toggle.checked=values.chain_enabled==='true';\n   root.querySelector('[data-chain-trigger]').textContent=values.chain_trigger==='on_planning_complete'?'After planning completes':'After task completion';\n   var select=form.elements.chain_child_agent_id,option=Array.from(select.options).find(function(o){return o.value===values.chain_child_agent_id;});\n   root.querySelector('[data-chain-model]').textContent='Model: '+(option?option.textContent:'Use default model')+(values.chain_child_model?' · '+values.chain_child_model:'');\n   root.querySelector('[data-chain-category]').textContent='Category: '+(values.chain_child_category||'Same as parent');\n   if(draft)names.forEach(function(name){root.querySelector('[data-chain-draft=\"'+name+'\"]').value=exists?values[name]:'';});\n  }\n  function populate(){names.forEach(function(name){form.elements[name].value=values[name];});form.elements.chain_remove.value='false';}\n  if(draft)root.addEventListener('draft-destination-models',function(event){\n   // A same-server refresh is not a destination change. Keep saved settings\n   // and any open editor intact until an authoritative model list arrives.\n   if(event.detail.preserve && event.detail.loading)return;\n   var select=form.elements.chain_child_agent_id;\n   var editingModel=select.value,editingOverride=form.elements.chain_child_model.value;\n   select.replaceChildren(new Option('Use default model',''));\n   // Keep retired provider accounts only for existing choices, never as new options.\n   event.detail.models.forEach(function(model){\n    if(model.hidden && !(event.detail.preserve && ((exists && model.id===values.chain_child_agent_id) || (dialog.open && model.id===editingModel))))return;\n    var option=new Option(model.name,model.id);\n    option.hidden=!!model.hidden;\n    select.add(option);\n   });\n   select.disabled=event.detail.loading;\n   function available(id){return !id || event.detail.models.some(function(model){return model.id===id;});}\n   if(!event.detail.preserve || !available(values.chain_child_agent_id)){\n    values.chain_child_agent_id='';\n    values.chain_child_model='';\n   }\n   if(!event.detail.preserve || !available(editingModel)){\n    editingModel='';\n    editingOverride='';\n   }\n   select.value=editingModel;\n   form.elements.chain_child_model.value=editingOverride;\n   render();\n  });\n  root.querySelectorAll('[data-chain-open]').forEach(function(button){button.onclick=function(){populate();if(!exists)form.elements.chain_enabled.value='true';root.querySelector('[data-chain-remove]').hidden=!exists;root.querySelector('[data-chain-save]').textContent=exists?'Save':'Add';root.querySelector('[data-chain-form-error]').textContent='';dialog.showModal();};});\n  if(draft)form.addEventListener('submit',function(event){event.preventDefault();exists=form.elements.chain_remove.value!=='true';names.forEach(function(name){values[name]=form.elements[name].value;});render();dialog.close();});\n  toggle.onchange=function(){populate();form.elements.chain_enabled.value=String(toggle.checked);form.requestSubmit();};\n  var confirmation=root.querySelector(':is(#task-chain-delete,[id^=\"task-chain-delete--\"])');confirmation.addEventListener('confirm-chain-remove',function(){confirmation.__openVibelyDestructiveTrigger=null;confirmation.close();populate();form.elements.chain_remove.value='true';form.elements.chain_enabled.value='false';form.requestSubmit();});\n  root.addEventListener('htmx:beforeRequest',function(event){if(event.target!==form)return;root.querySelectorAll('button,input[type=checkbox]').forEach(function(el){el.disabled=true;});});\n  root.addEventListener('htmx:afterRequest',function(event){if(event.target!==form)return;root.querySelectorAll('button,input[type=checkbox]').forEach(function(el){el.disabled=false;});if(!event.detail.successful){toggle.checked=values.chain_enabled==='true';var message='Could not save the follow-up. Please try again.';root.querySelector('[data-chain-error]').textContent=message;root.querySelector('[data-chain-form-error]').textContent=message;}});\n  root.addEventListener('htmx:beforeCleanupElement',function(event){if(event.target!==root)return; root.querySelectorAll('dialog[open]').forEach(function(dialog){dialog.close();}); if(window.htmx) htmx.trigger(form,'htmx:abort');});\n  render();\n })();\n </script>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

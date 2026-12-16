@@ -3,6 +3,8 @@
 (() => {
     'use strict';
     const cache = new Map();
+    const threadSelector = '#task-thread-view, [data-task-thread-view]';
+    const messagesSelector = ':is(#task-thread-messages, [data-thread-role="task-thread-messages"])';
     const empty = {items: [], collapsed: false, revision: 0};
     const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
     const checklistEndpoint = s => `/tasks/${encodeURIComponent(s.id)}/checklist?project_id=${encodeURIComponent(s.project)}`;
@@ -132,7 +134,7 @@
         return '> Quoted context\n> ' + text.trim().replace(/\r?\n/g, '\n> ') + '\n\n' + message;
     }
     function capture(form, snapshot) {
-        if (snapshot.mini || snapshot.checklistCaptured || form.id !== 'task-thread-form') return;
+        if (snapshot.mini || snapshot.checklistCaptured || !form.previousElementSibling?.matches('ov-task-checklist')) return;
         snapshot.checklistCaptured = true;
         const s = form.previousElementSibling?.store;
         if (!s?.selected) return;
@@ -248,7 +250,7 @@
             if (!items.length && !s.error && !this.firstChild) return;
             if (this.head?.isConnected && this.items === items && this.selected === selected && this.fold === collapsed && this.error === s.error) return;
             this.items = items; this.selected = selected;
-            const messages = this.closest('#task-thread-view')?.querySelector('#task-thread-messages');
+            const messages = this.closest(threadSelector)?.querySelector(messagesSelector);
             const resize = this.count !== items.length || this.fold !== collapsed || this.error !== s.error;
             const pinned = resize && messages && messages.scrollHeight - messages.scrollTop - messages.clientHeight < 4;
             this.count = items.length; this.fold = collapsed; this.error = s.error;
@@ -336,7 +338,7 @@
         return el.closest('li') || el.closest(blockSelector);
     }
     function reveal(node, range, selectedText) {
-        const root = node?.closest('#task-thread-view');
+        const root = node?.closest(threadSelector);
         const host = root?.querySelector('ov-task-checklist');
         if (!host || !node.closest('.chat-bubble-assistant-msg .chat-markdown')) return close();
         if (hovered?.node === node && !range && !hovered.range) return;
@@ -344,7 +346,7 @@
         // Use the hover gutter even when the selection starts mid-line or inside bold text.
         const block = node.getBoundingClientRect();
         const rect = range ? range.getBoundingClientRect() : block;
-        const bounds = root.querySelector('#task-thread-messages').getBoundingClientRect();
+        const bounds = root.querySelector(messagesSelector).getBoundingClientRect();
         if (rect.bottom < bounds.top || rect.top > bounds.bottom) return close();
         hovered = {node, range, selectedText, host};
         const left = block.left - (node.matches('li') ? 54 : 34);
@@ -375,7 +377,7 @@
         const {target, clientX, clientY} = pointer;
         pointer = null;
         if (mini || hovered?.range && !getSelection().isCollapsed) return;
-        const log = target.closest('#task-thread-messages');
+        const log = target.closest(messagesSelector);
         if (!log) return close();
         let el = target;
         // Project the gutter horizontally into the text column at this y.
@@ -392,7 +394,7 @@
     document.addEventListener('pointermove', e => {
         if (mini || e.buttons || e.pointerType === 'touch') return;
         if (e.target === spark) { cancelAnimationFrame(frame); frame = 0; pointer = null; return; }
-        if (!hovered && !e.target.closest('#task-thread-messages')) return;
+        if (!hovered && !e.target.closest(messagesSelector)) return;
         if (hovered && !hovered.range && e.target === hovered.node) return;
         pointer = e;
         if (!frame) frame = requestAnimationFrame(hitTest);
@@ -403,7 +405,7 @@
         const range = sel.getRangeAt(0).cloneRange();
         const start = range.startContainer.parentElement;
         const end = range.endContainer.parentElement;
-        const bubble = start?.closest('#task-thread-messages .chat-bubble-assistant-msg');
+        const bubble = start?.closest(messagesSelector + ' .chat-bubble-assistant-msg');
         if (!bubble || !bubble.contains(end)) return false;
         // Selection preserves rendered line breaks. The cloned Range only tracks the highlight.
         const selectedText = sel.toString().trim();
@@ -412,7 +414,7 @@
         return !!hovered;
     }
     document.addEventListener('pointerup', e => {
-        if (!mini && e.target !== spark && e.target.closest('#task-thread-messages')) selection();
+        if (!mini && e.target !== spark && e.target.closest(messagesSelector)) selection();
     });
     function dismissOutside(e) {
         if (hovered && e.target !== spark && !mini?.box.contains(e.target)) close();
@@ -427,7 +429,7 @@
         }
     });
     document.addEventListener('scroll', e => {
-        if ((hovered || frame) && !mini && e.target.id === 'task-thread-messages') close();
+        if ((hovered || frame) && !mini && e.target.matches?.(messagesSelector)) close();
     }, {capture:true,passive:true});
     document.addEventListener('htmx:afterSwap', () => {
         if (hovered && (!hovered.host.isConnected || !hovered.node.isConnected)) close();
@@ -490,7 +492,7 @@
         const [action, toggle] = box.querySelectorAll('button');
         const menu = box.querySelector('.ov-menu');
         const controls = box.lastElementChild.lastElementChild;
-        const cluster = form.querySelector('#task-thread-form-action-cluster');
+        const cluster = form.querySelector('[id="' + CSS.escape(form.id + '-action-cluster') + '"]');
         const attach = cluster.querySelector('label').cloneNode(true);
         const files = cluster.querySelector('input[type=file]').cloneNode();
         attach.htmlFor = files.id = 'ov-mini-files';

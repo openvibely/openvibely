@@ -79,7 +79,7 @@ func TaskChangesContentWithView(diffOutput string, taskID string, reviewComments
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "<div data-changes-region=\"context\"><h4 class=\"text-sm font-semibold mb-2\">File changes</h4></div><div id=\"diff-viewer-container\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "<div data-changes-region=\"context\"><h4 class=\"text-sm font-semibold mb-2\">File changes</h4></div><div data-diff-viewer-container>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -140,18 +140,19 @@ func TaskDetailPage(projects []models.Project, task *models.Task, goal *models.T
 
 func removeEditAttachment(attID string) templ.ComponentScript {
 	return templ.ComponentScript{
-		Name: `__templ_removeEditAttachment_04af`,
-		Function: `function __templ_removeEditAttachment_04af(attID){var el = document.getElementById('edit-att-' + attID);
+		Name: `__templ_removeEditAttachment_38bf`,
+		Function: `function __templ_removeEditAttachment_38bf(attID){var el = document.getElementById('edit-att-' + attID);
+    var root = el && el.closest('[data-task-workspace-root], :is(#task-detail-content,[id^=task-detail-content--])');
 	if (el) el.remove();
-	var input = document.getElementById('remove-attachments-input');
+	var input = root && root.querySelector(':is(#remove-attachments-input,[id^=remove-attachments-input--])');
 	if (input) {
 		var ids = input.value ? input.value.split(',') : [];
 		ids.push(attID);
 		input.value = ids.join(',');
 	}
 }`,
-		Call:       templ.SafeScript(`__templ_removeEditAttachment_04af`, attID),
-		CallInline: templ.SafeScriptInline(`__templ_removeEditAttachment_04af`, attID),
+		Call:       templ.SafeScript(`__templ_removeEditAttachment_38bf`, attID),
+		CallInline: templ.SafeScriptInline(`__templ_removeEditAttachment_38bf`, attID),
 	}
 }
 
@@ -172,46 +173,99 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "<div id=\"task-detail-content\" class=\"h-full flex flex-col\" data-task-id=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 4, "<div id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var6 string
-		templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ID).Resolve(ctx)
+		templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-detail-content")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 55, Col: 82}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 56, Col: 72}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var6)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "\" data-project-id=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 5, "\" class=\"h-full flex flex-col\" data-task-id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var7 string
-		templ_7745c5c3_Var7, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ProjectID).Resolve(ctx)
+		templ_7745c5c3_Var7, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ID).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 55, Col: 117}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 56, Col: 126}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var7)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "\" data-initial-tab=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 6, "\" data-project-id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var8 string
-		templ_7745c5c3_Var8, templ_7745c5c3_Err = templruntime.NewAttributeExpression(defaultTab).Resolve(ctx)
+		templ_7745c5c3_Var8, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ProjectID).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 55, Col: 149}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 56, Col: 161}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var8)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "\" data-initial-tab=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var9 string
+		templ_7745c5c3_Var9, templ_7745c5c3_Err = templruntime.NewAttributeExpression(defaultTab).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 56, Col: 193}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var9)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		if components.TaskPaneDOMID(ctx, task.ID, "task-thread-view") != "task-thread-view" {
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, " data-task-pane data-task-pane-suffix=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var10 string
+			templ_7745c5c3_Var10, templ_7745c5c3_Err = templruntime.NewAttributeExpression(strings.TrimPrefix(components.TaskPaneDOMID(ctx, task.ID, "task-thread-view"), "task-thread-view")).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 59, Col: 134}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var10)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "\" hx-headers=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var11 string
+			templ_7745c5c3_Var11, templ_7745c5c3_Err = templruntime.NewAttributeExpression(`{"X-Task-Pane":"1"}`).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 60, Col: 46}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var11)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, ">")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = components.TaskPaneDOMScript().Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -219,155 +273,220 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "<!-- Breadcrumb navigation --><div id=\"task-breadcrumb-toolbar\" data-page-header class=\"flex items-center gap-2 flex-shrink-0 min-w-0\"><a id=\"task-automations-back-btn\" href=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var9 string
-		templ_7745c5c3_Var9, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(fmt.Sprintf("/automations?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)))).ResolveURL(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 61, Col: 115}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var9)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 9, "\" hx-get=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var10 string
-		templ_7745c5c3_Var10, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/automations?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID))).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 62, Col: 102}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var10)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 10, "\" hx-target=\"#main-content\" hx-swap=\"innerHTML\" hx-push-url=\"true\" class=\"text-2xl text-base-content/50 hover:text-base-content/80 transition-colors flex-shrink-0\" data-automations-url=\"")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		var templ_7745c5c3_Var11 string
-		templ_7745c5c3_Var11, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/automations?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID))).ResolveURL(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 67, Col: 116}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var11)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 11, "\" hidden>Automations</a> <span id=\"task-automations-separator\" class=\"text-2xl text-base-content/30 flex-shrink-0\" hidden>/</span> <a id=\"task-back-btn\" href=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "<!-- Breadcrumb navigation --><div id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var12 string
-		templ_7745c5c3_Var12, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)))).ResolveURL(ctx)
+		templ_7745c5c3_Var12, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-breadcrumb-toolbar")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 75, Col: 109}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 66, Col: 77}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var12)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 12, "\" hx-get=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "\" data-page-header class=\"flex items-center gap-2 flex-shrink-0 min-w-0\"><a id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var13 string
-		templ_7745c5c3_Var13, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID))).Resolve(ctx)
+		templ_7745c5c3_Var13, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-automations-back-btn")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 76, Col: 96}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 68, Col: 76}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var13)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 13, "\" hx-target=\"#main-content\" hx-swap=\"innerHTML\" hx-push-url=\"true\" class=\"text-2xl text-base-content/50 hover:text-base-content/80 transition-colors flex-shrink-0\" data-tasks-url=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "\" href=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var14 string
-		templ_7745c5c3_Var14, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID))).ResolveURL(ctx)
+		templ_7745c5c3_Var14, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(fmt.Sprintf("/automations?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)))).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 81, Col: 104}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 69, Col: 115}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var14)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 14, "\" data-schedule-url=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "\" hx-get=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var15 string
-		templ_7745c5c3_Var15, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/schedule?project_id=%s", task.ProjectID)).ResolveURL(ctx)
+		templ_7745c5c3_Var15, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/automations?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID))).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 82, Col: 78}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 70, Col: 102}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var15)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 15, "\" data-chat-url=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "\" hx-target=\"#main-content\" hx-swap=\"innerHTML\" hx-push-url=\"true\" class=\"text-2xl text-base-content/50 hover:text-base-content/80 transition-colors flex-shrink-0\" data-automations-url=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var16 string
-		templ_7745c5c3_Var16, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/chat?project_id=%s", task.ProjectID)).ResolveURL(ctx)
+		templ_7745c5c3_Var16, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/automations?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID))).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 83, Col: 70}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 75, Col: 116}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var16)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 16, "\" data-alerts-url=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "\" hidden>Automations</a> <span id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var17 string
-		templ_7745c5c3_Var17, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/alerts?project_id=%s", task.ProjectID)).ResolveURL(ctx)
+		templ_7745c5c3_Var17, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-automations-separator")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 84, Col: 74}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 80, Col: 82}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var17)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 17, "\" data-project-id=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "\" class=\"text-2xl text-base-content/30 flex-shrink-0\" hidden>/</span> <a id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var18 string
-		templ_7745c5c3_Var18, templ_7745c5c3_Err = templruntime.NewAttributeExpression(layout.WorkspaceProjectID(ctx, task.ProjectID)).Resolve(ctx)
+		templ_7745c5c3_Var18, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-back-btn")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 85, Col: 68}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 82, Col: 64}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var18)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 18, "\" data-automation-url-base=\"/automations/\">Tasks</a> <span class=\"text-2xl text-base-content/30 flex-shrink-0\">/</span><div class=\"min-w-0 flex-1 flex items-center gap-1\"><button id=\"task-breadcrumb-title\" data-breadcrumb-title type=\"button\" class=\"min-w-0 truncate text-2xl font-bold text-left\" disabled onclick=\"window.taskWorkspace.openThread()\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "\" href=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		var templ_7745c5c3_Var19 string
-		templ_7745c5c3_Var19, templ_7745c5c3_Err = templ.JoinStringErrs(task.Title)
+		templ_7745c5c3_Var19, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)))).ResolveURL(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 92, Col: 194}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 83, Col: 109}
 		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var19))
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var19)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 19, "</button>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "\" hx-get=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var20 string
+		templ_7745c5c3_Var20, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID))).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 84, Col: 96}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var20)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "\" hx-target=\"#main-content\" hx-swap=\"innerHTML\" hx-push-url=\"true\" class=\"text-2xl text-base-content/50 hover:text-base-content/80 transition-colors flex-shrink-0\" data-tasks-url=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var21 string
+		templ_7745c5c3_Var21, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID))).ResolveURL(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 89, Col: 104}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var21)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "\" data-schedule-url=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var22 string
+		templ_7745c5c3_Var22, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/schedule?project_id=%s", task.ProjectID)).ResolveURL(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 90, Col: 78}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var22)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 24, "\" data-chat-url=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var23 string
+		templ_7745c5c3_Var23, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/chat?project_id=%s", task.ProjectID)).ResolveURL(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 91, Col: 70}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var23)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, "\" data-alerts-url=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var24 string
+		templ_7745c5c3_Var24, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/alerts?project_id=%s", task.ProjectID)).ResolveURL(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 92, Col: 74}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var24)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "\" data-project-id=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var25 string
+		templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression(layout.WorkspaceProjectID(ctx, task.ProjectID)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 93, Col: 68}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var25)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "\" data-automation-url-base=\"/automations/\">Tasks</a> <span class=\"text-2xl text-base-content/30 flex-shrink-0\">/</span><div class=\"min-w-0 flex-1 flex items-center gap-1\"><button id=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var26 string
+		templ_7745c5c3_Var26, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-breadcrumb-title")).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 100, Col: 80}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var26)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "\" data-breadcrumb-title type=\"button\" class=\"min-w-0 truncate text-2xl font-bold text-left\" disabled onclick=\"window.taskWorkspaceFor(this).openThread()\">")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var27 string
+		templ_7745c5c3_Var27, templ_7745c5c3_Err = templ.JoinStringErrs(task.Title)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 100, Col: 247}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var27))
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, "</button>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		templ_7745c5c3_Err = components.BreadcrumbSelector(models.BreadcrumbSelector{
-			ID: "task-resource-selector", Kind: "Task", CurrentID: task.ID, CurrentName: task.Title,
+			ID: components.TaskPaneDOMID(ctx, task.ID, "task-resource-selector"), Kind: "Task", CurrentID: task.ID, CurrentName: task.Title,
 			SearchURL:   fmt.Sprintf("/breadcrumb-selectors/tasks?project_id=%s&current_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID), task.ID),
 			ContextName: "tab", ContextValue: defaultTab, CaretOnly: true,
 			CreateURL: fmt.Sprintf("/tasks/new?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)), CreateLabel: "Create New Task",
@@ -376,19 +495,58 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 20, "<span id=\"task-breadcrumb-changes\" class=\"flex-shrink-0 text-sm\" aria-current=\"page\" hidden><span class=\"mx-1 text-base-content/30\" aria-hidden=\"true\">/</span> Changes</span></div><button id=\"task-workspace-back\" type=\"button\" class=\"sidebar-toggle-btn btn btn-ghost btn-sm btn-square\" title=\"Back to thread\" aria-label=\"Back to thread\" hidden onclick=\"window.taskWorkspace.openThread()\"><svg width=\"20\" height=\"20\" xmlns=\"http://www.w3.org/2000/svg\" fill=\"none\" viewBox=\"0 0 24 24\" stroke-width=\"2\" stroke=\"currentColor\" aria-hidden=\"true\" data-slot=\"icon\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M20.25 8.511c.884.284 1.5 1.128 1.5 2.097v4.286c0 1.136-.847 2.1-1.98 2.193-.34.027-.68.052-1.02.072v3.091l-3-3c-1.354 0-2.694-.055-4.02-.163a2.115 2.115 0 0 1-.825-.242m9.345-8.334a2.126 2.126 0 0 0-.476-.095 48.64 48.64 0 0 0-8.048 0c-1.131.094-1.976 1.057-1.976 2.192v4.286c0 .837.46 1.58 1.155 1.951m9.345-8.334V6.637c0-1.621-1.152-3.026-2.76-3.235A48.455 48.455 0 0 0 11.25 3c-2.115 0-4.198.137-6.24.402-1.608.209-2.76 1.614-2.76 3.235v6.226c0 1.621 1.152 3.026 2.76 3.235.577.075 1.157.14 1.74.194V21l4.155-4.155\"></path></svg></button>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, "<span id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = components.SidePanelToggle("task-details-opener", "task-details-panel", templ.Attributes{"onclick": templ.ComponentScript{Call: "window.taskWorkspace.togglePanel()"}}).Render(ctx, templ_7745c5c3_Buffer)
+		var templ_7745c5c3_Var28 string
+		templ_7745c5c3_Var28, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-breadcrumb-changes")).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 108, Col: 80}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var28)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 21, "<script>\n\t\t\t\t(function() {\n\t\t\t\t\tvar params = new URLSearchParams(window.location.search);\n\t\t\t\t\tvar from = params.get('from');\n\t\t\t\t\tvar selectorRoot = document.querySelector('[data-breadcrumb-selector][data-searchable-selector-kind=\"Task\"]');\n\t\t\t\t\tvar selectorOrigin = selectorRoot && selectorRoot.querySelector('[data-breadcrumb-selector-origin][name=\"from\"]');\n\t\t\t\t\tvar safeOrigins = {schedule: true, chat: true, alerts: true, automation: true};\n\t\t\t\t\tif (selectorOrigin) selectorOrigin.value = safeOrigins[from] ? from : '';\n\t\t\t\t\tfunction setSelectorHidden(name, value) {\n\t\t\t\t\t\tif (!selectorRoot || !value) return;\n\t\t\t\t\t\tvar input = selectorRoot.querySelector('input[type=\"hidden\"][name=\"' + name + '\"]');\n\t\t\t\t\t\tif (!input) {\n\t\t\t\t\t\t\tinput = document.createElement('input');\n\t\t\t\t\t\t\tinput.type = 'hidden';\n\t\t\t\t\t\t\tinput.name = name;\n\t\t\t\t\t\t\tinput.setAttribute('data-breadcrumb-selector-automation-context', '');\n\t\t\t\t\t\t\tselectorRoot.appendChild(input);\n\t\t\t\t\t\t}\n\t\t\t\t\t\tinput.value = value;\n\t\t\t\t\t}\n\t\t\t\t\tvar btn = document.getElementById('task-back-btn');\n\t\t\t\t\tvar automationsBtn = document.getElementById('task-automations-back-btn');\n\t\t\t\t\tvar automationsSeparator = document.getElementById('task-automations-separator');\n\t\t\t\t\tif (btn) {\n\t\t\t\t\t\tvar url = null;\n\t\t\t\t\t\tvar text = 'Tasks';\n\t\t\t\t\t\tif (from === 'schedule') {\n\t\t\t\t\t\t\turl = btn.dataset.scheduleUrl;\n\t\t\t\t\t\t\ttext = 'Schedule';\n\t\t\t\t\t\t} else if (from === 'chat') {\n\t\t\t\t\t\t\turl = btn.dataset.chatUrl;\n\t\t\t\t\t\t\ttext = 'Chat';\n\t\t\t\t\t\t} else if (from === 'alerts') {\n\t\t\t\t\t\t\turl = btn.dataset.alertsUrl;\n\t\t\t\t\t\t\ttext = 'Alerts';\n\t\t\t\t\t\t} else if (from === 'automation') {\n\t\t\t\t\t\t\tvar automationID = params.get('automation_id');\n\t\t\t\t\t\t\tvar automationName = params.get('automation_name');\n\t\t\t\t\t\t\tif (automationID) {\n\t\t\t\t\t\t\t\tsetSelectorHidden('automation_id', automationID);\n\t\t\t\t\t\t\t\tsetSelectorHidden('automation_name', automationName);\n\t\t\t\t\t\t\t\turl = btn.dataset.automationUrlBase + encodeURIComponent(automationID) + '?project_id=' + encodeURIComponent(btn.dataset.projectId);\n\t\t\t\t\t\t\t\ttext = automationName || 'Automation';\n\t\t\t\t\t\t\t\tif (automationsBtn && automationsSeparator) {\n\t\t\t\t\t\t\t\t\tautomationsBtn.hidden = false;\n\t\t\t\t\t\t\t\t\tautomationsSeparator.hidden = false;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t\tif (url) {\n\t\t\t\t\t\t\tbtn.setAttribute('href', url);\n\t\t\t\t\t\t\tbtn.setAttribute('hx-get', url);\n\t\t\t\t\t\t\tbtn.textContent = text;\n\t\t\t\t\t\t\tif (typeof htmx !== 'undefined') {\n\t\t\t\t\t\t\t\thtmx.process(btn);\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t})();\n\t\t\t</script></div><div id=\"task-workspaces\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, "\" class=\"flex-shrink-0 text-sm\" aria-current=\"page\" hidden><span class=\"mx-1 text-base-content/30\" aria-hidden=\"true\">/</span> Changes</span></div><button id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Var20 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
+		var templ_7745c5c3_Var29 string
+		templ_7745c5c3_Var29, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-workspace-back")).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 110, Col: 77}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var29)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, "\" type=\"button\" class=\"sidebar-toggle-btn btn btn-ghost btn-sm btn-square\" title=\"Back to thread\" aria-label=\"Back to thread\" hidden onclick=\"window.taskWorkspaceFor(this).openThread()\"><svg width=\"20\" height=\"20\" xmlns=\"http://www.w3.org/2000/svg\" fill=\"none\" viewBox=\"0 0 24 24\" stroke-width=\"2\" stroke=\"currentColor\" aria-hidden=\"true\" data-slot=\"icon\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M20.25 8.511c.884.284 1.5 1.128 1.5 2.097v4.286c0 1.136-.847 2.1-1.98 2.193-.34.027-.68.052-1.02.072v3.091l-3-3c-1.354 0-2.694-.055-4.02-.163a2.115 2.115 0 0 1-.825-.242m9.345-8.334a2.126 2.126 0 0 0-.476-.095 48.64 48.64 0 0 0-8.048 0c-1.131.094-1.976 1.057-1.976 2.192v4.286c0 .837.46 1.58 1.155 1.951m9.345-8.334V6.637c0-1.621-1.152-3.026-2.76-3.235A48.455 48.455 0 0 0 11.25 3c-2.115 0-4.198.137-6.24.402-1.608.209-2.76 1.614-2.76 3.235v6.226c0 1.621 1.152 3.026 2.76 3.235.577.075 1.157.14 1.74.194V21l4.155-4.155\"></path></svg></button>")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = components.SidePanelToggle(components.TaskPaneDOMID(ctx, task.ID, "task-details-opener"), components.TaskPaneDOMID(ctx, task.ID, "task-details-panel"), templ.Attributes{"onclick": templ.ComponentScript{Call: "window.taskWorkspaceFor(this).togglePanel()"}}).Render(ctx, templ_7745c5c3_Buffer)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, "<script>\n\t\t\t\t(function() {\n\t\t\t\t\tvar params = new URLSearchParams(window.location.search);\n\t\t\t\t\tvar from = params.get('from');\n\t\t\t\t\tvar breadcrumbOwner = document.currentScript.closest(':is(#task-detail-content,[id^=task-detail-content--])');\n                    var selectorRoot = breadcrumbOwner.querySelector('[data-breadcrumb-selector][data-searchable-selector-kind=\"Task\"]');\n\t\t\t\t\tvar selectorOrigin = selectorRoot && selectorRoot.querySelector('[data-breadcrumb-selector-origin][name=\"from\"]');\n\t\t\t\t\tvar safeOrigins = {schedule: true, chat: true, alerts: true, automation: true};\n\t\t\t\t\tif (selectorOrigin) selectorOrigin.value = safeOrigins[from] ? from : '';\n\t\t\t\t\tfunction setSelectorHidden(name, value) {\n\t\t\t\t\t\tif (!selectorRoot || !value) return;\n\t\t\t\t\t\tvar input = selectorRoot.querySelector('input[type=\"hidden\"][name=\"' + name + '\"]');\n\t\t\t\t\t\tif (!input) {\n\t\t\t\t\t\t\tinput = document.createElement('input');\n\t\t\t\t\t\t\tinput.type = 'hidden';\n\t\t\t\t\t\t\tinput.name = name;\n\t\t\t\t\t\t\tinput.setAttribute('data-breadcrumb-selector-automation-context', '');\n\t\t\t\t\t\t\tselectorRoot.appendChild(input);\n\t\t\t\t\t\t}\n\t\t\t\t\t\tinput.value = value;\n\t\t\t\t\t}\n\t\t\t\t\tvar btn = breadcrumbOwner.querySelector(':is(#task-back-btn,[id^=task-back-btn--])');\n\t\t\t\t\tvar automationsBtn = breadcrumbOwner.querySelector(':is(#task-automations-back-btn,[id^=task-automations-back-btn--])');\n\t\t\t\t\tvar automationsSeparator = breadcrumbOwner.querySelector(':is(#task-automations-separator,[id^=task-automations-separator--])');\n\t\t\t\t\tif (btn) {\n\t\t\t\t\t\tvar url = null;\n\t\t\t\t\t\tvar text = 'Tasks';\n\t\t\t\t\t\tif (from === 'schedule') {\n\t\t\t\t\t\t\turl = btn.dataset.scheduleUrl;\n\t\t\t\t\t\t\ttext = 'Schedule';\n\t\t\t\t\t\t} else if (from === 'chat') {\n\t\t\t\t\t\t\turl = btn.dataset.chatUrl;\n\t\t\t\t\t\t\ttext = 'Chat';\n\t\t\t\t\t\t} else if (from === 'alerts') {\n\t\t\t\t\t\t\turl = btn.dataset.alertsUrl;\n\t\t\t\t\t\t\ttext = 'Alerts';\n\t\t\t\t\t\t} else if (from === 'automation') {\n\t\t\t\t\t\t\tvar automationID = params.get('automation_id');\n\t\t\t\t\t\t\tvar automationName = params.get('automation_name');\n\t\t\t\t\t\t\tif (automationID) {\n\t\t\t\t\t\t\t\tsetSelectorHidden('automation_id', automationID);\n\t\t\t\t\t\t\t\tsetSelectorHidden('automation_name', automationName);\n\t\t\t\t\t\t\t\turl = btn.dataset.automationUrlBase + encodeURIComponent(automationID) + '?project_id=' + encodeURIComponent(btn.dataset.projectId);\n\t\t\t\t\t\t\t\ttext = automationName || 'Automation';\n\t\t\t\t\t\t\t\tif (automationsBtn && automationsSeparator) {\n\t\t\t\t\t\t\t\t\tautomationsBtn.hidden = false;\n\t\t\t\t\t\t\t\t\tautomationsSeparator.hidden = false;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t\tif (url) {\n\t\t\t\t\t\t\tbtn.setAttribute('href', url);\n\t\t\t\t\t\t\tbtn.setAttribute('hx-get', url);\n\t\t\t\t\t\t\tbtn.textContent = text;\n\t\t\t\t\t\t\tif (typeof htmx !== 'undefined') {\n\t\t\t\t\t\t\t\thtmx.process(btn);\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t})();\n\t\t\t</script></div><div id=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var30 string
+		templ_7745c5c3_Var30, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-workspaces")).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 178, Col: 69}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var30)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 34, "\">")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Var31 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 			templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 			templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
 			if !templ_7745c5c3_IsBuffer {
@@ -404,25 +562,38 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 				templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 				templ_7745c5c3_Buffer := templ.GetBuffer()
 				var templ_7745c5c3_ElementScripts []templ.ComponentScript
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 22, "<div id=\"tab-computer\" class=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 35, "<div id=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var21 = []any{"task-tab-panel flex-1 min-h-0", templ.KV("hidden", defaultTab != "computer")}
-				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var21...)
+				var templ_7745c5c3_Var32 string
+				templ_7745c5c3_Var32, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "tab-computer")).Resolve(ctx)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 180, Col: 66}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var32)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var22 string
-				templ_7745c5c3_Var22, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var21).String()).Resolve(ctx)
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "\" class=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var33 = []any{"task-tab-panel flex-1 min-h-0", templ.KV("hidden", defaultTab != "computer")}
+				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var33...)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var34 string
+				templ_7745c5c3_Var34, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var33).String()).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
 					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1, Col: 0}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var22)
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var34)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 23, "\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, "\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -436,7 +607,7 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 				}
 				templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 24, ">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, ">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -444,7 +615,7 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 25, "</div><!-- Tab: Details --> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "</div><!-- Tab: Details --> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -452,25 +623,38 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 				templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 				templ_7745c5c3_Buffer := templ.GetBuffer()
 				var templ_7745c5c3_ElementScripts []templ.ComponentScript
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 26, "<div id=\"tab-details\" class=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "<div id=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var23 = []any{"task-tab-panel task-details-scroll-panel flex-1 flex flex-col min-h-0", templ.KV("hidden", defaultTab != "details")}
-				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var23...)
+				var templ_7745c5c3_Var35 string
+				templ_7745c5c3_Var35, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "tab-details")).Resolve(ctx)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 184, Col: 65}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var35)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var24 string
-				templ_7745c5c3_Var24, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var23).String()).Resolve(ctx)
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, "\" class=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var36 = []any{"task-tab-panel task-details-scroll-panel flex-1 flex flex-col min-h-0", templ.KV("hidden", defaultTab != "details")}
+				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var36...)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var37 string
+				templ_7745c5c3_Var37, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var36).String()).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
 					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1, Col: 0}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var24)
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var37)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 27, "\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -484,7 +668,20 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 				}
 				templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 28, "><div class=\"flex flex-col min-w-0 flex-1 min-h-0 overflow-hidden\"><div class=\"flex flex-col gap-2 flex-1 min-h-0\"><!-- View Mode --><div id=\"task-detail-view\" class=\"flex-1 overflow-y-auto min-h-0 pr-1\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 43, "><div class=\"flex flex-col min-w-0 flex-1 min-h-0 overflow-hidden\"><div class=\"flex flex-col gap-2 flex-1 min-h-0\"><!-- View Mode --><div id=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var38 string
+			templ_7745c5c3_Var38, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-detail-view")).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 189, Col: 74}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var38)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "\" class=\"flex-1 overflow-y-auto min-h-0 pr-1\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -509,35 +706,48 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 				return templ_7745c5c3_Err
 			}
 			hasWorktree := task.WorktreeBranch != "" || task.WorktreePath != ""
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 29, "<div id=\"worktree-info-wrapper\" hx-get=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "<div id=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var25 string
-			templ_7745c5c3_Var25, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s/worktree", task.ID)).Resolve(ctx)
+			var templ_7745c5c3_Var39 string
+			templ_7745c5c3_Var39, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "worktree-info-wrapper")).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 189, Col: 58}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 197, Col: 75}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var25)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var39)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 30, "\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "\" hx-get=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var40 string
+			templ_7745c5c3_Var40, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s/worktree", task.ID)).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 198, Col: 58}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var40)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 47, "\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if hasWorktree {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 31, " hx-trigger=\"load, worktree-info-refresh\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, " hx-trigger=\"load, worktree-info-refresh\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			} else {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 32, " hx-trigger=\"worktree-info-refresh\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 49, " hx-trigger=\"worktree-info-refresh\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 33, " hx-swap=\"innerHTML\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, " hx-swap=\"innerHTML\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -547,7 +757,7 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 34, "</div><template data-worktree-template>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 51, "</div><template data-worktree-template>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -555,54 +765,80 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 35, "</template><!-- Delete Confirmation Modal --><dialog id=\"delete-task-modal\" class=\"modal\"><div class=\"modal-box\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 52, "</template><!-- Delete Confirmation Modal --><dialog id=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = ModalCloseButton("document.getElementById('delete-task-modal')", "Close delete task confirmation").Render(ctx, templ_7745c5c3_Buffer)
+			var templ_7745c5c3_Var41 string
+			templ_7745c5c3_Var41, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "delete-task-modal")).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 214, Col: 78}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var41)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 36, "<h3 class=\"font-bold text-lg pr-10\">Delete Task</h3><p class=\"py-4\">Are you sure you want to delete this task? This will also remove all executions, chat messages, schedules, and attachments. This action cannot be undone.</p><div class=\"modal-action\"><form method=\"dialog\"><button class=\"btn btn-ghost btn-sm\">Cancel</button></form><button id=\"delete-task-confirm-button\" class=\"btn btn-error btn-sm\" hx-delete=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 53, "\" class=\"modal\"><div class=\"modal-box\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var26 string
-			templ_7745c5c3_Var26, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s?redirect=list", task.ID)).Resolve(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 217, Col: 69}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var26)
+			templ_7745c5c3_Err = ModalCloseButton("this.closest('dialog')", "Close delete task confirmation").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 37, "\" hx-swap=\"none\" data-delete-url=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 54, "<h3 class=\"font-bold text-lg pr-10\">Delete Task</h3><p class=\"py-4\">Are you sure you want to delete this task? This will also remove all executions, chat messages, schedules, and attachments. This action cannot be undone.</p><div class=\"modal-action\"><form method=\"dialog\"><button class=\"btn btn-ghost btn-sm\">Cancel</button></form><button id=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var27 string
-			templ_7745c5c3_Var27, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s?redirect=list", task.ID)).ResolveURL(ctx)
+			var templ_7745c5c3_Var42 string
+			templ_7745c5c3_Var42, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "delete-task-confirm-button")).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 219, Col: 75}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 224, Col: 83}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var27)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 38, "\" data-schedule-delete-url=\"")
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var42)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var28 string
-			templ_7745c5c3_Var28, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s?redirect=list&return_to=schedule", task.ID)).ResolveURL(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 220, Col: 103}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var28)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, "\" class=\"btn btn-error btn-sm\" hx-delete=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 39, "\">Delete</button></div></div><form method=\"dialog\" class=\"modal-backdrop\"><button>close</button></form></dialog><script>\n\t\t\t\t\t\t\t\t(function() {\n\t\t\t\t\t\t\t\t\tvar params = new URLSearchParams(window.location.search);\n\t\t\t\t\t\t\t\t\tif (params.get('from') !== 'schedule') return;\n\t\t\t\t\t\t\t\t\tvar deleteBtn = document.getElementById('delete-task-confirm-button');\n\t\t\t\t\t\t\t\t\tif (deleteBtn && deleteBtn.dataset.scheduleDeleteUrl) {\n\t\t\t\t\t\t\t\t\t\tdeleteBtn.setAttribute('hx-delete', deleteBtn.dataset.scheduleDeleteUrl);\n\t\t\t\t\t\t\t\t\t\tif (typeof htmx !== 'undefined') {\n\t\t\t\t\t\t\t\t\t\t\thtmx.process(deleteBtn);\n\t\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t})();\n\t\t\t\t\t\t\t</script></div>")
+			var templ_7745c5c3_Var43 string
+			templ_7745c5c3_Var43, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s?redirect=list", task.ID)).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 226, Col: 69}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var43)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 56, "\" hx-swap=\"none\" data-delete-url=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var44 string
+			templ_7745c5c3_Var44, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s?redirect=list", task.ID)).ResolveURL(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 228, Col: 75}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var44)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 57, "\" data-schedule-delete-url=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var45 string
+			templ_7745c5c3_Var45, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s?redirect=list&return_to=schedule", task.ID)).ResolveURL(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 229, Col: 103}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var45)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 58, "\">Delete</button></div></div><form method=\"dialog\" class=\"modal-backdrop\"><button>close</button></form></dialog><script>\n\t\t\t\t\t\t\t\t(function() {\n\t\t\t\t\t\t\t\t\tvar params = new URLSearchParams(window.location.search);\n\t\t\t\t\t\t\t\t\tif (params.get('from') !== 'schedule') return;\n\t\t\t\t\t\t\t\t\tvar deleteBtn = document.currentScript.closest(':is(#task-detail-content,[id^=task-detail-content--])').querySelector(':is(#delete-task-confirm-button,[id^=delete-task-confirm-button--])');\n\t\t\t\t\t\t\t\t\tif (deleteBtn && deleteBtn.dataset.scheduleDeleteUrl) {\n\t\t\t\t\t\t\t\t\t\tdeleteBtn.setAttribute('hx-delete', deleteBtn.dataset.scheduleDeleteUrl);\n\t\t\t\t\t\t\t\t\t\tif (typeof htmx !== 'undefined') {\n\t\t\t\t\t\t\t\t\t\t\thtmx.process(deleteBtn);\n\t\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t})();\n\t\t\t\t\t\t\t</script></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -610,465 +846,504 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 40, "<!-- Edit Form --><div id=\"task-detail-edit\" class=\"hidden flex-1 overflow-y-auto min-h-0\"><form method=\"post\" id=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 59, "<!-- Edit Form --><div id=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var29 string
-			templ_7745c5c3_Var29, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("edit-task-form-%s", task.ID)).Resolve(ctx)
+			var templ_7745c5c3_Var46 string
+			templ_7745c5c3_Var46, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-detail-edit")).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 249, Col: 53}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 255, Col: 73}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var29)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 41, "\" hx-put=\"")
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var46)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var30 string
-			templ_7745c5c3_Var30, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s", task.ID)).Resolve(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 250, Col: 49}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var30)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 60, "\" class=\"hidden flex-1 overflow-y-auto min-h-0\"><form method=\"post\" id=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 42, "\" hx-target=\"#task-detail-content\" hx-swap=\"outerHTML\" hx-encoding=\"multipart/form-data\"><div class=\"form-control mb-4\"><label class=\"label\"><span class=\"label-text\">Title</span></label> <input type=\"text\" id=\"")
+			var templ_7745c5c3_Var47 string
+			templ_7745c5c3_Var47, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("edit-task-form-%s", task.ID)).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 258, Col: 53}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var47)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var31 string
-			templ_7745c5c3_Var31, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("edit-task-title-%s", task.ID)).Resolve(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 261, Col: 56}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var31)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 61, "\" hx-put=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 43, "\" name=\"title\" value=\"")
+			var templ_7745c5c3_Var48 string
+			templ_7745c5c3_Var48, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s", task.ID)).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 259, Col: 49}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var48)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var32 string
-			templ_7745c5c3_Var32, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.Title).Resolve(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 263, Col: 27}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var32)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 62, "\" hx-target=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 44, "\" class=\"input input-bordered\" required><div id=\"")
+			var templ_7745c5c3_Var49 string
+			templ_7745c5c3_Var49, templ_7745c5c3_Err = templruntime.NewAttributeExpression("#" + components.TaskPaneDOMID(ctx, task.ID, "task-detail-content")).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 260, Col: 86}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var49)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var33 string
-			templ_7745c5c3_Var33, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("edit-title-error-%s", task.ID)).Resolve(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 267, Col: 61}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var33)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 63, "\" hx-swap=\"outerHTML\" hx-encoding=\"multipart/form-data\"><div class=\"form-control mb-4\"><label class=\"label\"><span class=\"label-text\">Title</span></label> <input type=\"text\" id=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 45, "\" class=\"hidden mt-2 flex items-center gap-2 text-error text-sm\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-5 w-5 flex-shrink-0\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z\"></path></svg> <span id=\"")
+			var templ_7745c5c3_Var50 string
+			templ_7745c5c3_Var50, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("edit-task-title-%s", task.ID)).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 270, Col: 56}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var50)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var34 string
-			templ_7745c5c3_Var34, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("edit-title-error-message-%s", task.ID)).Resolve(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 271, Col: 71}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var34)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 64, "\" name=\"title\" value=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 46, "\"></span></div></div><div class=\"grid grid-cols-2 gap-4 mb-4\"><div class=\"form-control\"><label class=\"label\"><span class=\"label-text\">Category</span></label> <select name=\"category\" class=\"select select-bordered\">")
+			var templ_7745c5c3_Var51 string
+			templ_7745c5c3_Var51, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.Title).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 272, Col: 27}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var51)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 65, "\" class=\"input input-bordered\" required><div id=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var52 string
+			templ_7745c5c3_Var52, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("edit-title-error-%s", task.ID)).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 276, Col: 61}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var52)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 66, "\" class=\"hidden mt-2 flex items-center gap-2 text-error text-sm\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-5 w-5 flex-shrink-0\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z\"></path></svg> <span id=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var53 string
+			templ_7745c5c3_Var53, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("edit-title-error-message-%s", task.ID)).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 280, Col: 71}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var53)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 67, "\"></span></div></div><div class=\"grid grid-cols-2 gap-4 mb-4\"><div class=\"form-control\"><label class=\"label\"><span class=\"label-text\">Category</span></label> <select name=\"category\" class=\"select select-bordered\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			for _, cat := range models.AllCategoriesIncludingScheduled {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 47, "<option value=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 68, "<option value=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var35 string
-				templ_7745c5c3_Var35, templ_7745c5c3_Err = templruntime.NewAttributeExpression(string(cat)).Resolve(ctx)
+				var templ_7745c5c3_Var54 string
+				templ_7745c5c3_Var54, templ_7745c5c3_Err = templruntime.NewAttributeExpression(string(cat)).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 282, Col: 31}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 291, Col: 31}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var35)
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var54)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 48, "\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 69, "\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				if cat == task.Category {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 49, " selected")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 70, " selected")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 50, ">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 71, ">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var36 string
-				templ_7745c5c3_Var36, templ_7745c5c3_Err = templ.JoinStringErrs(string(cat))
+				var templ_7745c5c3_Var55 string
+				templ_7745c5c3_Var55, templ_7745c5c3_Err = templ.JoinStringErrs(string(cat))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 287, Col: 25}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 296, Col: 25}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var36))
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var55))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 51, "</option>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 72, "</option>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 52, "</select></div><div class=\"form-control\"><label class=\"label\"><span class=\"label-text\">Priority</span></label> <select name=\"priority\" class=\"select select-bordered\"><option value=\"1\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 73, "</select></div><div class=\"form-control\"><label class=\"label\"><span class=\"label-text\">Priority</span></label> <select name=\"priority\" class=\"select select-bordered\"><option value=\"1\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if task.Priority == 1 {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 53, " selected")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 74, " selected")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 54, ">Low</option> <option value=\"2\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 75, ">Low</option> <option value=\"2\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if task.Priority == 2 {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 55, " selected")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 76, " selected")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 56, ">Normal</option> <option value=\"3\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 77, ">Normal</option> <option value=\"3\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if task.Priority == 3 {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 57, " selected")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 78, " selected")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 58, ">High</option> <option value=\"4\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 79, ">High</option> <option value=\"4\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if task.Priority == 4 {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 59, " selected")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 80, " selected")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 60, ">Urgent</option></select></div></div><div class=\"form-control mb-4\"><label class=\"label\"><span class=\"label-text\">Tag</span></label>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 81, ">Urgent</option></select></div></div><div class=\"form-control mb-4\"><label class=\"label\"><span class=\"label-text\">Tag</span></label>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = components.TaskTagInput(task.Tag).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = components.TaskTagInput(task.Tag, task.ID).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 61, "</div><div class=\"form-control mb-4\"><label class=\"label\"><span class=\"label-text\">Prompt</span></label> <textarea name=\"prompt\" class=\"textarea textarea-bordered font-mono\" rows=\"8\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 82, "</div><div class=\"form-control mb-4\"><label class=\"label\"><span class=\"label-text\">Prompt</span></label> <textarea name=\"prompt\" class=\"textarea textarea-bordered font-mono\" rows=\"8\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var37 string
-			templ_7745c5c3_Var37, templ_7745c5c3_Err = templ.JoinStringErrs(task.Prompt)
+			var templ_7745c5c3_Var56 string
+			templ_7745c5c3_Var56, templ_7745c5c3_Err = templ.JoinStringErrs(task.Prompt)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 338, Col: 22}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 347, Col: 22}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var37))
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 62, "</textarea></div><div class=\"form-control mb-4\"><label class=\"label\"><span class=\"label-text\">Goal</span></label> <input type=\"hidden\" name=\"goal_present\" value=\"1\"> <textarea name=\"goal\" class=\"textarea textarea-bordered textarea-sm w-full\" rows=\"3\" placeholder=\"Add goal\">")
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var56))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var38 string
-			templ_7745c5c3_Var38, templ_7745c5c3_Err = templ.JoinStringErrs(goalValue(goal))
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 350, Col: 26}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var38))
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 83, "</textarea></div><div class=\"form-control mb-4\"><label class=\"label\"><span class=\"label-text\">Goal</span></label> <input type=\"hidden\" name=\"goal_present\" value=\"1\"> <textarea name=\"goal\" class=\"textarea textarea-bordered textarea-sm w-full\" rows=\"3\" placeholder=\"Add goal\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 63, "</textarea> <label class=\"label\"><span class=\"label-text-alt text-base-content/50\">Leave empty to clear the goal.</span></label> ")
+			var templ_7745c5c3_Var57 string
+			templ_7745c5c3_Var57, templ_7745c5c3_Err = templ.JoinStringErrs(goalValue(goal))
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 359, Col: 26}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var57))
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 84, "</textarea> <label class=\"label\"><span class=\"label-text-alt text-base-content/50\">Leave empty to clear the goal.</span></label> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if goal != nil && goal.Status != models.TaskGoalStatusCleared {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 64, "<input type=\"hidden\" name=\"goal_status_present\" value=\"1\"> <label class=\"label cursor-pointer justify-start gap-2 pt-0\"><input type=\"checkbox\" name=\"goal_active\" class=\"toggle toggle-sm toggle-primary\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 85, "<input type=\"hidden\" name=\"goal_status_present\" value=\"1\"> <label class=\"label cursor-pointer justify-start gap-2 pt-0\"><input type=\"checkbox\" name=\"goal_active\" class=\"toggle toggle-sm toggle-primary\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				if goal.Status == models.TaskGoalStatusActive {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 65, " checked")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 86, " checked")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 66, "> <span class=\"label-text\">Goal active</span></label>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 87, "> <span class=\"label-text\">Goal active</span></label>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 67, "</div><div class=\"form-control mb-4\"><label class=\"label\"><span class=\"label-text\">Model</span></label> <select name=\"agent_id\" class=\"select select-bordered\"><option value=\"\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 88, "</div><div class=\"form-control mb-4\"><label class=\"label\"><span class=\"label-text\">Model</span></label> <select name=\"agent_id\" class=\"select select-bordered\"><option value=\"\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if task.AgentID == nil && task.ModelSelection != models.TaskModelAuto {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 68, " selected")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 89, " selected")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 69, ">Use Default Model</option> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 90, ">Use Default Model</option> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if task.SwarmRole == "" {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 70, "<option value=\"auto\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 91, "<option value=\"auto\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				if task.ModelSelection == models.TaskModelAuto {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 71, " selected")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 92, " selected")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 72, ">Auto</option> ")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 93, ">Auto</option> ")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
 			for _, agent := range agents {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 73, "<option value=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 94, "<option value=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var39 string
-				templ_7745c5c3_Var39, templ_7745c5c3_Err = templruntime.NewAttributeExpression(agent.ID).Resolve(ctx)
+				var templ_7745c5c3_Var58 string
+				templ_7745c5c3_Var58, templ_7745c5c3_Err = templruntime.NewAttributeExpression(agent.ID).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 385, Col: 27}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 394, Col: 27}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var39)
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var58)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 74, "\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 95, "\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				if task.AgentID != nil && *task.AgentID == agent.ID {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 75, " selected")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 96, " selected")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 76, ">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 97, ">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var40 string
-				templ_7745c5c3_Var40, templ_7745c5c3_Err = templ.JoinStringErrs(agent.Name)
+				var templ_7745c5c3_Var59 string
+				templ_7745c5c3_Var59, templ_7745c5c3_Err = templ.JoinStringErrs(agent.Name)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 390, Col: 23}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 399, Col: 23}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var40))
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var59))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 77, " ")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 98, " ")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				if agent.IsDefault {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 78, "(Default)")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 99, "(Default)")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 79, "</option>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 100, "</option>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 80, "</select></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 101, "</select></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if len(agentDefs) > 0 {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 81, "<div class=\"form-control mb-4\"><label class=\"label\"><span class=\"label-text\">Agent</span></label> <select name=\"agent_definition_id\" class=\"select select-bordered\"><option value=\"\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 102, "<div class=\"form-control mb-4\"><label class=\"label\"><span class=\"label-text\">Agent</span></label> <select name=\"agent_definition_id\" class=\"select select-bordered\"><option value=\"\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				if task.AgentDefinitionID == nil {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 82, " selected")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 103, " selected")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 83, ">No Agent</option> ")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 104, ">No Agent</option> ")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				for _, ad := range agentDefs {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 84, "<option value=\"")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 105, "<option value=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var41 string
-					templ_7745c5c3_Var41, templ_7745c5c3_Err = templruntime.NewAttributeExpression(ad.ID).Resolve(ctx)
+					var templ_7745c5c3_Var60 string
+					templ_7745c5c3_Var60, templ_7745c5c3_Err = templruntime.NewAttributeExpression(ad.ID).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 412, Col: 25}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 421, Col: 25}
 					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var41)
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var60)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 85, "\"")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 106, "\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					if task.AgentDefinitionID != nil && *task.AgentDefinitionID == ad.ID {
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 86, " selected")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 107, " selected")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 87, ">")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 108, ">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var42 string
-					templ_7745c5c3_Var42, templ_7745c5c3_Err = templ.JoinStringErrs(ad.Name)
+					var templ_7745c5c3_Var61 string
+					templ_7745c5c3_Var61, templ_7745c5c3_Err = templ.JoinStringErrs(ad.Name)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 417, Col: 21}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 426, Col: 21}
 					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var42))
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var61))
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 88, " ")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 109, " ")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					if ad.Model != "inherit" {
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 89, "(")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 110, "(")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						var templ_7745c5c3_Var43 string
-						templ_7745c5c3_Var43, templ_7745c5c3_Err = templ.JoinStringErrs(ad.Model)
+						var templ_7745c5c3_Var62 string
+						templ_7745c5c3_Var62, templ_7745c5c3_Err = templ.JoinStringErrs(ad.Model)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 419, Col: 24}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 428, Col: 24}
 						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var43))
+						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var62))
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 90, ")")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 111, ")")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 91, "</option>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 112, "</option>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 92, "</select></div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 113, "</select></div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 93, "<!-- Git Worktree: Automatic merge triggers --><div class=\"form-control mb-2\"><label class=\"label cursor-pointer justify-start gap-2\"><input type=\"hidden\" name=\"auto_merge_present\" value=\"1\"> <input type=\"checkbox\" name=\"auto_merge\" class=\"toggle toggle-sm toggle-primary\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 114, "<!-- Git Worktree: Automatic merge triggers --><div class=\"form-control mb-2\"><label class=\"label cursor-pointer justify-start gap-2\"><input type=\"hidden\" name=\"auto_merge_present\" value=\"1\"> <input type=\"checkbox\" name=\"auto_merge\" class=\"toggle toggle-sm toggle-primary\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if task.AutoMerge {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 94, " checked")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 115, " checked")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 95, "> <span class=\"label-text\">Auto-merge to target branch on successful completion</span></label></div><div class=\"form-control mb-4\"><label class=\"label cursor-pointer justify-start gap-2\"><input type=\"hidden\" name=\"auto_merge_on_goal_achieved_present\" value=\"1\"> <input type=\"checkbox\" name=\"auto_merge_on_goal_achieved\" class=\"toggle toggle-sm toggle-primary\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 116, "> <span class=\"label-text\">Auto-merge to target branch on successful completion</span></label></div><div class=\"form-control mb-4\"><label class=\"label cursor-pointer justify-start gap-2\"><input type=\"hidden\" name=\"auto_merge_on_goal_achieved_present\" value=\"1\"> <input type=\"checkbox\" name=\"auto_merge_on_goal_achieved\" class=\"toggle toggle-sm toggle-primary\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if task.AutoMergeOnGoalAchieved {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 96, " checked")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 117, " checked")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 97, "> <span class=\"label-text\">Auto-merge to target branch when goal is achieved</span></label></div><!-- Attachments Section --><div class=\"form-control mb-4\"><label class=\"label\"><span class=\"label-text\">Attachments</span></label> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 118, "> <span class=\"label-text\">Auto-merge to target branch when goal is achieved</span></label></div><!-- Attachments Section --><div class=\"form-control mb-4\"><label class=\"label\"><span class=\"label-text\">Attachments</span></label> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if len(attachments) > 0 {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 98, "<div id=\"edit-existing-attachments\" class=\"mb-2 space-y-1\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 119, "<div id=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var63 string
+				templ_7745c5c3_Var63, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "edit-existing-attachments")).Resolve(ctx)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 470, Col: 86}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var63)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 120, "\" class=\"mb-2 space-y-1\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				for _, att := range attachments {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 99, "<div class=\"flex items-center gap-2 text-sm bg-base-200 rounded px-2 py-1\" id=\"")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 121, "<div class=\"flex items-center gap-2 text-sm bg-base-200 rounded px-2 py-1\" id=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var44 string
-					templ_7745c5c3_Var44, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("edit-att-%s", att.ID)).Resolve(ctx)
+					var templ_7745c5c3_Var64 string
+					templ_7745c5c3_Var64, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("edit-att-%s", att.ID)).Resolve(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 463, Col: 125}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 472, Col: 125}
 					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var44)
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 100, "\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4 flex-shrink-0 text-base-content/60\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" stroke-width=\"2\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13\"></path></svg> <span class=\"flex-1 truncate\">")
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var64)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var45 string
-					templ_7745c5c3_Var45, templ_7745c5c3_Err = templ.JoinStringErrs(att.FileName)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 467, Col: 56}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var45))
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 122, "\"><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4 flex-shrink-0 text-base-content/60\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" stroke-width=\"2\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13\"></path></svg> <span class=\"flex-1 truncate\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 101, "</span> <span class=\"text-base-content/50\">")
+					var templ_7745c5c3_Var65 string
+					templ_7745c5c3_Var65, templ_7745c5c3_Err = templ.JoinStringErrs(att.FileName)
+					if templ_7745c5c3_Err != nil {
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 476, Col: 56}
+					}
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var65))
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var46 string
-					templ_7745c5c3_Var46, templ_7745c5c3_Err = templ.JoinStringErrs(components.FormatFileSize(att.FileSize))
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 468, Col: 88}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var46))
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 123, "</span> <span class=\"text-base-content/50\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 102, "</span> ")
+					var templ_7745c5c3_Var66 string
+					templ_7745c5c3_Var66, templ_7745c5c3_Err = templ.JoinStringErrs(components.FormatFileSize(att.FileSize))
+					if templ_7745c5c3_Err != nil {
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 477, Col: 88}
+					}
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var66))
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 124, "</span> ")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -1076,17 +1351,17 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 						templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 						templ_7745c5c3_Buffer := templ.GetBuffer()
 						var templ_7745c5c3_ElementScripts []templ.ComponentScript
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 103, "<button type=\"button\" class=\"btn btn-ghost btn-xs text-error\" onclick=\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 125, "<button type=\"button\" class=\"btn btn-ghost btn-xs text-error\" onclick=\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						var templ_7745c5c3_Var47 templ.ComponentScript = removeEditAttachment(att.ID)
-						templ_7745c5c3_ElementScripts = append(templ_7745c5c3_ElementScripts, templ_7745c5c3_Var47)
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var47.Call)
+						var templ_7745c5c3_Var67 templ.ComponentScript = removeEditAttachment(att.ID)
+						templ_7745c5c3_ElementScripts = append(templ_7745c5c3_ElementScripts, templ_7745c5c3_Var67)
+						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var67.Call)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 104, "\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 126, "\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
@@ -1100,17 +1375,30 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 						}
 						templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 105, "><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-3 w-3\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" stroke-width=\"2\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M6 18L18 6M6 6l12 12\"></path></svg></button></div>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 127, "><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-3 w-3\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" stroke-width=\"2\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M6 18L18 6M6 6l12 12\"></path></svg></button></div>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 106, "</div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 128, "</div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 107, "<input type=\"hidden\" name=\"remove_attachments\" id=\"remove-attachments-input\" value=\"\"> <input type=\"file\" name=\"files\" multiple class=\"file-input file-input-bordered file-input-sm w-full\"> <label class=\"label\"><span class=\"label-text-alt text-base-content/50\">25 MiB per file; 200 MiB video; 256 KiB text. Add new files to attach.</span></label></div><div class=\"flex flex-wrap items-center gap-2\"><button type=\"submit\" class=\"btn btn-primary btn-sm\">Save Changes</button> <button type=\"button\" class=\"btn btn-ghost btn-sm\" onclick=\"document.getElementById('task-detail-edit').classList.add('hidden'); document.getElementById('task-detail-view').classList.remove('hidden')\">Cancel</button></div></form><script>\n\t\t\t\t\t\t\t// Handle edit form duplicate errors\n\t\t\t\t\t\t\t(function() {\n\t\t\t\t\t\t\t\tif (window._taskEditDuplicateErrorBound) return;\n\t\t\t\t\t\t\t\twindow._taskEditDuplicateErrorBound = true;\n\t\t\t\t\t\t\t\tdocument.body.addEventListener('htmx:responseError', function(event) {\n\t\t\t\t\t\t\t\t\tvar elt = event.detail.elt;\n\t\t\t\t\t\t\t\t\tif (elt && elt.id && elt.id.indexOf('edit-task-form-') === 0) {\n\t\t\t\t\t\t\t\t\t\tvar taskId = elt.id.slice('edit-task-form-'.length);\n\t\t\t\t\t\t\t\t\t\tvar xhr = event.detail.xhr;\n\t\t\t\t\t\t\t\t\t\tif (xhr.status === 409) {\n\t\t\t\t\t\t\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\t\t\t\t\t\t\tvar titleInput = document.getElementById('edit-task-title-' + taskId);\n\t\t\t\t\t\t\t\t\t\t\tvar titleError = document.getElementById('edit-title-error-' + taskId);\n\t\t\t\t\t\t\t\t\t\t\tvar titleErrorMessage = document.getElementById('edit-title-error-message-' + taskId);\n\t\t\t\t\t\t\t\t\t\t\tif (titleInput && titleError && titleErrorMessage) {\n\t\t\t\t\t\t\t\t\t\t\t\ttitleInput.classList.add('input-error');\n\t\t\t\t\t\t\t\t\t\t\t\ttitleErrorMessage.textContent = xhr.responseText || 'A task with this name already exists in this project';\n\t\t\t\t\t\t\t\t\t\t\t\ttitleError.classList.remove('hidden');\n\t\t\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\t})();\n\t\t\t\t\t\t</script></div></div></div></div><!-- End Tab: Details --> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 129, "<input type=\"hidden\" name=\"remove_attachments\" id=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var68 string
+			templ_7745c5c3_Var68, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "remove-attachments-input")).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 491, Col: 126}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var68)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 130, "\" value=\"\"> <input type=\"file\" name=\"files\" multiple class=\"file-input file-input-bordered file-input-sm w-full\"> <label class=\"label\"><span class=\"label-text-alt text-base-content/50\">25 MiB per file; 200 MiB video; 256 KiB text. Add new files to attach.</span></label></div><div class=\"flex flex-wrap items-center gap-2\"><button type=\"submit\" class=\"btn btn-primary btn-sm\">Save Changes</button> <button type=\"button\" class=\"btn btn-ghost btn-sm\" onclick=\"this.closest(':is(#task-detail-content,[id^=task-detail-content--])').querySelector(':is(#task-detail-edit,[id^=task-detail-edit--])').classList.add('hidden'); this.closest(':is(#task-detail-content,[id^=task-detail-content--])').querySelector(':is(#task-detail-view,[id^=task-detail-view--])').classList.remove('hidden')\">Cancel</button></div></form><script>\n\t\t\t\t\t\t\t// Handle edit form duplicate errors\n\t\t\t\t\t\t\t(function() {\n\t\t\t\t\t\t\t\tif (window._taskEditDuplicateErrorBound) return;\n\t\t\t\t\t\t\t\twindow._taskEditDuplicateErrorBound = true;\n\t\t\t\t\t\t\t\tdocument.body.addEventListener('htmx:responseError', function(event) {\n\t\t\t\t\t\t\t\t\tvar elt = event.detail.elt;\n\t\t\t\t\t\t\t\t\tif (elt && elt.id && elt.id.indexOf('edit-task-form-') === 0) {\n\t\t\t\t\t\t\t\t\t\tvar taskId = elt.id.slice('edit-task-form-'.length);\n\t\t\t\t\t\t\t\t\t\tvar xhr = event.detail.xhr;\n\t\t\t\t\t\t\t\t\t\tif (xhr.status === 409) {\n\t\t\t\t\t\t\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\t\t\t\t\t\t\tvar titleInput = document.getElementById('edit-task-title-' + taskId);\n\t\t\t\t\t\t\t\t\t\t\tvar titleError = document.getElementById('edit-title-error-' + taskId);\n\t\t\t\t\t\t\t\t\t\t\tvar titleErrorMessage = document.getElementById('edit-title-error-message-' + taskId);\n\t\t\t\t\t\t\t\t\t\t\tif (titleInput && titleError && titleErrorMessage) {\n\t\t\t\t\t\t\t\t\t\t\t\ttitleInput.classList.add('input-error');\n\t\t\t\t\t\t\t\t\t\t\t\ttitleErrorMessage.textContent = xhr.responseText || 'A task with this name already exists in this project';\n\t\t\t\t\t\t\t\t\t\t\t\ttitleError.classList.remove('hidden');\n\t\t\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\t})();\n\t\t\t\t\t\t</script></div></div></div></div><!-- End Tab: Details --> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1118,25 +1406,38 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 				templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 				templ_7745c5c3_Buffer := templ.GetBuffer()
 				var templ_7745c5c3_ElementScripts []templ.ComponentScript
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 108, "<div id=\"tab-schedules\" class=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 131, "<div id=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var48 = []any{"task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "schedules")}
-				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var48...)
+				var templ_7745c5c3_Var69 string
+				templ_7745c5c3_Var69, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "tab-schedules")).Resolve(ctx)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 545, Col: 73}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var69)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var49 string
-				templ_7745c5c3_Var49, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var48).String()).Resolve(ctx)
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 132, "\" class=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var70 = []any{"task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "schedules")}
+				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var70...)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var71 string
+				templ_7745c5c3_Var71, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var70).String()).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
 					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1, Col: 0}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var49)
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var71)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 109, "\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 133, "\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1150,7 +1451,7 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 				}
 				templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 110, ">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 134, ">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1158,7 +1459,7 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 111, "</div><!-- Tab: Chaining --> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 135, "</div><!-- Tab: Chaining --> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1166,25 +1467,38 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 				templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 				templ_7745c5c3_Buffer := templ.GetBuffer()
 				var templ_7745c5c3_ElementScripts []templ.ComponentScript
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 112, "<div id=\"tab-chaining\" class=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 136, "<div id=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var50 = []any{"task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "chaining")}
-				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var50...)
+				var templ_7745c5c3_Var72 string
+				templ_7745c5c3_Var72, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "tab-chaining")).Resolve(ctx)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 549, Col: 66}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var72)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var51 string
-				templ_7745c5c3_Var51, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var50).String()).Resolve(ctx)
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 137, "\" class=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var73 = []any{"task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "chaining")}
+				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var73...)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var74 string
+				templ_7745c5c3_Var74, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var73).String()).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
 					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1, Col: 0}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var51)
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var74)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 113, "\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 138, "\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1198,7 +1512,7 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 				}
 				templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 114, ">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 139, ">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1206,7 +1520,7 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 115, "</div><!-- End Tab: Chaining --> <!-- Tab: Attachments --> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 140, "</div><!-- End Tab: Chaining --> <!-- Tab: Attachments --> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1214,25 +1528,38 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 				templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 				templ_7745c5c3_Buffer := templ.GetBuffer()
 				var templ_7745c5c3_ElementScripts []templ.ComponentScript
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 116, "<div id=\"tab-attachments\" class=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 141, "<div id=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var52 = []any{"task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "attachments")}
-				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var52...)
+				var templ_7745c5c3_Var75 string
+				templ_7745c5c3_Var75, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "tab-attachments")).Resolve(ctx)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 554, Col: 69}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var75)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var53 string
-				templ_7745c5c3_Var53, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var52).String()).Resolve(ctx)
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 142, "\" class=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var76 = []any{"task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "attachments")}
+				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var76...)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var77 string
+				templ_7745c5c3_Var77, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var76).String()).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
 					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1, Col: 0}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var53)
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var77)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 117, "\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 143, "\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1246,7 +1573,7 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 				}
 				templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 118, "><div class=\"flex flex-col min-w-0\"><div class=\"flex flex-col gap-2 flex-1\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 144, "><div class=\"flex flex-col min-w-0\"><div class=\"flex flex-col gap-2 flex-1\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1254,7 +1581,7 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 119, "</div></div></div><!-- End Tab: Attachments --> <!-- Tab: Lifecycle (runbook §Rollout step 17) --> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 145, "</div></div></div><!-- End Tab: Attachments --> <!-- Tab: Lifecycle (runbook §Rollout step 17) --> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1262,25 +1589,38 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 				templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 				templ_7745c5c3_Buffer := templ.GetBuffer()
 				var templ_7745c5c3_ElementScripts []templ.ComponentScript
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 120, "<div id=\"tab-lifecycle\" class=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 146, "<div id=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var54 = []any{"task-tab-panel flex-1 flex flex-col min-h-0", templ.KV("hidden", defaultTab != "lifecycle")}
-				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var54...)
+				var templ_7745c5c3_Var78 string
+				templ_7745c5c3_Var78, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "tab-lifecycle")).Resolve(ctx)
+				if templ_7745c5c3_Err != nil {
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 563, Col: 68}
+				}
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var78)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var55 string
-				templ_7745c5c3_Var55, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var54).String()).Resolve(ctx)
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 147, "\" class=\"")
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var79 = []any{"task-tab-panel flex-1 flex flex-col min-h-0", templ.KV("hidden", defaultTab != "lifecycle")}
+				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var79...)
+				if templ_7745c5c3_Err != nil {
+					return templ_7745c5c3_Err
+				}
+				var templ_7745c5c3_Var80 string
+				templ_7745c5c3_Var80, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var79).String()).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
 					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1, Col: 0}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var55)
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var80)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 121, "\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 148, "\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1294,7 +1634,7 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 				}
 				templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 122, "><div class=\"flex flex-col min-w-0 flex-1 min-h-0\"><div class=\"flex flex-col flex-1 min-h-0\"><div class=\"flex items-center justify-between mb-3 flex-shrink-0\" style=\"height:20px\"><h3 class=\"text-sm font-semibold\">Lifecycle</h3>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 149, "><div class=\"flex flex-col min-w-0 flex-1 min-h-0\"><div class=\"flex flex-col flex-1 min-h-0\"><div class=\"flex items-center justify-between mb-3 flex-shrink-0\" style=\"height:20px\"><h3 class=\"text-sm font-semibold\">Lifecycle</h3>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1302,17 +1642,17 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 				templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 				templ_7745c5c3_Buffer := templ.GetBuffer()
 				var templ_7745c5c3_ElementScripts []templ.ComponentScript
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 123, "<button type=\"button\" class=\"btn btn-ghost btn-sm lifecycle-refresh\" aria-label=\"Refresh lifecycle\" data-tooltip-disabled onclick=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 150, "<button type=\"button\" class=\"btn btn-ghost btn-sm lifecycle-refresh\" aria-label=\"Refresh lifecycle\" data-tooltip-disabled onclick=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var56 templ.ComponentScript = templ.ComponentScript{Call: "refreshLifecycleActivity('" + task.ID + "', '" + task.ProjectID + "')"}
-				templ_7745c5c3_ElementScripts = append(templ_7745c5c3_ElementScripts, templ_7745c5c3_Var56)
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var56.Call)
+				var templ_7745c5c3_Var81 templ.ComponentScript = templ.ComponentScript{Call: "refreshLifecycleActivity('" + task.ID + "', '" + task.ProjectID + "')"}
+				templ_7745c5c3_ElementScripts = append(templ_7745c5c3_ElementScripts, templ_7745c5c3_Var81)
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var81.Call)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 124, "\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 151, "\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1326,69 +1666,95 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 				}
 				templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 125, "><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" aria-hidden=\"true\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15\"></path></svg></button></div><style>\n                            #tab-lifecycle .lifecycle-refresh { box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; min-height:28px; padding:0; flex-shrink:0; }\n                            #tab-lifecycle .lifecycle-refresh svg { width:16px; height:16px; flex-shrink:0; }\n                            #lifecycle-activity-scroll { box-sizing:border-box; width:calc(100% + 24px); margin-inline:-12px; padding:0 16px 0 12px; }\n                            .lifecycle-entry summary { box-sizing:border-box; display:flex; align-items:center; justify-content:space-between; gap:12px; list-style:none; cursor:pointer; padding:4px 12px; width:calc(100% + 12px); margin-left:-12px; margin-right:0; border-radius:8px; }\n                            .lifecycle-entry summary::-webkit-details-marker { display:none; }\n                            .lifecycle-entry summary:hover { background:var(--ov-hover-subtle); background:color-mix(in srgb,currentColor 5%,transparent); }\n                            .lifecycle-entry summary > span:first-child { min-width:0; overflow-wrap:anywhere; }\n                            .lifecycle-subtitle { display:block; font-size:12px; opacity:.6; margin-top:4px; }\n                            .lifecycle-entry[open] .lifecycle-chevron { transform:rotate(90deg); }\n                            .lifecycle-entry-details { padding:8px 0 16px; overflow-wrap:anywhere; }\n                            .lifecycle-evidence { display:flex; flex-direction:column; align-items:flex-start; gap:8px; margin-top:8px; min-width:0; }\n                            .lifecycle-entry-details p { margin-top:8px; }\n                            .lifecycle-entry .badge { display:inline-block; vertical-align:middle; max-width:100%; min-width:0; height:1.25rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:calc(1.25rem - 2px); flex-shrink:0; }\n                        </style><div id=\"lifecycle-activity-scroll\" data-task-id=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 152, "><svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\" aria-hidden=\"true\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15\"></path></svg></button></div><style>\n                            :is(#tab-lifecycle,[id^=tab-lifecycle--]) .lifecycle-refresh { box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; min-height:28px; padding:0; flex-shrink:0; }\n                            :is(#tab-lifecycle,[id^=tab-lifecycle--]) .lifecycle-refresh svg { width:16px; height:16px; flex-shrink:0; }\n                            :is(#lifecycle-activity-scroll,[id^=lifecycle-activity-scroll--]) { box-sizing:border-box; width:calc(100% + 24px); margin-inline:-12px; padding:0 16px 0 12px; }\n                            .lifecycle-entry summary { box-sizing:border-box; display:flex; align-items:center; justify-content:space-between; gap:12px; list-style:none; cursor:pointer; padding:4px 12px; width:calc(100% + 12px); margin-left:-12px; margin-right:0; border-radius:8px; }\n                            .lifecycle-entry summary::-webkit-details-marker { display:none; }\n                            .lifecycle-entry summary:hover { background:var(--ov-hover-subtle); background:color-mix(in srgb,currentColor 5%,transparent); }\n                            .lifecycle-entry summary > span:first-child { min-width:0; overflow-wrap:anywhere; }\n                            .lifecycle-subtitle { display:block; font-size:12px; opacity:.6; margin-top:4px; }\n                            .lifecycle-entry[open] .lifecycle-chevron { transform:rotate(90deg); }\n                            .lifecycle-entry-details { padding:8px 0 16px; overflow-wrap:anywhere; }\n                            .lifecycle-evidence { display:flex; flex-direction:column; align-items:flex-start; gap:8px; margin-top:8px; min-width:0; }\n                            .lifecycle-entry-details p { margin-top:8px; }\n                            .lifecycle-entry .badge { display:inline-block; vertical-align:middle; max-width:100%; min-width:0; height:1.25rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:calc(1.25rem - 2px); flex-shrink:0; }\n                        </style><div id=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var57 string
-			templ_7745c5c3_Var57, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ID).Resolve(ctx)
+			var templ_7745c5c3_Var82 string
+			templ_7745c5c3_Var82, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "lifecycle-activity-scroll")).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 580, Col: 82}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 589, Col: 101}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var57)
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 126, "\" data-project-id=\"")
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var82)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var58 string
-			templ_7745c5c3_Var58, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ProjectID).Resolve(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 580, Col: 117}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var58)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 153, "\" data-task-id=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 127, "\" data-lifecycle-scrollport=\"true\" tabindex=\"0\" aria-label=\"Lifecycle activity\" class=\"flex-1 min-h-0 overflow-y-auto pr-1\"><div id=\"lifecycle-activity-list\" data-task-id=\"")
+			var templ_7745c5c3_Var83 string
+			templ_7745c5c3_Var83, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ID).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 589, Col: 126}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var83)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var59 string
-			templ_7745c5c3_Var59, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ID).Resolve(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 581, Col: 63}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var59)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 154, "\" data-project-id=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 128, "\" data-project-id=\"")
+			var templ_7745c5c3_Var84 string
+			templ_7745c5c3_Var84, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ProjectID).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 589, Col: 161}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var84)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var60 string
-			templ_7745c5c3_Var60, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ProjectID).Resolve(ctx)
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 581, Col: 98}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var60)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 155, "\" data-lifecycle-scrollport=\"true\" tabindex=\"0\" aria-label=\"Lifecycle activity\" class=\"flex-1 min-h-0 overflow-y-auto pr-1\"><div id=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 129, "\" class=\"space-y-2\"><p class=\"text-sm opacity-50\">Loading lifecycle activity...</p></div></div></div></div><script>\n\t\t\t\t\t(function() {\n\t\t\t\t\t\tvar pageSize = 20;\n\t\t\t\t\t\tvar states = window._taskLifecycleActivityStates = window._taskLifecycleActivityStates || {};\n\t\t\t\t\t\tvar previousHandlers = window._taskLifecycleActivityHandlers;\n\t\t\t\t\t\tif (previousHandlers && previousHandlers.cleanup) previousHandlers.cleanup();\n\n\t\t\t\t\t\tfunction stateKey(taskID, projectID) {\n\t\t\t\t\t\t\treturn String(projectID || '') + ':' + String(taskID || '');\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction getState(taskID, projectID) {\n\t\t\t\t\t\t\tvar key = stateKey(taskID, projectID);\n\t\t\t\t\t\t\tvar state = states[key];\n\t\t\t\t\t\t\tif (!state) {\n\t\t\t\t\t\t\t\tstate = {\n\t\t\t\t\t\t\t\t\ttaskID: taskID,\n\t\t\t\t\t\t\t\t\tprojectID: projectID,\n\t\t\t\t\t\t\t\t\trecords: Object.create(null),\n\t\t\t\t\t\t\t\t\torder: [],\n\t\t\t\t\t\t\t\t\tinitialized: false,\n\t\t\t\t\t\t\t\t\tolderCursor: '',\n\t\t\t\t\t\t\t\t\tolderHasMore: false,\n\t\t\t\t\t\t\t\t\tloadedOlder: false,\n\t\t\t\t\t\t\t\t\tolderLoading: false,\n\t\t\t\t\t\t\t\t\t\tolderError: '',\n\t\t\t\t\t\t\t\t\t\tnewerLoading: false,\n\t\t\t\t\t\t\t\t\t\tnewerPending: false,\n\t\t\t\t\t\t\t\t\t\tnewerRetryTimer: null,\n\t\t\t\t\t\t\t\t\t\tnewerError: '',\n\t\t\t\t\t\t\t\t\t\trefreshPending: false,\n\t\t\t\t\t\t\t\t\t\trefreshRetryTimer: null,\n\t\t\t\t\t\t\t\t\t\trefreshLoading: false,\n\t\t\t\t\t\t\t\t\t\trefreshError: '',\n\t\t\t\t\t\t\t\t\t\trefreshExecutionIDs: Object.create(null),\n\t\t\t\t\t\t\t\t\t\tgaps: [],\n\t\t\t\t\t\t\t\t\t\tgapSerial: 0,\n\t\t\t\t\t\t\t\t\t\tgapScrollIntent: false,\n\t\t\t\t\t\t\t\t\t\tinitialLoading: false,\n\t\t\t\t\t\t\t\t\t\trequestVersion: 0,\n\t\t\t\t\t\t\t\t\t\trequestSerial: 0,\n\t\t\t\t\t\t\t\t\t\trefreshRequestID: 0,\n\t\t\t\t\t\t\t\t\t\tolderRequestID: 0,\n\t\t\t\t\t\t\t\t\t\tnewerRequestID: 0,\n\t\t\t\t\t\t\t\t\t\tcontainer: null,\n\t\t\t\t\t\t\t\t\t\tscrollTop: 0,\n\t\t\t\t\t\t\t\t\t\tanchorID: '',\n\t\t\t\t\t\t\t\t\t\tanchorOffset: 0,\n\t\t\t\t\t\t\t\t\t\tsavedScrollTop: null,\n\t\t\t\t\t\t\t\t\t\tsavedAnchorID: '',\n\t\t\t\t\t\t\t\t\t\tsavedAnchorOffset: 0,\n\t\t\t\t\t\t\t\t\t\trestoreSerial: 0,\n\t\t\t\t\t\t\t\t\t\tnewerLiveTimer: null,\n\t\t\t\t\t\t\t\t\t\trefreshLiveTimer: null\n\t\t\t\t\t\t\t\t};\n\t\t\t\t\t\t\t\tstates[key] = state;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tstate.taskID = taskID;\n\t\t\t\t\t\t\tstate.projectID = projectID;\n\t\t\t\t\t\t\tif (!state.refreshExecutionIDs) state.refreshExecutionIDs = Object.create(null);\n\t\t\t\t\t\t\tif (!Array.isArray(state.gaps)) state.gaps = [];\n\t\t\t\t\t\t\tif (!state.gapSerial) state.gapSerial = 0;\n\t\t\t\t\t\t\treturn state;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction lifecycleContainer(taskID, projectID) {\n\t\t\t\t\t\t\tvar container = document.getElementById('lifecycle-activity-list');\n\t\t\t\t\t\t\tif (!container) return null;\n\t\t\t\t\t\t\tif (taskID && container.dataset.taskId !== taskID) return null;\n\t\t\t\t\t\t\tif (projectID && container.dataset.projectId !== projectID) return null;\n\t\t\t\t\t\t\treturn container;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction scrollport(container) {\n\t\t\t\t\t\t\tvar current = container;\n\t\t\t\t\t\t\twhile (current) {\n\t\t\t\t\t\t\t\tif (current.hasAttribute && current.hasAttribute('data-lifecycle-scrollport')) return current;\n\t\t\t\t\t\t\t\tcurrent = current.parentElement;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\treturn container;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction captureScroll(state, container) {\n\t\t\t\t\t\t\tvar port = scrollport(container);\n\t\t\t\t\t\t\tif (!port) return;\n\t\t\t\t\t\t\tstate.scrollTop = port.scrollTop || 0;\n\t\t\t\t\t\t\tvar bounds = port.getBoundingClientRect();\n\t\t\t\t\t\t\tvar rows = container.querySelectorAll('[data-lifecycle-execution-id]');\n\t\t\t\t\t\t\tstate.anchorID = '';\n\t\t\t\t\t\t\tstate.anchorOffset = 0;\n\t\t\t\t\t\t\tfor (var i = 0; i < rows.length; i++) {\n\t\t\t\t\t\t\t\tvar rect = rows[i].getBoundingClientRect();\n\t\t\t\t\t\t\t\tif (rect.bottom > bounds.top + 1 && rect.top < bounds.bottom + 1) {\n\t\t\t\t\t\t\t\t\tstate.anchorID = rows[i].getAttribute('data-lifecycle-execution-id') || '';\n\t\t\t\t\t\t\t\t\tstate.anchorOffset = rect.top - bounds.top;\n\t\t\t\t\t\t\t\t\tbreak;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction rememberAllScroll() {\n\t\t\t\t\t\t\tObject.keys(states).forEach(function(key) {\n\t\t\t\t\t\t\t\tvar state = states[key];\n\t\t\t\t\t\t\t\tif (!state.container || !document.documentElement || !document.documentElement.contains(state.container)) return;\n\t\t\t\t\t\t\t\tcaptureScroll(state, state.container);\n\t\t\t\t\t\t\t\tstate.savedScrollTop = state.scrollTop;\n\t\t\t\t\t\t\t\tstate.savedAnchorID = state.anchorID;\n\t\t\t\t\t\t\t\tstate.savedAnchorOffset = state.anchorOffset;\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction escapeText(value) {\n\t\t\t\t\t\t\treturn String(value == null ? '' : value)\n\t\t\t\t\t\t\t\t.replace(/&/g, '&amp;')\n\t\t\t\t\t\t\t\t.replace(/</g, '&lt;')\n\t\t\t\t\t\t\t\t.replace(/>/g, '&gt;');\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction escapeAttribute(value) {\n\t\t\t\t\t\t\treturn escapeText(value).replace(/\"/g, '&quot;').replace(/'/g, '&#39;');\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction statusBadge(status) {\n\t\t\t\t\t\t\tvar map = { completed: 'badge-success', failed: 'badge-error', skipped: 'badge-ghost', queued: 'badge-info', running: 'badge-warning', pending: 'badge-info' };\n\t\t\t\t\t\t\tvar cls = map[status] || 'badge-ghost';\n\t\t\t\t\t\t\treturn '<span class=\"badge ' + cls + ' badge-sm\">' + escapeText(status) + '</span>';\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction renderBadgeRow(label, values) {\n\t\t\t\t\t\t\tif (!Array.isArray(values) || values.length === 0) return '';\n\t\t\t\t\t\t\tvar seen = Object.create(null);\n\t\t\t\t\t\t\tvar badges = [];\n\t\t\t\t\t\t\tvalues.forEach(function(value) {\n\t\t\t\t\t\t\t\tif (!value || seen[value]) return;\n\t\t\t\t\t\t\t\tseen[value] = true;\n\t\t\t\t\t\t\t\tbadges.push('<span class=\"font-mono text-xs badge badge-outline\" title=\"' + escapeAttribute(value) + '\">' + escapeText(value) + '</span>');\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\tif (badges.length === 0) return '';\n\t\t\t\t\t\t\treturn '<div class=\"lifecycle-evidence text-sm\"><span class=\"opacity-60\">' + escapeText(label) + ':</span>' + badges.join('') + '</div>';\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction memoryLabels(memories) {\n\t\t\t\t\t\t\tif (!Array.isArray(memories)) return [];\n\t\t\t\t\t\t\treturn memories.map(function(memory) { return memory && (memory.file || memory.topic) || ''; });\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction displayTime(value) {\n\t\t\t\t\t\t\tvar date = new Date(value);\n\t\t\t\t\t\t\treturn isNaN(date.getTime()) ? String(value || '') : date.toLocaleString();\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction timestamp(value) {\n\t\t\t\t\t\t\tvar parsed = Date.parse(value || '');\n\t\t\t\t\t\t\treturn isNaN(parsed) ? 0 : parsed;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction sortRecords(state) {\n\t\t\t\t\t\t\tstate.order = Object.keys(state.records).sort(function(leftID, rightID) {\n\t\t\t\t\t\t\t\tvar left = state.records[leftID] || {};\n\t\t\t\t\t\t\t\tvar right = state.records[rightID] || {};\n\t\t\t\t\t\t\t\tvar timeDifference = timestamp(right.started_at) - timestamp(left.started_at);\n\t\t\t\t\t\t\t\tif (timeDifference !== 0) return timeDifference;\n\t\t\t\t\t\t\t\tif (String(right.id || '') === String(left.id || '')) return 0;\n\t\t\t\t\t\t\t\treturn String(left.id || '') < String(right.id || '') ? 1 : -1;\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction mergeRows(state, rows) {\n\t\t\t\t\t\t\tif (!Array.isArray(rows)) return;\n\t\t\t\t\t\t\trows.forEach(function(row) {\n\t\t\t\t\t\t\t\tif (!row || !row.id) return;\n\t\t\t\t\t\t\t\tstate.records[String(row.id)] = row;\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\tsortRecords(state);\n\t\t\t\t\t\t}\n\n                        function rowMarkup(row) {\n                            var end = timestamp(row.completed_at), start = timestamp(row.started_at);\n                            var seconds = Math.max(0, Math.floor(((end || Date.now()) - start) / 1000));\n                            var duration = start && (end || row.status === 'running') ? Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's' : '—';\n                            var phase = {before_run:'Before run', after_complete:'After completion', before_plan:'Before planning', after_plan:'After planning'}[row.when] || String(row.when || '').replaceAll('_', ' ');\n                            var details = '<p class=\"text-sm\"><span class=\"opacity-60\">Duration:</span> <span data-lifecycle-duration>' + escapeText(duration) + '</span></p>';\n                            if (row.agent_id) details += '<p class=\"text-sm\"><span class=\"opacity-60\">Agent:</span> ' + escapeText(row.agent_name || 'Unavailable agent') + '</p>';\n                            // Skill-selection summaries repeat the structured badges; retain the summary only as a fallback.\n                            var skills = renderBadgeRow('Selected skills', row.selected_skills);\n                            if (row.summary && !(row.output_contract === 'selected_skills' && skills)) details += '<p class=\"text-sm\">' + escapeText(row.summary) + '</p>';\n                            details += skills + renderBadgeRow('Selected memories', memoryLabels(row.selected_memories));\n                            if (row.error) details += '<p class=\"text-sm text-error\">' + escapeText(row.error) + '</p>';\n                            if (row.parent_execution_id) details += '<button type=\"button\" class=\"btn btn-ghost btn-sm\" data-lifecycle-thread=\"' + escapeAttribute(row.parent_execution_id) + '\">View in thread →</button>';\n                            return '<details data-lifecycle-execution-id=\"' + escapeAttribute(row.id) + '\" class=\"lifecycle-entry\"><summary><span><span class=\"text-sm font-semibold\">' + escapeText(row.skill_key || phase || 'Lifecycle activity') + '</span> ' + statusBadge(row.status || '') + '<span class=\"lifecycle-subtitle\">' + escapeText(phase) + ' · ' + escapeText(displayTime(row.started_at)) + ' · ' + escapeText(duration) + '</span></span><span class=\"lifecycle-chevron\" aria-hidden=\"true\">›</span></summary><div class=\"lifecycle-entry-details\">' + details + '</div></details>';\n                        }\n\n\t\t\t\t\t\tfunction gapMarkup(gap) {\n\t\t\t\t\t\t\tvar content = '<button type=\"button\" data-lifecycle-load-gap=\"' + escapeAttribute(gap.id) + '\" class=\"btn btn-ghost btn-sm\">Load missed lifecycle activity</button>';\n\t\t\t\t\t\t\tif (gap.loading) content = '<span class=\"text-xs opacity-50\">Loading missed lifecycle activity...</span>';\n\t\t\t\t\t\t\tif (gap.error) content = '<span class=\"text-xs text-error\">' + escapeText(gap.error) + ' <button type=\"button\" data-lifecycle-retry-gap=\"' + escapeAttribute(gap.id) + '\" class=\"btn btn-ghost btn-xs\">Retry</button></span>';\n\t\t\t\t\t\t\treturn '<div data-lifecycle-gap=\"' + escapeAttribute(gap.id) + '\" class=\"text-center py-2\">' + content + '</div>';\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction renderState(state, container, preservePosition) {\n                            var refreshButton = container.closest(\"#tab-lifecycle\").querySelector(\".lifecycle-refresh\");\n                            if (refreshButton) { refreshButton.disabled = state.refreshLoading || state.initialLoading; refreshButton.setAttribute(\"aria-busy\", String(refreshButton.disabled)); }\n\t\t\t\t\t\t\tvar previousContainer = state.container;\n\t\t\t\t\t\t\tif (preservePosition && previousContainer === container) captureScroll(state, container);\n\t\t\t\t\t\t\tvar anchorID = state.anchorID;\n\t\t\t\t\t\t\tvar anchorOffset = state.anchorOffset;\n\t\t\t\t\t\t\tvar savedScrollTop = state.scrollTop;\n\t\t\t\t\t\t\tif (preservePosition && previousContainer !== container && state.savedAnchorID) {\n\t\t\t\t\t\t\t\tanchorID = state.savedAnchorID;\n\t\t\t\t\t\t\t\tanchorOffset = state.savedAnchorOffset;\n\t\t\t\t\t\t\t\tsavedScrollTop = state.savedScrollTop == null ? 0 : state.savedScrollTop;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tstate.container = container;\n\t\t\t\t\t\t\tvar html = '';\n\t\t\t\t\t\t\tif (state.order.length === 0) {\n\t\t\t\t\t\t\t\tif (state.initialLoading) {\n\t\t\t\t\t\t\t\t\thtml = '<p data-lifecycle-loading class=\"text-sm opacity-50\">Loading lifecycle activity...</p>';\n\t\t\t\t\t\t\t\t\t\t\t\t} else if (state.refreshLoading) {\n\t\t\t\t\t\t\t\t\t\t\t\t\thtml = '<p data-lifecycle-refresh-loading class=\"text-sm opacity-50\">Refreshing lifecycle activity...</p>';\n\t\t\t\t\t\t\t\t\t\t\t\t} else if (state.refreshError) {\t\t\t\t\t\t\t\t\thtml = '<p data-lifecycle-error class=\"text-sm text-error\">' + escapeText(state.refreshError) + ' <button type=\"button\" data-lifecycle-retry=\"refresh\" class=\"btn btn-ghost btn-xs\">Retry</button></p>';\n\t\t\t\t\t\t\t\t} else if (state.initialized) {\n\t\t\t\t\t\t\t\t\thtml = '<p data-lifecycle-empty class=\"text-sm opacity-50\">No lifecycle activity recorded yet.</p>';\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t} else {\n                                    state.order.forEach(function(id) {\n\t\t\t\t\t\t\t\t\t\tstate.gaps.forEach(function(gap) {\n\t\t\t\t\t\t\t\t\t\t\tif (gap.boundaryID === id) html += gapMarkup(gap);\n\t\t\t\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\t\t\t\thtml += rowMarkup(state.records[id]);\n\t\t\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\t\t\tif (state.olderLoading) {\n\t\t\t\t\t\t\t\t\t\thtml += '<p data-lifecycle-loading-older class=\"text-xs opacity-50 text-center py-2\">Loading older lifecycle activity...</p>';\n\t\t\t\t\t\t\t\t\t} else if (state.olderError) {\n\t\t\t\t\t\t\t\t\thtml += '<p data-lifecycle-older-error class=\"text-xs text-error text-center py-2\">' + escapeText(state.olderError) + ' <button type=\"button\" data-lifecycle-retry=\"older\" class=\"btn btn-ghost btn-xs\">Retry</button></p>';\n\t\t\t\t\t\t\t\t} else if (state.olderHasMore) {\n\t\t\t\t\t\t\t\t\thtml += '<p class=\"text-center py-2\"><button type=\"button\" data-lifecycle-load-older class=\"btn btn-ghost btn-sm\">Load older lifecycle activity</button></p>';\n\t\t\t\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\t\t\t\thtml += '<p data-lifecycle-no-more class=\"text-xs opacity-40 text-center py-2\">No more lifecycle activity.</p>';\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\tif (state.refreshLoading) html += '<p data-lifecycle-refresh-loading class=\"text-xs opacity-50\">Refreshing lifecycle activity...</p>';\n\t\t\t\t\t\t\t\t\tif (state.refreshError) html += '<p data-lifecycle-refresh-error class=\"text-xs text-error\">' + escapeText(state.refreshError) + ' <button type=\"button\" data-lifecycle-retry=\"refresh\" class=\"btn btn-ghost btn-xs\">Retry</button></p>';\n\t\t\t\t\t\t\t\t\tif (state.newerLoading) html += '<p data-lifecycle-loading-newer class=\"text-xs opacity-50 text-center py-2\">Checking for new lifecycle activity...</p>';\t\t\t\t\t\t\t\tif (state.newerError) html += '<p data-lifecycle-newer-error class=\"text-xs text-error text-center py-2\">' + escapeText(state.newerError) + ' <button type=\"button\" data-lifecycle-retry=\"newer\" class=\"btn btn-ghost btn-xs\">Retry</button></p>';\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar expanded = Array.from(container.querySelectorAll('details[open][data-lifecycle-execution-id]')).map(function(el) { return el.dataset.lifecycleExecutionId; });\n                            container.innerHTML = html;\n                            container.querySelectorAll('details[data-lifecycle-execution-id]').forEach(function(el) { el.open = expanded.includes(el.dataset.lifecycleExecutionId); });\n\t\t\t\t\t\t\tvar renderID = ++state.restoreSerial;\n\t\t\t\t\t\t\tif (!preservePosition) return;\n\t\t\t\t\t\t\tvar apply = function() {\n\t\t\t\t\t\t\t\tif (state.container !== container || state.restoreSerial !== renderID) return;\n\t\t\t\t\t\t\t\tvar port = scrollport(container);\n\t\t\t\t\t\t\t\tvar row = anchorID && container.querySelector('[data-lifecycle-execution-id=\"' + escapeAttribute(anchorID) + '\"]');\n\t\t\t\t\t\t\t\tstate.restoring = true;\n\t\t\t\t\t\t\t\tif (row) {\n\t\t\t\t\t\t\t\t\tvar portRect = port.getBoundingClientRect();\n\t\t\t\t\t\t\t\t\tvar rowRect = row.getBoundingClientRect();\n\t\t\t\t\t\t\t\t\tport.scrollTop += (rowRect.top - portRect.top) - anchorOffset;\n\t\t\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\t\t\tport.scrollTop = savedScrollTop || 0;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tsetTimeout(function() {\n\t\t\t\t\t\t\t\t\tif (state.container === container && state.restoreSerial === renderID) state.restoring = false;\n\t\t\t\t\t\t\t\t}, 0);\n\t\t\t\t\t\t\t};\n\t\t\t\t\t\t\tapply();\n\t\t\t\t\t\t\tif (window.requestAnimationFrame) window.requestAnimationFrame(apply); else setTimeout(apply, 0);\n\t\t\t\t\t\t\tif (previousContainer !== container) {\n\t\t\t\t\t\t\t\tstate.savedScrollTop = null;\n\t\t\t\t\t\t\t\tstate.savedAnchorID = '';\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction normalizePage(payload) {\n\t\t\t\t\t\t\tif (Array.isArray(payload)) return { items: payload, hasMore: false, nextCursor: '' };\n\t\t\t\t\t\t\tif (!payload || !Array.isArray(payload.items)) throw new Error('invalid lifecycle page response');\n\t\t\t\t\t\t\treturn {\n\t\t\t\t\t\t\t\titems: payload.items,\n\t\t\t\t\t\t\t\thasMore: payload.has_more === true && !!payload.next_cursor,\n\t\t\t\t\t\t\t\tnextCursor: String(payload.next_cursor || '')\n\t\t\t\t\t\t\t};\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction fetchPage(taskID, projectID, direction, cursor) {\n\t\t\t\t\t\t\tvar params = ['project_id=' + encodeURIComponent(projectID || ''), 'limit=' + pageSize];\n\t\t\t\t\t\t\tif (cursor) params.push((direction === 'older' ? 'before=' : 'after=') + encodeURIComponent(cursor));\n\t\t\t\t\t\t\treturn fetch('/api/tasks/' + encodeURIComponent(taskID) + '/lifecycle-executions?' + params.join('&'), { headers: { 'Accept': 'application/json' } }).then(function(response) {\n\t\t\t\t\t\t\t\tif (!response.ok) throw new Error('failed to load lifecycle executions');\n\t\t\t\t\t\t\t\treturn response.json();\n\t\t\t\t\t\t\t}).then(normalizePage);\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction fetchExecution(taskID, projectID, executionID) {\n\t\t\t\t\t\t\tvar url = '/api/tasks/' + encodeURIComponent(taskID) + '/lifecycle-executions/' + encodeURIComponent(executionID) + '?project_id=' + encodeURIComponent(projectID || '');\n\t\t\t\t\t\t\treturn fetch(url, { headers: { 'Accept': 'application/json' } }).then(function(response) {\n\t\t\t\t\t\t\t\tif (!response.ok) throw new Error('failed to refresh lifecycle execution');\n\t\t\t\t\t\t\t\treturn response.json();\n\t\t\t\t\t\t\t}).then(function(row) {\n\t\t\t\t\t\t\t\tif (!row || String(row.id || '') !== String(executionID)) throw new Error('invalid lifecycle execution response');\n\t\t\t\t\t\t\t\treturn row;\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction markExecutionForRefresh(state, executionID) {\n\t\t\t\t\t\t\texecutionID = String(executionID || '');\n\t\t\t\t\t\t\tif (executionID && state.records[executionID]) state.refreshExecutionIDs[executionID] = true;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction markRetainedNonterminalExecutions(state) {\n\t\t\t\t\t\t\tstate.order.forEach(function(executionID) {\n\t\t\t\t\t\t\t\tvar row = state.records[executionID] || {};\n\t\t\t\t\t\t\t\tif (row.status === 'pending' || row.status === 'queued' || row.status === 'running') state.refreshExecutionIDs[executionID] = true;\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction addLifecycleGap(state, cursor, boundaryID) {\n\t\t\t\t\t\t\tcursor = String(cursor || '');\n\t\t\t\t\t\t\tboundaryID = String(boundaryID || '');\n\t\t\t\t\t\t\tif (!cursor || !boundaryID) return;\n\t\t\t\t\t\t\tvar duplicate = state.gaps.some(function(gap) { return gap.cursor === cursor || gap.boundaryID === boundaryID; });\n\t\t\t\t\t\t\tif (duplicate) return;\n\t\t\t\t\t\t\tstate.gaps.push({\n\t\t\t\t\t\t\t\tid: String(++state.gapSerial),\n\t\t\t\t\t\t\t\tcursor: cursor,\n\t\t\t\t\t\t\t\tboundaryID: boundaryID,\n\t\t\t\t\t\t\t\tloading: false,\n\t\t\t\t\t\t\t\terror: '',\n\t\t\t\t\t\t\t\trequestID: 0\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction removeLifecycleGap(state, gap) {\n\t\t\t\t\t\t\tstate.gaps = state.gaps.filter(function(candidate) { return candidate !== gap; });\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction findLifecycleGap(state, gapID) {\n\t\t\t\t\t\t\tfor (var i = 0; i < state.gaps.length; i++) {\n\t\t\t\t\t\t\t\tif (state.gaps[i].id === String(gapID || '')) return state.gaps[i];\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\treturn null;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction reconcileRefreshGap(state, previousNewestID, latestPage) {\n\t\t\t\t\t\t\tif (!previousNewestID || !latestPage.hasMore) return;\n\t\t\t\t\t\t\tvar latestContainsPrevious = latestPage.items.some(function(row) {\n\t\t\t\t\t\t\t\treturn row && String(row.id || '') === String(previousNewestID);\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\tif (!latestContainsPrevious) addLifecycleGap(state, previousNewestID, previousNewestID);\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction gapRequestIsCurrent(state, container, version, gap, requestID) {\n\t\t\t\t\t\t\treturn requestIsCurrent(state, container, version, requestID, 'gap') && gap.requestID === requestID && findLifecycleGap(state, gap.id) === gap;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction loadLifecycleGap(taskID, projectID, gapID) {\n\t\t\t\t\t\t\tvar container = lifecycleContainer(taskID, projectID);\n\t\t\t\t\t\t\tif (!container) return Promise.resolve();\n\t\t\t\t\t\t\tprojectID = projectID || container.dataset.projectId || '';\n\t\t\t\t\t\t\tvar state = getState(taskID, projectID);\n\t\t\t\t\t\t\tvar gap = findLifecycleGap(state, gapID);\n\t\t\t\t\t\t\tif (!gap || hasActiveLifecycleRequest(state)) return Promise.resolve();\n\t\t\t\t\t\t\tvar knownIDs = Object.create(null);\n\t\t\t\t\t\t\tstate.order.forEach(function(id) { knownIDs[id] = true; });\n\t\t\t\t\t\t\tvar version = state.requestVersion;\n\t\t\t\t\t\t\tvar requestID = ++state.requestSerial;\n\t\t\t\t\t\t\tgap.requestID = requestID;\n\t\t\t\t\t\t\tgap.loading = true;\n\t\t\t\t\t\t\tgap.error = '';\n\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\treturn fetchPage(taskID, projectID, 'newer', gap.cursor).then(function(page) {\n\t\t\t\t\t\t\t\tif (!gapRequestIsCurrent(state, container, version, gap, requestID)) return;\n\t\t\t\t\t\t\t\tvar rows = [];\n\t\t\t\t\t\t\t\tvar reachedKnownRow = false;\n\t\t\t\t\t\t\t\tfor (var i = 0; i < page.items.length; i++) {\n\t\t\t\t\t\t\t\t\tvar row = page.items[i];\n\t\t\t\t\t\t\t\t\tif (!row || !row.id) continue;\n\t\t\t\t\t\t\t\t\tif (knownIDs[String(row.id)]) {\n\t\t\t\t\t\t\t\t\t\treachedKnownRow = true;\n\t\t\t\t\t\t\t\t\t\tbreak;\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\trows.push(row);\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tmergeRows(state, rows);\n\t\t\t\t\t\t\t\tgap.loading = false;\n\t\t\t\t\t\t\t\tgap.requestID = 0;\n\t\t\t\t\t\t\t\tif (reachedKnownRow || !page.hasMore || rows.length === 0) {\n\t\t\t\t\t\t\t\t\tremoveLifecycleGap(state, gap);\n\t\t\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\t\t\tgap.cursor = page.nextCursor;\n\t\t\t\t\t\t\t\t\tgap.boundaryID = String(rows[rows.length - 1].id);\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\t\tschedulePendingRefresh(state, taskID, projectID);\n\t\t\t\t\t\t\t\tschedulePendingNewer(state, taskID, projectID);\n\t\t\t\t\t\t\t}).catch(function(error) {\n\t\t\t\t\t\t\t\tif (!gapRequestIsCurrent(state, container, version, gap, requestID)) return;\n\t\t\t\t\t\t\t\tgap.loading = false;\n\t\t\t\t\t\t\t\tgap.requestID = 0;\n\t\t\t\t\t\t\t\tgap.error = error && error.message || 'Unable to load missed lifecycle activity';\n\t\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\t\tschedulePendingRefresh(state, taskID, projectID);\n\t\t\t\t\t\t\t\tschedulePendingNewer(state, taskID, projectID);\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction fetchRetainedExecutions(state, taskID, projectID, page, gapRows) {\n\t\t\t\t\t\t\tgapRows = Array.isArray(gapRows) ? gapRows : [];\n\t\t\t\t\t\t\tvar pageIDs = Object.create(null);\n\t\t\t\t\t\t\tpage.items.concat(gapRows).forEach(function(row) {\n\t\t\t\t\t\t\t\tif (row && row.id) pageIDs[String(row.id)] = true;\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\tvar executionIDs = Object.keys(state.refreshExecutionIDs).filter(function(executionID) {\n\t\t\t\t\t\t\t\treturn !pageIDs[executionID];\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\treturn Promise.all(executionIDs.map(function(executionID) {\n\t\t\t\t\t\t\t\treturn fetchExecution(taskID, projectID, executionID);\n\t\t\t\t\t\t\t})).then(function(rows) {\n\t\t\t\t\t\t\t\treturn { page: page, gapRows: gapRows, pageIDs: pageIDs, executionIDs: executionIDs, rows: rows };\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction requestIsCurrent(state, container, version, requestID, direction) {\n\t\t\t\t\t\t\tif (state.requestVersion !== version || state.container !== container) return false;\n\t\t\t\t\t\t\tif (!document.documentElement || !document.documentElement.contains(container)) return false;\n\t\t\t\t\t\t\tif (direction === 'refresh') return state.refreshRequestID === requestID;\n\t\t\t\t\t\t\tif (direction === 'older') return state.olderRequestID === requestID;\n\t\t\t\t\t\t\tif (direction === 'gap') return true;\n\t\t\t\t\t\t\treturn state.newerRequestID === requestID;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction hasActiveLifecycleRequest(state) {\n\t\t\t\t\t\t\tvar gapLoading = state.gaps.some(function(gap) { return gap.loading; });\n\t\t\t\t\t\t\treturn state.refreshLoading || state.olderLoading || state.newerLoading || gapLoading;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction schedulePendingNewer(state, taskID, projectID) {\n\t\t\t\t\t\t\tif (!state.newerPending || hasActiveLifecycleRequest(state) || state.refreshPending || state.refreshLiveTimer || state.refreshRetryTimer || state.newerRetryTimer || state.newerLiveTimer) return;\n\t\t\t\t\t\t\tstate.newerPending = false;\n\t\t\t\t\t\t\tstate.newerRetryTimer = setTimeout(function() {\n\t\t\t\t\t\t\t\tstate.newerRetryTimer = null;\n\t\t\t\t\t\t\t\tloadNewer(taskID, projectID, 0, true);\n\t\t\t\t\t\t\t}, 0);\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction schedulePendingRefresh(state, taskID, projectID) {\n\t\t\t\t\t\t\tif (!state.refreshPending || hasActiveLifecycleRequest(state) || state.refreshRetryTimer || state.refreshLiveTimer) return;\n\t\t\t\t\t\t\tstate.refreshRetryTimer = setTimeout(function() {\n\t\t\t\t\t\t\t\tstate.refreshRetryTimer = null;\n\t\t\t\t\t\t\t\tif (hasActiveLifecycleRequest(state)) {\n\t\t\t\t\t\t\t\t\tstate.refreshPending = true;\n\t\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\trefreshLifecycleActivity(taskID, projectID, true);\n\t\t\t\t\t\t\t}, 0);\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction refreshLifecycleActivity(taskID, projectID, fromPending) {\n\t\t\t\t\t\t\tvar inspector = document.getElementById('task-details-panel');\n\t\t\t\t\t\t\tvar lifecyclePanel = document.getElementById('tab-lifecycle');\n\t\t\t\t\t\t\tif ((inspector && inspector.hidden) || (lifecyclePanel && lifecyclePanel.classList.contains('hidden'))) return;\n\t\t\t\t\t\t\tvar container = lifecycleContainer(taskID, projectID);\n\t\t\t\t\t\t\tif (!container) return Promise.resolve();\n\t\t\t\t\t\t\tprojectID = projectID || container.dataset.projectId || '';\n\t\t\t\t\t\t\tvar state = getState(taskID, projectID);\n\t\t\t\t\t\t\tvar previousNewestID = state.initialized && state.order.length > 0 ? state.order[0] : '';\n\t\t\t\t\t\t\tmarkRetainedNonterminalExecutions(state);\n\t\t\t\t\t\t\tif (fromPending && hasActiveLifecycleRequest(state)) {\n\t\t\t\t\t\t\t\tstate.refreshPending = true;\n\t\t\t\t\t\t\t\treturn Promise.resolve();\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (state.refreshLiveTimer) {\n\t\t\t\t\t\t\t\tclearTimeout(state.refreshLiveTimer);\n\t\t\t\t\t\t\t\tstate.refreshLiveTimer = null;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (state.refreshRetryTimer) {\n\t\t\t\t\t\t\t\tclearTimeout(state.refreshRetryTimer);\n\t\t\t\t\t\t\t\tstate.refreshRetryTimer = null;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (state.newerLiveTimer) {\n\t\t\t\t\t\t\t\tclearTimeout(state.newerLiveTimer);\n\t\t\t\t\t\t\t\tstate.newerLiveTimer = null;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (state.newerRetryTimer) {\n\t\t\t\t\t\t\t\tclearTimeout(state.newerRetryTimer);\n\t\t\t\t\t\t\t\tstate.newerRetryTimer = null;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tstate.refreshPending = false;\n\t\t\t\t\t\t\tstate.gapScrollIntent = false;\n\t\t\t\t\t\t\tstate.gaps.forEach(function(gap) {\n\t\t\t\t\t\t\t\tgap.loading = false;\n\t\t\t\t\t\t\t\tgap.requestID = 0;\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\tvar version = ++state.requestVersion;\n\t\t\t\t\t\t\tvar requestID = ++state.requestSerial;\n\t\t\t\t\t\t\tstate.refreshRequestID = requestID;\n\t\t\t\t\t\t\tstate.olderRequestID = 0;\n\t\t\t\t\t\t\tstate.newerRequestID = 0;\n\t\t\t\t\t\t\tstate.olderLoading = false;\n\t\t\t\t\t\t\tstate.newerLoading = false;\n\t\t\t\t\t\t\tstate.olderError = '';\n\t\t\t\t\t\t\tstate.newerError = '';\n\t\t\t\t\t\t\tstate.refreshLoading = true;\n\t\t\t\t\t\t\tstate.refreshError = '';\n\t\t\t\t\t\t\tstate.initialLoading = !state.initialized && state.order.length === 0;\n\t\t\t\t\t\t\trenderState(state, container, state.order.length > 0);\n\t\t\t\t\t\t\treturn fetchPage(taskID, projectID, 'initial', '').then(function(page) {\n\t\t\t\t\t\t\t\tif (!requestIsCurrent(state, container, version, requestID, 'refresh')) return null;\n\t\t\t\t\t\t\t\treconcileRefreshGap(state, previousNewestID, page);\n\t\t\t\t\t\t\t\treturn fetchRetainedExecutions(state, taskID, projectID, page, []);\n\t\t\t\t\t\t\t}).then(function(result) {\n\t\t\t\t\t\t\t\tif (!result || !requestIsCurrent(state, container, version, requestID, 'refresh')) return;\n\t\t\t\t\t\t\t\tvar page = result.page;\n\t\t\t\t\t\t\t\tvar firstLoad = !state.initialized;\n\t\t\t\t\t\t\t\tvar wasEmpty = state.order.length === 0;\n\t\t\t\t\t\t\t\tif (page.items.length === 0) {\n\t\t\t\t\t\t\t\t\tstate.records = Object.create(null);\n\t\t\t\t\t\t\t\t\tstate.order = [];\n\t\t\t\t\t\t\t\t\tstate.gaps = [];\n\t\t\t\t\t\t\t\t\tstate.loadedOlder = false;\n\t\t\t\t\t\t\t\t\tstate.olderCursor = '';\n\t\t\t\t\t\t\t\t\tstate.olderHasMore = false;\n\t\t\t\t\t\t\t\t} else if (firstLoad || wasEmpty) {\n\t\t\t\t\t\t\t\t\tstate.records = Object.create(null);\n\t\t\t\t\t\t\t\t\tstate.order = [];\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tmergeRows(state, page.items);\n\t\t\t\t\t\t\t\tmergeRows(state, result.gapRows);\n\t\t\t\t\t\t\t\tmergeRows(state, result.rows);\n\t\t\t\t\t\t\t\tObject.keys(result.pageIDs).forEach(function(executionID) { delete state.refreshExecutionIDs[executionID]; });\n\t\t\t\t\t\t\t\tresult.executionIDs.forEach(function(executionID) { delete state.refreshExecutionIDs[executionID]; });\n\t\t\t\t\t\t\t\tif (Object.keys(state.refreshExecutionIDs).length > 0) state.refreshPending = true;\n\t\t\t\t\t\t\t\tif (firstLoad || wasEmpty) {\n\t\t\t\t\t\t\t\t\tstate.olderCursor = page.nextCursor || '';\n\t\t\t\t\t\t\t\t\tstate.olderHasMore = page.hasMore;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tstate.initialized = true;\n\t\t\t\t\t\t\t\tstate.initialLoading = false;\n\t\t\t\t\t\t\t\tstate.refreshLoading = false;\n\t\t\t\t\t\t\t\tstate.refreshError = '';\n\t\t\t\t\t\t\t\tstate.newerError = '';\n\t\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\t\tschedulePendingRefresh(state, taskID, projectID);\n\t\t\t\t\t\t\t\tschedulePendingNewer(state, taskID, projectID);\n\t\t\t\t\t\t\t}).catch(function(error) {\n\t\t\t\t\t\t\t\tif (!requestIsCurrent(state, container, version, requestID, 'refresh')) return;\n\t\t\t\t\t\t\t\tstate.initialLoading = false;\n\t\t\t\t\t\t\t\tstate.refreshLoading = false;\n\t\t\t\t\t\t\t\tstate.refreshError = error && error.message || 'Unable to load lifecycle activity';\n\t\t\t\t\t\t\t\trenderState(state, container, state.order.length > 0);\n\t\t\t\t\t\t\t\tschedulePendingRefresh(state, taskID, projectID);\n\t\t\t\t\t\t\t\tschedulePendingNewer(state, taskID, projectID);\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction loadOlder(taskID, projectID) {\n\t\t\t\t\t\t\tvar inspector = document.getElementById('task-details-panel');\n\t\t\t\t\t\t\tvar lifecyclePanel = document.getElementById('tab-lifecycle');\n\t\t\t\t\t\t\tif ((inspector && inspector.hidden) || (lifecyclePanel && lifecyclePanel.classList.contains('hidden'))) return;\n\t\t\t\t\t\t\tvar container = lifecycleContainer(taskID, projectID);\n\t\t\t\t\t\t\tif (!container) return Promise.resolve();\n\t\t\t\t\t\t\tprojectID = projectID || container.dataset.projectId || '';\n\t\t\t\t\t\t\tvar state = getState(taskID, projectID);\n\t\t\t\t\t\t\tif (!state.initialized || !state.olderHasMore || hasActiveLifecycleRequest(state)) return Promise.resolve();\n\t\t\t\t\t\t\tvar cursor = state.olderCursor;\n\t\t\t\t\t\t\tif (!cursor) {\n\t\t\t\t\t\t\t\tstate.olderHasMore = false;\n\t\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\t\treturn Promise.resolve();\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar version = state.requestVersion;\n\t\t\t\t\t\t\tvar requestID = ++state.requestSerial;\n\t\t\t\t\t\t\tstate.olderRequestID = requestID;\n\t\t\t\t\t\t\tstate.olderLoading = true;\n\t\t\t\t\t\t\tstate.olderError = '';\n\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\treturn fetchPage(taskID, projectID, 'older', cursor).then(function(page) {\n\t\t\t\t\t\t\t\tif (!requestIsCurrent(state, container, version, requestID, 'older')) return;\n\t\t\t\t\t\t\t\tmergeRows(state, page.items);\n\t\t\t\t\t\t\t\tstate.loadedOlder = true;\n\t\t\t\t\t\t\t\tstate.olderCursor = page.nextCursor || '';\n\t\t\t\t\t\t\t\tstate.olderHasMore = page.hasMore && page.items.length > 0;\n\t\t\t\t\t\t\t\tstate.olderLoading = false;\n\t\t\t\t\t\t\t\tstate.olderError = '';\n\t\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\t\tschedulePendingRefresh(state, taskID, projectID);\n\t\t\t\t\t\t\t\tschedulePendingNewer(state, taskID, projectID);\n\t\t\t\t\t\t\t}).catch(function(error) {\n\t\t\t\t\t\t\t\tif (!requestIsCurrent(state, container, version, requestID, 'older')) return;\n\t\t\t\t\t\t\t\tstate.olderLoading = false;\n\t\t\t\t\t\t\t\tstate.olderError = error && error.message || 'Unable to load older lifecycle activity';\n\t\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\t\tschedulePendingRefresh(state, taskID, projectID);\n\t\t\t\t\t\t\t\tschedulePendingNewer(state, taskID, projectID);\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction loadNewer(taskID, projectID, catchupCount, fromPending) {\n\t\t\t\t\t\t\tvar inspector = document.getElementById('task-details-panel');\n\t\t\t\t\t\t\tvar lifecyclePanel = document.getElementById('tab-lifecycle');\n\t\t\t\t\t\t\tif ((inspector && inspector.hidden) || (lifecyclePanel && lifecyclePanel.classList.contains('hidden'))) return;\n\t\t\t\t\t\t\tvar container = lifecycleContainer(taskID, projectID);\n\t\t\t\t\t\t\tif (!container) return Promise.resolve();\n\t\t\t\t\t\t\tprojectID = projectID || container.dataset.projectId || '';\n\t\t\t\t\t\t\tvar state = getState(taskID, projectID);\n\t\t\t\t\t\t\tif (state.newerLoading) {\n\t\t\t\t\t\t\t\tstate.newerPending = true;\n\t\t\t\t\t\t\t\treturn Promise.resolve();\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (state.gaps.some(function(gap) { return gap.loading; })) {\n\t\t\t\t\t\t\t\tstate.newerPending = true;\n\t\t\t\t\t\t\t\treturn Promise.resolve();\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (state.refreshPending || state.refreshLoading || state.refreshLiveTimer || state.refreshRetryTimer) return Promise.resolve();\n\t\t\t\t\t\t\tif (state.olderLoading) {\n\t\t\t\t\t\t\t\tstate.newerPending = true;\n\t\t\t\t\t\t\t\treturn Promise.resolve();\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (!state.initialized) {\n\t\t\t\t\t\t\t\tif (!fromPending) state.newerPending = true;\n\t\t\t\t\t\t\t\treturn refreshLifecycleActivity(taskID, projectID);\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar newest = state.order.length > 0 && state.records[state.order[0]];\n\t\t\t\t\t\t\tif (!newest || !newest.id) {\n\t\t\t\t\t\t\t\tif (!fromPending) state.newerPending = true;\n\t\t\t\t\t\t\t\treturn refreshLifecycleActivity(taskID, projectID);\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar version = state.requestVersion;\n\t\t\t\t\t\t\tvar requestID = ++state.requestSerial;\n\t\t\t\t\t\t\tstate.newerRequestID = requestID;\n\t\t\t\t\t\t\tstate.newerLoading = true;\n\t\t\t\t\t\t\tstate.newerError = '';\n\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\treturn fetchPage(taskID, projectID, 'newer', newest.id).then(function(page) {\n\t\t\t\t\t\t\t\tif (!requestIsCurrent(state, container, version, requestID, 'newer')) return;\n\t\t\t\t\t\t\t\tmergeRows(state, page.items);\n\t\t\t\t\t\t\t\tif (page.hasMore && page.items.length > 0) {\n\t\t\t\t\t\t\t\t\taddLifecycleGap(state, page.nextCursor, String(page.items[page.items.length - 1].id || ''));\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tstate.newerLoading = false;\n\t\t\t\t\t\t\t\tstate.newerError = '';\n\t\t\t\t\t\t\t\tstate.refreshError = '';\n\t\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\t\tschedulePendingRefresh(state, taskID, projectID);\n\t\t\t\t\t\t\t\tschedulePendingNewer(state, taskID, projectID);\n\t\t\t\t\t\t\t}).catch(function(error) {\n\t\t\t\t\t\t\t\tif (!requestIsCurrent(state, container, version, requestID, 'newer')) return;\n\t\t\t\t\t\t\t\tstate.newerLoading = false;\n\t\t\t\t\t\t\t\tstate.newerError = error && error.message || 'Unable to check for new lifecycle activity';\n\t\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\t\tschedulePendingRefresh(state, taskID, projectID);\n\t\t\t\t\t\t\t\tschedulePendingNewer(state, taskID, projectID);\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\t\t\t\t\t\tfunction scheduleLiveRefresh(taskID, projectID, mode) {\n\t\t\t\t\t\t\tvar inspector = document.getElementById('task-details-panel');\n\t\t\t\t\t\t\tvar lifecyclePanel = document.getElementById('tab-lifecycle');\n\t\t\t\t\t\t\tif ((inspector && inspector.hidden) || (lifecyclePanel && lifecyclePanel.classList.contains('hidden'))) return;\n\t\t\t\t\t\t\tvar state = getState(taskID, projectID);\n\t\t\t\t\t\t\tif (mode === 'newer') {\n\t\t\t\t\t\t\t\tif (state.refreshPending || state.refreshLiveTimer || state.refreshRetryTimer) return;\n\t\t\t\t\t\t\t\tif (hasActiveLifecycleRequest(state)) {\n\t\t\t\t\t\t\t\t\tstate.newerPending = true;\n\t\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tif (state.newerLiveTimer) return;\n\t\t\t\t\t\t\t\tstate.newerLiveTimer = setTimeout(function() {\n\t\t\t\t\t\t\t\t\tstate.newerLiveTimer = null;\n\t\t\t\t\t\t\t\t\tif (state.refreshPending || state.refreshLiveTimer || state.refreshRetryTimer || hasActiveLifecycleRequest(state)) {\n\t\t\t\t\t\t\t\t\t\tif (!state.refreshPending && !state.refreshLiveTimer && !state.refreshRetryTimer) state.newerPending = true;\n\t\t\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\tloadNewer(taskID, projectID, 0);\n\t\t\t\t\t\t\t\t}, 150);\n\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\tstate.refreshPending = true;\n\t\t\t\t\t\t\tif (state.newerLiveTimer) {\n\t\t\t\t\t\t\t\tclearTimeout(state.newerLiveTimer);\n\t\t\t\t\t\t\t\tstate.newerLiveTimer = null;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (state.newerRetryTimer) {\n\t\t\t\t\t\t\t\tclearTimeout(state.newerRetryTimer);\n\t\t\t\t\t\t\t\tstate.newerRetryTimer = null;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tstate.newerPending = false;\n\t\t\t\t\t\t\tif (hasActiveLifecycleRequest(state) || state.refreshLiveTimer || state.refreshRetryTimer) return;\n\t\t\t\t\t\t\tstate.refreshLiveTimer = setTimeout(function() {\n\t\t\t\t\t\t\t\tstate.refreshLiveTimer = null;\n\t\t\t\t\t\t\t\tif (hasActiveLifecycleRequest(state)) {\n\t\t\t\t\t\t\t\t\tstate.refreshPending = true;\n\t\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\trefreshLifecycleActivity(taskID, projectID, true);\n\t\t\t\t\t\t\t}, 150);\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction handleGapScrollIntent(event) {\n\t\t\t\t\t\t\tvar port = document.getElementById('lifecycle-activity-scroll');\n\t\t\t\t\t\t\tif (!port || !(event.target === port || port.contains(event.target))) return;\n\t\t\t\t\t\t\tif (event.type === 'keydown') {\n\t\t\t\t\t\t\t\tvar key = event.key || '';\n\t\t\t\t\t\t\t\tif (key !== 'ArrowDown' && key !== 'PageDown' && key !== 'End' && key !== ' ') return;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar container = document.getElementById('lifecycle-activity-list');\n\t\t\t\t\t\t\tif (!container) return;\n\t\t\t\t\t\t\tgetState(container.dataset.taskId, container.dataset.projectId || '').gapScrollIntent = true;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction handleScroll() {\n\t\t\t\t\t\t\tvar container = document.getElementById('lifecycle-activity-list');\n\t\t\t\t\t\t\tvar panel = document.getElementById('tab-lifecycle');\n\t\t\t\t\t\t\tif (!container || (panel && panel.classList.contains('hidden'))) return;\n\t\t\t\t\t\t\tvar state = getState(container.dataset.taskId, container.dataset.projectId || '');\n\t\t\t\t\t\t\tif (!state.initialized || state.restoring || state.olderLoading || (state.gaps.length === 0 && !state.olderHasMore)) return;\n\t\t\t\t\t\t\tcaptureScroll(state, container);\n\t\t\t\t\t\t\tvar port = scrollport(container);\n\t\t\t\t\t\t\tif (state.gaps.length > 0 && state.gapScrollIntent) {\n\t\t\t\t\t\t\t\tvar bounds = port.getBoundingClientRect();\n\t\t\t\t\t\t\t\tvar markers = container.querySelectorAll('[data-lifecycle-gap]');\n\t\t\t\t\t\t\t\tfor (var i = 0; i < markers.length; i++) {\n\t\t\t\t\t\t\t\t\tvar markerRect = markers[i].getBoundingClientRect();\n\t\t\t\t\t\t\t\t\tif (markerRect.top < bounds.bottom + 180 && markerRect.bottom > bounds.top - 180) {\n\t\t\t\t\t\t\t\t\t\tstate.gapScrollIntent = false;\n\t\t\t\t\t\t\t\t\t\tloadLifecycleGap(state.taskID, state.projectID, markers[i].getAttribute('data-lifecycle-gap'));\n\t\t\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar nearBottom = port !== container ? port.scrollHeight - port.scrollTop - port.clientHeight < 180 : container.getBoundingClientRect().bottom - window.innerHeight < 180;\n\t\t\t\t\t\t\tif (nearBottom && state.olderHasMore) loadOlder(state.taskID, state.projectID);\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction handleClick(event) {\n\t\t\t\t\t\t\tvar target = event.target;\n                            var threadButton = target && target.closest && target.closest('[data-lifecycle-thread]');\n                            if (threadButton) {\n                                event.preventDefault();\n                                var root = document.getElementById('task-detail-content');\n                                var id = threadButton.dataset.lifecycleThread;\n                                if (window.taskWorkspace) window.taskWorkspace.openThread();\n                                threadButton.disabled = true;\n                                (async function() {\n                                    try {\n                                        while (root && root.isConnected) {\n                                            var message = Array.from(root.querySelectorAll('[data-exec-id]')).find(function(el) { return el.dataset.execId === id; });\n                                            if (message) { window.openVibelyScrollIntoPanel(message, {container: message.closest('#task-thread-messages'), block:'center'}); return; }\n                                            var loader = root.querySelector('[data-earlier-loader]');\n                                            if (!loader || !window.htmx) break;\n                                            await htmx.ajax('GET', loader.getAttribute('hx-get'), {target:loader, swap:loader.getAttribute('hx-swap') || 'outerHTML'});\n                                            if (loader.isConnected) break;\n                                        }\n                                        threadButton.textContent = 'Execution is not available in the thread';\n                                    } finally { threadButton.disabled = false; }\n                                })();\n                                return;\n                            }\n\n\t\t\t\t\t\t\tvar gapButton = target && target.closest && target.closest('[data-lifecycle-load-gap], [data-lifecycle-retry-gap]');\n\t\t\t\t\t\t\tif (gapButton) {\n\t\t\t\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\t\t\t\tvar gapContainer = document.getElementById('lifecycle-activity-list');\n\t\t\t\t\t\t\t\tif (gapContainer) {\n\t\t\t\t\t\t\t\t\tvar gapID = gapButton.getAttribute('data-lifecycle-load-gap') || gapButton.getAttribute('data-lifecycle-retry-gap');\n\t\t\t\t\t\t\t\t\tloadLifecycleGap(gapContainer.dataset.taskId, gapContainer.dataset.projectId || '', gapID);\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar olderButton = target && target.closest && target.closest('[data-lifecycle-load-older]');\n\t\t\t\t\t\t\tif (olderButton) {\n\t\t\t\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\t\t\t\tvar olderContainer = document.getElementById('lifecycle-activity-list');\n\t\t\t\t\t\t\t\tif (olderContainer) loadOlder(olderContainer.dataset.taskId, olderContainer.dataset.projectId || '');\n\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar retry = target && target.closest && target.closest('[data-lifecycle-retry]');\n\t\t\t\t\t\t\tif (retry) {\n\t\t\t\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\t\t\t\tvar retryContainer = document.getElementById('lifecycle-activity-list');\n\t\t\t\t\t\t\t\tif (retryContainer) {\n\t\t\t\t\t\t\t\t\tif (retry.getAttribute('data-lifecycle-retry') === 'older') loadOlder(retryContainer.dataset.taskId, retryContainer.dataset.projectId || '');\n\t\t\t\t\t\t\t\t\telse if (retry.getAttribute('data-lifecycle-retry') === 'newer') loadNewer(retryContainer.dataset.taskId, retryContainer.dataset.projectId || '', 0);\n\t\t\t\t\t\t\t\t\telse refreshLifecycleActivity(retryContainer.dataset.taskId, retryContainer.dataset.projectId || '');\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar tab = target && target.closest && target.closest('[data-tab=\"lifecycle\"]');\n\t\t\t\t\t\t\tif (!tab) return;\n\t\t\t\t\t\t\tvar tabContainer = document.getElementById('lifecycle-activity-list');\n\t\t\t\t\t\t\tif (tabContainer) refreshLifecycleActivity(tabContainer.dataset.taskId, tabContainer.dataset.projectId || '');\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction handleLiveConnected(event) {\n\t\t\t\t\t\t\tvar detail = event && event.detail || {};\n\t\t\t\t\t\t\tif (!detail.reconnected) return;\n\t\t\t\t\t\t\tvar container = document.getElementById('lifecycle-activity-list');\n\t\t\t\t\t\t\tif (!container) return;\n\t\t\t\t\t\t\tvar state = getState(container.dataset.taskId, container.dataset.projectId || '');\n\t\t\t\t\t\t\tmarkRetainedNonterminalExecutions(state);\n\t\t\t\t\t\t\tscheduleLiveRefresh(container.dataset.taskId, container.dataset.projectId || '', 'refresh');\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction handleTaskEvent(event) {\n\t\t\t\t\t\t\tvar data = event && event.detail || {};\n\t\t\t\t\t\t\tif (typeof data === 'string') {\n\t\t\t\t\t\t\t\ttry { data = JSON.parse(data); } catch (error) { return; }\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar container = document.getElementById('lifecycle-activity-list');\n\t\t\t\t\t\t\tif (!container || !data || data.task_id !== container.dataset.taskId) return;\n\t\t\t\t\t\t\tif (data.project_id && data.project_id !== container.dataset.projectId) return;\n\t\t\t\t\t\t\tvar relevant = {\n\t\t\t\t\t\t\t\ttask_status_changed: true,\n\t\t\t\t\t\t\t\ttask_category_changed: true,\n\t\t\t\t\t\t\t\ttask_thread_execution_started: true,\n\t\t\t\t\t\t\t\ttask_lifecycle_execution_changed: true,\n\t\t\t\t\t\t\t\ttask_thread_input_applied: true,\n\t\t\t\t\t\t\t\ttask_thread_input_queued: true,\n\t\t\t\t\t\t\t\ttask_thread_input_steered: true\n\t\t\t\t\t\t\t};\n\t\t\t\t\t\t\tif (data.type === 'task_lifecycle_execution_changed' && data.exec_id) {\n\t\t\t\t\t\t\t\tvar state = getState(container.dataset.taskId, container.dataset.projectId || '');\n\t\t\t\t\t\t\t\tmarkExecutionForRefresh(state, data.exec_id);\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (relevant[data.type]) scheduleLiveRefresh(container.dataset.taskId, container.dataset.projectId || '', data.type === 'task_thread_execution_started' || data.type === 'task_thread_input_applied' ? 'newer' : 'refresh');\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction handleBeforeSwap(event) {\n\t\t\t\t\t\t\tvar target = event && event.detail && event.detail.target;\n\t\t\t\t\t\t\tif (!target) return;\n\t\t\t\t\t\t\tif (target.id === 'main-content' || target.id === 'task-detail-content' || (target.querySelector && target.querySelector('#lifecycle-activity-list'))) {\n\t\t\t\t\t\t\t\trememberAllScroll();\n\t\t\t\t\t\t\t\tcleanup();\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction cleanup() {\n\t\t\t\t\t\t\trememberAllScroll();\n\t\t\t\t\t\t\tdocument.removeEventListener('click', handleClick);\n\t\t\t\t\t\t\tdocument.removeEventListener('scroll', handleScroll, true);\n\t\t\t\t\t\t\tdocument.removeEventListener('wheel', handleGapScrollIntent, true);\n\t\t\t\t\t\t\tdocument.removeEventListener('touchmove', handleGapScrollIntent, true);\n\t\t\t\t\t\t\tdocument.removeEventListener('pointerdown', handleGapScrollIntent, true);\n\t\t\t\t\t\t\tdocument.removeEventListener('keydown', handleGapScrollIntent, true);\n\t\t\t\t\t\t\twindow.removeEventListener('scroll', handleScroll, true);\n\t\t\t\t\t\t\twindow.removeEventListener('sse-task-event', handleTaskEvent);\n\t\t\t\t\t\t\twindow.removeEventListener('sse-live-connected', handleLiveConnected);\n\t\t\t\t\t\t\tdocument.body && document.body.removeEventListener('htmx:beforeSwap', handleBeforeSwap);\n\t\t\t\t\t\t\tObject.keys(states).forEach(function(key) {\n\t\t\t\t\t\t\t\tvar state = states[key];\n\t\t\t\t\t\t\t\tif (state.liveTimer) {\n\t\t\t\t\t\t\t\t\tclearTimeout(state.liveTimer);\n\t\t\t\t\t\t\t\t\tstate.liveTimer = null;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tif (state.newerLiveTimer) {\n\t\t\t\t\t\t\t\t\tclearTimeout(state.newerLiveTimer);\n\t\t\t\t\t\t\t\t\tstate.newerLiveTimer = null;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tif (state.refreshLiveTimer) {\n\t\t\t\t\t\t\t\t\tclearTimeout(state.refreshLiveTimer);\n\t\t\t\t\t\t\t\t\tstate.refreshLiveTimer = null;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tif (state.newerRetryTimer) {\n\t\t\t\t\t\t\t\t\tclearTimeout(state.newerRetryTimer);\n\t\t\t\t\t\t\t\t\tstate.newerRetryTimer = null;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tif (state.refreshRetryTimer) {\n\t\t\t\t\t\t\t\t\tclearTimeout(state.refreshRetryTimer);\n\t\t\t\t\t\t\t\t\tstate.refreshRetryTimer = null;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\tstate.newerPending = false;\n\t\t\t\t\t\t\t\t\tstate.gapScrollIntent = false;\n\t\t\t\t\t\t\t\t\tstate.refreshPending = false;\t\t\t\t\t\t\t\tstate.refreshLoading = false;\n\t\t\t\t\t\t\t\tstate.olderLoading = false;\n\t\t\t\t\t\t\t\tstate.newerLoading = false;\n\t\t\t\t\t\t\t\tstate.initialLoading = false;\n\t\t\t\t\t\t\t\tstate.refreshRequestID = 0;\n\t\t\t\t\t\t\t\tstate.olderRequestID = 0;\n\t\t\t\t\t\t\t\t\tstate.newerRequestID = 0;\n\t\t\t\t\t\t\t\t\tstate.gaps.forEach(function(gap) {\n\t\t\t\t\t\t\t\t\t\tgap.loading = false;\n\t\t\t\t\t\t\t\t\t\tgap.requestID = 0;\n\t\t\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\t\t\tstate.requestVersion++;\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\twindow.refreshLifecycleActivity = refreshLifecycleActivity;\n\t\t\t\t\t\twindow._taskLifecycleActivityHandlers = { cleanup: cleanup };\n\t\t\t\t\t\tdocument.addEventListener('click', handleClick);\n\t\t\t\t\t\t\tdocument.addEventListener('scroll', handleScroll, true);\n\t\t\t\t\t\t\tdocument.addEventListener('wheel', handleGapScrollIntent, true);\n\t\t\t\t\t\t\tdocument.addEventListener('touchmove', handleGapScrollIntent, true);\n\t\t\t\t\t\t\tdocument.addEventListener('pointerdown', handleGapScrollIntent, true);\n\t\t\t\t\t\t\tdocument.addEventListener('keydown', handleGapScrollIntent, true);\n\t\t\t\t\t\t\twindow.addEventListener('scroll', handleScroll, true);\t\t\t\t\t\twindow.addEventListener('sse-task-event', handleTaskEvent);\n\t\t\t\t\t\twindow.addEventListener('sse-live-connected', handleLiveConnected);\n\t\t\t\t\t\tif (document.body) document.body.addEventListener('htmx:beforeSwap', handleBeforeSwap);\n\n\t\t\t\t\tif (document.querySelector('[data-tab=\"lifecycle\"].tab-active')) {\n\t\t\t\t\t\tvar initial = document.getElementById('lifecycle-activity-list');\n\t\t\t\t\t\tif (initial) refreshLifecycleActivity(initial.dataset.taskId, initial.dataset.projectId || '');\n\t\t\t\t\t}\n\t\t\t\t})();\n\t\t\t\t</script></div><!-- End Tab: Lifecycle -->")
+			var templ_7745c5c3_Var85 string
+			templ_7745c5c3_Var85, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "lifecycle-activity-list")).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 590, Col: 82}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var85)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 156, "\" data-task-id=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var86 string
+			templ_7745c5c3_Var86, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ID).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 590, Col: 107}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var86)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 157, "\" data-project-id=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var87 string
+			templ_7745c5c3_Var87, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ProjectID).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 590, Col: 142}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var87)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 158, "\" class=\"space-y-2\"><p class=\"text-sm opacity-50\">Loading lifecycle activity...</p></div></div></div></div><script>\n\t\t\t\t\t(function() {\n\t\t\t\t\t\tvar pageSize = 20;\n\t\t\t\t\t\tvar states = window._taskLifecycleActivityStates = window._taskLifecycleActivityStates || {};\n\t\t\t\t\t\tvar root = document.currentScript.closest(':is(#task-detail-content,[id^=task-detail-content--])');\n\t\t\t\t\t\tif (!root) return;\n\t\t\t\t\t\tvar handlers = window._taskLifecycleActivityHandlers;\n\t\t\t\t\t\tif (!(handlers instanceof Map)) handlers = window._taskLifecycleActivityHandlers = new Map();\n\t\t\t\t\t\tvar previousHandlers = handlers.get(root);\n\t\t\t\t\t\tif (previousHandlers) previousHandlers.cleanup();\n\t\t\t\t\t\tvar ownedStates = new Set();\n\t\t\t\t\t\tvar disposed = false;\n\t\t\t\t\t\tvar requests = new AbortController();\n\t\t\t\t\t\tfunction element(id) { return window.taskPaneElement(root, id); }\n\n\t\t\t\t\t\tfunction stateKey(taskID, projectID) {\n\t\t\t\t\t\t\treturn String(projectID || '') + ':' + String(taskID || '');\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction getState(taskID, projectID) {\n\t\t\t\t\t\t\tvar key = stateKey(taskID, projectID);\n\t\t\t\t\t\t\tvar state = states[key];\n\t\t\t\t\t\t\tif (!state) {\n\t\t\t\t\t\t\t\tstate = {\n\t\t\t\t\t\t\t\t\ttaskID: taskID,\n\t\t\t\t\t\t\t\t\tprojectID: projectID,\n\t\t\t\t\t\t\t\t\trecords: Object.create(null),\n\t\t\t\t\t\t\t\t\torder: [],\n\t\t\t\t\t\t\t\t\tinitialized: false,\n\t\t\t\t\t\t\t\t\tolderCursor: '',\n\t\t\t\t\t\t\t\t\tolderHasMore: false,\n\t\t\t\t\t\t\t\t\tloadedOlder: false,\n\t\t\t\t\t\t\t\t\tolderLoading: false,\n\t\t\t\t\t\t\t\t\t\tolderError: '',\n\t\t\t\t\t\t\t\t\t\tnewerLoading: false,\n\t\t\t\t\t\t\t\t\t\tnewerPending: false,\n\t\t\t\t\t\t\t\t\t\tnewerRetryTimer: null,\n\t\t\t\t\t\t\t\t\t\tnewerError: '',\n\t\t\t\t\t\t\t\t\t\trefreshPending: false,\n\t\t\t\t\t\t\t\t\t\trefreshRetryTimer: null,\n\t\t\t\t\t\t\t\t\t\trefreshLoading: false,\n\t\t\t\t\t\t\t\t\t\trefreshError: '',\n\t\t\t\t\t\t\t\t\t\trefreshExecutionIDs: Object.create(null),\n\t\t\t\t\t\t\t\t\t\tgaps: [],\n\t\t\t\t\t\t\t\t\t\tgapSerial: 0,\n\t\t\t\t\t\t\t\t\t\tgapScrollIntent: false,\n\t\t\t\t\t\t\t\t\t\tinitialLoading: false,\n\t\t\t\t\t\t\t\t\t\trequestVersion: 0,\n\t\t\t\t\t\t\t\t\t\trequestSerial: 0,\n\t\t\t\t\t\t\t\t\t\trefreshRequestID: 0,\n\t\t\t\t\t\t\t\t\t\tolderRequestID: 0,\n\t\t\t\t\t\t\t\t\t\tnewerRequestID: 0,\n\t\t\t\t\t\t\t\t\t\tcontainer: null,\n\t\t\t\t\t\t\t\t\t\tscrollTop: 0,\n\t\t\t\t\t\t\t\t\t\tanchorID: '',\n\t\t\t\t\t\t\t\t\t\tanchorOffset: 0,\n\t\t\t\t\t\t\t\t\t\tsavedScrollTop: null,\n\t\t\t\t\t\t\t\t\t\tsavedAnchorID: '',\n\t\t\t\t\t\t\t\t\t\tsavedAnchorOffset: 0,\n\t\t\t\t\t\t\t\t\t\trestoreSerial: 0,\n\t\t\t\t\t\t\t\t\t\tnewerLiveTimer: null,\n\t\t\t\t\t\t\t\t\t\trefreshLiveTimer: null\n\t\t\t\t\t\t\t\t};\n\t\t\t\t\t\t\t\tstates[key] = state;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\townedStates.add(state);\n\t\t\t\t\t\t\tstate.taskID = taskID;\n\t\t\t\t\t\t\tstate.projectID = projectID;\n\t\t\t\t\t\t\tif (!state.refreshExecutionIDs) state.refreshExecutionIDs = Object.create(null);\n\t\t\t\t\t\t\tif (!Array.isArray(state.gaps)) state.gaps = [];\n\t\t\t\t\t\t\tif (!state.gapSerial) state.gapSerial = 0;\n\t\t\t\t\t\t\treturn state;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction lifecycleContainer(taskID, projectID) {\n\t\t\t\t\t\t\tvar container = element('lifecycle-activity-list');\n\t\t\t\t\t\t\tif (disposed || !root.isConnected || !container) return null;\n\t\t\t\t\t\t\tif (taskID && container.dataset.taskId !== taskID) return null;\n\t\t\t\t\t\t\tif (projectID && container.dataset.projectId !== projectID) return null;\n\t\t\t\t\t\t\treturn container;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction scrollport(container) {\n\t\t\t\t\t\t\tvar current = container;\n\t\t\t\t\t\t\twhile (current) {\n\t\t\t\t\t\t\t\tif (current.hasAttribute && current.hasAttribute('data-lifecycle-scrollport')) return current;\n\t\t\t\t\t\t\t\tcurrent = current.parentElement;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\treturn container;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction captureScroll(state, container) {\n\t\t\t\t\t\t\tvar port = scrollport(container);\n\t\t\t\t\t\t\tif (!port) return;\n\t\t\t\t\t\t\tstate.scrollTop = port.scrollTop || 0;\n\t\t\t\t\t\t\tvar bounds = port.getBoundingClientRect();\n\t\t\t\t\t\t\tvar rows = container.querySelectorAll('[data-lifecycle-execution-id]');\n\t\t\t\t\t\t\tstate.anchorID = '';\n\t\t\t\t\t\t\tstate.anchorOffset = 0;\n\t\t\t\t\t\t\tfor (var i = 0; i < rows.length; i++) {\n\t\t\t\t\t\t\t\tvar rect = rows[i].getBoundingClientRect();\n\t\t\t\t\t\t\t\tif (rect.bottom > bounds.top + 1 && rect.top < bounds.bottom + 1) {\n\t\t\t\t\t\t\t\t\tstate.anchorID = rows[i].getAttribute('data-lifecycle-execution-id') || '';\n\t\t\t\t\t\t\t\t\tstate.anchorOffset = rect.top - bounds.top;\n\t\t\t\t\t\t\t\t\tbreak;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction rememberAllScroll() {\n\t\t\t\t\t\t\townedStates.forEach(function(state) {\n\t\t\t\t\t\t\t\tif (!state.container || !document.documentElement || !document.documentElement.contains(state.container)) return;\n\t\t\t\t\t\t\t\tcaptureScroll(state, state.container);\n\t\t\t\t\t\t\t\tstate.savedScrollTop = state.scrollTop;\n\t\t\t\t\t\t\t\tstate.savedAnchorID = state.anchorID;\n\t\t\t\t\t\t\t\tstate.savedAnchorOffset = state.anchorOffset;\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction escapeText(value) {\n\t\t\t\t\t\t\treturn String(value == null ? '' : value)\n\t\t\t\t\t\t\t\t.replace(/&/g, '&amp;')\n\t\t\t\t\t\t\t\t.replace(/</g, '&lt;')\n\t\t\t\t\t\t\t\t.replace(/>/g, '&gt;');\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction escapeAttribute(value) {\n\t\t\t\t\t\t\treturn escapeText(value).replace(/\"/g, '&quot;').replace(/'/g, '&#39;');\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction statusBadge(status) {\n\t\t\t\t\t\t\tvar map = { completed: 'badge-success', failed: 'badge-error', skipped: 'badge-ghost', queued: 'badge-info', running: 'badge-warning', pending: 'badge-info' };\n\t\t\t\t\t\t\tvar cls = map[status] || 'badge-ghost';\n\t\t\t\t\t\t\treturn '<span class=\"badge ' + cls + ' badge-sm\">' + escapeText(status) + '</span>';\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction renderBadgeRow(label, values) {\n\t\t\t\t\t\t\tif (!Array.isArray(values) || values.length === 0) return '';\n\t\t\t\t\t\t\tvar seen = Object.create(null);\n\t\t\t\t\t\t\tvar badges = [];\n\t\t\t\t\t\t\tvalues.forEach(function(value) {\n\t\t\t\t\t\t\t\tif (!value || seen[value]) return;\n\t\t\t\t\t\t\t\tseen[value] = true;\n\t\t\t\t\t\t\t\tbadges.push('<span class=\"font-mono text-xs badge badge-outline\" title=\"' + escapeAttribute(value) + '\">' + escapeText(value) + '</span>');\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\tif (badges.length === 0) return '';\n\t\t\t\t\t\t\treturn '<div class=\"lifecycle-evidence text-sm\"><span class=\"opacity-60\">' + escapeText(label) + ':</span>' + badges.join('') + '</div>';\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction memoryLabels(memories) {\n\t\t\t\t\t\t\tif (!Array.isArray(memories)) return [];\n\t\t\t\t\t\t\treturn memories.map(function(memory) { return memory && (memory.file || memory.topic) || ''; });\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction displayTime(value) {\n\t\t\t\t\t\t\tvar date = new Date(value);\n\t\t\t\t\t\t\treturn isNaN(date.getTime()) ? String(value || '') : date.toLocaleString();\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction timestamp(value) {\n\t\t\t\t\t\t\tvar parsed = Date.parse(value || '');\n\t\t\t\t\t\t\treturn isNaN(parsed) ? 0 : parsed;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction sortRecords(state) {\n\t\t\t\t\t\t\tstate.order = Object.keys(state.records).sort(function(leftID, rightID) {\n\t\t\t\t\t\t\t\tvar left = state.records[leftID] || {};\n\t\t\t\t\t\t\t\tvar right = state.records[rightID] || {};\n\t\t\t\t\t\t\t\tvar timeDifference = timestamp(right.started_at) - timestamp(left.started_at);\n\t\t\t\t\t\t\t\tif (timeDifference !== 0) return timeDifference;\n\t\t\t\t\t\t\t\tif (String(right.id || '') === String(left.id || '')) return 0;\n\t\t\t\t\t\t\t\treturn String(left.id || '') < String(right.id || '') ? 1 : -1;\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction mergeRows(state, rows) {\n\t\t\t\t\t\t\tif (!Array.isArray(rows)) return;\n\t\t\t\t\t\t\trows.forEach(function(row) {\n\t\t\t\t\t\t\t\tif (!row || !row.id) return;\n\t\t\t\t\t\t\t\tstate.records[String(row.id)] = row;\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\tsortRecords(state);\n\t\t\t\t\t\t}\n\n                        function rowMarkup(row) {\n                            var end = timestamp(row.completed_at), start = timestamp(row.started_at);\n                            var seconds = Math.max(0, Math.floor(((end || Date.now()) - start) / 1000));\n                            var duration = start && (end || row.status === 'running') ? Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's' : '—';\n                            var phase = {before_run:'Before run', after_complete:'After completion', before_plan:'Before planning', after_plan:'After planning'}[row.when] || String(row.when || '').replaceAll('_', ' ');\n                            var details = '<p class=\"text-sm\"><span class=\"opacity-60\">Duration:</span> <span data-lifecycle-duration>' + escapeText(duration) + '</span></p>';\n                            if (row.agent_id) details += '<p class=\"text-sm\"><span class=\"opacity-60\">Agent:</span> ' + escapeText(row.agent_name || 'Unavailable agent') + '</p>';\n                            // Skill-selection summaries repeat the structured badges; retain the summary only as a fallback.\n                            var skills = renderBadgeRow('Selected skills', row.selected_skills);\n                            if (row.summary && !(row.output_contract === 'selected_skills' && skills)) details += '<p class=\"text-sm\">' + escapeText(row.summary) + '</p>';\n                            details += skills + renderBadgeRow('Selected memories', memoryLabels(row.selected_memories));\n                            if (row.error) details += '<p class=\"text-sm text-error\">' + escapeText(row.error) + '</p>';\n                            if (row.parent_execution_id) details += '<button type=\"button\" class=\"btn btn-ghost btn-sm\" data-lifecycle-thread=\"' + escapeAttribute(row.parent_execution_id) + '\">View in thread →</button>';\n                            return '<details data-lifecycle-execution-id=\"' + escapeAttribute(row.id) + '\" class=\"lifecycle-entry\"><summary><span><span class=\"text-sm font-semibold\">' + escapeText(row.skill_key || phase || 'Lifecycle activity') + '</span> ' + statusBadge(row.status || '') + '<span class=\"lifecycle-subtitle\">' + escapeText(phase) + ' · ' + escapeText(displayTime(row.started_at)) + ' · ' + escapeText(duration) + '</span></span><span class=\"lifecycle-chevron\" aria-hidden=\"true\">›</span></summary><div class=\"lifecycle-entry-details\">' + details + '</div></details>';\n                        }\n\n\t\t\t\t\t\tfunction gapMarkup(gap) {\n\t\t\t\t\t\t\tvar content = '<button type=\"button\" data-lifecycle-load-gap=\"' + escapeAttribute(gap.id) + '\" class=\"btn btn-ghost btn-sm\">Load missed lifecycle activity</button>';\n\t\t\t\t\t\t\tif (gap.loading) content = '<span class=\"text-xs opacity-50\">Loading missed lifecycle activity...</span>';\n\t\t\t\t\t\t\tif (gap.error) content = '<span class=\"text-xs text-error\">' + escapeText(gap.error) + ' <button type=\"button\" data-lifecycle-retry-gap=\"' + escapeAttribute(gap.id) + '\" class=\"btn btn-ghost btn-xs\">Retry</button></span>';\n\t\t\t\t\t\t\treturn '<div data-lifecycle-gap=\"' + escapeAttribute(gap.id) + '\" class=\"text-center py-2\">' + content + '</div>';\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction renderState(state, container, preservePosition) {\n                            var refreshButton = container.closest(\":is(#tab-lifecycle,[id^=tab-lifecycle--])\").querySelector(\".lifecycle-refresh\");\n                            if (refreshButton) { refreshButton.disabled = state.refreshLoading || state.initialLoading; refreshButton.setAttribute(\"aria-busy\", String(refreshButton.disabled)); }\n\t\t\t\t\t\t\tvar previousContainer = state.container;\n\t\t\t\t\t\t\tif (preservePosition && previousContainer === container) captureScroll(state, container);\n\t\t\t\t\t\t\tvar anchorID = state.anchorID;\n\t\t\t\t\t\t\tvar anchorOffset = state.anchorOffset;\n\t\t\t\t\t\t\tvar savedScrollTop = state.scrollTop;\n\t\t\t\t\t\t\tif (preservePosition && previousContainer !== container && state.savedAnchorID) {\n\t\t\t\t\t\t\t\tanchorID = state.savedAnchorID;\n\t\t\t\t\t\t\t\tanchorOffset = state.savedAnchorOffset;\n\t\t\t\t\t\t\t\tsavedScrollTop = state.savedScrollTop == null ? 0 : state.savedScrollTop;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tstate.container = container;\n\t\t\t\t\t\t\tvar html = '';\n\t\t\t\t\t\t\tif (state.order.length === 0) {\n\t\t\t\t\t\t\t\tif (state.initialLoading) {\n\t\t\t\t\t\t\t\t\thtml = '<p data-lifecycle-loading class=\"text-sm opacity-50\">Loading lifecycle activity...</p>';\n\t\t\t\t\t\t\t\t\t\t\t\t} else if (state.refreshLoading) {\n\t\t\t\t\t\t\t\t\t\t\t\t\thtml = '<p data-lifecycle-refresh-loading class=\"text-sm opacity-50\">Refreshing lifecycle activity...</p>';\n\t\t\t\t\t\t\t\t\t\t\t\t} else if (state.refreshError) {\t\t\t\t\t\t\t\t\thtml = '<p data-lifecycle-error class=\"text-sm text-error\">' + escapeText(state.refreshError) + ' <button type=\"button\" data-lifecycle-retry=\"refresh\" class=\"btn btn-ghost btn-xs\">Retry</button></p>';\n\t\t\t\t\t\t\t\t} else if (state.initialized) {\n\t\t\t\t\t\t\t\t\thtml = '<p data-lifecycle-empty class=\"text-sm opacity-50\">No lifecycle activity recorded yet.</p>';\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t} else {\n                                    state.order.forEach(function(id) {\n\t\t\t\t\t\t\t\t\t\tstate.gaps.forEach(function(gap) {\n\t\t\t\t\t\t\t\t\t\t\tif (gap.boundaryID === id) html += gapMarkup(gap);\n\t\t\t\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\t\t\t\thtml += rowMarkup(state.records[id]);\n\t\t\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\t\t\tif (state.olderLoading) {\n\t\t\t\t\t\t\t\t\t\thtml += '<p data-lifecycle-loading-older class=\"text-xs opacity-50 text-center py-2\">Loading older lifecycle activity...</p>';\n\t\t\t\t\t\t\t\t\t} else if (state.olderError) {\n\t\t\t\t\t\t\t\t\thtml += '<p data-lifecycle-older-error class=\"text-xs text-error text-center py-2\">' + escapeText(state.olderError) + ' <button type=\"button\" data-lifecycle-retry=\"older\" class=\"btn btn-ghost btn-xs\">Retry</button></p>';\n\t\t\t\t\t\t\t\t} else if (state.olderHasMore) {\n\t\t\t\t\t\t\t\t\thtml += '<p class=\"text-center py-2\"><button type=\"button\" data-lifecycle-load-older class=\"btn btn-ghost btn-sm\">Load older lifecycle activity</button></p>';\n\t\t\t\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\t\t\t\thtml += '<p data-lifecycle-no-more class=\"text-xs opacity-40 text-center py-2\">No more lifecycle activity.</p>';\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\tif (state.refreshLoading) html += '<p data-lifecycle-refresh-loading class=\"text-xs opacity-50\">Refreshing lifecycle activity...</p>';\n\t\t\t\t\t\t\t\t\tif (state.refreshError) html += '<p data-lifecycle-refresh-error class=\"text-xs text-error\">' + escapeText(state.refreshError) + ' <button type=\"button\" data-lifecycle-retry=\"refresh\" class=\"btn btn-ghost btn-xs\">Retry</button></p>';\n\t\t\t\t\t\t\t\t\tif (state.newerLoading) html += '<p data-lifecycle-loading-newer class=\"text-xs opacity-50 text-center py-2\">Checking for new lifecycle activity...</p>';\t\t\t\t\t\t\t\tif (state.newerError) html += '<p data-lifecycle-newer-error class=\"text-xs text-error text-center py-2\">' + escapeText(state.newerError) + ' <button type=\"button\" data-lifecycle-retry=\"newer\" class=\"btn btn-ghost btn-xs\">Retry</button></p>';\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar expanded = Array.from(container.querySelectorAll('details[open][data-lifecycle-execution-id]')).map(function(el) { return el.dataset.lifecycleExecutionId; });\n                            container.innerHTML = html;\n                            container.querySelectorAll('details[data-lifecycle-execution-id]').forEach(function(el) { el.open = expanded.includes(el.dataset.lifecycleExecutionId); });\n\t\t\t\t\t\t\tvar renderID = ++state.restoreSerial;\n\t\t\t\t\t\t\tif (!preservePosition) return;\n\t\t\t\t\t\t\tvar apply = function() {\n\t\t\t\t\t\t\t\tif (state.container !== container || state.restoreSerial !== renderID) return;\n\t\t\t\t\t\t\t\tvar port = scrollport(container);\n\t\t\t\t\t\t\t\tvar row = anchorID && container.querySelector('[data-lifecycle-execution-id=\"' + escapeAttribute(anchorID) + '\"]');\n\t\t\t\t\t\t\t\tstate.restoring = true;\n\t\t\t\t\t\t\t\tif (row) {\n\t\t\t\t\t\t\t\t\tvar portRect = port.getBoundingClientRect();\n\t\t\t\t\t\t\t\t\tvar rowRect = row.getBoundingClientRect();\n\t\t\t\t\t\t\t\t\tport.scrollTop += (rowRect.top - portRect.top) - anchorOffset;\n\t\t\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\t\t\tport.scrollTop = savedScrollTop || 0;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tsetTimeout(function() {\n\t\t\t\t\t\t\t\t\tif (state.container === container && state.restoreSerial === renderID) state.restoring = false;\n\t\t\t\t\t\t\t\t}, 0);\n\t\t\t\t\t\t\t};\n\t\t\t\t\t\t\tapply();\n\t\t\t\t\t\t\tif (window.requestAnimationFrame) window.requestAnimationFrame(apply); else setTimeout(apply, 0);\n\t\t\t\t\t\t\tif (previousContainer !== container) {\n\t\t\t\t\t\t\t\tstate.savedScrollTop = null;\n\t\t\t\t\t\t\t\tstate.savedAnchorID = '';\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction normalizePage(payload) {\n\t\t\t\t\t\t\tif (Array.isArray(payload)) return { items: payload, hasMore: false, nextCursor: '' };\n\t\t\t\t\t\t\tif (!payload || !Array.isArray(payload.items)) throw new Error('invalid lifecycle page response');\n\t\t\t\t\t\t\treturn {\n\t\t\t\t\t\t\t\titems: payload.items,\n\t\t\t\t\t\t\t\thasMore: payload.has_more === true && !!payload.next_cursor,\n\t\t\t\t\t\t\t\tnextCursor: String(payload.next_cursor || '')\n\t\t\t\t\t\t\t};\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction fetchPage(taskID, projectID, direction, cursor) {\n\t\t\t\t\t\t\tvar params = ['project_id=' + encodeURIComponent(projectID || ''), 'limit=' + pageSize];\n\t\t\t\t\t\t\tif (cursor) params.push((direction === 'older' ? 'before=' : 'after=') + encodeURIComponent(cursor));\n\t\t\t\t\t\t\treturn fetch('/api/tasks/' + encodeURIComponent(taskID) + '/lifecycle-executions?' + params.join('&'), { headers: { 'Accept': 'application/json' }, signal: requests.signal }).then(function(response) {\n\t\t\t\t\t\t\t\tif (!response.ok) throw new Error('failed to load lifecycle executions');\n\t\t\t\t\t\t\t\treturn response.json();\n\t\t\t\t\t\t\t}).then(normalizePage);\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction fetchExecution(taskID, projectID, executionID) {\n\t\t\t\t\t\t\tvar url = '/api/tasks/' + encodeURIComponent(taskID) + '/lifecycle-executions/' + encodeURIComponent(executionID) + '?project_id=' + encodeURIComponent(projectID || '');\n\t\t\t\t\t\t\treturn fetch(url, { headers: { 'Accept': 'application/json' }, signal: requests.signal }).then(function(response) {\n\t\t\t\t\t\t\t\tif (!response.ok) throw new Error('failed to refresh lifecycle execution');\n\t\t\t\t\t\t\t\treturn response.json();\n\t\t\t\t\t\t\t}).then(function(row) {\n\t\t\t\t\t\t\t\tif (!row || String(row.id || '') !== String(executionID)) throw new Error('invalid lifecycle execution response');\n\t\t\t\t\t\t\t\treturn row;\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction markExecutionForRefresh(state, executionID) {\n\t\t\t\t\t\t\texecutionID = String(executionID || '');\n\t\t\t\t\t\t\tif (executionID && state.records[executionID]) state.refreshExecutionIDs[executionID] = true;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction markRetainedNonterminalExecutions(state) {\n\t\t\t\t\t\t\tstate.order.forEach(function(executionID) {\n\t\t\t\t\t\t\t\tvar row = state.records[executionID] || {};\n\t\t\t\t\t\t\t\tif (row.status === 'pending' || row.status === 'queued' || row.status === 'running') state.refreshExecutionIDs[executionID] = true;\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction addLifecycleGap(state, cursor, boundaryID) {\n\t\t\t\t\t\t\tcursor = String(cursor || '');\n\t\t\t\t\t\t\tboundaryID = String(boundaryID || '');\n\t\t\t\t\t\t\tif (!cursor || !boundaryID) return;\n\t\t\t\t\t\t\tvar duplicate = state.gaps.some(function(gap) { return gap.cursor === cursor || gap.boundaryID === boundaryID; });\n\t\t\t\t\t\t\tif (duplicate) return;\n\t\t\t\t\t\t\tstate.gaps.push({\n\t\t\t\t\t\t\t\tid: String(++state.gapSerial),\n\t\t\t\t\t\t\t\tcursor: cursor,\n\t\t\t\t\t\t\t\tboundaryID: boundaryID,\n\t\t\t\t\t\t\t\tloading: false,\n\t\t\t\t\t\t\t\terror: '',\n\t\t\t\t\t\t\t\trequestID: 0\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction removeLifecycleGap(state, gap) {\n\t\t\t\t\t\t\tstate.gaps = state.gaps.filter(function(candidate) { return candidate !== gap; });\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction findLifecycleGap(state, gapID) {\n\t\t\t\t\t\t\tfor (var i = 0; i < state.gaps.length; i++) {\n\t\t\t\t\t\t\t\tif (state.gaps[i].id === String(gapID || '')) return state.gaps[i];\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\treturn null;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction reconcileRefreshGap(state, previousNewestID, latestPage) {\n\t\t\t\t\t\t\tif (!previousNewestID || !latestPage.hasMore) return;\n\t\t\t\t\t\t\tvar latestContainsPrevious = latestPage.items.some(function(row) {\n\t\t\t\t\t\t\t\treturn row && String(row.id || '') === String(previousNewestID);\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\tif (!latestContainsPrevious) addLifecycleGap(state, previousNewestID, previousNewestID);\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction gapRequestIsCurrent(state, container, version, gap, requestID) {\n\t\t\t\t\t\t\treturn requestIsCurrent(state, container, version, requestID, 'gap') && gap.requestID === requestID && findLifecycleGap(state, gap.id) === gap;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction loadLifecycleGap(taskID, projectID, gapID) {\n\t\t\t\t\t\t\tvar container = lifecycleContainer(taskID, projectID);\n\t\t\t\t\t\t\tif (!container) return Promise.resolve();\n\t\t\t\t\t\t\tprojectID = projectID || container.dataset.projectId || '';\n\t\t\t\t\t\t\tvar state = getState(taskID, projectID);\n\t\t\t\t\t\t\tvar gap = findLifecycleGap(state, gapID);\n\t\t\t\t\t\t\tif (!gap || hasActiveLifecycleRequest(state)) return Promise.resolve();\n\t\t\t\t\t\t\tvar knownIDs = Object.create(null);\n\t\t\t\t\t\t\tstate.order.forEach(function(id) { knownIDs[id] = true; });\n\t\t\t\t\t\t\tvar version = state.requestVersion;\n\t\t\t\t\t\t\tvar requestID = ++state.requestSerial;\n\t\t\t\t\t\t\tgap.requestID = requestID;\n\t\t\t\t\t\t\tgap.loading = true;\n\t\t\t\t\t\t\tgap.error = '';\n\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\treturn fetchPage(taskID, projectID, 'newer', gap.cursor).then(function(page) {\n\t\t\t\t\t\t\t\tif (!gapRequestIsCurrent(state, container, version, gap, requestID)) return;\n\t\t\t\t\t\t\t\tvar rows = [];\n\t\t\t\t\t\t\t\tvar reachedKnownRow = false;\n\t\t\t\t\t\t\t\tfor (var i = 0; i < page.items.length; i++) {\n\t\t\t\t\t\t\t\t\tvar row = page.items[i];\n\t\t\t\t\t\t\t\t\tif (!row || !row.id) continue;\n\t\t\t\t\t\t\t\t\tif (knownIDs[String(row.id)]) {\n\t\t\t\t\t\t\t\t\t\treachedKnownRow = true;\n\t\t\t\t\t\t\t\t\t\tbreak;\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\trows.push(row);\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tmergeRows(state, rows);\n\t\t\t\t\t\t\t\tgap.loading = false;\n\t\t\t\t\t\t\t\tgap.requestID = 0;\n\t\t\t\t\t\t\t\tif (reachedKnownRow || !page.hasMore || rows.length === 0) {\n\t\t\t\t\t\t\t\t\tremoveLifecycleGap(state, gap);\n\t\t\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\t\t\tgap.cursor = page.nextCursor;\n\t\t\t\t\t\t\t\t\tgap.boundaryID = String(rows[rows.length - 1].id);\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\t\tschedulePendingRefresh(state, taskID, projectID);\n\t\t\t\t\t\t\t\tschedulePendingNewer(state, taskID, projectID);\n\t\t\t\t\t\t\t}).catch(function(error) {\n\t\t\t\t\t\t\t\tif (!gapRequestIsCurrent(state, container, version, gap, requestID)) return;\n\t\t\t\t\t\t\t\tgap.loading = false;\n\t\t\t\t\t\t\t\tgap.requestID = 0;\n\t\t\t\t\t\t\t\tgap.error = error && error.message || 'Unable to load missed lifecycle activity';\n\t\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\t\tschedulePendingRefresh(state, taskID, projectID);\n\t\t\t\t\t\t\t\tschedulePendingNewer(state, taskID, projectID);\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction fetchRetainedExecutions(state, taskID, projectID, page, gapRows) {\n\t\t\t\t\t\t\tgapRows = Array.isArray(gapRows) ? gapRows : [];\n\t\t\t\t\t\t\tvar pageIDs = Object.create(null);\n\t\t\t\t\t\t\tpage.items.concat(gapRows).forEach(function(row) {\n\t\t\t\t\t\t\t\tif (row && row.id) pageIDs[String(row.id)] = true;\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\tvar executionIDs = Object.keys(state.refreshExecutionIDs).filter(function(executionID) {\n\t\t\t\t\t\t\t\treturn !pageIDs[executionID];\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\treturn Promise.all(executionIDs.map(function(executionID) {\n\t\t\t\t\t\t\t\treturn fetchExecution(taskID, projectID, executionID);\n\t\t\t\t\t\t\t})).then(function(rows) {\n\t\t\t\t\t\t\t\treturn { page: page, gapRows: gapRows, pageIDs: pageIDs, executionIDs: executionIDs, rows: rows };\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction requestIsCurrent(state, container, version, requestID, direction) {\n\t\t\t\t\t\t\tif (state.requestVersion !== version || state.container !== container) return false;\n\t\t\t\t\t\t\tif (!document.documentElement || !document.documentElement.contains(container)) return false;\n\t\t\t\t\t\t\tif (direction === 'refresh') return state.refreshRequestID === requestID;\n\t\t\t\t\t\t\tif (direction === 'older') return state.olderRequestID === requestID;\n\t\t\t\t\t\t\tif (direction === 'gap') return true;\n\t\t\t\t\t\t\treturn state.newerRequestID === requestID;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction hasActiveLifecycleRequest(state) {\n\t\t\t\t\t\t\tvar gapLoading = state.gaps.some(function(gap) { return gap.loading; });\n\t\t\t\t\t\t\treturn state.refreshLoading || state.olderLoading || state.newerLoading || gapLoading;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction schedulePendingNewer(state, taskID, projectID) {\n\t\t\t\t\t\t\tif (!state.newerPending || hasActiveLifecycleRequest(state) || state.refreshPending || state.refreshLiveTimer || state.refreshRetryTimer || state.newerRetryTimer || state.newerLiveTimer) return;\n\t\t\t\t\t\t\tstate.newerPending = false;\n\t\t\t\t\t\t\tstate.newerRetryTimer = setTimeout(function() {\n\t\t\t\t\t\t\t\tstate.newerRetryTimer = null;\n\t\t\t\t\t\t\t\tloadNewer(taskID, projectID, 0, true);\n\t\t\t\t\t\t\t}, 0);\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction schedulePendingRefresh(state, taskID, projectID) {\n\t\t\t\t\t\t\tif (!state.refreshPending || hasActiveLifecycleRequest(state) || state.refreshRetryTimer || state.refreshLiveTimer) return;\n\t\t\t\t\t\t\tstate.refreshRetryTimer = setTimeout(function() {\n\t\t\t\t\t\t\t\tstate.refreshRetryTimer = null;\n\t\t\t\t\t\t\t\tif (hasActiveLifecycleRequest(state)) {\n\t\t\t\t\t\t\t\t\tstate.refreshPending = true;\n\t\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\trefreshLifecycleActivity(taskID, projectID, true);\n\t\t\t\t\t\t\t}, 0);\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction refreshLifecycleActivity(taskID, projectID, fromPending) {\n\t\t\t\t\t\t\tvar inspector = element('task-details-panel');\n\t\t\t\t\t\t\tvar lifecyclePanel = element('tab-lifecycle');\n\t\t\t\t\t\t\tif ((inspector && inspector.hidden) || (lifecyclePanel && lifecyclePanel.classList.contains('hidden'))) return;\n\t\t\t\t\t\t\tvar container = lifecycleContainer(taskID, projectID);\n\t\t\t\t\t\t\tif (!container) return Promise.resolve();\n\t\t\t\t\t\t\tprojectID = projectID || container.dataset.projectId || '';\n\t\t\t\t\t\t\tvar state = getState(taskID, projectID);\n\t\t\t\t\t\t\tvar previousNewestID = state.initialized && state.order.length > 0 ? state.order[0] : '';\n\t\t\t\t\t\t\tmarkRetainedNonterminalExecutions(state);\n\t\t\t\t\t\t\tif (fromPending && hasActiveLifecycleRequest(state)) {\n\t\t\t\t\t\t\t\tstate.refreshPending = true;\n\t\t\t\t\t\t\t\treturn Promise.resolve();\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (state.refreshLiveTimer) {\n\t\t\t\t\t\t\t\tclearTimeout(state.refreshLiveTimer);\n\t\t\t\t\t\t\t\tstate.refreshLiveTimer = null;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (state.refreshRetryTimer) {\n\t\t\t\t\t\t\t\tclearTimeout(state.refreshRetryTimer);\n\t\t\t\t\t\t\t\tstate.refreshRetryTimer = null;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (state.newerLiveTimer) {\n\t\t\t\t\t\t\t\tclearTimeout(state.newerLiveTimer);\n\t\t\t\t\t\t\t\tstate.newerLiveTimer = null;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (state.newerRetryTimer) {\n\t\t\t\t\t\t\t\tclearTimeout(state.newerRetryTimer);\n\t\t\t\t\t\t\t\tstate.newerRetryTimer = null;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tstate.refreshPending = false;\n\t\t\t\t\t\t\tstate.gapScrollIntent = false;\n\t\t\t\t\t\t\tstate.gaps.forEach(function(gap) {\n\t\t\t\t\t\t\t\tgap.loading = false;\n\t\t\t\t\t\t\t\tgap.requestID = 0;\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\tvar version = ++state.requestVersion;\n\t\t\t\t\t\t\tvar requestID = ++state.requestSerial;\n\t\t\t\t\t\t\tstate.refreshRequestID = requestID;\n\t\t\t\t\t\t\tstate.olderRequestID = 0;\n\t\t\t\t\t\t\tstate.newerRequestID = 0;\n\t\t\t\t\t\t\tstate.olderLoading = false;\n\t\t\t\t\t\t\tstate.newerLoading = false;\n\t\t\t\t\t\t\tstate.olderError = '';\n\t\t\t\t\t\t\tstate.newerError = '';\n\t\t\t\t\t\t\tstate.refreshLoading = true;\n\t\t\t\t\t\t\tstate.refreshError = '';\n\t\t\t\t\t\t\tstate.initialLoading = !state.initialized && state.order.length === 0;\n\t\t\t\t\t\t\trenderState(state, container, state.order.length > 0);\n\t\t\t\t\t\t\treturn fetchPage(taskID, projectID, 'initial', '').then(function(page) {\n\t\t\t\t\t\t\t\tif (!requestIsCurrent(state, container, version, requestID, 'refresh')) return null;\n\t\t\t\t\t\t\t\treconcileRefreshGap(state, previousNewestID, page);\n\t\t\t\t\t\t\t\treturn fetchRetainedExecutions(state, taskID, projectID, page, []);\n\t\t\t\t\t\t\t}).then(function(result) {\n\t\t\t\t\t\t\t\tif (!result || !requestIsCurrent(state, container, version, requestID, 'refresh')) return;\n\t\t\t\t\t\t\t\tvar page = result.page;\n\t\t\t\t\t\t\t\tvar firstLoad = !state.initialized;\n\t\t\t\t\t\t\t\tvar wasEmpty = state.order.length === 0;\n\t\t\t\t\t\t\t\tif (page.items.length === 0) {\n\t\t\t\t\t\t\t\t\tstate.records = Object.create(null);\n\t\t\t\t\t\t\t\t\tstate.order = [];\n\t\t\t\t\t\t\t\t\tstate.gaps = [];\n\t\t\t\t\t\t\t\t\tstate.loadedOlder = false;\n\t\t\t\t\t\t\t\t\tstate.olderCursor = '';\n\t\t\t\t\t\t\t\t\tstate.olderHasMore = false;\n\t\t\t\t\t\t\t\t} else if (firstLoad || wasEmpty) {\n\t\t\t\t\t\t\t\t\tstate.records = Object.create(null);\n\t\t\t\t\t\t\t\t\tstate.order = [];\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tmergeRows(state, page.items);\n\t\t\t\t\t\t\t\tmergeRows(state, result.gapRows);\n\t\t\t\t\t\t\t\tmergeRows(state, result.rows);\n\t\t\t\t\t\t\t\tObject.keys(result.pageIDs).forEach(function(executionID) { delete state.refreshExecutionIDs[executionID]; });\n\t\t\t\t\t\t\t\tresult.executionIDs.forEach(function(executionID) { delete state.refreshExecutionIDs[executionID]; });\n\t\t\t\t\t\t\t\tif (Object.keys(state.refreshExecutionIDs).length > 0) state.refreshPending = true;\n\t\t\t\t\t\t\t\tif (firstLoad || wasEmpty) {\n\t\t\t\t\t\t\t\t\tstate.olderCursor = page.nextCursor || '';\n\t\t\t\t\t\t\t\t\tstate.olderHasMore = page.hasMore;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tstate.initialized = true;\n\t\t\t\t\t\t\t\tstate.initialLoading = false;\n\t\t\t\t\t\t\t\tstate.refreshLoading = false;\n\t\t\t\t\t\t\t\tstate.refreshError = '';\n\t\t\t\t\t\t\t\tstate.newerError = '';\n\t\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\t\tschedulePendingRefresh(state, taskID, projectID);\n\t\t\t\t\t\t\t\tschedulePendingNewer(state, taskID, projectID);\n\t\t\t\t\t\t\t}).catch(function(error) {\n\t\t\t\t\t\t\t\tif (!requestIsCurrent(state, container, version, requestID, 'refresh')) return;\n\t\t\t\t\t\t\t\tstate.initialLoading = false;\n\t\t\t\t\t\t\t\tstate.refreshLoading = false;\n\t\t\t\t\t\t\t\tstate.refreshError = error && error.message || 'Unable to load lifecycle activity';\n\t\t\t\t\t\t\t\trenderState(state, container, state.order.length > 0);\n\t\t\t\t\t\t\t\tschedulePendingRefresh(state, taskID, projectID);\n\t\t\t\t\t\t\t\tschedulePendingNewer(state, taskID, projectID);\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction loadOlder(taskID, projectID) {\n\t\t\t\t\t\t\tvar inspector = element('task-details-panel');\n\t\t\t\t\t\t\tvar lifecyclePanel = element('tab-lifecycle');\n\t\t\t\t\t\t\tif ((inspector && inspector.hidden) || (lifecyclePanel && lifecyclePanel.classList.contains('hidden'))) return;\n\t\t\t\t\t\t\tvar container = lifecycleContainer(taskID, projectID);\n\t\t\t\t\t\t\tif (!container) return Promise.resolve();\n\t\t\t\t\t\t\tprojectID = projectID || container.dataset.projectId || '';\n\t\t\t\t\t\t\tvar state = getState(taskID, projectID);\n\t\t\t\t\t\t\tif (!state.initialized || !state.olderHasMore || hasActiveLifecycleRequest(state)) return Promise.resolve();\n\t\t\t\t\t\t\tvar cursor = state.olderCursor;\n\t\t\t\t\t\t\tif (!cursor) {\n\t\t\t\t\t\t\t\tstate.olderHasMore = false;\n\t\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\t\treturn Promise.resolve();\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar version = state.requestVersion;\n\t\t\t\t\t\t\tvar requestID = ++state.requestSerial;\n\t\t\t\t\t\t\tstate.olderRequestID = requestID;\n\t\t\t\t\t\t\tstate.olderLoading = true;\n\t\t\t\t\t\t\tstate.olderError = '';\n\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\treturn fetchPage(taskID, projectID, 'older', cursor).then(function(page) {\n\t\t\t\t\t\t\t\tif (!requestIsCurrent(state, container, version, requestID, 'older')) return;\n\t\t\t\t\t\t\t\tmergeRows(state, page.items);\n\t\t\t\t\t\t\t\tstate.loadedOlder = true;\n\t\t\t\t\t\t\t\tstate.olderCursor = page.nextCursor || '';\n\t\t\t\t\t\t\t\tstate.olderHasMore = page.hasMore && page.items.length > 0;\n\t\t\t\t\t\t\t\tstate.olderLoading = false;\n\t\t\t\t\t\t\t\tstate.olderError = '';\n\t\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\t\tschedulePendingRefresh(state, taskID, projectID);\n\t\t\t\t\t\t\t\tschedulePendingNewer(state, taskID, projectID);\n\t\t\t\t\t\t\t}).catch(function(error) {\n\t\t\t\t\t\t\t\tif (!requestIsCurrent(state, container, version, requestID, 'older')) return;\n\t\t\t\t\t\t\t\tstate.olderLoading = false;\n\t\t\t\t\t\t\t\tstate.olderError = error && error.message || 'Unable to load older lifecycle activity';\n\t\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\t\tschedulePendingRefresh(state, taskID, projectID);\n\t\t\t\t\t\t\t\tschedulePendingNewer(state, taskID, projectID);\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction loadNewer(taskID, projectID, catchupCount, fromPending) {\n\t\t\t\t\t\t\tvar inspector = element('task-details-panel');\n\t\t\t\t\t\t\tvar lifecyclePanel = element('tab-lifecycle');\n\t\t\t\t\t\t\tif ((inspector && inspector.hidden) || (lifecyclePanel && lifecyclePanel.classList.contains('hidden'))) return;\n\t\t\t\t\t\t\tvar container = lifecycleContainer(taskID, projectID);\n\t\t\t\t\t\t\tif (!container) return Promise.resolve();\n\t\t\t\t\t\t\tprojectID = projectID || container.dataset.projectId || '';\n\t\t\t\t\t\t\tvar state = getState(taskID, projectID);\n\t\t\t\t\t\t\tif (state.newerLoading) {\n\t\t\t\t\t\t\t\tstate.newerPending = true;\n\t\t\t\t\t\t\t\treturn Promise.resolve();\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (state.gaps.some(function(gap) { return gap.loading; })) {\n\t\t\t\t\t\t\t\tstate.newerPending = true;\n\t\t\t\t\t\t\t\treturn Promise.resolve();\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (state.refreshPending || state.refreshLoading || state.refreshLiveTimer || state.refreshRetryTimer) return Promise.resolve();\n\t\t\t\t\t\t\tif (state.olderLoading) {\n\t\t\t\t\t\t\t\tstate.newerPending = true;\n\t\t\t\t\t\t\t\treturn Promise.resolve();\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (!state.initialized) {\n\t\t\t\t\t\t\t\tif (!fromPending) state.newerPending = true;\n\t\t\t\t\t\t\t\treturn refreshLifecycleActivity(taskID, projectID);\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar newest = state.order.length > 0 && state.records[state.order[0]];\n\t\t\t\t\t\t\tif (!newest || !newest.id) {\n\t\t\t\t\t\t\t\tif (!fromPending) state.newerPending = true;\n\t\t\t\t\t\t\t\treturn refreshLifecycleActivity(taskID, projectID);\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar version = state.requestVersion;\n\t\t\t\t\t\t\tvar requestID = ++state.requestSerial;\n\t\t\t\t\t\t\tstate.newerRequestID = requestID;\n\t\t\t\t\t\t\tstate.newerLoading = true;\n\t\t\t\t\t\t\tstate.newerError = '';\n\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\treturn fetchPage(taskID, projectID, 'newer', newest.id).then(function(page) {\n\t\t\t\t\t\t\t\tif (!requestIsCurrent(state, container, version, requestID, 'newer')) return;\n\t\t\t\t\t\t\t\tmergeRows(state, page.items);\n\t\t\t\t\t\t\t\tif (page.hasMore && page.items.length > 0) {\n\t\t\t\t\t\t\t\t\taddLifecycleGap(state, page.nextCursor, String(page.items[page.items.length - 1].id || ''));\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tstate.newerLoading = false;\n\t\t\t\t\t\t\t\tstate.newerError = '';\n\t\t\t\t\t\t\t\tstate.refreshError = '';\n\t\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\t\tschedulePendingRefresh(state, taskID, projectID);\n\t\t\t\t\t\t\t\tschedulePendingNewer(state, taskID, projectID);\n\t\t\t\t\t\t\t}).catch(function(error) {\n\t\t\t\t\t\t\t\tif (!requestIsCurrent(state, container, version, requestID, 'newer')) return;\n\t\t\t\t\t\t\t\tstate.newerLoading = false;\n\t\t\t\t\t\t\t\tstate.newerError = error && error.message || 'Unable to check for new lifecycle activity';\n\t\t\t\t\t\t\t\trenderState(state, container, true);\n\t\t\t\t\t\t\t\tschedulePendingRefresh(state, taskID, projectID);\n\t\t\t\t\t\t\t\tschedulePendingNewer(state, taskID, projectID);\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\t\t\t\t\t\tfunction scheduleLiveRefresh(taskID, projectID, mode) {\n\t\t\t\t\t\t\tvar inspector = element('task-details-panel');\n\t\t\t\t\t\t\tvar lifecyclePanel = element('tab-lifecycle');\n\t\t\t\t\t\t\tif ((inspector && inspector.hidden) || (lifecyclePanel && lifecyclePanel.classList.contains('hidden'))) return;\n\t\t\t\t\t\t\tvar state = getState(taskID, projectID);\n\t\t\t\t\t\t\tif (mode === 'newer') {\n\t\t\t\t\t\t\t\tif (state.refreshPending || state.refreshLiveTimer || state.refreshRetryTimer) return;\n\t\t\t\t\t\t\t\tif (hasActiveLifecycleRequest(state)) {\n\t\t\t\t\t\t\t\t\tstate.newerPending = true;\n\t\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tif (state.newerLiveTimer) return;\n\t\t\t\t\t\t\t\tstate.newerLiveTimer = setTimeout(function() {\n\t\t\t\t\t\t\t\t\tstate.newerLiveTimer = null;\n\t\t\t\t\t\t\t\t\tif (state.refreshPending || state.refreshLiveTimer || state.refreshRetryTimer || hasActiveLifecycleRequest(state)) {\n\t\t\t\t\t\t\t\t\t\tif (!state.refreshPending && !state.refreshLiveTimer && !state.refreshRetryTimer) state.newerPending = true;\n\t\t\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\tloadNewer(taskID, projectID, 0);\n\t\t\t\t\t\t\t\t}, 150);\n\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\tstate.refreshPending = true;\n\t\t\t\t\t\t\tif (state.newerLiveTimer) {\n\t\t\t\t\t\t\t\tclearTimeout(state.newerLiveTimer);\n\t\t\t\t\t\t\t\tstate.newerLiveTimer = null;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (state.newerRetryTimer) {\n\t\t\t\t\t\t\t\tclearTimeout(state.newerRetryTimer);\n\t\t\t\t\t\t\t\tstate.newerRetryTimer = null;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tstate.newerPending = false;\n\t\t\t\t\t\t\tif (hasActiveLifecycleRequest(state) || state.refreshLiveTimer || state.refreshRetryTimer) return;\n\t\t\t\t\t\t\tstate.refreshLiveTimer = setTimeout(function() {\n\t\t\t\t\t\t\t\tstate.refreshLiveTimer = null;\n\t\t\t\t\t\t\t\tif (hasActiveLifecycleRequest(state)) {\n\t\t\t\t\t\t\t\t\tstate.refreshPending = true;\n\t\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\trefreshLifecycleActivity(taskID, projectID, true);\n\t\t\t\t\t\t\t}, 150);\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction handleGapScrollIntent(event) {\n\t\t\t\t\t\t\tvar port = element('lifecycle-activity-scroll');\n\t\t\t\t\t\t\tif (!port || !(event.target === port || port.contains(event.target))) return;\n\t\t\t\t\t\t\tif (event.type === 'keydown') {\n\t\t\t\t\t\t\t\tvar key = event.key || '';\n\t\t\t\t\t\t\t\tif (key !== 'ArrowDown' && key !== 'PageDown' && key !== 'End' && key !== ' ') return;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar container = element('lifecycle-activity-list');\n\t\t\t\t\t\t\tif (!container) return;\n\t\t\t\t\t\t\tgetState(container.dataset.taskId, container.dataset.projectId || '').gapScrollIntent = true;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction handleScroll() {\n\t\t\t\t\t\t\tvar container = element('lifecycle-activity-list');\n\t\t\t\t\t\t\tvar panel = element('tab-lifecycle');\n\t\t\t\t\t\t\tif (!container || (panel && panel.classList.contains('hidden'))) return;\n\t\t\t\t\t\t\tvar state = getState(container.dataset.taskId, container.dataset.projectId || '');\n\t\t\t\t\t\t\tif (!state.initialized || state.restoring || state.olderLoading || (state.gaps.length === 0 && !state.olderHasMore)) return;\n\t\t\t\t\t\t\tcaptureScroll(state, container);\n\t\t\t\t\t\t\tvar port = scrollport(container);\n\t\t\t\t\t\t\tif (state.gaps.length > 0 && state.gapScrollIntent) {\n\t\t\t\t\t\t\t\tvar bounds = port.getBoundingClientRect();\n\t\t\t\t\t\t\t\tvar markers = container.querySelectorAll('[data-lifecycle-gap]');\n\t\t\t\t\t\t\t\tfor (var i = 0; i < markers.length; i++) {\n\t\t\t\t\t\t\t\t\tvar markerRect = markers[i].getBoundingClientRect();\n\t\t\t\t\t\t\t\t\tif (markerRect.top < bounds.bottom + 180 && markerRect.bottom > bounds.top - 180) {\n\t\t\t\t\t\t\t\t\t\tstate.gapScrollIntent = false;\n\t\t\t\t\t\t\t\t\t\tloadLifecycleGap(state.taskID, state.projectID, markers[i].getAttribute('data-lifecycle-gap'));\n\t\t\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar nearBottom = port !== container ? port.scrollHeight - port.scrollTop - port.clientHeight < 180 : container.getBoundingClientRect().bottom - window.innerHeight < 180;\n\t\t\t\t\t\t\tif (nearBottom && state.olderHasMore) loadOlder(state.taskID, state.projectID);\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction handleClick(event) {\n\t\t\t\t\t\t\tvar target = event.target;\n                            if (!root.contains(target)) return;\n                            var threadButton = target && target.closest && target.closest('[data-lifecycle-thread]');\n                            if (threadButton) {\n                                event.preventDefault();\n                                var workspaceRoot = root;\n                                var id = threadButton.dataset.lifecycleThread;\n                                var workspace = window.taskWorkspaceFor && window.taskWorkspaceFor(threadButton);\n                                if (workspace) workspace.openThread();\n                                threadButton.disabled = true;\n                                (async function() {\n                                    try {\n                                        while (workspaceRoot && workspaceRoot.isConnected) {\n                                            var message = Array.from(workspaceRoot.querySelectorAll('[data-exec-id]')).find(function(el) { return el.dataset.execId === id; });\n                                            if (message) { window.openVibelyScrollIntoPanel(message, {container: message.closest(':is(#task-thread-messages,[data-thread-role=\"task-thread-messages\"])'), block:'center'}); return; }\n                                            var loader = workspaceRoot.querySelector('[data-earlier-loader]');\n                                            if (!loader || !window.htmx) break;\n                                            await htmx.ajax('GET', loader.getAttribute('hx-get'), {source:loader, target:loader, swap:loader.getAttribute('hx-swap') || 'outerHTML'});\n                                            if (loader.isConnected) break;\n                                        }\n                                        threadButton.textContent = 'Execution is not available in the thread';\n                                    } finally { threadButton.disabled = false; }\n                                })();\n                                return;\n                            }\n\n\t\t\t\t\t\t\tvar gapButton = target && target.closest && target.closest('[data-lifecycle-load-gap], [data-lifecycle-retry-gap]');\n\t\t\t\t\t\t\tif (gapButton) {\n\t\t\t\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\t\t\t\tvar gapContainer = element('lifecycle-activity-list');\n\t\t\t\t\t\t\t\tif (gapContainer) {\n\t\t\t\t\t\t\t\t\tvar gapID = gapButton.getAttribute('data-lifecycle-load-gap') || gapButton.getAttribute('data-lifecycle-retry-gap');\n\t\t\t\t\t\t\t\t\tloadLifecycleGap(gapContainer.dataset.taskId, gapContainer.dataset.projectId || '', gapID);\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar olderButton = target && target.closest && target.closest('[data-lifecycle-load-older]');\n\t\t\t\t\t\t\tif (olderButton) {\n\t\t\t\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\t\t\t\tvar olderContainer = element('lifecycle-activity-list');\n\t\t\t\t\t\t\t\tif (olderContainer) loadOlder(olderContainer.dataset.taskId, olderContainer.dataset.projectId || '');\n\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar retry = target && target.closest && target.closest('[data-lifecycle-retry]');\n\t\t\t\t\t\t\tif (retry) {\n\t\t\t\t\t\t\t\tevent.preventDefault();\n\t\t\t\t\t\t\t\tvar retryContainer = element('lifecycle-activity-list');\n\t\t\t\t\t\t\t\tif (retryContainer) {\n\t\t\t\t\t\t\t\t\tif (retry.getAttribute('data-lifecycle-retry') === 'older') loadOlder(retryContainer.dataset.taskId, retryContainer.dataset.projectId || '');\n\t\t\t\t\t\t\t\t\telse if (retry.getAttribute('data-lifecycle-retry') === 'newer') loadNewer(retryContainer.dataset.taskId, retryContainer.dataset.projectId || '', 0);\n\t\t\t\t\t\t\t\t\telse refreshLifecycleActivity(retryContainer.dataset.taskId, retryContainer.dataset.projectId || '');\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar tab = target && target.closest && target.closest('[data-tab=\"lifecycle\"]');\n\t\t\t\t\t\t\tif (!tab) return;\n\t\t\t\t\t\t\tvar tabContainer = element('lifecycle-activity-list');\n\t\t\t\t\t\t\tif (tabContainer) refreshLifecycleActivity(tabContainer.dataset.taskId, tabContainer.dataset.projectId || '');\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction handleLiveConnected(event) {\n\t\t\t\t\t\t\tvar detail = event && event.detail || {};\n\t\t\t\t\t\t\tif (!detail.reconnected) return;\n\t\t\t\t\t\t\tvar container = element('lifecycle-activity-list');\n\t\t\t\t\t\t\tif (!container || (detail.task_id && detail.task_id !== container.dataset.taskId)) return;\n\t\t\t\t\t\t\tvar state = getState(container.dataset.taskId, container.dataset.projectId || '');\n\t\t\t\t\t\t\tmarkRetainedNonterminalExecutions(state);\n\t\t\t\t\t\t\tscheduleLiveRefresh(container.dataset.taskId, container.dataset.projectId || '', 'refresh');\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction handleTaskEvent(event) {\n\t\t\t\t\t\t\tvar data = event && event.detail || {};\n\t\t\t\t\t\t\tif (typeof data === 'string') {\n\t\t\t\t\t\t\t\ttry { data = JSON.parse(data); } catch (error) { return; }\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tvar container = element('lifecycle-activity-list');\n\t\t\t\t\t\t\tif (!container || !data || data.task_id !== container.dataset.taskId) return;\n\t\t\t\t\t\t\tif (data.project_id && data.project_id !== container.dataset.projectId) return;\n\t\t\t\t\t\t\tvar relevant = {\n\t\t\t\t\t\t\t\ttask_status_changed: true,\n\t\t\t\t\t\t\t\ttask_category_changed: true,\n\t\t\t\t\t\t\t\ttask_thread_execution_started: true,\n\t\t\t\t\t\t\t\ttask_lifecycle_execution_changed: true,\n\t\t\t\t\t\t\t\ttask_thread_input_applied: true,\n\t\t\t\t\t\t\t\ttask_thread_input_queued: true,\n\t\t\t\t\t\t\t\ttask_thread_input_steered: true\n\t\t\t\t\t\t\t};\n\t\t\t\t\t\t\tif (data.type === 'task_lifecycle_execution_changed' && data.exec_id) {\n\t\t\t\t\t\t\t\tvar state = getState(container.dataset.taskId, container.dataset.projectId || '');\n\t\t\t\t\t\t\t\tmarkExecutionForRefresh(state, data.exec_id);\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\tif (relevant[data.type]) scheduleLiveRefresh(container.dataset.taskId, container.dataset.projectId || '', data.type === 'task_thread_execution_started' || data.type === 'task_thread_input_applied' ? 'newer' : 'refresh');\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction handleBeforeSwap(event) {\n\t\t\t\t\t\t\tvar target = event && event.detail && event.detail.target;\n\t\t\t\t\t\t\tif (!target) return;\n\t\t\t\t\t\t\tif (event.detail.shouldSwap !== false && (target === root || target.contains(root))) {\n\t\t\t\t\t\t\t\trememberAllScroll();\n\t\t\t\t\t\t\t\tcleanup();\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction handleCleanup(event) {\n\t\t\t\t\t\t\tvar target = event.detail && event.detail.elt;\n\t\t\t\t\t\t\tif (target && (target === root || target.contains(root))) cleanup();\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction cleanup() {\n\t\t\t\t\t\t\tif (disposed) return;\n\t\t\t\t\t\t\tdisposed = true;\n\t\t\t\t\t\t\trequests.abort();\n\t\t\t\t\t\t\thandlers.delete(root);\n\t\t\t\t\t\t\tdocument.body && document.body.removeEventListener('htmx:beforeCleanupElement', handleCleanup);\n\t\t\t\t\t\t\trememberAllScroll();\n\t\t\t\t\t\t\tdocument.removeEventListener('click', handleClick);\n\t\t\t\t\t\t\tdocument.removeEventListener('scroll', handleScroll, true);\n\t\t\t\t\t\t\tdocument.removeEventListener('wheel', handleGapScrollIntent, true);\n\t\t\t\t\t\t\tdocument.removeEventListener('touchmove', handleGapScrollIntent, true);\n\t\t\t\t\t\t\tdocument.removeEventListener('pointerdown', handleGapScrollIntent, true);\n\t\t\t\t\t\t\tdocument.removeEventListener('keydown', handleGapScrollIntent, true);\n\t\t\t\t\t\t\twindow.removeEventListener('scroll', handleScroll, true);\n\t\t\t\t\t\t\twindow.removeEventListener('sse-task-event', handleTaskEvent);\n\t\t\t\t\t\t\twindow.removeEventListener('sse-live-connected', handleLiveConnected);\n\t\t\t\t\t\t\troot.removeEventListener('task-pane-connected', handleLiveConnected);\n\t\t\t\t\t\t\tdocument.body && document.body.removeEventListener('htmx:beforeSwap', handleBeforeSwap);\n\t\t\t\t\t\t\townedStates.forEach(function(state) {\n\t\t\t\t\t\t\t\tif (state.liveTimer) {\n\t\t\t\t\t\t\t\t\tclearTimeout(state.liveTimer);\n\t\t\t\t\t\t\t\t\tstate.liveTimer = null;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tif (state.newerLiveTimer) {\n\t\t\t\t\t\t\t\t\tclearTimeout(state.newerLiveTimer);\n\t\t\t\t\t\t\t\t\tstate.newerLiveTimer = null;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tif (state.refreshLiveTimer) {\n\t\t\t\t\t\t\t\t\tclearTimeout(state.refreshLiveTimer);\n\t\t\t\t\t\t\t\t\tstate.refreshLiveTimer = null;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tif (state.newerRetryTimer) {\n\t\t\t\t\t\t\t\t\tclearTimeout(state.newerRetryTimer);\n\t\t\t\t\t\t\t\t\tstate.newerRetryTimer = null;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tif (state.refreshRetryTimer) {\n\t\t\t\t\t\t\t\t\tclearTimeout(state.refreshRetryTimer);\n\t\t\t\t\t\t\t\t\tstate.refreshRetryTimer = null;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t\tstate.newerPending = false;\n\t\t\t\t\t\t\t\t\tstate.gapScrollIntent = false;\n\t\t\t\t\t\t\t\t\tstate.refreshPending = false;\t\t\t\t\t\t\t\tstate.refreshLoading = false;\n\t\t\t\t\t\t\t\tstate.olderLoading = false;\n\t\t\t\t\t\t\t\tstate.newerLoading = false;\n\t\t\t\t\t\t\t\tstate.initialLoading = false;\n\t\t\t\t\t\t\t\tstate.refreshRequestID = 0;\n\t\t\t\t\t\t\t\tstate.olderRequestID = 0;\n\t\t\t\t\t\t\t\t\tstate.newerRequestID = 0;\n\t\t\t\t\t\t\t\t\tstate.gaps.forEach(function(gap) {\n\t\t\t\t\t\t\t\t\t\tgap.loading = false;\n\t\t\t\t\t\t\t\t\t\tgap.requestID = 0;\n\t\t\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\t\t\tstate.requestVersion++;\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\thandlers.set(root, { cleanup: cleanup, refresh: refreshLifecycleActivity });\n\t\t\t\t\t\twindow.refreshLifecycleActivity = function(taskID, projectID) {\n\t\t\t\t\t\t\tfor (var entry of handlers) {\n\t\t\t\t\t\t\t\tvar list = entry[0].querySelector(':is(#lifecycle-activity-list,[id^=lifecycle-activity-list--])');\n\t\t\t\t\t\t\t\tif (entry[0].isConnected && list && list.dataset.taskId === taskID && (!projectID || list.dataset.projectId === projectID)) {\n\t\t\t\t\t\t\t\t\treturn entry[1].refresh(taskID, list.dataset.projectId || '');\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t};\n\t\t\t\t\t\tif (document.body) document.body.addEventListener('htmx:beforeCleanupElement', handleCleanup);\n\t\t\t\t\t\tdocument.addEventListener('click', handleClick);\n\t\t\t\t\t\t\tdocument.addEventListener('scroll', handleScroll, true);\n\t\t\t\t\t\t\tdocument.addEventListener('wheel', handleGapScrollIntent, true);\n\t\t\t\t\t\t\tdocument.addEventListener('touchmove', handleGapScrollIntent, true);\n\t\t\t\t\t\t\tdocument.addEventListener('pointerdown', handleGapScrollIntent, true);\n\t\t\t\t\t\t\tdocument.addEventListener('keydown', handleGapScrollIntent, true);\n\t\t\t\t\t\t\twindow.addEventListener('scroll', handleScroll, true);\t\t\t\t\t\twindow.addEventListener('sse-task-event', handleTaskEvent);\n\t\t\t\t\t\twindow.addEventListener('sse-live-connected', handleLiveConnected);\n\t\t\t\t\t\troot.addEventListener('task-pane-connected', handleLiveConnected);\n\t\t\t\t\t\tif (document.body) document.body.addEventListener('htmx:beforeSwap', handleBeforeSwap);\n\n\t\t\t\t\tif (root.querySelector('[data-tab=\"lifecycle\"].tab-active')) {\n\t\t\t\t\t\tvar initial = element('lifecycle-activity-list');\n\t\t\t\t\t\tif (initial) refreshLifecycleActivity(initial.dataset.taskId, initial.dataset.projectId || '');\n\t\t\t\t\t}\n\t\t\t\t})();\n\t\t\t\t</script></div><!-- End Tab: Lifecycle -->")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = TaskDetailPanel().Render(templ.WithChildren(ctx, templ_7745c5c3_Var20), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = TaskDetailPanel(task.ID).Render(templ.WithChildren(ctx, templ_7745c5c3_Var31), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 130, "<!-- Tab: Changes -->")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 159, "<!-- Tab: Changes -->")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1396,25 +1762,38 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 			templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 			templ_7745c5c3_Buffer := templ.GetBuffer()
 			var templ_7745c5c3_ElementScripts []templ.ComponentScript
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 131, "<div id=\"tab-changes\" class=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 160, "<div id=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var61 = []any{"task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "changes")}
-			templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var61...)
+			var templ_7745c5c3_Var88 string
+			templ_7745c5c3_Var88, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "tab-changes")).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1531, Col: 65}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var88)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var62 string
-			templ_7745c5c3_Var62, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var61).String()).Resolve(ctx)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 161, "\" class=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var89 = []any{"task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "changes")}
+			templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var89...)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var90 string
+			templ_7745c5c3_Var90, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var89).String()).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
 				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1, Col: 0}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var62)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var90)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 132, "\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 162, "\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1428,61 +1807,74 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 			}
 			templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 133, "><div id=\"changes-content\" hx-get=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 163, "><div id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var63 string
-		templ_7745c5c3_Var63, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s/changes?project_id=%s", task.ID, layout.WorkspaceProjectID(ctx, task.ProjectID))).Resolve(ctx)
+		var templ_7745c5c3_Var91 string
+		templ_7745c5c3_Var91, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "changes-content")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1496, Col: 116}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1533, Col: 66}
 		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var63)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 134, "\" hx-trigger=\"refreshChanges from:body\" hx-swap=\"innerHTML\" data-task-id=\"")
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var91)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var64 string
-		templ_7745c5c3_Var64, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ID).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1499, Col: 26}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var64)
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 164, "\" hx-get=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 135, "\">")
+		var templ_7745c5c3_Var92 string
+		templ_7745c5c3_Var92, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s/changes?project_id=%s", task.ID, layout.WorkspaceProjectID(ctx, task.ProjectID))).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1534, Col: 116}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var92)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 165, "\" hx-trigger=\"refreshChanges from:body\" hx-swap=\"innerHTML\" data-task-id=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var93 string
+		templ_7745c5c3_Var93, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ID).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1537, Col: 26}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var93)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 166, "\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if defaultTab == "changes" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 136, "<div class=\"card bg-base-100 shadow-sm border border-base-300\" hx-get=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 167, "<div class=\"card bg-base-100 shadow-sm border border-base-300\" hx-get=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var65 string
-			templ_7745c5c3_Var65, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s/changes?project_id=%s", task.ID, layout.WorkspaceProjectID(ctx, task.ProjectID))).Resolve(ctx)
+			var templ_7745c5c3_Var94 string
+			templ_7745c5c3_Var94, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s/changes?project_id=%s", task.ID, layout.WorkspaceProjectID(ctx, task.ProjectID))).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1502, Col: 180}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1540, Col: 180}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var65)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var94)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 137, "\" hx-trigger=\"load\" hx-swap=\"outerHTML\"><div class=\"card-body\"><h4 class=\"text-lg font-bold mb-3\">File Changes</h4><p class=\"text-sm opacity-60\">Loading changes...</p></div></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 168, "\" hx-trigger=\"load\" hx-swap=\"outerHTML\"><div class=\"card-body\"><h4 class=\"text-lg font-bold mb-3\">File Changes</h4><p class=\"text-sm opacity-60\">Loading changes...</p></div></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 138, "<div class=\"card bg-base-100 shadow-sm border border-base-300\"><div class=\"card-body\"><h4 class=\"text-lg font-bold mb-3\">File Changes</h4><p class=\"text-sm opacity-60\">Changes load on demand when you open this tab.</p></div></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 169, "<div class=\"card bg-base-100 shadow-sm border border-base-300\"><div class=\"card-body\"><h4 class=\"text-lg font-bold mb-3\">File Changes</h4><p class=\"text-sm opacity-60\">Changes load on demand when you open this tab.</p></div></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 139, "</div></div><!-- End Tab: Changes --><!-- Tab: Thread -->")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 170, "</div></div><!-- End Tab: Changes --><!-- Tab: Thread -->")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1490,25 +1882,38 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 			templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 			templ_7745c5c3_Buffer := templ.GetBuffer()
 			var templ_7745c5c3_ElementScripts []templ.ComponentScript
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 140, "<div id=\"tab-chat\" class=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 171, "<div id=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var66 = []any{"task-tab-panel flex-1 flex flex-col min-h-0", templ.KV("hidden", defaultTab == "changes")}
-			templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var66...)
+			var templ_7745c5c3_Var95 string
+			templ_7745c5c3_Var95, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "tab-chat")).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1560, Col: 62}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var95)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var67 string
-			templ_7745c5c3_Var67, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var66).String()).Resolve(ctx)
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 172, "\" class=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var96 = []any{"task-tab-panel flex-1 flex flex-col min-h-0", templ.KV("hidden", defaultTab == "changes")}
+			templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var96...)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var97 string
+			templ_7745c5c3_Var97, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var96).String()).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
 				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1, Col: 0}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var67)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var97)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 141, "\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 173, "\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1522,46 +1927,59 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 			}
 			templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 142, "><div id=\"thread-content\" hx-get=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 174, "><div id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var68 string
-		templ_7745c5c3_Var68, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s/thread", task.ID)).Resolve(ctx)
+		var templ_7745c5c3_Var98 string
+		templ_7745c5c3_Var98, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "thread-content")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1525, Col: 53}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1562, Col: 65}
 		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var68)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 143, "\" hx-trigger=\"none\" hx-swap=\"innerHTML\" data-task-id=\"")
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var98)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var69 string
-		templ_7745c5c3_Var69, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ID).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1528, Col: 26}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var69)
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 175, "\" hx-get=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 144, "\" data-loaded=\"")
+		var templ_7745c5c3_Var99 string
+		templ_7745c5c3_Var99, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s/thread", task.ID)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1563, Col: 53}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var99)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var70 string
-		templ_7745c5c3_Var70, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(len(initialThread) > 0)).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1529, Col: 52}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var70)
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 176, "\" hx-trigger=\"none\" hx-swap=\"innerHTML\" data-task-id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 145, "\" data-loading=\"false\" class=\"flex-1 flex flex-col min-h-0\">")
+		var templ_7745c5c3_Var100 string
+		templ_7745c5c3_Var100, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.ID).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1566, Col: 26}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var100)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 177, "\" data-loaded=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var101 string
+		templ_7745c5c3_Var101, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(len(initialThread) > 0)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1567, Col: 52}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var101)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 178, "\" data-loading=\"false\" class=\"flex-1 flex flex-col min-h-0\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1571,38 +1989,12 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 146, "<div class=\"flex-1 flex items-center justify-center min-h-0\" data-thread-loading role=\"status\"><span class=\"loading loading-spinner loading-sm opacity-50\" aria-hidden=\"true\"></span> <span class=\"sr-only\">Thread is loading...</span></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 179, "<div class=\"flex-1 flex items-center justify-center min-h-0\" data-thread-loading role=\"status\"><span class=\"loading loading-spinner loading-sm opacity-50\" aria-hidden=\"true\"></span> <span class=\"sr-only\">Thread is loading...</span></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 147, "</div></div><!-- End Tab: Thread --></div>")
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Var71 := templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
-			templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
-			templ_7745c5c3_Buffer, templ_7745c5c3_IsBuffer := templruntime.GetBuffer(templ_7745c5c3_W)
-			if !templ_7745c5c3_IsBuffer {
-				defer func() {
-					templ_7745c5c3_BufErr := templruntime.ReleaseBuffer(templ_7745c5c3_Buffer)
-					if templ_7745c5c3_Err == nil {
-						templ_7745c5c3_Err = templ_7745c5c3_BufErr
-					}
-				}()
-			}
-			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 148, "The task will remain, but it will no longer run on this schedule.")
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			return nil
-		})
-		templ_7745c5c3_Err = DestructiveConfirmDialog("delete_schedule_confirm_modal", "Close delete schedule confirmation", "Delete Schedule", "Are you sure you want to delete the schedule for ", "delete_schedule_confirm_name", "", "? This action cannot be undone.", templ.ComponentScript{Call: "delete_schedule_confirm_modal.close()"}, templ.ComponentScript{Call: "confirmDeleteSchedule()"}).Render(templ.WithChildren(ctx, templ_7745c5c3_Var71), templ_7745c5c3_Buffer)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 149, "<script>\n\t\t\t\t\t\t\tvar deleteScheduleID = '';\n\t\t\t\t\t\t\tvar deleteScheduleTarget = '#task-detail-content';\n\t\t\t\t\t\t\tvar deleteScheduleTargetElement = null;\n\t\t\t\t\t\t\tvar deleteScheduleSwap = 'outerHTML';\n\n\t\t\t\t\t\t\tfunction openDeleteScheduleConfirm(button) {\n\t\t\t\t\t\t\t\tif (!button) return;\n\t\t\t\t\t\t\t\tdeleteScheduleID = button.dataset.scheduleId || '';\n\t\t\t\t\t\t\t\tif (!deleteScheduleID) return;\n\t\t\t\t\t\t\t\tdeleteScheduleTarget = button.dataset.scheduleTarget || '#task-detail-content';\n\t\t\t\t\t\t\t\tdeleteScheduleTargetElement = deleteScheduleTarget.indexOf('closest ') === 0 ? button.closest(deleteScheduleTarget.replace(/^closest\\s+/, '')) : null;\n\t\t\t\t\t\t\t\tdeleteScheduleSwap = button.dataset.scheduleSwap || 'outerHTML';\n\t\t\t\t\t\t\t\twindow.openDestructiveConfirmDialog('delete_schedule_confirm_modal', 'delete_schedule_confirm_name', button.dataset.scheduleTitle || 'this task');\n\t\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\tfunction confirmDeleteSchedule() {\n\t\t\t\t\t\t\t\tif (!deleteScheduleID) return;\n\t\t\t\t\t\t\t\tvar modal = document.getElementById('delete_schedule_confirm_modal');\n\t\t\t\t\t\t\t\tif (modal) modal.close();\n\t\t\t\t\t\t\t\tvar target = deleteScheduleTargetElement || deleteScheduleTarget;\n\t\t\t\t\t\t\t\thtmx.ajax('DELETE', '/schedules/' + deleteScheduleID, {\n\t\t\t\t\t\t\t\t\ttarget: target,\n\t\t\t\t\t\t\t\t\tswap: deleteScheduleSwap\n\t\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\t}\n\n\t\t\t\t\t\tvar _threadContentLoading = false;\n\t\t\t\t\tfunction _currentTaskIdFromPath() {\n\t\t\t\t\t\tvar mounted = document.getElementById('task-detail-content');\n\t\t\t\t\t\tif (mounted && mounted.dataset.taskId) return mounted.dataset.taskId;\n\t\t\t\t\t\tvar taskIdMatch = window.location.pathname.match(/\\/tasks\\/([^\\/]+)/);\n\t\t\t\t\t\treturn taskIdMatch && taskIdMatch[1] ? taskIdMatch[1] : '';\n\t\t\t\t\t}\n\n\t\t\t\t\tfunction _isChatTabActive() {\n\t\t\t\t\t\tvar chatPanel = document.getElementById('tab-chat');\n\t\t\t\t\t\treturn !!chatPanel && !chatPanel.classList.contains('hidden');\n\t\t\t\t\t}\n\n\t\t\t\t\tfunction _taskThreadScrollStateKey(taskId) {\n\t\t\t\t\t\treturn taskId ? 'task-thread-scroll-' + taskId : '';\n\t\t\t\t\t}\n\n\t\t\t\t\tfunction _getTaskThreadScrollState(taskId) {\n\t\t\t\t\t\twindow._taskThreadScrollStates = window._taskThreadScrollStates || {};\n\t\t\t\t\t\tvar key = _taskThreadScrollStateKey(taskId || _currentTaskIdFromPath());\n\t\t\t\t\t\treturn key ? window._taskThreadScrollStates[key] : null;\n\t\t\t\t\t}\n\n\t\t\t\t\tfunction _saveTaskThreadScrollState(taskId) {\n\t\t\t\t\t\ttaskId = taskId || _currentTaskIdFromPath();\n\t\t\t\t\t\tvar key = _taskThreadScrollStateKey(taskId);\n\t\t\t\t\t\tvar chatMessages = document.getElementById('task-thread-messages');\n\t\t\t\t\t\tif (!key || !chatMessages || !window.chatAutoScroll) return;\n\t\t\t\t\t\tvar tracker = window._taskThreadPageTracker;\n\t\t\t\t\t\tvar userScrolledUp = tracker\n\t\t\t\t\t\t\t? !!tracker.userScrolledUp\n\t\t\t\t\t\t\t: !!window._taskThreadUserScrolledUp;\n\t\t\t\t\t\tvar snapshot = tracker && typeof tracker.snapshot === 'function'\n\t\t\t\t\t\t\t? tracker.snapshot()\n\t\t\t\t\t\t\t: { scrollTop: chatMessages.scrollTop || 0, userScrolledUp: userScrolledUp, pinned: !userScrolledUp };\n\t\t\t\t\t\twindow._taskThreadScrollStates = window._taskThreadScrollStates || {};\n\t\t\t\t\t\twindow._taskThreadScrollStates[key] = snapshot;\n\t\t\t\t\t\twindow._taskThreadUserScrolledUp = !!snapshot.userScrolledUp;\n\t\t\t\t\t}\n\n\t\t\t\t\tfunction _restoreThreadScrollOrBottom(taskId, forceBottom) {\n\t\t\t\t\t\trequestAnimationFrame(function() {\n\t\t\t\t\t\t\tvar chatMessages = document.getElementById('task-thread-messages');\n\t\t\t\t\t\t\tif (!chatMessages || !window.chatAutoScroll || !_isChatTabActive() || _currentTaskIdFromPath() !== taskId) return;\n\t\t\t\t\t\t\t// The delayed page initializer can run after the reader has moved\n\t\t\t\t\t\t\t// in the cached preview. Its saved state must not override live intent.\n\t\t\t\t\t\t\tvar liveTracker = window._taskThreadPageTracker;\n\t\t\t\t\t\t\tif (!forceBottom && liveTracker && liveTracker.element === chatMessages) {\n\t\t\t\t\t\t\t\tif (liveTracker.flushPendingScrollIntent) liveTracker.flushPendingScrollIntent();\n\t\t\t\t\t\t\t\tif (!liveTracker.shouldAutoScroll()) return;\n\t\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\tvar state = _getTaskThreadScrollState(taskId);\n\t\t\t\t\t\t\tif (!forceBottom && state) {\n\t\t\t\t\t\t\t\tchatMessages.scrollTop = state.userScrolledUp ? (state.scrollTop || 0) : chatMessages.scrollHeight;\n\t\t\t\t\t\t\t\tif (window._taskThreadPageTracker) window._taskThreadPageTracker.userScrolledUp = !!state.userScrolledUp;\n\t\t\t\t\t\t\t\twindow._taskThreadUserScrolledUp = !!state.userScrolledUp;\n\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\tif (!forceBottom) {\n\t\t\t\t\t\t\t\tvar tracker = window._taskThreadPageTracker;\n\t\t\t\t\t\t\t\tvar userScrolledUp = false;\n\t\t\t\t\t\t\t\tif (tracker && typeof tracker.userScrolledUp === 'boolean') {\n\t\t\t\t\t\t\t\t\tuserScrolledUp = tracker.userScrolledUp;\n\t\t\t\t\t\t\t\t} else if (typeof window._taskThreadUserScrolledUp === 'boolean') {\n\t\t\t\t\t\t\t\t\tuserScrolledUp = window._taskThreadUserScrolledUp;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tif (userScrolledUp) return;\n\t\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\twindow.chatAutoScroll.scrollToBottom(chatMessages, !!forceBottom);\n\t\t\t\t\t\t\t_saveTaskThreadScrollState(taskId);\n\t\t\t\t\t\t});\n\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction _closeTaskThreadEventSourcesForRefresh() {\n\t\t\t\t\t\t\tif (!window._threadEventSources) return;\n\t\t\t\t\t\t\twindow._threadEventSources.slice().forEach(function(es) {\n\t\t\t\t\t\t\t\ttry { es.close(); } catch(e) {}\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\twindow._threadEventSources = [];\n\t\t\t\t\t\t\twindow._taskThreadStreamingActive = false;\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction _loadThreadContent(taskId, forceReload) {\n\t\t\t\t\t\t\tvar threadContent = document.getElementById('thread-content');\n\t\t\t\t\t\t\tif (!threadContent || !taskId || threadContent.dataset.taskId !== taskId) return Promise.resolve(false);\n\t\t\t\t\t\t\tif (!forceReload && threadContent.dataset.loaded === 'true') return Promise.resolve(true);\n\t\t\t\t\t\t\tif (_threadContentLoading) return Promise.resolve(false);\n\t\t\t\t\t\t\tif (typeof htmx === 'undefined') return Promise.resolve(false);\n\n\t\t\t\t\t\t\tif (forceReload) _closeTaskThreadEventSourcesForRefresh();\n\t\t\t\t\t\t\t_threadContentLoading = true;\n\t\t\t\t\t\t\tthreadContent.dataset.loading = 'true';\n\t\t\t\t\t\t\treturn htmx.ajax('GET', '/tasks/' + taskId + '/thread', {\n\t\t\t\t\t\t\t\ttarget: '#thread-content[data-task-id=\"' + taskId.replace(/\"/g, '\\\\\"') + '\"]',\n\t\t\t\t\t\t\t\tswap: 'innerHTML'\n\t\t\t\t\t\t\t}).then(function() {\n\t\t\t\t\t\t\t\tvar updated = document.getElementById('thread-content');\n\t\t\t\t\t\t\t\tif (!updated || updated.dataset.taskId !== taskId) return false;\n\t\t\t\t\t\t\t\tupdated.dataset.loaded = 'true';\n\t\t\t\t\t\t\t\tupdated.dataset.loading = 'false';\n\t\t\t\t\t\t\t\tif (window.htmx && typeof htmx.process === 'function') htmx.process(updated);\n\t\t\t\t\t\t\t\treturn true;\n\t\t\t\t\t\t\t}).catch(function(err) {\n\t\t\t\t\t\t\t\tconsole.error('Failed to load thread content:', err);\n\t\t\t\t\t\t\t\tvar updated = document.getElementById('thread-content');\n\t\t\t\t\t\t\t\tif (updated) updated.dataset.loading = 'false';\n\t\t\t\t\t\t\t\treturn false;\n\t\t\t\t\t\t\t}).finally(function() {\n\t\t\t\t\t\t\t\t_threadContentLoading = false;\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction _refreshActiveThreadContent(taskId, attempt) {\n\t\t\t\t\t\t\tvar threadContent = document.getElementById('thread-content');\n\t\t\t\t\t\t\tif (!taskId || !_isChatTabActive() || !threadContent || threadContent.dataset.taskId !== taskId) return;\n\t\t\t\t\t\t\t_loadThreadContent(taskId, true).then(function(loaded) {\n\t\t\t\t\t\t\t\tvar currentThreadContent = document.getElementById('thread-content');\n\t\t\t\t\t\t\t\tif (!currentThreadContent || currentThreadContent.dataset.taskId !== taskId) return;\n\t\t\t\t\t\t\t\tif (!loaded && attempt < 8) {\n\t\t\t\t\t\t\t\t\tsetTimeout(function() { _refreshActiveThreadContent(taskId, attempt + 1); }, 150 * (attempt + 1));\n\t\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t_restoreThreadScrollOrBottom(taskId, false);\n\t\t\t\t\t\t\t\tif (window._initThreadStreaming) window._initThreadStreaming();\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\twindow._openTaskThreadAfterRun = function(taskId) {\n\t\t\t\t\t\t\t\ttaskId = taskId || _currentTaskIdFromPath();\n\t\t\t\t\t\t\t\tif (!taskId) return;\n\t\t\t\t\t\t\t\twindow.taskWorkspace.closePanel(false, false);\n\t\t\t\t\t\t\t\twindow.taskWorkspace.openThread();\n\t\t\t\t\t\t\t\tvar nextURL = '/tasks/' + taskId + '?tab=chat';\n\t\t\t\t\t\t\t\tif (window.location.pathname !== '/tasks/' + taskId) {\n\t\t\t\t\t\t\t\t\twindow.openVibelyNavigate(nextURL).catch(function(err) {\n\t\t\t\t\t\t\t\t\t\tconsole.error('[task-thread] Failed to open task thread:', err);\n\t\t\t\t\t\t\t\t\t});\n\t\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t_refreshActiveThreadContent(taskId, 0);\n\t\t\t\t\t\t\t};\n\t\t\t\t\tfunction _focusTaskThreadComposer(trigger) {\n\t\t\t\t\t\tif (!window.openVibelyRequestComposerFocus) return;\n\t\t\t\t\t\tvar threadForm = document.getElementById('task-thread-form');\n\t\t\t\t\t\tif (!threadForm) return;\n\t\t\t\t\t\twindow.openVibelyRequestComposerFocus({ root: threadForm, reason: 'task-thread-tab', trigger: trigger, force: true });\n\t\t\t\t\t}\n\n\t\t\t\t\t// File changes are consumed from the shared sidebar live stream.\n\t\t\t\t// Keep per-task filtering in-page to avoid creating another EventSource.\n\t\t\t\tvar _fileChangesListening = false;\n\t\t\t\tvar _fileChangesTaskId = null;\n\n\t\t\t\tfunction _isChangesTabActive() {\n\t\t\t\t\tvar changesPanel = document.getElementById('tab-changes');\n\t\t\t\t\treturn !!changesPanel && !changesPanel.classList.contains('hidden');\n\t\t\t\t}\n\n\t\t\tfunction _handleSharedFileChangeEvent(event) {\n\t\t\t\tif (!_fileChangesListening || !_fileChangesTaskId) return;\n\t\t\t\tvar data = event.detail || {};\n\t\t\t\tif (!data.task_id || data.task_id !== _fileChangesTaskId) return;\n\n\t\t\t\tif (data.type === 'diff_snapshot') {\n\t\t\t\t\t_updateDiffViewer();\n\t\t\t\t\treturn;\n\t\t\t\t}\n\t\t\t\tif (data.type === 'file_modified') {\n\t\t\t\t\tconsole.log('File modified:', data.file_path, 'via', data.tool_name);\n\t\t\t\t}\n\t\t\t}\n\n\t\t\tfunction _startFileChangesSSE(taskId) {\n                var content = document.getElementById(\"changes-content\");\n                if (content && content._diffRefreshState && content._diffRefreshState.dirty) _updateDiffViewer();\n\t\t\t\tif (!taskId) return;\n\t\t\t\tif (_fileChangesListening && _fileChangesTaskId === taskId) return;\n\t\t\t\t_fileChangesTaskId = taskId;\n\t\t\t\t_fileChangesListening = true;\n\t\t\t\tconsole.log('File changes live listener active for task:', taskId);\n\t\t\t}\n\n\t\t\tfunction _stopFileChangesSSE() {\n\t\t\t\t_fileChangesListening = false;\n\t\t\t\tconsole.log('File changes live listener paused');\n\t\t\t}\n\n\t\t\t\tfunction _computeDiffFingerprint(container) {\n\t\t\t\t\tvar viewer = container && container.querySelector('#diff-viewer');\n\t\t\t\t\tif (!viewer) return '';\n                    if (viewer.dataset.diffRevision) return viewer.dataset.diffRevision;\n\t\t\t\t\t// Use a simple hash of the full diff viewer HTML for accurate\n\t\t\t\t\t// change detection. The previous badge+row-count approach missed\n\t\t\t\t\t// content changes within existing lines.\n\t\t\t\t\tvar raw = viewer.innerHTML;\n\t\t\t\t\tvar h = 0;\n\t\t\t\t\tfor (var i = 0; i < raw.length; i++) {\n\t\t\t\t\t\th = ((h << 5) - h + raw.charCodeAt(i)) | 0;\n\t\t\t\t\t}\n\t\t\t\t\treturn String(h);\n\t\t\t\t}\n\n\t\t\t\tfunction _getDiffViewMode() {\n\t\t\t\t\tvar splitBtn = document.getElementById('diff-btn-split');\n\t\t\t\t\treturn (splitBtn && splitBtn.classList.contains('btn-active')) ? 'split' : 'inline';\n\t\t\t\t}\n\n                function _diffRefreshBlocked(content) {\n                    var selection = window.getSelection();\n                    return content.querySelector('.review-comment-form') ||\n                        (selection && !selection.isCollapsed && selection.containsNode(content, true));\n                }\n\n                function _watchDeferredDiffRefresh(content, state) {\n                    if (state.cleanup) return;\n                    function resume() {\n                        if (!content.isConnected) { state.cleanup(); return; }\n                        if (state.dirty && !state.pending && !_diffRefreshBlocked(content) && _isChangesTabActive()) {\n                            state.cleanup();\n                            _updateDiffViewer();\n                        }\n                    }\n                    var observer = new MutationObserver(resume);\n                    observer.observe(content, {childList:true, subtree:true});\n                    function cleanupElement(event) {\n                        var element = event.detail && event.detail.elt;\n                        if (element && (element === content || element.contains(content))) state.cleanup();\n                    }\n                    state.cleanup = function() {\n                        observer.disconnect();\n                        document.removeEventListener('selectionchange', resume);\n                        document.body.removeEventListener('htmx:beforeCleanupElement', cleanupElement);\n                        state.cleanup = null;\n                    };\n                    document.addEventListener('selectionchange', resume);\n                    document.body.addEventListener('htmx:beforeCleanupElement', cleanupElement);\n                }\n\n\t\t\t\tfunction _updateDiffViewer(diffOutput) {\n\t\t\t\t\tvar changesContent = document.getElementById('changes-content');\n\t\t\t\t\tif (!changesContent) return;\n\t\t\t\t\tif (!_isChangesTabActive()) return;\n                    var state = changesContent._diffRefreshState || (changesContent._diffRefreshState = {pending:false, dirty:false, started:0, applied:0});\n                    state.dirty = true;\n                    if (_diffRefreshBlocked(changesContent)) {\n                        _watchDeferredDiffRefresh(changesContent, state);\n                        return;\n                    }\n                    // Coalesce updates during a request, but do not lose a final event.\n                    if (state.pending) return;\n                    if (state.cleanup) state.cleanup();\n                    state.dirty = false;\n                    state.pending = true;\n\n\t\t\t\tvar taskId = changesContent.dataset.taskId;\n\t\t\t\tif (taskId) {\n                    var refresh = ++state.started;\n                    var requestedMerge = changesContent._lastMerge;\n\t\t\t\t\t// Fetch new HTML in the background WITHOUT touching the live DOM.\n\t\t\t\t\t// Only swap if content actually changed — this prevents the viewport\n\t\t\t\t\t// jumps caused by the old htmx.ajax() path which replaced innerHTML\n\t\t\t\t\t// before the fingerprint check could run.\n\t\t\t\t\tfetch(changesContent.getAttribute('hx-get'), {\n\t\t\t\t\t\theaders: { 'HX-Request': 'true' }\n\t\t\t\t\t}).then(function(resp) {\n\t\t\t\t\t\tif (!resp.ok) throw new Error('HTTP ' + resp.status);\n\t\t\t\t\t\treturn resp.text();\n\t\t\t\t\t}).then(function(html) {\n\t\t\t\t\t\tif (!changesContent.isConnected || requestedMerge !== changesContent._lastMerge || refresh === state.staleRefresh) return;\n                        if (!_isChangesTabActive()) { state.dirty = true; return; }\n\t\t\t\t\t\t// Parse the response in a detached element to compute fingerprint\n\t\t\t\t\t\t// without touching the live DOM at all.\n\t\t\t\t\t\tvar offscreen = document.createElement('div');\n\t\t\t\t\t\toffscreen.innerHTML = html;\n\n\t\t\t\t\t\tvar newFp = _computeDiffFingerprint(offscreen);\n\t\t\t\t\t\t// Compare the live viewer: initial HTMX loads can finish after page setup.\n\t\t\t\t\t\tif (newFp && newFp === _computeDiffFingerprint(changesContent)) {\n\t\t\t\t\t\t\tstate.applied = refresh;\n                            // Refresh independently changing controls without replacing file bodies.\n                            var currentMetadata = changesContent.querySelector('[data-changes-metadata]');\n                            var nextMetadata = offscreen.querySelector('[data-changes-metadata]');\n                            if (currentMetadata && nextMetadata && currentMetadata.dataset.changesMetadata !== nextMetadata.dataset.changesMetadata) {\n                                var metadataScroll = window._captureDiffScroll ? window._captureDiffScroll() : null;\n                                ['context', 'actions'].forEach(function(region) {\n                                    var selector = '[data-changes-region=\"' + region + '\"]';\n                                    var current = currentMetadata.querySelector(selector);\n                                    var next = nextMetadata.querySelector(selector);\n                                    if (current && next) htmx.swap(current, next.innerHTML, {swapStyle:'innerHTML', settleDelay:0});\n                                });\n                                currentMetadata.dataset.changesMetadata = nextMetadata.dataset.changesMetadata;\n                                if (window._restoreDiffScroll) window._restoreDiffScroll(metadataScroll, true);\n                            }\n\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t}\n                        // A draft may have opened after the request began. Fetch\n                        // fresh content after it closes instead of applying old HTML.\n                        if (_diffRefreshBlocked(changesContent)) {\n                            state.dirty = true;\n                            _watchDeferredDiffRefresh(changesContent, state);\n                            return;\n                        }\n\n\t\t\t\t\t\t// Content changed — apply the swap with UI state preservation.\n\t\t\t\t\t\tvar scrollX = window.scrollX || window.pageXOffset || 0;\n\t\t\t\t\t\tvar scrollY = window.scrollY || window.pageYOffset || 0;\n\t\t\t\t\t\tvar viewMode = _getDiffViewMode();\n\n\t\t\t\t\t\t\tvar diffScroll = window._captureDiffScroll ? window._captureDiffScroll() : null;\n                            var oldViewer = changesContent.querySelector('#diff-viewer');\n                            if (oldViewer && oldViewer._diffPerformance) oldViewer._diffPerformance.destroy();\n                            // The file index can reconcile visited layouts without constructing cards for unopened files.\n                            if (window._reconcileDiffFiles) window._reconcileDiffFiles(oldViewer,offscreen.querySelector('#diff-viewer'));\n                            changesContent.replaceChildren(...Array.from(offscreen.childNodes));\n                            state.applied = refresh;\n\t\t\t\t\t\t\tif (typeof htmx !== 'undefined' && typeof htmx.process === 'function') {\n\t\t\t\t\t\t\t\thtmx.process(changesContent);\n\t\t\t\t\t\t\t}\n\n                            // Direct DOM replacement does not run the split-action script\n                            // or emit the afterSwap event that initializes new controls.\n                            if (window.ovChangesSplit) window.ovChangesSplit.init();\n\n\t\t\t\t\t\t\t// Direct refreshes do not emit HTMX afterSettle. Update the\n\t\t\t\t\t\t\t// explorer before restoring the selected file's scroll anchor.\n\t\t\t\t\t\t\tif (window.syncAppearanceSettings) window.syncAppearanceSettings();\n\n\t\t\t\t\t\t\t// Let the browser settle the new DOM, then restore UI state.\n\t\t\t\t\t\t\trequestAnimationFrame(function() {\n\t\t\t\t\t\t\t\t// Restore diff view mode (inline/split) without saving during refresh restore.\n\t\t\t\t\t\t\t\tif ((viewMode === 'inline' || viewMode === 'split') && typeof switchDiffView === 'function') {\n\t\t\t\t\t\t\t\t\tswitchDiffView(viewMode, false);\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tif (window._restoreDiffScroll) window._restoreDiffScroll(diffScroll, true);\n\t\t\t\t\t\t\t\t\t// Restore scroll position so the user stays where they were.\n\t\t\t\t\t\t\t\twindow.scrollTo(scrollX, scrollY);\n\t\t\t\t\t\t\t});\n                    }).catch(function() {\n                        // A later event or explicit refresh can retry network failures.\n                    }).finally(function() {\n                        state.pending = false;\n                        if (state.dirty && changesContent.isConnected && _isChangesTabActive()) _updateDiffViewer();\n                    });\n                } else {\n                    state.pending = false;\n                }\n\t\t\t}\n\n\t\t\t\t// Start SSE if changes tab is active on page load and task is running/queued\n\t\t\t\t(function() {\n\t\t\t\t\tsetTimeout(function() {\n\t\t\t\t\t\tif (document.getElementById('thread-content')) {\n\t\t\t\t\t\t\tvar threadContent = document.getElementById('thread-content');\n\t\t\t\t\t\t\tvar taskId = (threadContent && threadContent.dataset.taskId) || _currentTaskIdFromPath();\n\t\t\t\t\t\t\tif (taskId) {\n\t\t\t\t\t\t\t\t_loadThreadContent(taskId).then(function() {\n\t\t\t\t\t\t\t\t\t\t_restoreThreadScrollOrBottom(taskId, false);\n\t\t\t\t\t\t\t\t\t});\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t\tif (_isChangesTabActive()) {\n\t\t\t\t\t\t\tvar changesContent = document.getElementById('changes-content');\n\t\t\t\t\t\t\tif (changesContent) {\n\t\t\t\t\t\t\t\tvar taskId = changesContent.dataset.taskId;\n\t\t\t\t\t\t\t\tif (taskId) {\n\t\t\t\t\t\t\t\t\t_startFileChangesSSE(taskId);\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}, 100);\n\t\t\t\t})();\n\n\t\t\t\tvar _prevTaskStatus = document.getElementById('task-detail-metrics')?.dataset.taskStatus;\n\t\t\t\t\tif (window._taskDetailFileChangesHandlers) {\n\t\t\t\t\t\tif (window._taskDetailFileChangesHandlers.beforeUnload) {\n\t\t\t\t\t\t\twindow.removeEventListener('beforeunload', window._taskDetailFileChangesHandlers.beforeUnload);\n\t\t\t\t\t\t}\n\t\t\t\t\t\tif (window._taskDetailFileChangesHandlers.liveConnected) {\n\t\t\t\t\t\t\twindow.removeEventListener('sse-live-connected', window._taskDetailFileChangesHandlers.liveConnected);\n\t\t\t\t\t\t}\n\t\t\t\t\tif (window._taskDetailFileChangesHandlers.beforeSwap) {\n\t\t\t\t\t\tdocument.body.removeEventListener('htmx:beforeSwap', window._taskDetailFileChangesHandlers.beforeSwap);\n\t\t\t\t\t}\n\t\t\t\t\tif (window._taskDetailFileChangesHandlers.beforeRequest) {\n\t\t\t\t\t\tdocument.body.removeEventListener('htmx:beforeRequest', window._taskDetailFileChangesHandlers.beforeRequest);\n\t\t\t\t\t}\n\t\t\t\t\tif (window._taskDetailFileChangesHandlers.fileChangeEvent) {\n\t\t\t\t\t\twindow.removeEventListener('sse-file-change-event', window._taskDetailFileChangesHandlers.fileChangeEvent);\n\t\t\t\t\t}\n\t\t\t\t\t\tif (window._taskDetailFileChangesHandlers.taskEvent) {\n\t\t\t\t\t\t\twindow.removeEventListener('sse-task-event', window._taskDetailFileChangesHandlers.taskEvent);\n\t\t\t\t\t\t}\n\t\t\t\t\t\tif (window._taskDetailFileChangesHandlers.cleanup) {\n\t\t\t\t\t\t\tdocument.body.removeEventListener('htmx:beforeCleanupElement', window._taskDetailFileChangesHandlers.cleanup);\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\tvar _taskDetailFileChangeEventHandler = _handleSharedFileChangeEvent;\n\n\t\t\t\t// Both the project snapshot and direct status events use this transition handler.\n                function _taskDetailTaskEventHandler(event) {\n                    var data = event.detail || {};\n                    if (!_taskDetailRoot || data.task_id !== _taskDetailRoot.dataset.taskId) return;\n                    if (data.type === 'task_status_changed') {\n                        _applyExecutionStatus(data.status);\n                    }\n                }\n\n                var _taskDetailLiveConnectedHandler = function(event) {\n\t\t\t\t\t\tvar detail = event.detail || {};\n\t\t\t\t\t\t// Initial page load already supplies the thread.\n\t\t\t\t\t\tif (!detail.reconnected) return;\n\t\t\t\t\t\tvar taskId = _currentTaskIdFromPath();\n\t\t\t\t\t\tif (!taskId) return;\n                        // The old fetch can outlive the connection and undo conflict cleanup.\n                        // Only invalidate the in-flight request, leaving the reconnect refresh intact.\n                        var state = document.getElementById('changes-content')?._diffRefreshState;\n                        if (state?.pending) {\n                            state.staleRefresh = state.started;\n                            state.dirty = true;\n                        }\n                        if (_isChangesTabActive()) { _updateDiffViewer(); return; }\n                        if (!_isChatTabActive()) return;\n\t\t\t\t\t\tvar threadContent = document.getElementById('thread-content');\n\t\t\t\t\t\tif (!threadContent || threadContent.dataset.taskId !== taskId) return;\n\t\t\t\t\t\tif (threadContent.dataset.loaded !== 'true') {\n                            var sessionInput = document.getElementById('task-thread-form-session-id');\n                            if (sessionInput && sessionInput.value) return;\n                            _loadThreadContent(taskId, false);\n\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t}\n\t\t\t\t\t\t// The mounted thread owns reconnect reconciliation, including pending inputs.\n                    };\n\n\t\t\t\t\tvar _taskDetailBeforeUnloadHandler = function() {\n\t\t\t\t\t\t_stopFileChangesSSE();\n\t\t\t\t\t};\n\n\t\t\t\t// Cancelled swaps never clean up elements; replacement scripts run before this fires.\n\t\t\t\tvar _taskDetailRoot = (document.currentScript && document.currentScript.closest('#task-detail-content')) || document.getElementById('task-detail-content');\n\t\t\t\tvar _taskDetailCleanupHandler = function(evt) {\n\t\t\t\t\tvar elt = evt.detail && evt.detail.elt;\n\t\t\t\t\tif (!elt || !_taskDetailRoot || (elt !== _taskDetailRoot && !elt.contains(_taskDetailRoot))) return;\n\t\t\t\t\tdocument.body.removeEventListener('htmx:beforeCleanupElement', _taskDetailCleanupHandler);\n\t\t\t\t\t_stopFileChangesSSE();\n\t\t\t\t\t_taskDetailRoot = null;\n\t\t\t\t\twindow.removeEventListener('beforeunload', _taskDetailBeforeUnloadHandler);\n\t\t\t\t\tdocument.body.removeEventListener('htmx:beforeRequest', _taskDetailBeforeRequestHandler);\n\t\t\t\t\twindow.removeEventListener('sse-file-change-event', _taskDetailFileChangeEventHandler);\n\t\t\t\t\twindow.removeEventListener('sse-task-event', _taskDetailTaskEventHandler);\n\t\t\t\t\twindow.removeEventListener('sse-live-connected', _taskDetailLiveConnectedHandler);\n\t\t\t\t\tif (window._taskDetailFileChangesHandlers && window._taskDetailFileChangesHandlers.cleanup === _taskDetailCleanupHandler) window._taskDetailFileChangesHandlers = null;\n\t\t\t\t};\n\n\t\t\t\t// Block event-triggered changes refreshes while Changes tab is not active.\n\t\t\t\tvar _taskDetailBeforeRequestHandler = function(evt) {\n\t\t\t\t\tvar triggerEl = evt.detail && evt.detail.elt;\n\t\t\t\t\tif (!triggerEl) return;\n\t\t\t\t\tif (triggerEl.id === 'changes-content' && !_isChangesTabActive()) {\n\t\t\t\t\t\tevt.preventDefault();\n\t\t\t\t\t}\n\t\t\t\t};\n\n                function _applyExecutionStatus(status) {\n                    if (!status || status === _prevTaskStatus) return;\n                    var wasActive = _prevTaskStatus === 'running' || _prevTaskStatus === 'queued';\n                    var nowActive = (status === 'running' || status === 'queued');\n                    var nowDone = status === 'completed' || status === 'failed' || status === 'cancelled';\n                    _prevTaskStatus = status;\n                    var run = _taskDetailRoot?.querySelector('#task-detail-actions [data-run-url]');\n                    if (run) {\n                        run.disabled = nowActive;\n                        if (nowActive) { run.removeAttribute('hx-post'); run.title = 'Task is already running or queued'; }\n                        else { run.setAttribute('hx-post', run.dataset.runUrl); run.removeAttribute('title'); }\n                        htmx.process(run);\n                    }\n                    if (wasActive && nowDone) {\n                        _stopFileChangesSSE();\n                        _updateDiffViewer('final');\n                    }\n                    if (!wasActive && nowActive && _fileChangesTaskId && _isChangesTabActive()) {\n                        _startFileChangesSSE(_fileChangesTaskId);\n                    }\n                }\n\n                window._taskDetailFileChangesHandlers = {\n\t\t\t\t\t\tbeforeUnload: _taskDetailBeforeUnloadHandler,\n\t\t\t\t\t\tbeforeRequest: _taskDetailBeforeRequestHandler,\n\t\t\t\t\t\tfileChangeEvent: _taskDetailFileChangeEventHandler,\n\t\t\t\t\t\ttaskEvent: _taskDetailTaskEventHandler,\n\t\t\t\t\t\t\tliveConnected: _taskDetailLiveConnectedHandler,\n\t\t\t\t\t\t\tcleanup: _taskDetailCleanupHandler\n\t\t\t\t\t\t};\n\n\t\t\t\t\t\t_taskDetailRoot.addEventListener('task-live-status', _taskDetailTaskEventHandler);\n                        document.body.addEventListener('htmx:beforeCleanupElement', _taskDetailCleanupHandler);\n\t\t\t\t\t\twindow.addEventListener('beforeunload', _taskDetailBeforeUnloadHandler);\n\t\t\t\t\tdocument.body.addEventListener('htmx:beforeRequest', _taskDetailBeforeRequestHandler);\n\t\t\t\t\twindow.addEventListener('sse-file-change-event', _taskDetailFileChangeEventHandler);\n\t\t\t\t\twindow.addEventListener('sse-task-event', _taskDetailTaskEventHandler);\n\t\t\t\t\twindow.addEventListener('sse-live-connected', _taskDetailLiveConnectedHandler);\n\n\t\t\tfunction copyToClipboard(elementId, button) {\n\t\t\t\tvar element = document.getElementById(elementId);\n\t\t\t\tif (!element) return;\n\n\t\t\t\tvar text = element.textContent;\n\t\t\t\tnavigator.clipboard.writeText(text).then(function() {\n\t\t\t\t\tvar originalHTML = button.innerHTML;\n\t\t\t\t\tbutton.innerHTML = '<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M5 13l4 4L19 7\"></path></svg>';\n\t\t\t\t\tbutton.classList.add('btn-success');\n\n\t\t\t\t\tsetTimeout(function() {\n\t\t\t\t\t\tbutton.innerHTML = originalHTML;\n\t\t\t\t\t\tbutton.classList.remove('btn-success');\n\t\t\t\t\t}, 2000);\n\t\t\t\t}).catch(function(err) {\n\t\t\t\t\tconsole.error('Failed to copy text: ', err);\n\t\t\t\t});\n\t\t\t}\n\t\t</script>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 180, "</div></div><!-- End Tab: Thread --></div><script>\n                (function() {\n                var taskPageRoot = document.currentScript.closest(':is(#task-detail-content,[id^=task-detail-content--])');\n                if (!taskPageRoot) return;\n                var pageRequests = new AbortController();\n                function pageElement(id) {\n                    if (!taskPageRoot.isConnected) return null;\n                    return taskPageRoot.id === id ? taskPageRoot : (taskPageRoot.querySelector('[id=\"' + CSS.escape(id) + '\"]') || (window.taskPaneElement && (window.taskPaneElement(taskPageRoot, id) || window.taskPaneElement(taskPageRoot.querySelector('[data-task-thread-view]'), id))));\n                }\n                var pageState = {userScrolledUp:false};\n                Object.defineProperty(pageState, 'tracker', {get:function() {\n                    var messages = pageElement('task-thread-messages');\n                    return messages && window.resolveScrollTracker ? window.resolveScrollTracker('scrollTracker_task-thread-messages', messages) : null;\n                }});\n\t\t\t\t\t\tvar _threadContentLoading = false;\n\t\t\t\t\tfunction _currentTaskIdFromPath() {\n\t\t\t\t\t\tvar mounted = pageElement('task-detail-content');\n\t\t\t\t\t\tif (mounted && mounted.dataset.taskId) return mounted.dataset.taskId;\n\t\t\t\t\t\treturn ''; // A detached pane must not acquire the current URL's task.\n\t\t\t\t\t}\n\n\t\t\t\t\tfunction _isChatTabActive() {\n\t\t\t\t\t\tvar chatPanel = pageElement('tab-chat');\n\t\t\t\t\t\treturn !!chatPanel && !chatPanel.classList.contains('hidden');\n\t\t\t\t\t}\n\n\t\t\t\t\tfunction _taskThreadScrollStateKey(taskId) {\n\t\t\t\t\t\treturn taskId ? 'task-thread-scroll-' + taskId : '';\n\t\t\t\t\t}\n\n\t\t\t\t\tfunction _getTaskThreadScrollState(taskId) {\n\t\t\t\t\t\twindow._taskThreadScrollStates = window._taskThreadScrollStates || {};\n\t\t\t\t\t\tvar key = _taskThreadScrollStateKey(taskId || _currentTaskIdFromPath());\n\t\t\t\t\t\treturn key ? window._taskThreadScrollStates[key] : null;\n\t\t\t\t\t}\n\n\t\t\t\t\tfunction _saveTaskThreadScrollState(taskId) {\n\t\t\t\t\t\ttaskId = taskId || _currentTaskIdFromPath();\n\t\t\t\t\t\tvar key = _taskThreadScrollStateKey(taskId);\n\t\t\t\t\t\tvar chatMessages = pageElement('task-thread-messages');\n\t\t\t\t\t\tif (!key || !chatMessages || !window.chatAutoScroll) return;\n\t\t\t\t\t\tvar tracker = pageState.tracker;\n\t\t\t\t\t\tvar userScrolledUp = tracker\n\t\t\t\t\t\t\t? !!tracker.userScrolledUp\n\t\t\t\t\t\t\t: !!pageState.userScrolledUp;\n\t\t\t\t\t\tvar snapshot = tracker && typeof tracker.snapshot === 'function'\n\t\t\t\t\t\t\t? tracker.snapshot()\n\t\t\t\t\t\t\t: { scrollTop: chatMessages.scrollTop || 0, userScrolledUp: userScrolledUp, pinned: !userScrolledUp };\n\t\t\t\t\t\twindow._taskThreadScrollStates = window._taskThreadScrollStates || {};\n\t\t\t\t\t\twindow._taskThreadScrollStates[key] = snapshot;\n\t\t\t\t\t\tpageState.userScrolledUp = !!snapshot.userScrolledUp;\n\t\t\t\t\t}\n\n\t\t\t\t\tfunction _restoreThreadScrollOrBottom(taskId, forceBottom) {\n\t\t\t\t\t\trequestAnimationFrame(function() {\n\t\t\t\t\t\t\tvar chatMessages = pageElement('task-thread-messages');\n\t\t\t\t\t\t\tif (!chatMessages || !window.chatAutoScroll || !_isChatTabActive() || _currentTaskIdFromPath() !== taskId) return;\n\t\t\t\t\t\t\t// The delayed page initializer can run after the reader has moved\n\t\t\t\t\t\t\t// in the cached preview. Its saved state must not override live intent.\n\t\t\t\t\t\t\tvar liveTracker = pageState.tracker;\n\t\t\t\t\t\t\tif (!forceBottom && liveTracker && liveTracker.element === chatMessages) {\n\t\t\t\t\t\t\t\tif (liveTracker.flushPendingScrollIntent) liveTracker.flushPendingScrollIntent();\n\t\t\t\t\t\t\t\tif (!liveTracker.shouldAutoScroll()) return;\n\t\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\tvar state = _getTaskThreadScrollState(taskId);\n\t\t\t\t\t\t\tif (!forceBottom && state) {\n\t\t\t\t\t\t\t\tchatMessages.scrollTop = state.userScrolledUp ? (state.scrollTop || 0) : chatMessages.scrollHeight;\n\t\t\t\t\t\t\t\tif (pageState.tracker) pageState.tracker.userScrolledUp = !!state.userScrolledUp;\n\t\t\t\t\t\t\t\tpageState.userScrolledUp = !!state.userScrolledUp;\n\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\tif (!forceBottom) {\n\t\t\t\t\t\t\t\tvar tracker = pageState.tracker;\n\t\t\t\t\t\t\t\tvar userScrolledUp = false;\n\t\t\t\t\t\t\t\tif (tracker && typeof tracker.userScrolledUp === 'boolean') {\n\t\t\t\t\t\t\t\t\tuserScrolledUp = tracker.userScrolledUp;\n\t\t\t\t\t\t\t\t} else if (typeof pageState.userScrolledUp === 'boolean') {\n\t\t\t\t\t\t\t\t\tuserScrolledUp = pageState.userScrolledUp;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tif (userScrolledUp) return;\n\t\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\twindow.chatAutoScroll.scrollToBottom(chatMessages, !!forceBottom);\n\t\t\t\t\t\t\t_saveTaskThreadScrollState(taskId);\n\t\t\t\t\t\t});\n\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction _closeTaskThreadEventSourcesForRefresh(root) {\n                            if (window.openVibelyThreadController) window.openVibelyThreadController.detachWithin(root);\n                        }\n\n\t\t\t\t\t\tfunction _loadThreadContent(taskId, forceReload) {\n\t\t\t\t\t\t\tvar threadContent = pageElement('thread-content');\n\t\t\t\t\t\t\tif (!threadContent || !taskId || threadContent.dataset.taskId !== taskId) return Promise.resolve(false);\n\t\t\t\t\t\t\tif (!forceReload && threadContent.dataset.loaded === 'true') return Promise.resolve(true);\n\t\t\t\t\t\t\tif (_threadContentLoading) return Promise.resolve(false);\n\t\t\t\t\t\t\tif (typeof htmx === 'undefined') return Promise.resolve(false);\n\n\t\t\t\t\t\t\tif (forceReload) _closeTaskThreadEventSourcesForRefresh(threadContent);\n\t\t\t\t\t\t\t_threadContentLoading = true;\n\t\t\t\t\t\t\tthreadContent.dataset.loading = 'true';\n\t\t\t\t\t\t\treturn htmx.ajax('GET', '/tasks/' + taskId + '/thread' + '?project_id=' + encodeURIComponent(taskPageRoot.dataset.projectId || '') + (taskPageRoot.hasAttribute('data-task-pane') ? '&task_pane=1' : ''), {\n\t\t\t\t\t\t\t\tsource: threadContent,\n\t\t\t\t\t\t\t\ttarget: threadContent,\n\t\t\t\t\t\t\t\tswap: 'innerHTML'\n\t\t\t\t\t\t\t}).then(function() {\n\t\t\t\t\t\t\t\tvar updated = pageElement('thread-content');\n\t\t\t\t\t\t\t\tif (!updated || updated.dataset.taskId !== taskId) return false;\n\t\t\t\t\t\t\t\tupdated.dataset.loaded = 'true';\n\t\t\t\t\t\t\t\tupdated.dataset.loading = 'false';\n\t\t\t\t\t\t\t\tif (window.htmx && typeof htmx.process === 'function') htmx.process(updated);\n\t\t\t\t\t\t\t\treturn true;\n\t\t\t\t\t\t\t}).catch(function(err) {\n\t\t\t\t\t\t\t\tconsole.error('Failed to load thread content:', err);\n\t\t\t\t\t\t\t\tvar updated = pageElement('thread-content');\n\t\t\t\t\t\t\t\tif (updated) updated.dataset.loading = 'false';\n\t\t\t\t\t\t\t\treturn false;\n\t\t\t\t\t\t\t}).finally(function() {\n\t\t\t\t\t\t\t\t_threadContentLoading = false;\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\tfunction _refreshActiveThreadContent(taskId, attempt) {\n\t\t\t\t\t\t\tvar threadContent = pageElement('thread-content');\n\t\t\t\t\t\t\tif (!taskId || !_isChatTabActive() || !threadContent || threadContent.dataset.taskId !== taskId) return;\n\t\t\t\t\t\t\t_loadThreadContent(taskId, true).then(function(loaded) {\n\t\t\t\t\t\t\t\tvar currentThreadContent = pageElement('thread-content');\n\t\t\t\t\t\t\t\tif (!currentThreadContent || currentThreadContent.dataset.taskId !== taskId) return;\n\t\t\t\t\t\t\t\tif (!loaded && attempt < 8) {\n\t\t\t\t\t\t\t\t\tsetTimeout(function() { _refreshActiveThreadContent(taskId, attempt + 1); }, 150 * (attempt + 1));\n\t\t\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\t_restoreThreadScrollOrBottom(taskId, false);\n\t\t\t\t\t\t\t\tif (window._initThreadStreaming) window._initThreadStreaming();\n\t\t\t\t\t\t\t});\n\t\t\t\t\t\t}\n\n\t\t\t\t\t\t\tfunction openTaskThreadAfterRun(taskId) {\n\t\t\t\t\t\t\t\ttaskId = taskId || _currentTaskIdFromPath();\n\t\t\t\t\t\t\t\tif (!taskId) return;\n\t\t\t\t\t\t\t\tvar workspace = window.taskWorkspaceFor(taskPageRoot);\n                                if (!workspace) return;\n                                workspace.closePanel(false, false);\n                                workspace.openThread();\n\t\t\t\t\t\t\t\t_refreshActiveThreadContent(taskId, true, '', 0);\n\t\t\t\t\t\t\t};\n\t\t\t\t\tfunction _focusTaskThreadComposer(trigger) {\n\t\t\t\t\t\tif (!window.openVibelyRequestComposerFocus) return;\n\t\t\t\t\t\tvar threadForm = pageElement('task-thread-form');\n\t\t\t\t\t\tif (!threadForm) return;\n\t\t\t\t\t\twindow.openVibelyRequestComposerFocus({ root: threadForm, reason: 'task-thread-tab', trigger: trigger, force: true });\n\t\t\t\t\t}\n\n\t\t\t\t\t// File changes are consumed from the shared sidebar live stream.\n\t\t\t\t// Keep per-task filtering in-page to avoid creating another EventSource.\n\t\t\t\tvar _fileChangesListening = false;\n\t\t\t\tvar _fileChangesTaskId = null;\n\n\t\t\t\tfunction _isChangesTabActive() {\n\t\t\t\t\tvar changesPanel = pageElement('tab-changes');\n\t\t\t\t\treturn !!changesPanel && !changesPanel.classList.contains('hidden');\n\t\t\t\t}\n\n\t\t\tfunction _handleSharedFileChangeEvent(event) {\n\t\t\t\tif (!_fileChangesListening || !_fileChangesTaskId) return;\n\t\t\t\tvar data = event.detail || {};\n\t\t\t\tif (!data.task_id || data.task_id !== _fileChangesTaskId) return;\n\n\t\t\t\tif (data.type === 'diff_snapshot') {\n\t\t\t\t\ttaskPageRoot._taskPageAdapter.updateDiff();\n\t\t\t\t\treturn;\n\t\t\t\t}\n\t\t\t\tif (data.type === 'file_modified') {\n\t\t\t\t\tconsole.log('File modified:', data.file_path, 'via', data.tool_name);\n\t\t\t\t}\n\t\t\t}\n\n\t\t\tfunction _startFileChangesSSE(taskId) {\n                var content = pageElement(\"changes-content\");\n                if (content && content._diffRefreshState && content._diffRefreshState.dirty) _updateDiffViewer();\n\t\t\t\tif (!taskId) return;\n\t\t\t\tif (_fileChangesListening && _fileChangesTaskId === taskId) return;\n\t\t\t\t_fileChangesTaskId = taskId;\n\t\t\t\t_fileChangesListening = true;\n\t\t\t\tconsole.log('File changes live listener active for task:', taskId);\n\t\t\t}\n\n\t\t\tfunction _stopFileChangesSSE() {\n\t\t\t\t_fileChangesListening = false;\n\t\t\t\tconsole.log('File changes live listener paused');\n\t\t\t}\n\n\t\t\t\tfunction _computeDiffFingerprint(container) {\n\t\t\t\t\tvar viewer = container && container.querySelector(':is(#diff-viewer,[data-diff-id=diff-viewer])');\n\t\t\t\t\tif (!viewer) return '';\n                    if (viewer.dataset.diffRevision) return viewer.dataset.diffRevision;\n\t\t\t\t\t// Use a simple hash of the full diff viewer HTML for accurate\n\t\t\t\t\t// change detection. The previous badge+row-count approach missed\n\t\t\t\t\t// content changes within existing lines.\n\t\t\t\t\tvar raw = viewer.innerHTML;\n\t\t\t\t\tvar h = 0;\n\t\t\t\t\tfor (var i = 0; i < raw.length; i++) {\n\t\t\t\t\t\th = ((h << 5) - h + raw.charCodeAt(i)) | 0;\n\t\t\t\t\t}\n\t\t\t\t\treturn String(h);\n\t\t\t\t}\n\n\t\t\t\tfunction _getDiffViewMode() {\n\t\t\t\t\tvar splitBtn = window.diffElement?.(taskPageRoot.querySelector('[data-diff-viewer], #diff-viewer'), 'diff-btn-split');\n\t\t\t\t\treturn (splitBtn && splitBtn.classList.contains('btn-active')) ? 'split' : 'inline';\n\t\t\t\t}\n\n                function _diffRefreshBlocked(content) {\n                    var selection = window.getSelection();\n                    return content.querySelector('.review-comment-form') ||\n                        (selection && !selection.isCollapsed && selection.containsNode(content, true));\n                }\n\n                function _watchDeferredDiffRefresh(content, state) {\n                    if (state.cleanup) return;\n                    function resume() {\n                        if (!content.isConnected) { state.cleanup(); return; }\n                        if (state.dirty && !state.pending && !_diffRefreshBlocked(content) && _isChangesTabActive()) {\n                            state.cleanup();\n                            _updateDiffViewer();\n                        }\n                    }\n                    var observer = new MutationObserver(resume);\n                    observer.observe(content, {childList:true, subtree:true});\n                    function cleanupElement(event) {\n                        var element = event.detail && event.detail.elt;\n                        if (element && (element === content || element.contains(content))) state.cleanup();\n                    }\n                    state.cleanup = function() {\n                        observer.disconnect();\n                        document.removeEventListener('selectionchange', resume);\n                        document.body.removeEventListener('htmx:beforeCleanupElement', cleanupElement);\n                        state.cleanup = null;\n                    };\n                    document.addEventListener('selectionchange', resume);\n                    document.body.addEventListener('htmx:beforeCleanupElement', cleanupElement);\n                }\n\n\t\t\t\tfunction _updateDiffViewer(diffOutput) {\n\t\t\t\t\tvar changesContent = pageElement('changes-content');\n\t\t\t\t\tif (!changesContent) return;\n\t\t\t\t\tif (!_isChangesTabActive()) return;\n                    var state = changesContent._diffRefreshState || (changesContent._diffRefreshState = {pending:false, dirty:false, started:0, applied:0});\n                    state.dirty = true;\n                    if (_diffRefreshBlocked(changesContent)) {\n                        _watchDeferredDiffRefresh(changesContent, state);\n                        return;\n                    }\n                    // Coalesce updates during a request, but do not lose a final event.\n                    if (state.pending) return;\n                    if (state.cleanup) state.cleanup();\n                    state.dirty = false;\n                    state.pending = true;\n\n\t\t\t\tvar taskId = changesContent.dataset.taskId;\n\t\t\t\tif (taskId) {\n                    var refresh = ++state.started;\n                    var requestedMerge = changesContent._lastMerge;\n\t\t\t\t\t// Fetch new HTML in the background WITHOUT touching the live DOM.\n\t\t\t\t\t// Only swap if content actually changed — this prevents the viewport\n\t\t\t\t\t// jumps caused by the old htmx.ajax() path which replaced innerHTML\n\t\t\t\t\t// before the fingerprint check could run.\n\t\t\t\t\tfetch(changesContent.getAttribute('hx-get'), {signal:pageRequests.signal,\n\t\t\t\t\t\theaders: { 'HX-Request': 'true' }\n\t\t\t\t\t}).then(function(resp) {\n\t\t\t\t\t\tif (!resp.ok) throw new Error('HTTP ' + resp.status);\n\t\t\t\t\t\treturn resp.text();\n\t\t\t\t\t}).then(function(html) {\n\t\t\t\t\t\tif (!changesContent.isConnected || requestedMerge !== changesContent._lastMerge || refresh === state.staleRefresh) return;\n                        if (!_isChangesTabActive()) { state.dirty = true; return; }\n\t\t\t\t\t\t// Parse the response in a detached element to compute fingerprint\n\t\t\t\t\t\t// without touching the live DOM at all.\n\t\t\t\t\t\tvar offscreen = document.createElement('div');\n\t\t\t\t\t\toffscreen.innerHTML = html;\n\n\t\t\t\t\t\tvar newFp = _computeDiffFingerprint(offscreen);\n\t\t\t\t\t\t// Compare the live viewer: initial HTMX loads can finish after page setup.\n\t\t\t\t\t\tif (newFp && newFp === _computeDiffFingerprint(changesContent)) {\n\t\t\t\t\t\t\tstate.applied = refresh;\n                            // Refresh independently changing controls without replacing file bodies.\n                            var currentMetadata = changesContent.querySelector('[data-changes-metadata]');\n                            var nextMetadata = offscreen.querySelector('[data-changes-metadata]');\n                            if (currentMetadata && nextMetadata && currentMetadata.dataset.changesMetadata !== nextMetadata.dataset.changesMetadata) {\n                                var metadataScroll = window._captureDiffScroll ? window._captureDiffScroll(changesContent.querySelector('[data-diff-viewer], #diff-viewer')) : null;\n                                ['context', 'actions'].forEach(function(region) {\n                                    var selector = '[data-changes-region=\"' + region + '\"]';\n                                    var current = currentMetadata.querySelector(selector);\n                                    var next = nextMetadata.querySelector(selector);\n                                    if (current && next) htmx.swap(current, next.innerHTML, {swapStyle:'innerHTML', settleDelay:0});\n                                });\n                                currentMetadata.dataset.changesMetadata = nextMetadata.dataset.changesMetadata;\n                                if (window._restoreDiffScroll) window._restoreDiffScroll(metadataScroll, true, changesContent.querySelector('[data-diff-viewer], #diff-viewer'));\n                            }\n\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t}\n                        // A draft may have opened after the request began. Fetch\n                        // fresh content after it closes instead of applying old HTML.\n                        if (_diffRefreshBlocked(changesContent)) {\n                            state.dirty = true;\n                            _watchDeferredDiffRefresh(changesContent, state);\n                            return;\n                        }\n\n\t\t\t\t\t\t// Content changed — apply the swap with UI state preservation.\n\t\t\t\t\t\tvar scrollX = window.scrollX || window.pageXOffset || 0;\n\t\t\t\t\t\tvar scrollY = window.scrollY || window.pageYOffset || 0;\n\t\t\t\t\t\tvar viewMode = _getDiffViewMode();\n\n\t\t\t\t\t\t\tvar diffScroll = window._captureDiffScroll ? window._captureDiffScroll(changesContent.querySelector('[data-diff-viewer], #diff-viewer')) : null;\n                            var oldViewer = changesContent.querySelector(':is(#diff-viewer,[data-diff-id=diff-viewer])');\n                            if (oldViewer && oldViewer._diffPerformance) oldViewer._diffPerformance.destroy();\n                            // The file index can reconcile visited layouts without constructing cards for unopened files.\n                            if (window._reconcileDiffFiles) window._reconcileDiffFiles(oldViewer,offscreen.querySelector(':is(#diff-viewer,[data-diff-id=diff-viewer])'));\n                            changesContent.replaceChildren(...Array.from(offscreen.childNodes));\n                            state.applied = refresh;\n\t\t\t\t\t\t\tif (typeof htmx !== 'undefined' && typeof htmx.process === 'function') {\n\t\t\t\t\t\t\t\thtmx.process(changesContent);\n\t\t\t\t\t\t\t}\n\n                            // Direct DOM replacement does not run the split-action script\n                            // or emit the afterSwap event that initializes new controls.\n                            if (window.ovChangesSplit) window.ovChangesSplit.init();\n\n\t\t\t\t\t\t\t// Direct refreshes do not emit HTMX afterSettle. Update the\n\t\t\t\t\t\t\t// explorer before restoring the selected file's scroll anchor.\n\t\t\t\t\t\t\tif (window.syncAppearanceSettings) window.syncAppearanceSettings();\n\n\t\t\t\t\t\t\t// Let the browser settle the new DOM, then restore UI state.\n\t\t\t\t\t\t\trequestAnimationFrame(function() {\n\t\t\t\t\t\t\t\t// Restore diff view mode (inline/split) without saving during refresh restore.\n\t\t\t\t\t\t\t\tif ((viewMode === 'inline' || viewMode === 'split') && typeof switchDiffView === 'function') {\n\t\t\t\t\t\t\t\t\tswitchDiffView(viewMode, false, changesContent.querySelector('[data-diff-viewer], #diff-viewer'));\n\t\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\t\tif (window._restoreDiffScroll) window._restoreDiffScroll(diffScroll, true, changesContent.querySelector('[data-diff-viewer], #diff-viewer'));\n\t\t\t\t\t\t\t\t\t// Restore scroll position so the user stays where they were.\n\t\t\t\t\t\t\t\twindow.scrollTo(scrollX, scrollY);\n\t\t\t\t\t\t\t});\n                    }).catch(function() {\n                        // A later event or explicit refresh can retry network failures.\n                    }).finally(function() {\n                        state.pending = false;\n                        if (state.dirty && changesContent.isConnected && _isChangesTabActive()) _updateDiffViewer();\n                    });\n                } else {\n                    state.pending = false;\n                }\n\t\t\t}\n\n\t\t\t\t// Start SSE if changes tab is active on page load and task is running/queued\n\t\t\t\t(function() {\n\t\t\t\t\tsetTimeout(function() {\n\t\t\t\t\t\tif (pageElement('thread-content')) {\n\t\t\t\t\t\t\tvar threadContent = pageElement('thread-content');\n\t\t\t\t\t\t\tvar taskId = (threadContent && threadContent.dataset.taskId) || _currentTaskIdFromPath();\n\t\t\t\t\t\t\tif (taskId) {\n\t\t\t\t\t\t\t\t_loadThreadContent(taskId).then(function() {\n\t\t\t\t\t\t\t\t\t\t_restoreThreadScrollOrBottom(taskId, false);\n\t\t\t\t\t\t\t\t\t});\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t\tif (_isChangesTabActive()) {\n\t\t\t\t\t\t\tvar changesContent = pageElement('changes-content');\n\t\t\t\t\t\t\tif (changesContent) {\n\t\t\t\t\t\t\t\tvar taskId = changesContent.dataset.taskId;\n\t\t\t\t\t\t\t\tif (taskId) {\n\t\t\t\t\t\t\t\t\t_startFileChangesSSE(taskId);\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}, 100);\n\t\t\t\t})();\n\n                var _prevTaskStatus = pageElement('task-detail-metrics')?.dataset.taskStatus;\nvar handlers = window._taskDetailFileChangesHandlers;\n                    if (!(handlers instanceof Map)) handlers = window._taskDetailFileChangesHandlers = new Map();\n                    var previous = handlers.get(taskPageRoot);\n                    if (previous) previous.cleanup({detail:{elt:taskPageRoot}});\n\n\t\t\t\tvar _taskDetailFileChangeEventHandler = _handleSharedFileChangeEvent;\n\n\t\t\t\t// Both the project snapshot and direct status events use this transition handler.\n                function _taskDetailTaskEventHandler(event) {\n                    var data = event.detail || {};\n                    if (!_taskDetailRoot || data.task_id !== _taskDetailRoot.dataset.taskId) return;\n                    if (data.type === 'task_status_changed') {\n                        _applyExecutionStatus(data.status);\n                    }\n                }\n\n                var _taskDetailLiveConnectedHandler = function(event) {\n\t\t\t\t\t\tvar detail = event.detail || {};\n\t\t\t\t\t\t// Initial page load already supplies the thread.\n\t\t\t\t\t\tif (!detail.reconnected) return;\n\t\t\t\t\t\tvar taskId = _currentTaskIdFromPath();\n\t\t\t\t\t\tif (!taskId || (detail.task_id && detail.task_id !== taskId)) return;\n                        // The old fetch can outlive the connection and undo conflict cleanup.\n                        // Only invalidate the in-flight request, leaving the reconnect refresh intact.\n                        var state = pageElement('changes-content')?._diffRefreshState;\n                        if (state?.pending) {\n                            state.staleRefresh = state.started;\n                            state.dirty = true;\n                        }\n                        if (_isChangesTabActive()) { _updateDiffViewer(); return; }\n                        if (!_isChatTabActive()) return;\n\t\t\t\t\t\tvar threadContent = pageElement('thread-content');\n\t\t\t\t\t\tif (!threadContent || threadContent.dataset.taskId !== taskId) return;\n\t\t\t\t\t\tif (threadContent.dataset.loaded !== 'true') {\n                            var sessionInput = pageElement('task-thread-form-session-id');\n                            if (sessionInput && sessionInput.value) return;\n                            _loadThreadContent(taskId, false);\n\t\t\t\t\t\t\treturn;\n\t\t\t\t\t\t}\n\t\t\t\t\t\t// The mounted thread owns reconnect reconciliation, including pending inputs.\n                    };\n\n\t\t\t\t\tvar _taskDetailBeforeUnloadHandler = function() {\n\t\t\t\t\t\t_stopFileChangesSSE();\n\t\t\t\t\t};\n\n\t\t\t\t// Cancelled swaps never clean up elements; replacement scripts run before this fires.\n\t\t\t\tvar _taskDetailRoot = taskPageRoot;\n\t\t\t\tvar _taskDetailCleanupHandler = function(evt) {\n\t\t\t\t\tvar elt = evt.detail && evt.detail.elt;\n\t\t\t\t\tif (!elt || !_taskDetailRoot || (elt !== _taskDetailRoot && !elt.contains(_taskDetailRoot))) return;\n\t\t\t\t\tdocument.body.removeEventListener('htmx:beforeCleanupElement', _taskDetailCleanupHandler);\n\t\t\t\t\t_stopFileChangesSSE();\n\t\t\t\t\t_taskDetailRoot.removeEventListener('task-live-status', _taskDetailTaskEventHandler);\n                    _taskDetailRoot = null;\n\t\t\t\t\twindow.removeEventListener('beforeunload', _taskDetailBeforeUnloadHandler);\n\t\t\t\t\tdocument.body.removeEventListener('htmx:beforeRequest', _taskDetailBeforeRequestHandler);\n\t\t\t\t\twindow.removeEventListener('sse-file-change-event', _taskDetailFileChangeEventHandler);\n\t\t\t\t\twindow.removeEventListener('sse-task-event', _taskDetailTaskEventHandler);\n\t\t\t\t\twindow.removeEventListener('sse-live-connected', _taskDetailLiveConnectedHandler);\n\t\t\t\t\ttaskPageRoot.removeEventListener('task-pane-connected', _taskDetailLiveConnectedHandler);\n\t\t\t\t\tpageRequests.abort();\n                    if (handlers.get(taskPageRoot)?.cleanup === _taskDetailCleanupHandler) handlers.delete(taskPageRoot);\n\t\t\t\t};\n\n\t\t\t\t// Block event-triggered changes refreshes while Changes tab is not active.\n\t\t\t\tvar _taskDetailBeforeRequestHandler = function(evt) {\n\t\t\t\t\tvar triggerEl = evt.detail && evt.detail.elt;\n\t\t\t\t\tif (!triggerEl || !taskPageRoot.contains(triggerEl)) return;\n\t\t\t\t\tif (triggerEl.matches(':is(#changes-content,[id^=changes-content--])') && !_isChangesTabActive()) {\n\t\t\t\t\t\tevt.preventDefault();\n\t\t\t\t\t}\n\t\t\t\t};\n\n                function _applyExecutionStatus(status) {\n                    if (!status || status === _prevTaskStatus) return;\n                    var wasActive = _prevTaskStatus === 'running' || _prevTaskStatus === 'queued';\n                    var nowActive = (status === 'running' || status === 'queued');\n                    var nowDone = status === 'completed' || status === 'failed' || status === 'cancelled';\n                    _prevTaskStatus = status;\n                    var run = pageElement('task-detail-actions')?.querySelector('[data-run-url]');\n                    if (run) {\n                        run.disabled = nowActive;\n                        if (nowActive) { run.removeAttribute('hx-post'); run.title = 'Task is already running or queued'; }\n                        else { run.setAttribute('hx-post', run.dataset.runUrl); run.removeAttribute('title'); }\n                        htmx.process(run);\n                    }\n                    if (wasActive && nowDone) {\n                        _stopFileChangesSSE();\n                        _updateDiffViewer('final');\n                    }\n                    if (!wasActive && nowActive && _fileChangesTaskId && _isChangesTabActive()) {\n                        _startFileChangesSSE(_fileChangesTaskId);\n                    }\n                }\n\n                handlers.set(taskPageRoot, {\n\t\t\t\t\t\tbeforeUnload: _taskDetailBeforeUnloadHandler,\n\t\t\t\t\t\tbeforeRequest: _taskDetailBeforeRequestHandler,\n\t\t\t\t\t\tfileChangeEvent: _taskDetailFileChangeEventHandler,\n\t\t\t\t\t\ttaskEvent: _taskDetailTaskEventHandler,\n\t\t\t\t\t\t\tliveConnected: _taskDetailLiveConnectedHandler,\n\t\t\t\t\t\t\tcleanup: _taskDetailCleanupHandler\n\t\t\t\t\t\t});\n\n\t\t\t\t\t\t_taskDetailRoot.addEventListener('task-live-status', _taskDetailTaskEventHandler);\n                        document.body.addEventListener('htmx:beforeCleanupElement', _taskDetailCleanupHandler);\n\t\t\t\t\t\twindow.addEventListener('beforeunload', _taskDetailBeforeUnloadHandler);\n\t\t\t\t\tdocument.body.addEventListener('htmx:beforeRequest', _taskDetailBeforeRequestHandler);\n\t\t\t\t\twindow.addEventListener('sse-file-change-event', _taskDetailFileChangeEventHandler);\n\t\t\t\t\twindow.addEventListener('sse-task-event', _taskDetailTaskEventHandler);\n\t\t\t\t\twindow.addEventListener('sse-live-connected', _taskDetailLiveConnectedHandler);\n\t\t\t\t\ttaskPageRoot.addEventListener('task-pane-connected', _taskDetailLiveConnectedHandler);\n\n                taskPageRoot._taskPageAdapter = {\n                    startFileChanges: _startFileChangesSSE,\n                    stopFileChanges: _stopFileChangesSSE,\n                    updateDiff: _updateDiffViewer,\n                    focusComposer: _focusTaskThreadComposer,\n                    openAfterRun: openTaskThreadAfterRun\n                };\n                window._openTaskThreadAfterRun = function(taskID) {\n                    for (var root of handlers.keys()) {\n                        if (root.isConnected && root.dataset.taskId === taskID) return root._taskPageAdapter.openAfterRun(taskID);\n                    }\n                };\n                })();\n\n\t\t\tfunction copyToClipboard(elementId, button) {\n\t\t\t\tvar element = document.getElementById(elementId);\n\t\t\t\tif (!element) return;\n\n\t\t\t\tvar text = element.textContent;\n\t\t\t\tnavigator.clipboard.writeText(text).then(function() {\n\t\t\t\t\tvar originalHTML = button.innerHTML;\n\t\t\t\t\tbutton.innerHTML = '<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"h-4 w-4\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M5 13l4 4L19 7\"></path></svg>';\n\t\t\t\t\tbutton.classList.add('btn-success');\n\n\t\t\t\t\tsetTimeout(function() {\n\t\t\t\t\t\tbutton.innerHTML = originalHTML;\n\t\t\t\t\t\tbutton.classList.remove('btn-success');\n\t\t\t\t\t}, 2000);\n\t\t\t\t}).catch(function(err) {\n\t\t\t\t\tconsole.error('Failed to copy text: ', err);\n\t\t\t\t});\n\t\t\t}\n\t\t</script>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1614,7 +2006,7 @@ func TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 150, "</div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 181, "</div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1644,7 +2036,20 @@ func TaskDetailActions(task *models.TaskDetailActionMetadata) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 151, "<div id=\"task-detail-actions\" class=\"flex flex-shrink-0 justify-start gap-2 pt-3\">")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 182, "<div id=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var103 string
+		templ_7745c5c3_Var103, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-detail-actions")).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2121, Col: 72}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var103)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 183, "\" class=\"flex flex-shrink-0 justify-start gap-2 pt-3\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1652,58 +2057,58 @@ func TaskDetailActions(task *models.TaskDetailActionMetadata) templ.Component {
 			templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 			templ_7745c5c3_Buffer := templ.GetBuffer()
 			var templ_7745c5c3_ElementScripts []templ.ComponentScript
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 152, "<button class=\"btn btn-primary btn-sm\" data-run-url=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 184, "<button class=\"btn btn-primary btn-sm\" data-run-url=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var73 string
-			templ_7745c5c3_Var73, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s/run", task.ID)).ResolveURL(ctx)
+			var templ_7745c5c3_Var104 string
+			templ_7745c5c3_Var104, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s/run", task.ID)).ResolveURL(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2112, Col: 63}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2124, Col: 63}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var73)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var104)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 153, "\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 185, "\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if task.Status == models.StatusRunning || task.Status == models.StatusQueued {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 154, " disabled title=\"Task is already running or queued\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 186, " disabled title=\"Task is already running or queued\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			} else {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 155, " hx-post=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 187, " hx-post=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var74 string
-				templ_7745c5c3_Var74, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s/run", task.ID)).Resolve(ctx)
+				var templ_7745c5c3_Var105 string
+				templ_7745c5c3_Var105, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s/run", task.ID)).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2117, Col: 63}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2129, Col: 63}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var74)
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var105)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 156, "\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 188, "\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 157, " hx-swap=\"none\" hx-on::after-request=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 189, " hx-swap=\"none\" hx-on::after-request=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var75 templ.ComponentScript = templ.ComponentScript{Call: fmt.Sprintf("if(event.detail.successful) { window._openTaskThreadAfterRun && window._openTaskThreadAfterRun('%s'); }", task.ID)}
-			templ_7745c5c3_ElementScripts = append(templ_7745c5c3_ElementScripts, templ_7745c5c3_Var75)
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var75.Call)
+			var templ_7745c5c3_Var106 templ.ComponentScript = templ.ComponentScript{Call: fmt.Sprintf("if(event.detail.successful) { window._openTaskThreadAfterRun && window._openTaskThreadAfterRun('%s'); }", task.ID)}
+			templ_7745c5c3_ElementScripts = append(templ_7745c5c3_ElementScripts, templ_7745c5c3_Var106)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var106.Call)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 158, "\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 190, "\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1717,7 +2122,7 @@ func TaskDetailActions(task *models.TaskDetailActionMetadata) templ.Component {
 			}
 			templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 159, ">Run Now</button> <button type=\"button\" class=\"btn btn-outline btn-error btn-sm\" onclick=\"document.getElementById('delete-task-modal').showModal()\">Delete</button></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 191, ">Run Now</button> <button type=\"button\" class=\"btn btn-outline btn-error btn-sm\" onclick=\"window.taskPaneElement(this.closest(':is(#task-detail-content,[id^=task-detail-content--])'), 'delete-task-modal').showModal()\">Delete</button></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1750,20 +2155,33 @@ func TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, a
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 160, "<div id=\"task-detail-metrics\" class=\"grid gap-3 mb-4 text-sm\" data-task-status=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 192, "<div id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var77 string
-		templ_7745c5c3_Var77, templ_7745c5c3_Err = templruntime.NewAttributeExpression(string(task.Status)).Resolve(ctx)
+		var templ_7745c5c3_Var108 string
+		templ_7745c5c3_Var108, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-detail-metrics")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2138, Col: 40}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2148, Col: 68}
 		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var77)
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var108)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 161, "\"><style>\n\n\t\t\t#task-detail-metrics { grid-template-columns:minmax(0,1fr); }\n\t\t\t#task-detail-metrics > div:not(.inspector-property-row):not([hidden]) { display:grid; grid-template-columns:7rem minmax(0,1fr); align-items:baseline; gap:0.75rem; min-width:0; }\n\t\t\t#task-detail-metrics > div > span:last-child { min-width:0; overflow-wrap:anywhere; }\n\t\t\t#task-detail-metrics .badge { justify-self:start; margin-left:0; max-width:100%; height:auto; min-height:1.25rem; white-space:normal; overflow-wrap:anywhere; flex-shrink:0; line-height:1.4; }\n\t\t</style><h3 class=\"text-sm font-semibold\">Task</h3>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 193, "\" data-workspace-role=\"task-detail-metrics\" class=\"grid gap-3 mb-4 text-sm\" data-task-status=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var109 string
+		templ_7745c5c3_Var109, templ_7745c5c3_Err = templruntime.NewAttributeExpression(string(task.Status)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2150, Col: 40}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var109)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 194, "\"><style>\n\n\t\t\t:is(#task-detail-metrics,[data-workspace-role=\"task-detail-metrics\"]) { grid-template-columns:minmax(0,1fr); }\n\t\t\t:is(#task-detail-metrics,[data-workspace-role=\"task-detail-metrics\"]) > div:not(.inspector-property-row):not([hidden]) { display:grid; grid-template-columns:7rem minmax(0,1fr); align-items:baseline; gap:0.75rem; min-width:0; }\n\t\t\t:is(#task-detail-metrics,[data-workspace-role=\"task-detail-metrics\"]) > div > span:last-child { min-width:0; overflow-wrap:anywhere; }\n\t\t\t:is(#task-detail-metrics,[data-workspace-role=\"task-detail-metrics\"]) .badge { justify-self:start; margin-left:0; max-width:100%; height:auto; min-height:1.25rem; white-space:normal; overflow-wrap:anywhere; flex-shrink:0; line-height:1.4; }\n\t\t</style><h3 class=\"text-sm font-semibold\">Task</h3>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1774,39 +2192,39 @@ func TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, a
 			}
 		}
 		if label := templateui.ProjectLabel(ctx, task.ProjectID); task.ID != "" && label != "" && layout.WorkspaceProjectID(ctx, task.ProjectID) == models.AllProjectsID {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 162, "<section class=\"inspector-property-row\" data-task-project><span class=\"opacity-60\">Project:</span><span>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 195, "<section class=\"inspector-property-row\" data-task-project><span class=\"opacity-60\">Project:</span><span>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var78 string
-			templ_7745c5c3_Var78, templ_7745c5c3_Err = templ.JoinStringErrs(label)
+			var templ_7745c5c3_Var110 string
+			templ_7745c5c3_Var110, templ_7745c5c3_Err = templ.JoinStringErrs(label)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2153, Col: 69}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2165, Col: 69}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var78))
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var110))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 163, "</span></section>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 196, "</span></section>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
 		if task.ID != "" && layout.TaskServersConfigured(ctx) {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 164, "<section class=\"inspector-property-row\" data-task-server><span class=\"opacity-60\">Server:</span><span>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 197, "<section class=\"inspector-property-row\" data-task-server><span class=\"opacity-60\">Server:</span><span>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var79 string
-			templ_7745c5c3_Var79, templ_7745c5c3_Err = templ.JoinStringErrs(layout.TaskServerName(ctx, task.ProjectID))
+			var templ_7745c5c3_Var111 string
+			templ_7745c5c3_Var111, templ_7745c5c3_Err = templ.JoinStringErrs(layout.TaskServerName(ctx, task.ProjectID))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2158, Col: 105}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2170, Col: 105}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var79))
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var111))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 165, "</span></section>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 198, "</span></section>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1827,7 +2245,7 @@ func TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, a
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = TaskPropertyRow("Tag", "tag", string(task.Tag), taskDetailTagLabel(task.Tag)).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = TaskPropertyRow("Tag", "tag", string(task.Tag), taskDetailTagLabel(task.Tag), task.ID).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -1835,27 +2253,27 @@ func TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, a
 			running := task.Status == models.StatusRunning && metrics.LatestStartedAt != nil
 			elapsedMs := metrics.ElapsedMs()
 			hide := !running && metrics.LatestDurationMs <= 0 && task.Status != models.StatusRunning && task.Status != models.StatusCompleted && task.Status != models.StatusFailed
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 166, "<h3 data-timing-row")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 199, "<h3 data-timing-row")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if hide {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 167, " hidden")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 200, " hidden")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 168, " class=\"text-sm font-semibold mt-4\">Execution</h3><div data-timing-row")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 201, " class=\"text-sm font-semibold mt-4\">Execution</h3><div data-timing-row")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if hide {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 169, " hidden")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 202, " hidden")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 170, "><span class=\"text-sm opacity-60\">Status:</span> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 203, "><span class=\"text-sm opacity-60\">Status:</span> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1863,25 +2281,25 @@ func TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, a
 				templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 				templ_7745c5c3_Buffer := templ.GetBuffer()
 				var templ_7745c5c3_ElementScripts []templ.ComponentScript
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 171, "<span data-live-execution-status class=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 204, "<span data-live-execution-status class=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var80 = []any{"ml-2 badge badge-sm", components.StatusBadgeClass(task.Status)}
-				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var80...)
+				var templ_7745c5c3_Var112 = []any{"ml-2 badge badge-sm", components.StatusBadgeClass(task.Status)}
+				templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var112...)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var81 string
-				templ_7745c5c3_Var81, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var80).String()).Resolve(ctx)
+				var templ_7745c5c3_Var113 string
+				templ_7745c5c3_Var113, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var112).String()).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
 					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1, Col: 0}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var81)
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var113)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 172, "\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 205, "\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -1895,103 +2313,103 @@ func TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, a
 				}
 				templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 173, ">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 206, ">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var82 string
-			templ_7745c5c3_Var82, templ_7745c5c3_Err = templ.JoinStringErrs(components.StatusLabelForTask(task.Status, task.Category))
+			var templ_7745c5c3_Var114 string
+			templ_7745c5c3_Var114, templ_7745c5c3_Err = templ.JoinStringErrs(components.StatusLabelForTask(task.Status, task.Category))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2173, Col: 182}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2185, Col: 182}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var82))
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var114))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 174, "</span></div><div data-timing-row")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 207, "</span></div><div data-timing-row")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if hide {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 175, " hidden")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 208, " hidden")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 176, "><span data-time-label class=\"text-sm opacity-60\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 209, "><span data-time-label class=\"text-sm opacity-60\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if running {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 177, "Elapsed:")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 210, "Elapsed:")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			} else {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 178, "Duration:")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 211, "Duration:")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 179, "</span> <span data-time-value class=\"min-w-0\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 212, "</span> <span data-time-value class=\"min-w-0\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if running {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 180, " data-execution-elapsed-ms=\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 213, " data-execution-elapsed-ms=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var83 string
-				templ_7745c5c3_Var83, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(elapsedMs)).Resolve(ctx)
+				var templ_7745c5c3_Var115 string
+				templ_7745c5c3_Var115, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprint(elapsedMs)).Resolve(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2185, Col: 73}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2197, Col: 73}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var83)
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var115)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 181, "\"")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 214, "\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 182, ">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 215, ">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if running {
-				var templ_7745c5c3_Var84 string
-				templ_7745c5c3_Var84, templ_7745c5c3_Err = templ.JoinStringErrs(components.FormatDuration(elapsedMs))
+				var templ_7745c5c3_Var116 string
+				templ_7745c5c3_Var116, templ_7745c5c3_Err = templ.JoinStringErrs(components.FormatDuration(elapsedMs))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2189, Col: 62}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2201, Col: 62}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var84))
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var116))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			} else if metrics.LatestDurationMs > 0 {
-				var templ_7745c5c3_Var85 string
-				templ_7745c5c3_Var85, templ_7745c5c3_Err = templ.JoinStringErrs(components.FormatDuration(metrics.LatestDurationMs))
+				var templ_7745c5c3_Var117 string
+				templ_7745c5c3_Var117, templ_7745c5c3_Err = templ.JoinStringErrs(components.FormatDuration(metrics.LatestDurationMs))
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2191, Col: 77}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2203, Col: 77}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var85))
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var117))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			} else {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 183, "—")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 216, "—")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 184, "</span></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 217, "</span></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 185, "</div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 218, "</div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -2017,66 +2435,66 @@ func SwarmContextPanel(task *models.Task) templ.Component {
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
 		if task.SwarmRole == models.SwarmRoleParent {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 186, "<div class=\"card bg-base-200/50 border border-base-300 mb-4\"><div class=\"card-body p-4\"><h3 class=\"font-semibold mb-2\">Swarm Overview</h3><div class=\"grid grid-cols-1 gap-2 text-sm sm:grid-cols-2\"><div><span class=\"opacity-60\">Status:</span> ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 219, "<div class=\"card bg-base-200/50 border border-base-300 mb-4\"><div class=\"card-body p-4\"><h3 class=\"font-semibold mb-2\">Swarm Overview</h3><div class=\"grid grid-cols-1 gap-2 text-sm sm:grid-cols-2\"><div><span class=\"opacity-60\">Status:</span> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var87 string
-			templ_7745c5c3_Var87, templ_7745c5c3_Err = templ.JoinStringErrs(components.SwarmStatusDisplayName(task.SwarmStatus))
+			var templ_7745c5c3_Var119 string
+			templ_7745c5c3_Var119, templ_7745c5c3_Err = templ.JoinStringErrs(components.SwarmStatusDisplayName(task.SwarmStatus))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2207, Col: 104}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2219, Col: 104}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var87))
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 187, "</div><div><span class=\"opacity-60\">Children:</span> ")
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var119))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var88 string
-			templ_7745c5c3_Var88, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("%d", len(task.SwarmChildren)))
-			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2208, Col: 97}
-			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var88))
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 220, "</div><div><span class=\"opacity-60\">Children:</span> ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 188, "</div>")
+			var templ_7745c5c3_Var120 string
+			templ_7745c5c3_Var120, templ_7745c5c3_Err = templ.JoinStringErrs(fmt.Sprintf("%d", len(task.SwarmChildren)))
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2220, Col: 97}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var120))
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 221, "</div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if task.WorktreeBranch != "" {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 189, "<div class=\"sm:col-span-2 min-w-0\"><span class=\"opacity-60\">Merge worktree:</span> <span class=\"break-all\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 222, "<div class=\"sm:col-span-2 min-w-0\"><span class=\"opacity-60\">Merge worktree:</span> <span class=\"break-all\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var89 string
-				templ_7745c5c3_Var89, templ_7745c5c3_Err = templ.JoinStringErrs(task.WorktreeBranch)
+				var templ_7745c5c3_Var121 string
+				templ_7745c5c3_Var121, templ_7745c5c3_Err = templ.JoinStringErrs(task.WorktreeBranch)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2210, Col: 135}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2222, Col: 135}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var89))
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var121))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 190, "</span></div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 223, "</span></div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 191, "</div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 224, "</div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if len(task.SwarmChildren) > 0 {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 192, "<div class=\"mt-3 space-y-1\">")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 225, "<div class=\"mt-3 space-y-1\">")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				for _, child := range task.SwarmChildren {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 193, "<div class=\"flex flex-wrap items-center gap-2 text-sm\">")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 226, "<div class=\"flex flex-wrap items-center gap-2 text-sm\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -2084,25 +2502,25 @@ func SwarmContextPanel(task *models.Task) templ.Component {
 						templ_7745c5c3_ElementWriter := templ_7745c5c3_Buffer
 						templ_7745c5c3_Buffer := templ.GetBuffer()
 						var templ_7745c5c3_ElementScripts []templ.ComponentScript
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 194, "<span class=\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 227, "<span class=\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						var templ_7745c5c3_Var90 = []any{"badge badge-sm", components.StatusBadgeClass(child.Status)}
-						templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var90...)
+						var templ_7745c5c3_Var122 = []any{"badge badge-sm", components.StatusBadgeClass(child.Status)}
+						templ_7745c5c3_Err = templ.RenderCSSItems(ctx, templ_7745c5c3_ElementWriter, templ_7745c5c3_Var122...)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						var templ_7745c5c3_Var91 string
-						templ_7745c5c3_Var91, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var90).String()).Resolve(ctx)
+						var templ_7745c5c3_Var123 string
+						templ_7745c5c3_Var123, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var122).String()).Resolve(ctx)
 						if templ_7745c5c3_Err != nil {
 							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 1, Col: 0}
 						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var91)
+						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var123)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 195, "\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 228, "\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
@@ -2116,290 +2534,290 @@ func SwarmContextPanel(task *models.Task) templ.Component {
 						}
 						templ.ReleaseBuffer(templ_7745c5c3_Buffer)
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 196, ">")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 229, ">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var92 string
-					templ_7745c5c3_Var92, templ_7745c5c3_Err = templ.JoinStringErrs(components.StatusLabelForTask(child.Status, child.Category))
+					var templ_7745c5c3_Var124 string
+					templ_7745c5c3_Var124, templ_7745c5c3_Err = templ.JoinStringErrs(components.StatusLabelForTask(child.Status, child.Category))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2217, Col: 145}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2229, Col: 145}
 					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var92))
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 197, "</span> <a class=\"link link-primary\" href=\"")
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var124))
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var93 string
-					templ_7745c5c3_Var93, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(fmt.Sprintf("/tasks/%s?project_id=%s", child.ID, layout.WorkspaceProjectID(ctx, task.ProjectID)))).ResolveURL(ctx)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2218, Col: 155}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var93)
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 230, "</span> <a class=\"link link-primary\" href=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 198, "\" hx-get=\"")
+					var templ_7745c5c3_Var125 string
+					templ_7745c5c3_Var125, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(fmt.Sprintf("/tasks/%s?project_id=%s", child.ID, layout.WorkspaceProjectID(ctx, task.ProjectID)))).ResolveURL(ctx)
+					if templ_7745c5c3_Err != nil {
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2230, Col: 155}
+					}
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var125)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var94 string
-					templ_7745c5c3_Var94, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s?project_id=%s", child.ID, layout.WorkspaceProjectID(ctx, task.ProjectID))).Resolve(ctx)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2218, Col: 263}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var94)
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 231, "\" hx-get=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 199, "\" hx-target=\"#main-content\" hx-swap=\"innerHTML\" hx-push-url=\"true\">")
+					var templ_7745c5c3_Var126 string
+					templ_7745c5c3_Var126, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s?project_id=%s", child.ID, layout.WorkspaceProjectID(ctx, task.ProjectID))).Resolve(ctx)
+					if templ_7745c5c3_Err != nil {
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2230, Col: 263}
+					}
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var126)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var95 string
-					templ_7745c5c3_Var95, templ_7745c5c3_Err = templ.JoinStringErrs(child.Title)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2218, Col: 344}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var95))
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 232, "\" hx-target=\"#main-content\" hx-swap=\"innerHTML\" hx-push-url=\"true\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 200, "</a> <span class=\"opacity-60\">")
+					var templ_7745c5c3_Var127 string
+					templ_7745c5c3_Var127, templ_7745c5c3_Err = templ.JoinStringErrs(child.Title)
+					if templ_7745c5c3_Err != nil {
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2230, Col: 344}
+					}
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var127))
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var96 string
-					templ_7745c5c3_Var96, templ_7745c5c3_Err = templ.JoinStringErrs(components.SwarmRoleDisplayName(child.SwarmRole))
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2219, Col: 84}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var96))
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 233, "</a> <span class=\"opacity-60\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 201, "</span> ")
+					var templ_7745c5c3_Var128 string
+					templ_7745c5c3_Var128, templ_7745c5c3_Err = templ.JoinStringErrs(components.SwarmRoleDisplayName(child.SwarmRole))
+					if templ_7745c5c3_Err != nil {
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2231, Col: 84}
+					}
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var128))
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 234, "</span> ")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					if child.WorktreeBranch != "" {
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 202, "<a class=\"link\" href=\"")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 235, "<a class=\"link\" href=\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						var templ_7745c5c3_Var97 string
-						templ_7745c5c3_Var97, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=changes&project_id=%s", child.ID, layout.WorkspaceProjectID(ctx, task.ProjectID)))).ResolveURL(ctx)
+						var templ_7745c5c3_Var129 string
+						templ_7745c5c3_Var129, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(fmt.Sprintf("/tasks/%s?tab=changes&project_id=%s", child.ID, layout.WorkspaceProjectID(ctx, task.ProjectID)))).ResolveURL(ctx)
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2221, Col: 155}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2233, Col: 155}
 						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var97)
-						if templ_7745c5c3_Err != nil {
-							return templ_7745c5c3_Err
-						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 203, "\" hx-get=\"")
+						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var129)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						var templ_7745c5c3_Var98 string
-						templ_7745c5c3_Var98, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s?tab=changes&project_id=%s", child.ID, layout.WorkspaceProjectID(ctx, task.ProjectID))).Resolve(ctx)
-						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2221, Col: 275}
-						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var98)
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 236, "\" hx-get=\"")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 204, "\" hx-target=\"#main-content\" hx-swap=\"innerHTML\" hx-push-url=\"true\">diff</a>")
+						var templ_7745c5c3_Var130 string
+						templ_7745c5c3_Var130, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s?tab=changes&project_id=%s", child.ID, layout.WorkspaceProjectID(ctx, task.ProjectID))).Resolve(ctx)
+						if templ_7745c5c3_Err != nil {
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2233, Col: 275}
+						}
+						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var130)
+						if templ_7745c5c3_Err != nil {
+							return templ_7745c5c3_Err
+						}
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 237, "\" hx-target=\"#main-content\" hx-swap=\"innerHTML\" hx-push-url=\"true\">diff</a>")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 205, "</div>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 238, "</div>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 206, "</div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 239, "</div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 207, "</div></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 240, "</div></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		} else if models.IsSwarmChildRole(task.SwarmRole) {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 208, "<div class=\"card bg-base-200/50 border border-base-300 mb-4\"><div class=\"card-body p-4\"><h3 class=\"font-semibold mb-2\">Swarm Context</h3><div class=\"space-y-1 text-sm\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 241, "<div class=\"card bg-base-200/50 border border-base-300 mb-4\"><div class=\"card-body p-4\"><h3 class=\"font-semibold mb-2\">Swarm Context</h3><div class=\"space-y-1 text-sm\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if task.ParentTaskID != nil {
 				if task.SwarmParent != nil {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 209, "<div class=\"flex flex-wrap items-center gap-2\"><span>Part of swarm:</span> <a class=\"link link-primary\" href=\"")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 242, "<div class=\"flex flex-wrap items-center gap-2\"><span>Part of swarm:</span> <a class=\"link link-primary\" href=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var99 string
-					templ_7745c5c3_Var99, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(fmt.Sprintf("/tasks/%s?project_id=%s", *task.ParentTaskID, layout.WorkspaceProjectID(ctx, task.ProjectID)))).ResolveURL(ctx)
+					var templ_7745c5c3_Var131 string
+					templ_7745c5c3_Var131, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(fmt.Sprintf("/tasks/%s?project_id=%s", *task.ParentTaskID, layout.WorkspaceProjectID(ctx, task.ProjectID)))).ResolveURL(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2238, Col: 165}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2250, Col: 165}
 					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var99)
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 210, "\" hx-get=\"")
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var131)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var100 string
-					templ_7745c5c3_Var100, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s?project_id=%s", *task.ParentTaskID, layout.WorkspaceProjectID(ctx, task.ProjectID))).Resolve(ctx)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2238, Col: 283}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var100)
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 243, "\" hx-get=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 211, "\" hx-target=\"#main-content\" hx-swap=\"innerHTML\" hx-push-url=\"true\">")
+					var templ_7745c5c3_Var132 string
+					templ_7745c5c3_Var132, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s?project_id=%s", *task.ParentTaskID, layout.WorkspaceProjectID(ctx, task.ProjectID))).Resolve(ctx)
+					if templ_7745c5c3_Err != nil {
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2250, Col: 283}
+					}
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var132)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var101 string
-					templ_7745c5c3_Var101, templ_7745c5c3_Err = templ.JoinStringErrs(task.SwarmParent.Title)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2238, Col: 375}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var101))
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 244, "\" hx-target=\"#main-content\" hx-swap=\"innerHTML\" hx-push-url=\"true\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 212, "</a> <span class=\"opacity-60\">")
+					var templ_7745c5c3_Var133 string
+					templ_7745c5c3_Var133, templ_7745c5c3_Err = templ.JoinStringErrs(task.SwarmParent.Title)
+					if templ_7745c5c3_Err != nil {
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2250, Col: 375}
+					}
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var133))
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var102 string
-					templ_7745c5c3_Var102, templ_7745c5c3_Err = templ.JoinStringErrs(components.StatusLabelForTask(task.SwarmParent.Status, task.SwarmParent.Category))
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2239, Col: 116}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var102))
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 245, "</a> <span class=\"opacity-60\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 213, "</span> ")
+					var templ_7745c5c3_Var134 string
+					templ_7745c5c3_Var134, templ_7745c5c3_Err = templ.JoinStringErrs(components.StatusLabelForTask(task.SwarmParent.Status, task.SwarmParent.Category))
+					if templ_7745c5c3_Err != nil {
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2251, Col: 116}
+					}
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var134))
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 246, "</span> ")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 					if task.SwarmParent.SwarmStatus != "" {
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 214, "<span class=\"opacity-60\">")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 247, "<span class=\"opacity-60\">")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						var templ_7745c5c3_Var103 string
-						templ_7745c5c3_Var103, templ_7745c5c3_Err = templ.JoinStringErrs(components.SwarmStatusDisplayName(task.SwarmParent.SwarmStatus))
+						var templ_7745c5c3_Var135 string
+						templ_7745c5c3_Var135, templ_7745c5c3_Err = templ.JoinStringErrs(components.SwarmStatusDisplayName(task.SwarmParent.SwarmStatus))
 						if templ_7745c5c3_Err != nil {
-							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2241, Col: 99}
+							return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2253, Col: 99}
 						}
-						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var103))
+						_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var135))
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
-						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 215, "</span>")
+						templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 248, "</span>")
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 216, "</div>")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 249, "</div>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				} else {
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 217, "<div>Part of swarm: <a class=\"link link-primary\" href=\"")
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 250, "<div>Part of swarm: <a class=\"link link-primary\" href=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var104 string
-					templ_7745c5c3_Var104, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(fmt.Sprintf("/tasks/%s?project_id=%s", *task.ParentTaskID, layout.WorkspaceProjectID(ctx, task.ProjectID)))).ResolveURL(ctx)
+					var templ_7745c5c3_Var136 string
+					templ_7745c5c3_Var136, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.SafeURL(fmt.Sprintf("/tasks/%s?project_id=%s", *task.ParentTaskID, layout.WorkspaceProjectID(ctx, task.ProjectID)))).ResolveURL(ctx)
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2245, Col: 184}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2257, Col: 184}
 					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var104)
-					if templ_7745c5c3_Err != nil {
-						return templ_7745c5c3_Err
-					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 218, "\" hx-get=\"")
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var136)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var105 string
-					templ_7745c5c3_Var105, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s?project_id=%s", *task.ParentTaskID, layout.WorkspaceProjectID(ctx, task.ProjectID))).Resolve(ctx)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2245, Col: 302}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var105)
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 251, "\" hx-get=\"")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 219, "\" hx-target=\"#main-content\" hx-swap=\"innerHTML\" hx-push-url=\"true\">")
+					var templ_7745c5c3_Var137 string
+					templ_7745c5c3_Var137, templ_7745c5c3_Err = templruntime.NewAttributeExpression(fmt.Sprintf("/tasks/%s?project_id=%s", *task.ParentTaskID, layout.WorkspaceProjectID(ctx, task.ProjectID))).Resolve(ctx)
+					if templ_7745c5c3_Err != nil {
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2257, Col: 302}
+					}
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var137)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					var templ_7745c5c3_Var106 string
-					templ_7745c5c3_Var106, templ_7745c5c3_Err = templ.JoinStringErrs(*task.ParentTaskID)
-					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2245, Col: 390}
-					}
-					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var106))
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 252, "\" hx-target=\"#main-content\" hx-swap=\"innerHTML\" hx-push-url=\"true\">")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 220, "</a></div>")
+					var templ_7745c5c3_Var138 string
+					templ_7745c5c3_Var138, templ_7745c5c3_Err = templ.JoinStringErrs(*task.ParentTaskID)
+					if templ_7745c5c3_Err != nil {
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2257, Col: 390}
+					}
+					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var138))
+					if templ_7745c5c3_Err != nil {
+						return templ_7745c5c3_Err
+					}
+					templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 253, "</a></div>")
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 221, "<div>Role: ")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 254, "<div>Role: ")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var107 string
-			templ_7745c5c3_Var107, templ_7745c5c3_Err = templ.JoinStringErrs(components.SwarmRoleDisplayName(task.SwarmRole))
+			var templ_7745c5c3_Var139 string
+			templ_7745c5c3_Var139, templ_7745c5c3_Err = templ.JoinStringErrs(components.SwarmRoleDisplayName(task.SwarmRole))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2248, Col: 65}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2260, Col: 65}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var107))
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var139))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 222, "</div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 255, "</div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			if task.WorktreeBranch != "" {
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 223, "<div class=\"break-all\">Worktree: ")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 256, "<div class=\"break-all\">Worktree: ")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				var templ_7745c5c3_Var108 string
-				templ_7745c5c3_Var108, templ_7745c5c3_Err = templ.JoinStringErrs(task.WorktreeBranch)
+				var templ_7745c5c3_Var140 string
+				templ_7745c5c3_Var140, templ_7745c5c3_Err = templ.JoinStringErrs(task.WorktreeBranch)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2250, Col: 60}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2262, Col: 60}
 				}
-				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var108))
+				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var140))
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 224, "</div>")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 257, "</div>")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 225, "</div></div></div>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 258, "</div></div></div>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2433,20 +2851,33 @@ func TaskPromptPanel(task *models.Task) templ.Component {
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
 		if task.ID != "" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 226, "<section id=\"task-prompt-panel\" class=\"mb-4 flex items-center justify-between gap-3\"><h3 class=\"text-sm font-semibold\">Original prompt</h3><button type=\"button\" class=\"btn btn-ghost btn-xs\" data-detail-editor=\"prompt\" data-value=\"")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 259, "<section id=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var110 string
-			templ_7745c5c3_Var110, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.Prompt).Resolve(ctx)
+			var templ_7745c5c3_Var142 string
+			templ_7745c5c3_Var142, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, task.ID, "task-prompt-panel")).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2266, Col: 105}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2276, Col: 74}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var110)
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var142)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 227, "\">Edit</button></section>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 260, "\" data-workspace-role=\"task-prompt-panel\" class=\"mb-4 flex items-center justify-between gap-3\"><h3 class=\"text-sm font-semibold\">Original prompt</h3><button type=\"button\" class=\"btn btn-ghost btn-xs\" data-detail-editor=\"prompt\" data-value=\"")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			var templ_7745c5c3_Var143 string
+			templ_7745c5c3_Var143, templ_7745c5c3_Err = templruntime.NewAttributeExpression(task.Prompt).Resolve(ctx)
+			if templ_7745c5c3_Err != nil {
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2278, Col: 105}
+			}
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var143)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 261, "\">Edit</button></section>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -2472,84 +2903,97 @@ func TaskGoalPanel(taskID string, goal *models.TaskGoal) templ.Component {
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 228, "<div id=\"task-goal-panel\" class=\"mb-4 flex items-center justify-between gap-3\" data-task-id=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 262, "<div id=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var112 string
-		templ_7745c5c3_Var112, templ_7745c5c3_Err = templruntime.NewAttributeExpression(taskID).Resolve(ctx)
+		var templ_7745c5c3_Var145 string
+		templ_7745c5c3_Var145, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.TaskPaneDOMID(ctx, taskID, "task-goal-panel")).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2272, Col: 101}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2284, Col: 67}
 		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var112)
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var145)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 229, "\"><div class=\"flex items-center gap-3 min-w-0\"><h3 class=\"text-sm font-semibold\">Goal</h3>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 263, "\" data-workspace-role=\"task-goal-panel\" class=\"mb-4 flex items-center justify-between gap-3\" data-task-id=\"")
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		var templ_7745c5c3_Var146 string
+		templ_7745c5c3_Var146, templ_7745c5c3_Err = templruntime.NewAttributeExpression(taskID).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2284, Col: 182}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var146)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 264, "\"><div class=\"flex items-center gap-3 min-w-0\"><h3 class=\"text-sm font-semibold\">Goal</h3>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if goalValue(goal) != "" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 230, "<span class=\"text-xs opacity-60\">")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 265, "<span class=\"text-xs opacity-60\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			var templ_7745c5c3_Var113 string
-			templ_7745c5c3_Var113, templ_7745c5c3_Err = templ.JoinStringErrs(goalStatusLabel(goal))
+			var templ_7745c5c3_Var147 string
+			templ_7745c5c3_Var147, templ_7745c5c3_Err = templ.JoinStringErrs(goalStatusLabel(goal))
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2276, Col: 60}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2288, Col: 60}
 			}
-			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var113))
-			if templ_7745c5c3_Err != nil {
-				return templ_7745c5c3_Err
-			}
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 231, "</span>")
+			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var147))
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 266, "</span>")
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 232, "</div><button type=\"button\" class=\"btn btn-ghost btn-xs\" data-detail-editor=\"goal\" data-goal-status=\"")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 267, "</div><button type=\"button\" class=\"btn btn-ghost btn-xs\" data-detail-editor=\"goal\" data-goal-status=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var114 string
-		templ_7745c5c3_Var114, templ_7745c5c3_Err = templruntime.NewAttributeExpression(goalStatusLabel(goal)).Resolve(ctx)
+		var templ_7745c5c3_Var148 string
+		templ_7745c5c3_Var148, templ_7745c5c3_Err = templruntime.NewAttributeExpression(goalStatusLabel(goal)).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2279, Col: 119}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2291, Col: 119}
 		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var114)
-		if templ_7745c5c3_Err != nil {
-			return templ_7745c5c3_Err
-		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 233, "\" data-value=\"")
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var148)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		var templ_7745c5c3_Var115 string
-		templ_7745c5c3_Var115, templ_7745c5c3_Err = templruntime.NewAttributeExpression(goalValue(goal)).Resolve(ctx)
-		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2279, Col: 150}
-		}
-		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var115)
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 268, "\" data-value=\"")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 234, "\" aria-label=\"Edit goal\">")
+		var templ_7745c5c3_Var149 string
+		templ_7745c5c3_Var149, templ_7745c5c3_Err = templruntime.NewAttributeExpression(goalValue(goal)).Resolve(ctx)
+		if templ_7745c5c3_Err != nil {
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `web/templates/pages/task_detail.templ`, Line: 2291, Col: 150}
+		}
+		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var149)
+		if templ_7745c5c3_Err != nil {
+			return templ_7745c5c3_Err
+		}
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 269, "\" aria-label=\"Edit goal\">")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
 		if goalValue(goal) == "" {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 235, "+")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 270, "+")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 236, "Edit")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 271, "Edit")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 237, "</button></div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 272, "</button></div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

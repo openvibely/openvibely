@@ -1,0 +1,21 @@
+package components
+
+// TaskPaneDOMScript resolves semantic controls within an owning task transcript.
+// Legacy single-view pages and explicit panes share the same controller code.
+templ TaskPaneDOMScript() {
+ <script>
+ window.taskPaneElement = function(source, role) {
+  if (!source) return null;
+  var view = source.matches && source.matches('[data-task-thread-view], #task-thread-view') ? source : source.closest('[data-task-thread-view], #task-thread-view');
+  if (!view) view = source.closest?.('[data-task-pane], [data-task-workspace-root], :is(#task-detail-content,[id^=task-detail-content--])');
+  if (!view) return null;
+  var suffix = view.getAttribute('data-thread-id-suffix') || view.getAttribute('data-task-pane-suffix') || '';
+  var id = role;
+  if (suffix && !role.includes(suffix)) {
+   id = role.startsWith('task-thread-form') ? 'task-thread-form' + suffix + role.slice('task-thread-form'.length) : role + suffix;
+  }
+  if (view.id === id) return view;
+  return view.querySelector('[id="' + CSS.escape(id) + '"]') || view.querySelector('[id="' + CSS.escape(role) + '"]');
+ };
+ </script>
+}

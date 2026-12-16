@@ -430,6 +430,7 @@ func TestTaskMoveLocalToRemoteAndRetry(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, "true", rec.Header().Get("X-Task-Handoff-Accepted"))
 	require.Equal(t, "/tasks/"+result.TaskID+"?tab=chat", rec.Header().Get("X-Task-Handoff-URL"))
+	require.Equal(t, remoteid.ID(sid, imported.ProjectID), rec.Header().Get("X-Task-Handoff-Project"))
 	retry := httptest.NewRecorder()
 	assertHandoffEvent(t, localEvents, events.TaskBoardUpdated, task.ID)
 	e.ServeHTTP(retry, serversRequest(http.MethodPost, "/tasks/"+task.ID+"/thread", url.Values{"message": {"Continue on the cloud"}, "server_id": {sid}, "agent_id": {models.TaskModelAuto}}))
@@ -829,6 +830,7 @@ func testTaskMoveSend(t *testing.T, reject, auto bool) {
 	require.Equal(t, "private unsent draft", string(private))
 	require.NoDirExists(t, unsentDir)
 	require.Equal(t, "/tasks/"+task.ID+"?tab=chat", rec.Header().Get("X-Task-Handoff-URL"))
+	require.Equal(t, localProject.ID, rec.Header().Get("X-Task-Handoff-Project"))
 	require.Eventually(t, func() bool {
 		current, err := h.taskRepo.GetByID(ctx, task.ID)
 		return err == nil && current != nil && models.IsTerminalStatus(current.Status)

@@ -5538,7 +5538,7 @@ func TestTaskDetailChangesRefreshRestoresInlineOrSplitWithoutSaving(t *testing.T
 	for _, snippet := range []string{
 		`var viewMode = _getDiffViewMode()`,
 		`if ((viewMode === 'inline' || viewMode === 'split') && typeof switchDiffView === 'function')`,
-		`switchDiffView(viewMode, false)`,
+		`switchDiffView(viewMode, false, changesContent.querySelector('[data-diff-viewer], #diff-viewer'))`,
 	} {
 		if !strings.Contains(body, snippet) {
 			t.Fatalf("changes refresh restore missing snippet: %s", snippet)
@@ -6976,7 +6976,7 @@ func TestHandler_TaskThreadSend_QueuesDuringStartingFirstTurnBeforeExecutionExis
 	assertCode(t, rec, http.StatusOK)
 	assertContains(t, rec, "1+1=?")
 	assertContains(t, rec, `data-input-mode="queued"`)
-	assertContains(t, rec, `hx-swap-oob="beforeend:#pending-thread-inputs[data-task-id=&#34;`+task.ID+`&#34;]"`)
+	assertContains(t, rec, `hx-swap-oob="beforeend:[data-pending-thread-inputs][data-task-id=&#34;`+task.ID+`&#34;]"`)
 
 	execs, err := h.execRepo.ListByTaskChronological(ctx, task.ID)
 	require.NoError(t, err)
@@ -7011,7 +7011,7 @@ func TestHandler_TaskThreadSend_QueuesBehindActiveTurn(t *testing.T) {
 	assertCode(t, rec, http.StatusOK)
 	assertContains(t, rec, "queued follow up")
 	assertContains(t, rec, `data-input-mode="queued"`)
-	assertContains(t, rec, `hx-swap-oob="beforeend:#pending-thread-inputs[data-task-id=&#34;`+task.ID+`&#34;]"`)
+	assertContains(t, rec, `hx-swap-oob="beforeend:[data-pending-thread-inputs][data-task-id=&#34;`+task.ID+`&#34;]"`)
 	assertContains(t, rec, `queued-input-row`)
 	assertContains(t, rec, `bg-base-300/45`)
 	assertContains(t, rec, `flex-1`)
@@ -7058,7 +7058,7 @@ func TestHandler_TaskThreadSend_QueuesBehindRunningScheduledExecution(t *testing
 	rec := htmxPost(e, "/tasks/"+task.ID+"/thread", form)
 	assertCode(t, rec, http.StatusOK)
 	assertContains(t, rec, `data-input-mode="queued"`)
-	assertContains(t, rec, `hx-swap-oob="beforeend:#pending-thread-inputs[data-task-id=&#34;`+task.ID+`&#34;]"`)
+	assertContains(t, rec, `hx-swap-oob="beforeend:[data-pending-thread-inputs][data-task-id=&#34;`+task.ID+`&#34;]"`)
 
 	inputs, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)
 	require.NoError(t, err)
@@ -8409,7 +8409,7 @@ func TestHandler_GetTaskThread_DraftClearLogic_DoesNotTreatPollingGetAsSend(t *t
 	assert.Contains(t, body, "if (!event.detail || event.detail.elt !== form) return;")
 	assert.Contains(t, body, "var submittedText = request._chatSubmittedPayload ? request._chatSubmittedPayload.composerText : submittedMessage;")
 	assert.Contains(t, body, "messageInput && (messageInput.value === submittedText || messageInput.value === submittedMessage)")
-	assert.Contains(t, body, "textarea.closest('#task-thread-view')")
+	assert.Contains(t, body, "textarea.closest(':is(#task-thread-view,[data-task-thread-view])')")
 	assert.NotContains(t, body, "delete window._taskThreadDrafts[")
 }
 

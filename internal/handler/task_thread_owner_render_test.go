@@ -8,6 +8,7 @@ import (
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
+	"github.com/openvibely/openvibely/web/templates/components"
 	"github.com/stretchr/testify/require"
 )
 
@@ -26,9 +27,12 @@ func TestTaskThreadRenderUsesOwnerInsteadOfCreationScope(t *testing.T) {
 		{"local", localTask.ID, sid, "", localModel.ID, localModel.Name, remoteModel.Name},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			render := func(scope string, first bool) string {
+			render := func(scope string, first bool, pane ...bool) string {
 				req := httptest.NewRequest(http.MethodPost, "/tasks?from=new&thread=1", nil)
 				req.Header.Set("HX-Request", "true")
+				if len(pane) > 0 && pane[0] {
+					req.Header.Set("X-Task-Pane", "1")
+				}
 				ctx := models.WithPrincipal(req.Context(), models.Principal{UserID: models.BootstrapUserID})
 				req = req.WithContext(remote.WithServer(ctx, scope))
 				rec := httptest.NewRecorder()
@@ -43,7 +47,19 @@ func TestTaskThreadRenderUsesOwnerInsteadOfCreationScope(t *testing.T) {
 			}
 			first := render(tc.wrongScope, true)
 			refreshed := render(tc.ownerScope, false)
-			for _, body := range []string{first, refreshed} {
+			scoped := render(tc.wrongScope, true, true)
+			require.Contains(t, scoped, `id="`+components.TaskPaneDOMID(components.WithTaskPane(t.Context()), tc.taskID, "task-thread-form")+`"`)
+			actionReq := httptest.NewRequest(http.MethodGet, "/tasks/"+tc.taskID+"/thread/composer-action", nil)
+			actionReq.Header.Set("X-Task-Pane", "1")
+			actionCtx := models.WithPrincipal(actionReq.Context(), models.Principal{UserID: models.BootstrapUserID})
+			actionReq = actionReq.WithContext(remote.WithServer(actionCtx, tc.wrongScope))
+			actionRec := httptest.NewRecorder()
+			actionC := e.NewContext(actionReq, actionRec)
+			actionC.SetParamNames("taskId")
+			actionC.SetParamValues(tc.taskID)
+			require.NoError(t, h.TaskThreadComposerAction(actionC))
+			require.Contains(t, actionRec.Body.String(), `id="`+components.TaskPaneDOMID(components.WithTaskPane(t.Context()), tc.taskID, "task-thread-form-primary-action")+`"`)
+			for _, body := range []string{first, refreshed, scoped} {
 				require.Contains(t, body, tc.want)
 				require.NotContains(t, body, tc.absent)
 				require.Contains(t, body, `name="agent_id" value="`+tc.modelID+`"`)

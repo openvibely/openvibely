@@ -440,7 +440,7 @@
         const detail = event.detail;
         const verb = detail.requestConfig?.verb;
         const target = detail.target;
-        const owner = target?.closest('#task-detail-content, #chat-page-root');
+        const owner = target?.closest(':is(#task-detail-content,[id^=task-detail-content--]), #chat-page-root');
         if (verb === 'get' && owner) {
             // A late fragment/poll can outlive its view. Even a swap into a
             // detached target processes hx-preserve against the live document,
@@ -500,7 +500,7 @@
     }
     document.addEventListener('htmx:beforeSwap', function (event) {
         const detail = event.detail;
-        if (detail.target?.matches?.('#main-content, #thread-content, #task-thread-view, #chat-page-root, [data-chat-transcript]')) clearRefreshPreview?.();
+        if (detail.target?.matches?.('#main-content, :is(#thread-content,[id^=thread-content--]), #task-thread-view, #chat-page-root, [data-chat-transcript]')) clearRefreshPreview?.();
         if (detail._ovCachedPreview || detail.target?.id !== 'main-content') return;
         if (!pending || pending.xhr !== detail.xhr) return;
         if (pending.source?.dataset?.settingsReturn && detail.shouldSwap && detail.xhr.status === 200) {

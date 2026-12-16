@@ -277,6 +277,9 @@ func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 	if task == nil || task.ProjectID != cmd.ProjectID || task.Category == models.CategoryChat || (task.Category == models.CategoryPageChat) != owned {
 		return result, authz.ErrDenied
 	}
+	if cmd.TaskPane {
+		ctx = components.WithTaskPane(ctx)
+	}
 	var component templ.Component
 	switch cmd.Mode {
 	case "goal", "schedule", "chain", "reviews":

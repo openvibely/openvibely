@@ -311,7 +311,7 @@ func TestBrowserFunctional_LatestMessageButtonDynamicBehaviorInChrome(t *testing
 		.\\-translate-x-1\\/2 { transform: translateX(-50%); }
 	</style></head><body><main id="fixture-root" data-test-result="pending">
 		<section class="fixture"><div id="chat-messages" class="messages" data-scroll-intent-scope="project-1">` + rows + `</div>` + chatButton.String() + `</section>
-		<section class="fixture"><div id="task-thread-messages" data-chat-transcript class="messages" data-scroll-intent-scope="task-1">` + rows + `</div>` + threadButton.String() + `</section>
+		<section class="fixture"><div id="task-thread-messages" data-thread-role="task-thread-messages" data-chat-transcript class="messages" data-scroll-intent-scope="task-1">` + rows + `</div>` + threadButton.String() + `</section>
 	</main>` + chatScript.String() + `<script>
 	(function() {
 		var root = document.getElementById('fixture-root');
@@ -591,7 +591,7 @@ func TestChatBubbleStreaming_HidesThinkingWrapperNotMixtureProgress(t *testing.T
 	}
 	html := buf.String()
 	execIdx := strings.Index(html, "var execId = container.getAttribute('data-exec-id')")
-	thinkingIdx := strings.Index(html, "document.getElementById('streaming-thinking-' + execId)")
+	thinkingIdx := strings.Index(html, "streamElement('streaming-thinking-' + execId)")
 	if execIdx == -1 || thinkingIdx == -1 || thinkingIdx < execIdx {
 		t.Fatal("streaming bubble must initialize execId before selecting and hiding the explicit thinking wrapper")
 	}
@@ -607,7 +607,7 @@ func TestChatBubbleStreamingResume_HidesThinkingWrapperNotMixtureProgress(t *tes
 	}
 	html := buf.String()
 	execIdx := strings.Index(html, "var execId = container.getAttribute('data-exec-id')")
-	thinkingIdx := strings.Index(html, "document.getElementById('streaming-thinking-resume-' + execId)")
+	thinkingIdx := strings.Index(html, "streamElement('streaming-thinking-resume-' + execId)")
 	if execIdx == -1 || thinkingIdx == -1 || thinkingIdx < execIdx {
 		t.Fatal("resume streaming must initialize execId before selecting and hiding the explicit thinking wrapper")
 	}
@@ -1015,7 +1015,7 @@ func TestTaskThreadView_ResumeHydrationUsesLiveCoordinator(t *testing.T) {
 		t.Fatalf("render task thread view: %v", err)
 	}
 	content := buf.String()
-	start := strings.Index(content, `var resumeContainers = document.querySelectorAll('[data-streaming-resume="true"]')`)
+	start := strings.Index(content, `var resumeContainers = currentView().querySelectorAll('[data-streaming-resume="true"]')`)
 	if start == -1 {
 		t.Fatal("task thread resume hydration block is missing")
 	}
@@ -2128,7 +2128,7 @@ func TestChatComposerQueuedInputRows_RenderInsideInputBoxStyle(t *testing.T) {
 	if !strings.Contains(content, `data-task-id=""`) {
 		t.Fatal("global chat pending container should explicitly render an empty task scope")
 	}
-	if strings.Contains(content, `id="pending-thread-inputs" class="space-y-1.5 mb-3`) || strings.Contains(content, `id="pending-thread-inputs" class="space-y-1.5 pb-4`) {
+	if strings.Contains(content, `id="pending-thread-inputs" data-pending-thread-inputs class="space-y-1.5 mb-3`) || strings.Contains(content, `id="pending-thread-inputs" data-pending-thread-inputs class="space-y-1.5 pb-4`) {
 		t.Fatal("pending row spacing should be controlled by shared CSS, not per-render classes")
 	}
 	if !strings.Contains(content, `queued-input-row`) || !strings.Contains(content, `steering-input-row`) || !strings.Contains(content, `bg-base-300/45`) || !strings.Contains(content, `flex-1`) || !strings.Contains(content, `ml-auto`) {
@@ -2203,7 +2203,7 @@ func TestTaskQueuedInputRowOOB_TargetsOnlyMatchingTaskPendingContainer(t *testin
 	if !strings.Contains(content, `data-task-id="task-a"`) || !strings.Contains(content, `data-thread-input-id="queued-task-1"`) {
 		t.Fatalf("task queued OOB row must carry task/input identity, got: %s", content)
 	}
-	if !strings.Contains(content, `hx-swap-oob="beforeend:#pending-thread-inputs[data-task-id=&#34;task-a&#34;]"`) {
+	if !strings.Contains(content, `hx-swap-oob="beforeend:[data-pending-thread-inputs][data-task-id=&#34;task-a&#34;]"`) {
 		t.Fatalf("task queued OOB row must append only to the matching task pending container, got: %s", content)
 	}
 	if strings.Contains(content, `hx-swap-oob="beforeend"`) {
@@ -2300,7 +2300,7 @@ func TestChatAutoScrollScript_BindsAttachmentImageSmartScroll(t *testing.T) {
 		"window.scrollChatToBottomAfterLayout = function(messagesEl, smooth)",
 		"window.bindAttachmentImageSmartScroll = function(messagesEl, trackerKey, trackerFallback)",
 		`querySelectorAll('img[data-chat-attachment-image="true"]')`,
-		"var hasSendIntent = window.hasChatSendScrollIntent(messagesId);",
+		"var hasSendIntent = window.hasChatSendScrollIntent(messagesId, messagesEl.getAttribute('data-scroll-intent-scope') || '');",
 		"snapshotPinnedState();",
 		"var tracker = trackerKey && window.resolveScrollTracker ? window.resolveScrollTracker(trackerKey, liveMessages) : trackerFallback;",
 		"if (hasSendIntent && tracker) tracker.userScrolledUp = false;",
@@ -2334,7 +2334,7 @@ func TestTaskThreadUsesSharedSendScrollTracker(t *testing.T) {
 	if count := strings.Count(content, `data-scroll-intent-scope="task-scroll"`); count != 2 {
 		t.Fatalf("task Thread transcript and composer must share the task-scoped send intent, got %d markers", count)
 	}
-	if !strings.Contains(content, "window.consumeChatSendScrollIntent('task-thread-messages', _taskThreadTaskId())") {
+	if !strings.Contains(content, "window.consumeChatSendScrollIntent(threadElement('task-thread-messages').id, _taskThreadTaskId())") {
 		t.Fatal("task Thread must consume send intent using the current task identity")
 	}
 }
@@ -4474,7 +4474,7 @@ func TestTaskThreadLiveEventsScript_ReconcilesChatResponseDoneCompletedOutput(t 
 		"showCompletedThreadTerminalStatus(terminalStatus)",
 		"refreshThreadComposerAction()",
 		"htmx.ajax('GET', window.taskThreadURL(taskId, '/composer-action')",
-		"document.getElementById('streaming-message-' + execId)",
+		"threadElement('streaming-message-' + execId)",
 		"streamContainer.setAttribute('data-raw-content', completedOutput)",
 		"liveRenderer(streamContainer, completedOutput)",
 		"streamContainer.classList.remove('hidden')",
@@ -4488,8 +4488,8 @@ func TestTaskThreadLiveEventsScript_ReconcilesChatResponseDoneCompletedOutput(t 
 			t.Fatalf("task-thread live script must reconcile completed task follow-up output from chat_response_done; missing %q", snippet)
 		}
 	}
-	if strings.Contains(html, "|| target.id === 'task-thread-view'") {
-		t.Fatal("thread swaps must not tear down preserved live handlers")
+	if strings.Contains(html, "|| target.matches(':is(#task-thread-view,[data-task-thread-view])')") {
+		t.Fatal("ordinary task-thread polling must not tear down preserved live handlers")
 	}
 	if strings.Contains(html, "}, { once: true });") || !strings.Contains(html, "document.body.removeEventListener('htmx:beforeSwap', cleanupTaskThreadLiveHandlers)") {
 		t.Fatal("live-handler cleanup must survive thread swaps and unregister itself only after navigation cleanup")
@@ -4647,19 +4647,19 @@ func TestTaskThreadView_ContainsHorizontalOverflowOnMobile(t *testing.T) {
 	}
 	content := buf.String()
 
-	if !strings.Contains(content, `id="task-thread-view" class="flex flex-col flex-1 min-h-0 min-w-0 max-w-full"`) {
+	if !strings.Contains(content, `id="task-thread-view" data-task-thread-view data-thread-id-suffix="" class="flex flex-col flex-1 min-h-0 min-w-0 max-w-full"`) {
 		t.Fatal("task thread root should stay width-bounded without clipping the composer shadow")
 	}
-	if strings.Contains(content, `id="task-thread-view" class="flex flex-col flex-1 min-h-0 min-w-0 max-w-full overflow-x-hidden"`) {
+	if strings.Contains(content, `id="task-thread-view" data-task-thread-view data-thread-id-suffix="" class="flex flex-col flex-1 min-h-0 min-w-0 max-w-full overflow-x-hidden"`) {
 		t.Fatal("task thread root must not clip the composer shadow; horizontal containment belongs on the messages pane and inner controls")
 	}
-	if !strings.Contains(content, `class="relative flex-1 min-h-0 min-w-0"`) || !strings.Contains(content, `id="task-thread-messages" data-chat-transcript class="h-full overflow-y-auto pt-4 pb-2 space-y-4 min-h-0"`) {
+	if !strings.Contains(content, `class="relative flex-1 min-h-0 min-w-0"`) || !strings.Contains(content, `id="task-thread-messages" data-thread-role="task-thread-messages" data-chat-transcript class="h-full overflow-y-auto pt-4 pb-2 space-y-4 min-h-0"`) {
 		t.Fatal("task thread messages shell should anchor the latest control without stacking an outer bottom margin above the composer")
 	}
-	if strings.Contains(content, `id="task-thread-messages" data-chat-transcript class="flex-1 overflow-y-auto pt-4 pb-0 mb-4`) {
+	if strings.Contains(content, `id="task-thread-messages" data-thread-role="task-thread-messages" data-chat-transcript class="flex-1 overflow-y-auto pt-4 pb-0 mb-4`) {
 		t.Fatal("task thread messages pane must not add a second vertical gap before the composer")
 	}
-	if strings.Contains(content, `id="task-thread-messages" data-chat-transcript class="flex-1 overflow-y-auto overflow-x-hidden`) {
+	if strings.Contains(content, `id="task-thread-messages" data-thread-role="task-thread-messages" data-chat-transcript class="flex-1 overflow-y-auto overflow-x-hidden`) {
 		t.Fatal("task thread messages pane must not hard-clip chat bubble shadows")
 	}
 	if strings.Contains(content, `-mr-[29px]`) || strings.Contains(content, `-mr-[18px]`) {
@@ -4709,7 +4709,7 @@ func TestTaskThreadView_RunningThreadCanSteerFromPendingRowsOnly(t *testing.T) {
 	if !strings.Contains(content, `hx-post="/tasks/task-steer-ui/thread/queued/queued-task/steer?expected_turn_id=exec-running-task"`) || !strings.Contains(content, "Steer") {
 		t.Fatal("task-thread composer queued row must expose Steer action")
 	}
-	if !strings.Contains(content, `id="pending-thread-inputs" class="space-y-1.5" data-task-id="task-steer-ui"`) || !strings.Contains(content, `data-thread-input-id="queued-task" data-task-id="task-steer-ui"`) {
+	if !strings.Contains(content, `id="pending-thread-inputs" data-pending-thread-inputs class="space-y-1.5" data-task-id="task-steer-ui"`) || !strings.Contains(content, `data-thread-input-id="queued-task" data-task-id="task-steer-ui"`) {
 		t.Fatal("task-thread pending container and rows must carry task id so queued rows cannot leak across task tabs")
 	}
 	messagesStart := strings.Index(content, `id="task-thread-messages"`)
@@ -4732,7 +4732,7 @@ func TestTaskThreadView_RunningThreadCanSteerFromPendingRowsOnly(t *testing.T) {
 	if strings.Contains(content, "Send now") || strings.Contains(content, "btn-warning") || strings.Contains(content, "bg-warning") || strings.Contains(queuedMarkup, ">Cancel</button>") || strings.Contains(queuedMarkup, ">×</button>") {
 		t.Fatal("task-thread queued rows should not use warning styling, Send now copy, or text/× cancel")
 	}
-	if !strings.Contains(content, "task_thread_execution_started") || !strings.Contains(content, "window.taskThreadURL(taskId, '/executions/'") || !strings.Contains(content, "'/fragment'") || !strings.Contains(content, "target: '#task-thread-messages'") || !strings.Contains(content, "swap: 'beforeend'") {
+	if !strings.Contains(content, "task_thread_execution_started") || !strings.Contains(content, "window.taskThreadURL(taskId, '/executions/'") || !strings.Contains(content, "'/fragment'") || !strings.Contains(content, "target: messages") || !strings.Contains(content, "swap: 'beforeend'") {
 		t.Fatal("task-thread UI must append promoted queued executions smoothly via authoritative live event fragments")
 	}
 	if strings.Contains(content, "function createStreamingBubble(execId)") || strings.Contains(content, "document.createElement('div');\n\t\t\t\t\t\t\t\t\tbubble.className = 'chat-bubble-assistant-msg") {
@@ -4744,7 +4744,7 @@ func TestTaskThreadView_RunningThreadCanSteerFromPendingRowsOnly(t *testing.T) {
 	if !strings.Contains(content, "function refreshPendingInputsIfVisible()") || !strings.Contains(content, "pendingContainer.querySelector('[data-thread-input-id]')") || !strings.Contains(content, "data.type === 'task_status_changed' || data.type === 'task_category_changed'") {
 		t.Fatal("task-thread UI must reconcile visible pending rows on live task state changes so applied queued rows cannot remain stale")
 	}
-	if !strings.Contains(content, "function currentTaskThreadView()") || !strings.Contains(content, `return view && view.getAttribute('data-task-id') === taskId ? view : null;`) || !strings.Contains(content, "function scopedPendingContainerSelector()") || !strings.Contains(content, `#pending-thread-inputs[data-task-id=`) || !strings.Contains(content, "taskId.replace") {
+	if !strings.Contains(content, "function currentTaskThreadView()") || !strings.Contains(content, `return view && view.isConnected && view.getAttribute('data-task-id') === taskId ? view : null;`) || !strings.Contains(content, "function scopedPendingContainerSelector()") || !strings.Contains(content, `:is(#pending-thread-inputs,[data-pending-thread-inputs])[data-task-id=`) || !strings.Contains(content, "taskId.replace") {
 		t.Fatal("task-thread live pending reconciliation must be scoped to the current task view")
 	}
 	if !strings.Contains(content, "pendingContainer.setAttribute('data-task-id', taskId)") || !strings.Contains(content, "queuedRow.setAttribute('data-task-id', taskId)") {
@@ -4782,12 +4782,12 @@ func TestTaskThreadView_SkipsExpensiveWorkDuringNavigation(t *testing.T) {
 	content := buf.String()
 
 	// afterSwap handler for task-thread-messages must guard expensive work
-	if !strings.Contains(content, "target.id === 'task-thread-messages'") {
+	if !strings.Contains(content, "target.matches(':is(#task-thread-messages,[data-thread-role=\"task-thread-messages\"])')") {
 		t.Fatal("expected afterSwap handler for task-thread-messages")
 	}
 
 	// afterSwap handler for task-thread-view must guard expensive work
-	if !strings.Contains(content, "target.id === 'task-thread-view'") {
+	if !strings.Contains(content, "target.matches(':is(#task-thread-view,[data-task-thread-view])')") {
 		t.Fatal("expected afterSwap handler for task-thread-view")
 	}
 
@@ -4844,7 +4844,7 @@ func TestTaskThreadView_ReconnectSkipsUnchangedDOMAndKeepsActiveStreams(t *testi
 		`data-thread-revision=`,
 		"if (currentRevision && nextRevision && currentRevision === nextRevision)",
 		"event.detail.shouldSwap = false",
-		"if (window._taskThreadStreamingActive)",
+		"window.openVibelyThreadController.hasStreams(view)",
 		"function waitForActiveCatchup()",
 		"window.reconcileTaskThreadState(reconnectTaskId);",
 		"window.reconcileTaskThreadState = function(reconnectTaskId)",
@@ -4856,7 +4856,7 @@ func TestTaskThreadView_ReconnectSkipsUnchangedDOMAndKeepsActiveStreams(t *testi
 	}
 
 	noOp := strings.Index(content, "if (currentRevision && nextRevision && currentRevision === nextRevision)")
-	closeStreams := strings.Index(content, "_closeTaskThreadEventSources();")
+	closeStreams := strings.Index(content, "_closeTaskThreadEventSources(target);")
 	if noOp < 0 || closeStreams < 0 || noOp > closeStreams {
 		t.Fatal("unchanged poll/reconnect responses must be rejected before tracked execution streams are closed")
 	}
@@ -4875,13 +4875,13 @@ func TestTaskThreadView_ClosesStreamsBeforeThreadRefresh(t *testing.T) {
 	}
 	content := buf.String()
 
-	if !strings.Contains(content, "function _closeTaskThreadEventSources()") {
+	if !strings.Contains(content, "function _closeTaskThreadEventSources(target)") {
 		t.Fatal("expected shared thread EventSource cleanup helper")
 	}
-	if !strings.Contains(content, "target.id === 'thread-content' || target.id === 'task-thread-view' || target.id === 'task-detail-content' || target.id === 'main-content'") {
+	if !strings.Contains(content, "target.matches(':is(#thread-content,[id^=thread-content--])') || target.matches(':is(#task-thread-view,[data-task-thread-view])') || target.matches(':is(#task-detail-content,[id^=task-detail-content--])') || target.id === 'main-content'") {
 		t.Fatal("expected thread refresh and navigation targets to close per-execution EventSources before swap")
 	}
-	if !strings.Contains(content, "_closeTaskThreadEventSources();") {
+	if !strings.Contains(content, "_closeTaskThreadEventSources(target);") {
 		t.Fatal("expected beforeSwap to close active thread EventSources")
 	}
 }
@@ -4903,21 +4903,21 @@ func TestTaskThreadView_BindsAttachmentImageSmartScrollAfterRenderAndSwap(t *tes
 	if count := strings.Count(content, "window.bindAttachmentImageSmartScroll"); count < 4 {
 		t.Fatalf("expected task thread to bind attachment image smart-scroll on initial render and HTMX swap paths, got %d", count)
 	}
-	trackerInit := strings.Index(content, "window._taskThreadPageTracker = window.resolveScrollTracker('scrollTracker_task-thread-messages', chatMessages)")
-	initialBind := strings.Index(content, "window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', window._taskThreadPageTracker)")
+	trackerInit := strings.Index(content, "threadState.tracker = window.resolveScrollTracker('scrollTracker_task-thread-messages', chatMessages)")
+	initialBind := strings.Index(content, "window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', threadState.tracker)")
 	if initialBind < 0 {
 		t.Fatal("task thread must bind attachment image smart-scroll with the task-thread tracker")
 	}
 	if trackerInit < 0 || trackerInit > initialBind {
 		t.Fatal("task thread must create the tracker before initial attachment image binding so restored upward scroll intent is respected")
 	}
-	if !strings.Contains(content, "window.bindAttachmentImageSmartScroll(target, 'scrollTracker_task-thread-messages', window._taskThreadPageTracker)") {
+	if !strings.Contains(content, "window.bindAttachmentImageSmartScroll(target, 'scrollTracker_task-thread-messages', threadState.tracker)") {
 		t.Fatal("task thread message-target swaps must bind attachment image smart-scroll on the swapped element")
 	}
 	for _, required := range []string{
 		"function _consumeTaskThreadSendScrollIntent()",
-		"window._taskThreadPageTracker.resetOnUserSend();",
-		"window._taskThreadUserScrolledUp = false;",
+		"threadState.tracker.resetOnUserSend();",
+		"threadState.userScrolledUp = false;",
 		"delete window._taskThreadScrollStates[key];",
 		"_consumeTaskThreadSendScrollIntent();",
 	} {
@@ -4928,13 +4928,13 @@ func TestTaskThreadView_BindsAttachmentImageSmartScrollAfterRenderAndSwap(t *tes
 	if !strings.Contains(content, "_finishTaskThreadRenderScroll(target, renderPromise);") {
 		t.Fatal("task thread message swaps should reconcile variable-sized screenshots through the shared render barrier")
 	}
-	fullRefreshIdx := strings.Index(content, "target && target.id === 'task-detail-content'")
+	fullRefreshIdx := strings.Index(content, "target && target.matches(':is(#task-detail-content,[id^=task-detail-content--])')")
 	if fullRefreshIdx < 0 {
 		t.Fatal("task thread should handle full task detail content refreshes")
 	}
 	fullRefreshBody := content[fullRefreshIdx:]
-	fullRefreshTrackerInit := strings.Index(fullRefreshBody, "window._taskThreadPageTracker = window.resolveScrollTracker('scrollTracker_task-thread-messages', chatMessages)")
-	fullRefreshBind := strings.Index(fullRefreshBody, "window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', window._taskThreadPageTracker)")
+	fullRefreshTrackerInit := strings.Index(fullRefreshBody, "threadState.tracker = window.resolveScrollTracker('scrollTracker_task-thread-messages', chatMessages)")
+	fullRefreshBind := strings.Index(fullRefreshBody, "window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', threadState.tracker)")
 	if fullRefreshBind < 0 {
 		t.Fatal("task detail content refreshes must bind attachment image smart-scroll")
 	}
@@ -5029,7 +5029,7 @@ func TestInitThreadStreaming_FindsStreamingDotsByID(t *testing.T) {
 	content := buf.String()
 
 	// Must find streaming dots by ID (reliable across morph and inline script siblings)
-	if !strings.Contains(content, "getElementById('streaming-dots-resume-'") {
+	if !strings.Contains(content, "streamElement('streaming-dots-resume-'") {
 		t.Error("_initThreadStreaming must find streaming dots by ID, not nextElementSibling")
 	}
 
@@ -5231,7 +5231,7 @@ func TestTaskThreadView_StartsTranscriptUnderScrollCoordinator(t *testing.T) {
 	}
 	content := buf.String()
 
-	if !strings.Contains(content, `id="task-thread-messages" data-chat-transcript class="h-full overflow-y-auto pt-4 pb-2 space-y-4 min-h-0" data-transcript-hydrating="true"`) {
+	if !strings.Contains(content, `id="task-thread-messages" data-thread-role="task-thread-messages" data-chat-transcript class="h-full overflow-y-auto pt-4 pb-2 space-y-4 min-h-0" data-transcript-hydrating="true"`) {
 		t.Fatal("task thread must keep the server-rendered transcript hidden during coordinated initial hydration")
 	}
 	if !strings.Contains(content, "window.openVibelyThreadController.hydrate({") || !strings.Contains(content, "_finishTaskThreadRenderScroll(chatMessages, Promise.all(initialRenderPromises))") {
@@ -5300,12 +5300,12 @@ func TestTaskThreadView_PreservesPerTaskScrollState(t *testing.T) {
 		}
 	}
 	initialization := strings.Index(content, "var initialScrollState = window.initializeChatTranscriptScrollState")
-	attachmentBinding := strings.Index(content, "window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', window._taskThreadPageTracker)")
+	attachmentBinding := strings.Index(content, "window.bindAttachmentImageSmartScroll(chatMessages, 'scrollTracker_task-thread-messages', threadState.tracker)")
 	if initialization < 0 || attachmentBinding < 0 || initialization > attachmentBinding {
 		t.Fatal("task thread must consume initial scoped send intent before attachment/layout handlers can apply stale reading state")
 	}
 
-	if strings.Contains(content, "var preservedUserScrolledUp = window._taskThreadUserScrolledUp;") {
+	if strings.Contains(content, "var preservedUserScrolledUp = threadState.userScrolledUp;") {
 		t.Fatal("task thread entry must not restore scroll intent from a single global userScrolledUp flag")
 	}
 }
@@ -5324,14 +5324,14 @@ func TestTaskThreadView_DiscardsScrollStateWhenLeavingTaskDetail(t *testing.T) {
 	}
 	content := buf.String()
 
-	if !strings.Contains(content, "target.id === 'task-thread-messages' || target.id === 'task-detail-content' || target.id === 'task-thread-view' || target.id === 'thread-content' || target.id === 'main-content'") {
+	if !strings.Contains(content, "target.matches(':is(#task-thread-messages,[data-thread-role=\"task-thread-messages\"])') || target.matches(':is(#task-detail-content,[id^=task-detail-content--])') || target.matches(':is(#task-thread-view,[data-task-thread-view])') || target.matches(':is(#thread-content,[id^=thread-content--])') || target.id === 'main-content'") {
 		t.Fatal("main-content navigation must synchronously identify the outgoing task thread")
 	}
 	mainContentStart := strings.Index(content, "if (target && target.id === 'main-content' && !event.detail._ovThreadRefresh)")
 	if mainContentStart < 0 {
 		t.Fatal("task-detail navigation must release detached task-thread state")
 	}
-	mainContentEnd := strings.Index(content[mainContentStart:], "delete window['scrollTracker_task-thread-messages'];")
+	mainContentEnd := strings.Index(content[mainContentStart:], "releaseTracker();")
 	if mainContentEnd < 0 {
 		t.Fatal("could not isolate task-detail main-content navigation cleanup")
 	}
@@ -5339,8 +5339,8 @@ func TestTaskThreadView_DiscardsScrollStateWhenLeavingTaskDetail(t *testing.T) {
 	for _, required := range []string{
 		"delete window._taskThreadScrollStates[outgoingStateKey];",
 		"delete window._chatTranscriptScrollStates[outgoingStateKey];",
-		"window._taskThreadUserScrolledUp = false;",
-		"window._taskThreadPageTracker.destroy();",
+		"threadState.userScrolledUp = false;",
+
 		"window._taskThreadFreshOpenTasks[outgoingTaskId] = true;",
 	} {
 		if !strings.Contains(mainContentBlock, required) {
@@ -5349,7 +5349,7 @@ func TestTaskThreadView_DiscardsScrollStateWhenLeavingTaskDetail(t *testing.T) {
 	}
 	for _, required := range []string{
 		"else if (target && target.id === 'main-content' && !event.detail._ovThreadRefresh)",
-		"document.body.addEventListener('htmx:historyRestore'",
+		"listen('htmx:historyRestore'",
 		"_initializeFreshTaskThreadOpen();",
 	} {
 		if !strings.Contains(content, required) {
@@ -5374,7 +5374,7 @@ func TestTaskThreadView_PinsAfterQueuedTranscriptRendering(t *testing.T) {
 		"initialRenderPromises = initialRenderPromises.concat(resumeRenderPromises);",
 		"_finishTaskThreadRenderScroll(chatMessages, Promise.all(initialRenderPromises));",
 		"return window.openVibelyThreadController.hydrate({",
-		"var userScrolledUp = tracker ? !!tracker.userScrolledUp : !!window._taskThreadUserScrolledUp;",
+		"var userScrolledUp = tracker ? !!tracker.userScrolledUp : !!threadState.userScrolledUp;",
 		"defaultPinned: !userScrolledUp,",
 		"renderPromise: renderPromise",
 	} {

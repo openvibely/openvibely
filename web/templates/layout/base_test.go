@@ -1098,7 +1098,7 @@ func TestPendingThreadInputsCSS_AddsTextareaGutterOnlyWhenRowsExist(t *testing.T
 	}
 
 	html := buf.String()
-	if !strings.Contains(html, `#pending-thread-inputs:has([data-thread-input-id])`) || !strings.Contains(html, "padding-bottom: 1rem;") {
+	if !strings.Contains(html, `:is(#pending-thread-inputs,[data-pending-thread-inputs]):has([data-thread-input-id])`) || !strings.Contains(html, "padding-bottom: 1rem;") {
 		t.Error("pending thread inputs should add bottom padding before the textarea whenever queued or steering rows exist")
 	}
 }
@@ -1873,7 +1873,8 @@ const dialogEvents = {};
 const dialog = {querySelectorAll(){return Object.values(controls)}, setAttribute(){}, querySelector: s => controls[s], addEventListener: (n,f) => dialogEvents[n]=f, showModal(){shown++}, close(){closed++; if(dialogEvents.close) dialogEvents.close()}, remove(){}};
 global.document = {getElementById: () => null, createElement: () => dialog, body: {appendChild(){}, addEventListener: (n,f) => listeners[n]=f, removeEventListener: n => delete listeners[n]}};
 const row = {closest: () => null, querySelector: () => ({}), getAttribute: () => 'input-1'};
-const button = {closest: () => row};
+const owner = {dataset:{projectId:'owning-project'}};
+const button = {closest: selector => selector.includes('data-task-workspace-root') ? owner : row};
 let requests = [];
 let completeHold;
 global.fetch = (url, options) => {
@@ -1886,6 +1887,7 @@ global.fetch = (url, options) => {
  let opening = window.editPendingThreadInput(button);
  completeHold(); await opening;
  assert.equal(shown, 1);
+ assert.equal(requests[0].url, '/thread-inputs/input-1/edit-hold?project_id=owning-project');
  // Clicking inside, or dragging from the editor onto the backdrop, keeps it open.
  dialogEvents.pointerdown({button:0, target:controls.textarea});
  await dialogEvents.click({target:controls.textarea});
@@ -1963,6 +1965,16 @@ global.fetch = (url, options) => {
  listeners.popstate();
  assert.equal(listeners.popstate, undefined);
  assert.equal(requests.at(-1).options.body.get('hold'), 'false');
+ // Closing another pane must not release this task's edit hold.
+ opening = window.editPendingThreadInput(button);
+ completeHold(); await opening;
+ const beforePaneClose = requests.length;
+ listeners['htmx:beforeCleanupElement']({detail:{elt:{contains:()=>false}}});
+ assert.equal(requests.length, beforePaneClose);
+ listeners['htmx:beforeCleanupElement']({detail:{elt:owner}});
+ assert.equal(requests.length, beforePaneClose + 1);
+ assert.equal(requests.at(-1).options.body.get('hold'), 'false');
+ assert.equal(listeners['htmx:beforeCleanupElement'], undefined);
  // Actual navigation swaps close the editor too.
  opening = window.editPendingThreadInput(button);
  completeHold(); await opening;

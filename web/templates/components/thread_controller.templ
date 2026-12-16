@@ -78,6 +78,21 @@ templ ThreadControllerScript() {
             var source = views.get(container);
             if (source) source.close();
         };
+        // A pane refresh must release only the subscriptions under that pane.
+        // The cache/transport may retain its background execution independently.
+        controller.hasStreams = function(root) {
+            if (!root) return false;
+            for (var container of views.keys()) {
+                if (container === root || root.contains(container)) return true;
+            }
+            return false;
+        };
+        controller.detachWithin = function(root) {
+            if (!root) return;
+            views.forEach(function(source, container) {
+                if (container === root || root.contains(container)) source.close();
+            });
+        };
         function detachRemovedViews() {
             views.forEach(function(source, container) {
                 if (!container.isConnected) source.close();

@@ -651,7 +651,7 @@ func render(c echo.Context, status int, component templ.Component) error {
 	if s := cardcursor.From(c.Request().Context()); s != nil && s.Err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, s.Err.Error())
 	}
-	ctx := c.Request().Context()
+	ctx := taskPaneContext(c)
 	if h, ok := c.Get("handler").(*Handler); ok {
 		ctx = templateui.WithMessageAuthors(ctx, h.authEnabled())
 		if h.localBackend != nil {
