@@ -344,6 +344,10 @@ func TestBrowserFunctional_TaskMoveRedirectPreservesPasteDraft(t *testing.T) {
 				}
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/task-checklist.js" {
+					http.ServeFile(w, r, "../../assets/task-checklist.js")
+					return
+				}
 				if static.ServeAsset(w, r) {
 					return
 				}
@@ -356,8 +360,13 @@ func TestBrowserFunctional_TaskMoveRedirectPreservesPasteDraft(t *testing.T) {
 				case "/send":
 					t.Error("recovery submitted a message")
 				default:
-					fmt.Fprintf(w, `<!doctype html><body data-test-result="pending"><script src="/static/vendor/htmx.min.js"></script><script>window.fetch=async()=>new Response('<select data-project-catalog-servers></select>');</script><div id="messages"></div><main id="main-content">%s<a id="old-link" href="/tasks/%s" hx-get="/tasks/%s" hx-target="#main-content">Open task</a></main><script>
+					fmt.Fprintf(w, `<!doctype html><body data-test-result="pending"><script src="/static/vendor/htmx.min.js"></script><script src="/task-checklist.js"></script><script>window.fetch=async()=>new Response('<select data-project-catalog-servers></select>');</script><div id="messages"></div><main id="main-content">%s<a id="old-link" href="/tasks/%s" hx-get="/tasks/%s" hx-target="#main-content">Open task</a></main><script>
 window.addEventListener('load',async()=>{try{
+ const source=document.querySelector('ov-task-checklist');
+ const list={revision:1,mutation:'initial',items:[{id:'login',title:'Login',content:'Fix login',file_group:'files',attachments:['login.png']}]};
+ window.ovTaskChecklist.receive(source.dataset.task,list);
+ source.querySelector('.ov-list-toggle').click();
+ if(!source.store.selected)throw Error('missing initial selection');
  const input=document.getElementById('message');input.value='typed draft';
  const clipboard=new DataTransfer();clipboard.setData('text/plain','long log '.repeat(700));
  input.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:clipboard}));
@@ -382,6 +391,11 @@ window.addEventListener('load',async()=>{try{
    if(cards.hidden||cards.children.length!==2)throw Error('latest pasted cards not restored in destination composer');
    const pastes=window._ovPasteDrafts['openvibely-task-thread-attachments-%s-pasted-text'];
    if(pastes?.[0]?.text!=='long log '.repeat(700)||pastes?.[1]?.text!=='second log '.repeat(700))throw Error('pasted text changed');
+   const returned=document.createElement('ov-task-checklist');returned.dataset.task=source.dataset.task;
+   const form=root.closest('form');form.before(returned);window.ovTaskChecklist.receive(returned.dataset.task,list);
+   const next={message:'Unrelated',parameters:{}};
+   window.ovTaskChecklist.capture(form,next);
+   if(returned.store.selected||next.checklist||next.parameters.checklist_group||next.message!=='Unrelated')throw Error('external move resurrected selection');
    document.body.dataset.testResult='pass';return;
   }
   await new Promise(r=>setTimeout(r,20));

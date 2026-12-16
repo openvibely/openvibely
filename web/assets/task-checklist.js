@@ -153,15 +153,16 @@
         const c = payload?.checklist;
         if (c) state(c.task).sending = c.version;
     }
+    function clearMovedSelection(task) {
+        const source = cache.get(task);
+        if (source?.selected) selectItem(source, '');
+    }
     function complete(payload, success, request) {
         const url = request?.getResponseHeader?.('X-Task-Handoff-URL');
         const moved = url && decodeURIComponent(url.split('/tasks/')[1].split('?')[0]);
         // A popup sends its own quote, so it has no checklist snapshot. Retire
         // the source selection even if the destination rejected the message.
-        if (moved && payload?.moveQuote) {
-            const source = cache.get(payload.moveQuote.task);
-            if (source?.selected) selectItem(source, '');
-        }
+        if (moved && payload?.moveQuote) clearMovedSelection(payload.moveQuote.task);
         if (!success && payload?.moveQuote) {
             const draft = payload.moveQuote;
             const task = moved || draft.task;
@@ -187,7 +188,7 @@
         }
         if (success || moved) selectItem(s, '');
     }
-    window.ovTaskChecklist = {receive, capture, started, complete};
+    window.ovTaskChecklist = {receive, capture, started, complete, clearMovedSelection};
     const css = document.createElement('style');
     css.textContent = `
     ov-task-checklist,.ov-mini,.ov-spark {--accent:var(--ov-primary,var(--ov-primary-action-color))}
