@@ -407,7 +407,8 @@
   }
   async function taskCatalogOptions(btn, project, selected, server = taskServer(project)) {
     const scope = serverScope(server);
-    const owner = btn.closest('#task-detail-content')?.dataset.projectId;
+    const pane = btn.closest('[data-task-pane]');
+    const owner = (pane || btn.closest('#task-detail-content'))?.dataset.projectId;
     const localProject = project.replace(/^r-[a-f0-9]{16}-/, '');
     const request = {server};
     if (owner === project || (btn.form.dataset.handoffDestination === 'false' && !btn.closest('#task-detail-content[data-task-id=""]'))) request.defaultID = btn._ovProjectDefault;
@@ -419,12 +420,12 @@
     const [saved, editing] = followUpModels(draft);
     if (saved && saved !== request.current) request.followUp = saved;
     if (editing && editing !== saved && editing !== request.current) request.editingFollowUp = editing;
-    const snapshot = await window.watchTaskCatalog(request);
+    const snapshot = await window.watchTaskCatalog(request, pane);
     if (snapshot.user !== preferenceUser() || (snapshot.server || 'local') !== server) throw Error('Destination changed');
     // The first socket event may have preceded this script. Later events update
     // the shared scope synchronously, including while a picker is disabled.
     if (!scope.html) acceptCatalog(snapshot);
-    return scope.html;
+    return snapshot.html;
   }
 
   function remembered(scope, m) {
@@ -1375,6 +1376,7 @@
     if (!detail.html) return;
     document.querySelectorAll('.chat-model-select[data-remember-task-model]').forEach(btn => {
       const project = modelProject(btn);
+      if (btn.closest('[data-task-pane]') !== (detail.pane || null)) return;
       if (!project || taskServer(project) !== server || !state(btn)) return;
       if (btn.disabled) {
         if (btn.dataset.catalogFailed) btn.form.dispatchEvent(new Event('composer-destination-catalog-updated'));
@@ -1819,10 +1821,13 @@
         const focusedForm = document.activeElement?.closest(
           "form.chat-input-container",
         );
+        const workspace = window.taskWorkspace;
         const btn =
           buttons.find(
             (btn) => visible(btn) && btn.closest("form") === focusedForm,
-          ) || buttons.find(visible);
+          ) || buttons.find((btn) => visible(btn) && (
+            !workspace || !btn.closest('[data-task-pane]') || window.taskWorkspaceFor(btn) === workspace
+          ));
         if (
           !btn ||
           (document.querySelector("dialog[open]") &&

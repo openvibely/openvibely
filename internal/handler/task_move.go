@@ -962,8 +962,18 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 	}
 	ctx := remote.WithServer(h.actionCtx(c), "")
 	var result taskMoveSendResult
-	var sendErr error
+	var destinationProject string
+	var lookupErr, sendErr error
 	moved, err := h.moveTask(ctx, c.Param("taskId"), c.FormValue("server_id"), moveAttachmentSessions{Message: session, Unsent: unsent}, func(run context.Context, a taskMoveSendArgs, movedDraft string) {
+		destinationProject = a.Send.ProjectID
+		if destinationProject == "" {
+			// Retry uses a task-only lease. Resolve the project for the UI
+			// without changing the lease identity passed to actSendTaskMove.
+			destinationProject, _, lookupErr = h.taskActionOwner(run, a.Send.TaskID, authz.Edit)
+			if lookupErr != nil {
+				return
+			}
+		}
 		a.Send.Message = c.FormValue("message")
 		a.Send.Checklist = checklistSelection(c)
 		a.Send.AgentID = c.FormValue("agent_id")
@@ -983,6 +993,10 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 			}
 		}
 	})
+	if err == nil && lookupErr != nil {
+		// Keep the source receipt until the destination can be resolved.
+		err = actionHTTPError(lookupErr)
+	}
 	if err != nil {
 		c.Response().Header().Set("HX-Reswap", "none")
 		setHTMXToast(c, "Task transfer failed. Your message is kept; retry Send. "+err.Error(), "failed")
@@ -991,6 +1005,7 @@ func (h *Handler) sendTaskOnServer(c echo.Context) error {
 	// Render no old-server fragments: navigation loads controls with the existing
 	// destination-qualified IDs, while the current conversation remains visible.
 	c.Response().Header().Set("HX-Reswap", "none")
+	c.Response().Header().Set("X-Task-Handoff-Project", destinationProject)
 	c.Response().Header().Set("X-Task-Handoff-URL", "/tasks/"+url.PathEscape(moved.TaskID)+"?tab=chat")
 	applog.Infof("[task-handoff] stage=followup-submission task=%s transfer=%s accepted=%t error=%v context_error=%v", moved.TaskID, moved.TransferID, result.Accepted, sendErr, ctx.Err())
 	// Import completion was confirmed before submitting the prompt. Even if

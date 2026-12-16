@@ -217,7 +217,7 @@ templ TaskListPanel(currentProjectID string) {
             var savedWorkspaceURL = null;
             var retainedScroll = [];
             var retainedBoardSearch = null;
-            var taskView = null;
+            var taskViews = new Set();
             var settingsRequest = null;
             function isSettingsURL(value) {
                 var path = new URL(value, location.href).pathname;
@@ -271,20 +271,29 @@ templ TaskListPanel(currentProjectID string) {
                 main.classList.remove('htmx-swapping', 'htmx-settling');
                 return settingsPane;
             }
+            // A tab return loads the Tasks shell before its individual panes.
+            var pendingDiffScroll = new Map();
+            document.addEventListener('task-pane-loaded', function(event) {
+                var changes = event.detail.root?.querySelector('[id^=tab-changes--]');
+                var position = pendingDiffScroll.get(changes?.id);
+                if (!position) return;
+                pendingDiffScroll.delete(changes.id);
+                restoreWorkspaceScroll(event.detail.root, [position], window.openVibelyNavigationGeneration());
+            });
             function restoreWorkspaceScroll(main, positions, generation) {
                 positions.forEach(function(position) {
                     var el = document.getElementById(position.id);
                     if (!el || !main.contains(el)) return;
-                    if (el.id === 'tab-changes' && el.querySelector('#changes-content [hx-trigger="load"]')) {
-                        // The task shell arrives before the diff. Restore once the
-                        // viewer has initialized its lazy file and line anchors.
-                        el.addEventListener('htmx:afterSettle', function() {
-                            // The viewer initializes in a body-level settle listener.
+                    var content = el.matches(':is(#tab-changes,[id^=tab-changes--])') && el.querySelector(':is(#changes-content,[id^=changes-content--])');
+                    if (content && (content.querySelector('[hx-trigger="load"]') || content.classList.contains('htmx-request'))) {
+                        // Both direct visits and tab restores load Changes asynchronously.
+                        content.addEventListener('htmx:afterSettle', function() {
                             requestAnimationFrame(function() {
                                 if (generation !== window.openVibelyNavigationGeneration() || !el.offsetHeight) return;
                                 el.scrollTop = position.top;
                                 el.scrollLeft = position.left;
-                                if (position.diff?.anchor) window._restoreDiffScroll?.(position.diff, true);
+                                var viewer = content.querySelector('[data-diff-viewer], #diff-viewer');
+                                if (viewer && position.diff?.anchor) window._restoreDiffScroll?.(position.diff, true, viewer);
                             });
                         }, {once:true});
                         return;
@@ -297,9 +306,30 @@ templ TaskListPanel(currentProjectID string) {
                 // New Task owns unsent properties outside the composer as well as files.
                 if (workspace?.querySelector('#task-detail-content[data-task-id=""] [data-new-task-transcript]')) return true;
                 // Keep the draft on its original diff line until the reviewer saves or cancels.
-                if (workspace?.querySelector('#changes-content .review-comment-form')) return true;
+                if (workspace?.querySelector(':is(#changes-content,[id^=changes-content--]) .review-comment-form')) return true;
                 var builder = workspace?.querySelector('#automation-builder');
                 return builder && (builder.hasAttribute('data-new-automation') || builder.hasUnsavedAutomationChanges?.());
+            }
+            // Return to an already mounted workspace without replacing its live editors.
+            function revealWorkspace(element) {
+                if (!retainedWorkspace || !retainedWorkspace.contains(element)) return false;
+                if (settingsRequest && settingsRequest.readyState !== 4) settingsRequest.abort();
+                settingsRequest = null;
+                var main = document.getElementById('main-content');
+                htmx.swap(settingsPane, '', {swapStyle:'innerHTML', settleDelay:0});
+                settingsPane.remove();
+                retainedWorkspace.replaceWith(...retainedWorkspace.childNodes);
+                retainedWorkspace = null;
+                settingsPane = null;
+                savedWorkspaceURL = null;
+                window.syncAppearanceSettings();
+                restoreWorkspaceScroll(main, retainedScroll, window.openVibelyNavigationGeneration());
+                retainedScroll = [];
+                window.syncOpenVibelyPageTitle?.(main);
+                document.dispatchEvent(new CustomEvent('openvibely:workspace-restored'));
+                window.dispatchEvent(new Event('resize'));
+                document.body.dispatchEvent(new CustomEvent('htmx:afterSettle', {bubbles:true, detail:{target:main, elt:main}}));
+                return true;
             }
             // A draft cannot be reconstructed from its GET URL.
             // Restore the live editor only when returning to its exact workspace.
@@ -308,22 +338,8 @@ templ TaskListPanel(currentProjectID string) {
                 settingsRequest = null;
                 var sameWorkspace = savedWorkspaceURL === new URL(url, location.href).href;
                 if (sameWorkspace && hasWorkspaceDraft(retainedWorkspace)) {
-                    var main = document.getElementById('main-content');
                     if (push) commitURL(url);
-                    htmx.swap(settingsPane, '', {swapStyle:'innerHTML', settleDelay:0});
-                    settingsPane.remove();
-                    retainedWorkspace.replaceWith(...retainedWorkspace.childNodes);
-                    retainedWorkspace = null;
-                    settingsPane = null;
-                    savedWorkspaceURL = null;
-                    window.syncAppearanceSettings();
-                    restoreWorkspaceScroll(main, retainedScroll, window.openVibelyNavigationGeneration());
-                    retainedScroll = [];
-                    window.syncOpenVibelyPageTitle?.(main);
-                    document.dispatchEvent(new CustomEvent('openvibely:workspace-restored'));
-                    window.dispatchEvent(new Event('resize'));
-                    document.body.dispatchEvent(new CustomEvent('htmx:afterSettle', {bubbles:true, detail:{target:main, elt:main}}));
-                    return true;
+                    return revealWorkspace(retainedWorkspace);
                 }
                 var source = document.createElement('a');
                 source.hidden = true;
@@ -366,7 +382,14 @@ templ TaskListPanel(currentProjectID string) {
                     }).catch(function() {});
                     return true;
                 }
-                var localTask = taskView && taskView.matches(next);
+                // Browser Back still points at the original history entry. Resolve it
+                // only when leaving Settings, after any background tab changes.
+                if (!push && retainedWorkspace?.originalReturnURL === next.href) {
+                    next = new URL(workspaceURL, location.href);
+                    commitURL(next.href, true);
+                }
+                var taskView = Array.from(taskViews).find(function(view) { return (!view.root || !view.root.closest('[hidden], [inert]') || (retainedWorkspace && retainedWorkspace.contains(view.root))) && view.matches(next); });
+                var localTask = !!taskView;
                 var stored = new URL(workspaceURL, location.href);
                 // A failed Settings entry can replace the live workspace before
                 // Retry succeeds. Its saved state still belongs to the original URL.
@@ -383,6 +406,16 @@ templ TaskListPanel(currentProjectID string) {
             }
             window.workspaceNavigation = {
                 navigate: navigateWorkspace,
+                reveal: revealWorkspace,
+                updateRetainedURL: function(element, path) {
+                    if (!retainedWorkspace?.contains(element)) return false;
+                    retainedWorkspace.originalReturnURL ||= new URL(workspaceURL, location.href).href;
+                    workspaceURL = path;
+                    workspaceURLs.set(workspaceProject(path), path);
+                    savedWorkspaceURL = new URL(path, location.href).href;
+                    window.syncAppearanceSettings();
+                    return true;
+                },
                 // Keep the draft mounted even if opening Settings fails.
                 settingsErrorTarget: function(main, url) {
                     if (isSettingsURL(url) && hasWorkspaceDraft(main)) return settingsTarget(main, url);
@@ -402,8 +435,8 @@ templ TaskListPanel(currentProjectID string) {
                 back: function() { return retainedWorkspace ? navigateWorkspace(workspaceURL, true) : false; },
                 commit: commitURL,
                 registerTask: function(view) {
-                    taskView = view;
-                    return function() { if (taskView === view) taskView = null; };
+                    taskViews.add(view);
+                    return function() { taskViews.delete(view); };
                 }
             };
             document.addEventListener('click', function(event) {
@@ -419,6 +452,7 @@ templ TaskListPanel(currentProjectID string) {
                 event.stopImmediatePropagation();
             }, true);
             window.addEventListener('popstate', function(event) {
+                if (window.openVibelyTaskTabs && new URLSearchParams(location.search).has('workspace_tab')) return;
                 if (navigateWorkspace(location.href, false)) event.stopImmediatePropagation();
             }, true);
             document.addEventListener('htmx:beforeCleanupElement', function(event) {
@@ -449,6 +483,11 @@ templ TaskListPanel(currentProjectID string) {
                 // History can revisit Settings from a failed return without clicking Retry.
                 if (isSettingsURL(url) || failedWorkspaceReturn(main)) return;
                 var positions = retainedScroll;
+                if (savedWorkspaceURL === new URL(url, location.href).href) {
+                    for (var position of positions) {
+                        if (position.id.startsWith('tab-changes--')) pendingDiffScroll.set(position.id, position);
+                    }
+                }
                 var boardSearch = retainedBoardSearch;
                 savedWorkspaceURL = null;
                 retainedScroll = [];
@@ -489,6 +528,7 @@ templ TaskListPanel(currentProjectID string) {
             // Capture the outgoing workspace before cached thread navigation can
             // synchronously swap the DOM and change inSettings during this event.
             document.addEventListener('htmx:beforeRequest', function(e) {
+                if (e.detail.target?.id === 'main-content') pendingDiffScroll.clear();
                 if (e.detail.target?.id === 'main-content' && failedWorkspaceReturn(e.detail.target) && e.detail.elt?.closest('[data-page-load-error]')) {
                     e.detail.xhr._workspaceRetry = true;
                 }
@@ -509,7 +549,10 @@ templ TaskListPanel(currentProjectID string) {
                             return el.scrollTop || el.scrollLeft;
                         }).map(function(el) {
                             var position = {id:el.id, top:el.scrollTop, left:el.scrollLeft};
-                            if (el.id === 'tab-changes') position.diff = window._captureDiffScroll?.();
+                            if (el.matches(':is(#tab-changes,[id^=tab-changes--])')) {
+                                var viewer = el.querySelector('[data-diff-viewer], #diff-viewer');
+                                if (viewer) position.diff = window._captureDiffScroll?.(viewer);
+                            }
                             return position;
                         });
                     }
@@ -545,14 +588,22 @@ templ TaskListPanel(currentProjectID string) {
                 entry.setAttribute('hx-get', target.pathname + target.search + target.hash);
                 if (window.htmx) htmx.process(entry);
             }
+            function focusedChanges() {
+                if (settingsPane) return null;
+                var changes = window.taskWorkspace?.changesView || document.getElementById('tab-changes');
+                return changes && !changes.classList.contains('hidden') ? changes : null;
+            }
+            document.addEventListener('task-workspace-focus', function() {
+                if (contextChanges !== focusedChanges()) window.syncAppearanceSettings();
+            });
             var lastSettingsVisit = '';
             window.syncAppearanceSettings = function() {
                 var appearance = !!document.getElementById('themes-container');
                 var workers = !!document.getElementById('worker-settings-content');
-                var changes = document.getElementById('tab-changes');
-                var reviewing = !settingsPane && !!changes && !changes.classList.contains('hidden');
+                var changes = focusedChanges();
+                var reviewing = !!changes;
                 root.classList.toggle('changes-explorer-active', reviewing);
-                if (window.syncChangesExplorer) window.syncChangesExplorer(reviewing);
+                if (window.syncChangesExplorer) window.syncChangesExplorer(reviewing, changes);
                 var loadedSettings = appearance || workers || !!document.querySelector('#main-content #servers-container, #main-content #shortcuts-container, #main-content #providers-container, #main-content #agents-container, #main-content #skills-container, #main-content #channels-container, #main-content #organization-container, #main-content #plugin-settings, #main-content #computer-settings-content, #main-content #update-settings-content');
                 // Polling fragments also settle here. Only a change of destination
                 // may replace the preference shared with other browser tabs.
@@ -783,12 +834,18 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 				});
                 layoutTaskPreviews();
 			}
-			function syncActiveRow() {
-				// Selection follows navigation intent even while uncached content loads.
+			function focusedTaskID() {
                 var selectionURL = window.openVibelyNavigationSelectionURL?.();
-                var displayedURL = new URL(selectionURL || (window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href));
-				var m = displayedURL.pathname.match(/^\/tasks\/([^/]+)$/);
-				var id = m ? m[1] : '';
+                var tabs = window.openVibelyTaskTabs;
+                var state = tabs && tabs.snapshot();
+                var tab = state && state.tabs.find(function(tab) { return tab.id === state.selected; });
+                if (!selectionURL && tab && tab.tasks) return tab.focused_task_id || tab.tasks[0].task_id;
+                var url = new URL(selectionURL || (window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href), location.href);
+                var match = url.pathname.match(/^\/tasks\/([^/]+)$/);
+                return match ? match[1] : '';
+            }
+            function syncActiveRow() {
+                var id = focusedTaskID();
 				groups.querySelectorAll('[data-task-list-row]').forEach(function(row) {
 					if (row.getAttribute('data-task-list-row') === id) row.setAttribute('aria-current', 'page');
 					else row.removeAttribute('aria-current');
@@ -811,7 +868,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 if (!(taskListApple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return;
                 if (event.code !== 'ArrowUp' && event.code !== 'ArrowDown') return;
                 var target = event.target;
-                if (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]') && target.id !== 'task-message-input' && target.id !== 'message-input') return;
+                if (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]') && target.id !== 'task-message-input' && target.id !== 'message-input' && !target.matches('textarea[id^="task-message-input--"]')) return;
                 if (document.querySelector('dialog[open], [data-openvibely-picker-open], [data-menu-open]') || (typeof HTMLElement.prototype.showPopover === 'function' && document.querySelector('[popover]:popover-open:not([role="tooltip"])'))) return;
                 var rows = Array.from(groups.querySelectorAll('[data-task-list-row]')).filter(function(row) {
                     var group = row.closest('.task-list-group');
@@ -819,9 +876,8 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 });
                 if (!rows.length) return;
                 event.preventDefault();
-                var selectionURL = window.openVibelyNavigationSelectionURL?.();
-                var displayedURL = new URL(selectionURL || (window.openVibelyDisplayedURL ? window.openVibelyDisplayedURL() : location.href), location.href);
-                var index = rows.findIndex(function(row) { return new URL(row.href).pathname === displayedURL.pathname; });
+                var currentTask = focusedTaskID();
+                var index = rows.findIndex(function(row) { return row.dataset.taskListRow === currentTask; });
                 var next = index < 0 ? (event.code === 'ArrowDown' ? 0 : rows.length - 1) : index + (event.code === 'ArrowDown' ? 1 : -1);
                 if (next < 0 || next >= rows.length) return;
                 var builder = document.querySelector('[data-automation-yaml-builder]');
@@ -829,7 +885,11 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                     !window.confirm('Discard unsaved automation changes and leave this page?')) return;
                 var generation = window.openVibelyNavigationGeneration();
                 try {
-                    var navigation = window.openVibelyNavigate(rows[next].href);
+                    var tabs = window.openVibelyTaskTabs;
+                    var state = tabs && tabs.snapshot();
+                    var taskID = rows[next].dataset.taskListRow;
+                    var owner = state && state.tabs.find(function(tab) { return tab.tasks && tab.tasks.some(function(task) { return task.task_id === taskID; }); });
+                    var navigation = owner ? tabs.activate(owner.id, taskID) : window.openVibelyNavigate(rows[next].href);
                     // The shared owner includes clicks and history navigation, so
                     // their cancellations cannot report a stale keyboard error.
                     generation = window.openVibelyNavigationGeneration();
@@ -1104,8 +1164,10 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
             }
             function rowDropAt(x, y) {
                 clearRowDropIndicators();
+                window.openVibelyTaskTabs?.previewDrop({task_id:rowDrag.row.dataset.taskListRow}, x, y);
                 var hit = document.elementFromPoint(x, y);
                 if (!hit) return null;
+                if (window.openVibelyTaskTabs && hit.closest('#desktop-project-titlebar, #main-content')) return {workspace:true,x:x,y:y};
                 var target = hit.closest('[data-task-list-drop-category]');
                 if (target) {
                     if (target.getAttribute('aria-disabled') === 'true') return null;
@@ -1126,6 +1188,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 var state = rowDrag;
                 if (!state) return;
                 rowDrag = null;
+                window.openVibelyTaskTabs?.clearDropPreview();
                 endPress();
                 cancelAnimationFrame(state.frame);
                 window.removeEventListener('pointermove', moveRowDrag, true);
@@ -1146,6 +1209,10 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 document.dispatchEvent(new CustomEvent('task-pointer-dragend'));
                 var destination = state.destination;
                 if (cancelled || !destination) { refreshSoon(0); return; }
+                if (destination.workspace) {
+                    window.openVibelyTaskTabs.drop({task_id:state.row.dataset.taskListRow,project_id:state.row.dataset.taskOwnerProject,title:state.row.querySelector('.task-list-title')?.textContent},destination.x,destination.y);
+                    refreshSoon(0); return;
+                }
                 var values = {project_id: currentProjectID()};
                 var path = '/tasks/' + encodeURIComponent(state.row.dataset.taskListRow);
                 // Scheduled executions appear in Active without changing their saved category.
@@ -1182,6 +1249,11 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                     window.dispatchEvent(new CustomEvent('sse-task-event', {detail: {type: 'task_board_updated', project_id: currentProjectID()}}));
                 });
             }
+            document.addEventListener('workspace-task-removed', function(event) {
+                if (!rowDrag) return;
+                var id = event.detail.task_id;
+                if (rowDrag.row.dataset.taskListRow === id || rowDrag.conversation?.task_id === id) cancelRowDrag();
+            });
             function cancelRowDrag() { finishRowDrag(true); }
             function cancelRowDragKey(event) { if (event.key === 'Escape') { event.preventDefault(); finishRowDrag(true); } }
             function endRowDrag(event) {
@@ -1226,12 +1298,12 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                 window.movePointerCard(state.motion, event.clientX - state.x, event.clientY - state.y);
                 state.destination = rowDropAt(event.clientX, event.clientY);
             }
-            groups.addEventListener('dragstart', function(event) { if (event.target.closest('[data-task-list-row]')) event.preventDefault(); });
+            document.addEventListener('dragstart', function(event) { if (rowDrag && event.target.closest('[data-task-list-row]')) event.preventDefault(); }, true);
             groups.addEventListener('click', function(event) { if (suppressRowClick) { event.preventDefault(); event.stopImmediatePropagation(); } }, true);
             groups.addEventListener('pointerdown', function(event) {
                 var row = event.target.closest('[data-task-list-row]');
                 if (!row || event.button !== 0 || event.pointerType === 'touch' || rowMovePending || window.isDragging || window.kanbanBatchRunning || event.ctrlKey || event.metaKey || event.shiftKey) return;
-                rowDrag = {row: row, group: row.closest('[data-task-list-group]').dataset.taskListGroup.toLowerCase(), pointerId: event.pointerId, x: event.clientX, y: event.clientY, started: false};
+                rowDrag = {row: row, conversation: window.openVibelyTaskTabs?.currentConversation(), group: row.closest('[data-task-list-group]').dataset.taskListGroup.toLowerCase(), pointerId: event.pointerId, x: event.clientX, y: event.clientY, started: false};
                 window.addEventListener('pointermove', moveRowDrag, true);
                 window.addEventListener('pointerup', endRowDrag, true);
                 window.addEventListener('pointercancel', cancelRowDrag, true);
@@ -1434,8 +1506,9 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
                     if (page.threadKey === cache.threadKey(data.project_id, id)) cache.pages.delete(key);
                 });
                 window.workspaceNavigation.forgetDeletedTask(id);
+                if (window.openVibelyTaskTabs?.deleteTask(data)) return;
                 var main = document.getElementById('main-content');
-                var detail = main && main.querySelector('#task-detail-content, #task-thread-view');
+                var detail = main && main.querySelector(':is(#task-detail-content,[id^=task-detail-content--]), #task-thread-view');
                 if (detail && detail.dataset.taskId === id) {
                     var project = reconnectProject || currentProjectID() || data.project_id;
                     var retained = detail.closest('#settings-retained-workspace');
@@ -1601,6 +1674,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
             });
 			document.addEventListener('openvibely-navigation-selection', syncActiveRow);
             window.addEventListener('popstate', syncActiveRow);
+            window.addEventListener('openvibely-task-tab-selection', syncActiveRow);
 			window.addEventListener('resize', function() { setWidth(currentWidth(), false); });
 			function activeProjectID() {
 				var sel = document.getElementById('project-selector');
@@ -1623,6 +1697,7 @@ groups.querySelectorAll('.task-list-group').forEach(function(group) {
 			// Read the selector after its history listener restores the destination project.
 			window.addEventListener('popstate', function() { setTimeout(syncProject, 0); });
             window.addEventListener('openvibely-workspace-scope-changed', syncProject);
+            window.addEventListener('openvibely-task-tabs-restored', function() { syncProject(); syncActiveRow(); });
 			document.addEventListener('DOMContentLoaded', syncToggle);
 			syncToggle();
 		})();

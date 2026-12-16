@@ -47,7 +47,7 @@ let selectedCount=0;handler=new Function('event','selected','tabNames','selectTa
 const panel={dataset:{},querySelector(){return {focus(){}}}};
 for(const extra of [{metaKey:true},{ctrlKey:true},{altKey:true},{shiftKey:true}]) handler(event({...extra,key:'ArrowRight',target:{closest(){return {}}}}),'details',['details','schedules'],()=>selectedCount++,panel,{});
 assert.equal(selectedCount,0);
-body=between(read('../layout/project_tabs.templ'),"var tab = event.target.closest('[data-project-tab]');\n    if (!tab) return;",'\n   });');
+body=between(read('../layout/project_tabs.templ'),"var tab = event.target.closest('[data-project-tab],[data-workspace-tab]');\n    if (!tab) return;",'\n   });');
 handler=new Function('event','list',body);
 handler(event({metaKey:true}),{querySelectorAll(){throw Error('modified arrow reached tab navigation')}});
 body=between(read('../layout/base.templ'),"if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;",'\n\t\t\t\t\t\t});');

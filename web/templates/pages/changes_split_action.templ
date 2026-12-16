@@ -65,11 +65,11 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
   <div hidden data-changes-transports>
    if !localUnavailable && task.MergeStatus != models.MergeStatusMerged {
     for _, action := range components.TaskWorktreeMergeActions() {
-      @components.TaskWorktreeMergeActionItem(task, action, "changes", "#changes-content", "innerHTML", "[data-changes-split] button", "changes_tab")
+      @components.TaskWorktreeMergeActionItem(task, action, "changes", "#" + components.TaskPaneDOMID(ctx, task.ID, "changes-content"), "innerHTML", "[data-changes-split] button", "changes_tab")
     }
    }
    if taskPR == nil {
-    <button type="button" data-changes-pr-transport hx-post={ fmt.Sprintf("/tasks/%s/worktree/pull-request", task.ID) } hx-target="#changes-content" hx-swap="innerHTML" hx-disabled-elt="[data-changes-split] button">Create PR</button>
+    <button type="button" data-changes-pr-transport hx-post={ fmt.Sprintf("/tasks/%s/worktree/pull-request", task.ID) } hx-target={ "#" + components.TaskPaneDOMID(ctx, task.ID, "changes-content") } hx-swap="innerHTML" hx-disabled-elt="[data-changes-split] button">Create PR</button>
    }
   </div>
  </div>

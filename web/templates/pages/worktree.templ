@@ -21,7 +21,7 @@ templ worktreeBadge(status models.MergeStatus) {
 
 // The inert template includes every action. Reconnect selects the applicable ones before mounting it.
 templ worktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat, prototype bool) {
-	<div id="worktree-info-panel" class="mb-6" data-merge-status={ string(task.MergeStatus) }>
+	<div id={ components.TaskPaneDOMID(ctx, task.ID, "worktree-info-panel") } class="mb-6" data-merge-status={ string(task.MergeStatus) }>
 		<details>
 			<summary class="flex items-center justify-between gap-3 cursor-pointer">
 				<h4 class="text-sm font-semibold flex items-center gap-2">
@@ -65,7 +65,7 @@ templ worktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat,
 								data-worktree-conflict-action
 								type="button"
 								class="btn btn-warning btn-xs"
-								hx-post={ fmt.Sprintf("/tasks/%s/worktree/resolve", task.ID) }							hx-target="#worktree-info-panel"
+								hx-post={ fmt.Sprintf("/tasks/%s/worktree/resolve", task.ID) }							hx-target={ "#" + components.TaskPaneDOMID(ctx, task.ID, "worktree-info-panel") }
 							hx-swap="outerHTML"
 						>
 							AI Resolve Conflicts
@@ -74,7 +74,7 @@ templ worktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat,
 								data-worktree-conflict-action
 								type="button"
 								class="btn btn-ghost btn-xs"
-								hx-post={ fmt.Sprintf("/tasks/%s/worktree/abort", task.ID) }							hx-target="#worktree-info-panel"
+								hx-post={ fmt.Sprintf("/tasks/%s/worktree/abort", task.ID) }							hx-target={ "#" + components.TaskPaneDOMID(ctx, task.ID, "worktree-info-panel") }
 							hx-swap="outerHTML"
 						>
 							Abort Merge
@@ -82,7 +82,7 @@ templ worktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat,
 						}
 						if prototype || (task.MergeStatus != models.MergeStatusConflict && task.MergeStatus != models.MergeStatusMerged) {
 							// Merge buttons with dropdown
-							<div class="dropdown dropdown-end" id="merge-dropdown">
+							<div class="dropdown dropdown-end" id={ components.TaskPaneDOMID(ctx, task.ID, "merge-dropdown") }>
 								<div tabindex="0" role="button" class="btn btn-primary btn-xs">
 									Merge to { components.TaskWorktreeMergeTarget(task) }
 								</div>
@@ -90,7 +90,7 @@ templ worktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat,
 									<li class="menu-title"><span>Local</span></li>
 									for _, action := range components.TaskWorktreeMergeActions() {
 										if !action.RequiresRebaseEligibility {
-											@components.TaskWorktreeMergeActionItem(task, action, "worktree", "#worktree-info-panel", "outerHTML", "", "")
+											@components.TaskWorktreeMergeActionItem(task, action, "worktree", "#" + components.TaskPaneDOMID(ctx, task.ID, "worktree-info-panel"), "outerHTML", "", "")
 										}
 									}
 								</ul>
@@ -103,7 +103,7 @@ templ worktreeInfoPanel(task *models.Task, fileStats []service.WorktreeFileStat,
 							type="button"
 							class="btn btn-ghost btn-xs"
 							hx-post={ fmt.Sprintf("/tasks/%s/worktree/cleanup", task.ID) }
-							hx-target="#worktree-info-panel"
+							hx-target={ "#" + components.TaskPaneDOMID(ctx, task.ID, "worktree-info-panel") }
 							hx-swap="outerHTML"
 							hx-vals='{"delete_branch": "true"}'
 							hx-confirm="Delete worktree and branch? This cannot be undone."
@@ -190,7 +190,7 @@ templ changesToolbarActions(task *models.Task, taskPR *models.TaskPullRequest, l
 										<button
 											type="button"
 											hx-post={ fmt.Sprintf("/tasks/%s/worktree/resolve", task.ID) }
-											hx-target="#changes-content"
+											hx-target={ "#" + components.TaskPaneDOMID(ctx, task.ID, "changes-content") }
 											hx-swap="innerHTML"
 											hx-disabled-elt="#changes-actions-dropdown button"
 											hx-vals='{"merge_source": "changes_tab"}'
@@ -202,7 +202,7 @@ templ changesToolbarActions(task *models.Task, taskPR *models.TaskPullRequest, l
 										<button
 											type="button"
 											hx-post={ fmt.Sprintf("/tasks/%s/worktree/abort", task.ID) }
-											hx-target="#changes-content"
+											hx-target={ "#" + components.TaskPaneDOMID(ctx, task.ID, "changes-content") }
 											hx-swap="innerHTML"
 											hx-disabled-elt="#changes-actions-dropdown button"
 											hx-vals='{"merge_source": "changes_tab"}'
@@ -223,7 +223,7 @@ templ changesToolbarActions(task *models.Task, taskPR *models.TaskPullRequest, l
 									<button
 										type="button"
 										hx-post={ fmt.Sprintf("/tasks/%s/worktree/pull-request", task.ID) }
-										hx-target="#changes-content"
+										hx-target={ "#" + components.TaskPaneDOMID(ctx, task.ID, "changes-content") }
 										hx-swap="innerHTML"
 										hx-indicator="#create-pr-indicator"
 									>
@@ -351,20 +351,20 @@ templ changesActionsPopoverScript() {
 // Shared by live worktree changes and saved diffs after cleanup.
 templ taskChangesStyles() {
 			<style>
-				.task-changes-view #diff-viewer > [data-diff-toolbar] {
+				.task-changes-view :is(#diff-viewer,[data-diff-id=diff-viewer]) > [data-diff-toolbar] {
 					position: sticky;
 					top: 0;
 					z-index: 40;
 					padding: 0.5rem 0 0.75rem;
 					border-bottom: 1px solid var(--fallback-b3, oklch(var(--b3) / 1));
 				}
-				.task-changes-view #diff-viewer .diff-file-header {
+				.task-changes-view :is(#diff-viewer,[data-diff-id=diff-viewer]) .diff-file-header {
 					top: var(--diff-toolbar-height, 0px);
 				}
 				.task-changes-view .diff-file-card {
 					scroll-margin-top: calc(var(--diff-toolbar-height, 0px) + 8px);
 				}
-				.task-changes-view #diff-viewer > [data-diff-toolbar] > :first-child {
+				.task-changes-view :is(#diff-viewer,[data-diff-id=diff-viewer]) > [data-diff-toolbar] > :first-child {
 					flex-wrap: wrap;
 				}
 			</style>

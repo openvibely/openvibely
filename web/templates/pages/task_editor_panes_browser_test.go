@@ -1,0 +1,59 @@
+package pages
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/web/templates/components"
+)
+
+func TestBrowserFunctional_TaskEditorPaneIsolation(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><body><script>window.saves=[];window.fetch=(url,options)=>new Promise((resolve,reject)=>{saves.push({url,options,resolve});options.signal.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')));});</script>`)
+		ctx := components.WithTaskPane(r.Context())
+		for _, id := range []string{"left", "right"} {
+			task := &models.Task{ID: id, ProjectID: "project-" + id, Prompt: "prompt-" + id}
+			fmt.Fprintf(w, `<section id="%s" data-task-workspace-root data-task-pane data-task-id="%s" data-project-id="project-%s">`, id, id, id)
+			if err := TaskPromptPanel(task).Render(ctx, w); err != nil {
+				t.Error(err)
+			}
+			if err := TaskDetailMetrics(task, models.TaskExecutionMetrics{}, nil, "").Render(ctx, w); err != nil {
+				t.Error(err)
+			}
+			if err := TaskGoalPanel(task.ID, nil).Render(ctx, w); err != nil {
+				t.Error(err)
+			}
+			if err := TaskAutoMergePanel(task).Render(ctx, w); err != nil {
+				t.Error(err)
+			}
+			if err := TaskDetailEditors(task, nil, nil).Render(ctx, w); err != nil {
+				t.Error(err)
+			}
+			task.Prompt = "accepted-" + id
+			fmt.Fprintf(w, `<template id="reply-%s">`, id)
+			if err := TaskPromptPanel(task).Render(ctx, w); err != nil {
+				t.Error(err)
+			}
+			fmt.Fprint(w, `</template></section>`)
+		}
+		fmt.Fprint(w, `</body>`)
+	}))
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL, "task-editor-pane-isolation", func(b *composerFocusCDP) {
+		b.waitFor("both editors belong to their roots", `String(!!document.getElementById('left')._taskDetailEditors && !!document.getElementById('right')._taskDetailEditors)`, "true")
+		b.waitFor("unique editor IDs", `String((()=>{const ids=Array.from(document.querySelectorAll('section [id]'),el=>el.id);return ids.length===new Set(ids).size})())`, "true")
+		b.evaluate(`window.left=document.getElementById('left');window.right=document.getElementById('right');left.querySelector('[data-detail-editor]').click();left.querySelector('dialog textarea').value='left revised';left.querySelector('dialog form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));left.querySelector('dialog').close();right.querySelector('[data-detail-editor]').click();right.querySelector('dialog textarea').value='right revised';right.querySelector('dialog form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));'saving'`)
+		b.waitFor("each editor saves using its owning task and project", `String(saves.length===2 && saves[0].url==='/tasks/left/details/property?project_id=project-left' && saves[1].url==='/tasks/right/details/property?project_id=project-right' && saves[0].options.body.get('value')==='left revised' && saves[1].options.body.get('value')==='right revised' && saves.every(save=>save.options.headers['X-Task-Pane']==='1'))`, "true")
+		b.evaluate(`left.dispatchEvent(new CustomEvent('htmx:beforeCleanupElement',{bubbles:true,detail:{elt:left}}));left.remove();'closed'`)
+		b.waitFor("closing left aborts only its save", `String(saves[0].options.signal.aborted && !saves[1].options.signal.aborted && !left._taskDetailEditors)`, "true")
+		b.evaluate(`saves[1].resolve({ok:true,text:async()=>document.getElementById('reply-right').innerHTML});'accepted'`)
+		b.waitFor("right editor accepts its response after neighbor closes", `String(right.querySelector('[data-workspace-role=task-prompt-panel] [data-detail-editor]').dataset.value==='accepted-right' && !right.querySelector('dialog').open && !right.querySelector('[data-editor-error]').textContent)`, "true")
+		b.evaluate(`right.querySelector('[data-auto-merge-toggle]').click();'saving auto-merge'`)
+		b.waitFor("auto-merge save keeps the right pane context", `String(saves.length===3 && saves[2].url===saves[1].url && saves[2].options.body.get('field')==='auto_merge' && saves[2].options.headers['X-Task-Pane']==='1')`, "true")
+	})
+}

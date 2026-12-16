@@ -212,7 +212,7 @@ func pendingInputsOOBTarget(taskID string) string {
 	if taskID == "" {
 		return "beforeend"
 	}
-	return "beforeend:#pending-thread-inputs[data-task-id=\"" + taskID + "\"]"
+	return "beforeend:[data-pending-thread-inputs][data-task-id=\"" + taskID + "\"]"
 }
 
 templ ChatLoadingDots(size string) {
@@ -446,17 +446,25 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 					var streamingDots = document.currentScript.previousElementSibling;
 					var container = streamingDots.previousElementSibling;
 					var execId = container.getAttribute('data-exec-id');
+					function streamElement(id) {
+						var scope = container.closest(':is(#task-thread-view,[data-task-thread-view]), #chat-page-root');
+						if (scope && window.taskPaneElement && scope.matches('[data-task-thread-view], #task-thread-view')) return window.taskPaneElement(scope, id);
+                        if (scope) return scope.id === id ? scope : scope.querySelector('[id="' + CSS.escape(id) + '"]');
+						// Standalone chat fragments have no task root. Never fall back to
+						// another task after this stream's DOM has been removed.
+						return container.isConnected ? document.getElementById(id) : null;
+					}
 					// Capture the owning view's scope before navigation can change the selector.
-					var streamProjectRoot = container.closest('[data-project-id]');
-					var streamProjectID = streamProjectRoot ? streamProjectRoot.getAttribute('data-project-id') : '';
-					var thinkingIndicator = document.getElementById('streaming-thinking-' + execId);
+					var streamProjectRoot = container.closest('[data-thread-project-id], [data-project-id]');
+					var streamProjectID = streamProjectRoot ? (streamProjectRoot.getAttribute('data-thread-project-id') || streamProjectRoot.getAttribute('data-project-id') || '') : '';
+					var thinkingIndicator = streamElement('streaming-thinking-' + execId);
 					var messagesId = container.getAttribute('data-messages-container');
 					var pauseTarget = container.getAttribute('data-pause-polling-target');
 					var isThread = container.getAttribute('data-is-thread') === 'true';
 					// Pause HTMX polling if requested (prevents morph:outerHTML from destroying the EventSource)
 					if (pauseTarget) {
 						window._taskThreadStreamingActive = true;
-						var pollingEl = document.getElementById(pauseTarget);
+						var pollingEl = streamElement(pauseTarget);
 							if (pollingEl) {
 								if (!pollingEl.hasAttribute('data-paused-hx-trigger')) {
 									pollingEl.setAttribute('data-paused-hx-trigger', pollingEl.getAttribute('hx-trigger') || '');
@@ -472,7 +480,7 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 
 						function stopThreadPolling() {
 							if (!pauseTarget) return;
-							var pollingEl = document.getElementById(pauseTarget);
+							var pollingEl = streamElement(pauseTarget);
 							if (!pollingEl) return;
 							pollingEl.removeAttribute('hx-trigger');
 							pollingEl.removeAttribute('hx-get');
@@ -481,8 +489,9 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 
 
 						function refreshThreadComposerAction() {
-							if (typeof htmx === 'undefined' || !document.getElementById('task-thread-form-primary-action')) return;
-							var view = document.getElementById('task-thread-view');
+							var action = streamElement('task-thread-form-primary-action');
+							if (typeof htmx === 'undefined' || !action || !action.isConnected) return;
+							var view = streamElement('task-thread-view');
 							var taskId = view ? (view.getAttribute('data-task-id') || '') : '';
 							if (!taskId) return;
 							window.refreshTaskComposerAction?.(taskId);
@@ -490,17 +499,17 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 
 						function showThreadTerminalStatus(status) {
 							stopThreadPolling();
-							var form = document.getElementById('task-thread-form');
+							var form = streamElement('task-thread-form');
 							if (form) {
-								var textarea = document.getElementById('task-message-input');
+								var textarea = streamElement('task-message-input');
 								if (textarea && window.refreshChatComposerShortcutHint) window.refreshChatComposerShortcutHint(textarea);
 								refreshThreadComposerAction();
 							}
-							var messages = document.getElementById(messagesId);
+							var messages = streamElement(messagesId);
 							if (status !== 'failed' && status !== 'cancelled') return;
-							if (!messages || document.getElementById('task-thread-terminal-status')) return;
+							if (!messages || streamElement('task-thread-terminal-status')) return;
 						var wrap = document.createElement('div');
-						wrap.id = 'task-thread-terminal-status';
+						wrap.id = 'task-thread-terminal-status' + (messages.closest('[data-task-thread-view]')?.dataset.threadIdSuffix || '');
 						wrap.className = 'flex items-center justify-center gap-2 py-2';
 							var inner = document.createElement('div');
 								var statusClass = status === 'failed' ? 'text-error' : (status === 'cancelled' ? 'text-warning' : 'text-success');
@@ -520,7 +529,7 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 					// resolveScrollTracker handles stale/replaced elements (morph swaps),
 					// which is what previously caused smart scrolling to "freeze" in
 					// long-lived conversations until a full page refresh.
-				var chatMessages = document.getElementById(messagesId);
+				var chatMessages = streamElement(messagesId);
 				var tracker = null;
 				var trackerKey = 'scrollTracker_' + messagesId;
 
@@ -568,7 +577,7 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 						// swap replaced the container mid-stream, the old tracker would
 						// be holding a detached element and isNearBottom() would always
 						// be true — causing endless auto-scroll until page refresh.
-						var liveMessages = document.getElementById(messagesId);
+						var liveMessages = streamElement(messagesId);
 						if (liveMessages && window.resolveScrollTracker) {
 							tracker = window.resolveScrollTracker(trackerKey, liveMessages);
 						}
@@ -595,7 +604,7 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 								var shouldScrollAfterRender = renderIntentUnchanged ? shouldScroll : (!tracker || tracker.shouldAutoScroll());
 								if (shouldScrollAfterRender) {
 							requestAnimationFrame(function() {
-								var chatMessages = document.getElementById(messagesId);
+								var chatMessages = streamElement(messagesId);
 								var frameIntentUnchanged = !tracker || (tracker.intentRevision || 0) === renderIntentRevision;
 								if ((frameIntentUnchanged ? shouldScroll : (!tracker || tracker.shouldAutoScroll())) && chatMessages) {
 									window.chatAutoScroll.scrollToBottom(chatMessages, false);
@@ -734,7 +743,7 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 						window._taskThreadStreamingActive = false;
 							if (isThread) {
 								showThreadTerminalStatus(terminalStatus);
-									if (window.syncTaskThreadTranscriptRevision) window.syncTaskThreadTranscriptRevision(execId);
+									if (window.syncTaskThreadTranscriptRevision) window.syncTaskThreadTranscriptRevision(execId, container);
 								} else {
 									window._chatStreamInProgress = false;
 									if (window.refreshChatComposerAction) window.refreshChatComposerAction();
@@ -762,7 +771,7 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 							// Final scroll if tracker allows it
 							if (!tracker || tracker.shouldAutoScroll()) {
 								requestAnimationFrame(function() {
-									var chatMessages = document.getElementById(messagesId);
+									var chatMessages = streamElement(messagesId);
 									if (chatMessages) {
 										window.chatAutoScroll.scrollToBottom(chatMessages, true);
 									}
@@ -786,7 +795,7 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 							}
 							if (streamTerminalHandled) return;
 							streamTerminalHandled = true;
-							var terminalMessages = document.getElementById(messagesId);
+							var terminalMessages = streamElement(messagesId);
 							var shouldScrollTerminalError = (!tracker || tracker.shouldAutoScroll()) || (terminalMessages && window.chatAutoScroll && window.chatAutoScroll.isNearBottom(terminalMessages));
 							var terminalIntentRevision = tracker ? (tracker.intentRevision || 0) : 0;
 							if (Object.prototype.hasOwnProperty.call(container, '_authoritativeTerminalContent')) {
@@ -805,17 +814,17 @@ templ ChatBubbleStreaming(role, execID, messagesContainerID, pausePollingTargetI
 								return shouldScrollTerminalError;
 							}
 							if (shouldScrollTerminalNow()) {
-								var failedMessages = document.getElementById(messagesId);
+								var failedMessages = streamElement(messagesId);
 								if (failedMessages) failedMessages.scrollTop = failedMessages.scrollHeight;
 								requestAnimationFrame(function() {
-									failedMessages = document.getElementById(messagesId);
+									failedMessages = streamElement(messagesId);
 									if (shouldScrollTerminalNow() && failedMessages) {
 										failedMessages.scrollTop = failedMessages.scrollHeight;
 									}
 								});
 							}
 							if (isThread) {
-								if (window.syncTaskThreadTranscriptRevision) return window.syncTaskThreadTranscriptRevision(execId);
+								if (window.syncTaskThreadTranscriptRevision) return window.syncTaskThreadTranscriptRevision(execId, container);
 							} else if (window.syncChatTranscriptRevision) {
 								return window.syncChatTranscriptRevision(execId);
 							}
@@ -931,9 +940,17 @@ templ ChatStreamingResumeInitScript() {
 				container._sseConnected = true;
 
 					var execId = container.getAttribute('data-exec-id');
+					function streamElement(id) {
+						var scope = container.closest(':is(#task-thread-view,[data-task-thread-view]), #chat-page-root');
+						if (scope && window.taskPaneElement && scope.matches('[data-task-thread-view], #task-thread-view')) return window.taskPaneElement(scope, id);
+                        if (scope) return scope.id === id ? scope : scope.querySelector('[id="' + CSS.escape(id) + '"]');
+						// Standalone chat fragments have no task root. Never fall back to
+						// another task after this stream's DOM has been removed.
+						return container.isConnected ? document.getElementById(id) : null;
+					}
 					// Capture the owning view's scope before navigation can change the selector.
-					var streamProjectRoot = container.closest('[data-project-id]');
-					var streamProjectID = streamProjectRoot ? streamProjectRoot.getAttribute('data-project-id') : '';
+					var streamProjectRoot = container.closest('[data-thread-project-id], [data-project-id]');
+					var streamProjectID = streamProjectRoot ? (streamProjectRoot.getAttribute('data-thread-project-id') || streamProjectRoot.getAttribute('data-project-id') || '') : '';
 					var messagesId = container.getAttribute('data-messages-container');
 					var pauseTarget = container.getAttribute('data-pause-polling-target');
 					var cumulativeContent = container.getAttribute('data-raw-content') || '';
@@ -955,15 +972,15 @@ templ ChatStreamingResumeInitScript() {
 					}
 
 				// Find streaming dots by ID (reliable across morph swaps and inline script siblings)
-				var streamingDots = document.getElementById('streaming-dots-resume-' + execId);
+				var streamingDots = streamElement('streaming-dots-resume-' + execId);
 				// Content is in data-raw-content attribute (not textContent)
 				var hasContent = !!container.getAttribute('data-raw-content');
-				var thinkingIndicator = !hasContent ? document.getElementById('streaming-thinking-resume-' + execId) : null;
+				var thinkingIndicator = !hasContent ? streamElement('streaming-thinking-resume-' + execId) : null;
 
 				// Pause HTMX polling if requested
 				if (pauseTarget) {
 					window._taskThreadStreamingActive = true;
-					var pollingEl = document.getElementById(pauseTarget);
+					var pollingEl = streamElement(pauseTarget);
 						if (pollingEl) {
 							if (!pollingEl.hasAttribute('data-paused-hx-trigger')) {
 								pollingEl.setAttribute('data-paused-hx-trigger', pollingEl.getAttribute('hx-trigger') || '');
@@ -979,7 +996,7 @@ templ ChatStreamingResumeInitScript() {
 
 					function stopThreadPolling() {
 						if (!pauseTarget) return;
-						var pollingEl = document.getElementById(pauseTarget);
+						var pollingEl = streamElement(pauseTarget);
 						if (!pollingEl) return;
 						pollingEl.removeAttribute('hx-trigger');
 						pollingEl.removeAttribute('hx-get');
@@ -988,8 +1005,9 @@ templ ChatStreamingResumeInitScript() {
 
 
 						function refreshThreadComposerAction() {
-							if (typeof htmx === 'undefined' || !document.getElementById('task-thread-form-primary-action')) return;
-							var view = document.getElementById('task-thread-view');
+							var action = streamElement('task-thread-form-primary-action');
+							if (typeof htmx === 'undefined' || !action || !action.isConnected) return;
+							var view = streamElement('task-thread-view');
 							var taskId = view ? (view.getAttribute('data-task-id') || '') : '';
 							if (!taskId) return;
 							window.refreshTaskComposerAction?.(taskId);
@@ -997,17 +1015,17 @@ templ ChatStreamingResumeInitScript() {
 
 						function showThreadTerminalStatus(status) {
 							stopThreadPolling();
-							var form = document.getElementById('task-thread-form');
+							var form = streamElement('task-thread-form');
 							if (form) {
-								var textarea = document.getElementById('task-message-input');
+								var textarea = streamElement('task-message-input');
 								if (textarea && window.refreshChatComposerShortcutHint) window.refreshChatComposerShortcutHint(textarea);
 								refreshThreadComposerAction();
 							}
-							var messages = document.getElementById(messagesId);
+							var messages = streamElement(messagesId);
 						if (status !== 'failed' && status !== 'cancelled') return;
-							if (!messages || document.getElementById('task-thread-terminal-status')) return;
+							if (!messages || streamElement('task-thread-terminal-status')) return;
 					var wrap = document.createElement('div');
-					wrap.id = 'task-thread-terminal-status';
+					wrap.id = 'task-thread-terminal-status' + (messages.closest('[data-task-thread-view]')?.dataset.threadIdSuffix || '');
 					wrap.className = 'flex items-center justify-center gap-2 py-2';
 						var inner = document.createElement('div');
 								var statusClass = status === 'failed' ? 'text-error' : (status === 'cancelled' ? 'text-warning' : 'text-success');
@@ -1024,10 +1042,10 @@ templ ChatStreamingResumeInitScript() {
 					}
 
 					// Get or reuse page-level tracker. Use resolveScrollTracker so a
-					// morph swap of #task-thread-messages mid-stream rebinds the tracker
+					// morph swap of :is(#task-thread-messages,[data-thread-role="task-thread-messages"]) mid-stream rebinds the tracker
 					// instead of leaving it pointing at a detached element (which would
 					// make isNearBottom always true and pull the user back down forever).
-				var chatMessages = document.getElementById(messagesId);
+				var chatMessages = streamElement(messagesId);
 				var tracker = null;
 				var trackerKey = 'scrollTracker_' + messagesId;
 				if (chatMessages) {
@@ -1069,7 +1087,7 @@ templ ChatStreamingResumeInitScript() {
 							if (!force && sourceLength === lastRenderedSourceLength) return;
 						// Refresh tracker against the live messages element in case a
 						// morph swap replaced the container while streaming.
-						var liveMessages = document.getElementById(messagesId);
+						var liveMessages = streamElement(messagesId);
 						if (liveMessages && window.resolveScrollTracker) {
 							tracker = window.resolveScrollTracker(trackerKey, liveMessages);
 						}
@@ -1094,7 +1112,7 @@ templ ChatStreamingResumeInitScript() {
 							var shouldScrollAfterRender = renderIntentUnchanged ? shouldScroll : (!tracker || tracker.shouldAutoScroll());
 							if (shouldScrollAfterRender) {
 								requestAnimationFrame(function() {
-									var cm = document.getElementById(messagesId);
+									var cm = streamElement(messagesId);
 									var frameIntentUnchanged = !tracker || (tracker.intentRevision || 0) === renderIntentRevision;
 									if ((frameIntentUnchanged ? shouldScroll : (!tracker || tracker.shouldAutoScroll())) && cm && window.chatAutoScroll) {
 										window.chatAutoScroll.scrollToBottom(cm, false);
@@ -1234,7 +1252,7 @@ templ ChatStreamingResumeInitScript() {
 									window._taskThreadStreamingActive = false;
 									if (pauseTarget) {
 							showThreadTerminalStatus(terminalStatus);
-									if (window.syncTaskThreadTranscriptRevision) window.syncTaskThreadTranscriptRevision(execId);
+									if (window.syncTaskThreadTranscriptRevision) window.syncTaskThreadTranscriptRevision(execId, container);
 					} else {
 						var bubble = container.closest('.chat-bubble-assistant-msg');
 						if (bubble && window.convertTaskLinksInMessage) window.convertTaskLinksInMessage(bubble);
@@ -1246,7 +1264,7 @@ templ ChatStreamingResumeInitScript() {
 						if (window.syncChatTranscriptRevision) window.syncChatTranscriptRevision(execId);
 						if (!tracker || tracker.shouldAutoScroll()) {
 							requestAnimationFrame(function() {
-								var cm = document.getElementById(messagesId);
+								var cm = streamElement(messagesId);
 								if (cm && window.chatAutoScroll) window.chatAutoScroll.scrollToBottom(cm, true);
 							});
 						}
@@ -1267,7 +1285,7 @@ templ ChatStreamingResumeInitScript() {
 							}
 							if (streamTerminalHandled) return;
 						streamTerminalHandled = true;
-							var terminalMessages = document.getElementById(messagesId);
+							var terminalMessages = streamElement(messagesId);
 							var shouldScrollTerminalError = (!tracker || tracker.shouldAutoScroll()) || (terminalMessages && window.chatAutoScroll && window.chatAutoScroll.isNearBottom(terminalMessages));
 							var terminalIntentRevision = tracker ? (tracker.intentRevision || 0) : 0;
 							if (Object.prototype.hasOwnProperty.call(container, '_authoritativeTerminalContent')) {
@@ -1286,17 +1304,17 @@ templ ChatStreamingResumeInitScript() {
 						return shouldScrollTerminalError;
 					}
 					if (shouldScrollTerminalNow()) {
-						var failedMessages = document.getElementById(messagesId);
+						var failedMessages = streamElement(messagesId);
 						if (failedMessages) failedMessages.scrollTop = failedMessages.scrollHeight;
 						requestAnimationFrame(function() {
-							failedMessages = document.getElementById(messagesId);
+							failedMessages = streamElement(messagesId);
 							if (shouldScrollTerminalNow() && failedMessages) {
 								failedMessages.scrollTop = failedMessages.scrollHeight;
 							}
 						});
 					}
 					if (pauseTarget) {
-						if (window.syncTaskThreadTranscriptRevision) return window.syncTaskThreadTranscriptRevision(execId);
+						if (window.syncTaskThreadTranscriptRevision) return window.syncTaskThreadTranscriptRevision(execId, container);
 					} else if (window.syncChatTranscriptRevision) {
 						return window.syncChatTranscriptRevision(execId);
 					}
@@ -1380,7 +1398,7 @@ templ ChatQueuedInputRowOOB(inputID, message, steerEndpoint string, hasAttachmen
 }
 
 templ ChatQueuedInputRowOOBForTask(inputID, message, steerEndpoint string, hasAttachments bool, taskID, turnID string, author ...string) {
-	<div id="pending-thread-inputs" data-task-id={ taskID } hx-swap-oob={ pendingInputsOOBTarget(taskID) }>
+	<div id={ TaskPaneDOMID(ctx, taskID, "pending-thread-inputs") } data-pending-thread-inputs data-task-id={ taskID } hx-swap-oob={ pendingInputsOOBTarget(taskID) }>
 		@ChatQueuedInputRowForTask(inputID, message, steerEndpoint, hasAttachments, taskID, turnID, author...)
 	</div>
 }
@@ -1418,7 +1436,7 @@ templ ChatComposerQueuedInputRows(inputs []models.ThreadInput, steerEndpointFor 
 }
 
 templ ChatComposerQueuedInputRowsForTask(inputs []models.ThreadInput, steerEndpointFor func(models.ThreadInput) string, taskID string) {
-	<div id="pending-thread-inputs" class="space-y-1.5" data-task-id={ taskID }>
+	<div id={ TaskPaneDOMID(ctx, taskID, "pending-thread-inputs") } data-pending-thread-inputs class="space-y-1.5" data-task-id={ taskID }>
 		for _, input := range inputs {
 			if input.InputMode == models.ThreadInputModeQueued && steerEndpointFor != nil {
 				@ChatQueuedInputRowForTask(input.ID, input.Content, steerEndpointFor(input), input.AttachmentSessionID != "", taskID, input.RunExecutionID, input.AuthorName)
@@ -1652,7 +1670,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 		.ov-paste-card .ov-modal-close { position:absolute; top:4px; right:4px; }
 	</style>
 	<div class="chat-input-shadow-gutter w-full min-w-0 max-w-full mt-2">
-        if config.FormID == "task-thread-form" && config.TaskID != "" && threadProjectID(ctx) == "" {
+        if config.TaskID != "" && config.FormID == TaskPaneDOMID(ctx, config.TaskID, "task-thread-form") && threadProjectID(ctx) == "" {
             <ov-task-checklist data-src={ static.URL("task-checklist.js") } id={ "task-checklist-" + config.TaskID } data-task={ config.TaskID } data-project={ config.ProjectID } hx-preserve="true"></ov-task-checklist>
         }
 		<form
@@ -1942,7 +1960,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					if (!target || target.id !== 'main-content' || !active || !active.matches) return null;
 					// HTMX restores matching button IDs across task navigation. That
 					// breadcrumb focus belongs to navigation, not a new editing choice.
-					if (active.matches('[data-breadcrumb-selector-button]') && active.closest('#task-detail-content')) return active;
+					if (active.matches('[data-breadcrumb-selector-button]') && active.closest(':is(#task-detail-content,[id^=task-detail-content--])')) return active;
 					if (!active.matches('[data-nav-base]')) return null;
 					var displayedPath = window.openVibelyDisplayedURL ? new URL(window.openVibelyDisplayedURL(), window.location.href).pathname : window.location.pathname;
 					return active.getAttribute('data-nav-base') === displayedPath ? active : null;
@@ -1954,6 +1972,16 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					if (target && target.id === 'main-content') _composerFocusState.navigationTrigger = _composerFocusNavigationTrigger(event);
 				}
 
+				// A delayed focus request from another pane must not change the
+				// task selected by Back/Forward or a subsequent user interaction.
+				function _composerOwnsSelection(form) {
+					var slot = form.closest('[data-task-pane-slot]');
+					if (!slot || !window.openVibelyTaskTabs) return true;
+					var state = window.openVibelyTaskTabs.snapshot();
+					var tab = state.tabs.find(entry => entry.id === state.selected);
+					return (tab?.focused_task_id || tab?.tasks?.[0]?.task_id) === slot.dataset.taskPaneSlot;
+				}
+
 				window.openVibelyCancelComposerFocus = _cancelComposerFocus;
 				window.openVibelyRequestComposerFocus = function(options) {
 					options = options || {};
@@ -1961,7 +1989,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					var form = root.matches && root.matches('form[data-composer-auto-focus="true"]')
 						? root
 						: root.querySelector && root.querySelector('form[data-composer-auto-focus="true"]');
-					if (!form || !_composerFocusVisible(form)) return false;
+					if (!form || !_composerFocusVisible(form) || !_composerOwnsSelection(form)) return false;
 					var textarea = form.querySelector('textarea[name="message"]');
 					if (!textarea || !_composerFocusVisible(textarea)) return false;
 					if (!options.force && textarea.dataset.composerFocusInitialized === 'true') return false;
@@ -1980,7 +2008,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							if (liveForm !== form || liveTextarea !== textarea || !_composerFocusVisible(liveTextarea)) return;
 							_composerFocusState.pendingTextarea = null;
 							textarea.dataset.composerFocusInitialized = 'true';
-							if (_composerFocusOverlayActive()) return;
+							if (!_composerOwnsSelection(liveForm) || _composerFocusOverlayActive()) return;
 							var active = document.activeElement;
 							var allowedTrigger = trigger || _composerFocusState.navigationTrigger;
 							_composerFocusState.navigationTrigger = null;
@@ -1997,7 +2025,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 					if (event.target && event.target.matches && event.target.matches('textarea[data-composer-focus-initialized="true"]')) return;
 					// HTMX can restore the breadcrumb's focus after the composer
 					// script runs. This is part of the swap, not user interaction.
-					var restoredBreadcrumb = event.target && event.target.closest && event.target.closest('#task-detail-content [data-breadcrumb-selector-button]');
+					var restoredBreadcrumb = event.target && event.target.closest && event.target.closest(':is(#task-detail-content,[id^=task-detail-content--]) [data-breadcrumb-selector-button]');
 					var swappingPage = restoredBreadcrumb && restoredBreadcrumb.closest('#main-content.htmx-swapping, #main-content.htmx-settling');
 					if (swappingPage && _composerFocusState.pendingTextarea) {
 						_composerFocusState.navigationTrigger = restoredBreadcrumb;
@@ -2759,7 +2787,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 									var options = {
 									source: form,
 									event: steeringEvent,
-									target: '#pending-thread-inputs',
+									target: form.closest(':is(#task-thread-view,[data-task-thread-view])')?.querySelector(':is(#pending-thread-inputs,[data-pending-thread-inputs])') || form.querySelector(':is(#pending-thread-inputs,[data-pending-thread-inputs])'),
 									swap: form.getAttribute('hx-swap') || 'beforeend'
 								};
 										if (payload) {
@@ -2885,7 +2913,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
 									}
 									if (typeof MutationObserver !== 'undefined') {
 										new MutationObserver(handleComposerStateMutation).observe(form, { childList: true, subtree: true });
-										var changeActivity = form.querySelector('#task-change-activity');
+										var changeActivity = form.querySelector('#task-change-activity, [data-task-change-activity]');
 										if (changeActivity) {
 											var changeActivityObserver = new MutationObserver(function() {
 												if (messageInput && (messageInput.value || messageInput.style.height) && window.syncChatComposerHeight) window.syncChatComposerHeight(messageInput);
@@ -2928,11 +2956,11 @@ templ ChatInputForm(config ChatInputFormConfig) {
 				function renderedMessageHistory() {
 					// Stay inside the submitting thread, including when its form is detached.
 					// New-task forms have no transcript history to recover.
-					var root = form.closest('#task-thread-view, #chat-page-root');
+					var root = form.closest(':is(#task-thread-view,[data-task-thread-view]), #chat-page-root');
 					if (!root) return [];
 					if (window.materializeVirtualChatRows) window.materializeVirtualChatRows(root, {renderLazy:false});
 					var entries = [];
-					root.querySelectorAll('.chat-bubble-user-msg .chat-bubble-inner > div:first-child, #pending-thread-inputs [data-pending-input-content]').forEach(function(node) {
+					root.querySelectorAll('.chat-bubble-user-msg .chat-bubble-inner > div:first-child, :is(#pending-thread-inputs,[data-pending-thread-inputs]) [data-pending-input-content]').forEach(function(node) {
 						var message = node.hasAttribute('data-pending-input-original') ? node.getAttribute('data-pending-input-original') : (node.querySelector('[data-quote-instruction]')?.textContent || node.textContent || '');
                         if (message.startsWith('> Quoted context\n> ') && message.includes('\n\n')) message = message.slice(message.indexOf('\n\n') + 2);
 						if (message.trim() && entries[entries.length - 1] !== message) entries.push(message);
@@ -3086,6 +3114,19 @@ templ ChatInputForm(config ChatInputFormConfig) {
             var uploadKey = attachmentStateKey;
             // Discard-on-leave forms must not share or retain files across mounts.
             var uploadJobs = uploadKey ? uploads : new Map();
+            // Keep keyed uploads across composer swaps, but release them when the pane closes.
+            var uploadPane = form.closest('[data-task-pane]');
+            if (!uploadKey || uploadPane) {
+                document.body.addEventListener('htmx:beforeCleanupElement', function cleanupUpload(event) {
+                    var element = event.detail?.elt;
+                    if (!element?.contains(form)) return;
+                    document.body.removeEventListener('htmx:beforeCleanupElement', cleanupUpload);
+                    if (uploadKey && !element.contains(uploadPane)) return;
+                    uploadJobs.get(uploadKey)?.controller?.abort();
+                    uploadJobs.delete(uploadKey);
+                    destinationAttachmentController?.abort();
+                });
+            }
 			window._chatPendingAttachmentStates = window._chatPendingAttachmentStates || {};
 
 			function appendPendingAttachmentRow(targetList, attachment) {
@@ -3743,7 +3784,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 var explicitDestination = false;
                 projectSelect.addEventListener('chat-select-change', function() { explicitDestination = true; });
                 form.querySelector('[id$="-agent-select"]')?.addEventListener('chat-select-change', function() { explicitDestination = true; });
-                form.closest('#task-detail-content')?.querySelector('#task-property-picker')?.addEventListener('click', function(event) {
+                form.closest(':is(#task-detail-content,[id^=task-detail-content--])')?.querySelector(':is(#task-property-picker,[id^="task-property-picker--"])')?.addEventListener('click', function(event) {
                     if (event.target.closest('[data-options="destination_project"] button[data-value]')) explicitDestination = true;
                 }, true);
                 function clearUnavailableDraftDestination() {
@@ -3759,7 +3800,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                     recoveringDestination = true;
                     projectSelect.dataset.localEnabled = 'false';
                     projectSelect.dataset.defaultDestination = '';
-                    var root = form.closest('#task-detail-content');
+                    var root = form.closest(':is(#task-detail-content,[id^=task-detail-content--])');
                     root?.querySelector('[data-options="destination_project"]')?.replaceChildren();
                     projectInput.value = '';
                     projectInput.dispatchEvent(new Event('change', {bubbles:true}));
@@ -3848,7 +3889,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                         projectSelect.dataset.destinationScope = scope;
                         destinationStorageKey = 'ov.composer.destination.' + scope;
                         projectSelect.setAttribute('aria-label', source.getAttribute('aria-label'));
-                        var root = form.closest('#task-detail-content');
+                        var root = form.closest(':is(#task-detail-content,[id^=task-detail-content--])');
                         if (root) {
                             var row = root.querySelector('[data-detail-property="destination_project"]');
                             var sourceRow = doc.querySelector('[data-detail-property="destination_project"]');
@@ -4039,7 +4080,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                 }
                 // New Task and retargetable drafts re-stage files when their owner changes.
                 if (retargetableDraft) { addDestinationAttachments(files); return; }
-                var project = projectSelect ? chosenProject() : (projectId || document.getElementById('task-detail-content')?.dataset.projectId || '');
+                var project = projectSelect ? chosenProject() : (projectId || form.closest(':is(#task-detail-content,[id^=task-detail-content--])')?.dataset.projectId || '');
                 if (projectSelect && !project) { openProjectPicker(); return; }
                 var job = uploadJobs.get(uploadKey);
                 if (!job) {
@@ -5002,7 +5043,7 @@ templ ChatAutoScrollScript() {
 					return !this.userScrolledUp && !(this._userInteracting && this._interactionUp === true);
 				},
 
-				// Re-bind to a new element (e.g. after morph swap replaced #task-thread-messages
+				// Re-bind to a new element (e.g. after morph swap replaced :is(#task-thread-messages,[data-thread-role="task-thread-messages"])
 			// or #chat-messages). Without this the tracker would hold a detached element
 			// whose scrollHeight is 0 -> isNearBottom is always true -> auto-scroll forever.
 			rebind: function(newElement) {
@@ -5290,7 +5331,14 @@ templ ChatAutoScrollScript() {
 				document.addEventListener('keydown', function(event) {
 					if (!['ArrowUp', 'PageUp', 'Home'].includes(event.key)) return;
 					if (event.repeat) return;
+					if (event.defaultPrevented || event.isComposing) return;
+					var target = event.target;
+					if (target.isContentEditable || target.closest?.('input, textarea, select, form[data-input-id]')) return;
 					document.querySelectorAll('[data-earlier-loader-bound="true"]').forEach(function(container) {
+						if (target !== document && target !== document.body && target !== document.documentElement && !container.contains(target)) return;
+						if (container.closest('[hidden], [inert], [data-workspace-hidden="true"], [data-transcript-hydrating]') || !container.getClientRects().length) return;
+						var owner = window.taskWorkspaceFor?.(container);
+						if (owner && owner !== window.taskWorkspace) return;
 						if (container.dataset.earlierLoaderBound !== 'true' || container.scrollTop > 12 || container.dataset.earlierAnchorRestoring === 'true') return;
 						if (container.dataset.earlierRequestLoading === 'true' && container.querySelector('[data-earlier-loader="true"][data-loading="true"]')) return;
 						container.dataset.earlierRequestLoading = 'false';
@@ -5614,10 +5662,13 @@ templ ChatAutoScrollScript() {
 		// avoid stale-element bugs that "freeze" smart scrolling until refresh.
 			window.resolveScrollTracker = function(trackerKey, messagesEl) {
 				if (!trackerKey || !messagesEl || !window.ChatScrollTracker) return null;
-				var existing = window[trackerKey];
+				var owner = messagesEl.closest && (messagesEl.closest(':is(#task-detail-content,[id^=task-detail-content--])') || messagesEl.closest(':is(#task-thread-view,[data-task-thread-view])'));
+                if (owner && messagesEl.matches('[data-thread-role="task-thread-messages"]')) trackerKey = 'scrollTracker_task-thread-messages';
+                var registry = owner ? (owner._scrollTrackers || (owner._scrollTrackers = {})) : window;
+                var existing = registry[trackerKey];
 				if (!existing) {
-					window[trackerKey] = new window.ChatScrollTracker(messagesEl);
-					return window[trackerKey];
+					registry[trackerKey] = new window.ChatScrollTracker(messagesEl);
+                    return registry[trackerKey];
 				}
 				// Detect stale (detached or replaced) element and rebind.
 				if (existing.element !== messagesEl || !existing.element || !existing.element.isConnected) {
@@ -5633,10 +5684,12 @@ templ ChatAutoScrollScript() {
 				document.querySelectorAll('[data-chat-latest-message]').forEach(function(button) {
 					var messagesID = button.getAttribute('data-messages-id') || '';
 					var trackerKey = button.getAttribute('data-tracker-key') || '';
-					var messages = messagesID ? document.getElementById(messagesID) : null;
+					var owner = button.closest(':is(#task-thread-view,[data-task-thread-view]), #chat-page-root');
+                    var messages = messagesID ? (owner ? owner.querySelector('[id="' + CSS.escape(messagesID) + '"]') : document.getElementById(messagesID)) : null;
 					if (!messagesID || !messages || !trackerKey) return;
-					mounted[messagesID] = true;
-					var existing = window._chatLatestMessageControllers[messagesID];
+					var controllerID = messagesID + ':' + (messages.getAttribute('data-scroll-intent-scope') || '');
+                    mounted[controllerID] = true;
+					var existing = window._chatLatestMessageControllers[controllerID];
 					if (existing && existing.button === button && existing.messages === messages) {
 						existing.update();
 						return;
@@ -5696,7 +5749,7 @@ templ ChatAutoScrollScript() {
 							if (frame !== null) cancelAnimationFrame(frame);
 						}
 					};
-					window._chatLatestMessageControllers[messagesID] = controller;
+					window._chatLatestMessageControllers[controllerID] = controller;
 					update();
 				});
 				Object.keys(window._chatLatestMessageControllers).forEach(function(messagesID) {
@@ -5720,6 +5773,13 @@ templ ChatAutoScrollScript() {
 					return 'scope:' + (scope || '');
 				}
 
+                function messagesForScrollScope(messagesID, scope) {
+                    if (typeof scope !== 'string') return document.getElementById(messagesID);
+                    return Array.from(document.querySelectorAll('[id="' + CSS.escape(messagesID) + '"]')).find(function(messages) {
+                        return (messages.getAttribute('data-scroll-intent-scope') || '') === scope;
+                    }) || null;
+                }
+
 				window.markChatSendScrollIntent = function(formOrMessagesId, explicitScope) {
 					var messagesId = '';
 					var intentScope = typeof explicitScope === 'string' ? explicitScope : '';
@@ -5731,7 +5791,7 @@ templ ChatAutoScrollScript() {
 						if (typeof explicitScope !== 'string') intentScope = formOrMessagesId.getAttribute('data-scroll-intent-scope') || '';
 					}
 					if (!messagesId) return;
-					var messagesEl = document.getElementById(messagesId);
+					var messagesEl = messagesForScrollScope(messagesId, intentScope || explicitScope);
 					var mountedScope = messagesEl && messagesEl.getAttribute
 						? (messagesEl.getAttribute('data-scroll-intent-scope') || '')
 						: '';
@@ -5757,7 +5817,7 @@ templ ChatAutoScrollScript() {
 
 				window.hasChatSendScrollIntent = function(messagesId, explicitScope) {
 					if (!messagesId || !window._chatSendScrollIntents) return false;
-					var messagesEl = document.getElementById(messagesId);
+					var messagesEl = messagesForScrollScope(messagesId, explicitScope);
 					var mountedScope = messagesEl && messagesEl.getAttribute
 						? (messagesEl.getAttribute('data-scroll-intent-scope') || '')
 						: '';
@@ -5774,7 +5834,7 @@ templ ChatAutoScrollScript() {
 				};
 
 				window.consumeChatSendScrollIntent = function(messagesId, explicitScope) {
-					var messagesEl = document.getElementById(messagesId);
+					var messagesEl = messagesForScrollScope(messagesId, explicitScope);
 					var currentScope = typeof explicitScope === 'string'
 						? explicitScope
 						: (messagesEl && messagesEl.getAttribute ? (messagesEl.getAttribute('data-scroll-intent-scope') || '') : '');
@@ -5816,12 +5876,8 @@ templ ChatAutoScrollScript() {
 					requestAnimationFrame(function() {
 						requestAnimationFrame(function() {
 							var liveMessages = messagesEl;
-							if (messagesEl.id) {
-								var resolved = document.getElementById(messagesEl.id);
-								if (resolved) liveMessages = resolved;
-							}
 							if (liveMessages !== messagesEl || !messagesEl.isConnected) return;
-							var tracker = window['scrollTracker_' + messagesEl.id];
+							var tracker = window.resolveScrollTracker('scrollTracker_' + messagesEl.id, messagesEl);
 							if (tracker && !tracker.shouldAutoScroll()) return;
 							if (liveMessages && window.chatAutoScroll) {
 								window.chatAutoScroll.scrollToBottom(liveMessages, !!smooth);
@@ -5833,7 +5889,7 @@ templ ChatAutoScrollScript() {
 				window.bindAttachmentImageSmartScroll = function(messagesEl, trackerKey, trackerFallback) {
 					if (!messagesEl || !window.chatAutoScroll) return;
 					var messagesId = messagesEl.id || '';
-					var hasSendIntent = window.hasChatSendScrollIntent(messagesId);
+					var hasSendIntent = window.hasChatSendScrollIntent(messagesId, messagesEl.getAttribute('data-scroll-intent-scope') || '');
 					var images = messagesEl.querySelectorAll('img[data-chat-attachment-image="true"]');
 					images.forEach(function(img) {
 						if (img.dataset.smartScrollBound === 'true') return;
@@ -5842,7 +5898,7 @@ templ ChatAutoScrollScript() {
 						function snapshotPinnedState() {
 							var liveMessages = messagesEl;
 							if (messagesEl.id) {
-								var resolved = document.getElementById(messagesEl.id);
+								var resolved = img.closest('[data-chat-transcript], :is(#task-thread-messages,[data-thread-role="task-thread-messages"]), #chat-messages');
 								if (resolved) liveMessages = resolved;
 							}
 							var tracker = trackerKey && window.resolveScrollTracker ? window.resolveScrollTracker(trackerKey, liveMessages) : trackerFallback;
@@ -5853,7 +5909,7 @@ templ ChatAutoScrollScript() {
 							if (!shouldScroll) return;
 							var liveMessages = messagesEl;
 							if (messagesEl.id) {
-								var resolved = document.getElementById(messagesEl.id);
+								var resolved = img.closest('[data-chat-transcript], :is(#task-thread-messages,[data-thread-role="task-thread-messages"]), #chat-messages');
 								if (resolved) liveMessages = resolved;
 							}
 							var tracker = trackerKey && window.resolveScrollTracker ? window.resolveScrollTracker(trackerKey, liveMessages) : trackerFallback;

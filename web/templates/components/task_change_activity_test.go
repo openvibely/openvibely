@@ -26,9 +26,9 @@ func TestTaskChangeActivity_PreservesComposerHeightCSS(t *testing.T) {
 	markup := buf.String()
 	for _, fragment := range []string{
 		`class="flex min-h-8 items-center gap-3 rounded-lg px-3 py-1 text-sm text-base-content/80"`,
-		`#task-change-activity { min-width:0; max-width:100%; margin-bottom:0.375rem; }`,
-		`.chat-input-container:has(#task-change-activity) > div > textarea[name="message"] { min-height:4.265625rem; height:4.265625rem; }`,
-		`.chat-input-container:has(#task-change-activity:not([hidden])) > div > textarea[name="message"] { min-height:1.890625rem; height:1.890625rem; }`,
+		`:is(#task-change-activity,[data-task-change-activity]) { min-width:0; max-width:100%; margin-bottom:0.375rem; }`,
+		`.chat-input-container:has(:is(#task-change-activity,[data-task-change-activity])) > div > textarea[name="message"] { min-height:4.265625rem; height:4.265625rem; }`,
+		`.chat-input-container:has(:is(#task-change-activity,[data-task-change-activity]):not([hidden])) > div > textarea[name="message"] { min-height:1.890625rem; height:1.890625rem; }`,
 	} {
 		if !strings.Contains(markup, fragment) {
 			t.Fatalf("expected TaskChangeActivity markup to contain %q", fragment)

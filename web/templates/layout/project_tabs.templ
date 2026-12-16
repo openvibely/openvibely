@@ -149,11 +149,11 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
   /* sRGB equivalent of the light theme's base-300 color for older WebKit. */
   [data-theme="light"] #desktop-project-titlebar { background-color: #E8E8E8; }
   #desktop-project-titlebar button, #desktop-project-titlebar [data-project-selector], #desktop-project-titlebar dialog { --wails-draggable: no-drag; }
-  #desktop-project-titlebar button:focus-visible:not([data-project-tab]) { outline: 1px solid oklch(var(--bc) / .5); outline-offset: -2px; }
+  #desktop-project-titlebar button:focus-visible:not([role="tab"]) { outline: 1px solid oklch(var(--bc) / .5); outline-offset: -2px; }
   /* The project selector already communicates focus through its hover/open surface. */
   #desktop-project-titlebar #project-selector-trigger:focus-visible { outline: none; }
-  #desktop-project-titlebar [data-project-tab]:focus-visible { outline: none; }
-  html:not([data-keyboard-navigation]) #desktop-project-titlebar [data-project-tab]:focus { outline: none; }
+  #desktop-project-titlebar :is([data-project-tab],[data-workspace-tab]):focus-visible { outline: none; }
+  html:not([data-keyboard-navigation]) #desktop-project-titlebar :is([data-project-tab],[data-workspace-tab]):focus { outline: none; }
   #desktop-project-tabs { position: relative; display: flex; min-width: 0; min-height: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; gap: 4px; align-self: stretch; padding: 6px 10px 0; }
   /* Keep native scrollbars out of the header, including older WebKitGTK. */
   #desktop-project-tabs::-webkit-scrollbar { display: none; width: 0; height: 0; }
@@ -175,15 +175,15 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
   .desktop-project-tab [role="tab"][aria-selected="true"]::before { content: ""; position: absolute; inset: 0 0 10px; border: 2px solid var(--project-tab-contour); border-bottom: 0; border-radius: 16px 16px 0 0; pointer-events: none; }
   .desktop-project-tab [role="tab"][aria-selected="true"] { color: color-mix(in oklch, oklch(var(--bc)) 70%, black); }
   [data-theme="dark"] .desktop-project-tab [role="tab"][aria-selected="true"] { color: color-mix(in oklch, oklch(var(--bc)) 70%, white); }
-  .desktop-project-tab [data-close-project] { position: absolute; right: 8px; top: calc(50% - 3px); transform: translateY(-50%); width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; padding: 0; line-height: 1; border-radius: 50%; }
+  .desktop-project-tab :is([data-close-project],[data-close-workspace-task]) { position: absolute; right: 8px; top: calc(50% - 3px); transform: translateY(-50%); width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; padding: 0; line-height: 1; border-radius: 50%; }
   .desktop-project-tab:not([data-selected="true"]):hover [role="tab"] { background: oklch(var(--bc) / .08); border-radius: 999px; background-clip: padding-box; border: 4px solid transparent; border-width: 1px 2px 7px; padding-top: 0; padding-bottom: 0; padding-left: 14px; padding-right: 38px; }
   .desktop-project-tab[data-selected="true"]:hover { background: var(--project-tab-selected); }
-  .desktop-project-tab [data-close-project]:enabled:hover { background: oklch(var(--bc) / .18); }
+  .desktop-project-tab :is([data-close-project],[data-close-workspace-task]):enabled:hover { background: oklch(var(--bc) / .18); }
   [data-theme="light"] .desktop-project-tab:not([data-selected="true"]):hover [role="tab"] { background-color: rgba(38, 38, 39, .08); }
-  [data-theme="light"] .desktop-project-tab [data-close-project]:enabled:hover { background-color: rgba(38, 38, 39, .18); }
-  .desktop-project-tab [data-close-project]:disabled { opacity: .35; cursor: default; }
+  [data-theme="light"] .desktop-project-tab :is([data-close-project],[data-close-workspace-task]):enabled:hover { background-color: rgba(38, 38, 39, .18); }
+  .desktop-project-tab :is([data-close-project],[data-close-workspace-task]):disabled { opacity: .35; cursor: default; }
   /* Preserve close-button space and reveal it alongside the tab hover highlight. */
-  .desktop-project-tab:not([data-selected="true"]):not(:hover):not(:focus-within) [data-close-project] { opacity: 0; pointer-events: none; }
+  .desktop-project-tab:not([data-selected="true"]):not(:hover):not(:focus-within) :is([data-close-project],[data-close-workspace-task]) { opacity: 0; pointer-events: none; }
   #desktop-project-titlebar #project-selector-trigger { display: flex; align-items: center; justify-content: center; padding: 0; line-height: 1; flex-shrink: 0; width: 30px; height: 30px; align-self: center; transform: translateY(-3px); border-radius: 50%; }
  #desktop-project-titlebar #project-selector-trigger:is(:hover, [data-pointer-over], [aria-expanded="true"]) { background: oklch(var(--bc) / .12); }
  [data-theme="light"] #desktop-project-titlebar #project-selector-trigger:hover,
@@ -194,9 +194,11 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
  #project-tab-menu[data-menu-open] { display: block; z-index: 1000; }
   @supports not (color: oklch(0 0 0)) {
    .desktop-project-tab:not([data-selected="true"]):hover [role="tab"] { background-color: var(--ov-hover-subtle); }
-   .desktop-project-tab [data-close-project]:enabled:hover { background-color: var(--ov-hover); }
+   .desktop-project-tab :is([data-close-project],[data-close-workspace-task]):enabled:hover { background-color: var(--ov-hover); }
    #desktop-project-titlebar #project-selector-trigger:is(:hover, [data-pointer-over], [aria-expanded="true"]) { background: var(--ov-hover); }
   }
+  .desktop-project-tab [role="tab"].workspace-paired-tab { display:flex; gap:24px; padding-right:40px; }
+  .workspace-paired-tab span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
   .desktop-titlebar-space { flex: 1; min-width: 24px; height: 100%; }
   #desktop-project-titlebar [data-project-selector] { position: relative; margin: 0; padding-left: 7px; width: 37px; flex-shrink: 0; display: flex; flex-direction: row; align-items: center; align-self: center; gap: 0; }
   #desktop-project-titlebar [data-project-selector] > div:first-child { display: none; }
@@ -314,13 +316,16 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    // A tab whose server is still connecting stays in ids, hidden until its project loads.
    var ids = Array.from(new Set((Array.isArray(recoveredTabs) ? recoveredTabs : JSON.parse(bar.dataset.pinnedProjects)).map(tabFor)));
    function shown() { return ids.filter(has); }
+ var workspaceTabs = window.openVibelyInstallWorkspaceTabs({list:list, select:select, add:add, projects:function(){return ids.slice();}, project:function(){return tabFor(select.value);}, switchProject:switchProject, deferRender:function(){if (!drag) return false; pendingTabRender = true; return true;}});
  var closedActive = "";
  var pendingCloses = new Set();
    function saveTabs() {
     bar.dataset.pinnedProjects = JSON.stringify(ids);
     window.openVibelySaveProjectPreferences({pinned_project_ids: ids.slice()});
+    workspaceTabs.reconcileProjects(ids);
    }
    function switchProject(tab, request) {
+    if (workspaceTabs && workspaceTabs.projectSelected(tab)) return true;
     var id = pageFor(tab);
     if (tabFor(select.value) === tab && select.value !== tab) id = select.value;
     select.value = id;
@@ -340,6 +345,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     list.querySelectorAll('[data-close-project]').forEach(function(close) {
      close.disabled = shown().length <= 1 || pendingCloses.has(close.dataset.closeProject) || close.dataset.closeProject === tabFor(window.openVibelyProtectedProjectID);
     });
+    if (workspaceTabs) workspaceTabs.sync(true);
     var activeTab = list.querySelector('[aria-selected="true"]');
     if (activeTab) window.openVibelyScrollIntoPanel(activeTab, {container: list});
    }
@@ -351,6 +357,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     pendingTabRender = false;
     var grouped = Array.from(new Set(ids.map(tabFor)));
     if (JSON.stringify(grouped) !== JSON.stringify(ids)) { ids = grouped; saveTabs(); }
+    var selectorInStrip = add.parentNode === list;
     list.replaceChildren();
     shown().forEach(function(id) {
      var option = Array.from(select.options).find(function(option) { return option.value === id; });
@@ -360,7 +367,8 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
      close.disabled = shown().length <= 1 || pendingCloses.has(close.dataset.closeProject) || close.dataset.closeProject === tabFor(window.openVibelyProtectedProjectID);
      wrapper.append(tab, close); list.append(wrapper);
     });
-    list.append(add);
+    if (selectorInStrip) list.append(add);
+    if (workspaceTabs) workspaceTabs.decorate();
     sync();
    }
    // Track on the document so moving tab nodes cannot interrupt the gesture.
@@ -375,6 +383,30 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    function moveDraggedTab() {
     if (!drag || !drag.started) return;
     var bounds = list.getBoundingClientRect();
+    if (drag.task && drag.y > bounds.bottom + 8) {
+     if (!drag.ghost) {
+      var rect = drag.wrapper.getBoundingClientRect();
+      drag.ghost = drag.wrapper.cloneNode(true);
+      drag.ghost.querySelectorAll('[id]').forEach(function(node) { node.removeAttribute('id'); });
+      drag.ghost.setAttribute('aria-hidden', 'true');
+      drag.ghost.inert = true;
+      drag.ghost.setAttribute('data-task-tab-drag-ghost', '');
+      drag.ghost.style.cssText = 'position:fixed;pointer-events:none;z-index:1000;width:' + rect.width + 'px;height:' + rect.height + 'px;opacity:.9;';
+      var appearance = getComputedStyle(drag.wrapper);
+      ['--project-tab-selected', '--project-tab-contour'].forEach(function(name) { drag.ghost.style.setProperty(name, appearance.getPropertyValue(name)); });
+      drag.ghost.style.background = 'var(--project-tab-selected)';
+      drag.ghost.style.boxShadow = '0 8px 24px #0004';
+      document.body.append(drag.ghost);
+      drag.wrapper.style.opacity = '.35';
+     }
+     drag.ghost.style.left = (drag.x - drag.grabOffset) + 'px';
+     drag.ghost.style.top = (drag.y - drag.grabY) + 'px';
+     workspaceTabs.previewDrop(drag.task, drag.x, drag.y, drag.destination);
+     return;
+    }
+    drag.ghost?.remove(); drag.ghost = null;
+    drag.wrapper.style.opacity = '';
+    workspaceTabs.clearDropPreview();
     var speed = drag.x < bounds.left + 32 ? -12 : drag.x > bounds.right - 32 ? 12 : 0;
     list.scrollLeft += speed;
     var others = Array.from(list.querySelectorAll('.desktop-project-tab')).filter(function(node) { return node !== drag.wrapper; });
@@ -397,7 +429,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     var before = target > index ? tabs[target].nextElementSibling : tabs[target];
     if (target !== index) {
      var previous = others.map(function(node) { return node.getBoundingClientRect().left; });
-     list.insertBefore(drag.wrapper, before || add);
+     list.insertBefore(drag.wrapper, before);
      others.forEach(function(node, index) { animateTabPosition(node, previous[index] - (origin + node.offsetLeft)); });
     }
      drag.wrapper.style.transform = 'translateX(' + (left - (origin + drag.wrapper.offsetLeft)) + 'px)';   }
@@ -407,15 +439,16 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     dragFrame = requestAnimationFrame(dragTick);
    }
    list.addEventListener('pointerdown', function(event) {
-    var tab = event.target.closest('[data-project-tab]') || (event.target.matches('.desktop-project-tab') && event.target.querySelector('[data-project-tab]'));
+    var tab = event.target.closest('[data-project-tab],[data-workspace-tab]') || (event.target.matches('.desktop-project-tab') && event.target.querySelector('[role=tab]'));
     if (!tab || event.button !== 0 || !event.isPrimary) return;
-    drag = {pointer: event.pointerId, startX: event.clientX, grabOffset: event.clientX - tab.parentElement.getBoundingClientRect().left, x: event.clientX, wrapper: tab.parentElement, started: false};
-    if (!switchProject(tab.dataset.projectTab)) finishDrag(event);
+    var destination = workspaceTabs.currentConversation();
+    drag = {tab:tab, grabY:event.clientY - tab.parentElement.getBoundingClientRect().top, destination:destination, task:tab.dataset.workspaceTab && workspaceTabs.task(tab.dataset.workspaceTab), startY:event.clientY, y:event.clientY, pointer: event.pointerId, startX: event.clientX, grabOffset: event.clientX - tab.parentElement.getBoundingClientRect().left, x: event.clientX, wrapper: tab.parentElement, started: false};
+
    });
    document.addEventListener('pointermove', function(event) {
     if (!drag || event.pointerId !== drag.pointer) return;
-    drag.x = event.clientX;
-    if (!drag.started && Math.abs(drag.x - drag.startX) >= 6) {
+    drag.x = event.clientX; drag.y = event.clientY;
+    if (!drag.started && Math.hypot(drag.x - drag.startX, drag.y - drag.startY) >= 6) {
      drag.started = true;
      closeMenu();
      drag.wrapper.getAnimations().forEach(function(animation) { animation.cancel(); });
@@ -431,14 +464,26 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     drag = null;
     cancelAnimationFrame(dragFrame);
     list.style.cursor = '';
+    ended.ghost?.remove();
+    ended.wrapper.style.opacity = '';
+    workspaceTabs.clearDropPreview();
     var releaseOffset = parseFloat(ended.wrapper.style.transform.replace('translateX(', '')) || 0;
     ended.wrapper.style.transform = '';
     ended.wrapper.style.zIndex = '';
-    if (!ended.started) { if (pendingTabRender) render(); return; }
+    if (!ended.started) {
+     if (event.type === 'pointerup') {
+      if (ended.tab.dataset.workspaceTab) workspaceTabs.activate(ended.tab.dataset.workspaceTab);
+      else switchProject(ended.tab.dataset.projectTab);
+     }
+     // A move can change the close button's task ID before the drag threshold.
+     if (pendingTabRender || event.type === 'workspace-task-removed') render();
+     return;
+    }
     animateTabPosition(ended.wrapper, releaseOffset);
     suppressDragClick = true;
     setTimeout(function() { suppressDragClick = false; }, 0);
     if (event.type !== 'pointerup') { render(); return; }
+    if (ended.task && document.elementFromPoint(event.clientX,event.clientY)?.closest('#main-content') && workspaceTabs.drop(ended.task,event.clientX,event.clientY,ended.destination)) { render(); return; }
     // The catalog may have changed while render() kept the old tab DOM alive.
     // Reorder only pins present in both; preserve unavailable pins and pins
     // that became available mid-gesture in their saved slots.
@@ -451,8 +496,14 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
      ids = next;
      saveTabs();
     }
+    workspaceTabs.reorder();
     if (pendingTabRender) render();
+    workspaceTabs.decorate();
    }
+   document.addEventListener('workspace-task-removed', function(event) {
+    if (!drag?.tab.dataset.workspaceTab) return;
+    if (drag.destination?.task_id === event.detail.task_id || drag.tab.dataset.workspaceTab === event.detail.tab_id) finishDrag(event);
+   });
    document.addEventListener('pointerup', finishDrag);
    document.addEventListener('pointercancel', finishDrag);
    window.addEventListener('blur', finishDrag);
@@ -460,7 +511,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    list.addEventListener('click', function(event) {
     if (suppressDragClick) { event.preventDefault(); event.stopImmediatePropagation(); }
    }, true);
-   list.addEventListener('dragstart', function(event) { if (event.target.closest('[data-project-tab]')) event.preventDefault(); });
+   list.addEventListener('dragstart', function(event) { if (event.target.closest('[data-project-tab],[data-workspace-tab]')) event.preventDefault(); });
    var settingsAction = document.getElementById('project-tab-settings-action');
    function openSettings(id) {
     closeMenu();
@@ -468,6 +519,7 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    }
    function openMenu(tab, x, y) {
     if (!tab) return;
+    if (tab.dataset.workspaceTab) { workspaceTabs.openMenu(tab,x,y); return; }
     var page = pageFor(tab.dataset.projectTab);
     var copies = (window.openVibelySharedProjectMachines || {})[page] || [];
     if (window.openVibelyIsAggregateProject(page) && !copies.length) return;
@@ -491,11 +543,11 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
    list.addEventListener('contextmenu', function(event) {
     var wrapper = event.target.closest('.desktop-project-tab');
     if (!wrapper) return;
-    event.preventDefault(); openMenu(wrapper.querySelector('[data-project-tab]'), event.clientX, event.clientY);
+    event.preventDefault(); openMenu(wrapper.querySelector('[role=tab]'), event.clientX, event.clientY);
    });
    list.addEventListener('keydown', function(event) {
     if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
-    var tab = event.target.closest('[data-project-tab]'); if (!tab) return;
+    var tab = event.target.closest('[data-project-tab],[data-workspace-tab]'); if (!tab) return;
     event.preventDefault(); var rect = tab.getBoundingClientRect(); openMenu(tab, rect.left, rect.bottom);
    });
    window.addEventListener('resize', closeMenu);
@@ -517,8 +569,10 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
      if (option.dataset.projectId === select.value || tabFor(option.dataset.projectId) === tabFor(select.value)) sync();
      return;
     }
+    var taskTab = event.target.closest('[data-workspace-tab]');
+    if (taskTab) { if (event.detail === 0) workspaceTabs.activate(taskTab.dataset.workspaceTab); return; }
     var tab = event.target.closest('[data-project-tab]');
-    // Pointer activation already happened on press; retain keyboard activation.
+    // Pointer activation already happened on release; retain keyboard activation.
     if (tab) { if (event.detail === 0) switchProject(tab.dataset.projectTab); return; }
     var close = event.target.closest('[data-close-project]');
     if (!close || shown().length <= 1) return;
@@ -530,7 +584,10 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     pendingCloses.add(closingID);
     close.disabled = true;
     try {
-     if (closingID === tabFor(select.value) && next) {
+     // The sidebar can still show this project while a task tab is selected.
+     var state = workspaceTabs.snapshot();
+     var selected = state.tabs.find(function(entry) { return entry.id === state.selected; });
+     if (selected?.kind === 'project' && selected.project_id === closingID && next) {
       var request = {};
       if (!switchProject(next, request) || !request.navigation || !await request.navigation) return;
       if (tabFor(select.value) !== next) return;
@@ -538,7 +595,8 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
      // Navigation may have allowed other tab changes while this close was pending.
      index = ids.indexOf(closingID);
      if (index < 0 || shown().length <= 1) return;
-     closedActive = closingID;
+     // Closing another background tab must not repin the sidebar project.
+     if (closingID === tabFor(select.value)) closedActive = closingID;
      ids.splice(index, 1); render(); saveTabs();
      var focus = list.querySelector('[aria-selected="true"]') || list.querySelector('[data-project-tab]') || add;
      focus.focus({preventScroll: true});
@@ -549,16 +607,29 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     }
    });
    list.addEventListener('keydown', function(event) {
-    var tab = event.target.closest('[data-project-tab]');
+    var tab = event.target.closest('[data-project-tab],[data-workspace-tab]');
     if (!tab) return;
     if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
-    var tabs = Array.from(list.querySelectorAll('[data-project-tab]'));
+    var tabs = Array.from(list.querySelectorAll('[role=tab]'));
     var index = tabs.indexOf(tab);
     if (event.key === 'ArrowRight') index = (index + 1) % tabs.length;
     else if (event.key === 'ArrowLeft') index = (index + tabs.length - 1) % tabs.length;
     else if (event.key === 'Home') index = 0;
     else if (event.key === 'End') index = tabs.length - 1;
-    else if (event.key === 'Delete') { event.preventDefault(); var close = tab.parentElement.querySelector('[data-close-project]'); if (close) close.click(); return; }
+    else if (event.key === 'Delete') {
+     event.preventDefault();
+     var close = tab.parentElement.querySelector('[data-close-project],[data-close-workspace-task]');
+     if (tab.classList.contains('workspace-paired-tab')) {
+      var entry = workspaceTabs.snapshot().tabs.find(function(item) { return item.id === tab.dataset.workspaceTab; });
+      if (entry?.focused_task_id) {
+       close = Array.from(tab.parentElement.querySelectorAll('[data-close-workspace-task]')).find(function(button) {
+        return button.dataset.closeWorkspaceTask === entry.focused_task_id;
+       });
+      }
+     }
+     if (close) close.click();
+     return;
+    }
     else return;
     event.preventDefault();
     tabs.forEach(function(item) { item.tabIndex = -1; });
@@ -568,20 +639,32 @@ templ DesktopProjectTabs(projects []models.Project, currentProjectID string) {
     if (event.defaultPrevented || event.isComposing || event.repeat || event.metaKey === event.ctrlKey || !event.shiftKey || event.altKey) return;
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     var target = event.target;
-    var composer = target && (target.id === 'message-input' || target.id === 'task-message-input');
+    var composer = target && (target.id === 'message-input' || target.matches(':is(#task-message-input,[id^=task-message-input--])'));
     if (!composer && target && (target.isContentEditable || target.closest('input, textarea, select, [role="textbox"]'))) return;
     if (document.querySelector('dialog[open], [data-openvibely-picker-open], [data-menu-open]') || (typeof HTMLElement.prototype.showPopover === 'function' && document.querySelector('[popover]:popover-open:not([role="tooltip"])')) || Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]')).some(function(dialog) { return dialog.getClientRects().length > 0; })) return;
-    var tabs = Array.from(list.querySelectorAll('[data-project-tab]'));
+    var tabs = Array.from(list.querySelectorAll('[role=tab]'));
     if (tabs.length < 2 || !list.getClientRects().length) return;
-    var index = tabs.findIndex(function(tab) { return tab.dataset.projectTab === tabFor(select.value); });
+    var index = tabs.findIndex(function(tab) { return tab.getAttribute('aria-selected') === 'true'; });
     if (index < 0) return;
     event.preventDefault();
     index = (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-    switchProject(tabs[index].dataset.projectTab);
+    if (tabs[index].dataset.workspaceTab) workspaceTabs.activate(tabs[index].dataset.workspaceTab); else switchProject(tabs[index].dataset.projectTab);
    });
    window.openVibelyProjectTabsSync = sync;
    window.openVibelyProjectTabsRender = render;
+   // The sidebar can belong to a closed project. Wait for the launch URL
+   // to select a tab before treating the sidebar as a project visit.
+   var sidebarTab = tabFor(select.value);
+   if (!ids.includes(sidebarTab)) closedActive = sidebarTab;
    render();
+   workspaceTabs.restore();
+   if (closedActive) {
+    var restored = workspaceTabs.snapshot();
+    if (restored.tabs.some(tab => tab.id === restored.selected && tab.kind === 'project')) {
+     closedActive = '';
+     sync();
+    }
+   }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', installProjectTabs, {once: true});
   else installProjectTabs();
