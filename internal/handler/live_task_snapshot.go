@@ -279,6 +279,33 @@ func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 	}
 	var component templ.Component
 	switch cmd.Mode {
+	case "goal", "schedule", "chain":
+		if owned {
+			return result, authz.ErrDenied
+		}
+		switch cmd.Mode {
+		case "goal":
+			if h.taskGoalSvc == nil {
+				return result, errors.New("goal service unavailable")
+			}
+			goal, err := h.taskGoalSvc.GetGoal(ctx, task.ID)
+			if err != nil {
+				return result, err
+			}
+			component = pages.TaskGoalPanel(task.ID, goal)
+		case "schedule":
+			schedules, err := h.scheduleRepo.ListByTask(ctx, task.ID)
+			if err != nil {
+				return result, err
+			}
+			component = pages.TaskSchedulePanel(task, schedules)
+		case "chain":
+			agents, err := h.llmConfigRepo.ListBadgeOptions(ctx)
+			if err != nil {
+				return result, err
+			}
+			component = pages.TaskChainPanel(task, agents)
+		}
 	case "prompt":
 		if owned {
 			return result, authz.ErrDenied

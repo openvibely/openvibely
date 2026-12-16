@@ -10,8 +10,10 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/internal/remote"
 	"github.com/openvibely/openvibely/internal/remoteid"
 	"github.com/openvibely/openvibely/internal/service"
+	"github.com/openvibely/openvibely/internal/testutil/teststores"
 	"github.com/stretchr/testify/require"
 )
 
@@ -156,4 +158,47 @@ func testRemoteDirectFollowup(t *testing.T, source string) {
 	require.Contains(t, snapshot["html"], execID)
 	require.Contains(t, snapshot["html"], message)
 	require.Contains(t, snapshot["html"], `id="task-thread-form-primary-action"`)
+}
+
+func TestRemoteOpenTaskPanelChanges(t *testing.T) {
+	ctx := models.WithPrincipal(t.Context(), models.Principal{UserID: models.BootstrapUserID, OrgID: models.DefaultOrgID})
+	b := events.NewBroadcaster()
+	srv, _, owner := fakeRemoteOV(t, "secret", teststores.WithBroadcaster(b))
+	owner.broadcaster = b
+	owner.SetTaskGoalService(service.NewTaskGoalService(owner.remoteExecutor.Stores.TaskGoals, owner.taskRepo, b))
+	project := &models.Project{Name: "Panel project"}
+	require.NoError(t, owner.projectSvc.Create(ctx, project))
+	task := createTask(t, owner, project.ID, "Panel task", func(task *models.Task) { task.Category = models.CategoryBacklog })
+	hub := &remote.Hub{}
+	env := wireTestHandler(t, remote.Wrap(teststores.New(t).Stores, &remote.Router{Hub: hub}), testHandlerOptions{broadcaster: events.NewBroadcaster(), taskGoals: true})
+	env.Handler.SetRemote(hub, nil)
+	hub.OnTask = env.Handler.broadcaster.Publish
+	t.Cleanup(hub.Shutdown)
+	rec := httptest.NewRecorder()
+	env.Echo.ServeHTTP(rec, serversRequest(http.MethodPost, "/servers", url.Values{"name": {"Owner"}, "url": {srv.URL}, "username": {"alice"}, "password": {"secret"}}))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Eventually(t, func() bool { return b.SubscriberCount() > 0 }, 5*time.Second, 20*time.Millisecond)
+	sid := savedServerID(t, env.Handler)
+	taskID, projectID := remoteid.ID(sid, task.ID), remoteid.ID(sid, project.ID)
+	server := httptest.NewServer(env.Echo)
+	t.Cleanup(server.Close)
+	client := dialLive(t, server.URL)
+	client.send(t, liveCommand{Op: "live", ID: "project", ProjectID: projectID, TaskState: true})
+	client.next(t, "project", "subscribed")
+	check := func(event events.TaskEventType, mode, expected string) {
+		t.Helper()
+		frame := client.next(t, "project", string(event)).Data.(map[string]any)
+		require.Equal(t, taskID, frame["task_id"])
+		client.send(t, liveCommand{ID: mode, Op: "task_snapshot", Mode: mode, TaskID: taskID, ProjectID: projectID})
+		require.Contains(t, client.next(t, mode, "done").Data.(map[string]any)["html"], expected)
+	}
+	_, err := owner.taskGoalSvc.SetGoal(ctx, task.ID, "Shared objective", service.GoalOptions{Actor: "user"})
+	require.NoError(t, err)
+	check(events.TaskGoalUpdated, "goal", "Shared objective")
+	_, err = actTaskChain(owner, ctx, taskChainArgs{TaskRef: TaskRef{TaskID: task.ID}, Form: chainForm{Enabled: true, Trigger: "on_completion"}})
+	require.NoError(t, err)
+	check(events.TaskChainChanged, "chain", `data-configured="true"`)
+	schedule := &models.Schedule{TaskID: task.ID, RunAt: time.Now().Add(time.Hour), RepeatType: models.RepeatOnce, RepeatInterval: 1, Enabled: true}
+	require.NoError(t, owner.scheduleRepo.Create(ctx, schedule))
+	check(events.TaskScheduleChanged, "schedule", remoteid.ID(sid, schedule.ID))
 }

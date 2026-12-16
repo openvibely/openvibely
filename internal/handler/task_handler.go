@@ -2993,6 +2993,10 @@ var actTaskChain = defineAction("task.chain", ownTaskRef[taskChainArgs], func(h 
 		return nil, err
 	}
 
+	if h.broadcaster != nil {
+		h.broadcaster.Publish(events.TaskEvent{Type: events.TaskChainChanged, ProjectID: task.ProjectID, TaskID: task.ID})
+	}
+
 	// Keep a blocked child visible on the board while the chain is enabled.
 	if enabled {
 		existing, _ := h.taskRepo.FindBlockedChildByParent(ctx, taskID)
