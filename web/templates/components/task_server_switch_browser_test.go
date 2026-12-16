@@ -207,7 +207,11 @@ func TestBrowserFunctional_TaskServerMoveOtherWindow(t *testing.T) {
 				t.Fatal(err)
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script>window.fetch=async()=>new Response('<select data-project-catalog-servers></select>');</script><div id="messages"></div>`+content.String())
+				if r.URL.Path == "/task-checklist.js" {
+					http.ServeFile(w, r, "../../assets/task-checklist.js")
+					return
+				}
+				fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script src="/task-checklist.js"></script><script>window.fetch=async()=>new Response('<select data-project-catalog-servers></select>');</script><div id="messages"></div>`+content.String())
 				fmt.Fprintf(w, `<script>
 (async()=>{try{
  const root=document.querySelector('[data-task-server-switch]'),input=root.closest('form').querySelector('textarea');
@@ -279,10 +283,17 @@ func TestBrowserFunctional_TaskServerMoveOtherWindow(t *testing.T) {
  }
  if(root._followingMove||warnings.length!==1)throw Error('move recovery left lock or warning');
  navigations=0;pending='/tasks/another';
+ const list=document.querySelector('ov-task-checklist');
+ window.ovTaskChecklist.receive(root.dataset.taskId,{revision:1,mutation:'initial',items:[{id:'login',title:'Login',content:'Fix login',file_group:'files',attachments:['login.png']}]});
+ list.querySelector('.ov-list-toggle').click();
+ if(!list.store.selected)throw Error('missing initial selection');
  // History can change just before the outgoing composer is removed.
  emit();const swapped=settle();composer.remove();await swapped;
  if(navigations)throw Error('move displaced a successful navigation');
  document.body.append(composer);
+ const next={message:'Unrelated',parameters:{}};
+ window.ovTaskChecklist.capture(composer,next);
+ if(list.store.selected||next.checklist||next.parameters.checklist_group||next.message!=='Unrelated')throw Error('navigation retained a retired selection');
  pending='/tasks/another';emit();emit();
  if(navigations)throw Error('move interrupted pending navigation');
  pending='/tasks/newer';document.dispatchEvent(new Event('openvibely-navigation-selection'));
