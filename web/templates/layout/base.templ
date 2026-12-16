@@ -6664,7 +6664,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								retry.addEventListener('click', function() {
 									if (!isCurrent(state) || state.loading) return;
 									var failedPage = state.failedPage === null ? state.nextPage : state.failedPage;
-									requestPage(state, failedPage, state.failedReplace);
+									requestPage(state, failedPage, state.failedReplace, state.failedRefreshWindow);
 								});
 							}
 						}
@@ -7024,7 +7024,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								sortLoadedCardsByName(state);
 								return incomingCards.length;						}
 
-						function requestPage(state, page, replace) {
+						function requestPage(state, page, replace, refreshWindow) {
 							if (!isCurrent(state) || state.loading) return;
 							if (!replace && (!state.hasMore || page !== state.nextPage || state.requestedPages[page])) return;
 							state.requestedPages[page] = true;
@@ -7048,6 +7048,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								delete state.requestedPages[page];
 								state.failedPage = page;
 								state.failedReplace = replace;
+								state.failedRefreshWindow = refreshWindow;
 									state.hasMore = true;
 									setStatus(state, 'error');
 									disconnectTrigger(state);
@@ -7071,6 +7072,11 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								credentials: 'same-origin',
 								headers: {'HX-Request': 'true', 'Accept': 'text/html'}
 							};
+							if (refreshWindow) {
+								url.searchParams.set('card_window', '1');
+								url.searchParams.set('page_size', String(Math.max(state.pageSize, cardsFor(state.list, state.root).length)));
+								options.headers['X-OpenVibely-Live-Refresh'] = refreshWindow;
+							}
 							if (controller) options.signal = controller.signal;
 							window.fetch(url.toString(), options).then(function(response) {
 								if (!response.ok) throw new Error('paged card request failed');
@@ -7093,7 +7099,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 									}
 									if (typeof window.refreshCardSearches === 'function') window.refreshCardSearches(state.root);
 									if (typeof state.root._openVibelyInstallSelectionCards === 'function') state.root._openVibelyInstallSelectionCards();
-									state.nextPage = page + 1;
+									state.nextPage = refreshWindow ? Math.max(1, Math.ceil(received / state.pageSize)) : page + 1;
 									state.nextOffset = replace ? received : state.nextOffset + received;
  state.cursor = payload.cursor;
 									state.hasMore = payload.header === null ? received >= state.pageSize : payload.header === 'true';
@@ -7116,6 +7122,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 								delete state.requestedPages[page];
 								state.failedPage = page;
 								state.failedReplace = replace;
+								state.failedRefreshWindow = refreshWindow;
 									state.hasMore = true;
 									setStatus(state, 'error');
 									disconnectTrigger(state);
@@ -7165,6 +7172,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							state.generation++;
 							if (state.controller) state.controller.abort();
 							if (state.searchTimer) clearTimeout(state.searchTimer);
+							clearTimeout(state.liveTimer);
 							disconnectTrigger(state);
 							state.loading = false;
 						}
@@ -7225,6 +7233,22 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 							}
 						}
 
+						// Coalesce live changes and replace only cards, keeping the open editor intact.
+						window.refreshLiveAgents = function() {
+							var root = document.getElementById('agents-container');
+							var state = root?._openVibelyCardPaginationState;
+							if (!state) return;
+							clearTimeout(state.liveTimer);
+							state.liveTimer = setTimeout(function() {
+								if (!isCurrent(state)) return;
+								state.replaceSnapshot = captureReplacementState(state);
+								state.generation++;
+								if (state.controller) state.controller.abort();
+								state.loading = false;
+								state.requestedPages = Object.create(null);
+								requestPage(state, 0, true, 'agents');
+							}, 100);
+						};
 						window.refreshCardPagination = function(scope) {
 							initRoots(scope || document, false);
 						};

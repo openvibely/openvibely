@@ -954,6 +954,13 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			if !ok {
 				return
 			}
+			if ev.Type == events.AgentsChanged && ev.ProjectID == "" {
+				// Global agents belong to this instance. Don't relay them to peers.
+				if !cmd.LocalOnly && !send(liveFrame{Event: string(ev.Type), Data: struct{}{}}) {
+					return
+				}
+				continue
+			}
 			if cmd.LocalOnly && ev.RemoteUserID != "" {
 				continue
 			}

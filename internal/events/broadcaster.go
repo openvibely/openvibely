@@ -14,6 +14,7 @@ type TaskEventType string
 const (
 	ComputerStatusChanged         TaskEventType = "computer_status_changed"
 	AccountUsageUpdated           TaskEventType = "account_usage_updated"
+	AgentsChanged                 TaskEventType = "agents_changed"
 	PluginPagesChanged            TaskEventType = "plugin_pages_changed"
 	SkillDependencyApproval       TaskEventType = "skill_dependency_approval"
 	SkillDependencyProgress       TaskEventType = "skill_dependency_progress"
@@ -202,4 +203,14 @@ func (b *Broadcaster) SubscribeAccountUsage() (Subscriber, error) {
 	return b.core.subscribeFiltered("", func(event TaskEvent) bool {
 		return event.Type == AccountUsageUpdated && event.ProjectID == ""
 	})
+}
+
+// PublishGlobalAgentsChanged invalidates server-local agent lists in every
+// project. Never include agent details in this cross-project notification.
+func (b *Broadcaster) PublishGlobalAgentsChanged() {
+	b.core.mu.RLock()
+	defer b.core.mu.RUnlock()
+	for _, subscribers := range b.core.scopedSnapshots {
+		b.core.deliverLocked(subscribers, TaskEvent{Type: AgentsChanged})
+	}
 }

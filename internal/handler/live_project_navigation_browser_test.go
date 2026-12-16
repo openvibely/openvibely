@@ -736,3 +736,47 @@ func TestLiveWebSocketBrowserReviewComments(t *testing.T) {
 });</script>`
 	runLiveProjectBrowser(t, chrome, app, path, task.ProjectID, runner)
 }
+
+func TestLiveWebSocketBrowserAgentChanges(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	t.Setenv("HOME", t.TempDir())
+	b := events.NewBroadcaster()
+	s := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, s.Stores, testHandlerOptions{broadcaster: b})
+	env.Handler.SetAgentRepo(s.Agents)
+	runner := `<script>window.addEventListener('load',async()=>{
+ let result='pass';
+ const wait=async (label, predicate)=>{
+   for(let i=0;i<120;i++) { if(predicate())return; await new Promise(r=>setTimeout(r,50)); }
+   throw Error('timeout waiting for '+label);
+ };
+ const card=()=>document.querySelector('#agents-card-list [data-agent-name="LiveAmber"][data-agent-description]');
+ // Submit without applying the response, as if another browser made the change.
+ const mutate=async(method,path,description)=>{
+   const body=new URLSearchParams({name:'LiveAmber',description,model:'inherit',system_prompt:'Test',tools_json:'["Read"]',plugins_json:'[]',skills_json:'[]',mcp_servers_json:'[]'});
+   const response=await fetch('/agents'+path+'?project_id=default',{method,headers:{'HX-Request':'true'},body});
+   if(!response.ok)throw Error(method+' '+response.status+' '+(await response.text()).slice(0,180));
+ };
+ try{
+   await wait('live connection',()=>window._sidebarSSE?.taskQueue);
+   const modal=document.getElementById('agent_modal'), draft=document.getElementById('agent_description');
+   modal.showModal(); draft.value='Unsaved edit';
+   await mutate('POST','','Initial');
+   await wait('creation',()=>card()?.dataset.agentDescription==='Initial');
+   const path='/'+card().dataset.agentId;
+   await mutate('PUT',path,'Updated');
+   await wait('edit',()=>card()?.dataset.agentDescription==='Updated');
+   await mutate('DELETE',path,'');
+   await wait('deletion',()=>!card());
+   if(!modal.open||!draft.isConnected||draft.value!=='Unsaved edit')throw Error('lost agent draft');
+ }catch(e){result=String(e)}
+ await fetch('/browser-result',{method:'POST',body:result});
+});</script>`
+	runLiveProjectBrowser(t, chrome, env.Echo, "/agents", "default", runner)
+}
