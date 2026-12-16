@@ -30,15 +30,32 @@ func TestPageQueuedMessageLiveCancellationBrowser(t *testing.T) {
  if(document.readyState==='loading')await new Promise(r=>document.addEventListener('DOMContentLoaded',r,{once:true}));
  document.querySelector('[data-page-chat-toggle]').click();
  const form=document.getElementById('task-thread-form');
+ let queuedEvent;
+ document.body.addEventListener('htmx:beforeOnLoad',function beforeResponse(e){
+  const template=document.createElement('template');template.innerHTML=e.detail.xhr.responseText;
+  const incoming=template.content.querySelector('.queued-input-row');if(!incoming)return;
+  document.body.removeEventListener('htmx:beforeOnLoad',beforeResponse);
+  queuedEvent={type:'task_thread_input_queued',task_id:incoming.dataset.taskId,pending_input_id:incoming.dataset.threadInputId,message:'queued follow-up'};
+  window.dispatchEvent(new CustomEvent('sse-task-event',{detail:queuedEvent}));
+  window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{...queuedEvent,type:'task_thread_input_edited',message:'edited before response'}}));
+ });
  await htmx.ajax('POST',form.getAttribute('hx-post'),{target:'#task-thread-messages',swap:'beforeend',values:{message:'queued follow-up'}});
  await wait(()=>document.querySelector('.queued-input-row'),'queued row missing');
  const row=document.querySelector('.queued-input-row');const id=row.dataset.threadInputId;const task=document.getElementById('task-thread-view').dataset.taskId;
+ if(!queuedEvent || document.querySelectorAll('.queued-input-row').length!==1 || !row.textContent.includes('edited before response'))throw Error('Delayed HTTP response duplicated or replaced the edited queue row');
+ window.dispatchEvent(new CustomEvent('sse-task-event',{detail:queuedEvent}));
+ if(document.querySelectorAll('.queued-input-row').length!==1)throw Error('Duplicate live queue row');
  const cancelled=await fetch('/thread-inputs/'+id+'/cancel',{method:'POST'});
  if(!cancelled.ok)throw Error('Cancellation request failed: '+cancelled.status);
  window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_thread_input_cancelled',task_id:task,pending_input_id:id}}));
  // The shared listener must remove the row immediately, without polling.
 
  if(document.getElementById('thread-input-'+id))throw Error('Cancelled queued row still visible; data-task-id='+JSON.stringify(row.dataset.taskId));
+ await htmx.ajax('POST',form.getAttribute('hx-post'),{target:'#task-thread-messages',swap:'beforeend',values:{message:'HTTP first'}});
+ const next=document.querySelector('.queued-input-row');
+ if(!next || !next.textContent.includes('HTTP first'))throw Error('HTTP queue row missing');
+ window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{...queuedEvent,pending_input_id:next.dataset.threadInputId,message:'HTTP first'}}));
+ if(document.querySelectorAll('.queued-input-row').length!==1)throw Error('Late WebSocket event duplicated queue row');
  await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)});}
 })();</script>`

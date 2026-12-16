@@ -29,6 +29,7 @@ var ErrActiveLaneLifecycleRouted = errors.New("task activation was routed to its
 var ErrTaskCancellationSuperseded = errors.New("task cancellation was superseded by a newer run")
 
 type TaskService struct {
+	taskInputQueuedHook               func(models.ThreadInput)
 	reserveBulkDeletion               func(string) (func(), bool)
 	videoThumbnails                   filecontent.VideoThumbnails
 	computerSvc                       *ProjectComputerService
@@ -143,6 +144,16 @@ func (s *TaskService) submitActivatedTask(ctx context.Context, task models.Task,
 		return errors.New("worker service unavailable")
 	}
 	return s.workerSvc.SubmitAs(ctx, task)
+}
+
+func (s *TaskService) SetTaskInputQueuedHook(hook func(models.ThreadInput)) {
+	s.taskInputQueuedHook = hook
+}
+
+func (s *TaskService) notifyTaskInputQueued(input models.ThreadInput) {
+	if s != nil && s.taskInputQueuedHook != nil {
+		s.taskInputQueuedHook(input)
+	}
 }
 
 func (s *TaskService) SetQueuedTaskThreadFollowupHook(hook func(context.Context, string) (bool, error)) {
