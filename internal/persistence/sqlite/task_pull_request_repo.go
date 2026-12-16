@@ -96,13 +96,36 @@ func (r *TaskPullRequestRepo) Upsert(ctx context.Context, pr *models.TaskPullReq
 	if err != nil {
 		return err
 	}
+	r.publishChange(ctx, pr.TaskID)
+	return nil
+}
+
+// UpdateRemoteState preserves publication data even if a push finished during the GitHub lookup.
+func (r *TaskPullRequestRepo) UpdateRemoteState(ctx context.Context, taskID string, number int, previousURL, state, url string) error {
+	result, err := execBoundSQLite(ctx, r.db, `UPDATE task_pull_requests
+		 SET pr_state = ?, pr_url = ?, updated_at = datetime('now')
+		 WHERE task_id = ? AND pr_number = ? AND pr_url = ?`, state, url, taskID, number, previousURL)
+	if err != nil {
+		return fmt.Errorf("refreshing task pull request: %w", err)
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if updated == 0 {
+		return fmt.Errorf("linked pull request changed during refresh for task %s", taskID)
+	}
+	r.publishChange(ctx, taskID)
+	return nil
+}
+
+func (r *TaskPullRequestRepo) publishChange(ctx context.Context, taskID string) {
 	if r.broadcaster != nil {
-		event := events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: pr.TaskID, PullRequestChanged: true}
-		if err := r.db.QueryRowContext(ctx, `SELECT project_id, title, status, category FROM tasks WHERE id = ?`, pr.TaskID).Scan(&event.ProjectID, &event.TaskName, &event.Status, &event.Category); err == nil {
+		event := events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: taskID, PullRequestChanged: true}
+		if err := r.db.QueryRowContext(ctx, `SELECT project_id, title, status, category FROM tasks WHERE id = ?`, taskID).Scan(&event.ProjectID, &event.TaskName, &event.Status, &event.Category); err == nil {
 			r.broadcaster.Publish(event)
 		}
 	}
-	return nil
 }
 
 func (r *TaskPullRequestRepo) SetNeedsRepublish(ctx context.Context, taskID string, needsRepublish bool) error {

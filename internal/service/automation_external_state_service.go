@@ -88,6 +88,7 @@ func (s *AutomationExternalStateService) refreshAfterValidation(ctx context.Cont
 			if live == nil || live.Number != pull.PRNumber {
 				return models.AutomationExternalState{}, fmt.Errorf("GitHub pull request %d was not returned", pull.PRNumber)
 			}
+			previousURL := pull.PRURL
 			pull.PRState = strings.ToLower(strings.TrimSpace(live.State))
 			if live.Merged {
 				pull.PRState = "merged"
@@ -95,7 +96,7 @@ func (s *AutomationExternalStateService) refreshAfterValidation(ctx context.Cont
 			if strings.TrimSpace(live.URL) != "" {
 				pull.PRURL = strings.TrimSpace(live.URL)
 			}
-			if err := s.pulls.Upsert(ctx, pull); err != nil {
+			if err := s.pulls.UpdateRemoteState(ctx, pull.TaskID, pull.PRNumber, previousURL, pull.PRState, pull.PRURL); err != nil {
 				return models.AutomationExternalState{}, err
 			}
 		}

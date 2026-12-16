@@ -157,3 +157,27 @@ func TestTaskPullRequestStateProjectionAndRefresh(t *testing.T) {
 		check(strings.EqualFold(state, "open"))
 	}
 }
+
+func TestTaskPullRequestRepoUpdateRemoteStateRejectsReplacedLink(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	repo := NewTaskPullRequestRepo(db)
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, `INSERT INTO projects (id, name, repo_path) VALUES ('project', 'Project', '/tmp/repo')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO tasks (id, project_id, title, category, status) VALUES ('task', 'project', 'Task', 'active', 'pending')`); err != nil {
+		t.Fatal(err)
+	}
+	oldURL := "https://github.com/old/repo/pull/7"
+	current := &models.TaskPullRequest{TaskID: "task", PRNumber: 7, PRURL: "https://github.com/new/repo/pull/7", PRState: "open"}
+	if err := repo.Upsert(ctx, current); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpdateRemoteState(ctx, current.TaskID, 7, oldURL, "closed", oldURL); err == nil {
+		t.Fatal("accepted a refresh for a different repository")
+	}
+	got, err := repo.GetByTaskID(ctx, current.TaskID)
+	if err != nil || got == nil || got.PRURL != current.PRURL || got.PRState != "open" {
+		t.Fatalf("replacement link after stale refresh: %+v, err=%v", got, err)
+	}
+}

@@ -45,6 +45,8 @@ func TestAutomationReusedUpstreamPRTracksActualRepository(t *testing.T) {
 			})
 			require.NoError(t, err)
 			record := &models.TaskPullRequest{TaskID: task.ID, PRNumber: 7, PRURL: "https://github.com/upstream/original/pull/7", PRState: "open", HeadRepoURL: f.project.RepoURL, BaseBranch: "main"}
+			record.PublishedHeadSHA, record.PublishedLocalHeadSHA = "remote", "local"
+			record.PendingHeadSHA, record.PendingLocalHeadSHA = "next-remote", "next-local"
 			require.NoError(t, f.stores.TaskPullRequests.Upsert(ctx, record))
 			fork, err := ParseGitHubRepoURL(f.project.RepoURL)
 			require.NoError(t, err)
@@ -77,6 +79,14 @@ func TestAutomationReusedUpstreamPRTracksActualRepository(t *testing.T) {
 			_, err = NewAutomationExternalStateService(f.repo, f.stores.TaskPullRequests, f.stores.Projects, provider).Refresh(ctx, f.project.ID, f.definition.Automation.ID, now)
 			require.NoError(t, err)
 			require.Equal(t, "upstream/original", provider.requestedRepo)
+			refreshed, err := f.stores.TaskPullRequests.GetByTaskID(ctx, task.ID)
+			require.NoError(t, err)
+			require.NotNil(t, refreshed)
+			require.Equal(t, "merged", refreshed.PRState)
+			require.Equal(t, record.PublishedHeadSHA, refreshed.PublishedHeadSHA)
+			require.Equal(t, record.PublishedLocalHeadSHA, refreshed.PublishedLocalHeadSHA)
+			require.Equal(t, record.PendingHeadSHA, refreshed.PendingHeadSHA)
+			require.Equal(t, record.PendingLocalHeadSHA, refreshed.PendingLocalHeadSHA)
 			completed, err := f.stores.Fixtures.CountMatchingWorkItems(ctx, storefixture.WorkItemMatch{AutomationID: f.definition.Automation.ID, Status: "completed"})
 			require.NoError(t, err)
 			require.Equal(t, 1, completed, "upstream merge must advance the waiting workflow")

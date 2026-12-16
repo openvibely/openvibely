@@ -658,6 +658,7 @@ var paramNames = map[string]map[string][]string{
 		"GetByTaskID":         {"taskID"},
 		"ListOpenByProjectID": {"projectID"},
 		"SetNeedsRepublish":   {"taskID", "needsRepublish"},
+		"UpdateRemoteState":   {"taskID", "number", "previousURL", "state", "url"},
 		"Upsert":              {"pr"},
 	},
 	"Tasks": {
@@ -4889,6 +4890,13 @@ func (s *TaskPullRequestStore) SetNeedsRepublish(ctx context.Context, a1 string,
 		return
 	}
 	return s.local.SetNeedsRepublish(ctx, a1, a2)
+}
+
+func (s *TaskPullRequestStore) UpdateRemoteState(ctx context.Context, a1 string, a2 int, a3 string, a4 string, a5 string) (r0 error) {
+	if s.r.Remote(ctx, "TaskPullRequests", "UpdateRemoteState", []any{a1, a2, a3, a4, a5}, func() []any { r0 = s.local.UpdateRemoteState(ctx, a1, a2, a3, a4, a5); return []any{r0} }, &r0) {
+		return
+	}
+	return s.local.UpdateRemoteState(ctx, a1, a2, a3, a4, a5)
 }
 
 func (s *TaskPullRequestStore) Upsert(ctx context.Context, a1 *models.TaskPullRequest) (r0 error) {

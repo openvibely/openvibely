@@ -626,6 +626,7 @@ type TaskPullRequestStore interface {
 	GetByTaskID(ctx context.Context, taskID string) (*models.TaskPullRequest, error)
 	ListOpenByProjectID(ctx context.Context, projectID string) ([]models.TaskPullRequest, error)
 	SetNeedsRepublish(ctx context.Context, taskID string, needsRepublish bool) error
+	UpdateRemoteState(ctx context.Context, taskID string, number int, previousURL, state, url string) error
 	Upsert(ctx context.Context, pr *models.TaskPullRequest) error
 }
 
