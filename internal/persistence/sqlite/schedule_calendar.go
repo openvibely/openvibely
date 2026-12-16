@@ -78,6 +78,17 @@ func (r *ScheduleRepo) ApplyCalendarAction(ctx context.Context, projectID string
 		}
 		return err
 	})
+	if err == nil && r.broadcaster != nil {
+		// Only pause/resume changes the enabled state shown in task details.
+		for _, id := range inverse.ScheduleIDs {
+			r.notifySchedule(ctx, id)
+		}
+		for _, group := range inverse.ProjectActions {
+			for _, id := range group.ScheduleIDs {
+				r.notifySchedule(ctx, id)
+			}
+		}
+	}
 	return inverse, err
 }
 

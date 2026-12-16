@@ -599,3 +599,76 @@ func TestLiveWebSocketBrowserInspectorRemoteEdits(t *testing.T) {
 });</script>`
 	runLiveProjectBrowser(t, chrome, env.Echo, path, task.ProjectID, runner)
 }
+
+func TestLiveWebSocketBrowserTaskPanels(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	b := events.NewBroadcaster()
+	stores := teststores.New(t, teststores.WithBroadcaster(b))
+	env := wireTestHandler(t, stores.Stores, testHandlerOptions{broadcaster: b, taskGoals: true})
+	task := createTask(t, env.Handler, "default", "Live task panels", func(tk *models.Task) { tk.Category = models.CategoryBacklog })
+	app := env.Echo
+	path := "/tasks/" + task.ID
+	query := "?project_id=default&from=task-panel"
+	// Simulate the other computer. Only return the status to the viewing browser.
+	app.POST("/other/:action", func(c echo.Context) error {
+		var rec *httptest.ResponseRecorder
+		switch c.Param("action") {
+		case "goal":
+			rec = htmxPost(app, path+"/goal"+query, url.Values{"goal": {"Verify all tests"}})
+		case "pause", "clear":
+			rec = htmxPost(app, path+"/goal/"+c.Param("action")+query, nil)
+		case "chain", "disable":
+			rec = htmxPut(app, path+"/chain"+query, url.Values{"chain_enabled": {fmt.Sprint(c.Param("action") == "chain")}, "chain_trigger": {"on_completion"}, "chain_child_category": {"backlog"}})
+		case "schedule":
+			rec = htmxPost(app, path+"/schedule"+query, url.Values{"run_at": {futureScheduleFormTime().Format("2006-01-02T15:04")}, "repeat_type": {"weekly"}, "repeat_interval": {"1"}})
+		case "toggle", "delete":
+			rows, err := env.ScheduleRepo.ListByTask(c.Request().Context(), task.ID)
+			if err != nil || len(rows) != 1 {
+				return c.NoContent(500)
+			}
+			endpoint := "/schedules/" + rows[0].ID
+			if c.Param("action") == "toggle" {
+				rec = htmxPost(app, endpoint+"/toggle"+query, nil)
+			} else {
+				rec = htmxDelete(app, endpoint+query)
+			}
+		default:
+			return c.NoContent(404)
+		}
+		return c.NoContent(rec.Code)
+	})
+	runner := `<script>window.addEventListener('load',async()=>{
+ const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
+ const edit=async action=>{if(!(await fetch('/other/'+action,{method:'POST'})).ok)throw Error('failed '+action)};
+ const find=s=>document.querySelector(s), goal=()=>find('#task-goal-panel button'),chain=()=>find('[data-chain-toggle]'),schedule=()=>find('#task-schedule-panel [aria-label="Schedule enabled"]');
+ let result='pass';
+ try {
+  await wait(()=>window._sidebarSSE?.taskQueue);
+  await edit('goal'); await wait(()=>goal().dataset.value==='Verify all tests');
+  goal().click();const dialog=find('#task-detail-text-editor'),text=dialog.querySelector('textarea');text.value='draft';
+  await edit('pause');await wait(()=>goal().dataset.goalStatus==='paused');
+  if(!dialog.open||text.value!=='draft')throw Error('lost draft');dialog.close();
+  await edit('clear');await wait(()=>goal().dataset.value==='');
+  await edit('chain');await wait(()=>chain().checked);
+  find('[data-chain-card] [data-chain-open]').click();const editor=find('#task-chain-editor');
+  if(!editor.open)throw Error('inactive follow-up editor');
+  await edit('disable');await edit('schedule');await wait(()=>schedule()?.checked);
+  if(!editor.open||!editor.isConnected)throw Error('lost follow-up editor');editor.close();
+  await wait(()=>!chain().checked);
+  // Simulate stale controls left by a disconnect, with no new change event.
+  goal().dataset.value='outdated';chain().checked=true;schedule().checked=false;
+  window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));
+  await wait(()=>goal().dataset.value===''&&!chain().checked&&schedule()?.checked);
+  await edit('toggle');await wait(()=>schedule()?.checked===false);
+  await edit('delete');await wait(()=>!schedule()&&find('#task-schedule-panel [data-schedule-empty]'));
+ }catch(e){result=String(e)}
+ await fetch('/browser-result',{method:'POST',body:result});
+});</script>`
+	runLiveProjectBrowser(t, chrome, app, path, task.ProjectID, runner)
+}

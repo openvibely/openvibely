@@ -7,12 +7,35 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 type ScheduleRepo struct {
-	db *sql.DB
+	db          *sql.DB
+	broadcaster *events.Broadcaster
+}
+
+// Notify after commit so subscribers can immediately read the new schedule.
+func (r *ScheduleRepo) notifyTask(ctx context.Context, taskID string) {
+	if r.broadcaster == nil || taskID == "" {
+		return
+	}
+	var project string
+	if err := r.db.QueryRowContext(context.WithoutCancel(ctx), `SELECT project_id FROM tasks WHERE id=? AND category NOT IN ('chat','page_chat')`, taskID).Scan(&project); err == nil {
+		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskScheduleChanged, ProjectID: project, TaskID: taskID})
+	}
+}
+
+func (r *ScheduleRepo) notifySchedule(ctx context.Context, id string) {
+	if r.broadcaster == nil {
+		return
+	}
+	var project, taskID string
+	if err := r.db.QueryRowContext(context.WithoutCancel(ctx), `SELECT t.project_id,t.id FROM tasks t JOIN schedules s ON s.task_id=t.id WHERE s.id=? AND t.category NOT IN ('chat','page_chat')`, id).Scan(&project, &taskID); err == nil {
+		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskScheduleChanged, ProjectID: project, TaskID: taskID})
+	}
 }
 
 const (
@@ -223,7 +246,7 @@ func (r *ScheduleRepo) Create(ctx context.Context, s *models.Schedule) error {
 		t := s.RunAt
 		s.NextRun = &t
 	}
-	return withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
+	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
 		if err := authorizeSlackTaskMutation(ctx, exec, s.TaskID); err != nil {
 			return err
 		}
@@ -261,6 +284,10 @@ func (r *ScheduleRepo) Create(ctx context.Context, s *models.Schedule) error {
 		}
 		return nil
 	})
+	if err == nil {
+		r.notifyTask(ctx, s.TaskID)
+	}
+	return err
 }
 
 func (r *ScheduleRepo) Update(ctx context.Context, s *models.Schedule) error {
@@ -277,6 +304,7 @@ func (r *ScheduleRepo) Update(ctx context.Context, s *models.Schedule) error {
 	if err != nil {
 		return fmt.Errorf("updating schedule: %w", err)
 	}
+	r.notifySchedule(ctx, s.ID)
 	return nil
 }
 
@@ -288,7 +316,8 @@ func (r *ScheduleRepo) UpdateBatchForProject(ctx context.Context, projectID stri
 	if len(scheduleIDs) == 0 {
 		return nil
 	}
-	return withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
+	changed := map[string]bool{}
+	err := withImmediateTx(ctx, r.db, func(exec sqlExecutor) error {
 		for _, scheduleID := range scheduleIDs {
 			var schedule models.Schedule
 			err := scanSchedule(exec.QueryRowContext(ctx,
@@ -302,6 +331,7 @@ func (r *ScheduleRepo) UpdateBatchForProject(ctx context.Context, projectID stri
 			if err != nil {
 				return fmt.Errorf("loading schedule %s in batch: %w", scheduleID, err)
 			}
+			changed[schedule.TaskID] = true
 			if err := move(&schedule); err != nil {
 				return fmt.Errorf("moving schedule %s in batch: %w", scheduleID, err)
 			}
@@ -325,13 +355,19 @@ func (r *ScheduleRepo) UpdateBatchForProject(ctx context.Context, projectID stri
 		}
 		return nil
 	})
+	if err == nil {
+		for id := range changed {
+			r.notifyTask(ctx, id)
+		}
+	}
+	return err
 }
 
 // UpdateForTask updates timing and schedule-owned policy only while the row is
 // still owned by the supplied task. It deliberately leaves enabled unchanged:
 // stale timing snapshots must not restore a pause that won the race.
 func (r *ScheduleRepo) UpdateForTask(ctx context.Context, s *models.Schedule, taskID string) error {
-	return r.withScheduleAction(ctx, s.ID, taskID, "slack.schedule_updated", func(exec sqlExecutor) error {
+	err := r.withScheduleAction(ctx, s.ID, taskID, "slack.schedule_updated", func(exec sqlExecutor) error {
 		if err := models.ValidateScheduleRepeatInterval(s.RepeatInterval); err != nil {
 			return fmt.Errorf("updating schedule: %w", err)
 		}
@@ -354,10 +390,14 @@ func (r *ScheduleRepo) UpdateForTask(ctx context.Context, s *models.Schedule, ta
 		}
 		return nil
 	})
+	if err == nil {
+		r.notifyTask(ctx, taskID)
+	}
+	return err
 }
 
 func (r *ScheduleRepo) UpdateClearContextOnStart(ctx context.Context, id, taskID string, clearContextOnStart bool) error {
-	return r.withScheduleAction(ctx, id, taskID, "slack.schedule_updated", func(exec sqlExecutor) error {
+	err := r.withScheduleAction(ctx, id, taskID, "slack.schedule_updated", func(exec sqlExecutor) error {
 		_, err := exec.ExecContext(ctx,
 			`UPDATE schedules SET clear_context_on_start = ?, updated_at = datetime('now') WHERE id = ? AND task_id = ?`,
 			clearContextOnStart, id, taskID)
@@ -366,6 +406,10 @@ func (r *ScheduleRepo) UpdateClearContextOnStart(ctx context.Context, id, taskID
 		}
 		return nil
 	})
+	if err == nil {
+		r.notifyTask(ctx, taskID)
+	}
+	return err
 }
 
 func (r *ScheduleRepo) MarkRan(ctx context.Context, id string, lastRun time.Time, nextRun *time.Time) error {
@@ -409,17 +453,28 @@ func (r *ScheduleRepo) UpdateNextRunIfCurrent(ctx context.Context, id, taskID st
 	if err != nil {
 		return false, fmt.Errorf("checking schedule next-run update: %w", err)
 	}
+	if rowsAffected > 0 {
+		r.notifyTask(ctx, taskID)
+	}
 	return rowsAffected > 0, nil
 }
 
 func (r *ScheduleRepo) Delete(ctx context.Context, id string) error {
-	return r.withScheduleAction(ctx, id, "", "slack.schedule_deleted", func(exec sqlExecutor) error {
-		_, err := exec.ExecContext(ctx, `DELETE FROM schedules WHERE id = ?`, id)
+	var taskID string
+	err := r.withScheduleAction(ctx, id, "", "slack.schedule_deleted", func(exec sqlExecutor) error {
+		err := exec.QueryRowContext(ctx, `DELETE FROM schedules WHERE id = ? RETURNING task_id`, id).Scan(&taskID)
+		if err == sql.ErrNoRows {
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("deleting schedule: %w", err)
 		}
 		return nil
 	})
+	if err == nil {
+		r.notifyTask(ctx, taskID)
+	}
+	return err
 }
 
 func (r *ScheduleRepo) ToggleEnabled(ctx context.Context, id string, enabled bool) error {
@@ -429,6 +484,7 @@ func (r *ScheduleRepo) ToggleEnabled(ctx context.Context, id string, enabled boo
 	if err != nil {
 		return fmt.Errorf("toggling schedule: %w", err)
 	}
+	r.notifySchedule(ctx, id)
 	return nil
 }
 
@@ -456,6 +512,7 @@ func (r *ScheduleRepo) SetEnabledForTask(ctx context.Context, id, taskID string,
 	if err != nil {
 		return nil, fmt.Errorf("setting schedule enabled: %w", err)
 	}
+	r.notifyTask(ctx, taskID)
 	return &s, nil
 }
 
@@ -478,6 +535,7 @@ func (r *ScheduleRepo) ToggleEnabledForTask(ctx context.Context, id, taskID stri
 	if err != nil {
 		return nil, fmt.Errorf("toggling schedule enabled: %w", err)
 	}
+	r.notifyTask(ctx, taskID)
 	return &s, nil
 }
 

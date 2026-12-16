@@ -42,6 +42,8 @@ func NewStores(db *sql.DB, broadcaster *events.Broadcaster) persistence.Stores {
 	tasks.SetExecutionRepo(executions)
 	pullRequests := NewTaskPullRequestRepo(db)
 	pullRequests.SetBroadcaster(broadcaster)
+	schedules := NewScheduleRepo(db)
+	schedules.broadcaster = broadcaster
 	alerts := NewAlertRepo(db)
 	alerts.SetAutomationRepo(automations)
 	return persistence.Stores{
@@ -73,7 +75,7 @@ func NewStores(db *sql.DB, broadcaster *events.Broadcaster) persistence.Stores {
 		OpenAIAsyncToolCalls: NewOpenAIAsyncToolCallRepo(db),
 		Projects:             NewProjectRepo(db),
 		ReviewComments:       NewReviewCommentRepo(db),
-		Schedules:            NewScheduleRepo(db),
+		Schedules:            schedules,
 		Settings:             &persistence.UserSettings{SettingsStore: NewSettingsRepo(db), Organizations: NewOrganizationRepo(db)},
 		SkillAnalytics:       NewSkillAnalyticsRepo(db),
 		SlackAuth:            NewSlackAuthRepo(db),

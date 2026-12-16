@@ -576,9 +576,44 @@ templ TaskWorkspaceScript() {
         }
         on(window, 'live-task-state', event => applyLiveTask(event.detail.tasks[taskID], event.detail.merges));
         applyLiveTask(window.openVibelyTasks?.tasks.get(taskID));
+        // Fetch only the changed panel. Keep its editor mounted until the user
+        // closes it, then read the latest state, including any intervening edits.
+        var dirtyPanels = new Set(), readingPanels = new Set();
+        function refreshPanel(name) {
+            if (!taskID || signal.aborted || !root.isConnected || !window.openVibelyLive?.taskSnapshot) return;
+            dirtyPanels.add(name);
+            if (readingPanels.has(name)) return;
+            var target = root.querySelector('#task-' + name + '-panel');
+            if (!target || target.querySelector('dialog[open], .htmx-request')) return;
+            dirtyPanels.delete(name);
+            readingPanels.add(name);
+            window.openVibelyLive.taskSnapshot(root, name, {}, signal).then(function(snapshot) {
+                if (signal.aborted || !root.isConnected || dirtyPanels.has(name)) return;
+                if (!target.isConnected || target.querySelector('dialog[open], .htmx-request')) {
+                    dirtyPanels.add(name);
+                    return;
+                }
+                if (snapshot.html) htmx.swap(target, snapshot.html, {swapStyle:'outerHTML', settleDelay:0});
+            }).catch(function(error) {
+                if (!signal.aborted) console.warn('Task panel refresh failed', name, error);
+            }).finally(function() {
+                readingPanels.delete(name);
+                if (dirtyPanels.has(name)) refreshPanel(name);
+            });
+        }
+        function flushPanels() { Array.from(dirtyPanels).forEach(refreshPanel); }
+        root.addEventListener('close', flushPanels, {capture:true, signal:signal});
+        on(root, 'htmx:afterSwap', flushPanels);
+        on(root, 'htmx:afterRequest', flushPanels);
+        on(window, 'sse-live-connected', function(event) {
+            if (event.detail?.reconnected) ['goal','chain','schedule'].forEach(refreshPanel);
+        });
         on(window, 'sse-task-event', function(event) {
             var data = event.detail || {};
             if (data.task_id !== taskID) return;
+            if (data.type === 'task_chain_changed') refreshPanel('chain');
+            if (data.type === 'task_schedule_changed') refreshPanel('schedule');
+            if (data.type?.startsWith('task_goal_')) refreshPanel('goal');
             if (!window.openVibelyTasks?.enabled || data.type === 'task_files_changed') invalidation(event);
             if (data.type === 'task_status_changed') refreshThread(data.status);
             if (data.type === 'task_category_changed') refreshThread();
