@@ -6,6 +6,7 @@ import "encoding/json"
 type ChatEventType string
 
 const (
+	ChatHistoryCleared ChatEventType = "chat_history_cleared"
 	// ChatNewMessage is sent when a new chat message arrives (from Telegram, web, or API)
 	ChatNewMessage ChatEventType = "chat_new_message"
 	// ChatResponseDone is sent when the AI response is complete

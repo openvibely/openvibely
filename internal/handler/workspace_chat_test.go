@@ -154,6 +154,14 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 	require.False(t, h.liveEventVisible(aliceCtx, nil, liveFrame{Data: events.ChatEvent{ProjectID: models.AllProjectsID}}))
 	response = orgRequest(app, http.MethodDelete, "/chat/history?project_id="+models.AllProjectsID, nil, aliceCookie)
 	require.Equal(t, 200, response.Code, response.Body.String())
+	select {
+	case event := <-sub:
+		require.Equal(t, events.ChatHistoryCleared, event.Type)
+		require.True(t, h.liveEventVisible(aliceCtx, nil, liveFrame{Data: event}))
+		require.False(t, h.liveEventVisible(bobCtx, nil, liveFrame{Data: event}))
+	case <-time.After(time.Second):
+		t.Fatal("missing private chat clear notification")
+	}
 	history, err = h.execRepo.ListChatHistory(ctx, models.AllProjectsID, 10)
 	require.NoError(t, err)
 	require.Len(t, history, 4)
