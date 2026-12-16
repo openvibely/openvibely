@@ -214,18 +214,18 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       var input = root.querySelector('#task-thread-form-agent-id');
       if (!picker || !input) return;
       delete picker.dataset.catalogFailed;
-      // An enabled picker already has a usable catalog for this server. A
-      // background refresh must not discard it or block submission on failure.
-      // After a server switch the disabled picker cannot supply that fallback.
+      // A cached server catalog cannot resolve a different project's default.
+      var resolvingDefault = destination.value && destination.value !== appliedDestination && !root._explicitModel && !root._pendingDraftModel;
       var options = picker.parentElement.querySelector('.chat-custom-select-options');
-      var keepModels = preserve && !root._pendingDraftModel && !picker.disabled && !!options.querySelector('li[data-picker-provider]');
+      var keepModels = preserve && !resolvingDefault && !root._pendingDraftModel && !picker.disabled && !!options.querySelector('li[data-picker-provider]');
       // Keep cached options for recovery, but do not allow choices during reload.
       form.dataset.destinationModelsPending = 'true';
       if (send) send.disabled = true;
       window.ovModelPicker?.close();
       picker.disabled = true;
       picker.setAttribute('aria-busy', 'true');
-      if (picker.hasAttribute('data-model-skeleton') || !preserve) window.ovModelPicker.pendingTaskModel(picker, project);
+      if (resolvingDefault) window.ovModelPicker.pendingTaskModel(picker);
+      else if (picker.hasAttribute('data-model-skeleton') || !preserve) window.ovModelPicker.pendingTaskModel(picker, project);
       if (!preserve) {
        delete root._draftModelReady;
        delete root._explicitModel;

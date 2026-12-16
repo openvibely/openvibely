@@ -603,8 +603,29 @@ func TestTaskDraftProjectDestinationModelInChrome(t *testing.T) {
  dest.closest('.inspector-property-row').click();
  const item=document.querySelector('#task-property-picker [data-options="destination_project"] button[data-value="'+project+'"]');
  await wait(()=>item?.getClientRects().length>0);
+ const read=window.ovModelPicker.taskCatalogOptions;
+ let release;
+ const hold=new Promise(resolve=>release=resolve);
+ window.ovModelPicker.taskCatalogOptions=async()=>{await hold;throw Error('catalog unavailable')};
  item.click();
+ await wait(()=>dest.value===project && p.disabled);
+ const label=p.querySelector('.chat-custom-select-label');
+ const send=p.form.querySelector('[id$="-primary-action"] button[type="submit"]');
+ assert(send.disabled,'Send enabled while loading');
+ assert(manual ? !!label.textContent.trim() : !label.textContent.trim() && p.hasAttribute('data-model-skeleton'),'wrong pending label '+label.textContent);
+ release();
+ if(!manual){
+   await wait(()=>p.dataset.catalogFailed==='true');
+   assert(send.disabled && p.form.dataset.destinationModelsPending==='true','stale destination can be submitted');
+   assert(label.textContent==='Models unavailable','missing catalog error');
+ }else{
+   await wait(()=>!p.disabled);
+   assert(p.dataset.currentValue==='`+manual.ID+`','lost manual choice');
+ }
+ window.ovModelPicker.taskCatalogOptions=read;
+ p.form.dispatchEvent(new Event('composer-destination-catalog-updated'));
  await wait(()=>dest.value===project && !p.disabled && window.ovModelPicker.modelKey(p,'default')==='`+target.ID+`:`+target.Model+`');
+ assert(!send.disabled,'Send still disabled after recovery');
  const data=new FormData(p.form);
  assert(data.get('agent_id')===(manual?'`+manual.ID+`':'`+target.ID+`'),'wrong destination model '+data.get('agent_id'));
  assert((data.get('reasoning_effort')||'')===(manual?'':'high'),'wrong reasoning');
