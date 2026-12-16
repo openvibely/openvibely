@@ -165,6 +165,15 @@ refreshes.clear();connections.right.onopen();'resume right'`)
 			b.evaluate(`localStorage.removeItem('task-inspector-open-left');localStorage.removeItem('task-inspector-open-right');window.originalFetch=window.fetch;window.leftResponseReady=false;window.leftGate=new Promise(resolve=>window.releaseLeft=resolve);window.fetch=async function(input,options){const response=await originalFetch(input,options);if(new URL(input,location.href).pathname==='/tasks/left'){leftResponseReady=true;await leftGate;}return response;};window.loadingHost=openVibelyTaskPaneHost.create(document.getElementById('pane-host'));loadingHost.show({id:'delayed-pair',tasks:[{task_id:'left',project_id:'project-left'},{task_id:'right',project_id:'project-right'}],focused_task_id:'left'},{left:'details',right:'chat'});'loading'`)
 			b.waitFor("right ready while left response held", `String(leftResponseReady && !!document.querySelector('[data-task-id=right][data-task-workspace-root]') && !document.querySelector('[data-task-id=left][data-task-workspace-root]'))`, "true")
 			b.evaluate(`window.readyRight=document.querySelector('[data-task-id=right][data-task-workspace-root]');'ready'`)
+			if got := b.evaluate(`String((()=>{
+ const slot=document.querySelector('[data-task-pane-slot=left]'), loader=slot.querySelector('[role=status]');
+ if(!loader || slot.textContent.trim() || readyRight.closest('[aria-busy=true]')) return false;
+ const style=getComputedStyle(loader), ring=getComputedStyle(loader,'::after');
+ return loader.offsetHeight===slot.clientHeight && style.justifyContent==='center' && style.alignItems==='center' &&
+  ring.width==='20px' && ring.height==='20px' && ring.animationName==='ov-page-spin';
+})())`); got != "true" {
+				t.Fatal("expected only the loading pane to show the centered page spinner")
+			}
 			switch action {
 			case "composer":
 				b.evaluate(`taskPaneElement(readyRight,'task-message-input').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));taskPaneElement(readyRight,'task-message-input').focus();'selected right'`)
