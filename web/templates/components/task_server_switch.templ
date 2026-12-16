@@ -172,15 +172,19 @@ templ TaskServerSwitch(taskID, projectID string) {
      form.dataset.destinationModelsPending='true';form.dataset.handoffDestination=String(destination!==current);
      form.dataset.modelProject=destination==='local'?'__all_projects__':'r-'+destination+'-__all_projects__';
      window.ovModelPicker?.destinationLoading(picker);window.ovModelPicker?.close();
-     window.ovModelPicker.pendingTaskModel(picker);field.value='default';
+     window.ovModelPicker.pendingTaskModel(picker);field.value='';
      form.querySelectorAll('[name="reasoning_effort"], [name="service_tier"]').forEach(input=>input.value='');
      try{
       const html=await window.ovModelPicker.taskCatalogOptions(picker,form.dataset.modelProject,destination===current?picker.dataset.savedAgent:null,destination);
       if(token!==modelRequest||!root.isConnected)return;
       picker.parentElement.querySelector('.chat-custom-select-options').innerHTML=html;
-      window._setChatCustomSelectValue?.(picker,'default');
-      if(destination===current)await window.ovModelPicker?.restore(picker);
-      else window.ovModelPicker?.changed(picker);
+      if(destination===current){
+       // Give restore a valid catalog entry while it loads the original task selection.
+       window._setChatCustomSelectValue(picker,picker.dataset.savedAgent||'default');
+       await window.ovModelPicker.restore(picker);
+      }else{
+       window.ovModelPicker.applyHandoffModel(picker,destination);
+      }
       if(token!==modelRequest||!root.isConnected)return;
       window.ovModelPicker.endTaskLoading(picker);
       modelsReady=true;form.dataset.destinationModelsPending='false';picker.disabled=false;

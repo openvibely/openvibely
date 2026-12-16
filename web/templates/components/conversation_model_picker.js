@@ -559,10 +559,14 @@
     const m = draft._explicitModel ? current(btn) :
       pickerChoices(btn).find(item => item.id === selected && !item.hidden) || initialTaskModel(btn);
     if (!m) return;
-    applyRememberedSettings(btn, m, scope);
     if (!draft._explicitModel && !scope.edits.has('model')) scope.label = m.displayName;
+    return applyInitialModel(btn, m, scope);
+  }
+
+  function applyInitialModel(btn, m, scope) {
+    applyRememberedSettings(btn, m, scope);
     window._setChatCustomSelectValue(btn, m.id);
-    btn.form.querySelector('[name="agent_id"]').value = m.id;
+    btn.form.elements.agent_id.value = m.id;
     sync(btn);
     return m.id;
   }
@@ -1603,6 +1607,13 @@
   }
   window.ovModelPicker = {
     applyTaskPreference, initialTaskModel, pendingTaskModel, endTaskLoading, taskCatalogOptions,
+    applyHandoffModel(btn, server) {
+      // A handoff starts with the destination default, independent of its last draft.
+      const model = initialTaskModel(btn);
+      if (!model) throw Error('No destination model available.');
+      state(btn).initialLoad = false;
+      applyInitialModel(btn, model, serverScope(server));
+    },
     draftControls(btn) {
       const id = state(btn)?.currentKey;
       if (id) return {id, effort: field(btn).value, tier: tierField(btn)?.value || ''};
