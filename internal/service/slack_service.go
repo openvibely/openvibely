@@ -1531,6 +1531,7 @@ func (s *SlackService) slackActionHandlersForTask(projectID, callerTaskID string
 		},
 	}))
 	mergeChannelRuntimeActionHandlers(handlers, buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{
+		OnAgentSaved:       s.taskSvc.notifyAgentSaved,
 		GitHubConnection:   s.githubProjectSvc,
 		ProjectID:          projectID,
 		CallerTaskID:       callerTaskID,

@@ -186,4 +186,19 @@ func TestWorkspaceChatIsPersonal(t *testing.T) {
 	require.Len(t, pending, 1, "clearing Alice must not cancel Bob's pending message")
 	require.Equal(t, remaining.ID, pending[0].ID)
 
+	direct, err := actChatSteer(h, bobCtx, chatSteerArgs{ProjectID: models.AllProjectsID, ExpectedTurnID: run.ID, Message: "direct steer"})
+	require.NoError(t, err)
+	converted, err := actQueuedChatSteer(h, bobCtx, queuedSteerArgs{InputID: remaining.ID, ExpectedTurnID: run.ID})
+	require.NoError(t, err)
+	for _, id := range []string{direct.ID, converted.ID} {
+		select {
+		case ev := <-sub:
+			require.Equal(t, events.ChatTurnSteered, ev.Type)
+			require.Equal(t, id, ev.PendingInputID)
+			require.True(t, h.liveEventVisible(bobCtx, nil, liveFrame{Data: ev}))
+			require.False(t, h.liveEventVisible(aliceCtx, nil, liveFrame{Data: ev}))
+		case <-time.After(time.Second):
+			t.Fatal("missing personal steering event for " + id)
+		}
+	}
 }

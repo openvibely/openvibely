@@ -3631,7 +3631,10 @@ func TestChannelUtilityCreateAgentRuntimeAndCompactListAgents(t *testing.T) {
 	projectRepo := env.Projects
 	project := &models.Project{Name: "Channel Runtime Agent Project"}
 	require.NoError(t, projectRepo.Create(ctx, project))
-	handlers := buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{ProjectID: project.ID, AgentRepo: agentRepo, LLMConfigRepo: llmConfigRepo, ProjectRepo: projectRepo})
+	var saved []string
+	tasks := &TaskService{}
+	tasks.SetAgentSavedHook(func(agent *models.Agent) { saved = append(saved, agent.ID) })
+	handlers := buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{OnAgentSaved: tasks.notifyAgentSaved, ProjectID: project.ID, AgentRepo: agentRepo, LLMConfigRepo: llmConfigRepo, ProjectRepo: projectRepo})
 
 	createHandler := handlers["create_agent"]
 	require.NotNil(t, createHandler)
@@ -3642,6 +3645,7 @@ func TestChannelUtilityCreateAgentRuntimeAndCompactListAgents(t *testing.T) {
 	stored, err := agentRepo.GetUniqueSelectableByName(ctx, "Channel Reuser")
 	require.NoError(t, err)
 	require.NotNil(t, stored)
+	require.Equal(t, []string{stored.ID}, saved)
 	require.Equal(t, project.ID, stored.ProjectID)
 	require.Equal(t, []string{"Read"}, stored.Tools)
 
@@ -3655,6 +3659,7 @@ func TestChannelUtilityCreateAgentRuntimeAndCompactListAgents(t *testing.T) {
 	require.Equal(t, "Updated from channel.", stored.Description)
 	require.Equal(t, []string{"Read", "Grep"}, stored.Tools)
 	require.False(t, stored.Enabled)
+	require.Equal(t, []string{stored.ID, stored.ID}, saved)
 
 	listOut, err := handlers["list_agents"](ctx, nil)
 	require.NoError(t, err)

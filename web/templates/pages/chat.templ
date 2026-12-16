@@ -646,59 +646,23 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 
 					// Track request-local Chat streaming state without changing scroll intent
 					// until the shared composer confirms that the send was accepted.
-					window._chatQueuedSteerInFlight = window._chatQueuedSteerInFlight || {};
-					window._chatQueuedSteerClearTimers = window._chatQueuedSteerClearTimers || {};
-					window._chatDirectSteerInFlight = false;
-					window._chatDirectSteerClearTimer = null;
-					function chatQueuedSteerInputID(triggerEl) {
-						if (!triggerEl || !triggerEl.getAttribute) return '';
-						var hxPost = triggerEl.getAttribute('hx-post') || '';
-						var match = hxPost.match(/^\/chat\/queued\/([^\/]+)\/steer(?:\?.*)?$/);
-						return match ? match[1] : '';
-					}
 					document.body.addEventListener('htmx:beforeRequest', function(event) {
 						var triggerEl = event.detail.elt;
-						if (event.detail.xhr) event.detail.xhr._chatInputRevision = window._chatInputRevision || 0;
-						if (triggerEl && triggerEl.id === 'chat-form') {
-							// Hide prompt immediately on new send — will re-evaluate
-							// only after the new response completes and passes plan detection
+						var xhr = event.detail.xhr;
+						if (xhr) xhr._chatInputRevision = window._chatInputRevision || 0;
+						if (triggerEl?.id === 'chat-form') {
 							window._chatStreamInProgress = true;
 							if (window.hidePlanCompletionPrompt) window.hidePlanCompletionPrompt();
-							// Flag that a web send is in progress (prevents live SSE duplication)
-							window._chatWebSendInProgress = true;
-							if (triggerEl.getAttribute('data-submit-intent') === 'steer') {
-								window._chatDirectSteerInFlight = true;
-								if (window._chatDirectSteerClearTimer) clearTimeout(window._chatDirectSteerClearTimer);
-							}
-						}
-						var queuedSteerID = chatQueuedSteerInputID(triggerEl);
-						if (queuedSteerID) {
-							window._chatQueuedSteerInFlight[queuedSteerID] = true;
-							if (window._chatQueuedSteerClearTimers[queuedSteerID]) clearTimeout(window._chatQueuedSteerClearTimers[queuedSteerID]);
+							if (xhr?._chatSubmittedIntent !== 'steer') window._chatWebSendInProgress = true;
 						}
 					});
 
 					document.body.addEventListener('htmx:afterRequest', function(event) {
-						var triggerEl = event.detail.elt;
-						if (triggerEl && triggerEl.id === 'chat-form') {
-							// Queued sends can return only out-of-band composer updates, so do
-							// not rely on a chat-messages swap to clear web-send suppression.
+						if (event.detail.elt?.id === 'chat-form' && event.detail.xhr?._chatSubmittedIntent !== 'steer') {
 							window._chatWebSendInProgress = false;
-							if (window._chatDirectSteerInFlight) {
-								window._chatDirectSteerClearTimer = setTimeout(function() {
-									window._chatDirectSteerInFlight = false;
-									window._chatDirectSteerClearTimer = null;
-								}, 1000);
-							}
 						}
-						var queuedSteerID = chatQueuedSteerInputID(triggerEl);
-						if (queuedSteerID) {
-							window._chatQueuedSteerClearTimers[queuedSteerID] = setTimeout(function() {
-								delete window._chatQueuedSteerInFlight[queuedSteerID];
-								delete window._chatQueuedSteerClearTimers[queuedSteerID];
-							}, 1000);
-						}
-					});				document.body.addEventListener('htmx:afterSwap', function(event) {
+					});
+				document.body.addEventListener('htmx:afterSwap', function(event) {
 					var swapTarget = event.detail.target;
 					var isChatMessagesSwap = !!(swapTarget && swapTarget.id === 'chat-messages');
 					var isChatRootSwap = !!(swapTarget && swapTarget.id === 'chat-page-root');
@@ -1139,8 +1103,12 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						var detail = event.detail || {};
 						var trigger = detail.elt;
 						if (!trigger || !detail.xhr || !trigger.closest || !(trigger.id === 'chat-form' || trigger.closest('#pending-thread-inputs'))) return;
-						// Local HTMX responses own their row changes until the request finishes.
-						// Invalidate older snapshots even when the corresponding SSE is suppressed.
+						// Steering events can refresh the list before the acknowledgment arrives.
+						if (detail.xhr._chatSubmittedIntent === 'steer' || /^\/chat\/queued\/[^/]+\/steer(?:\?|$)/.test(trigger.getAttribute('hx-post') || '')) {
+							detail.xhr.setRequestHeader('X-OpenVibely-Live-Save', 'chat');
+							if (window.openVibelyLive?.chatSnapshots) return;
+						}
+						// Other mutations and initial connection recovery reconcile after the response.
 						cancelPendingRefresh();
 						pendingInputMutations++;
 						detail.xhr.addEventListener('loadend', function() {
@@ -1517,11 +1485,8 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						}
 
 						if (eventType === 'chat_turn_steered') {
-							var existingSteeringRow = document.querySelector('[data-thread-input-id="' + data.exec_id + '"]');
+							var existingSteeringRow = document.querySelector('[data-thread-input-id="' + (data.pending_input_id || data.exec_id) + '"]');
 							if (existingSteeringRow && existingSteeringRow.getAttribute('data-input-mode') === 'steering') return;
-							if (window._chatQueuedSteerInFlight && window._chatQueuedSteerInFlight[data.exec_id]) return;
-							if (data.source === 'web' && window._chatDirectSteerInFlight) return;
-							if (!existingSteeringRow && data.source === 'web' && window._chatWebSendInProgress) return;
 							if (window.hidePlanCompletionPrompt) window.hidePlanCompletionPrompt();
 							refreshChatPendingInputs();
 							return;

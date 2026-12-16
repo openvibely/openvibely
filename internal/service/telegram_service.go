@@ -1428,6 +1428,7 @@ func (s *TelegramService) telegramActionHandlersForTask(projectID, callerTaskID 
 		ResultAdapter: telegramSendToTaskActionResult,
 	}))
 	mergeChannelRuntimeActionHandlers(handlers, buildChannelUtilityActionHandlers(channelUtilityActionHandlerOptions{
+		OnAgentSaved:       s.taskSvc.notifyAgentSaved,
 		GitHubConnection:   s.githubProjectSvc,
 		ProjectID:          projectID,
 		CallerTaskID:       callerTaskID,
