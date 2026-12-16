@@ -736,7 +736,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
  window.dispatchEvent(new CustomEvent('plugin-page-updated', {detail: data}));
                                     return;
                                 }
-                                if (eventType === 'task_files_changed' || eventType === 'skill_dependency_progress' || eventType === 'skill_dependency_approval' || eventType === 'task_deleted' || eventType === 'task_board_updated' || eventType === 'task_status_changed' || eventType === 'task_category_changed' || eventType === 'task_thread_execution_started' || eventType === 'task_thread_execution_running' || eventType === 'task_lifecycle_execution_changed' || eventType === 'task_thread_input_applied' || eventType === 'task_thread_input_queued' || eventType === 'task_thread_input_steered' || eventType === 'task_thread_input_edited' || eventType === 'task_thread_input_cancelled' || eventType === 'task_chain_changed' || eventType === 'task_schedule_changed' || eventType === 'task_goal_updated' || eventType === 'task_goal_paused' || eventType === 'task_goal_resumed' || eventType === 'task_goal_cleared' || eventType === 'task_goal_evaluated' || eventType === 'task_goal_followup_queued' || eventType === 'alert_created' || eventType.indexOf('automation_') === 0) {
+                                if (eventType === 'task_files_changed' || eventType === 'skill_dependency_progress' || eventType === 'skill_dependency_approval' || eventType === 'task_deleted' || eventType === 'task_board_updated' || eventType === 'task_status_changed' || eventType === 'task_category_changed' || eventType === 'task_thread_execution_started' || eventType === 'task_thread_execution_running' || eventType === 'task_lifecycle_execution_changed' || eventType === 'task_thread_input_applied' || eventType === 'task_thread_input_queued' || eventType === 'task_thread_input_steered' || eventType === 'task_thread_input_edited' || eventType === 'task_thread_input_cancelled' || eventType === 'task_reviews_changed' || eventType === 'task_chain_changed' || eventType === 'task_schedule_changed' || eventType === 'task_goal_updated' || eventType === 'task_goal_paused' || eventType === 'task_goal_resumed' || eventType === 'task_goal_cleared' || eventType === 'task_goal_evaluated' || eventType === 'task_goal_followup_queued' || eventType === 'alert_created' || eventType.indexOf('automation_') === 0) {
 								window._tabVisibility.dispatchSSEEvent('sse-task-event', data);
 								if (eventType.indexOf('automation_') === 0) {
 									window._tabVisibility.dispatchSSEEvent('sse-automation-event', data);
@@ -835,6 +835,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 									'task_thread_input_steered': handleLiveEvent,
 									'task_thread_input_edited': handleLiveEvent,
 									'task_thread_input_cancelled': handleLiveEvent,
+									'task_reviews_changed': handleLiveEvent,
 									'task_chain_changed': handleLiveEvent,
 									'task_schedule_changed': handleLiveEvent,
 									'task_goal_updated': handleLiveEvent,

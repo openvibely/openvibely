@@ -279,11 +279,20 @@ func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 	}
 	var component templ.Component
 	switch cmd.Mode {
-	case "goal", "schedule", "chain":
+	case "goal", "schedule", "chain", "reviews":
 		if owned {
 			return result, authz.ErrDenied
 		}
 		switch cmd.Mode {
+		case "reviews":
+			if h.reviewCommentRepo == nil {
+				return result, errors.New("review comments unavailable")
+			}
+			comments, err := h.reviewCommentRepo.ListByTask(ctx, task.ID)
+			if err != nil {
+				return result, err
+			}
+			component = components.ReviewCommentList(comments, task.ID, task.ProjectID)
 		case "goal":
 			if h.taskGoalSvc == nil {
 				return result, errors.New("goal service unavailable")

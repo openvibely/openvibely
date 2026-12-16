@@ -672,3 +672,67 @@ func TestLiveWebSocketBrowserTaskPanels(t *testing.T) {
 });</script>`
 	runLiveProjectBrowser(t, chrome, app, path, task.ProjectID, runner)
 }
+
+func TestLiveWebSocketBrowserReviewComments(t *testing.T) {
+	if testing.Short() {
+		t.Skip("browser regression")
+	}
+	chrome := findChromeForBrowserTest(t)
+	if chrome == "" {
+		t.Skip("Chrome not installed")
+	}
+	h, app, repo, exec, _, id := setupReviewHandler(t)
+	ctx := context.Background()
+	task, err := h.taskRepo.GetByID(ctx, id)
+	require.NoError(t, err)
+	path := "/tasks/" + id
+	query := "?project_id=" + task.ProjectID
+	ex := &models.Execution{TaskID: id, Status: models.ExecCompleted}
+	require.NoError(t, exec.Create(ctx, ex))
+	require.NoError(t, exec.UpdateDiffOutput(ctx, ex.ID, "diff --git a/main.go b/main.go\n--- a/main.go\n+++ b/main.go\n@@ -1 +1,2 @@\n-old\n+new\n+more\n"))
+	comment := &models.ReviewComment{TaskID: id, FilePath: "main.go", LineNumber: 1, LineType: "new", CommentText: "PriorText", ReviewedBy: "user"}
+	require.NoError(t, repo.Create(ctx, comment))
+	// Only the other client receives the mutation response HTML.
+	app.POST("/other/:op", func(c echo.Context) error {
+		var rec *httptest.ResponseRecorder
+		switch c.Param("op") {
+		case "add":
+			rec = htmxPost(app, path+"/reviews"+query, url.Values{"file_path": {"main.go"}, "line_number": {"2"}, "line_type": {"new"}, "comment_text": {"AddedText"}})
+		case "edit", "again":
+			rec = htmxPatch(app, "/reviews/"+comment.ID+query, url.Values{"comment_text": {"RevisedText" + c.Param("op")}})
+		case "delete":
+			rec = htmxDelete(app, "/reviews/"+comment.ID+query)
+		default:
+			return c.NoContent(404)
+		}
+		return c.NoContent(rec.Code)
+	})
+	runner := `<script>window.addEventListener('load',async()=>{
+ const pause=ms=>new Promise(r=>setTimeout(r,ms));
+ const wait=async f=>{for(let i=0;i<100;i++){if(f())return;await pause(50)}throw Error('timeout '+f)};
+ const find=s=>document.querySelector(s), view=()=>find('#diff-viewer')?.innerText||'';
+ const count=n=>find('[data-change-comments]')?.textContent.startsWith(n+' ')&&find('[data-review-comment-count]')?.textContent===String(n);
+ const change=async k=>{let r=await fetch('/other/'+k,{method:'POST'});if(!r.ok)throw Error(k+r.status)};
+ let result='pass';
+ try {
+  await wait(()=>window._sidebarSSE?.taskQueue&&find('[data-change-comments]')?.textContent.includes('1 comment'));
+  find('[data-review-changes]').click();
+  await wait(()=>view().includes('PriorText'));
+  await change('edit');await wait(()=>view().includes('RevisedText')&&!view().includes('PriorText'));
+  find('#diff-viewer .review-comment-text').click();
+  const first=find('.review-comment-textarea');first.value='draft';
+  await change('again');await wait(()=>first.closest('tr')?.dataset.originalText==='RevisedTextagain');
+  if(first.value!=='draft')throw Error('edit overwritten');
+  find('.review-cancel-btn').click();await wait(()=>view().includes('RevisedTextagain'));
+  find('#diff-viewer .review-comment-text').click();
+  const draft=find('.review-comment-textarea');draft.value='unsaved draft';
+  await change('add');await wait(()=>count(2)&&view().includes('AddedText'));
+  await change('delete');await wait(()=>count(1));
+  if(!draft.isConnected||draft.value!=='unsaved draft')throw Error('lost draft');
+  find('.review-cancel-btn').click();
+  if(view().includes('RevisedText')||!view().includes('AddedText'))throw Error('cancel restored a deleted comment');
+ }catch(e){result=String(e)+' '+view().slice(0,300)}
+ await fetch('/browser-result',{method:'POST',body:result});
+});</script>`
+	runLiveProjectBrowser(t, chrome, app, path, task.ProjectID, runner)
+}

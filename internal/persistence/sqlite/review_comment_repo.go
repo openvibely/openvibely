@@ -6,13 +6,21 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
 )
 
 // ReviewCommentRepo handles database operations for code review comments.
 type ReviewCommentRepo struct {
-	db *sql.DB
+	db          *sql.DB
+	broadcaster *events.Broadcaster
+}
+
+func (r *ReviewCommentRepo) notify(projectID, taskID string) {
+	if r.broadcaster != nil && projectID != "" {
+		r.broadcaster.Publish(events.TaskEvent{Type: events.TaskReviewsChanged, ProjectID: projectID, TaskID: taskID})
+	}
 }
 
 // NewReviewCommentRepo creates a new ReviewCommentRepo.
@@ -147,9 +155,10 @@ func reviewCommentMutationResult(result sql.Result, err error) error {
 }
 
 func (r *ReviewCommentRepo) mutateProjectComment(ctx context.Context, projectID, id, action string, mutate func(sqlExecutor) error) error {
-	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+	var taskID string
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		var actualProject string
-		err := tx.QueryRowContext(ctx, `SELECT t.project_id FROM review_comments c JOIN tasks t ON t.id=c.task_id WHERE c.id=?`, id).Scan(&actualProject)
+		err := tx.QueryRowContext(ctx, `SELECT t.project_id,c.task_id FROM review_comments c JOIN tasks t ON t.id=c.task_id WHERE c.id=?`, id).Scan(&actualProject, &taskID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return persistence.ErrNotFound
 		}
@@ -177,13 +186,17 @@ func (r *ReviewCommentRepo) mutateProjectComment(ctx context.Context, projectID,
 		}
 		return nil
 	})
+	if err == nil {
+		r.notify(projectID, taskID)
+	}
+	return err
 }
 
 func (r *ReviewCommentRepo) mutateTaskComments(ctx context.Context, taskID, action string, mutate func(sqlExecutor) (string, error)) error {
-	return withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
+	var projectID string
+	err := withImmediateTx(ctx, r.db, func(tx sqlExecutor) error {
 		actor, identified := models.PrincipalFromContext(ctx)
-		var projectID string
-		if identified {
+		if identified || r.broadcaster != nil {
 			err := tx.QueryRowContext(ctx, `SELECT project_id FROM tasks WHERE id=?`, taskID).Scan(&projectID)
 			if errors.Is(err, sql.ErrNoRows) {
 				return persistence.ErrNotFound
@@ -191,6 +204,8 @@ func (r *ReviewCommentRepo) mutateTaskComments(ctx context.Context, taskID, acti
 			if err != nil {
 				return err
 			}
+		}
+		if identified {
 			role, err := projectRole(ctx, tx, actor.UserID, projectID)
 			if err != nil {
 				return err
@@ -208,4 +223,8 @@ func (r *ReviewCommentRepo) mutateTaskComments(ctx context.Context, taskID, acti
 		}
 		return nil
 	})
+	if err == nil {
+		r.notify(projectID, taskID)
+	}
+	return err
 }
