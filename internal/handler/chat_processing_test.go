@@ -6180,6 +6180,12 @@ func TestRepublishOpenPullRequestAfterStartupSyncPreservesPendingUntilCompletion
 }
 
 func TestStartupSyncSkipsClosedLivePullRequestAndCancelsPendingPublication(t *testing.T) {
+	t.Run("closed", func(t *testing.T) { checkClosedStartupPR(t, false, "closed") })
+	t.Run("merged", func(t *testing.T) { checkClosedStartupPR(t, true, "merged") })
+}
+
+func checkClosedStartupPR(t *testing.T, merged bool, wantState string) {
+	t.Helper()
 	h, _, _, db := setupTestHandlerWithStores(t)
 	ctx := context.Background()
 	prRepo := db.TaskPullRequests
@@ -6197,7 +6203,7 @@ func TestStartupSyncSkipsClosedLivePullRequestAndCancelsPendingPublication(t *te
 		},
 		getPullRequestFn: func(_ context.Context, _ *service.GitHubRepoRef, number int) (*service.GitHubPullRequest, error) {
 			require.Equal(t, 1196, number)
-			return &service.GitHubPullRequest{Number: 1196, URL: "https://github.com/openvibely/openvibely/pull/1196", State: "closed"}, nil
+			return &service.GitHubPullRequest{Number: 1196, URL: "https://github.com/openvibely/openvibely/pull/1196", State: "closed", Merged: merged}, nil
 		},
 		publishBranchFn: func(context.Context, *service.GitHubRepoRef, service.GitHubPublishBranchRequest) (*service.GitHubPublishBranchResult, error) {
 			publishCalls++
@@ -6220,7 +6226,7 @@ func TestStartupSyncSkipsClosedLivePullRequestAndCancelsPendingPublication(t *te
 	recorded, err := prRepo.GetByTaskID(ctx, task.ID)
 	require.NoError(t, err)
 	require.Equal(t, 1196, recorded.PRNumber)
-	require.Equal(t, "closed", recorded.PRState)
+	require.Equal(t, wantState, recorded.PRState)
 	require.False(t, recorded.NeedsRepublish)
 }
 

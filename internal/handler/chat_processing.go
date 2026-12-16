@@ -3452,6 +3452,9 @@ func (h *Handler) recordClosedStartupSyncPullRequest(ctx context.Context, record
 		return fmt.Errorf("startup synchronization pull request changed while checking live state")
 	}
 	recorded.PRState = live.State
+	if live.Merged {
+		recorded.PRState = "merged"
+	}
 	if live.URL != "" {
 		recorded.PRURL = live.URL
 	}
