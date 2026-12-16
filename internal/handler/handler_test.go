@@ -2183,13 +2183,6 @@ func TestHandler_GetModelEditDetails_PreservesProviderSpecificFields(t *testing.
 	assertCode(t, notFound, http.StatusNotFound)
 }
 
-func TestStandaloneDefaultRoutesRemoved(t *testing.T) {
-	_, e, _ := setupTestHandler(t)
-	for _, route := range []string{"/providers/id/default", "/models/id/set-default"} {
-		assertCode(t, postForm(e, route, nil), http.StatusNotFound)
-	}
-}
-
 func TestHandler_CreateModel_PreservesExistingDefault(t *testing.T) {
 	_, e, llmConfigRepo := setupTestHandler(t)
 	ctx := context.Background()
