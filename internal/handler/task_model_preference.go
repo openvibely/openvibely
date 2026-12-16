@@ -72,7 +72,7 @@ func (h *Handler) writeTaskModelPreference(ctx context.Context, server string, p
 	if err := h.settingsRepo.SetMany(ctx, taskPreferenceValues(server, p, selection, effort, tier)); err != nil {
 		return err
 	}
-	h.notifyTaskPreferences(ctx, server, p.ModelKey, selection, effort, tier)
+	h.taskPreferences.notify(persistence.PreferenceUser(ctx), server)
 	return nil
 }
 
@@ -100,7 +100,7 @@ func taskPreferenceValues(server string, p components.TaskModelPreference, selec
 	return values
 }
 
-func (h *Handler) taskPreferenceContext(ctx context.Context, server string, agents []models.LLMConfig, defaultID string) context.Context {
+func (h *Handler) taskModelPreferences(ctx context.Context, server string, agents []models.LLMConfig) (string, string) {
 	key := taskModelKey(server)
 	keys := []string{key, key + ".tier"}
 	optionKeys := make(map[string]string, len(agents))
@@ -144,12 +144,17 @@ func (h *Handler) taskPreferenceContext(ctx context.Context, server string, agen
 			}
 		}
 	}
-	return components.WithTaskModelOptions(ctx, pref, agents, defaultID, settings)
-}
-
-func (h *Handler) includeTaskModelPreference(c echo.Context, server string, agents []models.LLMConfig, defaultID string) {
-	c.Response().Header().Set("Cache-Control", "no-store")
-	c.SetRequest(c.Request().WithContext(h.taskPreferenceContext(c.Request().Context(), server, agents, defaultID)))
+	data, _ := json.Marshal(settings)
+	if pref.AgentID == models.TaskModelAuto {
+		return pref.AgentID, string(data)
+	}
+	// A hidden model may be retained for a saved draft but cannot seed a fresh one.
+	for _, a := range agents {
+		if a.ID == pref.AgentID && (a.ProviderConnectionID == "" || a.DiscoveryVisible) && a.Model != "pending-discovery" {
+			return a.ID, string(data)
+		}
+	}
+	return "default", string(data)
 }
 
 func (req conversationModelRequest) remembers() bool {

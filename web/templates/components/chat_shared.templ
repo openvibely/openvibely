@@ -8502,12 +8502,6 @@ func executionAuthorName(executions []models.Execution) string {
 templ ComposerModelOptions(agents []models.LLMConfig, defaultAgentID string) {
 								<li data-value="auto">Auto</li>
 								<li data-value="default"
-         if pref, ok := ctx.Value(taskModelPreferenceKey{}).(TaskModelPreference); ok {
-          data-task-model={ pref.AgentID } data-task-effort={ pref.Effort } data-task-tier={ pref.Tier }
-         }
-         if settings, ok := ctx.Value(taskOptionsKey{}).(string); ok {
-          data-task-options={ settings }
-         }
          data-project-default={ defaultAgentID } data-picker-effective-id={ pickerDefaultAgent(agents, defaultAgentID).ID } data-picker-detail={ pickerDefaultDetail(agents, defaultAgentID) }>Default</li>
 								for _, agent := range agents {
 									<li data-value={ agent.ID } data-picker-name={ pickerModelName(agent) } data-picker-display-name={ pickerModelLabel(agent) } data-picker-connection={ agent.ProviderConnectionID } data-picker-account={ agent.ProviderConnectionName } data-picker-hidden={ fmt.Sprint(agent.ProviderConnectionID != "" && !agent.DiscoveryVisible) } data-picker-model={ agent.Model } data-picker-provider={ pickerProvider(agent) } data-picker-efforts={ pickerEfforts(agent) } data-picker-default={ pickerDefaultEffort(agent) } data-picker-fast={ fmt.Sprint(agent.SupportsFastMode()) } data-picker-tier={ agent.EffectiveServiceTier() }>{ pickerModelLabel(agent) }</li>

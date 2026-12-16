@@ -14,47 +14,25 @@ import (
 	"github.com/openvibely/openvibely/web/templates/components"
 )
 
-type taskPreferenceChanges map[string]bool
-
 // Each browser watches the active server for its signed-in user. A signal
 // means reread committed preferences, so a burst of edits needs only one push.
 type taskPreferenceHub struct {
 	sync.Mutex
-	watches map[chan taskPreferenceChanges]remoteSessionKey
+	watches map[chan struct{}]remoteSessionKey
 }
 
-func (hub *taskPreferenceHub) watch(ctx context.Context, server string) (chan taskPreferenceChanges, func()) {
-	ch := make(chan taskPreferenceChanges, 1)
+func (hub *taskPreferenceHub) watch(ctx context.Context, server string) (chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
 	hub.Lock()
 	if hub.watches == nil {
-		hub.watches = make(map[chan taskPreferenceChanges]remoteSessionKey)
+		hub.watches = make(map[chan struct{}]remoteSessionKey)
 	}
 	hub.watches[ch] = remoteSessionKey{persistence.PreferenceUser(ctx), server}
 	hub.Unlock()
 	return ch, func() { hub.Lock(); delete(hub.watches, ch); hub.Unlock() }
 }
 
-func (h *Handler) notifyTaskPreferences(ctx context.Context, server, modelKey string, model, effort, tier bool) {
-	var slots []string
-	if model {
-		slots = append(slots, "model")
-	}
-	if modelKey != "" {
-		if effort {
-			slots = append(slots, "effort:"+modelKey)
-		}
-		if tier {
-			slots = append(slots, "tier:"+modelKey)
-		}
-	}
-	h.taskPreferences.publish(persistence.PreferenceUser(ctx), server, slots)
-}
-
 func (hub *taskPreferenceHub) notify(user, server string) {
-	hub.publish(user, server, nil)
-}
-
-func (hub *taskPreferenceHub) publish(user, server string, slots []string) {
 	key := remoteSessionKey{user, server}
 	hub.Lock()
 	defer hub.Unlock()
@@ -62,18 +40,10 @@ func (hub *taskPreferenceHub) publish(user, server string, slots []string) {
 		if k != key {
 			continue
 		}
-		// Merge unconsumed notifications. Only this locked writer can fill the
-		// single buffered slot, and the reader owns a batch once it receives it.
-		var batch taskPreferenceChanges
 		select {
-		case batch = <-ch:
-		default:
-			batch = make(taskPreferenceChanges)
+		case ch <- struct{}{}:
+		default: // A pending notification already triggers a full preference read.
 		}
-		for _, slot := range slots {
-			batch[slot] = true
-		}
-		ch <- batch
 	}
 }
 
@@ -83,10 +53,10 @@ func taskCatalogError(ctx context.Context, cmd liveCommand) liveFrame {
 }
 
 // Only render public picker metadata. LLMConfig itself can contain secrets.
-func (h *Handler) pushTaskCatalog(ctx context.Context, cmd liveCommand, changed <-chan taskPreferenceChanges, order *sync.Mutex, send func(liveFrame) bool) {
+func (h *Handler) pushTaskCatalog(ctx context.Context, cmd liveCommand, changed <-chan struct{}, order *sync.Mutex, send func(liveFrame) bool) {
 	server, current, defaultID, project := cmd.ServerID, cmd.CurrentID, cmd.DefaultID, cmd.ProjectID
 	ctx = remote.WithServer(ctx, server)
-	var updates <-chan taskPreferenceChanges
+	var updates <-chan struct{}
 	if server != "" {
 		ch, stop := h.remoteCatalogs.watch(ctx, server)
 		defer stop()
@@ -110,7 +80,6 @@ func (h *Handler) pushTaskCatalog(ctx context.Context, cmd liveCommand, changed 
 		}
 	}
 	var agents []models.LLMConfig
-	var changes taskPreferenceChanges
 	full := true
 	for {
 		if full {
@@ -139,14 +108,10 @@ func (h *Handler) pushTaskCatalog(ctx context.Context, cmd liveCommand, changed 
 			}
 			data["html"] = html.String()
 			data["current_id"] = current
-		} else {
-			data["changed"] = changes
 		}
 		// Keep provider discovery and rendering outside the save critical section.
 		order.Lock()
-		prefs := h.taskPreferenceContext(ctx, server, agents, defaultID)
-		data["selected"] = components.NewTaskModel(prefs).AgentID
-		data["options"] = components.TaskOptionsJSON(prefs)
+		data["selected"], data["options"] = h.taskModelPreferences(ctx, server, agents)
 		sent := ctx.Err() == nil && send(liveFrame{ID: cmd.ID, Event: "task_catalog", Data: data, catalogDone: ctx.Done()})
 		order.Unlock()
 		if !sent {
@@ -155,7 +120,7 @@ func (h *Handler) pushTaskCatalog(ctx context.Context, cmd liveCommand, changed 
 		select {
 		case <-ctx.Done():
 			return
-		case changes = <-changed:
+		case <-changed:
 			full = false
 		case <-updates:
 			full = true

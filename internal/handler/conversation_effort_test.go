@@ -99,18 +99,24 @@ func newTaskCatalogHTML(t *testing.T, h *Handler, e *echo.Echo, page, projectID 
 	t.Helper()
 	require.Contains(t, page, `data-project-id="`+projectID+`"`)
 	e.GET("/events/ws", h.LiveWebSocket)
+	snapshot := taskCatalogSnapshot(t, e, projectID, "")
+	html, ok := snapshot["html"].(string)
+	require.True(t, ok, "missing model catalog for %s", projectID)
+	return html
+}
+
+func taskCatalogSnapshot(t *testing.T, e *echo.Echo, projectID, currentID string) map[string]any {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		e.ServeHTTP(w, signedIn(r))
 	}))
 	t.Cleanup(srv.Close)
 	client := dialLive(t, srv.URL)
 	serverID, _ := remoteid.ServerOf(projectID)
-	client.send(t, liveCommand{Op: "task_catalog", ID: "catalog", ServerID: serverID, ProjectID: projectID})
+	client.send(t, liveCommand{Op: "task_catalog", ID: "catalog", ServerID: serverID, ProjectID: projectID, CurrentID: currentID})
 	snapshot := client.next(t, "catalog", "task_catalog").Data.(map[string]any)
 	require.Equal(t, serverID, snapshot["server"])
-	html, ok := snapshot["html"].(string)
-	require.True(t, ok, "missing model catalog for %s", projectID)
-	return html
+	return snapshot
 }
 
 func TestConversationPicker_RealPagesIncludeProviderAndEffortMetadata(t *testing.T) {
