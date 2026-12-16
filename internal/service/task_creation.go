@@ -461,6 +461,7 @@ func ExecuteTaskEdits(ctx context.Context, requests []TaskEditRequest, projectID
 		}
 
 		// Handle chain configuration
+		previousChain := task.ChainConfig
 		if req.Chain != nil {
 			if err := task.SetChainConfig(req.Chain); err != nil {
 				applog.Infof("[task-edit] error setting chain config for task %s: %v", req.ID, err)
@@ -562,6 +563,9 @@ func ExecuteTaskEdits(ctx context.Context, requests []TaskEditRequest, projectID
 				applog.Infof("[task-edit] error updating task %s: %v", req.ID, err)
 				failed = append(failed, fmt.Sprintf("- \"%s\": %v", task.Title, err))
 				continue
+			}
+			if task.ChainConfig != previousChain && taskSvc.taskChainChangedHook != nil {
+				taskSvc.taskChainChangedHook(task)
 			}
 		}
 		if categoryChanged {
