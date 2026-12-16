@@ -266,13 +266,13 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						}
 						return (window.openVibelyIsAggregateProject(id) ? '/tasks' : '/chat') + '?project_id=' + encodeURIComponent(id);
 					}
-					function syncProjectSelector(taskTab = false) {
+					function syncProjectSelector(url) {
                         const settingsButton = document.getElementById('project-settings-btn');
                         if (settingsButton) settingsButton.disabled = window.openVibelyIsAggregateProject(sel.value);
 						if (window.openVibelySearchableSelector && typeof window.openVibelySearchableSelector.sync === 'function') {
 							window.openVibelySearchableSelector.sync(sel.closest('[data-searchable-selector]'), sel.value);
 						}
-						if (window.openVibelyProjectTabsSync) window.openVibelyProjectTabsSync(taskTab);
+						if (window.openVibelyProjectTabsSync) window.openVibelyProjectTabsSync(url && isTaskTabURL(url), url?.pathname === '/tasks');
 					}
 
 					// Freeze the rendered project in this tab before another browser tab
@@ -444,7 +444,7 @@ templ Sidebar(projects []models.Project, currentProjectID string) {
 						if (!option) return;
 						sel.value = projectID;
 						previousProjectID = projectID;
-						syncProjectSelector(isTaskTabURL(url));
+						syncProjectSelector(url);
 						if (typeof window.openVibelyRefreshPluginNav === 'function') window.openVibelyRefreshPluginNav(projectID);
 						document.querySelectorAll('[data-nav-base]:not([data-settings-entry])').forEach(function(link) {
 							var scopedURL = link.getAttribute('data-nav-base') + '?project_id=' + encodeURIComponent(projectID);
