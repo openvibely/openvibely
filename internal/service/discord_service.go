@@ -822,6 +822,7 @@ func (s *DiscordService) discordActionHandlersForTask(projectID, callerTaskID st
 
 		ChannelTaskRunner:        s.channelTaskRunner,
 		QueuedTaskThreadPromoter: s.queuedTaskThreadPromoter,
+		OnTaskInputQueued:        s.taskSvc.notifyTaskInputQueued,
 		CompleteExecution:        channelCompletionFunc("discord", s.execRepo, s.taskRepo, s.executionStreamHub, s.queuedTurnPromoter),
 		ChannelMessageRouter:     s.channelMessageRouter,
 		ReplyContext:             ChannelReplyContext{Source: models.TaskOriginDiscord, DiscordChannelID: actionCtx.ChannelID, DiscordThreadID: actionCtx.ThreadID, DiscordMessageID: actionCtx.MessageID, DiscordUserID: actionCtx.UserID},

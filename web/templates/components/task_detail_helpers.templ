@@ -664,6 +664,23 @@ templ taskThreadView(task *models.Task, executions []models.Execution, agents []
 						return nextView ? (nextView.getAttribute('data-thread-revision') || '') : '';
 					}
 
+					// A queue event can arrive before its HTTP acknowledgment. Keep the live
+					// row, including any edits made since the server rendered the response.
+					document.body.addEventListener('htmx:oobBeforeSwap', function(event) {
+					    var {target, fragment} = event.detail;
+					    if (target.id !== 'pending-thread-inputs' || !target.dataset.taskId) return;
+					    var row = fragment.firstElementChild;
+					    if (row?.dataset.inputMode !== 'queued' || row.dataset.taskId !== target.dataset.taskId) return;
+					    var existing = document.getElementById(row.id);
+					    if (!existing || !target.contains(existing)) return;
+					    // Only the server-rendered row includes the optional author label.
+					    var author = row.querySelector(':scope > span:first-child');
+					    if (author && existing.dataset.inputMode === 'queued' && !existing.querySelector(':scope > span:first-child')) {
+					        existing.prepend(author);
+					    }
+					    event.detail.shouldSwap = false;
+					});
+
 					// Before swaps, reject unchanged authoritative snapshots before capturing
 					// state or closing streams, then preserve state for a real replacement.
 				document.body.addEventListener('htmx:beforeSwap', function(event) {
