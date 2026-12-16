@@ -519,7 +519,7 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 			if err != nil {
 				return "", err
 			}
-			out, _, err := service.ExecuteCreateAgentRuntime(ctx, service.CreateAgentRuntimeOptions{
+			out, saved, err := service.ExecuteCreateAgentRuntime(ctx, service.CreateAgentRuntimeOptions{
 				ProjectID:     params.ProjectID,
 				Input:         req,
 				AgentRepo:     h.agentRepo,
@@ -532,6 +532,9 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 					return h.cleanupRuntimeAgentMaterializationFromChat(ctx, params.ProjectID, agent)
 				},
 			})
+			if err == nil && saved != nil {
+				h.publishAgentChanges(saved)
+			}
 			return out, err
 		},
 		"update_agent": func(ctx context.Context, input json.RawMessage) (string, error) {
@@ -539,7 +542,7 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 			if err != nil {
 				return "", err
 			}
-			out, _, err := service.ExecuteUpdateAgentRuntime(ctx, service.UpdateAgentRuntimeOptions{
+			out, saved, err := service.ExecuteUpdateAgentRuntime(ctx, service.UpdateAgentRuntimeOptions{
 				ProjectID:     params.ProjectID,
 				Input:         req,
 				AgentRepo:     h.agentRepo,
@@ -549,6 +552,9 @@ func (h *Handler) chatActionHandlers(params streamingResponseParams, collector *
 					return h.materializeRuntimeAgentFromChat(ctx, params.ProjectID, agent)
 				},
 			})
+			if err == nil && saved != nil {
+				h.publishAgentChanges(saved)
+			}
 			return out, err
 		},
 		"view_settings": func(ctx context.Context, _ json.RawMessage) (string, error) {

@@ -553,6 +553,9 @@ func (h *Handler) ChatSteer(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	if input.Published && c.Request().Header.Get("X-OpenVibely-Live-Save") == "chat" {
+		return c.NoContent(http.StatusNoContent)
+	}
 	return render(c, http.StatusOK, components.ChatSteeringInputRow(input.ID, input.Content, input.AttachmentSessionID != "", input.AuthorName))
 }
 
@@ -564,9 +567,29 @@ type chatSteerArgs struct {
 	SessionID      string
 }
 
+// Keep the input fields flat for peers using the original chat.steer response.
+type chatSteerResult struct {
+	models.ThreadInput
+	Published bool `json:"published,omitempty"`
+}
+
+func (h *Handler) publishChatSteering(input *models.ThreadInput, source string) *chatSteerResult {
+	published := h.publishChatEvent(events.ChatEvent{
+		Type:           events.ChatTurnSteered,
+		ProjectID:      input.ProjectID,
+		ExecID:         input.ID, // Older clients identify the pending row by exec_id.
+		PendingInputID: input.ID,
+		Message:        input.Content,
+		Source:         source,
+		Steering:       true,
+		HasAttachments: input.AttachmentSessionID != "",
+	})
+	return &chatSteerResult{ThreadInput: *input, Published: published}
+}
+
 var actChatSteer = defineAction("chat.steer", func(h *Handler, ctx context.Context, a chatSteerArgs) (string, authz.Permission, error) {
 	return editProject(h, ctx, a.ProjectID)
-}, func(h *Handler, ctx context.Context, a chatSteerArgs) (*models.ThreadInput, error) {
+}, func(h *Handler, ctx context.Context, a chatSteerArgs) (*chatSteerResult, error) {
 	message := strings.TrimSpace(a.Message)
 	chatMode := models.NormalizeChatMode(a.ChatMode)
 	if message == "" {
@@ -613,18 +636,7 @@ var actChatSteer = defineAction("chat.steer", func(h *Handler, ctx context.Conte
 		}
 		return nil, echo.NewHTTPError(http.StatusInternalServerError, "failed to save steering input")
 	}
-	if h.chatBroadcaster != nil {
-		h.publishChatEvent(events.ChatEvent{
-			Type:           events.ChatTurnSteered,
-			ProjectID:      projectID,
-			ExecID:         input.ID,
-			Message:        message,
-			Source:         "web",
-			Steering:       true,
-			HasAttachments: input.AttachmentSessionID != "",
-		})
-	}
-	return input, nil
+	return h.publishChatSteering(input, "web"), nil
 })
 
 // ChatPendingInputs returns the current pending-inputs composer fragment for the project.

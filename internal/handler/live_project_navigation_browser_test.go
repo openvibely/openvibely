@@ -518,6 +518,34 @@ func liveChatWithPendingEdits(t *testing.T) (string, *TestContext, *models.Execu
 	return chrome, tc, first, queued, steering
 }
 
+func TestLiveWebSocketBrowserChatSteering(t *testing.T) {
+	chrome, tc, _, queued, _ := liveChatWithPendingEdits(t)
+	runner := `<script>window.addEventListener('load',async()=>{` + releaseLiveSave + `
+ const wait=async fn=>{for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,25))}throw Error('timeout '+fn)};
+ const find=s=>document.querySelector(s), codes=[];let result='pass';
+ try{
+  const row='#thread-input-` + queued.ID + `';
+  await wait(()=>window._sidebarSSE?.taskQueue && find(row) && find("#chat-form")._captureChatSubmission && find("#chat-form-primary-action")?.dataset.activeTurnId);
+  document.body.addEventListener('htmx:beforeRequest',e=>{const xhr=e.detail.xhr;if(e.detail.requestConfig.path.includes('/steer')) xhr.addEventListener('loadend',()=>codes.push(xhr.status))});
+  // The composer ignores submit shortcuts while destination setup is pending.
+  const form=find('#chat-form');
+  await wait(()=>!['destinationOffline','destinationCatalogPending','destinationModelsPending','destinationAttachmentsPending'].some(key=>form.dataset[key]==='true'));
+  const input=find('#chat-form textarea[name=message]');
+  input.focus();input.value='direct steer';input.dispatchEvent(new Event('input',{bubbles:true}));
+  input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,metaKey:true,bubbles:true,cancelable:true}));
+  await wait(()=>find('#pending-thread-inputs').textContent.includes('direct steer'));
+  await releaseSave();await wait(()=>codes.length===1 && input.value==='');
+  find(row+' [hx-post*="/steer"]').click();
+  await wait(()=>find(row)?.dataset.inputMode==='steering');
+  await releaseSave();await wait(()=>codes.length===2);
+  if(codes.join()!=='204,204')throw Error('steering responses '+codes);
+  if(document.querySelectorAll('#pending-thread-inputs [data-input-mode=steering]').length!==3)throw Error('unexpected steering row count');
+ }catch(e){result=String(e)+' codes='+codes}
+ await fetch('/browser-result',{method:'POST',body:result});
+ });</script>`
+	runLiveProjectBrowser(t, chrome, delayLiveSave(tc.echo), "/chat", "default", runner)
+}
+
 func TestLiveWebSocketBrowserChatSaveOverlap(t *testing.T) {
 	chrome, tc, _, queued, steering := liveChatWithPendingEdits(t)
 	tc.echo.POST("/later", func(c echo.Context) error {
