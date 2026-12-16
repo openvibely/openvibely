@@ -205,9 +205,11 @@ templ changesSplitActionScript() {
     primary.title=updating?'Publish changes to PR #'+updateTransport.dataset.updatePrTransport:pr?(choice?choice.name+':'+prefs.branch:'Select a PR destination'):(destinations[prefs.method]||'Merge into ')+prefs.local_branch;
     primary.setAttribute('aria-label',pr?primary.textContent+' ('+primary.title+')':primary.title);
     if(root.dataset.taskRunning==='true')primary.title='Wait for the task to finish before '+(pr?'creating a pull request.':'merging or rebasing.');
-    const checkingLocal=!pr&&localLoading,waiting=saveCount>0||checkingLocal;
+    const linkedPR=pr&&linked;
+    saveState.hidden=linkedPR;
+    const checkingLocal=!pr&&localLoading,waiting=(!linkedPR&&saveCount>0)||checkingLocal;
     const prDisabled=linked?!updating:!choice||!prefs.branch;
-    primary.disabled=root.dataset.taskRunning==='true'||busy||merging||saveFailed||(pr?prDisabled:(root.dataset.taskMerged==='true'||!canLocal||!localValid||(!checkingLocal&&(!methodValid||localChecked!==prefs.local_branch||!mergeAllowed))));
+    primary.disabled=root.dataset.taskRunning==='true'||busy||merging||(!linkedPR&&saveFailed)||(pr?prDisabled:(root.dataset.taskMerged==='true'||!canLocal||!localValid||(!checkingLocal&&(!methodValid||localChecked!==prefs.local_branch||!mergeAllowed))));
     root.dataset.primaryDisabled=String(pr&&linked&&!updating?(linkedAction?.getAttribute('aria-disabled')==='true'):primary.disabled);
     primary.setAttribute('aria-busy',String(waiting||busy||merging));
     primary.setAttribute('aria-disabled',String(primary.disabled||waiting));
@@ -217,7 +219,7 @@ templ changesSplitActionScript() {
    }
    function save(){
     const snapshot={...prefs};saveCount++;saveState.textContent='Saving…';render();
-    pending=pending.catch(()=>{}).then(()=>request(endpoint+'action-settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(snapshot)})).then(()=>{saveFailed=false;saveState.textContent='Choices are remembered for this project.';showError(prefs.mode==='pr'?githubError:'');}).catch(err=>{saveFailed=true;showError(err.message);saveState.textContent='Preferences were not saved. Change a setting to retry.';}).finally(()=>{saveCount--;render();});
+    pending=pending.catch(()=>{}).then(()=>request(endpoint+'action-settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(snapshot)})).then(()=>{saveFailed=false;saveState.textContent='Choices are remembered for this project.';showError(prefs.mode==='pr'?githubError:'');}).catch(err=>{saveFailed=true;if(!linked||prefs.mode!=='pr')showError(err.message);saveState.textContent='Preferences were not saved. Change a setting to retry.';}).finally(()=>{saveCount--;render();});
    }
    async function loadBranches(reset){
     if(linked||!prefs||!prefs.repository)return;
@@ -234,7 +236,15 @@ templ changesSplitActionScript() {
     catch(err){if(version===localVersion)showError(err.message);}
     finally{if(version===localVersion){localLoading=false;render();}}
    }
-   root.querySelectorAll('[data-changes-mode]').forEach(button=>button.addEventListener('click',()=>{if(!prefs)return;prefs.mode=button.dataset.changesMode;render();save();if(prefs.mode==='pr')loadBranches(true);else loadLocalEligibility();}));
+   root.querySelectorAll('[data-changes-mode]').forEach(button=>button.addEventListener('click',()=>{
+    if(!prefs)return;
+    prefs.mode=button.dataset.changesMode;
+    render();
+    // A linked PR has a fixed destination independent of the project's creation defaults.
+    if(linked&&prefs.mode==='pr'){showError(githubError);return;}
+    save();
+    if(prefs.mode==='pr')loadBranches(true);else loadLocalEligibility();
+   }));
    repo.addEventListener('change',()=>{prefs.repository=repo.value;prefs.branch=choices.find(c=>c.url===repo.value)?.default_branch||'';render();save();loadBranches(true);});
    branch.addEventListener('change',()=>{prefs.branch=branch.value.trim();render();save();});
    localBranch.addEventListener('change',()=>{prefs.local_branch=localBranch.value;loadLocalEligibility();save();});
@@ -242,7 +252,8 @@ templ changesSplitActionScript() {
    more.addEventListener('click',()=>loadBranches(false));
    primary.addEventListener('click',async()=>{
     if(primary.disabled||primary.getAttribute('aria-disabled')==='true'||!prefs)return;
-    await pending;if(primary.disabled||primary.getAttribute('aria-disabled')==='true'||!prefs)return;
+    if(!linked||prefs.mode!=='pr')await pending;
+    if(primary.disabled||primary.getAttribute('aria-disabled')==='true'||!prefs)return;
     let transport,values;
     if(prefs.mode==='pr'&&linked){if(!updateHead||!updateTransport)return;transport=updateTransport;values={update_pr:updateTransport.dataset.updatePrTransport,update_head:updateHead};}
     else if(prefs.mode==='pr'){transport=find('[data-changes-pr-transport]');values={target_repo:prefs.repository,base:prefs.branch};}
