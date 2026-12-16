@@ -97,7 +97,7 @@ func (r *TaskPullRequestRepo) Upsert(ctx context.Context, pr *models.TaskPullReq
 		return err
 	}
 	if r.broadcaster != nil {
-		event := events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: pr.TaskID}
+		event := events.TaskEvent{Type: events.TaskBoardUpdated, TaskID: pr.TaskID, PullRequestChanged: true}
 		if err := r.db.QueryRowContext(ctx, `SELECT project_id, title, status, category FROM tasks WHERE id = ?`, pr.TaskID).Scan(&event.ProjectID, &event.TaskName, &event.Status, &event.Category); err == nil {
 			r.broadcaster.Publish(event)
 		}

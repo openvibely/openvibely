@@ -148,7 +148,7 @@ func TestTaskPullRequestStateProjectionAndRefresh(t *testing.T) {
 		}
 		select {
 		case event := <-sub:
-			if event.Type != events.TaskBoardUpdated || event.TaskID != task.ID || event.ProjectID != task.ProjectID {
+			if event.Type != events.TaskBoardUpdated || !event.PullRequestChanged || event.TaskID != task.ID || event.ProjectID != task.ProjectID {
 				t.Fatalf("unexpected refresh: %+v", event)
 			}
 		default:

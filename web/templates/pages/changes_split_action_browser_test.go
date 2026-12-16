@@ -468,6 +468,21 @@ func TestBrowserFunctional_ChangesSplitActionManualUpdate(t *testing.T) {
 			document.addEventListener('htmx:afterRequest',e=>{if(e.detail.requestConfig.path.includes('/pull-request'))window.sent=e.detail.requestConfig.parameters});
 			htmx.ajax('GET','/tasks/layer-task/changes?pr_state=open',{target:'#changes-content',swap:'innerHTML'});'ok'`)
 		b.waitFor("update offered", `String(document.querySelector('[data-changes-primary]:not([hidden]):enabled')?.textContent==='Update PR'&&document.querySelector('[data-linked-pr-action]').hidden)`, "true")
+		// Wait past the PR control debounce and count requests, not just label changes.
+		if got := b.evaluateAwait(`(async()=>{
+			const previous=window.fetch;
+			let reads=0;
+			window.fetch=(url,opts)=>{
+				if(String(url).includes('/action-settings')&&!opts?.method)reads++;
+				return previous(url,opts);
+			};
+			window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_id:'layer-task',task_name:'Renamed'}}));
+			await new Promise(resolve=>setTimeout(resolve,600));
+			window.fetch=previous;
+			return String(reads);
+		})()`); got != "0" {
+			t.Fatalf("rename triggered %s PR settings requests", got)
+		}
 		b.click(`[data-changes-settings-toggle]`)
 		b.waitFor("view still available", `String(document.querySelector('[data-update-view]').checkVisibility())`, "true")
 		b.click(`[data-changes-mode="local"]`)
@@ -480,7 +495,7 @@ func TestBrowserFunctional_ChangesSplitActionManualUpdate(t *testing.T) {
 		if got := b.evaluate(`savedModes.join()`); got != "local" {
 			t.Fatalf("unexpected preference saves: %s", got)
 		}
-		b.evaluate(`window.pendingUpdate=false;window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_id:'layer-task'}}));'ok'`)
+		b.evaluate(`window.pendingUpdate=false;window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_id:'layer-task',pull_request_changed:true}}));'ok'`)
 		b.waitFor("view restored", `String(document.querySelector('[data-linked-pr-action]:not([hidden])')?.textContent==='View PR #42'&&document.querySelector('[data-changes-primary]').hidden)`, "true")
 	})
 }
@@ -500,7 +515,7 @@ func TestBrowserFunctional_ChangesSplitActionLinkedPRLiveComposer(t *testing.T) 
 			return r;
 		};window.dispatchEvent(new CustomEvent('sse-live-connected',{detail:{reconnected:true}}));'ok'`)
 		b.waitFor("missed update recovered on reconnect", `String(document.querySelector('#composer-changes-action [data-changes-primary]:not([hidden]):enabled')?.textContent==='Update PR')`, "true")
-		b.evaluate(`window.pendingUpdate=false;window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_id:'layer-task'}}));'ok'`)
+		b.evaluate(`window.pendingUpdate=false;window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_id:'layer-task',pull_request_changed:true}}));'ok'`)
 		b.waitFor("composer sees publication from another tab", view, "true")
 	})
 }
@@ -518,7 +533,7 @@ func TestBrowserFunctional_ChangesSplitActionLiveCreation(t *testing.T) {
 				return originalFetch(target,opts);
 			};
 			window.viewer=document.querySelector('#diff-viewer');
-			window.notifyCreation=()=>window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_id:'layer-task'}}));
+			window.notifyCreation=()=>window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_id:'layer-task',pull_request_changed:true}}));
 			notifyCreation();'ok'`)
 		b.waitFor("linked toolbar without diff replacement", `String(viewer && viewer.isConnected && document.querySelector('[data-composer-action="false"] [data-linked-pr-action][aria-disabled="false"]')?.textContent==='View PR #42' && !document.querySelector('[data-changes-pr-transport]'))`, "true")
 		b.evaluate(`htmx.ajax('GET','/tasks/layer-task/changes?composer_action=1',{target:'#changes-content',swap:'innerHTML'});'ok'`)

@@ -286,7 +286,7 @@ templ changesSplitActionScript() {
    });
   }
   window.addEventListener('sse-task-event',({detail})=>{
-   if(detail?.type==='task_board_updated'&&detail.task_id)refreshPRs(detail.task_id,detail.project_id);
+   if(detail?.type==='task_board_updated'&&detail.pull_request_changed===true&&detail.task_id)refreshPRs(detail.task_id,detail.project_id);
   });
   window.addEventListener('sse-live-connected',({detail})=>{if(detail?.reconnected)refreshPRs();});
   function updateMergedActions(event){
