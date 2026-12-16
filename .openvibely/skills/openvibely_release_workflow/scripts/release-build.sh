@@ -620,6 +620,8 @@ build_macos_app() {
   <key>CFBundleExecutable</key><string>OpenVibely</string>
   <key>CFBundleIconFile</key><string>OpenVibely.icns</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>NSMicrophoneUsageDescription</key><string>OpenVibely uses the microphone for speech-to-text in the composer.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>OpenVibely converts your speech to text in the composer.</string>
 </dict>
 </plist>
 PLIST
