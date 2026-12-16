@@ -412,7 +412,8 @@ func (h *Handler) launchQueuedPageInput(ctx context.Context, binding pageintegra
 	}
 	if err = h.authorizePageTurn(ctx, turn.Principal, binding.Page.ProjectID); err != nil {
 		if errors.Is(err, errPageTurnUnauthorized) {
-			if _, cancelErr := h.threadInputRepo.CancelPending(ctx, queued.ID); cancelErr == nil {
+			if cancelled, cancelErr := h.threadInputRepo.CancelPending(ctx, queued.ID); cancelErr == nil {
+				h.publishThreadInputCancelledEvent(cancelled)
 				h.goStartNextQueuedTurnAfter(streamingResponseParams{ProjectID: binding.Page.ProjectID, TaskID: taskID, PageConversation: &binding}, "")
 			}
 		}
