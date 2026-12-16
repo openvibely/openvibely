@@ -429,7 +429,7 @@
         }
         const items = nodes.map(el => {
             const content = selectedText ?? el.innerText.trim();
-            const title = (!selected && el.querySelector('strong')?.textContent.trim()) || content.split('\n',1)[0];
+            const title = content.split('\n', 1)[0].trim();
             return {id:uid(), title:title.slice(0,200), content};
         }).filter(item => item.content);
         const text = [heading,...items.map(item => item.content)].filter(Boolean).join('\n');
