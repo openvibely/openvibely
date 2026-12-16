@@ -570,3 +570,45 @@ func TestTaskDraftDefaultResolutionChangeInChrome(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskDraftProjectDestinationModelInChrome(t *testing.T) {
+	for _, scenario := range []string{"automatic", "manual"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, e, repo := setupTestHandler(t)
+			e.GET("/events/ws", h.LiveWebSocket)
+			ctx := t.Context()
+			model := func(name, id string) *models.LLMConfig {
+				return createAgent(t, repo, func(m *models.LLMConfig) { m.Name = name; m.Provider = models.ProviderOpenAI; m.Model = id })
+			}
+			global := model("Global", "gpt-6.1-sol")
+			target := model("Project", "gpt-6.2-sol")
+			manual := model("Manual", "gpt-6.3-sol")
+			require.NoError(t, repo.SetDefault(ctx, global.ID))
+			project := createProject(t, h, "Destination")
+			project.DefaultAgentConfigID = &target.ID
+			require.NoError(t, h.projectRepo.Update(ctx, project))
+			controls := conversationModelRequest{AgentID: target.ID, Tier: "priority", Effort: "high", RememberTier: true, RememberEffort: true}
+			require.NoError(t, h.settingsRepo.SetMany(ctx, controls.taskPreferences("", target.ID, target.Model)))
+			runTaskModelScenario(t, e, "/tasks/new?project_id=__all_projects__", `
+ const p=document.getElementById('task-thread-form-agent-select'),dest=document.getElementById('new-task-project');
+ const manual='`+scenario+`'==='manual', project='`+project.ID+`';
+ await wait(()=>p?._ovModelState && !p.disabled);
+ assert(p.dataset.currentValue==='`+global.ID+`','expected global model');
+ window.taskWorkspace.openPanel('details');
+ if(manual){
+   document.querySelector('#tab-details [data-detail-property="agent_id"]').click();
+   document.querySelector('#task-property-picker [data-options="agent_id"] [data-value="`+manual.ID+`"]').click();
+   await wait(()=>p.dataset.currentValue==='`+manual.ID+`');
+ }
+ dest.closest('.inspector-property-row').click();
+ const item=document.querySelector('#task-property-picker [data-options="destination_project"] button[data-value="'+project+'"]');
+ await wait(()=>item?.getClientRects().length>0);
+ item.click();
+ await wait(()=>dest.value===project && !p.disabled && window.ovModelPicker.modelKey(p,'default')==='`+target.ID+`:`+target.Model+`');
+ const data=new FormData(p.form);
+ assert(data.get('agent_id')===(manual?'`+manual.ID+`':'`+target.ID+`'),'wrong destination model '+data.get('agent_id'));
+ assert((data.get('reasoning_effort')||'')===(manual?'':'high'),'wrong reasoning');
+ assert((data.get('service_tier')||'')===(manual?'':'priority'),'wrong Fast mode');`)
+		})
+	}
+}

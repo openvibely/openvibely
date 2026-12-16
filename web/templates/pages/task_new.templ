@@ -96,6 +96,8 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
     var destination = root.querySelector('#new-task-project');
     if (destination) {
      var modelRequest = 0;
+     // A server-wide catalog can use a project for routing before the user picks one.
+     var appliedDestination = destination.value;
      var serverPicker = root.querySelector('[data-composer-server]');
      function modelDestination() {
       if (destination.value) return destination.value;
@@ -274,11 +276,17 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        if (token === modelRequest) delete root._modelRefreshProject;
       }
       window.ovModelPicker?.endTaskLoading(picker);
-      // Initialize once per destination server. A refresh may change availability,
-      // but another window's preferences must not rewrite a draft in progress.
-      if (refreshed && !root._draftModelReady && !root._pendingDraftModel) {
-       desiredModel = window.ovModelPicker?.applyTaskPreference(picker, root) ?? desiredModel;
+      var destinationID = destination.value;
+      // Re-resolve automatic choices only for a new project, never for a
+      // background refresh of the same draft. Server switches initialize separately.
+      if (refreshed && !root._pendingDraftModel) {
+       if (preserve && destinationID && destinationID !== appliedDestination && !root._explicitModel) {
+        desiredModel = 'default';
+       } else if (!root._draftModelReady) {
+        desiredModel = window.ovModelPicker?.applyTaskPreference(picker, root) ?? desiredModel;
+       }
       }
+      if (refreshed) appliedDestination = destinationID;
       var fellBack = !root._explicitModel && !Array.from(options.children).some(function(option) {
        return option.dataset.value === desiredModel && option.dataset.pickerHidden !== 'true';
       });
