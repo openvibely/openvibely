@@ -11,6 +11,7 @@ import (
 	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
+	"github.com/openvibely/openvibely/internal/persistence/sqlite/internal/modeldefaults"
 )
 
 type LLMConfigRepo struct {
@@ -868,12 +869,12 @@ func (r *LLMConfigRepo) commitModelDeletion(ctx context.Context, tx *manualTx, a
 		if err != nil {
 			return err
 		}
-		// Project references to deleted models have already been cleared by the FK.
-		// Leave an empty assignment if there is no replacement. Never choose Auto.
-		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET agent_id = COALESCE(
-      (SELECT default_agent_config_id FROM projects WHERE id = ?),
-      (SELECT id FROM agent_configs WHERE is_default = 1)), updated_at = datetime('now')
-    WHERE id IN (SELECT value FROM json_each(?))`, project, string(encoded)); err != nil {
+		replacement, err := modeldefaults.ForReplacement(ctx, tx, project)
+		if err != nil {
+			return fmt.Errorf("resolving replacement task model: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET agent_id = ?, updated_at = datetime('now')
+    WHERE id IN (SELECT value FROM json_each(?))`, replacement, string(encoded)); err != nil {
 			return fmt.Errorf("assigning replacement task models: %w", err)
 		}
 	}
