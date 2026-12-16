@@ -40,6 +40,9 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
     <button type="button" class="btn btn-sm join-item flex-1" data-changes-mode="local" aria-pressed="false">Local merge</button>
    </div>
    <div data-changes-pr-fields>
+    if taskPR != nil {
+     <a class="btn btn-sm btn-ghost mt-2" data-update-view hidden href={ templ.SafeURL(taskPR.PRURL) } target="_blank" rel="noopener noreferrer">View PR #{ fmt.Sprint(taskPR.PRNumber) }</a>
+    }
     <label for={ prefix + "-target-repo" }>Target repository</label>
     <select id={ prefix + "-target-repo" } class="select select-bordered select-sm w-full" data-changes-repo></select>
     <label for={ prefix + "-target-branch" }>Target branch</label>
@@ -70,6 +73,8 @@ templ changesSplitActionView(task *models.Task, taskPR *models.TaskPullRequest, 
    }
    if taskPR == nil {
     <button type="button" data-changes-pr-transport hx-post={ fmt.Sprintf("/tasks/%s/worktree/pull-request", task.ID) } hx-target="#changes-content" hx-swap="innerHTML" hx-disabled-elt="[data-changes-split] button">Create PR</button>
+   } else {
+    <button type="button" data-update-pr-transport={ fmt.Sprint(taskPR.PRNumber) } hx-post={ fmt.Sprintf("/tasks/%s/worktree/pull-request", task.ID) } hx-target="#changes-content" hx-swap="innerHTML" hx-disabled-elt="[data-changes-split] button">Update PR</button>
    }
   </div>
  </div>
@@ -141,7 +146,8 @@ templ changesSplitActionScript() {
      if(busy)root.hidden=true;else root.remove();
     }else render();
    }};states.set(root,state);
-   const linkedAction=find('[data-linked-pr-action]');
+   const linkedAction=find('[data-linked-pr-action]'),updateTransport=find('[data-update-pr-transport]'),updateView=find('[data-update-view]');
+   let updateHead='';
    if(linkedAction)linkedAction.addEventListener('click',event=>{if(linkedAction.getAttribute('aria-disabled')==='true')event.preventDefault();});
    function setGroupDisabled(disabled){toggle.disabled=disabled||(root.dataset.taskMerged==='true'&&prefs?.mode==='local');if(linkedAction){linkedAction.classList.toggle('btn-disabled',disabled);linkedAction.setAttribute('aria-disabled',String(disabled));if(disabled)linkedAction.setAttribute('tabindex','-1');else linkedAction.removeAttribute('tabindex');}if(disabled)root.dataset.primaryDisabled='true';if(toggle.disabled&&isOpen())controller.close(false);}
    function render(){
@@ -154,16 +160,20 @@ templ changesSplitActionScript() {
     root.querySelectorAll('[data-changes-mode]').forEach(button=>{const selected=button.dataset.changesMode===prefs.mode;button.classList.toggle('btn-active',selected);button.setAttribute('aria-pressed',String(selected));});
     repo.value=linkedTarget?.repository||prefs.repository;const selectedBranch=linkedTarget?linkedTarget.branch:prefs.branch;if(!Array.from(branch.options).some(o=>o.value===selectedBranch)){const option=document.createElement('option');option.value=selectedBranch;option.textContent=selectedBranch||(linkedTarget?'See linked PR':'Select a branch');branch.append(option);}branch.value=selectedBranch;localBranch.value=prefs.local_branch;method.value=prefs.method;
     repo.disabled=linked;branch.disabled=linked;find('[data-changes-linked-note]').hidden=!linked;
-    const view=find('[data-linked-pr-action]');if(view)view.hidden=!pr;primary.hidden=pr&&linked;
+    const updating=pr&&linked&&!!updateHead&&root.dataset.taskMerged!=='true'&&root.dataset.taskRunning!=='true';
+    if(linkedAction)linkedAction.hidden=!pr||updating;
+    if(updateView)updateView.hidden=!updating;
+    primary.hidden=pr&&linked&&!updating;
     const names={merge:'Merge',ff:'Fast-forward',rebase:'Rebase',squash:'Squash merge'};
     const destinations={merge:'Merge into ',ff:'Fast-forward ',rebase:'Rebase onto ',squash:'Squash merge into '};
-    primary.textContent=pr?'Create PR':(names[prefs.method]||'Merge');
-    primary.title=pr?(choice?choice.name+':'+prefs.branch:'Select a PR destination'):(destinations[prefs.method]||'Merge into ')+prefs.local_branch;
+    primary.textContent=updating?'Update PR':pr?'Create PR':(names[prefs.method]||'Merge');
+    primary.title=updating?'Publish changes to PR #'+updateTransport.dataset.updatePrTransport:pr?(choice?choice.name+':'+prefs.branch:'Select a PR destination'):(destinations[prefs.method]||'Merge into ')+prefs.local_branch;
     primary.setAttribute('aria-label',pr?primary.textContent+' ('+primary.title+')':primary.title);
     if(root.dataset.taskRunning==='true')primary.title='Wait for the task to finish before '+(pr?'creating a pull request.':'merging or rebasing.');
     const checkingLocal=!pr&&localLoading,waiting=saveCount>0||checkingLocal;
-    primary.disabled=root.dataset.taskRunning==='true'||busy||merging||saveFailed||(pr?(!choice||!prefs.branch):(root.dataset.taskMerged==='true'||!canLocal||!localValid||(!checkingLocal&&(!methodValid||localChecked!==prefs.local_branch||!mergeAllowed))));
-    root.dataset.primaryDisabled=String(pr&&linked?(linkedAction?.getAttribute('aria-disabled')==='true'):primary.disabled);
+    const prDisabled=linked?!updating:!choice||!prefs.branch;
+    primary.disabled=root.dataset.taskRunning==='true'||busy||merging||saveFailed||(pr?prDisabled:(root.dataset.taskMerged==='true'||!canLocal||!localValid||(!checkingLocal&&(!methodValid||localChecked!==prefs.local_branch||!mergeAllowed))));
+    root.dataset.primaryDisabled=String(pr&&linked&&!updating?(linkedAction?.getAttribute('aria-disabled')==='true'):primary.disabled);
     primary.setAttribute('aria-busy',String(waiting||busy||merging));
     primary.setAttribute('aria-disabled',String(primary.disabled||waiting));
     const descriptions={merge:'Combine the task branch with the target using a merge commit.',ff:'Move the target forward only if its history has not diverged.',squash:'Combine the task changes into one commit on the target branch.',rebase:'Replay task commits onto the target. This does not merge them into the target branch.'};
@@ -199,7 +209,8 @@ templ changesSplitActionScript() {
     if(primary.disabled||primary.getAttribute('aria-disabled')==='true'||!prefs)return;
     await pending;if(primary.disabled||primary.getAttribute('aria-disabled')==='true'||!prefs)return;
     let transport,values;
-    if(prefs.mode==='pr'){transport=find('[data-changes-pr-transport]');values={target_repo:prefs.repository,base:prefs.branch};}
+    if(prefs.mode==='pr'&&linked){if(!updateHead||!updateTransport)return;transport=updateTransport;values={update_pr:updateTransport.dataset.updatePrTransport,update_head:updateHead};}
+    else if(prefs.mode==='pr'){transport=find('[data-changes-pr-transport]');values={target_repo:prefs.repository,base:prefs.branch};}
     else{transport=Array.from(root.querySelectorAll('[data-merge-type]')).find(el=>el.dataset.mergeType===prefs.method);values={merge_type:prefs.method,merge_source:'changes_tab',changes_target:prefs.local_branch};}
     if(!transport)return;transport.setAttribute('hx-post',scopedURL(transport.getAttribute('hx-post')));transport.setAttribute('hx-vals',JSON.stringify(values));window.htmx.process(transport);controller.close(false);transport.click();
    });
@@ -212,6 +223,7 @@ templ changesSplitActionScript() {
    async function load(){settingsLoading=true;setGroupDisabled(true);retry.hidden=true;primary.disabled=true;primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','true');try{
     const data=await request(endpoint+'action-settings');if(!root.isConnected)return;prefs=data.preferences;choices=data.repositories||[];linkedTarget=data.linked_pr||null;githubError=data.github_error||'';
     if(linked)prefs.mode='pr';
+    updateHead=updateTransport&&String(data.update_pr)===updateTransport.dataset.updatePrTransport?data.update_head||'':'';
     if(linkedTarget&&!choices.some(c=>c.url===linkedTarget.repository))choices.push({url:linkedTarget.repository,name:linkedTarget.repository.replace(/^https:\/\//,''),default_branch:linkedTarget.branch});
     fill(repo,choices.map(c=>({value:c.url,label:c.name})));
     if(prefs.repository&&!choices.some(c=>c.url===prefs.repository)){const option=document.createElement('option');option.value=prefs.repository;option.textContent=prefs.repository.replace(/^https:\/\//,'')+' · Unavailable';option.disabled=true;repo.append(option);}

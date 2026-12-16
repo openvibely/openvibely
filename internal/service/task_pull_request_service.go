@@ -52,9 +52,11 @@ type OpenTaskPullRequestOptions struct {
 	// PreserveNeedsRepublish keeps a durable startup-sync publication marker
 	// until the caller has atomically completed the execution.
 	PreserveNeedsRepublish bool
-	// RequireExistingOpenPR limits startup reconciliation to this PR number.
+	// RequireExistingOpenPR limits publication to this PR number.
 	// It must never create or adopt a replacement when the PR was closed.
 	RequireExistingOpenPR int
+	// UpdateLocalHead pins a manual update to the commit shown in the UI.
+	UpdateLocalHead string
 }
 
 type OpenTaskPullRequestResult struct {
@@ -76,6 +78,25 @@ func (s *TaskPullRequestService) SetTaskCommitStatRepo(repo persistence.TaskComm
 
 func IsOpenPullRequestState(state string) bool {
 	return strings.EqualFold(strings.TrimSpace(state), "open")
+}
+
+// PendingTaskPRHead returns the committed snapshot eligible for manual publication.
+// GitHub's tree API can produce a different SHA for the same local commit.
+func PendingTaskPRHead(ctx context.Context, task *models.Task, pr *models.TaskPullRequest) string {
+	if task == nil || pr == nil || pr.PRNumber <= 0 || !IsOpenPullRequestState(pr.PRState) || pr.PublishedHeadSHA == "" || task.Status == models.StatusRunning || task.MergeStatus == models.MergeStatusMerged || task.WorktreePath == "" || task.WorktreeBranch == "" {
+		return ""
+	}
+	head, err := worktreeHeadSHA(ctx, task)
+	if err != nil || head == "" || head == pr.PublishedLocalHeadSHA || head == pr.PublishedHeadSHA {
+		return ""
+	}
+	if GetCurrentBranch(task.WorktreePath) != task.WorktreeBranch {
+		return ""
+	}
+	if status, err := GitStatusPorcelain(ctx, task.WorktreePath); err != nil || status != "" {
+		return ""
+	}
+	return head
 }
 
 func ValidateTaskPullRequestLiveState(project *models.Project, task *models.Task, repoRef *GitHubRepoRef, pr *GitHubPullRequest) error {
@@ -246,6 +267,7 @@ func (s *TaskPullRequestService) replaceBranchHeadForTask(ctx context.Context, p
 		return nil, fmt.Errorf("replacement pull request branch head is unavailable")
 	}
 	existingPR.PublishedHeadSHA = replacementHead
+	existingPR.PublishedLocalHeadSHA = replacementHead
 	if err := s.repo.Upsert(ctx, existingPR); err != nil {
 		return nil, fmt.Errorf("recording replacement pull request branch head: %w", err)
 	}
@@ -379,16 +401,26 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		}
 	}
 	var validatedExistingPR *GitHubPullRequest
+	var expectedRemote string
+	if opts.UpdateLocalHead != "" {
+		if opts.RequireExistingOpenPR <= 0 || PendingTaskPRHead(ctx, task, existingPR) != opts.UpdateLocalHead {
+			return nil, fmt.Errorf("task changes are no longer eligible for publication. Refresh the Changes tab")
+		}
+		expectedRemote = existingPR.PublishedHeadSHA
+	}
 	if opts.RequireExistingOpenPR > 0 {
 		if existingPR == nil || existingPR.PRNumber != opts.RequireExistingOpenPR || !IsOpenPullRequestState(existingPR.PRState) {
-			return nil, fmt.Errorf("startup reconciliation pull request #%d is no longer the recorded open pull request", opts.RequireExistingOpenPR)
+			return nil, fmt.Errorf("linked pull request #%d is no longer the recorded open pull request", opts.RequireExistingOpenPR)
 		}
 		livePR, err := s.github.GetPullRequest(ctx, repoRef, opts.RequireExistingOpenPR)
 		if err != nil {
-			return nil, fmt.Errorf("checking startup reconciliation pull request #%d: %w", opts.RequireExistingOpenPR, err)
+			return nil, fmt.Errorf("checking linked pull request #%d: %w", opts.RequireExistingOpenPR, err)
 		}
 		if err := ValidateTaskPullRequestLiveState(project, task, headRepo, livePR); err != nil {
-			return nil, fmt.Errorf("startup reconciliation pull request #%d is unavailable: %w", opts.RequireExistingOpenPR, err)
+			return nil, fmt.Errorf("linked pull request #%d is unavailable: %w", opts.RequireExistingOpenPR, err)
+		}
+		if opts.UpdateLocalHead != "" && (livePR.Number != opts.RequireExistingOpenPR || !strings.EqualFold(livePR.HeadSHA, expectedRemote)) {
+			return nil, fmt.Errorf("PR #%d changed on GitHub. Review the remote changes before updating", opts.RequireExistingOpenPR)
 		}
 		validatedExistingPR = livePR
 	}
@@ -432,7 +464,12 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	if commitMessage == "" {
 		commitMessage = fmt.Sprintf("Prepare task %s", task.ID)
 	}
+	localHead, _ := worktreeHeadSHA(ctx, task)
+	if opts.UpdateLocalHead != "" && localHead != opts.UpdateLocalHead {
+		return nil, fmt.Errorf("task branch changed before publication")
+	}
 	publishResult, err := s.github.PublishBranch(ctx, headRepo, GitHubPublishBranchRequest{
+		ExpectedRemoteHead:   expectedRemote,
 		RepoPath:             project.RepoPath,
 		WorktreePath:         task.WorktreePath,
 		Branch:               task.WorktreeBranch,
@@ -453,13 +490,16 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	if publishedHeadSHA == "" {
 		return nil, fmt.Errorf("publishing branch did not return a remote head sha")
 	}
+	if !strings.EqualFold(repoRef.FullName, headRepo.FullName) {
+		localHead = publishedHeadSHA
+	}
 	if publishResult != nil && publishResult.CreatedCommit {
 		s.recordPublishedCommitStat(ctx, task, publishResult, createReq.Base, commitMessage)
 	}
 	if existingPR != nil && IsOpenPullRequestState(existingPR.PRState) {
 		livePR := validatedExistingPR
 		if livePR != nil {
-			// Startup reconciliation already verified the PR before publication.
+			// The caller already verified the PR before publication.
 			// Trust the successful branch publication instead of immediately reading
 			// GitHub's eventually consistent pull-request representation again.
 			publishedPR := *livePR
@@ -482,7 +522,8 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 			}
 			liveURL := strings.TrimSpace(livePR.URL)
 			liveState := strings.TrimSpace(livePR.State)
-			changed := existingPR.HeadRepoURL != headRepo.HTMLURL
+			changed := existingPR.HeadRepoURL != headRepo.HTMLURL || existingPR.PublishedLocalHeadSHA != localHead
+			existingPR.PublishedLocalHeadSHA = localHead
 			existingPR.HeadRepoURL = headRepo.HTMLURL
 			if livePR.BaseRef != "" && existingPR.BaseBranch != livePR.BaseRef {
 				existingPR.BaseBranch = livePR.BaseRef
@@ -512,7 +553,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		}
 	}
 	if opts.RequireExistingOpenPR > 0 {
-		return nil, fmt.Errorf("startup reconciliation pull request #%d is no longer open or current; refusing to create a replacement", opts.RequireExistingOpenPR)
+		return nil, fmt.Errorf("linked pull request #%d is no longer open or current; refusing to create a replacement", opts.RequireExistingOpenPR)
 	}
 
 	foundPR, err := s.findPullRequestForTarget(ctx, repoRef, headRepo, createReq)
@@ -568,15 +609,16 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	}
 
 	record := &models.TaskPullRequest{
-		TaskID:           task.ID,
-		HeadRepoURL:      headRepo.HTMLURL,
-		BaseBranch:       createReq.Base,
-		PRNumber:         pr.Number,
-		PRURL:            pr.URL,
-		PRState:          pr.State,
-		PublishedHeadSHA: publishedHeadSHA,
-		IssueNumber:      opts.IssueNumber,
-		IssueURL:         strings.TrimSpace(opts.IssueURL),
+		TaskID:                task.ID,
+		HeadRepoURL:           headRepo.HTMLURL,
+		BaseBranch:            createReq.Base,
+		PRNumber:              pr.Number,
+		PRURL:                 pr.URL,
+		PRState:               pr.State,
+		PublishedHeadSHA:      publishedHeadSHA,
+		PublishedLocalHeadSHA: localHead,
+		IssueNumber:           opts.IssueNumber,
+		IssueURL:              strings.TrimSpace(opts.IssueURL),
 	}
 	if err := s.repo.Upsert(ctx, record); err != nil {
 		return nil, fmt.Errorf("saving pull request record: %w", err)

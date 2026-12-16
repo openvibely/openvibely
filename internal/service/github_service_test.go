@@ -2612,6 +2612,11 @@ func TestPublishBranchNoOpsWhenDesiredTreeMatchesRemoteTaskBranch(t *testing.T) 
 	}); err != nil {
 		t.Fatalf("PublishBranch returned error: %v", err)
 	}
+	if _, err := svc.PublishBranch(ctx, &GitHubRepoRef{Owner: "openvibely", Name: "openvibely"}, GitHubPublishBranchRequest{
+		RepoPath: repoDir, Branch: "task/api-publish", BaseBranch: "main", CommitMessage: "Manual update", ExpectedRemoteHead: remoteBaseSHA,
+	}); err == nil || !strings.Contains(err.Error(), "remote PR branch changed") {
+		t.Fatalf("expected stale remote rejection, got %v", err)
+	}
 }
 
 func TestPublishBranchRestoresRemoteTaskBranchToBaseWhenNoChanges(t *testing.T) {

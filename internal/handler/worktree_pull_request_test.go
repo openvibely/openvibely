@@ -927,3 +927,103 @@ func TestCreateTaskPullRequest_ChangesRechecksRunningStatusInsideLease(t *testin
 		t.Fatalf("running task reached GitHub %d times", githubCalls)
 	}
 }
+
+func TestTaskPullRequestManualUpdate(t *testing.T) {
+	h, e, _, db := setupTestHandlerWithStores(t)
+	h.SetTaskPullRequestRepo(db.TaskPullRequests)
+	ctx := context.Background()
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-b", "main")
+	runGit(t, dir, "config", "user.email", "test@example.com")
+	runGit(t, dir, "config", "user.name", "Test")
+	runGit(t, dir, "commit", "--allow-empty", "-m", "base")
+	runGit(t, dir, "checkout", "-b", "task/update")
+	commit := func(content string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, dir, "add", "README.md")
+		runGit(t, dir, "commit", "-m", content)
+		return strings.TrimSpace(runGit(t, dir, "rev-parse", "HEAD"))
+	}
+	first := commit("first")
+	project := &models.Project{Name: "Update", RepoPath: dir, RepoURL: "https://github.com/example/repo"}
+	if err := h.projectSvc.Create(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	task := &models.Task{ProjectID: project.ID, Title: "Update", Category: models.CategoryActive, Status: models.StatusCompleted, WorktreePath: dir, WorktreeBranch: "task/update", MergeTargetBranch: "main"}
+	if err := h.taskRepo.Create(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	remote := strings.Repeat("a", 40)
+	live := &service.GitHubPullRequest{Number: 42, URL: project.RepoURL + "/pull/42", State: "open", HeadRef: task.WorktreeBranch, HeadRepoFullName: "example/repo", HeadSHA: remote, BaseRef: "main"}
+	calls, creates := 0, 0
+	h.SetGitHubService(&fakeGitHubService{
+		resolveRepoFn: func(context.Context, string, string) (*service.GitHubRepoRef, error) {
+			return &service.GitHubRepoRef{Owner: "example", Name: "repo", FullName: "example/repo", HTMLURL: project.RepoURL}, nil
+		},
+		findPRFn: func(context.Context, *service.GitHubRepoRef, string) (*service.GitHubPullRequest, error) {
+			return nil, nil
+		},
+		createPRFn: func(context.Context, *service.GitHubRepoRef, service.GitHubCreatePullRequestRequest) (*service.GitHubPullRequest, error) {
+			creates++
+			return live, nil
+		},
+		getPullRequestFn: func(context.Context, *service.GitHubRepoRef, int) (*service.GitHubPullRequest, error) {
+			return live, nil
+		},
+		publishBranchFn: func(_ context.Context, _ *service.GitHubRepoRef, r service.GitHubPublishBranchRequest) (*service.GitHubPublishBranchResult, error) {
+			calls++
+			if calls > 1 {
+				if r.ExpectedRemoteHead != remote || r.Branch != task.WorktreeBranch || r.BaseBranch != "main" {
+					t.Fatalf("unexpected publication %+v", r)
+				}
+				live.HeadSHA = strings.Repeat("b", 40)
+			}
+			return &service.GitHubPublishBranchResult{HeadSHA: live.HeadSHA}, nil
+		},
+	})
+	post := func(form url.Values) string {
+		req := httptest.NewRequest(http.MethodPost, "/tasks/"+task.ID+"/worktree/pull-request", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("HX-Request", "true")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec.Header().Get("HX-Trigger")
+	}
+	check := func(want string) {
+		t.Helper()
+		o, err := h.changesActionSettings(ctx, task.ID)
+		if err != nil || o.UpdateHead != want || (want != "" && o.UpdatePR != 42) {
+			t.Fatalf("want pending head %q, got %+v err=%v", want, o, err)
+		}
+	}
+	if msg := post(nil); !strings.Contains(msg, "created (#42)") {
+		t.Fatal(msg)
+	}
+	check("")
+	next := commit("second")
+	check(next)
+	form := url.Values{"update_pr": {"42"}, "update_head": {first}}
+	post(form)
+	form.Set("update_head", next)
+	live.State = "closed"
+	post(form)
+	live.State = "open"
+	live.HeadSHA = strings.Repeat("c", 40)
+	post(form)
+	if calls != 1 || creates != 1 {
+		t.Fatal("stale or closed updates published")
+	}
+	live.HeadSHA = remote
+	check(next)
+	if msg := post(form); !strings.Contains(msg, "updated (#42)") {
+		t.Fatal(msg)
+	}
+	check("")
+	post(form)
+	if calls != 2 || creates != 1 {
+		t.Fatalf("published %d, created %d", calls, creates)
+	}
+}

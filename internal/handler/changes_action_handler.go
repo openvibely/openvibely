@@ -30,6 +30,8 @@ type changesRepositoryChoice struct {
 	DefaultBranch string `json:"default_branch"`
 }
 type changesActionOptions struct {
+	UpdatePR      int                       `json:"update_pr,omitempty"`
+	UpdateHead    string                    `json:"update_head,omitempty"`
 	LinkedPR      *changesActionPreferences `json:"linked_pr,omitempty"`
 	Preferences   changesActionPreferences  `json:"preferences"`
 	Repositories  []changesRepositoryChoice `json:"repositories"`
@@ -178,6 +180,10 @@ func (h *Handler) changesActionSettings(ctx context.Context, taskID string) (cha
 			target, err := service.TaskPullRequestTarget(record.PRURL, record.PRNumber, source)
 			if err != nil {
 				return result, err
+			}
+			if head := service.PendingTaskPRHead(ctx, task, record); head != "" {
+				result.UpdatePR = record.PRNumber
+				result.UpdateHead = head
 			}
 			result.LinkedPR = &changesActionPreferences{Repository: target.HTMLURL, Branch: record.BaseBranch}
 		}

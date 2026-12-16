@@ -171,6 +171,7 @@ type GitHubCreatePullRequestRequest struct {
 }
 
 type GitHubPublishBranchRequest struct {
+	ExpectedRemoteHead   string // Manual updates must not overwrite newer remote work.
 	PreserveLocalHistory bool   // Publish the actual task commits rather than rebuilding a remote tree.
 	LocalBaseBranch      string // Local diff baseline, independent of the remote PR target.
 	RepoPath             string
@@ -911,6 +912,9 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 	} else if !isGitHubRefMissingError(err) {
 		return nil, fmt.Errorf("resolving remote publish branch %q: %w", branch, err)
 	}
+	if publishReq.ExpectedRemoteHead != "" && !strings.EqualFold(remoteBranchSHA, publishReq.ExpectedRemoteHead) {
+		return nil, fmt.Errorf("remote PR branch changed before publication")
+	}
 	baseTreeSHA := ""
 	if hasGitHubBranchDeletions(changes) {
 		baseTreeSHA, err = s.githubCommitTreeSHA(ctx, token, repo, remoteBaseSHA)
@@ -981,7 +985,12 @@ func (s *GitHubService) PublishBranch(ctx context.Context, repo *GitHubRepoRef, 
 	if err != nil {
 		return nil, err
 	}
-	if err := s.publishExistingLocalCommitWithToken(ctx, token, repo, branch, commitSHA, false); err != nil {
+	if publishReq.ExpectedRemoteHead != "" {
+		// A manual update cannot recreate a deleted branch or retry on a new parent.
+		if err := s.patchBranchRef(ctx, token, repo, branch, commitSHA, false); err != nil {
+			return nil, err
+		}
+	} else if err := s.publishExistingLocalCommitWithToken(ctx, token, repo, branch, commitSHA, false); err != nil {
 		nonFastForward := isGitHubNonFastForwardError(err)
 		if !nonFastForward && !isGitHubRefAlreadyExistsError(err) {
 			return nil, err
@@ -1073,12 +1082,7 @@ func (s *GitHubService) githubCommitStats(ctx context.Context, token string, rep
 	}, nil
 }
 
-func (s *GitHubService) publishExistingLocalCommitWithToken(ctx context.Context, token string, repo *GitHubRepoRef, branch, sha string, force bool) error {
-	branch = strings.TrimSpace(branch)
-	sha = strings.TrimSpace(sha)
-	if branch == "" || sha == "" {
-		return fmt.Errorf("branch and sha are required")
-	}
+func (s *GitHubService) patchBranchRef(ctx context.Context, token string, repo *GitHubRepoRef, branch, sha string, force bool) error {
 	payload := map[string]any{"sha": sha, "force": force}
 	body, _ := json.Marshal(payload)
 	updateEndpoint := fmt.Sprintf("%s/repos/%s/%s/git/refs/heads/%s", githubAPIBaseURLForRepo(repo, s.apiBaseURL), url.PathEscape(repo.Owner), url.PathEscape(repo.Name), pathEscapeGitRef(branch))
@@ -1088,7 +1092,16 @@ func (s *GitHubService) publishExistingLocalCommitWithToken(ctx context.Context,
 	}
 	s.applyGitHubHeaders(req, token)
 	req.Header.Set("Content-Type", "application/json")
-	if err := s.doGitHubJSON(req, nil); err == nil {
+	return s.doGitHubJSON(req, nil)
+}
+
+func (s *GitHubService) publishExistingLocalCommitWithToken(ctx context.Context, token string, repo *GitHubRepoRef, branch, sha string, force bool) error {
+	branch = strings.TrimSpace(branch)
+	sha = strings.TrimSpace(sha)
+	if branch == "" || sha == "" {
+		return fmt.Errorf("branch and sha are required")
+	}
+	if err := s.patchBranchRef(ctx, token, repo, branch, sha, force); err == nil {
 		return nil
 	} else if !isGitHubRefMissingError(err) {
 		return err

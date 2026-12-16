@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"unicode/utf16"
 
@@ -875,6 +876,8 @@ func (h *Handler) taskPullRequestProjectContext(c echo.Context) (string, bool, e
 // pullRequestArgs opens a PR. ProjectID is the project the request was made
 // in; when set, the task must belong to it.
 type pullRequestArgs struct {
+	UpdatePR     int
+	UpdateHead   string
 	TaskID       string
 	ProjectID    string
 	FromTaskCard bool
@@ -889,6 +892,14 @@ func (h *Handler) CreateTaskPullRequest(c echo.Context) error {
 		FromTaskCard: cardMutationSource(c),
 		TargetRepo:   strings.TrimSpace(c.FormValue("target_repo")),
 		Base:         strings.TrimSpace(c.FormValue("base")),
+	}
+	if raw := c.FormValue("update_pr"); raw != "" || c.FormValue("update_head") != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n <= 0 || c.FormValue("update_head") == "" {
+			return echo.NewHTTPError(http.StatusBadRequest, "Invalid PR update")
+		}
+		args.UpdatePR = n
+		args.UpdateHead = c.FormValue("update_head")
 	}
 	if args.FromTaskCard {
 		args.ProjectID = strings.TrimSpace(c.FormValue("project_id"))
@@ -948,11 +959,16 @@ var actPullRequest = defineAction("task.pullrequest", func(h *Handler, ctx conte
 		return taskPullRequestFailure(a.FromTaskCard, "Task pull request repository not available"), nil
 	}
 
+	if a.UpdatePR < 0 || (a.UpdatePR > 0) != (a.UpdateHead != "") {
+		return failText(http.StatusBadRequest, "Invalid PR update"), nil
+	}
 	var eligibilityReason string
 	result, mutationErr := h.newTaskPullRequestService().OpenForTaskValidated(ctx, project, task, service.OpenTaskPullRequestOptions{
-		CommitMessage: h.buildPullRequestPrepCommitMessage(ctx, task),
-		TargetRepoURL: a.TargetRepo,
-		Base:          a.Base,
+		RequireExistingOpenPR: a.UpdatePR,
+		UpdateLocalHead:       a.UpdateHead,
+		CommitMessage:         h.buildPullRequestPrepCommitMessage(ctx, task),
+		TargetRepoURL:         a.TargetRepo,
+		Base:                  a.Base,
 	}, func() (*models.Project, *models.Task, error) {
 		currentTask, loadErr := h.taskSvc.GetByID(ctx, a.TaskID)
 		if loadErr != nil || currentTask == nil {
@@ -993,7 +1009,9 @@ var actPullRequest = defineAction("task.pullrequest", func(h *Handler, ctx conte
 	}
 
 	msg := fmt.Sprintf("GitHub PR reused (#%d)", result.PullRequest.Number)
-	if result.ReusedExistingRecord {
+	if a.UpdatePR > 0 {
+		msg = fmt.Sprintf("GitHub PR updated (#%d)", a.UpdatePR)
+	} else if result.ReusedExistingRecord {
 		msg = fmt.Sprintf("GitHub PR already exists (#%d)", result.PullRequest.Number)
 	} else if result.Created {
 		msg = fmt.Sprintf("GitHub PR created (#%d)", result.PullRequest.Number)

@@ -443,3 +443,21 @@ func TestBrowserFunctional_ChangesSplitActionLinkedPRNavigation(t *testing.T) {
 		}
 	})
 }
+
+func TestBrowserFunctional_ChangesSplitActionManualUpdate(t *testing.T) {
+	chrome := chatNavigationChromePath(t)
+	server := worktreeActionsFixture(t, "", nil)
+	defer server.Close()
+	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-manual-update", func(b *composerFocusCDP) {
+		b.waitFor("settings loaded", `String(document.querySelector('[data-changes-settings-toggle]')?.disabled===false)`, "true")
+		b.evaluate(`window.pendingUpdate=true;const originalFetch=window.fetch;window.fetch=async (url,opts)=>{const r=await originalFetch(url,opts);if(window.pendingUpdate && String(url).includes('/action-settings') && !opts?.method){const data=await r.json();return Response.json({...data,update_pr:42,update_head:'abc'})}return r};document.addEventListener('htmx:afterRequest',e=>{if(e.detail.requestConfig.path.includes('/pull-request'))window.sent=e.detail.requestConfig.parameters});htmx.ajax('GET','/tasks/layer-task/changes?pr_state=open',{target:'#changes-content',swap:'innerHTML'});'ok'`)
+		b.waitFor("update offered", `String(document.querySelector('[data-changes-primary]:not([hidden]):enabled')?.textContent==='Update PR'&&document.querySelector('[data-linked-pr-action]').hidden)`, "true")
+		b.click(`[data-changes-settings-toggle]`)
+		b.waitFor("view still available", `String(document.querySelector('[data-update-view]').checkVisibility())`, "true")
+		b.clickMenuBackdrop(`[data-changes-settings-toggle]`)
+		b.click(`[data-changes-primary]`)
+		b.waitFor("linked PR and local commit submitted", `String(window.sent?.update_pr==='42'&&window.sent?.update_head==='abc')`, "true")
+		b.evaluate(`window.pendingUpdate=false;window.ovChangesSplit.refresh(document);'ok'`)
+		b.waitFor("view restored", `String(document.querySelector('[data-linked-pr-action]:not([hidden])')?.textContent==='View PR #42'&&document.querySelector('[data-changes-primary]').hidden)`, "true")
+	})
+}
