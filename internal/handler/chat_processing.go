@@ -2475,39 +2475,49 @@ func (h *Handler) completeWithSuccessWithPRReconciliation(ctx context.Context, e
 	if readiness != persistence.CompleteSuccessCompleted {
 		return readiness, nil
 	}
-	if republishOpenPR {
-		trustedPublication, err = h.republishOpenPullRequestAfterStartupSync(ctx, taskID)
-		if err != nil {
-			return readiness, err
-		}
-	}
 	// Load task state before publishing the terminal event so any final status
 	// transition is visible when the client refreshes in response to ExecCompleted.
 	task, err := h.taskRepo.GetByID(ctx, taskID)
 	if err != nil {
 		applog.Infof("[handler] completeWithSuccess task=%s error getting task: %v", taskID, err)
 	}
+	capture := func() (string, error) {
+		if workDir == "" {
+			return "", nil
+		}
+		execForCommit, _ := h.execRepo.GetByID(persistence.WithExecutionPayload(ctx, persistence.ExecutionPrompt), execID)
+		return h.captureTaskDiffOutput(ctx, task, execForCommit, workDir, output)
+	}
+	var diffOutput string
+	if republishOpenPR {
+		// Publication records the local HEAD, so commit the follow-up first.
+		diffOutput, err = capture()
+		if err != nil {
+			return readiness, fmt.Errorf("committing follow-up before PR publication: %w", err)
+		}
+		trustedPublication, err = h.republishOpenPullRequestAfterStartupSync(ctx, taskID)
+		if err != nil {
+			return readiness, err
+		}
+	}
 	if blocked, reason := h.blockGitHubSDLCSuccessWithoutPullRequest(ctx, task, trustedPublication); blocked {
 		return persistence.CompleteSuccessCompleted, errors.New(reason)
 	}
 
-	// Capture changes and clear stale merge state before completion becomes visible.
-	if workDir != "" {
-		execForCommit, _ := h.execRepo.GetByID(persistence.WithExecutionPayload(ctx, persistence.ExecutionPrompt), execID)
-		diffOutput := h.captureTaskDiffOutput(ctx, task, execForCommit, workDir, output)
+	if !republishOpenPR {
+		diffOutput, _ = capture()
+	}
+	if diffOutput != "" {
+		if err := h.execRepo.UpdateDiffOutput(ctx, execID, diffOutput); err != nil {
+			applog.Infof("[handler] completeWithSuccess exec=%s error updating diff: %v", execID, err)
+		}
 
-		if diffOutput != "" {
-			if err := h.execRepo.UpdateDiffOutput(ctx, execID, diffOutput); err != nil {
-				applog.Infof("[handler] completeWithSuccess exec=%s error updating diff: %v", execID, err)
-			}
-
-			// Reset stale terminal merge states when follow-up creates new changes.
-			if task != nil && task.WorktreePath != "" &&
-				(task.MergeStatus == models.MergeStatusMerged || task.MergeStatus == models.MergeStatusConflict) {
-				applog.Infof("[handler] completeWithSuccess task=%s resetting merge_status from %s to pending (new changes detected)", taskID, task.MergeStatus)
-				if err := h.taskRepo.UpdateMergeStatus(ctx, taskID, models.MergeStatusPending); err != nil {
-					applog.Infof("[handler] completeWithSuccess task=%s error resetting merge status: %v", taskID, err)
-				}
+		// Reset stale terminal merge states when follow-up creates new changes.
+		if task != nil && task.WorktreePath != "" &&
+			(task.MergeStatus == models.MergeStatusMerged || task.MergeStatus == models.MergeStatusConflict) {
+			applog.Infof("[handler] completeWithSuccess task=%s resetting merge_status from %s to pending (new changes detected)", taskID, task.MergeStatus)
+			if err := h.taskRepo.UpdateMergeStatus(ctx, taskID, models.MergeStatusPending); err != nil {
+				applog.Infof("[handler] completeWithSuccess task=%s error resetting merge status: %v", taskID, err)
 			}
 		}
 	}
@@ -2899,9 +2909,9 @@ func (h *Handler) startFollowupDiffSnapshotBroadcast(ctx context.Context, taskID
 	return stop, done
 }
 
-func (h *Handler) captureTaskDiffOutput(ctx context.Context, task *models.Task, exec *models.Execution, workDir string, outputSummary string) string {
+func (h *Handler) captureTaskDiffOutput(ctx context.Context, task *models.Task, exec *models.Execution, workDir string, outputSummary string) (string, error) {
 	if workDir == "" {
-		return ""
+		return "", nil
 	}
 
 	if task != nil {
@@ -2928,11 +2938,11 @@ func (h *Handler) captureTaskDiffOutput(ctx context.Context, task *models.Task, 
 			if commitErr != nil {
 				applog.Infof("[handler] error committing task follow-up worktree changes task=%s worktree=%s: %v", task.ID, workDir, commitErr)
 			}
-			return service.GetWorktreeDiffWithUncommitted(repoDir, worktreeBranch, targetBranch, workDir)
+			return service.GetWorktreeDiffWithUncommitted(repoDir, worktreeBranch, targetBranch, workDir), commitErr
 		}
 	}
 
-	return h.llmSvc.CaptureGitDiff(workDir)
+	return h.llmSvc.CaptureGitDiff(workDir), nil
 }
 
 // completeWithFailure marks an execution and its task as failed, moves it to backlog,

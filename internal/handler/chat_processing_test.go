@@ -6284,12 +6284,14 @@ func TestProcessStreamingResponseRepublishesOpenPRAfterStartupSync(t *testing.T)
 	h.SetTaskPullRequestRepo(prRepo)
 
 	agent := createAgent(t, llmConfigRepo)
-	project := &models.Project{Name: "Synchronized follow-up", RepoURL: "https://github.com/openvibely/openvibely", RepoPath: t.TempDir()}
+	project := &models.Project{Name: "Synchronized follow-up", RepoURL: "https://github.com/openvibely/openvibely", RepoPath: createHandlerTestGitRepo(t)}
 	require.NoError(t, h.projectSvc.Create(ctx, project))
 	task := &models.Task{
 		ProjectID: project.ID, Title: "Synchronized follow-up", Prompt: "Reconcile", Category: models.CategoryActive, Status: models.StatusRunning,
 		AgentID: &agent.ID, WorktreePath: t.TempDir(), WorktreeBranch: "task/synchronized-followup", MergeTargetBranch: "main",
 	}
+	runGit(t, project.RepoPath, "worktree", "add", "-b", task.WorktreeBranch, task.WorktreePath, "main")
+	require.NoError(t, os.WriteFile(filepath.Join(task.WorktreePath, "followup.txt"), []byte("follow-up"), 0644))
 	require.NoError(t, h.taskSvc.Create(ctx, task))
 	require.NoError(t, prRepo.Upsert(ctx, &models.TaskPullRequest{
 		TaskID: task.ID, PRNumber: 1196, PRURL: "https://github.com/openvibely/openvibely/pull/1196", PRState: "open",
@@ -6306,6 +6308,7 @@ func TestProcessStreamingResponseRepublishesOpenPRAfterStartupSync(t *testing.T)
 		},
 		publishBranchFn: func(context.Context, *service.GitHubRepoRef, service.GitHubPublishBranchRequest) (*service.GitHubPublishBranchResult, error) {
 			publishCalls++
+			require.Equal(t, "follow-up", runGit(t, task.WorktreePath, "show", "HEAD:followup.txt"))
 			duringPublish, err := h.execRepo.GetByID(ctx, executionID)
 			require.NoError(t, err)
 			require.Equal(t, models.ExecRunning, duringPublish.Status, "publication must precede execution and automation completion")
@@ -6329,7 +6332,7 @@ func TestProcessStreamingResponseRepublishesOpenPRAfterStartupSync(t *testing.T)
 
 	h.processStreamingResponse(streamingResponseParams{
 		ExecID: exec.ID, TaskID: task.ID, Message: exec.PromptSent, Agent: *agent, ProjectID: project.ID,
-		IsTaskFollowup: true, Task: task, RepublishOpenPRAfterStartupSync: true,
+		WorkDir: task.WorktreePath, IsTaskFollowup: true, Task: task, RepublishOpenPRAfterStartupSync: true,
 	})
 
 	require.Equal(t, 1, publishCalls)
@@ -6341,6 +6344,10 @@ func TestProcessStreamingResponseRepublishesOpenPRAfterStartupSync(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, publishedHead, reloaded.PublishedHeadSHA)
 	require.False(t, reloaded.NeedsRepublish)
+	require.Equal(t, runGit(t, task.WorktreePath, "rev-parse", "HEAD"), reloaded.PublishedLocalHeadSHA)
+	finished, err := h.taskRepo.GetByID(ctx, task.ID)
+	require.NoError(t, err)
+	require.Empty(t, service.PendingTaskPRHead(ctx, finished, reloaded))
 }
 
 func TestProcessStreamingResponseKeepsStartupSyncPublicationPendingAfterFailure(t *testing.T) {
