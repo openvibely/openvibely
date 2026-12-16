@@ -35,9 +35,12 @@ func TestBrowserFunctional_ChatBubbleNavigation(t *testing.T) {
   var el=document.getElementById(id), input=host.querySelector('textarea'), tracker=new window.ChatScrollTracker(el);
   input.focus(); el.scrollTop=50;
   for (var name of ['ArrowUp','ArrowDown']) {
-   assert(!key(input,name),id+' Command+'+name+' intercepted in composer');
-   assert(!key(document.body,name),id+' Command+'+name+' intercepted on body');
-   assert(el.scrollTop===50,id+' Command+'+name+' moved transcript');
+   for (var modifier of ['metaKey','ctrlKey']) {
+    var options={metaKey:false,[modifier]:true};
+    assert(!key(input,name,options),id+' '+modifier+'+'+name+' intercepted in composer');
+    assert(!key(document.body,name,options),id+' '+modifier+'+'+name+' intercepted on body');
+    assert(el.scrollTop===50,id+' '+modifier+'+'+name+' moved transcript');
+   }
    assert(!key(input,name,{metaKey:false}),id+' plain arrow intercepted');
    assert(!key(input,name,{shiftKey:true}),id+' selection shortcut intercepted');
    assert(!key(input,name,{isComposing:true}),id+' composition intercepted');
