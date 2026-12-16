@@ -270,7 +270,7 @@ func TestTaskDetailsReplacesUnavailableModelInChrome(t *testing.T) {
   added.dataset.value='new-model';
   added.dataset.pickerName='New model';
   catalog.appendChild(added);
-  document.dispatchEvent(new CustomEvent('openvibely:task-catalog',{detail:{server:'',user:document.documentElement.dataset.preferenceUserId,options:'{}',selected:'default',html:catalog.innerHTML}}));
+  document.dispatchEvent(new CustomEvent('openvibely:task-catalog',{detail:{server:'',user:document.documentElement.dataset.preferenceUserId,options:'{}',selected:'default',current_id:'` + personal + `',html:catalog.innerHTML}}));
  };
  window.taskWorkspace.openPanel('details');
  document.querySelector('[data-detail-editor="prompt"]').click();
