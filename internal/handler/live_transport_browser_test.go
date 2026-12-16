@@ -130,7 +130,7 @@ assert(output === finalOutput, 'content changed across frame/navigation boundary
 assert(subscription.readyState === 2 && sockets.length === 2 && socket.readyState === 1, 'completion replaced the shared connection');
 assert(timers.size === 0, 'unexpected timer left after recovery');
 `},
-		{name: "queue_requires_current_subscription", script: `
+		{name: "queue_opt_in_survives_subscription_changes", script: `
 const socket=sockets[0], project=window._sidebarSSE=openVibelyLive.live('project','',{taskState:true});
 frame(socket,{event:'ready'});
 const id=project.command.id;
@@ -139,13 +139,15 @@ function optIn(projectId='project') {
  document.dispatchEvent(new CustomEvent('htmx:configRequest',{detail}));
  return detail.headers['X-OpenVibely-Live-Queue'];
 }
-assert(!optIn(),'unconfirmed subscription');
+assert(optIn()==='task','missing opt-in before subscription');
 frame(socket,{id,event:'subscribed',data:{task_state:true}});
-assert(!optIn(),'old server lost HTML fallback');
+assert(optIn()==='task','owner decides HTML fallback');
 frame(socket,{id,event:'subscribed',data:{task_state:true,task_queue:true}});
 assert(optIn()==='task'&&!optIn('other'),'wrong queue scope');
 frame(socket,{id,event:'retry'});
-assert(!optIn(),'failed subscription opted in');
+assert(optIn()==='task','missing opt-in during retry');
+socket.close();
+assert(optIn()==='task','missing opt-in while disconnected');
 `},
 		{name: "task_snapshot_recovery", script: `
 const socket=sockets[0];

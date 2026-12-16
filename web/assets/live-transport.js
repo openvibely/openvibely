@@ -403,16 +403,18 @@
         views.set(root,{slots,sequence:state.sequence,epoch:state.epoch,sorts:state.sorts});
         return changed;
     }
-    // Only opt out of replacement HTML when the matching live subscription is ready.
     document.addEventListener('htmx:configRequest', event => {
         const cfg = event.detail;
         if (cfg?.verb === 'post' && cfg.elt?.id === 'task-thread-form' && cfg.target?.id === 'task-thread-messages') {
             const view = cfg.elt.closest('#task-thread-view');
             const project = window._sidebarSSE;
             const scope = project?.command.project_id;
-            if (connected && view?.dataset.taskId && project?.taskQueue && project.readyState === 1 &&
-                (scope === view.dataset.projectId || scope === '__all_projects__' || scope?.startsWith('__repo_'))) {
+            // The owner decides whether it can publish the row. Connection timing
+            // must not switch an in-flight send back to HTML during recovery.
+            if (view?.dataset.taskId && (!scope || scope === view.dataset.projectId ||
+                scope === '__all_projects__' || scope.startsWith('__repo_'))) {
                 cfg.headers['X-OpenVibely-Live-Queue'] = view.dataset.taskId;
+                if (!project?.taskQueue || project.readyState !== 1) view._queueNeedsSync = true;
             }
             return;
         }

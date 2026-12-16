@@ -1447,12 +1447,15 @@ templ TaskThreadLiveEventsScript(taskID string) {
 					}
 					var reconnectHandler = function(event) {
 						var detail = event.detail || {};
-						if (!detail.reconnected || !currentTaskThreadView()) return;
+						var view = currentTaskThreadView();
+						// A send can precede the very first subscription and miss its queue event.
+						if (!view || (!detail.reconnected && !view._queueNeedsSync)) return;
+						delete view._queueNeedsSync;
 						var pendingContainer = currentPendingContainer();
 						if (pendingContainer && typeof htmx !== 'undefined') {
 							reconcilePendingInputs(pendingContainer);
 						}
-						if (window.reconcileTaskThreadState) window.reconcileTaskThreadState(taskId);
+						if (detail.reconnected && window.reconcileTaskThreadState) window.reconcileTaskThreadState(taskId);
 					};
 					window._taskThreadReconnectHandlers = window._taskThreadReconnectHandlers || {};
 				if (window._taskThreadReconnectHandlers[taskId]) {
