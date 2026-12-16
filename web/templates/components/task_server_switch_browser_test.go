@@ -238,12 +238,33 @@ func TestBrowserFunctional_TaskServerMoveOtherWindow(t *testing.T) {
  emit();await Promise.resolve();
  if(warnings.length!==1)throw Error('missing navigation failure warning');
  window.openVibelyNavigate=navigate;
- let pending='/tasks/another';
+ let pending=null;
  window.openVibelyNavigationSelectionURL=()=>pending;
  const settle=async()=>{
   pending=null;document.dispatchEvent(new Event('openvibely-navigation-selection'));
   await new Promise(resolve=>setTimeout(resolve,10));
  };
+ // Reverse the order: the automatic move starts first, then a newer page aborts it.
+ let generation=0;
+ window.openVibelyNavigationGeneration=()=>generation;
+ for(const leave of [true,false]){
+  let abort;
+  window.openVibelyNavigate=()=>new Promise((_,reject)=>{abort=reject;});
+  emit();
+  if(!abort)throw Error('previous move left composer locked');
+  pending='/tasks/newer';generation++;
+  abort(new DOMException('superseded','AbortError'));
+  await Promise.resolve();
+  window.openVibelyNavigate=navigate;
+  if(root._followingMove)throw Error('aborted move left sparkle locked');
+  const settled=settle();
+  if(leave)composer.remove();
+  await settled;
+  if(navigations!==(leave?0:1))throw Error('wrong move count after interruption: '+navigations);
+  if(leave)document.body.append(composer);
+ }
+ if(root._followingMove||warnings.length!==1)throw Error('move recovery left lock or warning');
+ navigations=0;pending='/tasks/another';
  // History can change just before the outgoing composer is removed.
  emit();const swapped=settle();composer.remove();await swapped;
  if(navigations)throw Error('move displaced a successful navigation');
