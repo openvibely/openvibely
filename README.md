@@ -111,7 +111,7 @@ See the <a href="https://docs.openvibely.ai/installation" target="_blank" rel="n
 
 ## Run From Source
 
-Requires Go `1.27.4+`:
+Requires Go `1.27.5+`:
 
 ```bash
 git clone https://github.com/openvibely/openvibely.git
