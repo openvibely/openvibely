@@ -19,6 +19,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/openvibely/openvibely/internal/agentlibrary"
 	"github.com/openvibely/openvibely/internal/agentplugins"
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/internal/httpretry"
 	"github.com/openvibely/openvibely/internal/models"
 	"github.com/openvibely/openvibely/internal/persistence"
@@ -2060,6 +2061,10 @@ func TestHandler_InstallPlugin_EditAgentAutoEnablesPlugin(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	agentRepo := db.Agents
 	h.SetAgentRepo(agentRepo)
+	h.broadcaster = events.NewBroadcaster()
+	viewer, err := h.broadcaster.SubscribeTaskView("default")
+	require.NoError(t, err)
+	defer h.broadcaster.Unsubscribe(viewer)
 
 	agent := &models.Agent{Name: "agent-a", Description: "a", SystemPrompt: "a", Model: "inherit", Tools: []string{"Read"}}
 	if err := agentRepo.Create(context.Background(), agent); err != nil {
@@ -2119,12 +2124,22 @@ func TestHandler_InstallPlugin_EditAgentAutoEnablesPlugin(t *testing.T) {
 	if updated == nil || len(updated.Plugins) != 1 || updated.Plugins[0] != "playwright@claude-plugins-official" {
 		t.Fatalf("expected plugin enabled for agent, got %#v", updated)
 	}
+	require.Len(t, viewer, 1)
+	require.Equal(t, events.AgentsChanged, (<-viewer).Type)
+
+	// Enabling the same plugin again does not change the agent.
+	require.NoError(t, h.enablePluginForAgent(t.Context(), agent.ID, updated.Plugins[0]))
+	require.Empty(t, viewer)
 }
 
 func TestHandler_InstallPlugin_EditAgentEnableFailureReturnsRetryableError(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	agentRepo := db.Agents
 	h.SetAgentRepo(agentRepo)
+	h.broadcaster = events.NewBroadcaster()
+	viewer, err := h.broadcaster.SubscribeTaskView("default")
+	require.NoError(t, err)
+	defer h.broadcaster.Unsubscribe(viewer)
 
 	agent := &models.Agent{Name: "agent-a", Description: "a", SystemPrompt: "a", Model: "inherit", Tools: []string{"Read"}}
 	if err := agentRepo.Create(context.Background(), agent); err != nil {
@@ -2183,6 +2198,7 @@ func TestHandler_InstallPlugin_EditAgentEnableFailureReturnsRetryableError(t *te
 	if len(updated.Plugins) != 0 {
 		t.Fatalf("expected plugin list unchanged after enable failure, got %v", updated.Plugins)
 	}
+	require.Empty(t, viewer)
 }
 
 func TestHandler_UninstallPlugin_SuccessSuppressesReconcileWarningPayload(t *testing.T) {

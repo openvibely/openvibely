@@ -591,6 +591,7 @@ func (h *Handler) enablePluginForAgent(ctx context.Context, agentID, pluginID st
 	if err := h.agentRepo.Update(ctx, agent); err != nil {
 		return fmt.Errorf("update agent plugins: %w", err)
 	}
+	h.publishAgentChanges(agent)
 	return nil
 }
 
