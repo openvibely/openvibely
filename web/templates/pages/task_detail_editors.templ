@@ -121,6 +121,7 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
  (function() {
   var root = document.getElementById('task-detail-content');
   var picker = root.querySelector('#task-property-picker'), dialog = root.querySelector('#task-detail-text-editor');
+  var promptPreview = false;
   var current = null, field = '', busy = false;
   var search = picker.querySelector('.ov-menu-search input');
   var createTag = picker.querySelector('[data-custom-tag]');
@@ -313,6 +314,18 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
    var editor = event.target.closest('[data-detail-editor]');
    if (!editor) return;
+   // Edits beyond the board preview can leave that preview identical.
+   if (editor.dataset.detailEditor === 'prompt' && promptPreview) {
+    busy = true;
+    try {
+     var snapshot = await window.openVibelyLive.taskSnapshot(root, 'prompt');
+     if (!editor.isConnected) return;
+     editor.dataset.value = snapshot.prompt || '';
+    } catch (error) {
+     if (editor.isConnected) window.showToast?.('Could not load the full prompt. Please try again.', 'error');
+     return;
+    } finally { busy = false; flushMetrics(); }
+   }
    current = editor; field = editor.dataset.detailEditor;
    dialog.querySelector('[data-editor-title]').textContent = field === 'goal' ? 'Goal' : 'Prompt';
    dialog.querySelector('textarea').value = editor.dataset.value || '';
@@ -382,6 +395,15 @@ templ TaskDetailEditors(task *models.Task, agents []models.LLMConfig, definition
    }
    apply('category', task.category, task.category);
    apply('priority', task.priority, ['', 'Low', 'Normal', 'High', 'Urgent'][task.priority] || 'Normal');
+   var prompt = root.querySelector('#task-prompt-panel [data-detail-editor="prompt"]');
+   if (prompt && typeof task.prompt_preview === 'boolean') {
+    promptPreview = task.prompt_preview;
+    // Update the next edit without touching an open dialog's draft.
+    if (!promptPreview) prompt.dataset.value = task.prompt;
+   }
+   root.querySelectorAll('#task-auto-merge-panel [data-auto-merge-toggle]').forEach(function(input) {
+    if (typeof task[input.name] === 'boolean') input.checked = task[input.name];
+   });
    var model = task.model_id || '';
    var modelLabel = !model ? 'Auto' : model === 'default' ? 'Default' : task.model || 'Unknown model';
    var modelRow = metrics.querySelector('[data-detail-property="agent_id"]');

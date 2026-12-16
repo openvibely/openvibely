@@ -193,6 +193,7 @@ func (h *Handler) sendTaskSnapshot(ctx context.Context, cmd liveCommand, reads *
 }
 
 type taskSnapshot struct {
+	Prompt string               `json:"prompt,omitempty"`
 	HTML   string               `json:"html,omitempty"`
 	TurnID string               `json:"turnID,omitempty"`
 	State  *taskTranscriptState `json:"state,omitempty"`
@@ -221,8 +222,7 @@ func transcriptHash(text string) string {
 	return fmt.Sprintf("%x", hash.Sum64())
 }
 
-// The project feed already carries inspector fields. Only request missing
-// conversation content, scoped to the authorized owner and mounted task.
+// Scope missing conversation content and full prompts to the authorized task.
 func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSnapshot, error) {
 	var result taskSnapshot
 	if cmd.Chat {
@@ -279,6 +279,12 @@ func (h *Handler) readTaskSnapshot(ctx context.Context, cmd liveCommand) (taskSn
 	}
 	var component templ.Component
 	switch cmd.Mode {
+	case "prompt":
+		if owned {
+			return result, authz.ErrDenied
+		}
+		result.Prompt = task.Prompt
+		return result, nil
 	case "thread", "execution", "revision":
 		limit := cmd.Limit
 		if limit < 1 || limit > taskThreadWindowLimitMax {
