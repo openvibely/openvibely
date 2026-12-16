@@ -193,7 +193,7 @@
     window.ovTaskChecklist = {receive, capture, started, complete, clearMovedSelection};
     const css = document.createElement('style');
     css.textContent = `
-    ov-task-checklist,.ov-mini,.ov-spark {--accent:var(--ov-primary,var(--ov-primary-action-color))}
+    ov-task-checklist,.ov-mini {--accent:var(--ov-primary,var(--ov-primary-action-color))}
     ov-task-checklist:empty, .ov-mini [hidden],ov-task-checklist [hidden] {display:none!important}
     ov-task-checklist {display:block;background:var(--ov-input-bg,oklch(var(--b1)));padding:4px 8px;margin-bottom:8px;border-radius:17px;clip-path:var(--superellipse-clip);font-size:13px}
     ov-task-checklist:has([aria-expanded=false]) {border-radius:0}
@@ -208,7 +208,7 @@
     .ov-list-toggle[aria-pressed=true]:before {border-color:var(--accent);background:radial-gradient(var(--accent) 46%,transparent 49%);opacity:1}
     .ov-list-toggle span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .ov-list-row .btn {opacity:.55}.ov-list-row .btn:hover {opacity:1}
-    .ov-spark.btn {position:fixed;z-index:101;width:24px;height:24px;min-height:0;padding:0;color:var(--accent)!important;font-size:17px}
+    .ov-spark.btn {position:fixed;z-index:101;width:24px;height:24px;min-height:0;padding:0;transition:none;animation:none}
     ::highlight(ov-passage) {background-color:color-mix(in srgb,var(--ov-primary,var(--ov-primary-action-color)) 26%, transparent)}
     .ov-mini {position:fixed;z-index:102;width:min(360px,calc(100vw - 16px));padding:12px 16px;border-radius:18px;box-shadow:0 8px 32px #0004,0 0 0 1px #8883;font-size:14px;background:var(--ov-input-bg,oklch(var(--b1)))}
     .ov-mini textarea {display:block;width:100%;background:none;border:none;resize:none;outline:none;margin:0 0 8px;padding:0;line-height:1.5}
@@ -307,8 +307,13 @@
     // observer per message, or scroll-time hit testing, even while streaming.
     const spark = document.createElement('button');
     spark.type = 'button';
-    spark.className = 'ov-spark btn btn-ghost btn-xs btn-square';
-    spark.textContent = '✦';
+    spark.className = 'ov-spark btn btn-ghost btn-xs btn-square opacity-50 hover:opacity-100';
+    const pixieStar = 'M0-10 C1.7-2.9 2.9-1.7 10 0 C2.9 1.7 1.7 2.9 0 10 C-1.7 2.9-2.9 1.7-10 0 C-2.9-1.7-1.7-2.9 0-10Z';
+    spark.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" class="pointer-events-none">
+        <path transform="translate(9.5 13) scale(.95)" d="${pixieStar}"/>
+        <path transform="translate(18 5) scale(.5)" d="${pixieStar}"/>
+        <path transform="translate(19.5 18) scale(.35)" d="${pixieStar}"/>
+    </svg>`;
     spark.setAttribute('aria-label','Work with this text');
     const blockSelector = 'p,li,h1,h2,h3,h4,h5,h6,pre,blockquote,ul,ol';
     function close() {

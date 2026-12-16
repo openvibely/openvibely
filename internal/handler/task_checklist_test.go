@@ -121,7 +121,12 @@ func TestTaskChecklistBrowser(t *testing.T) {
      return $('.ov-spark')?.style.top;
    };
    const top=await hover(upper,a.top+4);
-   const gutter=$('.ov-spark').style.left;
+   const spark=$('.ov-spark'), icon=spark.querySelector('svg');
+   check(icon.clientWidth===14 && icon.clientHeight===14 && spark.offsetWidth===24 && spark.offsetHeight===24,'sparkle icon and hit area');
+   check(getComputedStyle(icon).pointerEvents==='none','sparkle artwork must not intercept pointer events');
+   const clip=$('#task-thread-form-action-cluster label');
+   check(getComputedStyle(icon).fill===getComputedStyle(clip).color && getComputedStyle(spark).opacity===getComputedStyle(clip).opacity,'sparkle should match composer icons');
+   const gutter=spark.style.left;
    const bold=upper.querySelector('strong').firstChild;
    getSelection().setBaseAndExtent(bold,5,bold,0);
    upper.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
