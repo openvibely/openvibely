@@ -57,7 +57,7 @@ func TestBrowserFunctional_PopoverCompatibility(t *testing.T) {
 				// duplicates fixture IDs inside the hidden model-options list.
 				if r.URL.Path == "/tasks/new" && r.URL.Query().Get("model_options") == "1" {
 					w.Header().Set("Content-Type", "text/html")
-					fmt.Fprint(w, `<li data-value="default">Default</li>`)
+					fmt.Fprint(w, `<li data-value="auto">Auto</li><li data-value="default">Default</li>`)
 					return
 				}
 				if r.URL.Path == "/tasks/new" && r.URL.Query().Get("agent_options") == "1" {

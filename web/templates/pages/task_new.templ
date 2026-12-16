@@ -138,6 +138,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       if (!menu || !row) return;
       menu.replaceChildren();
       options.querySelectorAll('li[data-value]:not([data-picker-hidden="true"])').forEach(function(option) {
+       if (option.dataset.value === 'default') return;
        var button = document.createElement('button');
        button.type = 'button';
        button.disabled = loading;
@@ -148,7 +149,7 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       });
       if (!preserve) {
        row.dataset.value = 'default';
-       row.querySelector('[data-property-label]').textContent = 'Default';
+       row.querySelector('[data-property-label]').textContent = 'Model';
       }
       row.disabled = loading;
      }
@@ -281,7 +282,10 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
       var fellBack = !root._explicitModel && !Array.from(options.children).some(function(option) {
        return option.dataset.value === desiredModel && option.dataset.pickerHidden !== 'true';
       });
-      if (fellBack) desiredModel = 'default';
+      if (fellBack || desiredModel === 'default') {
+       desiredModel = window.ovModelPicker.initialTaskModel(picker)?.id || 'auto';
+       fellBack = true;
+      }
       syncDetailModels(options, false, preserve);
       input.value = desiredModel;
       picker.disabled = false;
@@ -400,9 +404,13 @@ templ NewTaskContent(project *models.Project, agents []models.LLMConfig, agentDe
        if ('tier' in saved) overrides.tier = saved.tier;
       }
       pageRoot._draftModelReady = true;
+      // Older drafts saved the Default placeholder. Resolve it once the catalog is ready.
+      if (saved.model === 'default' && !picker.disabled && picker.form.dataset.destinationModelsPending !== 'true') {
+       saved.model = window.ovModelPicker?.initialTaskModel(picker)?.id || saved.model;
+      }
       // Preserve the saved identity even if navigation interrupts its lookup.
       model.value = saved.model;
-      var option = Array.from(picker.parentElement.querySelectorAll('li[data-value]')).find(function(item) { return item.dataset.value === saved.model; });
+      var option = saved.model !== 'default' && Array.from(picker.parentElement.querySelectorAll('li[data-value]')).find(function(item) { return item.dataset.value === saved.model; });
       if (option) {
        window._setChatCustomSelectValue?.(picker, saved.model);
        window.ovModelPicker?.restoreDraftSettings(picker, saved.controls);

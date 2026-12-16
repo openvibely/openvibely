@@ -83,15 +83,16 @@ func TestTaskModelPreferenceInChrome(t *testing.T) {
  const saved=sessionStorage.getItem(draftKey);
  assert(JSON.parse(saved).modelOverrides[window.ovModelPicker.modelKey(picker,picker.dataset.currentValue)].tier==='' && !JSON.parse(saved).inheritModel,'explicit reset lost');
  window.ovModelPicker.close();
- await select('default');
-
+ await select('auto');
+ await wait(()=>writes.some(cmd=>cmd.model_save.agent_id==='auto'));
+ const beforeRestore=writes.length;
  sessionStorage.setItem(draftKey,saved);
  document.body.dispatchEvent(new Event('htmx:historyRestore'));
  assert(picker.dataset.currentValue==='`+a.ID+`','draft lost model');
  assert(picker.form.elements.reasoning_effort.value==='high' && picker.form.elements.service_tier.value==='','draft lost settings');
- assert(writes.length===1,'restoring a draft changed the preference');
+ assert(writes.length===beforeRestore,'restoring a draft changed the preference');
  `)
-	require.Contains(t, htmxGet(e, path+"&model_options=1").Body.String(), `data-task-model="default"`)
+	require.Contains(t, htmxGet(e, path+"&model_options=1").Body.String(), `data-task-model="auto"`)
 }
 
 func TestTaskModelPreferenceScopeAndFallback(t *testing.T) {
@@ -179,7 +180,7 @@ func TestTaskModelPreferenceOrderInChrome(t *testing.T) {
  await htmx.ajax('GET','/tasks/new?project_id=default',{target:'#main-content',swap:'innerHTML'});
  const next=document.getElementById('task-thread-form-agent-select');await wait(()=>next!==picker&&next?._ovModelState&&!next.disabled);
  assert(next.dataset.currentValue==='`+a.ID+`','pending choice missing');
- select(next,'default');select(next,'`+b.ID+`');
+ select(next,'auto');select(next,'`+b.ID+`');
  await new Promise(done=>setTimeout(done,400));
  assert(!saved.length,'second command overtook first');
  release();await picker._ovModelState.ready;await wait(()=>saved.length);
@@ -291,7 +292,7 @@ func TestTaskModelPreferenceReopenDoesNotRetryInChrome(t *testing.T) {
  await htmx.ajax('GET','/tasks/new?project_id=default',{target:'#main-content',swap:'innerHTML'});
  const next=document.getElementById('task-thread-form-agent-select');
  await wait(()=>next!==p && next?._ovModelState && !next.disabled);
- assert(next.dataset.currentValue===('`+expected+`'||'default'),'new task inherited failed save');`)
+ assert(next.dataset.currentValue===('`+expected+`'||'`+a.ID+`'),'new task inherited failed save');`)
 
 			stored, err := h.taskRepo.GetByID(t.Context(), task.ID)
 			require.NoError(t, err)
@@ -742,7 +743,7 @@ func TestTaskModelPreferenceDelayedSocketInChrome(t *testing.T) {
  const res=await fetch('/ui/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_model})});
  assert(res.ok,'second client failed');await updated;check(draft);
  const next=await navigate('/tasks/new');
- assert(next.dataset.currentValue==='default','stale model after combined update');
+ assert(next.dataset.currentValue===a,'stale model after combined update');
  assert(next.form.elements.reasoning_effort.value==='low' && next.form.elements.service_tier.value==='default','stale controls after combined update');`)
 }
 
@@ -990,8 +991,8 @@ func TestTaskModelDefaultOnReopen(t *testing.T) {
 			require.NoError(t, err)
 			saved, err := h.taskRepo.TaskModelSettings(t.Context(), id, "")
 			require.NoError(t, err)
-			require.Nil(t, task.AgentID)
-			require.Equal(t, models.TaskModelDefault, task.ModelSelection)
+			require.Equal(t, &a.ID, task.AgentID)
+			require.Equal(t, models.TaskModelExplicit, task.ModelSelection)
 			require.Equal(t, a.ID, saved.Config.ID)
 			require.Equal(t, "high", saved.Effort)
 			require.Equal(t, "priority", saved.ServiceTier)
@@ -1000,12 +1001,12 @@ func TestTaskModelDefaultOnReopen(t *testing.T) {
  await wait(()=>b?._ovModelState && !b.disabled);
  await b._ovModelState.ready;
  const data=new FormData(b.form),fields=['agent_id','reasoning_effort','service_tier'].map(k=>data.get(k));
- assert(fields[0]==='default' && b.dataset.savedAgent==='default' && fields[1]==='high'&&fields[2]==='priority','reopened='+JSON.stringify(fields));`)
+ assert(fields[0]==='`+a.ID+`' && b.dataset.savedAgent===fields[0] && fields[1]==='high'&&fields[2]==='priority','reopened='+JSON.stringify(fields));`)
 		})
 	}
 }
 
-func TestTaskModelDefaultFollowsProviderUntilPinned(t *testing.T) {
+func TestTaskModelDefaultStaysPinned(t *testing.T) {
 	h, e, r := setupTestHandler(t)
 	e.GET("/events/ws", h.LiveWebSocket)
 	a := createAgent(t, r, func(m *models.LLMConfig) {
@@ -1023,7 +1024,7 @@ func TestTaskModelDefaultFollowsProviderUntilPinned(t *testing.T) {
 	path := "/tasks/" + task.ID + "?project_id=default"
 	setup := `const p=document.getElementById('task-thread-form-agent-select');await wait(()=>p?._ovModelState && !p.disabled);await p._ovModelState.ready;
  const select=async(value)=>{window._setChatCustomSelectValue(p,value);p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value}}));await p._ovModelState.pending;};`
-	runTaskModelScenario(t, e, path, setup+`await select('default');assert(p.dataset.savedAgent==='default','pinned the resolved ID');`)
+	runTaskModelScenario(t, e, path, setup+`assert(p.dataset.savedAgent==='`+a.ID+`','missing initial model');`)
 	ctx := t.Context()
 	check := func(mode, model string) {
 		t.Helper()
@@ -1034,10 +1035,10 @@ func TestTaskModelDefaultFollowsProviderUntilPinned(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, model, saved.Config.ID)
 	}
-	check("default", a.ID)
+	check("explicit", a.ID)
 	require.NoError(t, r.SetDefault(ctx, b.ID))
-	check("default", b.ID)
-	runTaskModelScenario(t, e, path, setup+`assert(p.dataset.currentValue==='default','Default lost');await select('`+b.ID+`');`)
+	check("explicit", a.ID)
+	runTaskModelScenario(t, e, path, setup+`assert(p.dataset.currentValue==='`+a.ID+`','existing task switched models');await select('`+b.ID+`');`)
 	require.NoError(t, r.SetDefault(ctx, a.ID))
 	check("explicit", b.ID)
 	runTaskModelScenario(t, e, path, setup+`await select('auto');`)
@@ -1070,8 +1071,8 @@ func TestTaskModelDefaultRecoveryAndQueuedSend(t *testing.T) {
 	send(a.ID)
 	stored, err := h.taskRepo.GetByID(ctx, task.ID)
 	require.NoError(t, err)
-	require.Nil(t, stored.AgentID)
-	require.Equal(t, models.TaskModelDefault, stored.ModelSelection)
+	require.Equal(t, &a.ID, stored.AgentID)
+	require.Equal(t, models.TaskModelExplicit, stored.ModelSelection)
 	require.NoError(t, r.SetDefault(ctx, b.ID))
 	send("")
 	queued, err := h.threadInputRepo.ListPendingForTask(ctx, task.ID)

@@ -4367,14 +4367,15 @@ func TestTaskRepo_ListTaskReferencesUsesCompactProjection(t *testing.T) {
 	ctx := context.Background()
 
 	task := &models.Task{
-		ProjectID:   "default",
-		Title:       "Compact reference task",
-		Category:    models.CategoryActive,
-		Priority:    4,
-		Status:      models.StatusPending,
-		Prompt:      strings.Repeat("p", 64*1024),
-		ChainConfig: `{"enabled":true,"payload":"` + strings.Repeat("c", 16*1024) + `"}`,
-		SwarmConfig: `{"payload":"` + strings.Repeat("s", 16*1024) + `"}`,
+		ProjectID:      "default",
+		Title:          "Compact reference task",
+		ModelSelection: models.TaskModelAuto,
+		Category:       models.CategoryActive,
+		Priority:       4,
+		Status:         models.StatusPending,
+		Prompt:         strings.Repeat("p", 64*1024),
+		ChainConfig:    `{"enabled":true,"payload":"` + strings.Repeat("c", 16*1024) + `"}`,
+		SwarmConfig:    `{"payload":"` + strings.Repeat("s", 16*1024) + `"}`,
 	}
 	if err := repo.Create(ctx, task); err != nil {
 		t.Fatalf("create task: %v", err)

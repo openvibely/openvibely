@@ -440,14 +440,15 @@
     s.tiers[id] = overrides?.tier ?? saved.tier;
   }
 
-  function syncCatalogSelection(btn) {
-    // Default can keep its label while resolving to a different model.
-    const m = current(btn);
-    if (m?.id === 'default' && state(btn).currentKey !== key(m) &&
-        btn.closest('#task-detail-content[data-task-id=""]')) {
-      applyRememberedSettings(btn, m, taskScope(modelProject(btn)));
-    }
-    sync(btn);
+  // Keep the shared catalog's Default row as resolution metadata only.
+  function initialTaskModel(btn) {
+    const all = options(btn);
+    const id = all.find(m => m.id === 'default')?.effectiveID;
+    return all.find(m => m.id === id) || all.find(m => m.provider && !m.hidden) || all.find(m => m.id === 'auto');
+  }
+
+  function pickerChoices(btn) {
+    return options(btn).filter(m => m.id !== 'default' || !btn.hasAttribute('data-remember-task-model'));
   }
 
   function taskChange(btn, kind) {
@@ -555,10 +556,8 @@
   function applyTaskPreference(btn, draft = {}) {
     const scope = taskScope(modelProject(btn));
     const selected = scope.edits.get('model')?.agent_id || scope.selected;
-    if (!selected) return;
-    const all = options(btn);
     const m = draft._explicitModel ? current(btn) :
-      all.find(item => item.id === selected && !item.hidden) || all.find(item => item.id === 'default');
+      pickerChoices(btn).find(item => item.id === selected && !item.hidden) || initialTaskModel(btn);
     if (!m) return;
     applyRememberedSettings(btn, m, scope);
     if (!draft._explicitModel && !scope.edits.has('model')) scope.label = m.displayName;
@@ -854,7 +853,7 @@
   }
   function initialTabForCurrentModel() {
     if (!active) return "pins";
-    const all = options(active);
+    const all = pickerChoices(active);
     const m = current(active);
     if (!m || !m.provider || favorites[m.id]) return "pins";
     return providers(all).includes(m.connection) ? m.connection : "pins";
@@ -964,7 +963,7 @@
       manageBtn.innerHTML = icons.__manage;
     }
     const scroll = railTabs.scrollTop;
-    const all = options(active);
+    const all = pickerChoices(active);
     const listProviders = providers(all);
     if (activeTab !== "pins" && !listProviders.includes(activeTab)) {
       activeTab = "pins";
@@ -1030,7 +1029,7 @@
   function renderList() {
     if (!active) return;
     const scroll = list.scrollTop,
-      all = options(active).filter((m) => !m.hidden),
+      all = pickerChoices(active).filter((m) => !m.hidden),
       q = search.value.trim().toLowerCase();
     const focused = list.contains(document.activeElement)
       ? document.activeElement
@@ -1513,13 +1512,17 @@
       const draft = btn.closest('#task-detail-content[data-task-id=""]');
       if (draft && !draft._explicitModel && !draft._pendingDraftModel &&
           !options(btn).some(m => m.id === selected && !m.hidden)) {
-        selected = 'default';
-        window._setChatCustomSelectValue(btn, selected);
+        const fallback = initialTaskModel(btn);
+        if (fallback) {
+          selected = fallback.id;
+          applyRememberedSettings(btn, fallback, taskScope(project));
+          window._setChatCustomSelectValue(btn, selected);
+        }
         taskScope(project).label = '';
       }
       btn.dispatchEvent(new CustomEvent("composer-model-options-updated", {
         bubbles: true,
-        detail: options(btn).filter(model => !model.hidden),
+        detail: pickerChoices(btn).filter(model => !model.hidden),
       }));
       btn._ovModelsStale = false;
       if (!current(btn)) {
@@ -1536,7 +1539,7 @@
       const value = selected;
       window._setChatCustomSelectValue(btn, value);
       btn.closest("form").querySelector('[name="agent_id"]').value = value;
-      syncCatalogSelection(btn);
+      sync(btn);
       const selectedModel = current(btn);
       if (
         !btn.hasAttribute('data-remember-task-model') && selectedModel &&
@@ -1590,7 +1593,7 @@
     }
   }
   window.ovModelPicker = {
-    applyTaskPreference, pendingTaskModel, endTaskLoading, taskCatalogOptions,
+    applyTaskPreference, initialTaskModel, pendingTaskModel, endTaskLoading, taskCatalogOptions,
     draftControls(btn) {
       const id = state(btn)?.currentKey;
       if (id) return {id, effort: field(btn).value, tier: tierField(btn)?.value || ''};
@@ -1696,8 +1699,7 @@
       s.error = "";
       s.permissionError = false;
       s.failedSave = false;
-      if (manual) sync(btn);
-      else syncCatalogSelection(btn);
+      sync(btn);
 
       if (manual && btn.hasAttribute('data-remember-task-model') && current(btn)) {
         applyRememberedSettings(btn, current(btn), taskScope(modelProject(btn)));

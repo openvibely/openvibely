@@ -3873,7 +3873,11 @@ templ ChatInputForm(config ChatInputFormConfig) {
                             form.setAttribute('hx-post', normalPostEndpoint);
                             htmx.process(form);
                         }
-                        var hasDraft = !!conversationNavigation || explicitDestination || !!root?.querySelector('[data-draft-property="agent_definition_id"]')?.value || !['', 'auto', 'default'].includes(form.querySelector('[name="agent_id"]')?.value || '') || !!composerMessage().trim() || !!form.querySelector('[data-pending-attachment]') || !!root?.querySelector('input[name="title"]')?.value.trim();
+                        // An untouched task already has a concrete initial model.
+                        var hasModelEdit = form.id === 'task-thread-form'
+                            ? !!root?._explicitModel || !!Object.keys(root?._modelOverrides || {}).length
+                            : !['', 'auto', 'default'].includes(form.querySelector('[name="agent_id"]')?.value || '');
+                        var hasDraft = !!conversationNavigation || explicitDestination || !!root?.querySelector('[data-draft-property="agent_definition_id"]')?.value || hasModelEdit || !!composerMessage().trim() || !!form.querySelector('[data-pending-attachment]') || !!root?.querySelector('input[name="title"]')?.value.trim();
                         var next = projectInput.value;
                         if (recoverDestination || (recoveringDestination && !projectInput.value)) {
                             // A new task can move to an available copy; persisted conversations
