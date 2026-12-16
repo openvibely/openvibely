@@ -456,22 +456,6 @@ func (h *Handler) UpdateProviderKey(c echo.Context) error {
 	return providerActionSaved(c)
 }
 
-func (h *Handler) SetProviderDefault(c echo.Context) error {
-	configs, err := h.llmConfigRepo.ListPickerOptions(c.Request().Context())
-	if err != nil {
-		return err
-	}
-	for _, cfg := range configs {
-		if cfg.ProviderConnectionID == c.Param("id") && cfg.Model == c.FormValue("model") {
-			if err = h.llmConfigRepo.SetDefault(c.Request().Context(), cfg.ID); err != nil {
-				return err
-			}
-			return providerActionSaved(c)
-		}
-	}
-	return echo.NewHTTPError(400, "Choose an available model from this account")
-}
-
 // RefreshProviderCatalogs runs after the owning server's scheduled token refresh.
 func (h *Handler) RefreshProviderCatalogs(ctx context.Context, startup bool) {
 	connections, err := h.llmConfigRepo.ListProviderConnections(ctx)

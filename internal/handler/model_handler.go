@@ -1295,40 +1295,6 @@ func (h *Handler) DisconnectModelOAuthConnection(c echo.Context) error {
 	return c.Redirect(http.StatusSeeOther, "/models")
 }
 
-func (h *Handler) SetDefaultModel(c echo.Context) error {
-
-	id := c.Param("id")
-	applog.Infof("[handler] SetDefaultModel id=%s", id)
-
-	agent, err := h.llmConfigRepo.GetByID(c.Request().Context(), id)
-	if err != nil {
-		applog.Infof("[handler] SetDefaultModel fetch error: %v", err)
-		return err
-	}
-	if agent == nil {
-		applog.Infof("[handler] SetDefaultModel not found id=%s", id)
-		return echo.NewHTTPError(http.StatusNotFound, "agent not found")
-	}
-	if !agent.SupportedForConnection() {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("%s model %q is no longer supported; select a supported model", agent.Provider, agent.Model))
-	}
-
-	if err := h.llmConfigRepo.SetDefault(c.Request().Context(), agent.ID); err != nil {
-		applog.Infof("[handler] SetDefaultModel update error: %v", err)
-		return err
-	}
-	applog.Infof("[handler] SetDefaultModel success id=%s", id)
-	if h.workerSvc != nil {
-		h.workerSvc.DispatchNext()
-	}
-
-	// Return updated agents list for HTMX
-	if isHTMX(c) {
-		return h.renderRefreshedModels(c)
-	}
-	return c.Redirect(http.StatusSeeOther, "/models")
-}
-
 func (h *Handler) DeleteModelsBulk(c echo.Context) error {
 	ids, err := decodeBulkIDs(c.Request().Body)
 	if err != nil {

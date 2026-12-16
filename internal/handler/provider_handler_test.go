@@ -230,7 +230,16 @@ func TestProviderDefaultPreservesCredentialOwner(t *testing.T) {
 	require.NoError(t, repo.SaveProviderCatalog(ctx, conn.ID, []models.DiscoveredModel{{ID: "child", Visible: true}}, "live"))
 	before, err := repo.GetByID(ctx, owner.ID)
 	require.NoError(t, err)
-	rec := postForm(e, "/providers/"+conn.ID+"/default", url.Values{"model": {"child"}})
+	options, err := repo.ListPickerOptions(ctx)
+	require.NoError(t, err)
+	var childID string
+	for _, option := range options {
+		if option.ProviderConnectionID == conn.ID && option.Model == "child" {
+			childID = option.ID
+		}
+	}
+	require.NotEmpty(t, childID)
+	rec := postForm(e, "/providers/"+conn.ID+"/settings", url.Values{"name": {owner.Name}, "default_id": {childID}})
 	require.Equal(t, http.StatusSeeOther, rec.Code, rec.Body.String())
 	current, err := repo.GetDefault(ctx)
 	require.NoError(t, err)
