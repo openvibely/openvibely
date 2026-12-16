@@ -56,12 +56,26 @@ setTimeout(async()=>{try{
  window.ovTaskChecklist.receive(root.dataset.taskId,list);
  const source=form.previousElementSibling;
  source.querySelector('.ov-list-toggle').click();
+ const recoveryKey='ov.task-handoff.'+root.dataset.taskId;
+ function failPopup(){
+  const xhr={status:503,getResponseHeader:()=>null};
+  const message='> Quoted context\n> Other quote\n\nExplain';
+  const triggeringEvent={_chatSubmissionPayload:{mini:'popup',message}};
+  const detail={elt:form,xhr,requestConfig:{triggeringEvent}};
+  input.value=message;
+  form.dispatchEvent(new CustomEvent('htmx:beforeRequest',{bubbles:true,detail}));
+  input.value='Keep my prompt';
+  form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail}));
+ }
+ failPopup();
+ if(sessionStorage.getItem(recoveryKey)!==null)throw Error('popup created main recovery draft');
  const failed={status:503,getResponseHeader:()=>null};
  const before=new CustomEvent('htmx:beforeRequest',{bubbles:true,cancelable:true,detail:{elt:form,xhr:failed}});form.dispatchEvent(before);
  if(before.defaultPrevented)throw Error('normal Send intercepted');
  form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,successful:false,xhr:failed}}));
  if(input.value!=='Keep my prompt'||new FormData(form).get('attachment_session_id')!=='source')throw Error('failed Send lost draft');
- const saved=JSON.parse(sessionStorage.getItem('ov.task-handoff.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'));if(saved.destination!=='cloud'||saved.message!=='Keep my prompt')throw Error('retry state not saved');
+ failPopup();
+ const saved=JSON.parse(sessionStorage.getItem(recoveryKey));if(saved.destination!=='cloud'||saved.message!=='Keep my prompt')throw Error('retry state not saved');
  const mini=%t,accepted=%t;
  const payload=mini?{mini:'popup',unsentDraft:window.saveChatPendingAttachmentState(form)}:{};
  if(!source.store.selected)throw Error('failed move cleared checklist selection');
