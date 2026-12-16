@@ -176,9 +176,18 @@
             return shown;
         }
         function writeTabHistory(entry, views, push) {
-            // Restore the shell first: the browsing project need not own either pane.
+            // A same-project split has a single sidebar destination. Preserve an
+            // existing aggregate list that already includes both conversations.
+            let scope = select.value;
+            if (entry.kind === 'split') {
+                const [left, right] = entry.tasks;
+                if (left.project_id === right.project_id && !window.openVibelyProjectInScope(left.project_id, scope)) {
+                    const project = window.openVibelyProjectPage(window.openVibelyProjectTab(left.project_id));
+                    if (Array.from(select.options).some(option => option.value === project)) scope = project;
+                }
+            }
             const url = new URL('/tasks', location.origin);
-            url.searchParams.set('project_id', select.value); // browsing context; each pane carries its actual owner
+            url.searchParams.set('project_id', scope);
             url.searchParams.set('workspace_tab', entry.id);
             const focused = entry.tasks.find(ref => ref.task_id === entry.focused_task_id) || entry.tasks[0];
             url.searchParams.set('workspace_task', focused.task_id);
@@ -193,6 +202,10 @@
             delete historyState.workspaceTabs;
             if (push && !restoring && location.pathname + location.search !== url.pathname + url.search) history.pushState(historyState, '', url);
             else history.replaceState(historyState, '', url);
+            if (scope !== select.value) {
+                window.openVibelyRestoreWorkspaceProject();
+                window.dispatchEvent(new CustomEvent('openvibely-task-tabs-restored'));
+            }
             sync();
             return true;
         }
