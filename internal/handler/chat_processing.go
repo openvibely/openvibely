@@ -2170,6 +2170,7 @@ func (h *Handler) retryFailedTaskThreadExecution(ctx context.Context, taskID str
 		return err
 	}
 	if !started {
+		h.publishTaskInputQueued(*queued)
 		go h.PromoteQueuedTaskThreadInput(taskID)
 		return nil
 	}
