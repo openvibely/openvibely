@@ -38,8 +38,6 @@ var shortcutGroups = []shortcutGroup{
 		{Action: "Previous message in history", Keys: []string{"↑"}, Context: "Composer must have saved message history. Start from the first line with no selection.", MacOnly: false},
 		{Action: "Next message in history", Keys: []string{"↓"}, Context: "Only while browsing message history, with no selection; eventually restores your draft.", MacOnly: false},
 		{Action: "Exit message history", Keys: []string{"Esc"}, Context: "Only while browsing composer message history. Restores your draft.", MacOnly: false},
-		{Action: "Jump to previous message", Keys: []string{"⌘", "↑"}, Context: "In the conversation or its composer. macOS only.", MacOnly: true},
-		{Action: "Jump to next message", Keys: []string{"⌘", "↓"}, Context: "In the conversation or its composer. macOS only.", MacOnly: true},
 	}},
 	{Name: "Menus & panels", Description: "Use these when the relevant control has keyboard focus.", Entries: []shortcutEntry{
 		{Action: "Move through picker results", Keys: []string{"↑", "or", "↓"}, Context: "With the project or breadcrumb picker open and focused.", MacOnly: false},
