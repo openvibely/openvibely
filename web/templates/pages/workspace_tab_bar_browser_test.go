@@ -600,6 +600,20 @@ window.tabVisible=id=>{
 			}
 			if floating && target == "#main-content" {
 				b.waitFor("floating tab and split preview", `String(!!document.querySelector('[data-task-tab-drag-ghost]') && !!document.querySelector('[data-task-split-preview]'))`, "true")
+				if got := b.evaluate(`String((()=>{
+ const root=document.documentElement, style=root.getAttribute('data-tab-style');
+ const ghost=document.querySelector('[data-task-tab-drag-ghost]');
+ try {
+  return ['attached','detached'].every(mode=>{
+   root.setAttribute('data-tab-style',mode);
+   return getComputedStyle(ghost,'::after').content==='none';
+  });
+ } finally {
+  if(style===null) root.removeAttribute('data-tab-style'); else root.setAttribute('data-tab-style',style);
+ }
+})())`); got != "true" {
+					t.Fatal("floating task tab carried the tab strip separator")
+				}
 				if got := b.evaluate(`JSON.stringify(window.openVibelyTaskTabs.currentConversation())`); got != beforeConversation {
 					t.Fatalf("drag replaced destination: %s -> %s", beforeConversation, got)
 				}
