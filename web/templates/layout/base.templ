@@ -28,6 +28,7 @@ type buildVersionContextKey struct{}
 type uiPreferencesContextKey struct{}
 
 type UIPreferences struct {
+ WorkspaceTabs string
  ProjectLocations string
 	PinnedProjectIDs []string
 	Theme            string
@@ -105,6 +106,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
  data-preference-user-id={ preferenceUserID(ctx) }
 		data-runtime={ serverRuntimeMode(ctx) }
 		data-project-locations={ uiPreferences(ctx).ProjectLocations }
+ data-workspace-tabs={ uiPreferences(ctx).WorkspaceTabs }
 		data-ui-theme={ uiPreferences(ctx).Theme }
 		data-ui-sidebar-collapsed={ uiPreferences(ctx).SidebarCollapsed }
 	>
@@ -271,6 +273,10 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 			<script src={ static.URL("retry.js") }></script>
 			<script src={ static.URL("live-transport.js") }></script>
 			<script src={ static.URL("thread-snapshots.js") }></script>
+            <script src={ static.URL("task-workspaces.js") }></script>
+            <script src={ static.URL("task-pane-host.js") }></script>
+            <script src={ static.URL("workspace-tabs.js") }></script>
+            <script src={ static.URL("workspace-tab-controller.js") }></script>
 			<script src={ static.URL("chat-input-requests.js") }></script>
             <script src={ static.URL("plugin-nav-overflow.js") }></script>
  <script src={ static.URL("page-chat.js") }></script>
@@ -364,7 +370,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
                 var renewalTimer;
                 var renewing = false;
                 var leaseLost = false;
-                var taskDetail = document.getElementById('task-detail-content');
+                var taskDetail = button.closest('[data-task-workspace-root], :is(#task-detail-content,[id^=task-detail-content--]), [data-task-thread-view], #task-thread-view');
                 var projectSelector = document.getElementById('project-selector');
                 // The saved project preference is shared across tabs; send this tab's scope.
                 var projectID = (taskDetail && taskDetail.dataset.projectId) || (projectSelector && projectSelector.value) || '';
@@ -378,6 +384,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
                     window.removeEventListener('pagehide', leaveEditor);
                     window.removeEventListener('popstate', leaveEditor);
                     document.body.removeEventListener('htmx:afterSwap', beforeNavigation);
+                    document.body.removeEventListener('htmx:beforeCleanupElement', beforePaneCleanup);
                 }
                 function releaseOwnHold() {
                     return fetch(holdURL, {method: 'POST', body: new URLSearchParams({hold: 'false', edit_token: editToken}), keepalive: true}).catch(function() {});
@@ -403,6 +410,10 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
                     detachLifecycle();
                     if (dialog) dialog.close();
                 }
+                function beforePaneCleanup(event) {
+                    var target = event.detail?.elt || event.target;
+                    if (taskDetail && (target === taskDetail || target?.contains?.(taskDetail))) leaveEditor();
+                }
                 function beforeNavigation(event) {
                     var target = event.detail && event.detail.target;
                     if (target && target.id === 'main-content') leaveEditor();
@@ -411,6 +422,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
                 window.addEventListener('pagehide', leaveEditor);
                 window.addEventListener('popstate', leaveEditor);
                 document.body.addEventListener('htmx:afterSwap', beforeNavigation);
+                document.body.addEventListener('htmx:beforeCleanupElement', beforePaneCleanup);
 				button.disabled = true;
                 window._pendingInputEditorOpening = true;
                 var held;
@@ -1427,7 +1439,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 					background: var(--ov-primary-action-color, #7480ff) !important;
 					color: #111827 !important;
 				}
-				#pending-thread-inputs:has([data-thread-input-id]) {
+				:is(#pending-thread-inputs,[data-pending-thread-inputs]):has([data-thread-input-id]) {
 					padding-bottom: 1rem;
 				}
 				/* Chat message scrollports: scrollbar appearance only (geometry handled above). */
@@ -1865,8 +1877,8 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						border-top-right-radius: 6px;
 						border-bottom-right-radius: 6px;
 					}
-					#diff-btn-inline,
-					#diff-btn-split,
+					:is(#diff-btn-inline,[data-diff-id=diff-btn-inline]),
+					:is(#diff-btn-split,[data-diff-id=diff-btn-split]),
 					#changes-split-settings [data-changes-mode],
 					#composer-changes-split-settings [data-changes-mode],
 					[data-changes-settings] [data-changes-mode] {
@@ -1879,24 +1891,24 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						box-shadow: none !important;
 						transition: background-color 100ms ease, color 100ms ease, filter 100ms ease;
 					}
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #diff-btn-inline,
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #diff-btn-split,
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]),
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]),
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode],
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode],
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode] {
 						background: var(--ov-surface-code, #111418) !important;
 						color: rgba(166, 173, 187, 0.72) !important;
 					}
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #diff-btn-inline:hover:not(.btn-active),
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #diff-btn-split:hover:not(.btn-active),
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]):hover:not(.btn-active),
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active),
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) {
 						background: var(--ov-menu-surface, #1D232A) !important;
 						color: #c9d0db !important;
 					}
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #diff-btn-inline.btn-active,
-					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #diff-btn-split.btn-active,
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]).btn-active,
+					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]).btn-active,
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode].btn-active,
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode].btn-active,
 					:root:not([data-theme="light"]):not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode].btn-active {
@@ -1904,24 +1916,24 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						color: #ffffff !important;
 						font-weight: 600;
 					}
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-inline,
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-split,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]),
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]),
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode],
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode],
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode] {
 						background: var(--ov-l-surface-active, #E8E8E8) !important;
 						color: var(--ov-l-text-muted, #616161) !important;
 					}
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-inline:hover:not(.btn-active),
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-split:hover:not(.btn-active),
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]):hover:not(.btn-active),
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active),
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) {
 						background: var(--ov-l-surface-hover, #F2F2F2) !important;
 						color: var(--ov-l-text, #3B3B3B) !important;
 					}
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-inline.btn-active,
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-split.btn-active,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]).btn-active,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]).btn-active,
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #changes-split-settings [data-changes-mode].btn-active,
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #composer-changes-split-settings [data-changes-mode].btn-active,
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode].btn-active {
@@ -2062,8 +2074,8 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						background: var(--ov-l-border-contrast, #CCCCCC) !important;
 						filter: brightness(0.94);
 					}
-					#diff-btn-inline:focus-visible,
-					#diff-btn-split:focus-visible,
+					:is(#diff-btn-inline,[data-diff-id=diff-btn-inline]):focus-visible,
+					:is(#diff-btn-split,[data-diff-id=diff-btn-split]):focus-visible,
 					[data-changes-settings] [data-changes-mode]:focus-visible,
 					#review-toolbar .ov-review-submit:focus-visible,
 					.ov-changes-action-btn:focus-visible {
@@ -2073,8 +2085,8 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						outline: 1px solid oklch(var(--bc) / .5);
 						outline-offset: 2px;
 					}
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-inline:focus-visible,
-					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #diff-btn-split:focus-visible,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]):focus-visible,
+					[data-theme="light"]:not([data-ov-theme-layer="custom"]) :is(#diff-btn-split,[data-diff-id=diff-btn-split]):focus-visible,
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) [data-changes-settings] [data-changes-mode]:focus-visible,
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) #review-toolbar .ov-review-submit:focus-visible,
 					[data-theme="light"]:not([data-ov-theme-layer="custom"]) .ov-changes-action-btn:focus-visible {
@@ -2082,8 +2094,8 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						outline-color: oklch(var(--bc) / .5);
 					}
 					@media (prefers-reduced-motion: reduce) {
-						#diff-btn-inline,
-						#diff-btn-split,
+						:is(#diff-btn-inline,[data-diff-id=diff-btn-inline]),
+						:is(#diff-btn-split,[data-diff-id=diff-btn-split]),
 						[data-changes-settings] [data-changes-mode],
 						#review-toolbar .ov-review-submit,
 						.ov-changes-action-btn {
@@ -3275,23 +3287,23 @@ box-shadow: 0 1.25rem 3.5rem rgba(0, 0, 0, 0.45) !important;
 --pc: var(--ov-daisy-primary-content);
 }
 [data-ov-theme-layer="custom"] .ov-changes-toolbar-divider { background: var(--ov-subtle-border, var(--ov-border)); }
-[data-ov-theme-layer="custom"] #diff-btn-inline,
-[data-ov-theme-layer="custom"] #diff-btn-split,
+[data-ov-theme-layer="custom"] :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]),
+[data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]),
 [data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode],
 [data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode],
 [data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode] { --ov-btn-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-fg: var(--ov-text-muted, var(--ov-text)); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-surface, var(--ov-surface-raised)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; }
-[data-ov-theme-layer="custom"] #diff-btn-inline:hover:not(.btn-active),
-[data-ov-theme-layer="custom"] #diff-btn-split:hover:not(.btn-active),
+[data-ov-theme-layer="custom"] :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]):hover:not(.btn-active),
+[data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active),
 [data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
 [data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
 [data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) { filter: brightness(1.08); }
-[data-theme="light"][data-ov-theme-layer="custom"] #diff-btn-inline:hover:not(.btn-active),
-[data-theme="light"][data-ov-theme-layer="custom"] #diff-btn-split:hover:not(.btn-active),
+[data-theme="light"][data-ov-theme-layer="custom"] :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]):hover:not(.btn-active),
+[data-theme="light"][data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]):hover:not(.btn-active),
 [data-theme="light"][data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode]:hover:not(.btn-active),
 [data-theme="light"][data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode]:hover:not(.btn-active),
 [data-theme="light"][data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode]:hover:not(.btn-active) { filter: brightness(0.94); }
-[data-ov-theme-layer="custom"] #diff-btn-inline.btn-active,
-[data-ov-theme-layer="custom"] #diff-btn-split.btn-active,
+[data-ov-theme-layer="custom"] :is(#diff-btn-inline,[data-diff-id=diff-btn-inline]).btn-active,
+[data-ov-theme-layer="custom"] :is(#diff-btn-split,[data-diff-id=diff-btn-split]).btn-active,
 [data-ov-theme-layer="custom"] #changes-split-settings [data-changes-mode].btn-active,
 [data-ov-theme-layer="custom"] #composer-changes-split-settings [data-changes-mode].btn-active,
 [data-ov-theme-layer="custom"] [data-changes-settings] [data-changes-mode].btn-active { --ov-btn-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-fg: var(--ov-text); --ov-btn-border: transparent; --ov-btn-hover-bg: var(--ov-hover-bg, var(--ov-button-secondary-bg)); --ov-btn-hover-fg: var(--ov-text); --ov-btn-hover-border: transparent; font-weight: 600; }
@@ -3728,7 +3740,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 				html[data-shell-frame] [data-side-panel] { right: var(--shell-gap); bottom: var(--shell-gap); background-color: var(--shell-page) !important; border-color: oklch(var(--bc) / .08); }
 				html[data-shell-frame] [data-side-panel][data-overlay="true"] { inset: var(--side-panel-top, 0px) var(--shell-gap) var(--shell-gap) auto; width: calc(100% - var(--rail-width) - var(--shell-gap)); }
 				html[data-shell-frame] [data-side-panel-root][data-inspector-docked="true"] { padding-right: calc(var(--side-panel-reserved-width) + var(--shell-gap)); }
-				html[data-shell-frame] #task-detail-content[data-inspector-overlay="true"] #task-details-opener { right: var(--shell-gap); }
+				html[data-shell-frame] :is(#task-detail-content,[id^=task-detail-content--])[data-inspector-overlay="true"] :is(#task-details-opener,[id^=task-details-opener--]) { right: var(--shell-gap); }
 				html[data-surface-step] .chat-bubble-user-msg,
 				html[data-surface-step] .chat-bubble-assistant-msg { --chat-user-bg: var(--shell-card); background-color: var(--shell-card) !important; }
 				html[data-surface-step] .chat-input-container { background-color: var(--shell-card) !important; }
@@ -3775,7 +3787,7 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 
 				/* Soft top fade below the conversation header. */
 				html { --header-fade-bg: var(--shell-page, oklch(var(--b2))); }
-				:is(#chat-page-root, #task-detail-content:has(#tab-chat:not(.hidden))) .relative:has(> :is([data-chat-transcript], [data-thread-refresh-preview]))::after {
+				:is(#chat-page-root, :is(#task-detail-content,[id^=task-detail-content--]):has(:is(#tab-chat,[id^=tab-chat--]):not(.hidden))) .relative:has(> :is([data-chat-transcript], [data-thread-refresh-preview]))::after {
 					content: "";
 					position: absolute;
 					top: 0;
@@ -3793,17 +3805,17 @@ font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberati
 						transparent 100%
 					);
 				}
-				:is(#chat-page-root, #task-detail-content:has(#tab-chat:not(.hidden))) .relative:has(> :is([data-chat-transcript], [data-thread-refresh-preview])) > :is([data-chat-transcript], [data-thread-refresh-preview]) {
+				:is(#chat-page-root, :is(#task-detail-content,[id^=task-detail-content--]):has(:is(#tab-chat,[id^=tab-chat--]):not(.hidden))) .relative:has(> :is([data-chat-transcript], [data-thread-refresh-preview])) > :is([data-chat-transcript], [data-thread-refresh-preview]) {
 					padding-top: 24px;
 				}
-				#task-detail-content[data-inspector-docked="true"]:has(#tab-chat:not(.hidden)) .relative:has(> :is([data-chat-transcript], [data-thread-refresh-preview]))::after {
+				:is(#task-detail-content,[id^=task-detail-content--])[data-inspector-docked="true"]:has(:is(#tab-chat,[id^=tab-chat--]):not(.hidden)) .relative:has(> :is([data-chat-transcript], [data-thread-refresh-preview]))::after {
 					right: -12px;
 				}
 
-				:is(#chat-page-root, #shared-chat-root, #tab-chat):has([data-thread-empty-stage]:not([hidden])) { position: relative; isolation: isolate; }
-				:is(#chat-page-root, #shared-chat-root, #tab-chat):has([data-thread-empty-stage]:not([hidden])) .chat-input-shadow-gutter { position: relative; z-index: 1; }
-				:is(#chat-page-root, #shared-chat-root, #tab-chat):has([data-thread-empty-stage]:not([hidden]))::after { content: ""; flex: 0 1 calc(50% + 3vh - 127px); min-height: 0; }
-				#tab-chat:has([data-thread-empty-stage]:not([hidden]))::after { flex-basis: calc(50% + 3vh - 121px); }
+				:is(#chat-page-root, #shared-chat-root, :is(#tab-chat,[id^=tab-chat--])):has([data-thread-empty-stage]:not([hidden])) { position: relative; isolation: isolate; }
+				:is(#chat-page-root, #shared-chat-root, :is(#tab-chat,[id^=tab-chat--])):has([data-thread-empty-stage]:not([hidden])) .chat-input-shadow-gutter { position: relative; z-index: 1; }
+				:is(#chat-page-root, #shared-chat-root, :is(#tab-chat,[id^=tab-chat--])):has([data-thread-empty-stage]:not([hidden]))::after { content: ""; flex: 0 1 calc(50% + 3vh - 127px); min-height: 0; }
+				:is(#tab-chat,[id^=tab-chat--]):has([data-thread-empty-stage]:not([hidden]))::after { flex-basis: calc(50% + 3vh - 121px); }
 				.ov-thread-empty-stage { position: absolute; z-index: 0; pointer-events: none; overflow: hidden; }
 				.ov-thread-empty-stage canvas { position: absolute; top: 0; left: 50%; transform: translateX(-50%); display: block; opacity: .55; }
 				.ov-thread-empty-stage[hidden] { display: none; }

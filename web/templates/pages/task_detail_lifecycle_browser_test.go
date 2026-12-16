@@ -92,6 +92,9 @@ func TestBrowserFunctional_TaskDetailLifecyclePaginationInChrome(t *testing.T) {
 	page := ""
 	browserResult := make(chan string, 8)
 	fixtureHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
 		switch r.URL.Path {
 		case "/browser-result":
 			select {
@@ -317,8 +320,8 @@ window.addEventListener('DOMContentLoaded', function() {
     entry.style.width = oldWidth;
     entry.querySelector('summary').click();
     if (entry.open) fail('selecting entry again should collapse');
-    var originalWorkspace = window.taskWorkspace, originalScroll = window.openVibelyScrollIntoPanel, openedThread = false, scrolled = false;
-    window.taskWorkspace = {openThread:function() { openedThread = true; }};
+    var originalOpenThread = window.taskWorkspace.openThread, originalScroll = window.openVibelyScrollIntoPanel, openedThread = false, scrolled = false;
+    window.taskWorkspace.openThread = function() { openedThread = true; };
     var message = document.createElement('div');
     message.dataset.execId = 'thread-parent';
     window.openVibelyScrollIntoPanel = function(target) { scrolled = target === message; };
@@ -327,7 +330,7 @@ window.addEventListener('DOMContentLoaded', function() {
     if (openedThread || scrolled) fail('expansion must not navigate');
     entry.querySelector('[data-lifecycle-thread]').click();
     if (!openedThread || !scrolled) fail('explicit thread action must reveal the linked execution');
-    window.taskWorkspace = originalWorkspace;
+    window.taskWorkspace.openThread = originalOpenThread;
     window.openVibelyScrollIntoPanel = originalScroll;
     message.remove();
     entry.open = false;
@@ -489,6 +492,9 @@ func TestBrowserFunctional_TaskDetailLifecyclePendingRefreshFailureInChrome(t *t
 	page := ""
 	browserResult := make(chan string, 1)
 	fixtureHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
 		switch r.URL.Path {
 		case "/browser-result":
 			select {
@@ -665,6 +671,9 @@ func TestBrowserFunctional_TaskDetailLifecyclePendingFullRefreshFailureInChrome(
 	page := ""
 	browserResult := make(chan string, 1)
 	fixtureHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
 		switch r.URL.Path {
 		case "/browser-result":
 			select {
@@ -860,6 +869,9 @@ func TestBrowserFunctional_TaskDetailLifecycleRefreshPreservesAnchorBeyondLatest
 	page := ""
 	browserResult := make(chan string, 1)
 	fixtureHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
 		switch r.URL.Path {
 		case "/browser-result":
 			select {
@@ -1056,6 +1068,9 @@ func TestBrowserFunctional_TaskDetailLifecycleMixedLiveRefreshInChrome(t *testin
 	page := ""
 	browserResult := make(chan string, 1)
 	fixtureHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
 		switch r.URL.Path {
 		case "/browser-result":
 			select {
@@ -1231,6 +1246,9 @@ func TestBrowserFunctional_TaskDetailLifecycleFullInvalidationDuringNewerFailure
 	page := ""
 	browserResult := make(chan string, 1)
 	fixtureHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
 		switch r.URL.Path {
 		case "/browser-result":
 			select {
@@ -1439,6 +1457,9 @@ func TestBrowserFunctional_TaskDetailLifecycleReconnectReconcilesInChrome(t *tes
 	page := ""
 	browserResult := make(chan string, 1)
 	fixtureHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
 		switch r.URL.Path {
 		case "/browser-result":
 			select {
@@ -1664,6 +1685,9 @@ func TestBrowserFunctional_TaskDetailLifecycleFullInvalidationDuringOlderFailure
 	page := ""
 	browserResult := make(chan string, 1)
 	fixtureHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
 		switch r.URL.Path {
 		case "/browser-result":
 			select {
@@ -1864,6 +1888,9 @@ func TestBrowserFunctional_TaskDetailLifecycleHTMXSwapDuringRequestReconcilesOnR
 	browserResult := make(chan string, 1)
 	page := ""
 	fixtureHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
 		switch r.URL.Path {
 		case "/browser-result":
 			select {
@@ -2080,6 +2107,9 @@ func TestBrowserFunctional_TaskDetailLifecycleHTMXSwapPreservesAnchorInChrome(t 
 	page := ""
 	browserResult := make(chan string, 1)
 	fixtureHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
 		switch r.URL.Path {
 		case "/browser-result":
 			select {
@@ -2295,6 +2325,9 @@ func TestBrowserFunctional_TaskDetailLifecycleRetainedRowFinalizationRehydratesI
 	page := ""
 	browserResult := make(chan string, 1)
 	fixtureHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
 		switch r.URL.Path {
 		case "/browser-result":
 			select {

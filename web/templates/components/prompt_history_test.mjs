@@ -65,9 +65,10 @@ const server = createServer((req, res) => {
     }
     res.setHeader('Content-Type', 'text/html');
     const id=url.searchParams.get('surface') || 'chat-messages';
-    res.end(`<style>${css}[data-transcript-hydrating="true"]{visibility:hidden}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="task-thread-view" data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-project-id="${id}" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div></div><button data-chat-latest-message data-messages-id="${id}" data-tracker-key="scrollTracker_${id}">Latest message</button><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),prompts:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${htmx}</script><script>${navigation}</script><script>window.lastToast='';window.showToast=message=>window.lastToast=message;
+    res.end(`<style>${css}[data-transcript-hydrating="true"]{visibility:hidden}body{margin:0}.host{position:relative;width:800px;height:500px}.messages{height:500px;overflow:auto;padding-left:80px}.pair{height:300px}</style><main id="main-content"><div id="${id.includes("--") ? "task-thread-view--example" : "task-thread-view"}" data-task-thread-view data-task-id="example"><div class="host"><div id="${id}" class="messages" data-chat-transcript data-prompt-project-id="${id}" data-earlier-url-base="/latest?surface=${id}">${[120,121,122,123,124].map(pair).join('')}</div></div><button data-chat-latest-message data-messages-id="${id}" data-tracker-key="scrollTracker_${id}">Latest message</button><form><button type="submit">Send</button></form></div></main><script>window.openVibelyThreadCache={pages:new Map(),prompts:new Map(),sweep(){},threadKey(){return "example"}}</script><script>${htmx}</script><script>${navigation}</script><script>window.lastToast='';window.showToast=message=>window.lastToast=message;
 // This fixture isolates history rendering; the transport has separate socket tests.
 window.openVibelyLive={promptNavigation:async(scope,mode,anchor,signal)=>{
+if(scope.task_id!=='example')throw Error('Prompt history lost task owner');
 const url=new URL('/api',location.origin);url.searchParams.set('surface',scope.project_id);url.searchParams.set('mode',mode);if(anchor)url.searchParams.set('anchor',anchor);
 const response=await fetch(url,{signal});if(!response.ok)throw Error('Prompt request failed');return response.json();}};
 window.failedPromptRequests=[];const originalFetch=window.fetch;window.fetch=async(...args)=>{const response=await originalFetch(...args);if(!response.ok)window.failedPromptRequests.push(String(args[0]));return response;};</script><script>${renderer}</script><script>${virtual}</script>${scrollHelpers}<script>${history}</script><script>${source}</script><script>document.getElementById("${id}").scrollTop=100000;
@@ -105,7 +106,7 @@ try {
         for (let i=0;i<150;i++) {if(await evaluate(expression))return;await new Promise(r=>setTimeout(r,20));}
         throw Error('Timed out: '+expression+' '+JSON.stringify(await evaluate(`({toast:window.lastToast,rows:[...document.querySelectorAll('[data-prompt-history] [data-execution-pair]')].map(r=>r.dataset.execId),scroll:document.querySelector('[data-prompt-history]')?.scrollTop})`))+' requests '+JSON.stringify(requests));
     };
-    for (const surface of ['chat-messages','task-thread-messages']) {
+    for (const surface of ['chat-messages','task-thread-messages','task-thread-messages--example']) {
         requests=[];surfaceRequests.set(surface,requests);previewFailure=true;windowFailure=true;pagingFailure=true;
         for (const status of [500, 501, 503]) {
             indexFailure=status;
@@ -269,7 +270,7 @@ try {
         assert.ok(await evaluate(`document.querySelectorAll('[data-execution-pair]').length<=30`),'history rows stay bounded');
         assert.equal(await evaluate(`document.querySelectorAll('.ov-prompt-marker').length`),125,'pruning retains prompt index');
         // Polling cannot replace the reading window or trigger body cleanup handlers.
-        assert.equal(await evaluate(`(()=>{const target=document.getElementById('task-thread-view');const detail={target,shouldSwap:true,requestConfig:{elt:target,path:'/thread?poll=1'}};target.dispatchEvent(new CustomEvent('htmx:beforeSwap',{bubbles:true,cancelable:true,detail}));return detail.shouldSwap})()`),false);
+        assert.equal(await evaluate(`(()=>{const target=document.querySelector('[data-task-thread-view]');const detail={target,shouldSwap:true,requestConfig:{elt:target,path:'/thread?poll=1'}};target.dispatchEvent(new CustomEvent('htmx:beforeSwap',{bubbles:true,cancelable:true,detail}));return detail.shouldSwap})()`),false);
         // A delayed adjacent page cannot contaminate a newly selected window.
         await evaluate(`document.querySelector('[data-prompt-history]').parentElement.querySelectorAll('.ov-prompt-marker')[50].click()`);
         await waitFor(`document.querySelector('[data-prompt-history]')?.firstElementChild.dataset.execId==='46'`);

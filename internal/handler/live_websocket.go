@@ -29,6 +29,7 @@ import (
 // A subscription ID belongs to one view generation, not to an execution. Late
 // frames from an unsubscribed view can therefore never modify its replacement.
 type liveCommand struct {
+	TaskPane      bool           `json:"task_pane,omitempty"`
 	ModelSave     *liveModelSave `json:"model_save,omitempty"`
 	FollowUpIDs   [2]string      `json:"follow_up_ids,omitempty"` // Saved draft and open editor.
 	CurrentID     string         `json:"current_id,omitempty"`
@@ -417,18 +418,26 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 	serversChanged, unwatchServers := h.remoteSessions.watch(principalUserID(ctx))
 	defer unwatchServers()
 	var repositorySnapshot map[string]models.ProjectAPIItem
-	var catalog liveCommand
-	var stopCatalog func()
+	// Ordinary pages replace the default watch. Split panes own independent
+	// watches on this socket and unsubscribe by command ID when removed.
+	type catalogWatch struct {
+		command liveCommand
+		stop    func()
+	}
+	catalogs := make(map[string]*catalogWatch)
 	defer func() {
-		if stopCatalog != nil {
-			stopCatalog()
+		for _, watch := range catalogs {
+			if watch.stop != nil {
+				watch.stop()
+			}
 		}
 	}()
-	startCatalog := func() {
+	startCatalog := func(watch *catalogWatch) {
+		catalog := watch.command
 		server := catalog.ServerID
-		if stopCatalog != nil {
-			stopCatalog()
-			stopCatalog = nil
+		if watch.stop != nil {
+			watch.stop()
+			watch.stop = nil
 		}
 		if server != "" && (!validServerID(server) || !h.remoteSignedIn(ctx, server) || h.remoteDown(ctx, server)) {
 			writeFrame(taskCatalogError(ctx, catalog))
@@ -436,7 +445,7 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 		}
 		catalogCtx, stop := context.WithCancel(ctx)
 		changed, unwatch := h.taskPreferences.watch(ctx, server)
-		stopCatalog = func() { stop(); unwatch() }
+		watch.stop = func() { stop(); unwatch() }
 		go h.pushTaskCatalog(catalogCtx, catalog, changed, &pickerOrder, send)
 	}
 	catalogChanged, catalogRevision := h.providerCatalogWatch()
@@ -450,8 +459,10 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				return nil
 			}
 			catalogChanged, catalogRevision = h.providerCatalogWatch()
-			if stopCatalog != nil && catalog.ServerID == "" {
-				startCatalog()
+			for _, watch := range catalogs {
+				if watch.command.ServerID == "" {
+					startCatalog(watch)
+				}
 			}
 			if !writeFrame(liveFrame{Event: "provider_models_updated", Data: catalogRevision}) {
 				return nil
@@ -492,8 +503,10 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				repositorySnapshot = next
 			}
 		case <-serversChanged:
-			if catalog.ServerID != "" {
-				startCatalog()
+			for _, watch := range catalogs {
+				if watch.command.ServerID != "" {
+					startCatalog(watch)
+				}
 			}
 			for _, sub := range subscriptions {
 				sub.command.signalTiming()
@@ -532,11 +545,30 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 				if !authorized() {
 					return nil
 				}
-				catalog = cmd
-				startCatalog()
+				key := ""
+				if cmd.TaskPane {
+					key = cmd.ID
+				}
+				watch := catalogs[key]
+				if watch == nil {
+					if cmd.TaskPane && len(catalogs) >= limits.SubscriptionsPerConnection {
+						writeFrame(taskCatalogError(ctx, cmd))
+						continue
+					}
+					watch = &catalogWatch{}
+					catalogs[key] = watch
+				}
+				watch.command = cmd
+				startCatalog(watch)
 				continue
 			}
 			if cmd.Op == "unsubscribe" {
+				if watch := catalogs[cmd.ID]; watch != nil {
+					if watch.stop != nil {
+						watch.stop()
+					}
+					delete(catalogs, cmd.ID)
+				}
 				if subscription := subscriptions[cmd.ID]; subscription != nil {
 					subscription.stop()
 					delete(subscriptions, cmd.ID)
@@ -608,13 +640,15 @@ func (h *Handler) LiveWebSocket(c echo.Context) error {
 			} else if cmd.Op != "account_usage" && !cmd.oneShotRead() {
 				visible[cmd.ProjectID] = true
 			}
-			if cmd.Op == "live" && cmd.TaskState && !cmd.LocalOnly && h.taskSvc != nil {
+			if cmd.Op == "live" && (cmd.TaskState || cmd.paneInspector()) && !cmd.LocalOnly && h.taskSvc != nil {
 				cmd.changed = make(chan struct{}, 1)
 				cmd.taskLoss = make(chan struct{}, 1)
-				cmd.updates = make(chan events.TaskEvent, 256)
-				cmd.resync = make(chan taskSortPreferences, 1)
+				if cmd.TaskState {
+					cmd.updates = make(chan events.TaskEvent, 256)
+					cmd.resync = make(chan taskSortPreferences, 1)
+				}
 			}
-			if cmd.Op == "live" && cmd.TaskOnly && cmd.Timing {
+			if cmd.Op == "live" && cmd.TaskID != "" && cmd.Timing && !cmd.LocalOnly {
 				cmd.timingChanged = make(chan struct{}, 1)
 				cmd.signalTiming()
 			}
@@ -811,7 +845,7 @@ func (h *Handler) admitLiveSubscription(ctx context.Context, cmd *liveCommand) b
 		if err != nil || task == nil || (shared != nil && !sharedHasMember(shared, task.ProjectID)) || (h.projectAccessSvc != nil && h.projectAccessSvc.Require(ctx, task.ProjectID, authz.View) != nil) {
 			return false
 		}
-		if cmd.TaskOnly {
+		if cmd.TaskOnly || cmd.Timing {
 			cmd.TaskProjectID = task.ProjectID
 		}
 		return true
@@ -862,7 +896,7 @@ func (h *Handler) admitLiveSubscription(ctx context.Context, cmd *liveCommand) b
 		if err != nil || task == nil || task.ProjectID != cmd.ProjectID {
 			return false
 		}
-		if cmd.TaskOnly {
+		if cmd.TaskOnly || cmd.Timing || (cmd.paneInspector() && cmd.Checklist) {
 			cmd.TaskProjectID = task.ProjectID
 		}
 		return true
@@ -909,8 +943,9 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 		reloading = true
 		go func() { reloaded <- load(ctx, h, cmd.ProjectID) }()
 	}
+	watchChecklist := cmd.Checklist && (cmd.TaskOnly || cmd.paneInspector()) && !cmd.LocalOnly
 	var peerLoss chan struct{}
-	if server, remote := remoteid.ServerOf(cmd.TaskID); cmd.TaskOnly && remote {
+	if server, remote := remoteid.ServerOf(cmd.TaskID); (cmd.TaskOnly || watchChecklist) && remote {
 		if hub := h.remoteHub(); hub != nil {
 			peerLoss = make(chan struct{}, 1)
 			defer hub.WatchReconcile(principalUserID(ctx), server, peerLoss)()
@@ -943,11 +978,13 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 		defer h.broadcaster.Unsubscribe(tasks)
 		taskMissed = h.broadcaster.Missed(tasks)
 	}
+	// The remote hub also carries execution questions from individual projects.
+	hubInputs := cmd.LocalOnly && cmd.ProjectID == models.AllProjectsID
 	if !cmd.TaskOnly && h.chatBroadcaster != nil && cmd.Op != "account_usage" {
 		// Repository tabs can cover multiple copies while Chat belongs to one
 		// concrete project. Receive those copies' events and filter below, just
 		// as for task events, instead of subscribing to the synthetic tab ID.
-		if models.IsSharedProjectID(cmd.ProjectID) {
+		if hubInputs || models.IsSharedProjectID(cmd.ProjectID) {
 			chats, err = h.chatBroadcaster.Subscribe()
 		} else {
 			chats, err = h.chatBroadcaster.SubscribeProject(cmd.ProjectID)
@@ -959,7 +996,26 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 		defer h.chatBroadcaster.Unsubscribe(chats)
 		chatMissed = h.chatBroadcaster.Missed(chats)
 	}
-	if h.fileChangeBroadcaster != nil && cmd.TaskID != "" && cmd.Op != "account_usage" {
+	// Project events still come through the hub's typed, user-owned imports.
+	// Only file events need a task-specific subscription on the owning server.
+	var remoteFiles <-chan remote.Frame
+	var remoteOverflow func() bool
+	server, remoteTask := remoteid.ServerOf(cmd.TaskID)
+	if remoteTask && cmd.Op != "account_usage" {
+		conn := h.remoteHub().Get(principalUserID(ctx), server)
+		if conn == nil || !h.remoteSignedIn(ctx, server) {
+			send(liveFrame{Event: "retry", Data: "remote server unavailable"})
+			return
+		}
+		var stop func()
+		remoteFiles, remoteOverflow, stop, err = conn.Subscribe(ctx, map[string]any{"op": "live", "project_id": remoteid.Strip(server, cmd.ProjectID), "task_id": remoteid.Strip(server, cmd.TaskID), "local_only": true})
+		if err != nil {
+			send(liveFrame{Event: "retry", Data: "remote server unavailable"})
+			return
+		}
+		defer stop()
+	}
+	if !remoteTask && h.fileChangeBroadcaster != nil && cmd.TaskID != "" && cmd.Op != "account_usage" {
 		files, err = h.fileChangeBroadcaster.SubscribeTask(cmd.TaskID)
 		if err != nil {
 			send(liveFrame{Event: "retry", Data: "live subscription unavailable"})
@@ -969,14 +1025,14 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 		fileMissed = h.fileChangeBroadcaster.Missed(files)
 	}
 	subscribed := liveFrame{Event: "subscribed"}
-	if cmd.changed != nil {
+	if cmd.TaskState && cmd.changed != nil {
 		subscribed.Data = map[string]bool{"task_state": true, "task_recovery": true, "task_queue": tasks != nil}
 	}
 	if !send(subscribed) {
 		return
 	}
 	var checklistReload chan struct{}
-	if cmd.TaskOnly && cmd.Checklist && h.taskRepo != nil {
+	if watchChecklist && h.taskRepo != nil {
 		worker, cancel := context.WithCancel(ctx)
 		defer cancel()
 		checklistReload = make(chan struct{}, 1)
@@ -1071,7 +1127,7 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 					default:
 						cmd.invalidateTasks("task_loss")
 					}
-				} else {
+				} else if !cmd.paneInspector() || ev.TaskID == "" || ev.TaskID == cmd.TaskID {
 					cmd.invalidateTasks(string(ev.Type))
 				}
 			}
@@ -1088,12 +1144,39 @@ func (h *Handler) streamLive(ctx context.Context, cmd liveCommand, send func(liv
 			if cmd.LocalOnly && ev.RemoteUserID != "" {
 				continue
 			}
+			if hubInputs && ev.ProjectID != models.AllProjectsID && ev.Type != events.ChatUserInputRequested && ev.Type != events.ChatUserInputResolved {
+				continue
+			}
 			if models.IsSharedProjectID(cmd.ProjectID) && !members[ev.ProjectID] {
 				continue
 			}
 			if !send(liveFrame{Event: string(ev.Type), Data: ev}) {
 				return
 			}
+		case frame, ok := <-remoteFiles:
+			if !ok || remoteOverflow() {
+				send(liveFrame{Event: "retry", Data: "remote file stream interrupted"})
+				return
+			}
+			switch frame.Event {
+			case "file_modified", "file_deleted", "diff_snapshot":
+				var event events.FileChangeEvent
+				if json.Unmarshal(frame.Data, &event) != nil {
+					continue
+				}
+				remote.Tag(server, &event)
+				if !send(liveFrame{Event: frame.Event, Data: event}) {
+					return
+				}
+			case "reconcile":
+				if !send(liveFrame{Event: "reconcile"}) {
+					return
+				}
+			case "error", "retry", "done":
+				send(liveFrame{Event: "retry", Data: "remote file stream interrupted"})
+				return
+			}
+			// Ignore project events here: the shared hub already supplies them.
 		case ev, ok := <-files:
 			if !ok {
 				return

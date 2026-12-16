@@ -51,26 +51,53 @@ templ TaskServerSwitch(taskID, projectID string) {
       if(restore)document.body.removeEventListener('htmx:afterSwap',restore);
      }
     }
+    function readPastes(key){
+     let items=window._ovPasteDrafts?.[key];
+     if(!items){try{items=JSON.parse(sessionStorage.getItem(key)||'[]');}catch(_){return [];}}
+     return Array.isArray(items)?items:[];
+    }
+    function preserveDraft(root,target){
+     window.ovTaskChecklist?.clearMovedSelection?.(root.dataset.taskId);
+     copyDraft(root,target);
+    }
+    function copyDraft(root,target,sentText,sentPastes=[]){
+     const form=root.closest('form');
+     const destination=Array.from(document.querySelectorAll('[data-task-server-switch]')).find(node=>node.dataset.taskId===target)?.closest('form');
+     const input=destination?.querySelector('textarea[name="message"]');
+     // A tab may already have a composer or only a saved draft. Never overwrite
+     // its edits. Ordinary page replacements still recapture edits at cleanup.
+     const alreadyOpen=window.openVibelyTaskTabs?.hasTask?.(target);
+     const drafts=window._taskThreadDrafts=window._taskThreadDrafts||{};
+     const key='task-thread-draft-'+target;
+     if(!alreadyOpen||!(input?.value??drafts[key])){
+      const text=form?.querySelector('textarea[name="message"]')?.value||'';
+      drafts[key]=text===sentText?'':text;
+      if(input&&input.value!==drafts[key]){
+       input.value=drafts[key];
+       input.dispatchEvent(new Event('input',{bubbles:true}));
+      }
+     }
+     const scope=form?.getAttribute('data-attachment-state-key');
+     const targetKey='openvibely-task-thread-attachments-'+target+'-pasted-text';
+     if(!scope||(alreadyOpen&&readPastes(targetKey).length))return;
+     const copied=readPastes(scope+'-pasted-text')
+      .filter(item=>!sentPastes.some(sent=>sent.id===item.id&&sent.text===item.text))
+      .map(item=>({...item}));
+     window._ovPasteDrafts=window._ovPasteDrafts||{};
+     window._ovPasteDrafts[targetKey]=copied;
+     try{sessionStorage.setItem(targetKey,JSON.stringify(copied));}catch(_){}
+     destination?._refreshPastedTextDraft?.();
+    }
     // Moves made in another window arrive through the existing task event stream.
     // Resolve elements at delivery time; full navigation replaces the composer.
     if(!window._taskMoveLocationBound){
      window._taskMoveLocationBound=true;
-     const preserveDraft=(root,target)=>{
-      window.ovTaskChecklist?.clearMovedSelection?.(root.dataset.taskId);
-      const form=root.closest('form');
-      window._taskThreadDrafts=window._taskThreadDrafts||{};
-      window._taskThreadDrafts['task-thread-draft-'+target]=form?.querySelector('textarea[name="message"]')?.value||'';
-      const scope=form?.getAttribute('data-attachment-state-key');
-      if(!scope)return;
-      const sourceKey=scope+'-pasted-text';
-      const targetKey='openvibely-task-thread-attachments-'+target+'-pasted-text';
-      window._ovPasteDrafts=window._ovPasteDrafts||{};
-      let pastes=window._ovPasteDrafts[sourceKey];
-      if(!pastes){try{pastes=JSON.parse(sessionStorage.getItem(sourceKey)||'[]');}catch(_){pastes=[];}}
-      const copied=Array.isArray(pastes)?pastes.map(item=>({...item})):[];
-      window._ovPasteDrafts[targetKey]=copied;
-      try{sessionStorage.setItem(targetKey,JSON.stringify(copied));}catch(_){}
-     };
+     document.addEventListener('task-move-recovered',event=>{
+      const root=event.target.closest('[data-task-server-switch]');
+      const target=event.detail?.task_id;
+      if(root&&target&&localID(target)===localID(root.dataset.taskId))preserveDraft(root,target);
+     },true);
+     let pendingMove=null;
      // Capture again at cleanup: the outgoing composer stays editable while
      // its replacement loads. Match the actual incoming view, so cancelled
      // moves and navigation to other tasks cannot transfer the wrong draft.
@@ -92,47 +119,72 @@ templ TaskServerSwitch(taskID, projectID string) {
       if(!target)return;
       replacingDrafts.delete(root);
       preserveDraft(root,target);
-      // HTMX may initialize inserted scripts before cleaning the old form.
-      // Reconcile an already-mounted destination as well as its saved draft.
-      document.querySelectorAll('[data-task-server-switch]').forEach(current=>{
-       if(current===root||current.dataset.taskId!==target)return;
-       const form=current.closest('form'),input=form?.querySelector('textarea[name="message"]');
-       if(input){input.value=window._taskThreadDrafts['task-thread-draft-'+target];input.dispatchEvent(new Event('input',{bubbles:true}));}
-       form?._refreshPastedTextDraft?.();
-      });
      });
+     // A retirement names the old owner. An import names the new owner,
+     // so only match by the underlying task ID when the match is unique.
+     function moveRoot(target,source){
+      if(!target)return;
+      // A retained tab can update its saved location without navigating out of Settings.
+      const roots=Array.from(document.querySelectorAll('[data-task-server-switch]')).filter(root=>root.closest('[data-task-pane]')||!root.closest('#settings-retained-workspace'));
+      if(source)return roots.find(root=>root.dataset.taskId===source);
+      const matches=roots.filter(root=>localID(root.dataset.taskId)===localID(target));
+      return matches.find(root=>root.dataset.taskId===target)||(matches.length===1?matches[0]:null);
+     }
      // HX-Location is followed before afterRequest. Save the draft before
      // HTMX mounts the destination, but never copy another task's composer.
      document.body.addEventListener('htmx:beforeOnLoad',event=>{
       const raw=event.detail?.xhr?.getResponseHeader?.('HX-Location');
-      if(!raw)return;
+      if(!raw||window.openVibelyNavigationSelectionURL?.())return;
       let path;try{path=JSON.parse(raw).path;}catch(_){return;}
       const match=path?.match(/^\/tasks\/((?:r-[a-f0-9]{16}-)?[a-f0-9]{32})\?tab=chat$/);
-      const root=document.querySelector('[data-task-server-switch]');
-      if(match&&root&&!root._handoffInFlight&&match[1]!==root.dataset.taskId&&localID(match[1])===localID(root.dataset.taskId))preserveDraft(root,match[1]);
+      const root=match&&moveRoot(match[1]);
+      if(root&&!root._handoffInFlight&&match[1]!==root.dataset.taskId)preserveDraft(root,match[1]);
      });
-     let pendingMove=null;
-     const follow=(target,allowLookup=false)=>{
-      const root=document.querySelector('[data-task-server-switch]');
-      if(!root||root.closest('#settings-retained-workspace')||root._handoffInFlight||root._followingMove)return;
-      if(!/^(?:r-[a-f0-9]{16}-)?[a-f0-9]{32}$/.test(target)||localID(target)!==localID(root.dataset.taskId))return;
-      const lookup=target===root.dataset.taskId;
-      if(lookup&&!allowLookup)return;
-      // A confirmed move retires the selection even if another navigation wins.
-      window.ovTaskChecklist?.clearMovedSelection?.(root.dataset.taskId);
-      if(window.openVibelyNavigationSelectionURL?.()){
-       window._deferTaskMove(root,()=>follow(target,allowLookup));
-       return;
-      }
-      pendingMove=null;
-      if(lookup){
-       // Source-scoped subscribers may only see the source retirement.
-       window.htmx?.ajax('GET','/tasks/'+encodeURIComponent(target)+'/detail-status',{target:root,swap:'none'}).catch(()=>{});
+     function follow(root,target,project){
+      if(!root||root._handoffInFlight||root._followingMove||target===root.dataset.taskId||localID(target)!==localID(root.dataset.taskId))return;
+      if(root.closest('[data-task-pane]')){
+       if(!project)return;
+       preserveDraft(root,target);
+       window.openVibelyTaskTabs?.moveTask(root.dataset.taskId,target,project);
        return;
       }
       preserveDraft(root,target);
+      if(project)window.openVibelyTaskTabs?.moveTask(root.dataset.taskId,target,project);
       navigateMove(root,'/tasks/'+encodeURIComponent(target)+'?tab=chat','The task moved. Reopen its conversation to continue.');
-     };
+     }
+     // Let a pending page request finish before replacing a conversation. Keep
+     // identities only: the outgoing composer may be gone by the time it settles.
+     const pendingMoves=new Map();
+     function handleMove(root,target,project){
+      if(!root||root._handoffInFlight||root._followingMove)return;
+      const source=root.dataset.taskId;
+      if(target!==source&&(!/^(?:r-[a-f0-9]{16}-)?[a-f0-9]{32}$/.test(target)||localID(source)!==localID(target)))return;
+      window.ovTaskChecklist?.clearMovedSelection?.(source);
+      if(window.openVibelyNavigationSelectionURL?.()){
+       // An import already identifies the destination. A retirement only names the source.
+       if(target!==source||!pendingMoves.has(source))pendingMoves.set(source,{target,project});
+       return;
+      }
+      if(target===source){
+       window.htmx?.ajax('GET','/tasks/'+encodeURIComponent(source)+'/detail-status',{source:root,target:root,swap:'none'}).catch(()=>{});
+      }else follow(root,target,project);
+     }
+     document.addEventListener('openvibely-navigation-selection',()=>{
+      if(!pendingMoves.size||window.openVibelyNavigationSelectionURL?.())return;
+      // HTMX settles the selection before the swap or selector rollback finishes.
+      setTimeout(()=>{
+       if(window.openVibelyNavigationSelectionURL?.())return;
+       for(const [source,{target,project}] of pendingMoves){
+        pendingMoves.delete(source);
+        const root=moveRoot(target,source);
+        if(root)handleMove(root,target,project);
+        else if(window.openVibelyTaskTabs?.hasTask(source)){
+         if(source===target)window.openVibelyTaskTabs.revalidateProject(project);
+         else window.openVibelyTaskTabs.moveTask(source,target,project);
+        }
+       }
+      },0);
+     });
      const resumePendingMove=()=>{
       const move=pendingMove;
       if(!move||window.openVibelyNavigationSelectionURL?.())return;
@@ -151,15 +203,22 @@ templ TaskServerSwitch(taskID, projectID string) {
       resumePendingMove();
      };
      window.addEventListener('sse-task-event',event=>{
-      if(event.detail?.task_moved)follow(event.detail.task_id,true);
+      const data=event.detail;
+      if(data?.task_moved)handleMove(moveRoot(data.task_id),data.task_id,data.project_id);
      });
      document.body.addEventListener('htmx:afterRequest',event=>{
-      const location=event.detail?.xhr?.getResponseHeader?.('X-Task-Location');
+      const xhr=event.detail?.xhr;
+      const location=xhr?.getResponseHeader?.('X-Task-Location');
       const match=location?.match(/^\/tasks\/([^?]+)\?tab=chat$/);
-      if(match)follow(decodeURIComponent(match[1]));
+      if(!match)return;
+      const target=decodeURIComponent(match[1]);
+      const root=moveRoot(target,xhr.getResponseHeader('X-Task-Location-Source'));
+      if(root&&target!==root.dataset.taskId)handleMove(root,target,xhr.getResponseHeader('X-Task-Handoff-Project'));
      });
     }
-    const root=document.querySelector('[data-task-server-switch]');if(!root||root._taskServerSwitchBound)return;root._taskServerSwitchBound=true;
+    const root=document.currentScript?.closest('[data-task-server-switch]');
+    if(!root||root._taskServerSwitchBound)return;
+    root._taskServerSwitchBound=true;
     const form=root.closest('form'),button=form?.querySelector('[data-composer-server]');if(!button)return;
     const field=root.querySelector('[name="server_id"]'), options=button.parentElement.querySelector('.chat-custom-select-options');
     const notify=message=>window.showToast?.(message,'info');
@@ -211,10 +270,9 @@ templ TaskServerSwitch(taskID, projectID string) {
      const xhr=event.detail.xhr,url=xhr?.getResponseHeader('X-Task-Handoff-URL');if(!url)return;
      const accepted=xhr.getResponseHeader('X-Task-Handoff-Accepted')==='true';
      const id=decodeURIComponent(url.split('/tasks/')[1].split('?')[0]);
-     const input=form.querySelector('textarea[name="message"]');
-     window._taskThreadDrafts=window._taskThreadDrafts||{};
      const payload=xhr._chatSubmittedPayload;
-     window._taskThreadDrafts['task-thread-draft-'+id]=accepted&&!payload?.mini&&input?.value===submittedText?'':input?.value||'';
+     const sent=accepted&&!payload?.mini;
+     copyDraft(root,id,sent?submittedText:undefined,sent?payload?.pastedTextSnapshot:undefined);
      // A popup leaves the main draft unsent, even when its own message succeeds.
      const retrySession=payload?.mini?xhr.getResponseHeader('X-Task-Handoff-Draft-Session'):
       !accepted&&xhr.getResponseHeader('X-Task-Handoff-Session');
@@ -234,6 +292,12 @@ templ TaskServerSwitch(taskID, projectID string) {
       }
      }
      if(accepted){try{sessionStorage.removeItem(pendingKey);}catch(_){} window._taskThreadDrafts['task-thread-draft-'+root.dataset.taskId]='';}
+     const inPane=root.closest('[data-task-pane]');
+     const updated=window.openVibelyTaskTabs?.moveTask(root.dataset.taskId,id,xhr.getResponseHeader('X-Task-Handoff-Project'));
+     if(inPane){
+      if(!updated&&root.isConnected)notify('Task moved. Reopen it from the destination project.');
+      return;
+     }
      // Keep the acknowledgement and draft even if the user left during Send.
      if(!root.isConnected|| (xhr._handoffGeneration!==undefined&&xhr._handoffGeneration!==window.openVibelyNavigationGeneration?.()))return;
      const transcript=document.getElementById('task-thread-messages'),tracker=window._taskThreadPageTracker;

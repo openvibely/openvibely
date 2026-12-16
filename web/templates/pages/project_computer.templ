@@ -19,7 +19,7 @@ func computerTaskID(ids []string)string {if len(ids)>0{return ids[0]};return ""}
 templ ProjectComputerContent(projectID string, taskIDs ...string) {
  @ComputerErrorReporter()
  if computerTaskID(taskIDs)!="" {
-  <section id="project-computer" data-computer-task={computerTaskID(taskIDs)} data-computer-project={ projectID } data-computer-viewer={ static.URL("vendor/novnc/core/rfb.js") } class="flex flex-col gap-4 text-sm">
+  <section id={ components.TaskPaneDOMID(ctx, computerTaskID(taskIDs), "project-computer") } data-computer-task={computerTaskID(taskIDs)} data-computer-project={ projectID } data-computer-viewer={ static.URL("vendor/novnc/core/rfb.js") } class="flex flex-col gap-4 text-sm">
    <div data-computer-preview hidden style="position:relative">
  <div data-computer-screen tabindex="-1" aria-label="Computer screen" class="rounded-lg overflow-hidden outline-none" style="position:relative;aspect-ratio:16/10;width:100%;user-select:none;-webkit-user-select:none;background:var(--shell-card,var(--fallback-b1,oklch(var(--b1))))"></div>
  <button type="button" data-computer-preview-open aria-label="Open larger computer preview" style="position:absolute;inset:0;width:100%;height:100%;z-index:3;cursor:zoom-in;background:transparent;border:0"></button>
@@ -32,7 +32,7 @@ templ ProjectComputerContent(projectID string, taskIDs ...string) {
  <button type="button" class="inspector-property-row" data-computer-target data-value="worktree" aria-haspopup="dialog">
  @components.InspectorPropertyContent("Run tools in", "Task worktree")
  </button>
- @components.InspectorPicker("computer-target-picker") {
+ @components.InspectorPicker(components.TaskPaneDOMID(ctx, computerTaskID(taskIDs), "computer-target-picker")) {
  <div data-options="target">
  <button type="button" data-value="worktree" class="ov-menu-option w-full">Task worktree</button>
  <button type="button" data-value="computer" class="ov-menu-option w-full">Task computer</button>
@@ -102,7 +102,7 @@ templ ProjectComputerContent(projectID string, taskIDs ...string) {
     .computer-summary { cursor:pointer; list-style:none; }
     .computer-summary::-webkit-details-marker { display:none; }
     details[open] > .computer-summary > [aria-hidden] { transform:rotate(90deg); }
-    #project-computer[data-computer-task] > details > :not(summary) { margin-top:12px; }
+    [data-computer-project][data-computer-task] > details > :not(summary) { margin-top:12px; }
     [data-computer-dialog] [data-fullscreen-header] > button:focus:not(:focus-visible) { outline:none; }
     [data-computer-expanded] { display:flex; flex-direction:column; flex:1; min-height:0; }
     [data-computer-expanded] [data-computer-screen] { flex:1; min-height:0 !important; height:auto !important; border-radius:0; background:transparent !important; }
@@ -111,7 +111,7 @@ templ ProjectComputerContent(projectID string, taskIDs ...string) {
    <script>
     (function(){
      const fetch=async(...args)=>{const res=await window.fetch(...args);if(await window.openVibelyReconnect?.fetch(res))return new Promise(()=>{});return res;};
-     const root=document.getElementById('project-computer');
+     const root=document.currentScript.closest('[data-computer-project]');
      if(!root || root.dataset.bound) return;
      root.dataset.bound='true';
      const find=selector=>root.querySelector(selector);
@@ -268,7 +268,7 @@ templ ProjectComputerContent(projectID string, taskIDs ...string) {
      find('[data-teach-record]').onclick=startTeaching;
      find('[data-teach-stop]').onclick=async()=>{
       if(teachBusy||!teachState)return;recording=false;teachBusy=true;renderDemo();
-      try{await queueTeach(async()=>{acceptTeach(await teachRequest({action:'save',id:teachState.id}));});teach.hidden=true;teachNote.textContent='';if(root.isConnected){dialog.close();await finishViewer();document.getElementById('task-message-input')?.focus();}computerToast('Recording sent to the task to learn.','success');}
+      try{await queueTeach(async()=>{acceptTeach(await teachRequest({action:'save',id:teachState.id}));});teach.hidden=true;teachNote.textContent='';if(root.isConnected){dialog.close();await finishViewer();window.taskPaneElement?.(root.closest(':is(#task-detail-content,[id^=task-detail-content--])'), 'task-message-input')?.focus();}computerToast('Recording sent to the task to learn.','success');}
       catch(error){teachError(error)}finally{teachBusy=false;renderDemo();}
      };
      find('[data-teach-discard]').onclick=async()=>{
@@ -440,7 +440,7 @@ currentState=state;if(state.handoff_kind){pauseTeaching();recording=false;render
  find('[data-computer-chrome]').onclick=openChromeImport;
  root.addEventListener('computer:import-chrome',openChromeImport);
  find('[data-computer-import]').onclick=async event=>{if(importBusy)return;if(!pendingImport&&!selectedCookies.size){computerToast('Select at least one cookie.','error');return;}event.target.disabled=true;importBusy=true;pending=true;try{const res=await fetch(scoped('/chrome-import'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({grant_id:pendingImport,scope:find('[data-computer-grant-scope]').value,hours:Number(find('[data-computer-grant-hours]').value),selections:[...selectedCookies.values()]})});const data=await res.json();if(!res.ok){if(data.grant_id){pendingImport=data.grant_id;find('[data-computer-import]').textContent='Resume approved import';}throw Error(data.message||'Import failed');}pendingImport='';find('[data-computer-import]').textContent='Import selected';computerToast('Imported '+data.imported+' cookies.'+(currentState?.handoff_kind==='request_chrome_login'?' Check your sign-in, then select Done.':''),'success');closeImport();}catch(e){computerToast(e.message,'error');}finally{importBusy=false;pending=false;updateSelection();}};
- const target=find('[data-computer-target]'), targetPicker=find('#computer-target-picker');
+ const target=find('[data-computer-target]'), targetPicker=find(':is(#computer-target-picker,[id^=computer-target-picker--])');
  const targetPickerUI=window.createInspectorPicker(root,targetPicker,()=>target.disabled);
  target.onclick=()=>targetPickerUI.open(target);
  targetPicker.addEventListener('click',async event=>{
@@ -529,7 +529,7 @@ templ ProjectComputerPermissions(projectID, taskID string, compact ...bool) {
  @components.InspectorPropertyContent("Chrome permissions", "")
  </button>
  }
- @templateui.SearchableSelector(templateui.SearchableSelectorConfig{ID:"computer-grants-picker",Kind:"Chrome permission",Local:true,CreateButtonID:"computer-manual-import",CreateLabel:"Import Chrome sign-ins"}) {
+ @templateui.SearchableSelector(templateui.SearchableSelectorConfig{ID:components.TaskPaneDOMID(ctx, taskID, "computer-grants-picker"),Kind:"Chrome permission",Local:true,CreateButtonID:components.TaskPaneDOMID(ctx, taskID, "computer-manual-import"),CreateLabel:"Import Chrome sign-ins"}) {
  <div data-computer-grant-list></div>
  }
  <script>
@@ -543,7 +543,7 @@ templ ProjectComputerPermissions(projectID, taskID string, compact ...bool) {
  const base='/projects/'+encodeURIComponent(root.dataset.grantsProject)+'/computer/chrome-grants';
  const computerToast=(...args)=>window.computerErrorToast(root.dataset.grantsProject,root.dataset.grantsTask,...args);
  const url=offset=>base+'?offset='+offset+(root.dataset.grantsTask?'&task_id='+encodeURIComponent(root.dataset.grantsTask):'');
- const importButton=root.querySelector('#computer-manual-import');importButton.setAttribute('data-computer-manual-import','');importButton.hidden=true;importButton.parentElement.hidden=true;
+ const importButton=root.querySelector(':is(#computer-manual-import,[id^=computer-manual-import--])');importButton.setAttribute('data-computer-manual-import','');importButton.hidden=true;importButton.parentElement.hidden=true;
  importButton.onclick=()=>{window.openVibelySearchableSelector.close(root,false);root.closest('[data-computer-task]')?.dispatchEvent(new CustomEvent('computer:import-chrome'));};
  let busy=false,version=0;
  async function load(){const current=++version;importAvailable=false;refresh();list.textContent='Loading permissions…';try{

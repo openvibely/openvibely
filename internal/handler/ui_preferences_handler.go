@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	uiPreferenceWorkspaceTabsKey     = "ui.workspace_tabs"
 	uiPreferenceThemeKey             = "ui.theme"
 	uiPreferenceSidebarCollapsedKey  = "ui.sidebar_collapsed"
 	uiPreferenceDiffViewKey          = "ui.diff_view"
@@ -26,12 +27,16 @@ func (h *Handler) uiPreferences(ctx context.Context) layout.UIPreferences {
 	if h == nil || h.settingsRepo == nil {
 		return layout.UIPreferences{}
 	}
-	values, err := h.settingsRepo.GetMany(ctx, []string{uiPreferenceThemeKey, uiPreferenceSidebarCollapsedKey, uiPreferencePinnedProjectIDsKey, "ui.project_locations"})
+	values, err := h.settingsRepo.GetMany(ctx, []string{uiPreferenceThemeKey, uiPreferenceSidebarCollapsedKey, uiPreferencePinnedProjectIDsKey, uiPreferenceWorkspaceTabsKey, "ui.project_locations"})
 	if err != nil {
 		applog.Debugf("[handler] failed to load desktop UI preferences: %v", err)
 		return layout.UIPreferences{}
 	}
 	prefs := layout.UIPreferences{ProjectLocations: values["ui.project_locations"]}
+	var tabs models.WorkspaceTabs
+	if json.Unmarshal([]byte(values[uiPreferenceWorkspaceTabsKey]), &tabs) == nil && tabs.Validate() == nil {
+		prefs.WorkspaceTabs = values[uiPreferenceWorkspaceTabsKey]
+	}
 	// IDs are reconciled with the current project catalog when rendering the shell.
 	_ = json.Unmarshal([]byte(values[uiPreferencePinnedProjectIDsKey]), &prefs.PinnedProjectIDs)
 	if theme := strings.TrimSpace(values[uiPreferenceThemeKey]); isSafeUIPreferenceValue(theme) {
@@ -84,13 +89,14 @@ func (h *Handler) uiDiffViewPreference(ctx context.Context) string {
 }
 
 type uiPreferencesRequest struct {
-	TaskModel        *taskModelSetting `json:"task_model"`
-	ProjectLocations map[string]string `json:"project_locations"`
-	PinnedProjectIDs *[]string         `json:"pinned_project_ids"`
-	Theme            string            `json:"theme"`
-	SidebarCollapsed *bool             `json:"sidebar_collapsed"`
-	DiffView         string            `json:"diff_view"`
-	ProjectID        string            `json:"project_id"`
+	WorkspaceTabs    *models.WorkspaceTabs `json:"workspace_tabs"`
+	TaskModel        *taskModelSetting     `json:"task_model"`
+	ProjectLocations map[string]string     `json:"project_locations"`
+	PinnedProjectIDs *[]string             `json:"pinned_project_ids"`
+	Theme            string                `json:"theme"`
+	SidebarCollapsed *bool                 `json:"sidebar_collapsed"`
+	DiffView         string                `json:"diff_view"`
+	ProjectID        string                `json:"project_id"`
 }
 
 func (h *Handler) SaveUIPreferences(c echo.Context) error {
@@ -102,12 +108,17 @@ func (h *Handler) SaveUIPreferences(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid preferences payload")
 	}
 	ctx := c.Request().Context()
-	if err := h.checkPreferenceOwner(c, req.ProjectLocations != nil || req.PinnedProjectIDs != nil || req.TaskModel != nil || req.ProjectID != ""); err != nil {
+	if err := h.checkPreferenceOwner(c, req.ProjectLocations != nil || req.PinnedProjectIDs != nil || req.WorkspaceTabs != nil || req.TaskModel != nil || req.ProjectID != ""); err != nil {
 		return err
 	}
 	if req.TaskModel != nil {
 		if err := h.saveTaskModelPreference(ctx, *req.TaskModel); err != nil {
 			return err
+		}
+	}
+	if req.WorkspaceTabs != nil {
+		if err := req.WorkspaceTabs.Validate(); err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, "invalid workspace tabs")
 		}
 	}
 	if req.ProjectLocations != nil {
@@ -217,6 +228,15 @@ func (h *Handler) SaveUIPreferences(c echo.Context) error {
 			return echo.NewHTTPError(http.StatusBadRequest, "invalid project")
 		}
 		if err := h.settingsRepo.Set(ctx, uiPreferenceSelectedProjectIDKey, projectID); err != nil {
+			return err
+		}
+	}
+	if req.WorkspaceTabs != nil {
+		value, err := json.Marshal(req.WorkspaceTabs)
+		if err != nil {
+			return err
+		}
+		if err := h.settingsRepo.Set(ctx, uiPreferenceWorkspaceTabsKey, string(value)); err != nil {
 			return err
 		}
 	}

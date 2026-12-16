@@ -669,7 +669,7 @@ window.addEventListener('DOMContentLoaded', async function() {
     messages.dispatchEvent(new WheelEvent('wheel', {deltaY: -120, bubbles: true}));
     messages.scrollTop = 29;
     messages.dispatchEvent(new Event('scroll'));
-    if (!window._taskThreadPageTracker || !window._taskThreadPageTracker.userScrolledUp) fail('Task Thread fixture did not establish intentional upward scroll state');
+    if (!window.resolveScrollTracker('scrollTracker_task-thread-messages', document.getElementById('task-thread-messages')) || !window.resolveScrollTracker('scrollTracker_task-thread-messages', document.getElementById('task-thread-messages')).userScrolledUp) fail('Task Thread fixture did not establish intentional upward scroll state');
     draft.value = 'thread draft';
 
     var attachmentVisibilityTransition = window.__hiddenToVisible();
@@ -681,7 +681,7 @@ window.addEventListener('DOMContentLoaded', async function() {
     if (document.getElementById('task-message-input') !== draft || draft.value !== 'thread draft') fail('Task Thread draft was lost');
     if (document.getElementById('task-thread-form-session-id') !== session || session.value !== 'thread-pending-session') fail('Task Thread attachment session was lost');
     var finalMessages = document.getElementById('task-thread-messages');
-    if (finalMessages.scrollTop !== 29) fail('Task Thread scroll position changed: actual=' + finalMessages.scrollTop + ' expected=29 height=' + finalMessages.scrollHeight + ' trackerUp=' + !!(window._taskThreadPageTracker && window._taskThreadPageTracker.userScrolledUp));
+    if (finalMessages.scrollTop !== 29) fail('Task Thread scroll position changed: actual=' + finalMessages.scrollTop + ' expected=29 height=' + finalMessages.scrollHeight + ' trackerUp=' + !!(window.resolveScrollTracker('scrollTracker_task-thread-messages', document.getElementById('task-thread-messages')) && window.resolveScrollTracker('scrollTracker_task-thread-messages', document.getElementById('task-thread-messages')).userScrolledUp));
 
     session.value = '';
     var noOpThreadVisibilityTransition = window.__hiddenToVisible();

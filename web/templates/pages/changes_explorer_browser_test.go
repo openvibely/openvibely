@@ -207,7 +207,7 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		waitChangesLoaded("unchanged reopen")
 		b.waitFor("unchanged reopen preserves viewer and loaded body", `String(document.getElementById('diff-viewer')===window.retainedDiffViewer && document.getElementById('diff-body-0')===window.retainedDiffBody)`, "true")
 		// Background snapshots must retain the same DOM as well.
-		b.evaluate(`_updateDiffViewer();'refresh unchanged snapshot'`)
+		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff();'refresh unchanged snapshot'`)
 		waitChangesLoaded("unchanged live refresh")
 		b.waitFor("unchanged live refresh preserves viewer", `String(document.getElementById('diff-viewer')===window.retainedDiffViewer)`, "true")
 		if !saved {
@@ -219,14 +219,14 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			b.evaluate(`document.querySelector('[popovertarget="changes-actions-menu"]').click();'open refreshed actions'`)
 			b.waitFor("refreshed actions still work", `String(document.getElementById('changes-actions-menu').matches(':popover-open'))`, "true")
 			metadataChanged.Store(false)
-			b.evaluate(`_updateDiffViewer();'restore metadata'`)
+			b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff();'restore metadata'`)
 			waitChangesLoaded("metadata restored")
 			b.waitFor("removed conflict guidance and restored PR action", `String(!document.querySelector('[data-merge-conflict-guidance]') && document.querySelector('[data-changes-primary]')?.textContent.includes('Create PR') && !document.querySelector('#changes-actions-menu') && document.getElementById('diff-viewer')===window.retainedDiffViewer && document.getElementById('diff-body-0')===window.retainedDiffBody)`, "true")
 			b.evaluate(`document.getElementById('tab-changes').scrollTop=0;'restore scroll'`)
 		}
 		b.evaluate(`openInlineCommentForm(document.querySelector('#diff-file-0 tr.diff-review-line'));document.querySelector('.review-comment-form textarea').value='Keep review draft';'open draft'`)
 		edited.Store(true)
-		b.evaluate(`_updateDiffViewer('final');_updateDiffViewer('final');'final update during draft'`)
+		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('final');document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('final');'final update during draft'`)
 		b.waitFor("final update retained without disturbing draft", `String(document.getElementById('changes-content')._diffRefreshState.dirty && !document.getElementById('changes-content')._diffRefreshState.pending && document.getElementById('diff-viewer').dataset.diffRevision===window.beforeDiffRevision && document.querySelector('.review-comment-form textarea').value==='Keep review draft')`, "true")
 		for _, back := range []string{"Settings Back", "browser Back"} {
 			b.evaluate(`localStorage.setItem('openvibely.lastSettingsSection','/themes#themes');document.querySelector('.sidebar-aside [data-settings-entry]').click();'settings during review'`)
@@ -245,17 +245,17 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		// Hold a response while a draft opens, then save it without another live event.
 		b.evaluate(`window.beforeDiffRevision=document.getElementById('diff-viewer').dataset.diffRevision;window.originalDiffFetch=window.fetch;window.fetch=function(url,opts){if(url.split('?')[0]==='/tasks/explorer-task/changes'){window.fetch=window.originalDiffFetch;return window.originalDiffFetch(url,opts).then(resp=>new Promise(resolve=>{window.releaseDiffResponse=()=>resolve(resp);}));}return window.originalDiffFetch(url,opts);};'hold next response'`)
 		edited.Store(false)
-		b.evaluate(`_updateDiffViewer('final');'request final diff'`)
+		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('final');'request final diff'`)
 		b.waitFor("response held", `String(typeof window.releaseDiffResponse==='function')`, "true")
 		b.evaluate(`openInlineCommentForm(document.querySelector('#diff-file-0 tr.diff-review-line'));document.querySelector('.review-comment-form textarea').value='Save review draft';window.releaseDiffResponse();'draft opened during fetch'`)
 		b.waitFor("response deferred until save", `String(document.getElementById('changes-content')._diffRefreshState.dirty && !document.getElementById('changes-content')._diffRefreshState.pending && document.getElementById('diff-viewer').dataset.diffRevision===window.beforeDiffRevision)`, "true")
 		b.evaluate(`document.querySelector('.review-submit-btn').click();'save draft'`)
 		b.waitFor("final update resumes after save", `String(!document.querySelector('.review-comment-form') && document.getElementById('diff-viewer').dataset.diffRevision!==window.beforeDiffRevision && !document.getElementById('changes-content')._diffRefreshState.cleanup)`, "true")
 		// A final event during an ordinary in-flight refresh must also be replayed.
-		b.evaluate(`window.beforeDiffRevision=document.getElementById('diff-viewer').dataset.diffRevision;delete window.releaseDiffResponse;window.fetch=function(url,opts){if(url.split('?')[0]==='/tasks/explorer-task/changes'){window.fetch=window.originalDiffFetch;return window.originalDiffFetch(url,opts).then(resp=>new Promise(resolve=>{window.releaseDiffResponse=()=>resolve(resp);}));}return window.originalDiffFetch(url,opts);};_updateDiffViewer();'hold unchanged response'`)
+		b.evaluate(`window.beforeDiffRevision=document.getElementById('diff-viewer').dataset.diffRevision;delete window.releaseDiffResponse;window.fetch=function(url,opts){if(url.split('?')[0]==='/tasks/explorer-task/changes'){window.fetch=window.originalDiffFetch;return window.originalDiffFetch(url,opts).then(resp=>new Promise(resolve=>{window.releaseDiffResponse=()=>resolve(resp);}));}return window.originalDiffFetch(url,opts);};document.getElementById('task-detail-content')._taskPageAdapter.updateDiff();'hold unchanged response'`)
 		b.waitFor("unchanged response held", `String(typeof window.releaseDiffResponse==='function')`, "true")
 		edited.Store(true)
-		b.evaluate(`_updateDiffViewer('final');window.releaseDiffResponse();'final event during fetch'`)
+		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('final');window.releaseDiffResponse();'final event during fetch'`)
 		b.waitFor("in-flight final event resumes", `String(document.getElementById('diff-viewer').dataset.diffRevision!==window.beforeDiffRevision && !document.getElementById('changes-content')._diffRefreshState.pending)`, "true")
 
 		b.evaluate(`toggleAllDiffFiles(false);document.querySelector('[data-explorer-path="src/nested/second.go"]').click();'expand and navigate'`)
@@ -392,13 +392,13 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.evaluate(`search=document.querySelector('.explorer-search');search.value='';search.dispatchEvent(new Event('input'));'clear filter'`)
 		b.waitFor("files before refresh", `String(document.querySelectorAll('[data-explorer-path]').length===2)`, "true")
 		cleared.Store(true)
-		b.evaluate(`_updateDiffViewer('');'refresh empty'`)
+		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'refresh empty'`)
 		b.waitFor("live refresh clears explorer", `String(!document.querySelector('#tab-changes #diff-viewer') && document.querySelectorAll('[data-explorer-path]').length===0 && document.querySelector('.explorer-empty').textContent==='No changed files.')`, "true")
 		cleared.Store(false)
-		b.evaluate(`_updateDiffViewer('');'refresh files'`)
+		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'refresh files'`)
 		b.waitFor("live refresh repopulates explorer", `String(document.querySelectorAll('[data-explorer-path]').length===2 && !document.getElementById('diff-file-0').hidden && !document.getElementById('diff-file-1').hidden)`, "true")
 		explorerDiff.Store(&largeDiff)
-		b.evaluate(`_updateDiffViewer('');'many files'`)
+		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'many files'`)
 		b.waitFor("explorer first page", `String(document.querySelector('#diff-viewer').dataset.fileCount==='352' && document.querySelectorAll('[data-explorer-path]').length===100)`, "true")
 		b.waitFor("distant files remain lightweight", `String(document.querySelectorAll('#diff-viewer .diff-file-card').length<30 && document.querySelectorAll('#diff-viewer .diff-file-slot').length>300)`, "true")
 		b.evaluate(`var mobileHost=document.getElementById('changes-explorer-mobile');
@@ -406,27 +406,27 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			var fileOffset=()=>firstFile().getBoundingClientRect().top-mobileHost.getBoundingClientRect().top;
 			firstFile().focus();mobileHost.scrollTop+=fileOffset();var initialOffset=fileOffset();'place focused file at top'`)
 		explorerDiff.Store(&boundaryDiff)
-		b.evaluate(`_updateDiffViewer('');'move focused file to the last slot on page one'`)
+		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'move focused file to the last slot on page one'`)
 		b.waitFor("page boundary keeps focused file at the same height", `String(document.querySelector('#diff-viewer').dataset.fileCount==='451' && document.activeElement===firstFile() && Math.abs(fileOffset()-initialOffset)<1)`, "true")
 		explorerDiff.Store(&largeDiff)
-		b.evaluate(`_updateDiffViewer('');'remove files before the page boundary'`)
+		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'remove files before the page boundary'`)
 		b.waitFor("return from page boundary preserves focus", `String(document.querySelector('#diff-viewer').dataset.fileCount==='352' && document.activeElement===firstFile() && Math.abs(fileOffset()-initialOffset)<1)`, "true")
 		b.evaluate(`window.setChangesExplorerSearch('');mobileHost.scrollTop=0;'restore first page'`)
 		b.evaluate(`var folderRow=()=>document.querySelector('[data-folder="src/"] > summary');
 			var folderOffset=()=>folderRow().getBoundingClientRect().top-document.getElementById('changes-explorer-mobile').getBoundingClientRect().top;
 			folderRow().focus();var originalOffset=folderOffset();'focus first folder'`)
 		explorerDiff.Store(&expandedDiff)
-		b.evaluate(`_updateDiffViewer('');'insert 125 files before the focused folder'`)
+		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'insert 125 files before the focused folder'`)
 		b.waitFor("folder keeps focus and position beyond the first page", `String(document.querySelector('#diff-viewer').dataset.fileCount==='477' && document.activeElement===folderRow() && Math.abs(folderOffset()-originalOffset)<1)`, "true")
 		explorerDiff.Store(&largeDiff)
-		b.evaluate(`_updateDiffViewer('');'return folder to first page'`)
+		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'return folder to first page'`)
 		b.waitFor("folder keeps focus and position on return", `String(document.querySelector('#diff-viewer').dataset.fileCount==='352' && document.activeElement===folderRow() && Math.abs(folderOffset()-originalOffset)<1)`, "true")
 		// Focus the last row before the rebuilt tree's pending selection reveal runs.
 		b.evaluate(`window.setChangesExplorerSearch('');var explorerHost=document.querySelector('.changes-explorer').parentElement;var focusedFile=document.querySelectorAll('[data-explorer-path]')[99];var originalFolder=document.querySelector('.changes-explorer details');focusedFile.focus();'focus last file to scroll to next page'`)
 		b.waitFor("mobile explorer loads next page on scroll", `JSON.stringify([document.querySelectorAll('[data-explorer-path]').length,explorerHost.scrollTop>0,document.activeElement===focusedFile])`, `[200,true,true]`)
 		b.waitFor("pagination preserves keyboard focus and existing folders", `String(document.activeElement===focusedFile && focusedFile.isConnected && document.querySelector('.changes-explorer details')===originalFolder)`, "true")
 		explorerDiff.Store(&renamedDiff)
-		b.evaluate(`var mobileTop=explorerHost.scrollTop;_updateDiffViewer('');'refresh while browsing the file tree'`)
+		b.evaluate(`var mobileTop=explorerHost.scrollTop;document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'refresh while browsing the file tree'`)
 		b.waitFor("changed tree restores focus by path", `String(!!document.querySelector('[data-explorer-path="zextra010a.txt"]') && document.activeElement.dataset.explorerPath===focusedFile.dataset.explorerPath)`, "true")
 		b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('refresh settled'))))`)
 		b.waitFor("refresh keeps focused row and scroll position", `String(document.activeElement.dataset.explorerPath===focusedFile.dataset.explorerPath && explorerHost.scrollTop===mobileTop)`, "true")
@@ -441,16 +441,16 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.waitFor("scroll reveals current file beyond pagination", `String((()=>{var row=document.querySelector('[data-explorer-path="zextra328.txt"]');if(!row || row.getAttribute('aria-current')!=='page')return false;var rect=row.getBoundingClientRect(),host=explorerHost.getBoundingClientRect();return rect.top>=host.top-1 && rect.bottom<=host.bottom+1})())`, "true")
 		b.evaluate(`var anchorRow=()=>document.querySelector('[data-explorer-path="zextra328.txt"]');anchorRow().focus();var anchorOffset=()=>anchorRow().getBoundingClientRect().top-explorerHost.getBoundingClientRect().top;var beforeOffset=anchorOffset(),beforeTop=explorerHost.scrollTop;'focus visible file'`)
 		explorerDiff.Store(&expandedDiff)
-		b.evaluate(`_updateDiffViewer('');'insert 125 files before focus'`)
+		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'insert 125 files before focus'`)
 		b.waitFor("insertions keep focused file in place across pages", `String(document.querySelector('#diff-viewer').dataset.fileCount==='477' && document.activeElement===anchorRow() && explorerHost.scrollTop>beforeTop && Math.abs(anchorOffset()-beforeOffset)<1)`, "true")
 		explorerDiff.Store(&renamedDiff)
-		b.evaluate(`_updateDiffViewer('');'remove inserted files'`)
+		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'remove inserted files'`)
 		b.waitFor("removals keep focused file in place", `String(document.querySelector('#diff-viewer').dataset.fileCount==='352' && document.activeElement===anchorRow() && Math.abs(anchorOffset()-beforeOffset)<1 && Math.abs(explorerHost.scrollTop-beforeTop)<1)`, "true")
 		explorerDiff.Store(&removedDiff)
-		b.evaluate(`_updateDiffViewer('');'remove focused file'`)
+		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'remove focused file'`)
 		b.waitFor("missing focused file falls back to scroll offset", `String(!anchorRow() && Math.abs(explorerHost.scrollTop-beforeTop)<1)`, "true")
 		explorerDiff.Store(&renamedDiff)
-		b.evaluate(`_updateDiffViewer('');'restore file'`)
+		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'restore file'`)
 		b.waitFor("restored file available", `String(!!anchorRow())`, "true")
 		b.evaluate(`scroller=document.getElementById('tab-changes');scroller.dispatchEvent(new WheelEvent('wheel',{deltaY:100}));anchorRow().click();'resume navigation'`)
 
@@ -521,7 +521,7 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 					scroller.dispatchEvent(` + blocked + `);
 					return captureBeforeInsert();
 				};
-				_updateDiffViewer('');'insert above at bottom'`)
+				document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'insert above at bottom'`)
 			b.waitFor(mode+" refresh adjusts bottom offset", `String(bottomBeforeInsert!==null && scroller.scrollTop>bottomBeforeInsert && document.querySelector('#diff-viewer').dataset.fileCount==='353')`, "true")
 			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('insert settled'))))`)
 			if got := b.evaluate(`document.querySelector('[data-explorer-path][aria-current="page"]')?.dataset.explorerPath`); got != "zextra348.txt" {
@@ -532,14 +532,14 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 			} else {
 				explorerDiff.Store(&renamedDiff)
 			}
-			b.evaluate(`var oldViewer=document.getElementById('diff-viewer');_updateDiffViewer('');'refresh an unrelated file'`)
+			b.evaluate(`var oldViewer=document.getElementById('diff-viewer');document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'refresh an unrelated file'`)
 			b.waitFor(mode+" viewer replaced", `String(!!document.getElementById('diff-viewer') && oldViewer!==document.getElementById('diff-viewer'))`, "true")
 			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('refresh settled'))))`)
 			b.waitFor(mode+" refresh preserves explicit selection", `String(document.querySelector('[data-explorer-path="zextra348.txt"]')?.getAttribute('aria-current')==='page')`, "true")
 			original := explorerDiff.Load()
 			appended := *original + fileBlock("zextra350.txt")
 			explorerDiff.Store(&appended)
-			b.evaluate(`_updateDiffViewer('');'append file below selection'`)
+			b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'append file below selection'`)
 			b.waitFor(mode+" appended file increases scroll range", `String(!!document.querySelector('[data-explorer-path="zextra350.txt"]') && scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop>1)`, "true")
 			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('append settled'))))`)
 			if got := b.evaluate(`document.querySelector('[data-explorer-path][aria-current="page"]')?.dataset.explorerPath`); got != "zextra348.txt" {
@@ -576,7 +576,7 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 						movedDuringRefresh=scroller.scrollTop<before;
 					}));
 				});
-				_updateDiffViewer('');'remove appended file'`)
+				document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'remove appended file'`)
 			b.waitFor(mode+" scrolled during refresh", `String(movedDuringRefresh)`, "true")
 			b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve('scroll settled'))))`)
 			if got := b.evaluate(`document.querySelector('[data-explorer-path][aria-current="page"]')?.dataset.explorerPath || ''`); got == "zextra348.txt" || got == "zextra349.txt" || got == "" {
@@ -595,7 +595,7 @@ func runChangesExplorerBrowser(t *testing.T, saved bool) {
 		b.evaluate(`document.querySelector('[data-explorer-path="zextra348.txt"]').click();'select file before removal'`)
 		withoutClicked := strings.Replace(renamedDiff, fileBlock("zextra348.txt"), "", 1)
 		explorerDiff.Store(&withoutClicked)
-		b.evaluate(`_updateDiffViewer('');'remove explicitly selected file'`)
+		b.evaluate(`document.getElementById('task-detail-content')._taskPageAdapter.updateDiff('');'remove explicitly selected file'`)
 		b.waitFor("deleted selection falls back to last file", `String(!document.querySelector('[data-explorer-path="zextra348.txt"]') && document.querySelector('[data-explorer-path="zextra349.txt"]')?.getAttribute('aria-current')==='page')`, "true")
 		b.evaluate(`toggleAllDiffFiles(false);switchDiffView('inline',false);'collapse across layouts'`)
 		b.waitFor("unvisited files remain collapsed", `String(document.getElementById('diff-file-200').hasAttribute('data-collapsed') && !document.querySelector('#diff-file-200 .diff-line-content'))`, "true")

@@ -70,10 +70,10 @@ func fakeRemoteOV(t *testing.T, password string, options ...teststores.Option) (
 }
 
 // setupHubHandler builds a handler whose stores route remote IDs over its hub.
-func setupHubHandler(t *testing.T) (*Handler, *echo.Echo) {
+func setupHubHandler(t *testing.T, options ...teststores.Option) (*Handler, *echo.Echo) {
 	t.Helper()
 	hub := &remote.Hub{}
-	env := wireTestHandler(t, remote.Wrap(teststores.New(t).Stores, &remote.Router{Hub: hub}), testHandlerOptions{})
+	env := wireTestHandler(t, remote.Wrap(teststores.New(t, options...).Stores, &remote.Router{Hub: hub}), testHandlerOptions{})
 	h := env.Handler
 	h.SetRemote(hub, nil)
 	t.Cleanup(hub.Shutdown)

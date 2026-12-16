@@ -5,24 +5,27 @@ templ diffViewerPerformanceScript() {
  <script>
  (function() {
   if (!window._refreshDiffPerformance) {
-   var currentViewer = null;
-   window._refreshDiffPerformance = function() {
-    var viewer = document.getElementById('diff-viewer');
-    if (currentViewer && currentViewer !== viewer && currentViewer._diffPerformance) currentViewer._diffPerformance.destroy();
-    currentViewer = viewer;
-    if (!viewer) return;
-    if (!viewer._diffPerformance) {
-     if (window._restoreDiffFileState) window._restoreDiffFileState();
-     viewer._diffPerformance = createController(viewer);
-    }
-    viewer._diffPerformance.refresh();
+   var controllers = new Set();
+   window._refreshDiffPerformance = function(source) {
+    controllers.forEach(function(viewer) { if (!viewer.isConnected) viewer._diffPerformance?.destroy(); });
+    var owner = source?.nodeType ? window.diffViewerFor(source) : null;
+    var viewers = owner ? [owner] : Array.from(document.querySelectorAll('[data-diff-viewer], :is(#diff-viewer,[data-diff-id=diff-viewer])'));
+    viewers.forEach(function(viewer) {
+     window.initializeDiffViewer(viewer);
+     if (!viewer._diffPerformance) {
+      window._restoreDiffFileState?.(viewer);
+      viewer._diffPerformance = createController(viewer);
+      controllers.add(viewer);
+     }
+     viewer._diffPerformance.refresh();
+    });
    };
    // Reserve deferred card geometry and anchor by file/line across transitions.
    // Measurements happen only when replacing content, never on scroll.
-   window._captureDiffScroll = function() {
-    var viewer = document.getElementById('diff-viewer');
-    var panel = viewer && viewer.querySelector('#diff-content-inline:not(.hidden), #diff-content-split:not(.hidden)');
-    var scroller = viewer && (viewer.closest('#tab-changes') || document.getElementById('main-content'));
+   window._captureDiffScroll = function(source) {
+    var viewer = window.diffViewerFor(source);
+    var panel = viewer && viewer.querySelector(':is(#diff-content-inline,[data-diff-id=diff-content-inline]):not(.hidden), :is(#diff-content-split,[data-diff-id=diff-content-split]):not(.hidden)');
+    var scroller = viewer && (viewer.closest(':is(#tab-changes,[id^=tab-changes--])') || document.getElementById('main-content'));
     if (!panel || !scroller) return null;
     var top = scroller.getBoundingClientRect().top + (parseFloat(viewer.style.getPropertyValue('--diff-toolbar-height')) || 0);
     var snapshot = {heights:new Map(), anchor:null};
@@ -51,11 +54,11 @@ templ diffViewerPerformanceScript() {
     });
     return snapshot;
    };
-   window._restoreDiffScroll = function(snapshot, reserve) {
+   window._restoreDiffScroll = function(snapshot, reserve, source) {
     if (!snapshot) return;
-    var viewer = document.getElementById('diff-viewer');
-    var panel = viewer && viewer.querySelector('#diff-content-inline:not(.hidden), #diff-content-split:not(.hidden)');
-    var scroller = viewer && (viewer.closest('#tab-changes') || document.getElementById('main-content'));
+    var viewer = window.diffViewerFor(source);
+    var panel = viewer && viewer.querySelector(':is(#diff-content-inline,[data-diff-id=diff-content-inline]):not(.hidden), :is(#diff-content-split,[data-diff-id=diff-content-split]):not(.hidden)');
+    var scroller = viewer && (viewer.closest(':is(#tab-changes,[id^=tab-changes--])') || document.getElementById('main-content'));
     if (!panel || !scroller) return;
     var target = null;
     panel.querySelectorAll('.diff-file-card, .diff-file-slot').forEach(function(card) {
@@ -98,9 +101,9 @@ templ diffViewerPerformanceScript() {
     if (!card) return;
     delete card.dataset.diffLoadFailed;
     button.classList.add('hidden');
-    var viewer = card.closest('#diff-viewer');
+    var viewer = card.closest(':is(#diff-viewer,[data-diff-id=diff-viewer])');
     if (card._diffRetryAnchor && viewer && viewer._diffPerformance) viewer._diffPerformance.restoreAnchor(card, card._diffRetryAnchor);
-    else window._refreshDiffPerformance();
+    else window._refreshDiffPerformance(viewer);
    };
    document.body.addEventListener('htmx:afterSettle', window._refreshDiffPerformance);
    document.body.addEventListener('htmx:beforeCleanupElement', function(event) {
@@ -136,7 +139,7 @@ templ diffViewerPerformanceScript() {
       (selection && !selection.isCollapsed && selection.containsNode(node, true));
    }
    var chunkObserver = new IntersectionObserver(function(entries) {
-    var snapshot = window._captureDiffScroll(), changed = false;
+    var snapshot = window._captureDiffScroll(viewer), changed = false;
     entries.forEach(function(entry) {
      var chunk = entry.target;
      var rect = chunk.getBoundingClientRect(), bounds = scroller.getBoundingClientRect();
@@ -164,10 +167,10 @@ templ diffViewerPerformanceScript() {
       visible.delete(chunk);
      }
     });
-    if (changed) window._restoreDiffScroll(snapshot, false);
+    if (changed) window._restoreDiffScroll(snapshot, false, viewer);
     pump();
-   }, {root:viewer.closest('#tab-changes') || document.getElementById('main-content'), rootMargin:'600px 0px'});
-   var scroller = viewer.closest('#tab-changes') || document.getElementById('main-content');
+   }, {root:viewer.closest(':is(#tab-changes,[id^=tab-changes--])') || document.getElementById('main-content'), rootMargin:'600px 0px'});
+   var scroller = viewer.closest(':is(#tab-changes,[id^=tab-changes--])') || document.getElementById('main-content');
    var loadObserver = new IntersectionObserver(function(entries) {
     entries.forEach(function(entry) {
      if (entry.isIntersecting) visible.add(entry.target);
@@ -218,7 +221,7 @@ templ diffViewerPerformanceScript() {
     // A second layout toggle captures the pending line before refresh cancels
     // its request. Do not discard that line during the button's pointerdown.
     if ((event.type === 'pointerdown' || event.type === 'keydown') && event.target.closest &&
-        event.target.closest('#diff-btn-inline, #diff-btn-split')) return;
+        event.target.closest(':is(#diff-btn-inline,[data-diff-id=diff-btn-inline]), :is(#diff-btn-split,[data-diff-id=diff-btn-split])')) return;
     if (event.type === 'keydown' && !['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key)) return;
     cancelAnchor();
     pump();
@@ -244,7 +247,7 @@ templ diffViewerPerformanceScript() {
     });
     if (cached) {
      cached.appendChild(cached._saved); cached._saved = null; cached.style.minHeight = '';
-     window._restoreDiffScroll(snapshot, false);
+     window._restoreDiffScroll(snapshot, false, viewer);
      return;
     }
     anchorRestore = {card:card, snapshot:snapshot, scrollTop:scroller.scrollTop, started:false};
@@ -291,7 +294,7 @@ templ diffViewerPerformanceScript() {
     var url = new URL(card.dataset.diffLazyUrl || card.dataset.chunkUrl, location.href);
     // Lazy fetches do not pass through HTMX's project scoping. Use the
     // rendered task owner, not the shared selected-project preference.
-    var taskDetail = viewer.closest('#task-detail-content');
+    var taskDetail = viewer.closest(':is(#task-detail-content,[id^=task-detail-content--])');
     var projectID = taskDetail && taskDetail.dataset.projectId || new URLSearchParams(location.search).get('project_id');
     if (projectID) url.searchParams.set('project_id', projectID);
     url.searchParams.set('file_path', card.dataset.diffFilePath);
@@ -312,18 +315,19 @@ templ diffViewerPerformanceScript() {
       var content = document.createElement('template');
       content.innerHTML = html;
       var response = content.content.querySelector('[data-diff-chunk-response]');
+      window.namespaceDiffElements(viewer, content.content);
       var replacement = response ? response.querySelector('.diff-file-card') : content.content.firstElementChild;
       if (!replacement || (!response && replacement.id !== card.id)) throw new Error('Diff changed; reload the Changes view');
       // A comment refresh may have completed while this HTML was in flight.
       // Reconcile before mounting, without overwriting newer server comments
       // on requests that started after the latest local refresh.
       if (viewer._diffReviewComments && viewer._diffReviewComments !== reviewCommentsAtStart && window.applyDiffReviewComments) {
-       window.applyDiffReviewComments(replacement, viewer._diffReviewComments);
+       viewer._diffControls.applyDiffReviewComments(replacement, viewer._diffReviewComments);
        if (!response) html = content.innerHTML;
       }
       // Swap only this card. HTMX preserves its normal cleanup, processing,
       // and afterSwap/afterSettle hooks, including saved collapse state.
-      var scroll = restore ? restore.snapshot : window._captureDiffScroll();
+      var scroll = restore ? restore.snapshot : window._captureDiffScroll(viewer);
       var saved = card._diffScrollAnchor;
       if (saved && scroller && Math.abs(scroller.scrollTop-saved.scrollTop) < 2) scroll = saved.snapshot;
       if (response) {
@@ -331,6 +335,7 @@ templ diffViewerPerformanceScript() {
         var header = replacement.querySelector('.diff-file-header');
         var destinationBody = document.createElement('div');
         destinationBody.id = replacement.querySelector('.diff-file-body').id;
+        destinationBody.dataset.diffId = replacement.querySelector('.diff-file-body').dataset.diffId || destinationBody.id;
         destinationBody.className = 'diff-file-body overflow-hidden transition-all duration-300 ease-in-out';
         var adds=card.dataset.diffAdds, dels=card.dataset.diffDels;
         header.querySelector('.diff-stat-add').textContent='+'+adds;
@@ -385,11 +390,11 @@ templ diffViewerPerformanceScript() {
         card.style.minHeight = '';
         visible.delete(card);
        }
-       if (window._restoreDiffFileState) window._restoreDiffFileState();
+       if (window._restoreDiffFileState) window._restoreDiffFileState(viewer);
        if (window.htmx) htmx.process(card);
-      } else htmx.swap(card, html, {swapStyle:'outerHTML'});
+      } else htmx.swap(card, content.innerHTML, {swapStyle:'outerHTML'});
       if (restore) { anchorRestore = null; delete card._diffScrollAnchor; }
-      window._restoreDiffScroll(scroll, false);
+      window._restoreDiffScroll(scroll, false, viewer);
      }).catch(function(error) {
       if (stopped || !card.isConnected || error.name === 'AbortError' || (restore && anchorRestore !== restore)) return;
       if (restore) card._diffRetryAnchor = restore.snapshot;
@@ -430,7 +435,7 @@ templ diffViewerPerformanceScript() {
     if (stopped || !viewer.isConnected) return;
     // HTMX settle restores incoming inline attributes after script initialization.
     if (toolbar) viewer.style.setProperty('--diff-toolbar-height', toolbarHeight + 'px');
-    var panel = viewer.querySelector('#diff-content-inline:not(.hidden), #diff-content-split:not(.hidden)');
+    var panel = viewer.querySelector(':is(#diff-content-inline,[data-diff-id=diff-content-inline]):not(.hidden), :is(#diff-content-split,[data-diff-id=diff-content-split]):not(.hidden)');
     reconsiderProtected();
     if (activePanel !== panel) {
      cancelAnchor();
@@ -469,7 +474,10 @@ templ diffViewerPerformanceScript() {
     if (window.refreshChangesExplorerPosition) window.refreshChangesExplorerPosition();
    }
    return {refresh:refresh, restoreAnchor:restoreAnchor, cancelAnchor:cancelAnchor, destroy:function() {
+    if (stopped) return;
     stopped = true;
+    controllers.delete(viewer);
+    delete viewer._diffPerformance;
     if (toolbarObserver) toolbarObserver.disconnect();
     cancelAnchor();
     ['wheel','touchstart','pointerdown','keydown'].forEach(function(type) { scroller.removeEventListener(type, cancelAnchorForInput); });

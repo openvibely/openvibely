@@ -66,7 +66,7 @@ templ ChangesExplorerScript() {
                 navigatingTree = true;
                 return;
             }
-            var scroller = viewer.closest('#tab-changes');
+            var scroller = viewer.closest(':is(#tab-changes,[id^=tab-changes--])');
             if (!scroller || !scroller.contains(event.target)) return;
             if (event.type === 'touchstart') {
                 touchY = event.touches[0]?.clientY;
@@ -118,9 +118,9 @@ templ ChangesExplorerScript() {
                 else button.removeAttribute('aria-current');
             });
             if (expand) {
-                if (window.diffFileStateBucket && window.diffFileStateBucket()[file.index] === false && window.toggleDiffFile) window.toggleDiffFile(Number(file.index));
+                if (window.diffFileStateBucket && window.diffFileStateBucket(viewer)[file.index] === false && window.toggleDiffFile) window.toggleDiffFile(Number(file.index), false, viewer);
             }
-            if (!fromScroll && window._refreshDiffPerformance) window._refreshDiffPerformance();
+            if (!fromScroll && window._refreshDiffPerformance) window._refreshDiffPerformance(viewer);
         }
         // A refresh replaces the viewer but keeps the task and file paths.
         var clickSelection = null;
@@ -130,7 +130,7 @@ templ ChangesExplorerScript() {
         }
         window.refreshChangesExplorerPosition = queuePosition;
         document.addEventListener('scroll', function(event) {
-            if (viewer && event.target === viewer.closest('#tab-changes')) queuePosition();
+            if (viewer && event.target === viewer.closest(':is(#tab-changes,[id^=tab-changes--])')) queuePosition();
         }, {capture:true, passive:true});
         function includePathPage(path) {
             var query = search.value.trim().toLowerCase();
@@ -145,17 +145,17 @@ templ ChangesExplorerScript() {
         function syncPosition() {
             positionFrame = 0;
             if (!viewer || !nav.isConnected || !viewer.getClientRects().length || !files.length) return;
-            var scroller = viewer.closest('#tab-changes');
-            var panel = viewer.querySelector('#diff-content-inline:not(.hidden), #diff-content-split:not(.hidden)');
+            var scroller = viewer.closest(':is(#tab-changes,[id^=tab-changes--])');
+            var panel = viewer.querySelector(':is(#diff-content-inline,[data-diff-id=diff-content-inline]):not(.hidden), :is(#diff-content-split,[data-diff-id=diff-content-split]):not(.hidden)');
             if (!scroller || !panel) return;
-            var prefix = panel.id === 'diff-content-split' ? 'diff-file-split-' : 'diff-file-';
+            var prefix = (panel.dataset.diffId || panel.id) === 'diff-content-split' ? 'diff-file-split-' : 'diff-file-';
             var top = scroller.getBoundingClientRect().top + (parseFloat(viewer.style.getPropertyValue('--diff-toolbar-height')) || 0) + 1;
             // Cards remain ordered, including unloaded slots. Binary search keeps
             // scrolling inexpensive even for changes with thousands of files.
             var low = 0, high = files.length - 1, current = 0;
             while (low <= high) {
                 var middle = Math.floor((low + high) / 2);
-                var card = document.getElementById(prefix + files[middle].index);
+                var card = window.diffElement(viewer, prefix + files[middle].index);
                 if (!card) return;
                 if (card.getBoundingClientRect().top <= top) { current = middle; low = middle + 1; }
                 else high = middle - 1;
@@ -169,7 +169,7 @@ templ ChangesExplorerScript() {
                     (clickSelection.range === scrollRange && clickSelection.top !== scroller.scrollTop);
                 clickSelection.inputTop = null;
                 var clickedIndex = files.findIndex(function(file) { return file.path === clickSelection.path; });
-                var clickedCard = clickedIndex >= 0 && document.getElementById(prefix + files[clickedIndex].index);
+                var clickedCard = clickedIndex >= 0 && window.diffElement(viewer, prefix + files[clickedIndex].index);
                 var rect = clickedCard && clickedCard.getBoundingClientRect();
                 if (!moved && rect && rect.top < scroller.getBoundingClientRect().bottom && rect.bottom > top) {
                     current = clickedIndex;
@@ -240,10 +240,10 @@ templ ChangesExplorerScript() {
                     if (viewer._diffPerformance) viewer._diffPerformance.cancelAnchor();
                     clickSelection = null;
                     selected = file.path; save(); applySelection(true);
-                    var panel = viewer.querySelector('#diff-content-inline:not(.hidden), #diff-content-split:not(.hidden)');
-                    var prefix = panel && panel.id === 'diff-content-split' ? 'diff-file-split-' : 'diff-file-';
-                    var card = panel && document.getElementById(prefix + file.index);
-                    var scroller = viewer.closest('#tab-changes');
+                    var panel = viewer.querySelector(':is(#diff-content-inline,[data-diff-id=diff-content-inline]):not(.hidden), :is(#diff-content-split,[data-diff-id=diff-content-split]):not(.hidden)');
+                    var prefix = panel && (panel.dataset.diffId || panel.id) === 'diff-content-split' ? 'diff-file-split-' : 'diff-file-';
+                    var card = panel && window.diffElement(viewer, prefix + file.index);
+                    var scroller = viewer.closest(':is(#tab-changes,[id^=tab-changes--])');
                     if (card && scroller) {
                         delete card._diffScrollAnchor;
                         delete card._diffReadingAnchor;
@@ -279,14 +279,14 @@ templ ChangesExplorerScript() {
         search.oninput = applySearch;
         window.setChangesExplorerSearch = function(query) { search.value = query; applySearch(); };
         window.getChangesExplorerSearch = function() { return search.value; };
-        window.syncChangesExplorer = function(active) {
+        window.syncChangesExplorer = function(active, changes) {
             if (!active) { attachScrollHost(null); positionResize.disconnect(); nav.remove(); return; }
             var host = document.getElementById(document.documentElement.hasAttribute('data-shell-frame') ? 'changes-explorer-host' : 'changes-explorer-mobile');
             if (host && nav.parentNode !== host) host.append(nav);
             attachScrollHost(host);
-            var nextViewer = document.querySelector('#tab-changes #diff-viewer');
-            var nextScope = (document.getElementById('changes-content') || {}).dataset;
-            nextScope = nextScope ? nextScope.taskId : '';
+            changes = changes || window.taskWorkspace?.changesView || document.getElementById('tab-changes');
+            var nextViewer = changes?.querySelector('[data-diff-viewer], #diff-viewer');
+            var nextScope = nextViewer?.closest(':is(#changes-content,[id^=changes-content--])')?.dataset.taskId || nextViewer?.dataset.taskId || '';
             var nextFiles = nextViewer ? Array.from(nextViewer.querySelectorAll('[data-diff-index]')).map(function(el) { return {index: el.dataset.diffIndex, path: el.dataset.diffPath}; }) : [];
             var nextSignature = JSON.stringify(nextFiles);
             if (scope !== nextScope) {
@@ -307,7 +307,7 @@ templ ChangesExplorerScript() {
             }
             viewer = nextViewer; signature = nextSignature; files = nextFiles;
             positionResize.disconnect();
-            if (viewer) { positionResize.observe(viewer); positionResize.observe(viewer.closest('#tab-changes')); }
+            if (viewer) { positionResize.observe(viewer); positionResize.observe(viewer.closest(':is(#tab-changes,[id^=tab-changes--])')); }
             queuePosition();
             if (!files.some(function(f) { return f.path === selected; })) {
                 clickSelection = null;

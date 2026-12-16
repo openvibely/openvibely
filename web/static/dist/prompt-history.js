@@ -104,7 +104,7 @@
     window.createPromptHistory = function (messages, changed) {
         const projectID = messages.dataset.promptProjectId;
         if (!projectID) return null;
-        const taskID = messages.closest('#task-thread-view')?.dataset.taskId || null;
+        const taskID = messages.closest(':is(#task-thread-view,[data-task-thread-view])')?.dataset.taskId || null;
         const scope = {project_id: projectID, task_id: taskID || '', instance_id: messages.dataset.promptInstanceId || ''};
         const record = recordFor(scope, taskID);
         const state = {
@@ -155,7 +155,7 @@
         function releaseRows() {
             window.finishChatEarlierRequest?.(messages);
             window.openVibelyThreadController?.releaseTranscript(messages);
-            if (messages.id === 'task-thread-messages') window._taskThreadStreamingActive = false;
+            if (messages.matches(':is(#task-thread-messages,[data-task-thread-messages])')) window._taskThreadStreamingActive = false;
             window.resetChatVirtualTranscript?.(messages);
             messages.replaceChildren();
         }
@@ -441,7 +441,7 @@
         active.forEach(state => {
             if (!state.messages.hasAttribute('data-prompt-history') || state.resuming) return;
             const target = event.detail?.target;
-            if (target === state.messages || (['task-thread-view', 'chat-page-root'].includes(target?.id) && target.contains(state.messages))) {
+            if (target === state.messages || (target?.matches(':is(#task-thread-view,[data-task-thread-view],#chat-page-root)') && target.contains(state.messages))) {
                 event.detail.shouldSwap = false; event.preventDefault();
             }
         });
@@ -450,7 +450,7 @@
         const form = event.detail?.elt?.closest('form');
         if (!form) return;
         active.forEach(state => {
-            const surface = form.closest('#task-thread-view, #chat-page-root');
+            const surface = form.closest(':is(#task-thread-view,[data-task-thread-view]), #chat-page-root');
             if (!state.window || !surface?.contains(state.messages)) return;
             event.preventDefault();
             if (pendingForms.has(form)) return;

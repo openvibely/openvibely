@@ -28,7 +28,7 @@ templ TaskChangesContentWithView(diffOutput string, taskID string, reviewComment
     <div class="task-changes-view min-w-0 max-w-full" data-changes-metadata="saved">
         @taskChangesStyles()
         <div data-changes-region="context"><h4 class="text-sm font-semibold mb-2">File changes</h4></div>
-        <div id="diff-viewer-container">
+        <div data-diff-viewer-container>
             @components.DiffViewer(diffOutput, taskID, reviewComments, diffView)
         </div>
     </div>
@@ -42,8 +42,9 @@ templ TaskDetailPage(projects []models.Project, task *models.Task, goal *models.
 
 script removeEditAttachment(attID string) {
 	var el = document.getElementById('edit-att-' + attID);
+    var root = el && el.closest('[data-task-workspace-root], :is(#task-detail-content,[id^=task-detail-content--])');
 	if (el) el.remove();
-	var input = document.getElementById('remove-attachments-input');
+	var input = root && root.querySelector(':is(#remove-attachments-input,[id^=remove-attachments-input--])');
 	if (input) {
 		var ids = input.value ? input.value.split(',') : [];
 		ids.push(attID);
@@ -52,12 +53,19 @@ script removeEditAttachment(attID string) {
 }
 
 templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *models.TaskExecutionMetrics, schedules []models.Schedule, agents []models.LLMConfig, agentDefs []persistence.AgentTaskUIOption, attachments []models.Attachment, defaultTab string, reviewComments []models.ReviewComment, initialThread ...templ.Component) {
-	<div id="task-detail-content" class="h-full flex flex-col" data-task-id={ task.ID } data-project-id={ task.ProjectID } data-initial-tab={ defaultTab }>
-		@layout.PageTitle(task.Title)
+	<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-detail-content") } class="h-full flex flex-col" data-task-id={ task.ID } data-project-id={ task.ProjectID } data-initial-tab={ defaultTab }
+        if components.TaskPaneDOMID(ctx, task.ID, "task-thread-view") != "task-thread-view" {
+            data-task-pane
+            data-task-pane-suffix={ strings.TrimPrefix(components.TaskPaneDOMID(ctx, task.ID, "task-thread-view"), "task-thread-view") }
+            hx-headers={ `{"X-Task-Pane":"1"}` }
+        }
+    >
+		@components.TaskPaneDOMScript()
+        @layout.PageTitle(task.Title)
 		<!-- Breadcrumb navigation -->
-		<div id="task-breadcrumb-toolbar" data-page-header class="flex items-center gap-2 flex-shrink-0 min-w-0">
+		<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-breadcrumb-toolbar") } data-page-header class="flex items-center gap-2 flex-shrink-0 min-w-0">
 			<a
-				id="task-automations-back-btn"
+				id={ components.TaskPaneDOMID(ctx, task.ID, "task-automations-back-btn") }
 				href={ templ.SafeURL(fmt.Sprintf("/automations?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID))) }
 				hx-get={ fmt.Sprintf("/automations?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)) }
 				hx-target="#main-content"
@@ -69,9 +77,9 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 			>
 				Automations
 			</a>
-			<span id="task-automations-separator" class="text-2xl text-base-content/30 flex-shrink-0" hidden>/</span>
+			<span id={ components.TaskPaneDOMID(ctx, task.ID, "task-automations-separator") } class="text-2xl text-base-content/30 flex-shrink-0" hidden>/</span>
 			<a
-				id="task-back-btn"
+				id={ components.TaskPaneDOMID(ctx, task.ID, "task-back-btn") }
 				href={ templ.SafeURL(fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID))) }
 				hx-get={ fmt.Sprintf("/tasks?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)) }
 				hx-target="#main-content"
@@ -89,27 +97,28 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 			</a>
 			<span class="text-2xl text-base-content/30 flex-shrink-0">/</span>
 			<div class="min-w-0 flex-1 flex items-center gap-1">
-				<button id="task-breadcrumb-title" data-breadcrumb-title type="button" class="min-w-0 truncate text-2xl font-bold text-left" disabled onclick="window.taskWorkspace.openThread()">{ task.Title }</button>
+				<button id={ components.TaskPaneDOMID(ctx, task.ID, "task-breadcrumb-title") } data-breadcrumb-title type="button" class="min-w-0 truncate text-2xl font-bold text-left" disabled onclick="window.taskWorkspaceFor(this).openThread()">{ task.Title }</button>
 				@components.BreadcrumbSelector(models.BreadcrumbSelector{
-					ID: "task-resource-selector", Kind: "Task", CurrentID: task.ID, CurrentName: task.Title,
+					ID: components.TaskPaneDOMID(ctx, task.ID, "task-resource-selector"), Kind: "Task", CurrentID: task.ID, CurrentName: task.Title,
 					SearchURL: fmt.Sprintf("/breadcrumb-selectors/tasks?project_id=%s&current_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID), task.ID),
 					ContextName: "tab", ContextValue: defaultTab, CaretOnly: true,
 					CreateURL: fmt.Sprintf("/tasks/new?project_id=%s", layout.WorkspaceProjectID(ctx, task.ProjectID)), CreateLabel: "Create New Task",
 					OriginName: "from",
 				})
-				<span id="task-breadcrumb-changes" class="flex-shrink-0 text-sm" aria-current="page" hidden><span class="mx-1 text-base-content/30" aria-hidden="true">/</span> Changes</span>
+				<span id={ components.TaskPaneDOMID(ctx, task.ID, "task-breadcrumb-changes") } class="flex-shrink-0 text-sm" aria-current="page" hidden><span class="mx-1 text-base-content/30" aria-hidden="true">/</span> Changes</span>
 			</div>
-			<button id="task-workspace-back" type="button" class="sidebar-toggle-btn btn btn-ghost btn-sm btn-square" title="Back to thread" aria-label="Back to thread" hidden onclick="window.taskWorkspace.openThread()">
+			<button id={ components.TaskPaneDOMID(ctx, task.ID, "task-workspace-back") } type="button" class="sidebar-toggle-btn btn btn-ghost btn-sm btn-square" title="Back to thread" aria-label="Back to thread" hidden onclick="window.taskWorkspaceFor(this).openThread()">
 				<svg width="20" height="20" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true" data-slot="icon">
   <path stroke-linecap="round" stroke-linejoin="round" d="M20.25 8.511c.884.284 1.5 1.128 1.5 2.097v4.286c0 1.136-.847 2.1-1.98 2.193-.34.027-.68.052-1.02.072v3.091l-3-3c-1.354 0-2.694-.055-4.02-.163a2.115 2.115 0 0 1-.825-.242m9.345-8.334a2.126 2.126 0 0 0-.476-.095 48.64 48.64 0 0 0-8.048 0c-1.131.094-1.976 1.057-1.976 2.192v4.286c0 .837.46 1.58 1.155 1.951m9.345-8.334V6.637c0-1.621-1.152-3.026-2.76-3.235A48.455 48.455 0 0 0 11.25 3c-2.115 0-4.198.137-6.24.402-1.608.209-2.76 1.614-2.76 3.235v6.226c0 1.621 1.152 3.026 2.76 3.235.577.075 1.157.14 1.74.194V21l4.155-4.155"/>
 </svg>
 			</button>
-			@components.SidePanelToggle("task-details-opener", "task-details-panel", templ.Attributes{"onclick": templ.ComponentScript{Call: "window.taskWorkspace.togglePanel()"}})
+			@components.SidePanelToggle(components.TaskPaneDOMID(ctx, task.ID, "task-details-opener"), components.TaskPaneDOMID(ctx, task.ID, "task-details-panel"), templ.Attributes{"onclick": templ.ComponentScript{Call: "window.taskWorkspaceFor(this).togglePanel()"}})
 			<script>
 				(function() {
 					var params = new URLSearchParams(window.location.search);
 					var from = params.get('from');
-					var selectorRoot = document.querySelector('[data-breadcrumb-selector][data-searchable-selector-kind="Task"]');
+					var breadcrumbOwner = document.currentScript.closest(':is(#task-detail-content,[id^=task-detail-content--])');
+                    var selectorRoot = breadcrumbOwner.querySelector('[data-breadcrumb-selector][data-searchable-selector-kind="Task"]');
 					var selectorOrigin = selectorRoot && selectorRoot.querySelector('[data-breadcrumb-selector-origin][name="from"]');
 					var safeOrigins = {schedule: true, chat: true, alerts: true, automation: true};
 					if (selectorOrigin) selectorOrigin.value = safeOrigins[from] ? from : '';
@@ -125,9 +134,9 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						}
 						input.value = value;
 					}
-					var btn = document.getElementById('task-back-btn');
-					var automationsBtn = document.getElementById('task-automations-back-btn');
-					var automationsSeparator = document.getElementById('task-automations-separator');
+					var btn = breadcrumbOwner.querySelector(':is(#task-back-btn,[id^=task-back-btn--])');
+					var automationsBtn = breadcrumbOwner.querySelector(':is(#task-automations-back-btn,[id^=task-automations-back-btn--])');
+					var automationsSeparator = breadcrumbOwner.querySelector(':is(#task-automations-separator,[id^=task-automations-separator--])');
 					if (btn) {
 						var url = null;
 						var text = 'Tasks';
@@ -166,18 +175,18 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				})();
 			</script>
 		</div>
-		<div id="task-workspaces">
-			@TaskDetailPanel() {
-		<div id="tab-computer" class={ "task-tab-panel flex-1 min-h-0", templ.KV("hidden", defaultTab != "computer") }>
+		<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-workspaces") }>
+			@TaskDetailPanel(task.ID) {
+		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-computer") } class={ "task-tab-panel flex-1 min-h-0", templ.KV("hidden", defaultTab != "computer") }>
  @ProjectComputerContent(task.ProjectID, task.ID)
  </div>
 		<!-- Tab: Details -->
-		<div id="tab-details" class={ "task-tab-panel task-details-scroll-panel flex-1 flex flex-col min-h-0", templ.KV("hidden", defaultTab != "details") }>
+		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-details") } class={ "task-tab-panel task-details-scroll-panel flex-1 flex flex-col min-h-0", templ.KV("hidden", defaultTab != "details") }>
 			<div class="flex flex-col min-w-0 flex-1 min-h-0 overflow-hidden">
 				<div class="flex flex-col gap-2 flex-1 min-h-0">
 
  <!-- View Mode -->
-						<div id="task-detail-view" class="flex-1 overflow-y-auto min-h-0 pr-1">
+						<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-detail-view") } class="flex-1 overflow-y-auto min-h-0 pr-1">
 								@TaskDetailMetrics(task, taskExecutionMetricsValue(metrics), agents, taskAgentLabelFromDefinitions(task, agentDefs))
 							@SwarmContextPanel(task)
                         @TaskGoalPanel(task.ID, goal)
@@ -185,7 +194,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                         @TaskAutoMergePanel(task)
 						{{ hasWorktree := task.WorktreeBranch != "" || task.WorktreePath != "" }}
 						<div
-							id="worktree-info-wrapper"
+							id={ components.TaskPaneDOMID(ctx, task.ID, "worktree-info-wrapper") }
 							hx-get={ fmt.Sprintf("/tasks/%s/worktree", task.ID) }
 							if hasWorktree {
 								hx-trigger="load, worktree-info-refresh"
@@ -202,9 +211,9 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							@worktreeInfoPanel(&models.Task{ID: task.ID}, nil, true)
 						</template>
 						<!-- Delete Confirmation Modal -->
-						<dialog id="delete-task-modal" class="modal">
+						<dialog id={ components.TaskPaneDOMID(ctx, task.ID, "delete-task-modal") } class="modal">
 							<div class="modal-box">
-								@ModalCloseButton("document.getElementById('delete-task-modal')", "Close delete task confirmation")
+								@ModalCloseButton("this.closest('dialog')", "Close delete task confirmation")
 								<h3 class="font-bold text-lg pr-10">Delete Task</h3>
 								<p class="py-4">Are you sure you want to delete this task? This will also remove all executions, chat messages, schedules, and attachments. This action cannot be undone.</p>
 								<div class="modal-action">
@@ -212,7 +221,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 										<button class="btn btn-ghost btn-sm">Cancel</button>
 									</form>
 									<button
-										id="delete-task-confirm-button"
+										id={ components.TaskPaneDOMID(ctx, task.ID, "delete-task-confirm-button") }
 										class="btn btn-error btn-sm"
 										hx-delete={ fmt.Sprintf("/tasks/%s?redirect=list", task.ID) }
 										hx-swap="none"
@@ -231,7 +240,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								(function() {
 									var params = new URLSearchParams(window.location.search);
 									if (params.get('from') !== 'schedule') return;
-									var deleteBtn = document.getElementById('delete-task-confirm-button');
+									var deleteBtn = document.currentScript.closest(':is(#task-detail-content,[id^=task-detail-content--])').querySelector(':is(#delete-task-confirm-button,[id^=delete-task-confirm-button--])');
 									if (deleteBtn && deleteBtn.dataset.scheduleDeleteUrl) {
 										deleteBtn.setAttribute('hx-delete', deleteBtn.dataset.scheduleDeleteUrl);
 										if (typeof htmx !== 'undefined') {
@@ -243,12 +252,12 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						</div>
 					@TaskDetailActions(taskDetailActionMetadata(task))
 					<!-- Edit Form -->
-					<div id="task-detail-edit" class="hidden flex-1 overflow-y-auto min-h-0">
+					<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-detail-edit") } class="hidden flex-1 overflow-y-auto min-h-0">
 						<form
 							method="post"
 							id={ fmt.Sprintf("edit-task-form-%s", task.ID) }
 							hx-put={ fmt.Sprintf("/tasks/%s", task.ID) }
-							hx-target="#task-detail-content"
+							hx-target={ "#" + components.TaskPaneDOMID(ctx, task.ID, "task-detail-content") }
 							hx-swap="outerHTML"
 							hx-encoding="multipart/form-data"
 						>
@@ -325,7 +334,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								<label class="label">
 									<span class="label-text">Tag</span>
 								</label>
-								@components.TaskTagInput(task.Tag)
+								@components.TaskTagInput(task.Tag, task.ID)
 							</div>
 							<div class="form-control mb-4">
 								<label class="label">
@@ -458,7 +467,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 									<span class="label-text">Attachments</span>
 								</label>
 								if len(attachments) > 0 {
-									<div id="edit-existing-attachments" class="mb-2 space-y-1">
+									<div id={ components.TaskPaneDOMID(ctx, task.ID, "edit-existing-attachments") } class="mb-2 space-y-1">
 										for _, att := range attachments {
 											<div class="flex items-center gap-2 text-sm bg-base-200 rounded px-2 py-1" id={ fmt.Sprintf("edit-att-%s", att.ID) }>
 												<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 flex-shrink-0 text-base-content/60" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -479,7 +488,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 										}
 									</div>
 								}
-								<input type="hidden" name="remove_attachments" id="remove-attachments-input" value=""/>
+								<input type="hidden" name="remove_attachments" id={ components.TaskPaneDOMID(ctx, task.ID, "remove-attachments-input") } value=""/>
 								<input
 									type="file"
 									name="files"
@@ -497,7 +506,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								<button
 									type="button"
 									class="btn btn-ghost btn-sm"
-									onclick="document.getElementById('task-detail-edit').classList.add('hidden'); document.getElementById('task-detail-view').classList.remove('hidden')"
+									onclick="this.closest(':is(#task-detail-content,[id^=task-detail-content--])').querySelector(':is(#task-detail-edit,[id^=task-detail-edit--])').classList.add('hidden'); this.closest(':is(#task-detail-content,[id^=task-detail-content--])').querySelector(':is(#task-detail-view,[id^=task-detail-view--])').classList.remove('hidden')"
 								>
 									Cancel
 								</button>
@@ -533,16 +542,16 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 			</div>
 		</div>
 		<!-- End Tab: Details -->
-        <div id="tab-schedules" class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "schedules") }>
+        <div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-schedules") } class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "schedules") }>
             @TaskSchedulePanel(task, schedules)
         </div>
 		<!-- Tab: Chaining -->
-		<div id="tab-chaining" class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "chaining") }>
+		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-chaining") } class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "chaining") }>
             @TaskChainPanel(task, agents)
 		</div>
 		<!-- End Tab: Chaining -->
 		<!-- Tab: Attachments -->
-		<div id="tab-attachments" class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "attachments") }>
+		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-attachments") } class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "attachments") }>
 			<div class="flex flex-col min-w-0">
 				<div class="flex flex-col gap-2 flex-1">
 					@components.AttachmentList(attachments, task.ProjectID, task.ID)
@@ -551,7 +560,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 		</div>
 		<!-- End Tab: Attachments -->
 			<!-- Tab: Lifecycle (runbook §Rollout step 17) -->
-			<div id="tab-lifecycle" class={ "task-tab-panel flex-1 flex flex-col min-h-0", templ.KV("hidden", defaultTab != "lifecycle") }>
+			<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-lifecycle") } class={ "task-tab-panel flex-1 flex flex-col min-h-0", templ.KV("hidden", defaultTab != "lifecycle") }>
 				<div class="flex flex-col min-w-0 flex-1 min-h-0">
 					<div class="flex flex-col flex-1 min-h-0">
 							<div class="flex items-center justify-between mb-3 flex-shrink-0" style="height:20px">
@@ -563,9 +572,9 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								</button>
 							</div>
 							<style>
-                            #tab-lifecycle .lifecycle-refresh { box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; min-height:28px; padding:0; flex-shrink:0; }
-                            #tab-lifecycle .lifecycle-refresh svg { width:16px; height:16px; flex-shrink:0; }
-                            #lifecycle-activity-scroll { box-sizing:border-box; width:calc(100% + 24px); margin-inline:-12px; padding:0 16px 0 12px; }
+                            :is(#tab-lifecycle,[id^=tab-lifecycle--]) .lifecycle-refresh { box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; min-height:28px; padding:0; flex-shrink:0; }
+                            :is(#tab-lifecycle,[id^=tab-lifecycle--]) .lifecycle-refresh svg { width:16px; height:16px; flex-shrink:0; }
+                            :is(#lifecycle-activity-scroll,[id^=lifecycle-activity-scroll--]) { box-sizing:border-box; width:calc(100% + 24px); margin-inline:-12px; padding:0 16px 0 12px; }
                             .lifecycle-entry summary { box-sizing:border-box; display:flex; align-items:center; justify-content:space-between; gap:12px; list-style:none; cursor:pointer; padding:4px 12px; width:calc(100% + 12px); margin-left:-12px; margin-right:0; border-radius:8px; }
                             .lifecycle-entry summary::-webkit-details-marker { display:none; }
                             .lifecycle-entry summary:hover { background:var(--ov-hover-subtle); background:color-mix(in srgb,currentColor 5%,transparent); }
@@ -577,8 +586,8 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                             .lifecycle-entry-details p { margin-top:8px; }
                             .lifecycle-entry .badge { display:inline-block; vertical-align:middle; max-width:100%; min-width:0; height:1.25rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:calc(1.25rem - 2px); flex-shrink:0; }
                         </style>
-                        <div id="lifecycle-activity-scroll" data-task-id={ task.ID } data-project-id={ task.ProjectID } data-lifecycle-scrollport="true" tabindex="0" aria-label="Lifecycle activity" class="flex-1 min-h-0 overflow-y-auto pr-1">
-							<div id="lifecycle-activity-list" data-task-id={ task.ID } data-project-id={ task.ProjectID } class="space-y-2">
+                        <div id={ components.TaskPaneDOMID(ctx, task.ID, "lifecycle-activity-scroll") } data-task-id={ task.ID } data-project-id={ task.ProjectID } data-lifecycle-scrollport="true" tabindex="0" aria-label="Lifecycle activity" class="flex-1 min-h-0 overflow-y-auto pr-1">
+							<div id={ components.TaskPaneDOMID(ctx, task.ID, "lifecycle-activity-list") } data-task-id={ task.ID } data-project-id={ task.ProjectID } class="space-y-2">
 								<p class="text-sm opacity-50">Loading lifecycle activity...</p>
 							</div>
 						</div>
@@ -588,8 +597,16 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 					(function() {
 						var pageSize = 20;
 						var states = window._taskLifecycleActivityStates = window._taskLifecycleActivityStates || {};
-						var previousHandlers = window._taskLifecycleActivityHandlers;
-						if (previousHandlers && previousHandlers.cleanup) previousHandlers.cleanup();
+						var root = document.currentScript.closest(':is(#task-detail-content,[id^=task-detail-content--])');
+						if (!root) return;
+						var handlers = window._taskLifecycleActivityHandlers;
+						if (!(handlers instanceof Map)) handlers = window._taskLifecycleActivityHandlers = new Map();
+						var previousHandlers = handlers.get(root);
+						if (previousHandlers) previousHandlers.cleanup();
+						var ownedStates = new Set();
+						var disposed = false;
+						var requests = new AbortController();
+						function element(id) { return window.taskPaneElement(root, id); }
 
 						function stateKey(taskID, projectID) {
 							return String(projectID || '') + ':' + String(taskID || '');
@@ -641,6 +658,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								};
 								states[key] = state;
 							}
+							ownedStates.add(state);
 							state.taskID = taskID;
 							state.projectID = projectID;
 							if (!state.refreshExecutionIDs) state.refreshExecutionIDs = Object.create(null);
@@ -650,8 +668,8 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						}
 
 						function lifecycleContainer(taskID, projectID) {
-							var container = document.getElementById('lifecycle-activity-list');
-							if (!container) return null;
+							var container = element('lifecycle-activity-list');
+							if (disposed || !root.isConnected || !container) return null;
 							if (taskID && container.dataset.taskId !== taskID) return null;
 							if (projectID && container.dataset.projectId !== projectID) return null;
 							return container;
@@ -685,8 +703,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						}
 
 						function rememberAllScroll() {
-							Object.keys(states).forEach(function(key) {
-								var state = states[key];
+							ownedStates.forEach(function(state) {
 								if (!state.container || !document.documentElement || !document.documentElement.contains(state.container)) return;
 								captureScroll(state, state.container);
 								state.savedScrollTop = state.scrollTop;
@@ -784,7 +801,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						}
 
 						function renderState(state, container, preservePosition) {
-                            var refreshButton = container.closest("#tab-lifecycle").querySelector(".lifecycle-refresh");
+                            var refreshButton = container.closest(":is(#tab-lifecycle,[id^=tab-lifecycle--])").querySelector(".lifecycle-refresh");
                             if (refreshButton) { refreshButton.disabled = state.refreshLoading || state.initialLoading; refreshButton.setAttribute("aria-busy", String(refreshButton.disabled)); }
 							var previousContainer = state.container;
 							if (preservePosition && previousContainer === container) captureScroll(state, container);
@@ -869,7 +886,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						function fetchPage(taskID, projectID, direction, cursor) {
 							var params = ['project_id=' + encodeURIComponent(projectID || ''), 'limit=' + pageSize];
 							if (cursor) params.push((direction === 'older' ? 'before=' : 'after=') + encodeURIComponent(cursor));
-							return fetch('/api/tasks/' + encodeURIComponent(taskID) + '/lifecycle-executions?' + params.join('&'), { headers: { 'Accept': 'application/json' } }).then(function(response) {
+							return fetch('/api/tasks/' + encodeURIComponent(taskID) + '/lifecycle-executions?' + params.join('&'), { headers: { 'Accept': 'application/json' }, signal: requests.signal }).then(function(response) {
 								if (!response.ok) throw new Error('failed to load lifecycle executions');
 								return response.json();
 							}).then(normalizePage);
@@ -877,7 +894,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 
 						function fetchExecution(taskID, projectID, executionID) {
 							var url = '/api/tasks/' + encodeURIComponent(taskID) + '/lifecycle-executions/' + encodeURIComponent(executionID) + '?project_id=' + encodeURIComponent(projectID || '');
-							return fetch(url, { headers: { 'Accept': 'application/json' } }).then(function(response) {
+							return fetch(url, { headers: { 'Accept': 'application/json' }, signal: requests.signal }).then(function(response) {
 								if (!response.ok) throw new Error('failed to refresh lifecycle execution');
 								return response.json();
 							}).then(function(row) {
@@ -1040,8 +1057,8 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						}
 
 						function refreshLifecycleActivity(taskID, projectID, fromPending) {
-							var inspector = document.getElementById('task-details-panel');
-							var lifecyclePanel = document.getElementById('tab-lifecycle');
+							var inspector = element('task-details-panel');
+							var lifecyclePanel = element('tab-lifecycle');
 							if ((inspector && inspector.hidden) || (lifecyclePanel && lifecyclePanel.classList.contains('hidden'))) return;
 							var container = lifecycleContainer(taskID, projectID);
 							if (!container) return Promise.resolve();
@@ -1138,8 +1155,8 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						}
 
 						function loadOlder(taskID, projectID) {
-							var inspector = document.getElementById('task-details-panel');
-							var lifecyclePanel = document.getElementById('tab-lifecycle');
+							var inspector = element('task-details-panel');
+							var lifecyclePanel = element('tab-lifecycle');
 							if ((inspector && inspector.hidden) || (lifecyclePanel && lifecyclePanel.classList.contains('hidden'))) return;
 							var container = lifecycleContainer(taskID, projectID);
 							if (!container) return Promise.resolve();
@@ -1180,8 +1197,8 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						}
 
 						function loadNewer(taskID, projectID, catchupCount, fromPending) {
-							var inspector = document.getElementById('task-details-panel');
-							var lifecyclePanel = document.getElementById('tab-lifecycle');
+							var inspector = element('task-details-panel');
+							var lifecyclePanel = element('tab-lifecycle');
 							if ((inspector && inspector.hidden) || (lifecyclePanel && lifecyclePanel.classList.contains('hidden'))) return;
 							var container = lifecycleContainer(taskID, projectID);
 							if (!container) return Promise.resolve();
@@ -1237,8 +1254,8 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							});
 						}
 						function scheduleLiveRefresh(taskID, projectID, mode) {
-							var inspector = document.getElementById('task-details-panel');
-							var lifecyclePanel = document.getElementById('tab-lifecycle');
+							var inspector = element('task-details-panel');
+							var lifecyclePanel = element('tab-lifecycle');
 							if ((inspector && inspector.hidden) || (lifecyclePanel && lifecyclePanel.classList.contains('hidden'))) return;
 							var state = getState(taskID, projectID);
 							if (mode === 'newer') {
@@ -1281,20 +1298,20 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						}
 
 						function handleGapScrollIntent(event) {
-							var port = document.getElementById('lifecycle-activity-scroll');
+							var port = element('lifecycle-activity-scroll');
 							if (!port || !(event.target === port || port.contains(event.target))) return;
 							if (event.type === 'keydown') {
 								var key = event.key || '';
 								if (key !== 'ArrowDown' && key !== 'PageDown' && key !== 'End' && key !== ' ') return;
 							}
-							var container = document.getElementById('lifecycle-activity-list');
+							var container = element('lifecycle-activity-list');
 							if (!container) return;
 							getState(container.dataset.taskId, container.dataset.projectId || '').gapScrollIntent = true;
 						}
 
 						function handleScroll() {
-							var container = document.getElementById('lifecycle-activity-list');
-							var panel = document.getElementById('tab-lifecycle');
+							var container = element('lifecycle-activity-list');
+							var panel = element('tab-lifecycle');
 							if (!container || (panel && panel.classList.contains('hidden'))) return;
 							var state = getState(container.dataset.taskId, container.dataset.projectId || '');
 							if (!state.initialized || state.restoring || state.olderLoading || (state.gaps.length === 0 && !state.olderHasMore)) return;
@@ -1318,21 +1335,23 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 
 						function handleClick(event) {
 							var target = event.target;
+                            if (!root.contains(target)) return;
                             var threadButton = target && target.closest && target.closest('[data-lifecycle-thread]');
                             if (threadButton) {
                                 event.preventDefault();
-                                var root = document.getElementById('task-detail-content');
+                                var workspaceRoot = root;
                                 var id = threadButton.dataset.lifecycleThread;
-                                if (window.taskWorkspace) window.taskWorkspace.openThread();
+                                var workspace = window.taskWorkspaceFor && window.taskWorkspaceFor(threadButton);
+                                if (workspace) workspace.openThread();
                                 threadButton.disabled = true;
                                 (async function() {
                                     try {
-                                        while (root && root.isConnected) {
-                                            var message = Array.from(root.querySelectorAll('[data-exec-id]')).find(function(el) { return el.dataset.execId === id; });
-                                            if (message) { window.openVibelyScrollIntoPanel(message, {container: message.closest('#task-thread-messages'), block:'center'}); return; }
-                                            var loader = root.querySelector('[data-earlier-loader]');
+                                        while (workspaceRoot && workspaceRoot.isConnected) {
+                                            var message = Array.from(workspaceRoot.querySelectorAll('[data-exec-id]')).find(function(el) { return el.dataset.execId === id; });
+                                            if (message) { window.openVibelyScrollIntoPanel(message, {container: message.closest(':is(#task-thread-messages,[data-thread-role="task-thread-messages"])'), block:'center'}); return; }
+                                            var loader = workspaceRoot.querySelector('[data-earlier-loader]');
                                             if (!loader || !window.htmx) break;
-                                            await htmx.ajax('GET', loader.getAttribute('hx-get'), {target:loader, swap:loader.getAttribute('hx-swap') || 'outerHTML'});
+                                            await htmx.ajax('GET', loader.getAttribute('hx-get'), {source:loader, target:loader, swap:loader.getAttribute('hx-swap') || 'outerHTML'});
                                             if (loader.isConnected) break;
                                         }
                                         threadButton.textContent = 'Execution is not available in the thread';
@@ -1344,7 +1363,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							var gapButton = target && target.closest && target.closest('[data-lifecycle-load-gap], [data-lifecycle-retry-gap]');
 							if (gapButton) {
 								event.preventDefault();
-								var gapContainer = document.getElementById('lifecycle-activity-list');
+								var gapContainer = element('lifecycle-activity-list');
 								if (gapContainer) {
 									var gapID = gapButton.getAttribute('data-lifecycle-load-gap') || gapButton.getAttribute('data-lifecycle-retry-gap');
 									loadLifecycleGap(gapContainer.dataset.taskId, gapContainer.dataset.projectId || '', gapID);
@@ -1354,14 +1373,14 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							var olderButton = target && target.closest && target.closest('[data-lifecycle-load-older]');
 							if (olderButton) {
 								event.preventDefault();
-								var olderContainer = document.getElementById('lifecycle-activity-list');
+								var olderContainer = element('lifecycle-activity-list');
 								if (olderContainer) loadOlder(olderContainer.dataset.taskId, olderContainer.dataset.projectId || '');
 								return;
 							}
 							var retry = target && target.closest && target.closest('[data-lifecycle-retry]');
 							if (retry) {
 								event.preventDefault();
-								var retryContainer = document.getElementById('lifecycle-activity-list');
+								var retryContainer = element('lifecycle-activity-list');
 								if (retryContainer) {
 									if (retry.getAttribute('data-lifecycle-retry') === 'older') loadOlder(retryContainer.dataset.taskId, retryContainer.dataset.projectId || '');
 									else if (retry.getAttribute('data-lifecycle-retry') === 'newer') loadNewer(retryContainer.dataset.taskId, retryContainer.dataset.projectId || '', 0);
@@ -1371,15 +1390,15 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							}
 							var tab = target && target.closest && target.closest('[data-tab="lifecycle"]');
 							if (!tab) return;
-							var tabContainer = document.getElementById('lifecycle-activity-list');
+							var tabContainer = element('lifecycle-activity-list');
 							if (tabContainer) refreshLifecycleActivity(tabContainer.dataset.taskId, tabContainer.dataset.projectId || '');
 						}
 
 						function handleLiveConnected(event) {
 							var detail = event && event.detail || {};
 							if (!detail.reconnected) return;
-							var container = document.getElementById('lifecycle-activity-list');
-							if (!container) return;
+							var container = element('lifecycle-activity-list');
+							if (!container || (detail.task_id && detail.task_id !== container.dataset.taskId)) return;
 							var state = getState(container.dataset.taskId, container.dataset.projectId || '');
 							markRetainedNonterminalExecutions(state);
 							scheduleLiveRefresh(container.dataset.taskId, container.dataset.projectId || '', 'refresh');
@@ -1390,7 +1409,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							if (typeof data === 'string') {
 								try { data = JSON.parse(data); } catch (error) { return; }
 							}
-							var container = document.getElementById('lifecycle-activity-list');
+							var container = element('lifecycle-activity-list');
 							if (!container || !data || data.task_id !== container.dataset.taskId) return;
 							if (data.project_id && data.project_id !== container.dataset.projectId) return;
 							var relevant = {
@@ -1412,13 +1431,23 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						function handleBeforeSwap(event) {
 							var target = event && event.detail && event.detail.target;
 							if (!target) return;
-							if (target.id === 'main-content' || target.id === 'task-detail-content' || (target.querySelector && target.querySelector('#lifecycle-activity-list'))) {
+							if (event.detail.shouldSwap !== false && (target === root || target.contains(root))) {
 								rememberAllScroll();
 								cleanup();
 							}
 						}
 
+						function handleCleanup(event) {
+							var target = event.detail && event.detail.elt;
+							if (target && (target === root || target.contains(root))) cleanup();
+						}
+
 						function cleanup() {
+							if (disposed) return;
+							disposed = true;
+							requests.abort();
+							handlers.delete(root);
+							document.body && document.body.removeEventListener('htmx:beforeCleanupElement', handleCleanup);
 							rememberAllScroll();
 							document.removeEventListener('click', handleClick);
 							document.removeEventListener('scroll', handleScroll, true);
@@ -1429,9 +1458,9 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							window.removeEventListener('scroll', handleScroll, true);
 							window.removeEventListener('sse-task-event', handleTaskEvent);
 							window.removeEventListener('sse-live-connected', handleLiveConnected);
+							root.removeEventListener('task-pane-connected', handleLiveConnected);
 							document.body && document.body.removeEventListener('htmx:beforeSwap', handleBeforeSwap);
-							Object.keys(states).forEach(function(key) {
-								var state = states[key];
+							ownedStates.forEach(function(state) {
 								if (state.liveTimer) {
 									clearTimeout(state.liveTimer);
 									state.liveTimer = null;
@@ -1468,8 +1497,16 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 									state.requestVersion++;							});
 						}
 
-						window.refreshLifecycleActivity = refreshLifecycleActivity;
-						window._taskLifecycleActivityHandlers = { cleanup: cleanup };
+						handlers.set(root, { cleanup: cleanup, refresh: refreshLifecycleActivity });
+						window.refreshLifecycleActivity = function(taskID, projectID) {
+							for (var entry of handlers) {
+								var list = entry[0].querySelector(':is(#lifecycle-activity-list,[id^=lifecycle-activity-list--])');
+								if (entry[0].isConnected && list && list.dataset.taskId === taskID && (!projectID || list.dataset.projectId === projectID)) {
+									return entry[1].refresh(taskID, list.dataset.projectId || '');
+								}
+							}
+						};
+						if (document.body) document.body.addEventListener('htmx:beforeCleanupElement', handleCleanup);
 						document.addEventListener('click', handleClick);
 							document.addEventListener('scroll', handleScroll, true);
 							document.addEventListener('wheel', handleGapScrollIntent, true);
@@ -1478,10 +1515,11 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							document.addEventListener('keydown', handleGapScrollIntent, true);
 							window.addEventListener('scroll', handleScroll, true);						window.addEventListener('sse-task-event', handleTaskEvent);
 						window.addEventListener('sse-live-connected', handleLiveConnected);
+						root.addEventListener('task-pane-connected', handleLiveConnected);
 						if (document.body) document.body.addEventListener('htmx:beforeSwap', handleBeforeSwap);
 
-					if (document.querySelector('[data-tab="lifecycle"].tab-active')) {
-						var initial = document.getElementById('lifecycle-activity-list');
+					if (root.querySelector('[data-tab="lifecycle"].tab-active')) {
+						var initial = element('lifecycle-activity-list');
 						if (initial) refreshLifecycleActivity(initial.dataset.taskId, initial.dataset.projectId || '');
 					}
 				})();
@@ -1490,9 +1528,9 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 			<!-- End Tab: Lifecycle -->
 			}
 		<!-- Tab: Changes -->
-		<div id="tab-changes" class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "changes") }>
+		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-changes") } class={ "task-tab-panel flex-shrink-0", templ.KV("hidden", defaultTab != "changes") }>
 			<div
-				id="changes-content"
+				id={ components.TaskPaneDOMID(ctx, task.ID, "changes-content") }
 				hx-get={ fmt.Sprintf("/tasks/%s/changes?project_id=%s", task.ID, layout.WorkspaceProjectID(ctx, task.ProjectID)) }
 				hx-trigger="refreshChanges from:body"
 				hx-swap="innerHTML"
@@ -1519,9 +1557,9 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 		</div>
 		<!-- End Tab: Changes -->
 		<!-- Tab: Thread -->
-		<div id="tab-chat" class={ "task-tab-panel flex-1 flex flex-col min-h-0", templ.KV("hidden", defaultTab == "changes") }>
+		<div id={ components.TaskPaneDOMID(ctx, task.ID, "tab-chat") } class={ "task-tab-panel flex-1 flex flex-col min-h-0", templ.KV("hidden", defaultTab == "changes") }>
 			<div
-				id="thread-content"
+				id={ components.TaskPaneDOMID(ctx, task.ID, "thread-content") }
 				hx-get={ fmt.Sprintf("/tasks/%s/thread", task.ID) }
 				hx-trigger="none"
 				hx-swap="innerHTML"
@@ -1543,46 +1581,29 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 		<!-- End Tab: Thread -->
 		</div>
 
-		@DestructiveConfirmDialog("delete_schedule_confirm_modal", "Close delete schedule confirmation", "Delete Schedule", "Are you sure you want to delete the schedule for ", "delete_schedule_confirm_name", "", "? This action cannot be undone.", templ.ComponentScript{Call: "delete_schedule_confirm_modal.close()"}, templ.ComponentScript{Call: "confirmDeleteSchedule()"}) {
-			The task will remain, but it will no longer run on this schedule.
-		}
 		<script>
-							var deleteScheduleID = '';
-							var deleteScheduleTarget = '#task-detail-content';
-							var deleteScheduleTargetElement = null;
-							var deleteScheduleSwap = 'outerHTML';
-
-							function openDeleteScheduleConfirm(button) {
-								if (!button) return;
-								deleteScheduleID = button.dataset.scheduleId || '';
-								if (!deleteScheduleID) return;
-								deleteScheduleTarget = button.dataset.scheduleTarget || '#task-detail-content';
-								deleteScheduleTargetElement = deleteScheduleTarget.indexOf('closest ') === 0 ? button.closest(deleteScheduleTarget.replace(/^closest\s+/, '')) : null;
-								deleteScheduleSwap = button.dataset.scheduleSwap || 'outerHTML';
-								window.openDestructiveConfirmDialog('delete_schedule_confirm_modal', 'delete_schedule_confirm_name', button.dataset.scheduleTitle || 'this task');
-							}
-
-							function confirmDeleteSchedule() {
-								if (!deleteScheduleID) return;
-								var modal = document.getElementById('delete_schedule_confirm_modal');
-								if (modal) modal.close();
-								var target = deleteScheduleTargetElement || deleteScheduleTarget;
-								htmx.ajax('DELETE', '/schedules/' + deleteScheduleID, {
-									target: target,
-									swap: deleteScheduleSwap
-								});
-							}
-
+                (function() {
+                var taskPageRoot = document.currentScript.closest(':is(#task-detail-content,[id^=task-detail-content--])');
+                if (!taskPageRoot) return;
+                var pageRequests = new AbortController();
+                function pageElement(id) {
+                    if (!taskPageRoot.isConnected) return null;
+                    return taskPageRoot.id === id ? taskPageRoot : (taskPageRoot.querySelector('[id="' + CSS.escape(id) + '"]') || (window.taskPaneElement && (window.taskPaneElement(taskPageRoot, id) || window.taskPaneElement(taskPageRoot.querySelector('[data-task-thread-view]'), id))));
+                }
+                var pageState = {userScrolledUp:false};
+                Object.defineProperty(pageState, 'tracker', {get:function() {
+                    var messages = pageElement('task-thread-messages');
+                    return messages && window.resolveScrollTracker ? window.resolveScrollTracker('scrollTracker_task-thread-messages', messages) : null;
+                }});
 						var _threadContentLoading = false;
 					function _currentTaskIdFromPath() {
-						var mounted = document.getElementById('task-detail-content');
+						var mounted = pageElement('task-detail-content');
 						if (mounted && mounted.dataset.taskId) return mounted.dataset.taskId;
-						var taskIdMatch = window.location.pathname.match(/\/tasks\/([^\/]+)/);
-						return taskIdMatch && taskIdMatch[1] ? taskIdMatch[1] : '';
+						return ''; // A detached pane must not acquire the current URL's task.
 					}
 
 					function _isChatTabActive() {
-						var chatPanel = document.getElementById('tab-chat');
+						var chatPanel = pageElement('tab-chat');
 						return !!chatPanel && !chatPanel.classList.contains('hidden');
 					}
 
@@ -1599,27 +1620,27 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 					function _saveTaskThreadScrollState(taskId) {
 						taskId = taskId || _currentTaskIdFromPath();
 						var key = _taskThreadScrollStateKey(taskId);
-						var chatMessages = document.getElementById('task-thread-messages');
+						var chatMessages = pageElement('task-thread-messages');
 						if (!key || !chatMessages || !window.chatAutoScroll) return;
-						var tracker = window._taskThreadPageTracker;
+						var tracker = pageState.tracker;
 						var userScrolledUp = tracker
 							? !!tracker.userScrolledUp
-							: !!window._taskThreadUserScrolledUp;
+							: !!pageState.userScrolledUp;
 						var snapshot = tracker && typeof tracker.snapshot === 'function'
 							? tracker.snapshot()
 							: { scrollTop: chatMessages.scrollTop || 0, userScrolledUp: userScrolledUp, pinned: !userScrolledUp };
 						window._taskThreadScrollStates = window._taskThreadScrollStates || {};
 						window._taskThreadScrollStates[key] = snapshot;
-						window._taskThreadUserScrolledUp = !!snapshot.userScrolledUp;
+						pageState.userScrolledUp = !!snapshot.userScrolledUp;
 					}
 
 					function _restoreThreadScrollOrBottom(taskId, forceBottom) {
 						requestAnimationFrame(function() {
-							var chatMessages = document.getElementById('task-thread-messages');
+							var chatMessages = pageElement('task-thread-messages');
 							if (!chatMessages || !window.chatAutoScroll || !_isChatTabActive() || _currentTaskIdFromPath() !== taskId) return;
 							// The delayed page initializer can run after the reader has moved
 							// in the cached preview. Its saved state must not override live intent.
-							var liveTracker = window._taskThreadPageTracker;
+							var liveTracker = pageState.tracker;
 							if (!forceBottom && liveTracker && liveTracker.element === chatMessages) {
 								if (liveTracker.flushPendingScrollIntent) liveTracker.flushPendingScrollIntent();
 								if (!liveTracker.shouldAutoScroll()) return;
@@ -1628,18 +1649,18 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							var state = _getTaskThreadScrollState(taskId);
 							if (!forceBottom && state) {
 								chatMessages.scrollTop = state.userScrolledUp ? (state.scrollTop || 0) : chatMessages.scrollHeight;
-								if (window._taskThreadPageTracker) window._taskThreadPageTracker.userScrolledUp = !!state.userScrolledUp;
-								window._taskThreadUserScrolledUp = !!state.userScrolledUp;
+								if (pageState.tracker) pageState.tracker.userScrolledUp = !!state.userScrolledUp;
+								pageState.userScrolledUp = !!state.userScrolledUp;
 								return;
 							}
 
 							if (!forceBottom) {
-								var tracker = window._taskThreadPageTracker;
+								var tracker = pageState.tracker;
 								var userScrolledUp = false;
 								if (tracker && typeof tracker.userScrolledUp === 'boolean') {
 									userScrolledUp = tracker.userScrolledUp;
-								} else if (typeof window._taskThreadUserScrolledUp === 'boolean') {
-									userScrolledUp = window._taskThreadUserScrolledUp;
+								} else if (typeof pageState.userScrolledUp === 'boolean') {
+									userScrolledUp = pageState.userScrolledUp;
 								}
 								if (userScrolledUp) return;
 							}
@@ -1649,30 +1670,26 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						});
 					}
 
-						function _closeTaskThreadEventSourcesForRefresh() {
-							if (!window._threadEventSources) return;
-							window._threadEventSources.slice().forEach(function(es) {
-								try { es.close(); } catch(e) {}
-							});
-							window._threadEventSources = [];
-							window._taskThreadStreamingActive = false;
-						}
+						function _closeTaskThreadEventSourcesForRefresh(root) {
+                            if (window.openVibelyThreadController) window.openVibelyThreadController.detachWithin(root);
+                        }
 
 						function _loadThreadContent(taskId, forceReload) {
-							var threadContent = document.getElementById('thread-content');
+							var threadContent = pageElement('thread-content');
 							if (!threadContent || !taskId || threadContent.dataset.taskId !== taskId) return Promise.resolve(false);
 							if (!forceReload && threadContent.dataset.loaded === 'true') return Promise.resolve(true);
 							if (_threadContentLoading) return Promise.resolve(false);
 							if (typeof htmx === 'undefined') return Promise.resolve(false);
 
-							if (forceReload) _closeTaskThreadEventSourcesForRefresh();
+							if (forceReload) _closeTaskThreadEventSourcesForRefresh(threadContent);
 							_threadContentLoading = true;
 							threadContent.dataset.loading = 'true';
-							return htmx.ajax('GET', '/tasks/' + taskId + '/thread', {
-								target: '#thread-content[data-task-id="' + taskId.replace(/"/g, '\\"') + '"]',
+							return htmx.ajax('GET', '/tasks/' + taskId + '/thread' + '?project_id=' + encodeURIComponent(taskPageRoot.dataset.projectId || '') + (taskPageRoot.hasAttribute('data-task-pane') ? '&task_pane=1' : ''), {
+								source: threadContent,
+								target: threadContent,
 								swap: 'innerHTML'
 							}).then(function() {
-								var updated = document.getElementById('thread-content');
+								var updated = pageElement('thread-content');
 								if (!updated || updated.dataset.taskId !== taskId) return false;
 								updated.dataset.loaded = 'true';
 								updated.dataset.loading = 'false';
@@ -1680,7 +1697,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 								return true;
 							}).catch(function(err) {
 								console.error('Failed to load thread content:', err);
-								var updated = document.getElementById('thread-content');
+								var updated = pageElement('thread-content');
 								if (updated) updated.dataset.loading = 'false';
 								return false;
 							}).finally(function() {
@@ -1689,10 +1706,10 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						}
 
 						function _refreshActiveThreadContent(taskId, attempt) {
-							var threadContent = document.getElementById('thread-content');
+							var threadContent = pageElement('thread-content');
 							if (!taskId || !_isChatTabActive() || !threadContent || threadContent.dataset.taskId !== taskId) return;
 							_loadThreadContent(taskId, true).then(function(loaded) {
-								var currentThreadContent = document.getElementById('thread-content');
+								var currentThreadContent = pageElement('thread-content');
 								if (!currentThreadContent || currentThreadContent.dataset.taskId !== taskId) return;
 								if (!loaded && attempt < 8) {
 									setTimeout(function() { _refreshActiveThreadContent(taskId, attempt + 1); }, 150 * (attempt + 1));
@@ -1703,23 +1720,18 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							});
 						}
 
-							window._openTaskThreadAfterRun = function(taskId) {
+							function openTaskThreadAfterRun(taskId) {
 								taskId = taskId || _currentTaskIdFromPath();
 								if (!taskId) return;
-								window.taskWorkspace.closePanel(false, false);
-								window.taskWorkspace.openThread();
-								var nextURL = '/tasks/' + taskId + '?tab=chat';
-								if (window.location.pathname !== '/tasks/' + taskId) {
-									window.openVibelyNavigate(nextURL).catch(function(err) {
-										console.error('[task-thread] Failed to open task thread:', err);
-									});
-									return;
-								}
-								_refreshActiveThreadContent(taskId, 0);
+								var workspace = window.taskWorkspaceFor(taskPageRoot);
+                                if (!workspace) return;
+                                workspace.closePanel(false, false);
+                                workspace.openThread();
+								_refreshActiveThreadContent(taskId, true, '', 0);
 							};
 					function _focusTaskThreadComposer(trigger) {
 						if (!window.openVibelyRequestComposerFocus) return;
-						var threadForm = document.getElementById('task-thread-form');
+						var threadForm = pageElement('task-thread-form');
 						if (!threadForm) return;
 						window.openVibelyRequestComposerFocus({ root: threadForm, reason: 'task-thread-tab', trigger: trigger, force: true });
 					}
@@ -1730,7 +1742,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				var _fileChangesTaskId = null;
 
 				function _isChangesTabActive() {
-					var changesPanel = document.getElementById('tab-changes');
+					var changesPanel = pageElement('tab-changes');
 					return !!changesPanel && !changesPanel.classList.contains('hidden');
 				}
 
@@ -1740,7 +1752,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				if (!data.task_id || data.task_id !== _fileChangesTaskId) return;
 
 				if (data.type === 'diff_snapshot') {
-					_updateDiffViewer();
+					taskPageRoot._taskPageAdapter.updateDiff();
 					return;
 				}
 				if (data.type === 'file_modified') {
@@ -1749,7 +1761,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 			}
 
 			function _startFileChangesSSE(taskId) {
-                var content = document.getElementById("changes-content");
+                var content = pageElement("changes-content");
                 if (content && content._diffRefreshState && content._diffRefreshState.dirty) _updateDiffViewer();
 				if (!taskId) return;
 				if (_fileChangesListening && _fileChangesTaskId === taskId) return;
@@ -1764,7 +1776,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 			}
 
 				function _computeDiffFingerprint(container) {
-					var viewer = container && container.querySelector('#diff-viewer');
+					var viewer = container && container.querySelector(':is(#diff-viewer,[data-diff-id=diff-viewer])');
 					if (!viewer) return '';
                     if (viewer.dataset.diffRevision) return viewer.dataset.diffRevision;
 					// Use a simple hash of the full diff viewer HTML for accurate
@@ -1779,7 +1791,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				}
 
 				function _getDiffViewMode() {
-					var splitBtn = document.getElementById('diff-btn-split');
+					var splitBtn = window.diffElement?.(taskPageRoot.querySelector('[data-diff-viewer], #diff-viewer'), 'diff-btn-split');
 					return (splitBtn && splitBtn.classList.contains('btn-active')) ? 'split' : 'inline';
 				}
 
@@ -1815,7 +1827,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                 }
 
 				function _updateDiffViewer(diffOutput) {
-					var changesContent = document.getElementById('changes-content');
+					var changesContent = pageElement('changes-content');
 					if (!changesContent) return;
 					if (!_isChangesTabActive()) return;
                     var state = changesContent._diffRefreshState || (changesContent._diffRefreshState = {pending:false, dirty:false, started:0, applied:0});
@@ -1838,7 +1850,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 					// Only swap if content actually changed — this prevents the viewport
 					// jumps caused by the old htmx.ajax() path which replaced innerHTML
 					// before the fingerprint check could run.
-					fetch(changesContent.getAttribute('hx-get'), {
+					fetch(changesContent.getAttribute('hx-get'), {signal:pageRequests.signal,
 						headers: { 'HX-Request': 'true' }
 					}).then(function(resp) {
 						if (!resp.ok) throw new Error('HTTP ' + resp.status);
@@ -1859,7 +1871,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                             var currentMetadata = changesContent.querySelector('[data-changes-metadata]');
                             var nextMetadata = offscreen.querySelector('[data-changes-metadata]');
                             if (currentMetadata && nextMetadata && currentMetadata.dataset.changesMetadata !== nextMetadata.dataset.changesMetadata) {
-                                var metadataScroll = window._captureDiffScroll ? window._captureDiffScroll() : null;
+                                var metadataScroll = window._captureDiffScroll ? window._captureDiffScroll(changesContent.querySelector('[data-diff-viewer], #diff-viewer')) : null;
                                 ['context', 'actions'].forEach(function(region) {
                                     var selector = '[data-changes-region="' + region + '"]';
                                     var current = currentMetadata.querySelector(selector);
@@ -1867,7 +1879,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                                     if (current && next) htmx.swap(current, next.innerHTML, {swapStyle:'innerHTML', settleDelay:0});
                                 });
                                 currentMetadata.dataset.changesMetadata = nextMetadata.dataset.changesMetadata;
-                                if (window._restoreDiffScroll) window._restoreDiffScroll(metadataScroll, true);
+                                if (window._restoreDiffScroll) window._restoreDiffScroll(metadataScroll, true, changesContent.querySelector('[data-diff-viewer], #diff-viewer'));
                             }
 							return;
 						}
@@ -1884,11 +1896,11 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						var scrollY = window.scrollY || window.pageYOffset || 0;
 						var viewMode = _getDiffViewMode();
 
-							var diffScroll = window._captureDiffScroll ? window._captureDiffScroll() : null;
-                            var oldViewer = changesContent.querySelector('#diff-viewer');
+							var diffScroll = window._captureDiffScroll ? window._captureDiffScroll(changesContent.querySelector('[data-diff-viewer], #diff-viewer')) : null;
+                            var oldViewer = changesContent.querySelector(':is(#diff-viewer,[data-diff-id=diff-viewer])');
                             if (oldViewer && oldViewer._diffPerformance) oldViewer._diffPerformance.destroy();
                             // The file index can reconcile visited layouts without constructing cards for unopened files.
-                            if (window._reconcileDiffFiles) window._reconcileDiffFiles(oldViewer,offscreen.querySelector('#diff-viewer'));
+                            if (window._reconcileDiffFiles) window._reconcileDiffFiles(oldViewer,offscreen.querySelector(':is(#diff-viewer,[data-diff-id=diff-viewer])'));
                             changesContent.replaceChildren(...Array.from(offscreen.childNodes));
                             state.applied = refresh;
 							if (typeof htmx !== 'undefined' && typeof htmx.process === 'function') {
@@ -1907,9 +1919,9 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 							requestAnimationFrame(function() {
 								// Restore diff view mode (inline/split) without saving during refresh restore.
 								if ((viewMode === 'inline' || viewMode === 'split') && typeof switchDiffView === 'function') {
-									switchDiffView(viewMode, false);
+									switchDiffView(viewMode, false, changesContent.querySelector('[data-diff-viewer], #diff-viewer'));
 								}
-								if (window._restoreDiffScroll) window._restoreDiffScroll(diffScroll, true);
+								if (window._restoreDiffScroll) window._restoreDiffScroll(diffScroll, true, changesContent.querySelector('[data-diff-viewer], #diff-viewer'));
 									// Restore scroll position so the user stays where they were.
 								window.scrollTo(scrollX, scrollY);
 							});
@@ -1927,8 +1939,8 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				// Start SSE if changes tab is active on page load and task is running/queued
 				(function() {
 					setTimeout(function() {
-						if (document.getElementById('thread-content')) {
-							var threadContent = document.getElementById('thread-content');
+						if (pageElement('thread-content')) {
+							var threadContent = pageElement('thread-content');
 							var taskId = (threadContent && threadContent.dataset.taskId) || _currentTaskIdFromPath();
 							if (taskId) {
 								_loadThreadContent(taskId).then(function() {
@@ -1936,7 +1948,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 									});							}
 						}
 						if (_isChangesTabActive()) {
-							var changesContent = document.getElementById('changes-content');
+							var changesContent = pageElement('changes-content');
 							if (changesContent) {
 								var taskId = changesContent.dataset.taskId;
 								if (taskId) {
@@ -1947,30 +1959,12 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 				}, 100);
 				})();
 
-				var _prevTaskStatus = document.getElementById('task-detail-metrics')?.dataset.taskStatus;
-					if (window._taskDetailFileChangesHandlers) {
-						if (window._taskDetailFileChangesHandlers.beforeUnload) {
-							window.removeEventListener('beforeunload', window._taskDetailFileChangesHandlers.beforeUnload);
-						}
-						if (window._taskDetailFileChangesHandlers.liveConnected) {
-							window.removeEventListener('sse-live-connected', window._taskDetailFileChangesHandlers.liveConnected);
-						}
-					if (window._taskDetailFileChangesHandlers.beforeSwap) {
-						document.body.removeEventListener('htmx:beforeSwap', window._taskDetailFileChangesHandlers.beforeSwap);
-					}
-					if (window._taskDetailFileChangesHandlers.beforeRequest) {
-						document.body.removeEventListener('htmx:beforeRequest', window._taskDetailFileChangesHandlers.beforeRequest);
-					}
-					if (window._taskDetailFileChangesHandlers.fileChangeEvent) {
-						window.removeEventListener('sse-file-change-event', window._taskDetailFileChangesHandlers.fileChangeEvent);
-					}
-						if (window._taskDetailFileChangesHandlers.taskEvent) {
-							window.removeEventListener('sse-task-event', window._taskDetailFileChangesHandlers.taskEvent);
-						}
-						if (window._taskDetailFileChangesHandlers.cleanup) {
-							document.body.removeEventListener('htmx:beforeCleanupElement', window._taskDetailFileChangesHandlers.cleanup);
-						}
-					}
+                var _prevTaskStatus = pageElement('task-detail-metrics')?.dataset.taskStatus;
+var handlers = window._taskDetailFileChangesHandlers;
+                    if (!(handlers instanceof Map)) handlers = window._taskDetailFileChangesHandlers = new Map();
+                    var previous = handlers.get(taskPageRoot);
+                    if (previous) previous.cleanup({detail:{elt:taskPageRoot}});
+
 				var _taskDetailFileChangeEventHandler = _handleSharedFileChangeEvent;
 
 				// Both the project snapshot and direct status events use this transition handler.
@@ -1987,20 +1981,20 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 						// Initial page load already supplies the thread.
 						if (!detail.reconnected) return;
 						var taskId = _currentTaskIdFromPath();
-						if (!taskId) return;
+						if (!taskId || (detail.task_id && detail.task_id !== taskId)) return;
                         // The old fetch can outlive the connection and undo conflict cleanup.
                         // Only invalidate the in-flight request, leaving the reconnect refresh intact.
-                        var state = document.getElementById('changes-content')?._diffRefreshState;
+                        var state = pageElement('changes-content')?._diffRefreshState;
                         if (state?.pending) {
                             state.staleRefresh = state.started;
                             state.dirty = true;
                         }
                         if (_isChangesTabActive()) { _updateDiffViewer(); return; }
                         if (!_isChatTabActive()) return;
-						var threadContent = document.getElementById('thread-content');
+						var threadContent = pageElement('thread-content');
 						if (!threadContent || threadContent.dataset.taskId !== taskId) return;
 						if (threadContent.dataset.loaded !== 'true') {
-                            var sessionInput = document.getElementById('task-thread-form-session-id');
+                            var sessionInput = pageElement('task-thread-form-session-id');
                             if (sessionInput && sessionInput.value) return;
                             _loadThreadContent(taskId, false);
 							return;
@@ -2013,26 +2007,29 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 					};
 
 				// Cancelled swaps never clean up elements; replacement scripts run before this fires.
-				var _taskDetailRoot = (document.currentScript && document.currentScript.closest('#task-detail-content')) || document.getElementById('task-detail-content');
+				var _taskDetailRoot = taskPageRoot;
 				var _taskDetailCleanupHandler = function(evt) {
 					var elt = evt.detail && evt.detail.elt;
 					if (!elt || !_taskDetailRoot || (elt !== _taskDetailRoot && !elt.contains(_taskDetailRoot))) return;
 					document.body.removeEventListener('htmx:beforeCleanupElement', _taskDetailCleanupHandler);
 					_stopFileChangesSSE();
-					_taskDetailRoot = null;
+					_taskDetailRoot.removeEventListener('task-live-status', _taskDetailTaskEventHandler);
+                    _taskDetailRoot = null;
 					window.removeEventListener('beforeunload', _taskDetailBeforeUnloadHandler);
 					document.body.removeEventListener('htmx:beforeRequest', _taskDetailBeforeRequestHandler);
 					window.removeEventListener('sse-file-change-event', _taskDetailFileChangeEventHandler);
 					window.removeEventListener('sse-task-event', _taskDetailTaskEventHandler);
 					window.removeEventListener('sse-live-connected', _taskDetailLiveConnectedHandler);
-					if (window._taskDetailFileChangesHandlers && window._taskDetailFileChangesHandlers.cleanup === _taskDetailCleanupHandler) window._taskDetailFileChangesHandlers = null;
+					taskPageRoot.removeEventListener('task-pane-connected', _taskDetailLiveConnectedHandler);
+					pageRequests.abort();
+                    if (handlers.get(taskPageRoot)?.cleanup === _taskDetailCleanupHandler) handlers.delete(taskPageRoot);
 				};
 
 				// Block event-triggered changes refreshes while Changes tab is not active.
 				var _taskDetailBeforeRequestHandler = function(evt) {
 					var triggerEl = evt.detail && evt.detail.elt;
-					if (!triggerEl) return;
-					if (triggerEl.id === 'changes-content' && !_isChangesTabActive()) {
+					if (!triggerEl || !taskPageRoot.contains(triggerEl)) return;
+					if (triggerEl.matches(':is(#changes-content,[id^=changes-content--])') && !_isChangesTabActive()) {
 						evt.preventDefault();
 					}
 				};
@@ -2043,7 +2040,7 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                     var nowActive = (status === 'running' || status === 'queued');
                     var nowDone = status === 'completed' || status === 'failed' || status === 'cancelled';
                     _prevTaskStatus = status;
-                    var run = _taskDetailRoot?.querySelector('#task-detail-actions [data-run-url]');
+                    var run = pageElement('task-detail-actions')?.querySelector('[data-run-url]');
                     if (run) {
                         run.disabled = nowActive;
                         if (nowActive) { run.removeAttribute('hx-post'); run.title = 'Task is already running or queued'; }
@@ -2059,14 +2056,14 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
                     }
                 }
 
-                window._taskDetailFileChangesHandlers = {
+                handlers.set(taskPageRoot, {
 						beforeUnload: _taskDetailBeforeUnloadHandler,
 						beforeRequest: _taskDetailBeforeRequestHandler,
 						fileChangeEvent: _taskDetailFileChangeEventHandler,
 						taskEvent: _taskDetailTaskEventHandler,
 							liveConnected: _taskDetailLiveConnectedHandler,
 							cleanup: _taskDetailCleanupHandler
-						};
+						});
 
 						_taskDetailRoot.addEventListener('task-live-status', _taskDetailTaskEventHandler);
                         document.body.addEventListener('htmx:beforeCleanupElement', _taskDetailCleanupHandler);
@@ -2075,6 +2072,21 @@ templ TaskDetailContent(task *models.Task, goal *models.TaskGoal, metrics *model
 					window.addEventListener('sse-file-change-event', _taskDetailFileChangeEventHandler);
 					window.addEventListener('sse-task-event', _taskDetailTaskEventHandler);
 					window.addEventListener('sse-live-connected', _taskDetailLiveConnectedHandler);
+					taskPageRoot.addEventListener('task-pane-connected', _taskDetailLiveConnectedHandler);
+
+                taskPageRoot._taskPageAdapter = {
+                    startFileChanges: _startFileChangesSSE,
+                    stopFileChanges: _stopFileChangesSSE,
+                    updateDiff: _updateDiffViewer,
+                    focusComposer: _focusTaskThreadComposer,
+                    openAfterRun: openTaskThreadAfterRun
+                };
+                window._openTaskThreadAfterRun = function(taskID) {
+                    for (var root of handlers.keys()) {
+                        if (root.isConnected && root.dataset.taskId === taskID) return root._taskPageAdapter.openAfterRun(taskID);
+                    }
+                };
+                })();
 
 			function copyToClipboard(elementId, button) {
 				var element = document.getElementById(elementId);
@@ -2106,7 +2118,7 @@ func taskDetailActionMetadata(task *models.Task) *models.TaskDetailActionMetadat
 
 // TaskDetailActions renders the action buttons (Run Now / Delete) for the details tab.
 templ TaskDetailActions(task *models.TaskDetailActionMetadata) {
-	<div id="task-detail-actions" class="flex flex-shrink-0 justify-start gap-2 pt-3">
+	<div id={ components.TaskPaneDOMID(ctx, task.ID, "task-detail-actions") } class="flex flex-shrink-0 justify-start gap-2 pt-3">
 		<button
             class="btn btn-primary btn-sm"
             data-run-url={ fmt.Sprintf("/tasks/%s/run",task.ID) }
@@ -2119,7 +2131,7 @@ templ TaskDetailActions(task *models.TaskDetailActionMetadata) {
             hx-swap="none"
             hx-on::after-request={ templ.ComponentScript{Call: fmt.Sprintf("if(event.detail.successful) { window._openTaskThreadAfterRun && window._openTaskThreadAfterRun('%s'); }", task.ID)} }
         >Run Now</button>
-        <button type="button" class="btn btn-outline btn-error btn-sm" onclick="document.getElementById('delete-task-modal').showModal()">Delete</button>
+        <button type="button" class="btn btn-outline btn-error btn-sm" onclick="window.taskPaneElement(this.closest(':is(#task-detail-content,[id^=task-detail-content--])'), 'delete-task-modal').showModal()">Delete</button>
 	</div>
 }
 
@@ -2133,16 +2145,16 @@ func taskExecutionMetricsValue(metrics *models.TaskExecutionMetrics) models.Task
 // TaskDetailMetrics renders the inspector on initial load and live invalidation.
 templ TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, agents []models.LLMConfig, agentLabel string, projectRows ...templ.Component) {
 	<div
-		id="task-detail-metrics"
+		id={ components.TaskPaneDOMID(ctx, task.ID, "task-detail-metrics") } data-workspace-role="task-detail-metrics"
 		class="grid gap-3 mb-4 text-sm"
 		data-task-status={ string(task.Status) }
 	>
 		<style>
 
-			#task-detail-metrics { grid-template-columns:minmax(0,1fr); }
-			#task-detail-metrics > div:not(.inspector-property-row):not([hidden]) { display:grid; grid-template-columns:7rem minmax(0,1fr); align-items:baseline; gap:0.75rem; min-width:0; }
-			#task-detail-metrics > div > span:last-child { min-width:0; overflow-wrap:anywhere; }
-			#task-detail-metrics .badge { justify-self:start; margin-left:0; max-width:100%; height:auto; min-height:1.25rem; white-space:normal; overflow-wrap:anywhere; flex-shrink:0; line-height:1.4; }
+			:is(#task-detail-metrics,[data-workspace-role="task-detail-metrics"]) { grid-template-columns:minmax(0,1fr); }
+			:is(#task-detail-metrics,[data-workspace-role="task-detail-metrics"]) > div:not(.inspector-property-row):not([hidden]) { display:grid; grid-template-columns:7rem minmax(0,1fr); align-items:baseline; gap:0.75rem; min-width:0; }
+			:is(#task-detail-metrics,[data-workspace-role="task-detail-metrics"]) > div > span:last-child { min-width:0; overflow-wrap:anywhere; }
+			:is(#task-detail-metrics,[data-workspace-role="task-detail-metrics"]) .badge { justify-self:start; margin-left:0; max-width:100%; height:auto; min-height:1.25rem; white-space:normal; overflow-wrap:anywhere; flex-shrink:0; line-height:1.4; }
 		</style>
         <h3 class="text-sm font-semibold">Task</h3>
         for _, row := range projectRows {
@@ -2162,7 +2174,7 @@ templ TaskDetailMetrics(task *models.Task, metrics models.TaskExecutionMetrics, 
         @TaskPropertyRow("Agent", "agent_definition_id", detailPointerValue(task.AgentDefinitionID), taskAgentLabel(task, agentLabel))
         @TaskPropertyRow("Category", "category", string(task.Category), string(task.Category))
         @TaskPropertyRow("Priority", "priority", fmt.Sprint(task.Priority), components.PriorityLabel(task.Priority))
-        @TaskPropertyRow("Tag", "tag", string(task.Tag), taskDetailTagLabel(task.Tag))
+        @TaskPropertyRow("Tag", "tag", string(task.Tag), taskDetailTagLabel(task.Tag), task.ID)
         if task.ID != "" {
             {{ running := task.Status == models.StatusRunning && metrics.LatestStartedAt != nil }}
             {{ elapsedMs := metrics.ElapsedMs() }}
@@ -2261,7 +2273,7 @@ func taskDetailTagLabel(tag models.TaskTag) string {
 
 templ TaskPromptPanel(task *models.Task) {
  if task.ID != "" {
- <section id="task-prompt-panel" class="mb-4 flex items-center justify-between gap-3">
+ <section id={ components.TaskPaneDOMID(ctx, task.ID, "task-prompt-panel") } data-workspace-role="task-prompt-panel" class="mb-4 flex items-center justify-between gap-3">
   <h3 class="text-sm font-semibold">Original prompt</h3>
   <button type="button" class="btn btn-ghost btn-xs" data-detail-editor="prompt" data-value={ task.Prompt }>Edit</button>
  </section>
@@ -2269,7 +2281,7 @@ templ TaskPromptPanel(task *models.Task) {
 }
 
 templ TaskGoalPanel(taskID string, goal *models.TaskGoal) {
- <div id="task-goal-panel" class="mb-4 flex items-center justify-between gap-3" data-task-id={ taskID }>
+ <div id={ components.TaskPaneDOMID(ctx, taskID, "task-goal-panel") } data-workspace-role="task-goal-panel" class="mb-4 flex items-center justify-between gap-3" data-task-id={ taskID }>
   <div class="flex items-center gap-3 min-w-0">
    <h3 class="text-sm font-semibold">Goal</h3>
    if goalValue(goal) != "" {

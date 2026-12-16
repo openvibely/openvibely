@@ -626,6 +626,36 @@ func TestLiveWebSocketAccountUsageRevocation(t *testing.T) {
 	client.next(t, "denied", "error")
 }
 
+func TestLiveWebSocketPaneCatalogs(t *testing.T) {
+	tc, server := liveTestServer(t)
+	h := tc.handler
+	client := dialLive(t, server.URL)
+	for _, id := range []string{"page", "left", "right"} {
+		client.send(t, liveCommand{Op: "task_catalog", ID: id, TaskPane: id != "page"})
+		client.next(t, id, "task_catalog")
+	}
+	// One socket must deliver live changes to both panes and the page.
+	h.taskPreferences.notify(persistence.PreferenceUser(t.Context()), "")
+	var ids []string
+	for len(ids) < 3 {
+		frame := client.nextAny(t)
+		if frame.Event == "task_catalog" {
+			ids = append(ids, frame.ID)
+		}
+	}
+	require.ElementsMatch(t, []string{"page", "left", "right"}, ids)
+	client.send(t, liveCommand{Op: "unsubscribe", ID: "left"})
+	// Replacing the ordinary page catalog also confirms unsubscribe was processed.
+	client.send(t, liveCommand{Op: "task_catalog", ID: "new-page"})
+	client.next(t, "new-page", "task_catalog")
+	h.taskPreferences.Lock()
+	remaining := len(h.taskPreferences.watches)
+	h.taskPreferences.Unlock()
+	require.Equal(t, 2, remaining)
+	h.taskPreferences.notify(persistence.PreferenceUser(t.Context()), "")
+	client.next(t, "right", "task_catalog")
+}
+
 func TestLiveWebSocketProviderCatalogChanges(t *testing.T) {
 	tc, server := liveTestServer(t)
 	h, ctx := tc.handler, t.Context()
@@ -758,6 +788,13 @@ func TestLiveWebSocketOpenTaskSnapshots(t *testing.T) {
 			require.NotContains(t, data["html"], `id="task-message-input"`)
 		}
 		require.Contains(t, data["html"], want, mode)
+	}
+	for mode, role := range map[string]string{"thread": "task-thread-view--%x", "execution": "task-thread-form--%x-primary-action", "composer": "task-thread-form--%x-primary-action", "queue": "pending-thread-inputs--%x"} {
+		id := "pane-" + mode
+		client.send(t, liveCommand{ID: id, Op: "task_snapshot", Mode: mode, TaskPane: true, ProjectID: task.ProjectID, TaskID: task.ID, ExecID: exec.ID})
+		html := client.next(t, id, "done").Data.(map[string]any)["html"]
+		require.Contains(t, html, `id="`+fmt.Sprintf(role, task.ID)+`"`, mode)
+		require.NotContains(t, html, `id="task-thread-form-primary-action"`, mode)
 	}
 	other := tc.CreateTask("default").WithTitle("Other").Build()
 	client.send(t, liveCommand{ID: "foreign", Op: "task_snapshot", Mode: "execution", ProjectID: task.ProjectID, TaskID: other.ID, ExecID: exec.ID})

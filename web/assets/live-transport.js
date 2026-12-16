@@ -405,13 +405,19 @@
     }
     document.addEventListener('htmx:configRequest', event => {
         const cfg = event.detail;
-        if (cfg?.verb === 'post' && cfg.elt?.id === 'task-thread-form' && cfg.target?.id === 'task-thread-messages') {
-            const view = cfg.elt.closest('#task-thread-view');
+        if (cfg?.verb === 'post' && cfg.elt?.id?.startsWith('task-thread-form')) {
+            const view = cfg.elt.closest('#task-thread-view, [data-task-thread-view]');
+            const suffix = view?.dataset.threadIdSuffix || '';
+            if (cfg.elt.id !== 'task-thread-form' + suffix || cfg.target?.id !== 'task-thread-messages' + suffix) return;
+            // Task panes receive their own queue events, even outside the sidebar project.
+            const pane = suffix && window.openVibelyTaskPaneHost?.handlesLiveEvent({
+                task_id: view.dataset.taskId, project_id: view.dataset.projectId
+            }, 'task_thread_input_queued');
             const project = window._sidebarSSE;
             const scope = project?.command.project_id;
             // The owner decides whether it can publish the row. Connection timing
             // must not switch an in-flight send back to HTML during recovery.
-            if (view?.dataset.taskId && (!scope || scope === view.dataset.projectId ||
+            if (view?.dataset.taskId && (pane || !scope || scope === view.dataset.projectId ||
                 scope === '__all_projects__' || scope.startsWith('__repo_'))) {
                 cfg.headers['X-OpenVibely-Live-Queue'] = view.dataset.taskId;
                 if (!project?.taskQueue || project.readyState !== 1) view._queueNeedsSync = true;
@@ -481,29 +487,42 @@
     };
     var subscriptions = new Map();
     // Hold the first snapshot even when the socket connects before the composer mounts.
-    let catalog = {server:'local'}, catalogWait;
-    function subscribeTaskCatalog() {
+    // Keep the ordinary page's catalog and each mounted task pane independent.
+    const catalogs = new Map([[null, {server:'local'}]]);
+    function subscribeTaskCatalog(catalog, pane) {
         if (!window.taskCatalogEnabled) return;
         catalog.id = 'task_catalog-' + (++nextID);
         send({op:'task_catalog', id:catalog.id, server_id:catalog.server === 'local' ? '' : catalog.server,
-            follow_up_ids:[catalog.followUp, catalog.editingFollowUp],
+            task_pane:!!pane, follow_up_ids:[catalog.followUp, catalog.editingFollowUp],
             current_id:catalog.current, default_id:catalog.defaultID, project_id:catalog.project});
     }
-    window.watchTaskCatalog = function (request) {
-        const changed = ['server','current','defaultID','project','followUp','editingFollowUp'].some(key => (request[key] || '') !== (catalog[key] || ''));
+    function releaseCatalog(pane) {
+        const catalog = catalogs.get(pane);
+        if (!catalog) return;
+        catalogs.delete(pane);
+        if (pane && connected && catalog.id) send({op:'unsubscribe', id:catalog.id});
+        catalog.wait?.reject(Error('Destination changed'));
+    }
+    document.addEventListener('htmx:beforeCleanupElement', event => {
+        const pane = event.detail?.elt;
+        if (pane && catalogs.has(pane)) releaseCatalog(pane);
+    });
+    window.watchTaskCatalog = function (request, pane = null) {
+        let catalog = catalogs.get(pane);
+        const changed = !catalog || ['server','current','defaultID','project','followUp','editingFollowUp'].some(key => (request[key] || '') !== (catalog[key] || ''));
         if (changed || catalog.error) {
-            catalogWait?.reject(Error('Destination changed'));
-            catalogWait = null;
+            releaseCatalog(pane);
             catalog = {...request};
-            if (connected) subscribeTaskCatalog();
+            catalogs.set(pane, catalog);
+            if (connected) subscribeTaskCatalog(catalog, pane);
         }
         if (catalog.snapshot) return Promise.resolve(catalog.snapshot);
-        if (!catalogWait) {
+        if (!catalog.wait) {
             const wait = {};
             wait.promise = new Promise((resolve,reject) => Object.assign(wait,{resolve,reject}));
-            catalogWait = wait;
+            catalog.wait = wait;
         }
-        return catalogWait.promise;
+        return catalog.wait.promise;
     };
     var catalogAnnounced = false, catalogTimer;
     function providerCatalogChanged(revision, reconnect) {
@@ -583,7 +602,7 @@
                 attempt.success();
                 connected = true;
                 window.taskCatalogEnabled = frame.data?.task_catalog === '1';
-                subscribeTaskCatalog();
+                catalogs.forEach(subscribeTaskCatalog);
                 subscriptions.forEach(function (entry) { entry.retry.cancel(); entry.retry.start(); });
                 window.dispatchEvent(new CustomEvent('live-transport-connected'));
                 return;
@@ -594,20 +613,23 @@
             }
             if (frame.event === 'task_catalog') {
                 const data = frame.data;
-                if (frame.id !== catalog.id || (data.server || 'local') !== catalog.server || data.user !== document.documentElement.dataset.preferenceUserId) return;
+                const entry = Array.from(catalogs).find(([, item]) => item.id === frame.id);
+                if (!entry) return;
+                const [pane, catalog] = entry;
+                if ((data.server || 'local') !== catalog.server || data.user !== document.documentElement.dataset.preferenceUserId) return;
                 if (data.error) {
                     catalog.error = true;
-                    catalogWait?.reject(Error('Could not load destination models. Choose the server again to retry.'));
-                    catalogWait = null;
+                    catalog.wait?.reject(Error('Could not load destination models. Choose the server again to retry.'));
+                    catalog.wait = null;
                     return;
                 }
                 if (!data.html && !catalog.snapshot) return;
                 if (data.html) data.checkedFollowUps = [catalog.followUp, catalog.editingFollowUp];
                 catalog.snapshot = {...catalog.snapshot, ...data};
                 catalog.error = false;
-                catalogWait?.resolve(catalog.snapshot);
-                catalogWait = null;
-                document.dispatchEvent(new CustomEvent('openvibely:task-catalog', {detail:data}));
+                catalog.wait?.resolve(catalog.snapshot);
+                catalog.wait = null;
+                document.dispatchEvent(new CustomEvent('openvibely:task-catalog', {detail:{...data, pane}}));
                 return;
             }
             if (frame.event === 'provider_models_updated') {
@@ -624,7 +646,7 @@
                 // Renew thread access after notification loss so the owner can confirm
                 // a missed deletion. Absence from the project snapshot isn't proof.
                 if (frame.event === 'reconcile') subscriptions.forEach(function (entry, id) {
-                    if (entry.command.op !== 'computer' && !entry.command.task_only) return;
+                    if (entry.command.op !== 'computer' && !entry.command.task_only && !entry.command.timing) return;
                     entry.retry.cancel();
                     send({op:'unsubscribe', id:id});
                     entry.retry.start();
@@ -800,7 +822,7 @@
         taskSnapshot: function(view, mode, options, signal) {
             const taskID = view.dataset.taskId;
             const command = Object.assign({}, options, {op:'task_snapshot', mode:mode,
-                project_id:view.dataset.projectId, task_id:taskID});
+                project_id:view.dataset.projectId, task_id:taskID, task_pane:!!(view.dataset.threadIdSuffix || view.dataset.taskPaneSuffix)});
             if (view.id === 'chat-page-root') command.chat = true;
             if (view.dataset.threadInstanceId) command.instance_id = view.dataset.threadInstanceId;
             let retry, abort;
@@ -843,7 +865,7 @@
         live: function (projectID, taskID, handlers) {
             // Notification scope is independent of execution subscriptions, which
             // may stay live in the thread snapshot owner after navigation.
-            return subscribe({op: 'live', project_id: projectID, task_id: taskID || '', ...(handlers?.taskState ? {task_state:true, ...sortOptions} : {})}, handlers);
+            return subscribe({op: 'live', project_id: projectID, task_id: taskID || '', ...(handlers?.taskPane ? {task_pane:true, checklist:true} : {}), ...(handlers?.timing ? {timing:true} : {}), ...(handlers?.taskState ? {task_state:true, ...sortOptions} : {})}, handlers);
         }
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { connectionRetry.start(); }, {once: true});

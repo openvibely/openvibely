@@ -52,6 +52,7 @@
  const stage=dialog.querySelector('[data-gallery-stage]'),imageControls=dialog.querySelector('[data-image-controls]');
  const prev=dialog.querySelector('[data-gallery-prev]'),next=dialog.querySelector('[data-gallery-next]');
  const selector='[data-image-gallery-item],[data-file-preview]';
+ const conversationSelector='[data-task-pane],#task-detail-content,#chat-page-root';
  let controller,opener,group,items=[],index=0,ticket=0,currentKind='',pointerOpened=false,owner=null,opening=0,svgPreview=null;
  function mode(raw,key){const url=new URL(raw,location.href);for(const k of ['view','raw','download','thumbnail'])url.searchParams.delete(k);url.searchParams.set(key,'1');return url.href}
  function original(raw){const url=new URL(raw,location.href);return url.origin===location.origin&&/\/(attachments|files)\//.test(url.pathname)?mode(raw,'download'):raw}
@@ -177,14 +178,13 @@
  }
  async function open(url,trigger,event){
   const request=++opening;
+  const conversation=trigger?.closest(conversationSelector);
   if (!dialog.contains(trigger)) {
-   const root=trigger?.closest('#task-detail-content,#chat-page-root');
-   owner=root?{id:root.id,task:root.dataset.taskId||'',project:root.dataset.projectId||''}:null;
+   owner=conversation?{id:conversation.id,task:conversation.dataset.taskId||'',project:conversation.dataset.projectId||''}:null;
   }
   // Snapshot a list before replacing an in-dialog Files panel.
   group=trigger?.closest('[data-image-gallery-group],[data-files-list],.chat-markdown');
   let candidates=group?Array.from(group.querySelectorAll(selector)):[];
-  const conversation=trigger?.closest('#task-detail-content,#chat-page-root');
   const identity=raw=>{const url=new URL(raw,location.href);for(const key of ['view','raw','download','thumbnail'])url.searchParams.delete(key);return url.href};
   const linkIdentity=link=>identity(link.href||link.dataset.imageUrl||link.dataset.filePreview);
   if(conversation){
@@ -258,7 +258,7 @@
  // Route only generated-file URLs, using the conversation owner rather than
  // the selected workspace. Persisted Markdown and external links are untouched.
  function scopeFileURL(raw,owner){
-  const project=owner?.closest('#task-detail-content,#chat-page-root,#plugin-page-root')?.dataset.projectId;
+  const project=owner?.closest(conversationSelector+',#plugin-page-root')?.dataset.projectId;
   const prefix=project?.match(/^r-[a-f0-9]{16}-/)?.[0];
   if(!prefix)return raw;
   let url;try{url=new URL(raw,location.href)}catch{return raw}

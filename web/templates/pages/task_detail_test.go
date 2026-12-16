@@ -401,7 +401,7 @@ func TestTaskDetailContent_FileChangesRefreshRequiresActiveTab(t *testing.T) {
 	if !strings.Contains(output, "if (!_isChangesTabActive()) return;") {
 		t.Fatal("expected diff viewer refresh to no-op when changes tab is inactive")
 	}
-	if !strings.Contains(output, "if (triggerEl.id === 'changes-content' && !_isChangesTabActive()) {") {
+	if !strings.Contains(output, "if (triggerEl.matches(':is(#changes-content,[id^=changes-content--])') && !_isChangesTabActive()) {") {
 		t.Fatal("expected beforeRequest guard to block hidden-tab refreshChanges requests")
 	}
 }
@@ -422,10 +422,10 @@ func TestTaskDetailContent_FileChangesListenersRebindAndCleanup(t *testing.T) {
 	}
 
 	output := buf.String()
-	if !strings.Contains(output, "if (window._taskDetailFileChangesHandlers) {") {
+	if !strings.Contains(output, "var previous = handlers.get(taskPageRoot);") {
 		t.Fatal("expected previous task-detail file-change handlers to be removed before rebinding")
 	}
-	if !strings.Contains(output, "window._taskDetailFileChangesHandlers = {") {
+	if !strings.Contains(output, "handlers.set(taskPageRoot, {") {
 		t.Fatal("expected task-detail file-change handlers to be stored for future cleanup")
 	}
 	if !strings.Contains(output, "document.body.addEventListener('htmx:beforeCleanupElement', _taskDetailCleanupHandler);") {
@@ -631,7 +631,7 @@ func TestTaskDetailContent_ThreadTabLazyLoadsOnDemand(t *testing.T) {
 	if !strings.Contains(output, "htmx.ajax('GET', '/tasks/' + taskId + '/thread'") {
 		t.Fatal("expected thread loader to fetch /tasks/:id/thread via HTMX")
 	}
-	if !strings.Contains(output, "if (document.getElementById('thread-content')) {") || !strings.Contains(output, "_loadThreadContent(taskId).then(function() {") {
+	if !strings.Contains(output, "if (pageElement('thread-content')) {") || !strings.Contains(output, "_loadThreadContent(taskId).then(function() {") {
 		t.Fatal("expected chat tab switch to trigger thread lazy load")
 	}
 }
@@ -717,7 +717,7 @@ func TestTaskDetailContent_DiffUpdateUsesPreSwapFingerprint(t *testing.T) {
 	}
 	if !strings.Contains(output, "// Restore diff view mode (inline/split) without saving during refresh restore.\n") ||
 		!strings.Contains(output, "if ((viewMode === 'inline' || viewMode === 'split') && typeof switchDiffView === 'function') {") ||
-		!strings.Contains(output, "switchDiffView(viewMode, false)") {
+		!strings.Contains(output, "switchDiffView(viewMode, false, changesContent.querySelector('[data-diff-viewer], #diff-viewer'))") {
 		t.Fatal("expected syntactically valid diff view restoration block")
 	}
 }
@@ -741,7 +741,7 @@ func TestTaskDetailContent_ThreadAutoLoadsWhenChatTabInitiallyActive(t *testing.
 	if !strings.Contains(output, "Thread is loading...") {
 		t.Fatal("expected loading placeholder when chat tab is initially active")
 	}
-	if !strings.Contains(output, "if (document.getElementById('thread-content')) {") {
+	if !strings.Contains(output, "if (pageElement('thread-content')) {") {
 		t.Fatal("expected initial-load handler to detect active chat tab")
 	}
 	if !strings.Contains(output, "_loadThreadContent(taskId).then(function() {") {
@@ -765,13 +765,12 @@ func TestTaskDetailContent_ThreadStartEventsUseFragmentAppendNotFullReload(t *te
 	output := buf.String()
 
 	required := []string{
-		"function _closeTaskThreadEventSourcesForRefresh() {",
+		"function _closeTaskThreadEventSourcesForRefresh(root) {",
 		"function _loadThreadContent(taskId, forceReload) {",
 		"if (!threadContent || !taskId || threadContent.dataset.taskId !== taskId) return Promise.resolve(false);",
 		"if (!forceReload && threadContent.dataset.loaded === 'true') return Promise.resolve(true);",
-		"if (forceReload) _closeTaskThreadEventSourcesForRefresh();",
-		"target: '#thread-content[data-task-id=",
-		"taskId.replace",
+		"if (forceReload) _closeTaskThreadEventSourcesForRefresh(threadContent);",
+		"target: threadContent,",
 		"if (!updated || updated.dataset.taskId !== taskId) return false;",
 		"if (window.htmx && typeof htmx.process === 'function') htmx.process(updated);",
 		"function _refreshActiveThreadContent(taskId, attempt) {",
@@ -876,7 +875,7 @@ func TestTaskDetailContent_LiveConnectedHandler_PreservesPendingAttachmentOnReco
 
 	// The handler must read the session input by the stable element ID so it
 	// can detect a pending upload and bail out before replacing the composer.
-	if !strings.Contains(output, "var sessionInput = document.getElementById('task-thread-form-session-id');") {
+	if !strings.Contains(output, "var sessionInput = pageElement('task-thread-form-session-id');") {
 		t.Fatal("expected _taskDetailLiveConnectedHandler to read attachment session input by ID")
 	}
 	if !strings.Contains(output, "if (sessionInput && sessionInput.value) return;") {
@@ -977,9 +976,9 @@ func TestTaskDetailContent_ThreadTabRestoresPerTaskScrollState(t *testing.T) {
 		"function _restoreThreadScrollOrBottom(taskId, forceBottom) {",
 		"chatMessages.scrollTop = state.userScrolledUp ? (state.scrollTop || 0) : chatMessages.scrollHeight;",
 		"userScrolledUp: userScrolledUp, pinned: !userScrolledUp",
-		"if (document.getElementById('thread-content')) {",
+		"if (pageElement('thread-content')) {",
 		"scrollTop: messages.scrollTop,",
-		"userScrolledUp: tracker ? !!tracker.userScrolledUp : !!window._taskThreadUserScrolledUp",
+		"userScrolledUp: tracker ? !!tracker.userScrolledUp : false",
 		"messages.scrollTop = scrollState.userScrolledUp ? scrollState.scrollTop : messages.scrollHeight;",
 		"_restoreThreadScrollOrBottom(taskId, false);",
 	}
