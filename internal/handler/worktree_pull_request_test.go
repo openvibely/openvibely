@@ -938,6 +938,15 @@ func (s failPRConfirmationStore) Upsert(ctx context.Context, pr *models.TaskPull
 	return s.TaskPullRequestStore.Upsert(ctx, pr)
 }
 
+type manualPRProvider struct {
+	*fakeGitHubService
+	reopen func(*service.GitHubRepoRef, int) (*service.GitHubPullRequest, error)
+}
+
+func (p *manualPRProvider) ReopenPullRequest(_ context.Context, repo *service.GitHubRepoRef, number int) (*service.GitHubPullRequest, error) {
+	return p.reopen(repo, number)
+}
+
 func TestTaskPullRequestManualUpdate(t *testing.T) {
 	h, e, _, db := setupTestHandlerWithStores(t)
 	h.SetTaskPullRequestRepo(db.TaskPullRequests)
@@ -971,7 +980,19 @@ func TestTaskPullRequestManualUpdate(t *testing.T) {
 	calls, creates := 0, 0
 	candidate := strings.Repeat("b", 40)
 	rejectPush := false
-	h.SetGitHubService(&fakeGitHubService{
+	reopens := 0
+	failReopen := true
+	h.SetGitHubService(&manualPRProvider{reopen: func(repo *service.GitHubRepoRef, number int) (*service.GitHubPullRequest, error) {
+		if number != 42 || repo.FullName != "example/repo" || live.State != "closed" || live.Merged {
+			t.Fatal("unexpected reopen")
+		}
+		if failReopen {
+			return nil, fmt.Errorf("reopen denied")
+		}
+		reopens++
+		live.State = "open"
+		return live, nil
+	}, fakeGitHubService: &fakeGitHubService{
 		resolveRepoFn: func(context.Context, string, string) (*service.GitHubRepoRef, error) {
 			return &service.GitHubRepoRef{Owner: "example", Name: "repo", FullName: "example/repo", HTMLURL: project.RepoURL}, nil
 		},
@@ -986,6 +1007,9 @@ func TestTaskPullRequestManualUpdate(t *testing.T) {
 			return live, nil
 		},
 		publishBranchFn: func(_ context.Context, _ *service.GitHubRepoRef, r service.GitHubPublishBranchRequest) (*service.GitHubPublishBranchResult, error) {
+			if live.State != "open" {
+				t.Fatal("published before reopening")
+			}
 			calls++
 			if calls > 1 {
 				if r.ExpectedRemoteHead != remote || r.Branch != task.WorktreeBranch || r.BaseBranch != "main" {
@@ -1004,7 +1028,7 @@ func TestTaskPullRequestManualUpdate(t *testing.T) {
 			}
 			return &service.GitHubPublishBranchResult{HeadSHA: live.HeadSHA}, nil
 		},
-	})
+	}})
 	post := func(form url.Values) string {
 		req := httptest.NewRequest(http.MethodPost, "/tasks/"+task.ID+"/worktree/pull-request", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -1050,11 +1074,13 @@ func TestTaskPullRequestManualUpdate(t *testing.T) {
 	post(form)
 	form.Set("update_head", next)
 	live.State = "closed"
-	post(form)
-	live.State = "open"
+	if msg := post(form); !strings.Contains(msg, "reopen denied") {
+		t.Fatal(msg)
+	}
+	failReopen = false
 	live.HeadSHA = strings.Repeat("c", 40)
 	post(form)
-	if calls != 1 || creates != 1 {
+	if calls != 1 || creates != 1 || reopens != 0 {
 		t.Fatal("stale or closed updates published")
 	}
 	live.HeadSHA = remote
@@ -1064,7 +1090,7 @@ func TestTaskPullRequestManualUpdate(t *testing.T) {
 	}
 	check("")
 	post(form)
-	if calls != 2 || creates != 1 {
+	if calls != 2 || creates != 1 || reopens != 1 {
 		t.Fatalf("published %d, created %d", calls, creates)
 	}
 
@@ -1127,6 +1153,26 @@ func TestTaskPullRequestManualUpdate(t *testing.T) {
 	candidate = strings.Repeat("2", 40)
 	if msg := post(form); !strings.Contains(msg, "updated (#42)") || calls != 6 || creates != 1 {
 		t.Fatalf("retry failed: %q calls=%d creates=%d", msg, calls, creates)
+	}
+	check("")
+
+	live.State = "closed"
+	if err := db.TaskPullRequests.UpdateRemoteState(ctx, task.ID, 42, live.URL, "closed", live.URL); err != nil {
+		t.Fatal(err)
+	}
+	remote = live.HeadSHA
+	candidate = strings.Repeat("3", 40)
+	form.Set("update_head", commit("sixth"))
+	check(form.Get("update_head"))
+	if msg := post(form); !strings.Contains(msg, "updated (#42)") || reopens != 2 || calls != 7 || creates != 1 || readRecord().PRState != "open" {
+		t.Fatalf("known closed PR update failed: %s", msg)
+	}
+	check("")
+	live.State = "closed"
+	live.Merged = true
+	form.Set("update_head", commit("seventh"))
+	if msg := post(form); !strings.Contains(msg, "already been merged") || reopens != 2 || calls != 7 || creates != 1 || readRecord().PRState != "merged" {
+		t.Fatalf("merged PR handling failed: %s", msg)
 	}
 	check("")
 }

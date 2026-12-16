@@ -4491,3 +4491,19 @@ func TestProjectCloneLockCancellationAndIndependentProjects(t *testing.T) {
 		t.Fatal("waiting requests touched the checkout")
 	}
 }
+
+func TestGitHubServiceReopenPullRequest(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]string
+		if r.Method != http.MethodPatch || r.URL.Path != "/repos/acme/widgets/pulls/22" || json.NewDecoder(r.Body).Decode(&payload) != nil || len(payload) != 1 || payload["state"] != "open" {
+			t.Errorf("unexpected request %s %s %+v", r.Method, r.URL, payload)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"number":22,"state":"open","head":{"ref":"task/22","sha":"abc","repo":{"full_name":"acme/widgets"}}}`))
+	}))
+	defer server.Close()
+	pr, err := newPATGitHubService(t, server.URL).ReopenPullRequest(context.Background(), &GitHubRepoRef{Owner: "acme", Name: "widgets"}, 22)
+	if err != nil || pr == nil || pr.Number != 22 || pr.State != "open" || pr.HeadSHA != "abc" || pr.HeadRepoFullName != "acme/widgets" {
+		t.Fatalf("reopen: %+v, %v", pr, err)
+	}
+}

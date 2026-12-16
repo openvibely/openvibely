@@ -23,6 +23,10 @@ type TaskPullRequestGitHubProvider interface {
 	GlobalAPIEndpoint(ctx context.Context) string
 }
 
+type taskPullRequestReopener interface {
+	ReopenPullRequest(context.Context, *GitHubRepoRef, int) (*GitHubPullRequest, error)
+}
+
 type taskPullRequestBodyUpdater interface {
 	UpdatePullRequestBody(ctx context.Context, repo *GitHubRepoRef, number int, body string) error
 }
@@ -57,7 +61,7 @@ type OpenTaskPullRequestOptions struct {
 	// RequireExistingOpenPR limits publication to this PR number.
 	// It must never create or adopt a replacement when the PR was closed.
 	RequireExistingOpenPR int
-	// UpdateLocalHead pins a manual update to the commit shown in the UI.
+	// UpdateLocalHead pins a manual update to the displayed commit and permits reopening the same unmerged PR.
 	UpdateLocalHead string
 }
 
@@ -85,7 +89,7 @@ func IsOpenPullRequestState(state string) bool {
 // PendingTaskPRHead returns the committed snapshot eligible for manual publication.
 // GitHub's tree API can produce a different SHA for the same local commit.
 func PendingTaskPRHead(ctx context.Context, task *models.Task, pr *models.TaskPullRequest) string {
-	if task == nil || pr == nil || pr.PRNumber <= 0 || !IsOpenPullRequestState(pr.PRState) || pr.PublishedHeadSHA == "" || task.Status == models.StatusRunning || task.MergeStatus == models.MergeStatusMerged || task.WorktreePath == "" || task.WorktreeBranch == "" {
+	if task == nil || pr == nil || pr.PRNumber <= 0 || (!IsOpenPullRequestState(pr.PRState) && !strings.EqualFold(pr.PRState, "closed")) || pr.PublishedHeadSHA == "" || task.Status == models.StatusRunning || task.MergeStatus == models.MergeStatusMerged || task.WorktreePath == "" || task.WorktreeBranch == "" {
 		return ""
 	}
 	head, err := worktreeHeadSHA(ctx, task)
@@ -130,6 +134,10 @@ func ValidateTaskPullRequestLiveState(project *models.Project, task *models.Task
 		}
 		return fmt.Errorf("pull request #%d is %s", pr.Number, state)
 	}
+	return validateTaskPRBranch(project, task, repoRef, pr)
+}
+
+func validateTaskPRBranch(project *models.Project, task *models.Task, repoRef *GitHubRepoRef, pr *GitHubPullRequest) error {
 	branch := strings.TrimSpace(task.WorktreeBranch)
 	if branch == "" {
 		return fmt.Errorf("task has no worktree branch")
@@ -438,20 +446,32 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 		expectedRemote = existingPR.PublishedHeadSHA
 	}
 	if opts.RequireExistingOpenPR > 0 {
-		if existingPR == nil || existingPR.PRNumber != opts.RequireExistingOpenPR || !IsOpenPullRequestState(existingPR.PRState) {
+		if existingPR == nil || existingPR.PRNumber != opts.RequireExistingOpenPR || (opts.UpdateLocalHead == "" && !IsOpenPullRequestState(existingPR.PRState)) {
 			return nil, fmt.Errorf("linked pull request #%d is no longer the recorded open pull request", opts.RequireExistingOpenPR)
 		}
 		livePR, err := s.github.GetPullRequest(ctx, repoRef, opts.RequireExistingOpenPR)
 		if err != nil {
 			return nil, fmt.Errorf("checking linked pull request #%d: %w", opts.RequireExistingOpenPR, err)
 		}
-		if err := ValidateTaskPullRequestLiveState(project, task, headRepo, livePR); err != nil {
-			return nil, fmt.Errorf("linked pull request #%d is unavailable: %w", opts.RequireExistingOpenPR, err)
-		}
-		if opts.UpdateLocalHead != "" {
+		if opts.UpdateLocalHead != "" && livePR != nil {
 			if livePR.Number != opts.RequireExistingOpenPR {
 				return nil, fmt.Errorf("unexpected pull request #%d", livePR.Number)
 			}
+			if livePR.Merged || strings.EqualFold(livePR.State, "merged") {
+				if err := s.repo.UpdateRemoteState(ctx, task.ID, livePR.Number, existingPR.PRURL, "merged", existingPR.PRURL); err != nil {
+					return nil, fmt.Errorf("saving merged PR status: %w", err)
+				}
+				return nil, fmt.Errorf("pull request #%d has already been merged", livePR.Number)
+			}
+		}
+		if opts.UpdateLocalHead != "" && livePR != nil && strings.EqualFold(livePR.State, "closed") {
+			if err := validateTaskPRBranch(project, task, headRepo, livePR); err != nil {
+				return nil, err
+			}
+		} else if err := ValidateTaskPullRequestLiveState(project, task, headRepo, livePR); err != nil {
+			return nil, fmt.Errorf("linked pull request #%d is unavailable: %w", opts.RequireExistingOpenPR, err)
+		}
+		if opts.UpdateLocalHead != "" {
 			// A previous update may have reached GitHub before the final local save.
 			// Only accept the exact commit recorded before that branch update.
 			if existingPR.PendingHeadSHA != "" && existingPR.PendingLocalHeadSHA != "" && strings.EqualFold(livePR.HeadSHA, existingPR.PendingHeadSHA) {
@@ -507,6 +527,23 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	if opts.UpdateLocalHead != "" && localHead != opts.UpdateLocalHead {
 		return nil, fmt.Errorf("task branch changed before publication")
 	}
+	if opts.UpdateLocalHead != "" && strings.EqualFold(validatedExistingPR.State, "closed") {
+		reopener, ok := s.github.(taskPullRequestReopener)
+		if !ok {
+			return nil, fmt.Errorf("GitHub integration cannot reopen pull requests")
+		}
+		reopened, err := reopener.ReopenPullRequest(ctx, repoRef, opts.RequireExistingOpenPR)
+		if err != nil {
+			return nil, fmt.Errorf("reopening pull request #%d: %w", opts.RequireExistingOpenPR, err)
+		}
+		if reopened == nil || reopened.Number != opts.RequireExistingOpenPR || reopened.Merged {
+			return nil, fmt.Errorf("could not confirm reopened pull request #%d", opts.RequireExistingOpenPR)
+		}
+		if err := ValidateTaskPullRequestCurrentPublication(project, task, headRepo, reopened, expectedRemote); err != nil {
+			return nil, fmt.Errorf("checking reopened pull request: %w", err)
+		}
+		validatedExistingPR = reopened
+	}
 	request := GitHubPublishBranchRequest{
 		ExpectedRemoteHead:   expectedRemote,
 		RepoPath:             project.RepoPath,
@@ -550,7 +587,7 @@ func (s *TaskPullRequestService) openForTask(ctx context.Context, project *model
 	if publishResult != nil && publishResult.CreatedCommit {
 		s.recordPublishedCommitStat(ctx, task, publishResult, createReq.Base, commitMessage)
 	}
-	if existingPR != nil && IsOpenPullRequestState(existingPR.PRState) {
+	if existingPR != nil && (validatedExistingPR != nil || IsOpenPullRequestState(existingPR.PRState)) {
 		livePR := validatedExistingPR
 		if livePR != nil {
 			// The caller already verified the PR before publication.

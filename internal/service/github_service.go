@@ -1850,6 +1850,14 @@ func gitHubTreeModeFromFileInfo(info os.FileInfo) string {
 }
 
 func (s *GitHubService) GetPullRequest(ctx context.Context, repo *GitHubRepoRef, number int) (*GitHubPullRequest, error) {
+	return s.requestPullRequest(ctx, repo, number, http.MethodGet, nil)
+}
+
+func (s *GitHubService) ReopenPullRequest(ctx context.Context, repo *GitHubRepoRef, number int) (*GitHubPullRequest, error) {
+	return s.requestPullRequest(ctx, repo, number, http.MethodPatch, map[string]string{"state": "open"})
+}
+
+func (s *GitHubService) requestPullRequest(ctx context.Context, repo *GitHubRepoRef, number int, method string, payload any) (*GitHubPullRequest, error) {
 	if repo == nil {
 		return nil, fmt.Errorf("repository reference is required")
 	}
@@ -1862,11 +1870,10 @@ func (s *GitHubService) GetPullRequest(ctx context.Context, repo *GitHubRepoRef,
 		return nil, err
 	}
 	endpoint := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", githubAPIBaseURLForRepo(repo, s.apiBaseURL), url.PathEscape(repo.Owner), url.PathEscape(repo.Name), number)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	req, err := s.newGitHubJSONRequest(ctx, method, endpoint, token, payload)
 	if err != nil {
 		return nil, err
 	}
-	s.applyGitHubHeaders(req, token)
 
 	var pr struct {
 		Number int    `json:"number"`
