@@ -347,6 +347,24 @@
         spark.style.top = Math.max(bounds.top, Math.min(bounds.bottom-24, left < bounds.left || range ? rect.top-25 : rect.top)) + 'px';
         if (!spark.isConnected) document.body.append(spark);
     }
+    function listItemAt(list, y) {
+        // Find the first row ending at or below the pointer, including gutter hits.
+        const rows = list.children;
+        let lo = 0, hi = rows.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (rows[mid].getBoundingClientRect().bottom < y) lo = mid + 1;
+            else hi = mid;
+        }
+        const upper = rows[lo - 1], lower = rows[lo];
+        if (!lower) return list;
+        const top = lower.getBoundingClientRect().top;
+        if (y >= top) return lower;
+        if (!upper) return list;
+        // Keep the last adjacent bullet throughout the gap, in either direction.
+        if (hovered?.node === upper || hovered?.node === lower) return hovered.node;
+        return y - upper.getBoundingClientRect().bottom <= top - y ? upper : lower;
+    }
     function hitTest() {
         frame = 0;
         const {target, clientX, clientY} = pointer;
@@ -363,11 +381,7 @@
             el = document.elementFromPoint(x,clientY);
             if (!log.contains(el)) return close();
         }
-        let node = el.closest('li') || el.closest(blockSelector);
-        if (node?.matches('ol,ul')) {
-            const at = document.elementFromPoint(node.getBoundingClientRect().right - 12,clientY);
-            if (node.contains(at)) node = at.closest('li') || node;
-        }
+        const node = el.matches('ol,ul') ? listItemAt(el, clientY) : el.closest('li') || el.closest(blockSelector);
         if (node) reveal(node); else close();
     }
     document.addEventListener('pointermove', e => {

@@ -110,6 +110,28 @@ func TestTaskChecklistBrowser(t *testing.T) {
  const log=$('#task-thread-messages');
  await wait(()=>!log.hasAttribute('data-transcript-hydrating') && $('.chat-markdown p').getBoundingClientRect().height,'rendered paragraph');
  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+ {
+   const list=$('.chat-markdown ol'), [upper, lower]=list.children;
+   lower.style.marginTop='20px';
+   const a=upper.getBoundingClientRect(), b=lower.getBoundingClientRect();
+   const mid=(a.bottom+b.top)/2;
+   const hover=async(target,y)=>{
+     target.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:a.left+10,clientY:y}));
+     await new Promise(requestAnimationFrame);
+     return $('.ov-spark')?.style.top;
+   };
+   const top=await hover(upper,a.top+4);
+   check(top && await hover(list,b.top-2)===top,'moving down across gap must keep upper bullet');
+   const bottom=await hover(lower,b.top+4);
+   check(bottom && bottom!==top && await hover(list,a.bottom+2)===bottom,'moving up across gap must keep lower bullet');
+   check(await hover(list,mid)===bottom,'midpoint must preserve previous bullet');
+   document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
+   check(await hover(list,mid)===top,'direct midpoint entry must choose upper bullet');
+   document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
+   check(await hover(list,b.top-2)===bottom,'direct gap entry must choose nearest bullet');
+   document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
+   lower.style.marginTop='';
+ }
  const p=$('.chat-markdown p'),rect=p.getBoundingClientRect();
  log.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,clientX:rect.left-48,clientY:rect.top+6}));
  await wait(()=>$('.ov-spark'),'gutter hover '+document.elementFromPoint(rect.left+150,rect.top+6)?.tagName);
