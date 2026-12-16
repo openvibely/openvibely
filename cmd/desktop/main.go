@@ -221,6 +221,7 @@ func launchNativeWindow(baseURL string, onShutdown func(), coordinator *update.C
 	// still use the shared backend; live updates use a ticketed loopback WebSocket.
 	proxy := desktopAssetProxy(backendURL)
 	build := buildinfo.Current(buildinfo.ArtifactDesktop)
+	installWritingToolsHook()
 	app := application.New(application.Options{
 		Assets:      application.AssetOptions{Handler: proxy},
 		Name:        "OpenVibely",
