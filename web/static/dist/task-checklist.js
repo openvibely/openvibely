@@ -332,19 +332,24 @@
         const form = hovered.host.nextElementSibling;
         if (event.detail.elt === form && moving(form)) close();
     });
+    function passageBlock(el) {
+        return el.closest('li') || el.closest(blockSelector);
+    }
     function reveal(node, range, selectedText) {
         const root = node?.closest('#task-thread-view');
         const host = root?.querySelector('ov-task-checklist');
         if (!host || !node.closest('.chat-bubble-assistant-msg .chat-markdown')) return close();
         if (hovered?.node === node && !range && !hovered.range) return;
         if (moving(host.nextElementSibling)) return close();
-        const rect = (range || node).getBoundingClientRect();
+        // Use the hover gutter even when the selection starts mid-line or inside bold text.
+        const block = node.getBoundingClientRect();
+        const rect = range ? range.getBoundingClientRect() : block;
         const bounds = root.querySelector('#task-thread-messages').getBoundingClientRect();
         if (rect.bottom < bounds.top || rect.top > bounds.bottom) return close();
         hovered = {node, range, selectedText, host};
-        const left = rect.left - (node.matches('li') ? 54 : 34);
+        const left = block.left - (node.matches('li') ? 54 : 34);
         spark.style.left = Math.max(bounds.left, left) + 'px';
-        spark.style.top = Math.max(bounds.top, Math.min(bounds.bottom-24, left < bounds.left || range ? rect.top-25 : rect.top)) + 'px';
+        spark.style.top = Math.max(bounds.top, Math.min(bounds.bottom-24, !range && left < bounds.left ? rect.top-25 : rect.top)) + 'px';
         if (!spark.isConnected) document.body.append(spark);
     }
     function listItemAt(list, y) {
@@ -381,7 +386,7 @@
             el = document.elementFromPoint(x,clientY);
             if (!log.contains(el)) return close();
         }
-        const node = el.matches('ol,ul') ? listItemAt(el, clientY) : el.closest('li') || el.closest(blockSelector);
+        const node = el.matches('ol,ul') ? listItemAt(el, clientY) : passageBlock(el);
         if (node) reveal(node); else close();
     }
     document.addEventListener('pointermove', e => {
@@ -403,7 +408,7 @@
         // Selection preserves rendered line breaks. The cloned Range only tracks the highlight.
         const selectedText = sel.toString().trim();
         if (!selectedText) return false;
-        reveal(start,range,selectedText);
+        reveal(passageBlock(start) || start,range,selectedText);
         return !!hovered;
     }
     document.addEventListener('pointerup', e => {
