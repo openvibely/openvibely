@@ -23,7 +23,11 @@ func TestBrowserFunctional_TaskServerSwitchSingleSend(t *testing.T) {
 				t.Fatal(err)
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script>
+				if r.URL.Path == "/task-checklist.js" {
+					http.ServeFile(w, r, "../../assets/task-checklist.js")
+					return
+				}
+				fmt.Fprint(w, `<!doctype html><body data-test-result="pending"><script src="/task-checklist.js"></script><script>
 sessionStorage.clear();let calls=[];
 window.fetch=async(url,options)=>{
  calls.push(url);
@@ -55,6 +59,13 @@ setTimeout(async()=>{try{
  const saved=JSON.parse(sessionStorage.getItem('ov.task-handoff.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'));if(saved.destination!=='cloud'||saved.message!=='Keep my prompt')throw Error('retry state not saved');
  const mini=%t,accepted=%t;
  const payload=mini?{mini:'popup',unsentDraft:window.saveChatPendingAttachmentState(form)}:{};
+ const list={revision:1,mutation:'initial',items:[{id:'login',title:'Login',content:'Fix login',note:'Mobile',file_group:'files',attachments:['login.png']}]};
+ const target='r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+ window.ovTaskChecklist.receive(root.dataset.taskId,list);
+ form.previousElementSibling.querySelector('.ov-list-toggle').click();
+ payload.message=input.value;payload.parameters={};
+ window.ovTaskChecklist.capture(form,payload);
+ window.ovTaskChecklist.started(payload);
  const messages=document.getElementById('messages');messages.scrollTop=200;
  let navigations=0;
  window.openVibelyNavigate=url=>{
@@ -70,10 +81,20 @@ setTimeout(async()=>{try{
   document.body.dispatchEvent(new CustomEvent('htmx:afterRequest',{detail:{xhr:{getResponseHeader:key=>key==='X-Task-Location'?url:null}}}));
   messages.scrollTop=0;document.body.dispatchEvent(new CustomEvent('htmx:afterSwap'));
   if(messages.scrollTop!==200)throw Error('scroll lost');
-  document.body.dataset.testResult='pass';return Promise.resolve();
+  return Promise.resolve();
  };
  form.dispatchEvent(new CustomEvent('htmx:afterRequest',{bubbles:true,detail:{elt:form,successful:true,xhr:{_chatSubmittedPayload:payload,status:200,responseText:'',getResponseHeader:key=>key==='X-Task-Handoff-URL'?'/tasks/r-bbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?tab=chat':key==='X-Task-Handoff-Accepted'?String(accepted):key==='X-Task-Handoff-Draft-Session'&&mini?'unsent-session':key==='X-Task-Handoff-Session'?'new-session':key==='X-Task-Handoff-Project'?'new-project':null}}}));
  if(navigations!==1)throw Error('duplicate navigation');
+ const dest=document.createElement('ov-task-checklist');dest.dataset.task=target;
+ form.before(dest);
+ const recover=!mini&&!accepted;
+ if(dest.attachmentPending!==recover)throw Error('wrong waiting state for checklist recovery');
+ window.ovTaskChecklist.receive(target,list);
+ const retry={message:'Keep my prompt',parameters:{}};
+ window.ovTaskChecklist.capture(form,retry);
+ if(dest.attachmentPending||!!retry.checklist!==recover)throw Error('wrong destination checklist selection');
+ if(recover && (retry.parameters.checklist_group!=='files'||retry.message!=='> Quoted context\n> Fix login\n> Mobile\n\nKeep my prompt'))throw Error('lost checklist context on retry');
+ document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack}},100);
 </script>`, mini, accepted)
 			}))

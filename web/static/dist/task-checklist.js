@@ -154,10 +154,11 @@
         if (c) state(c.task).sending = c.version;
     }
     function complete(payload, success, request) {
+        const url = !success && request?.getResponseHeader?.('X-Task-Handoff-URL');
+        const moved = url && decodeURIComponent(url.split('/tasks/')[1].split('?')[0]);
         if (!success && payload?.moveQuote) {
-            const moved = request?.getResponseHeader('X-Task-Handoff-URL');
             const draft = payload.moveQuote;
-            const task = moved ? decodeURIComponent(moved.split('/tasks/')[1].split('?')[0]) : draft.task;
+            const task = moved || draft.task;
             const sessionID = moved ? request.getResponseHeader('X-Task-Handoff-Session') : draft.sessionID;
             if (sessionID || !draft.sessionID) {
                 state(task).failedQuote = {...draft, task, sessionID,
@@ -171,9 +172,14 @@
         if (!c) return;
         const s = state(c.task);
         if (s.sending === c.version) delete s.sending;
-        if (success && s.version === c.version && s.selected === c.item) {
-            selectItem(s, '');
+        if (s.version !== c.version || s.selected !== c.item) return;
+        if (moved) {
+            // The task moved but the message was rejected. Restore only the ID
+            // alongside the recovered draft, using the destination's own files.
+            const target = state(moved);
+            if (!target.ready || target.view.items.some(item => item.id === c.item)) selectItem(target, c.item);
         }
+        if (success || moved) selectItem(s, '');
     }
     window.ovTaskChecklist = {receive, capture, started, complete};
     const css = document.createElement('style');
@@ -225,7 +231,9 @@
             const selection = selected && items.find(item => item.id === selected);
             this.selectedFileCount = fileCount(selection);
             const group = selection?.file_group;
-            const pending = !!group && !s.base.items.some(item => item.id === selected && item.file_group === group);
+            // A handoff may restore selection before the first socket snapshot.
+            const pending = (!!selected && !selection && !s.ready) ||
+                (!!group && !s.base.items.some(item => item.id === selected && item.file_group === group));
             if (pending !== this.attachmentPending) {
                 this.attachmentPending = pending;
                 this.nextElementSibling?._refreshComposerSend?.();
