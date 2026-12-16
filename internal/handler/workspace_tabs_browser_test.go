@@ -335,7 +335,7 @@ const workspaceTabsRealBrowserScript = `
  const main=document.getElementById('main-content');const rect=main.getBoundingClientRect();
  if(!openVibelyTaskTabs.drop(refs[0],rect.x+40,rect.y+40,null))throw Error('open task');
  await wait(()=>form(0),'first actual pane');
- if(!openVibelyTaskTabs.drop(refs[1],rect.x+40,rect.y+40,refs[0]))throw Error('pair tasks');
+ if(!openVibelyTaskTabs.drop(refs[1],rect.right-40,rect.y+40,refs[0]))throw Error('pair tasks');
  await wait(()=>form(1),'second actual pane');
  await wait(async()=>Number(await (await fetch('/test/streams')).text())===2,'two actual execution subscriptions');
  await wait(async()=>Number(await (await fetch('/test/notifications-count')).text())===2,'two task-owned notification subscriptions');

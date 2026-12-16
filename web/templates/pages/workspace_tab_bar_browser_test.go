@@ -57,6 +57,10 @@ func TestBrowserFunctional_WorkspaceTabComputerPermission(t *testing.T) {
 	runWorkspaceTabBar(t, "computer-permission")
 }
 
+func TestBrowserFunctional_WorkspaceTabDropLeft(t *testing.T) {
+	runWorkspaceTabBar(t, "drop-left")
+}
+
 func TestBrowserFunctional_WorkspaceTabBar(t *testing.T) { runWorkspaceTabBar(t, "") }
 
 func TestBrowserFunctional_WorkspaceTabWebLaunch(t *testing.T) {
@@ -645,6 +649,11 @@ window.tabVisible=id=>{
 		drag := func(source, target string, cancel ...bool) {
 			t.Helper()
 			from, to := point(source), point(target)
+			if target == "#main-content" && deletedSide != "drop-left" {
+				if err := json.Unmarshal([]byte(b.evaluate(`String(document.querySelector('#main-content').getBoundingClientRect().right-60)`)), &to.X); err != nil {
+					t.Fatal(err)
+				}
+			}
 			beforeSelection := b.evaluate(`window.openVibelyTaskTabs.snapshot().selected`)
 			beforeConversation := b.evaluate(`JSON.stringify(window.openVibelyTaskTabs.currentConversation())`)
 			floating := b.evaluate(`String(!!document.querySelector(`+fmt.Sprintf("%q", source)+`)?.dataset.workspaceTab && !!window.openVibelyTaskTabs.task(document.querySelector(`+fmt.Sprintf("%q", source)+`).dataset.workspaceTab))`) == "true"
@@ -680,6 +689,13 @@ window.tabVisible=id=>{
 				if got := b.evaluate(`JSON.stringify(window.openVibelyTaskTabs.currentConversation())`); got != beforeConversation {
 					t.Fatalf("drag replaced destination: %s -> %s", beforeConversation, got)
 				}
+				b.waitFor("right half highlighted", `String(!!document.querySelector('[data-task-split-preview=right]'))`, "true")
+				b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": point(target).X, "y": to.Y, "buttons": 1}, nil)
+				b.waitFor("crossing center highlights only the left half", `String((()=>{
+ const preview=document.querySelector('[data-task-split-preview=left]')?.getBoundingClientRect();
+ const area=document.querySelector('[data-task-pane-slot]:not([hidden]) [id^=task-workspaces]').getBoundingClientRect();
+ return preview && Math.abs(preview.left-area.left)<1 && Math.abs(preview.width-area.width/2)<1;
+})())`, "true")
 				// Returning to the strip resumes horizontal dragging, then leaving
 				// again must recreate the preview without selecting the source.
 				b.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseMoved", "x": from.X, "y": from.Y, "buttons": 1}, nil)
@@ -1050,6 +1066,19 @@ openVibelyLive.computer=(project,task,...args)=>{
 		drag(`[data-task-list-row=left]`, `#main-content`)
 		b.waitFor("drop on board explicitly opens a task tab", `String(document.querySelectorAll('[data-workspace-tab]').length===1 && !!document.querySelector('[data-task-pane][data-task-id=left]'))`, "true")
 		b.waitFor("single task controller ready", `String(!!window.taskWorkspaceFor(document.querySelector('[data-task-pane]')))`, "true")
+		if deletedSide == "drop-left" {
+			drag(`[data-task-list-row=right]`, `#main-content`)
+			b.waitFor("sidebar drop opens on the left", `String([...document.querySelectorAll('[data-task-pane-slot]')].map(el=>el.dataset.taskPaneSlot).join(',')==='right,left' && openVibelyTaskTabs.snapshot().tabs.some(t=>t.kind==='split' && t.focused_task_id==='right' && t.tasks[0].task_id==='right'))`, "true")
+			require.Eventually(t, func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return strings.Contains(saved, `"split"`) && strings.Index(saved, `"task_id":"right"`) < strings.Index(saved, `"task_id":"left"`)
+			}, 5*time.Second, 20*time.Millisecond, "left drop order saved")
+			b.evaluate(`window.beforeDropReload=true;'ready'`)
+			b.reload()
+			b.waitFor("left drop order restored", `String(!window.beforeDropReload && [...document.querySelectorAll('[data-task-pane-slot]')].map(el=>el.dataset.taskPaneSlot).join(',')==='right,left')`, "true")
+			return
+		}
 		if strings.HasPrefix(deletedSide, "return-") {
 			drag(`[data-task-list-row=right]`, `#desktop-project-tabs`)
 			b.waitFor("right loaded", `String(!!document.querySelector('[data-task-pane][data-task-id=right]'))`, "true")
@@ -1601,7 +1630,7 @@ lastVisited(movedInput);'previous task'`)
 		}
 		return
 	}
-	if deletedSide != "" && deletedSide != "split-sidebar" && !strings.HasPrefix(deletedSide, "return-") && deletedSide != "tasks-link" && deletedSide != "computer-permission" && deletedSide != "explorer" && deletedSide != "settings" {
+	if deletedSide != "" && deletedSide != "drop-left" && deletedSide != "split-sidebar" && !strings.HasPrefix(deletedSide, "return-") && deletedSide != "tasks-link" && deletedSide != "computer-permission" && deletedSide != "explorer" && deletedSide != "settings" {
 		if deletedSide == "hidden" {
 			deletedSide = "left"
 		}
