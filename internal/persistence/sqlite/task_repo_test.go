@@ -5292,3 +5292,29 @@ func TestDeleteBlockedChildrenStopsAtProtectedTasks(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskRepo_CreateSkipsUnsupportedModels(t *testing.T) {
+	db := testutil.NewTestDB(t)
+	ctx := context.Background()
+	repo := NewTaskRepo(db, nil)
+	check := func(title, setup, want string) {
+		t.Helper()
+		if _, err := db.Exec(setup); err != nil {
+			t.Fatal(err)
+		}
+		task := &models.Task{ProjectID: "default", Title: title, Category: models.CategoryBacklog, Status: models.StatusPending}
+		if err := repo.Create(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+		stored, err := repo.GetByID(ctx, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := stored.ModelChoice(); got != want {
+			t.Errorf("%s: got %q, want %q", title, got, want)
+		}
+	}
+	check("unsupported only", `DELETE FROM agent_configs; INSERT INTO agent_configs(id,name,provider,model) VALUES ('old','A','openai','retired-model')`, models.TaskModelDefault)
+	check("supported fallback", `INSERT INTO agent_configs(id,name,provider,model) VALUES ('ok','B','test','ok')`, "ok")
+	check("stale project default", `UPDATE projects SET default_agent_config_id='old' WHERE id='default'`, "ok")
+}
