@@ -228,6 +228,10 @@ func (h *Handler) readTaskChanges(ctx context.Context, scope string, sorts taskS
 		// Equal display names can still represent different inspector selections.
 		if t.AgentID != nil {
 			v.ModelID = *t.AgentID
+		} else if t.ModelSelection == models.TaskModelDefault && t.SwarmRole == "" {
+			v.ModelID = models.TaskModelDefault
+		}
+		if v.ModelID != "" {
 			v.ModelEffort, v.ModelTier = t.BoardModelEffort, t.BoardModelTier
 		}
 		if t.AgentDefinitionID != nil {

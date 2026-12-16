@@ -634,7 +634,7 @@ var ErrTaskModelConflict = errors.New("task model settings changed since the fai
 
 // TaskModelSaver atomically saves task model settings and local user preferences.
 type TaskModelSaver interface {
-	SaveTaskModel(ctx context.Context, taskID string, agent *models.LLMConfig, effort, tier string, updateAgent bool, prefs map[string]string, previous *models.TaskModelSnapshot) error
+	SaveTaskModel(ctx context.Context, taskID string, agent *models.LLMConfig, effort, tier, choice string, prefs map[string]string, previous *models.TaskModelSnapshot) error
 }
 
 // TaskStore persists tasks and their lifecycle state.

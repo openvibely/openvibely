@@ -56,6 +56,9 @@ var actTaskProperty = defineAction("task.property", ownTaskRef[taskPropertyArgs]
 			if err != nil {
 				return nil, statusErr(http.StatusBadRequest, err.Error())
 			}
+			if task.SwarmRole == "" {
+				break
+			}
 			value = model.ID
 		}
 		if value != "" {

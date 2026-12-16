@@ -195,10 +195,29 @@ const (
 	TaskOriginSystemAgent = "system_agent"
 )
 
+const (
+	TaskModelDefault  = "default"
+	TaskModelAuto     = "auto"
+	TaskModelExplicit = "explicit"
+)
+
+// ModelChoice returns the picker value, retaining the distinction between
+// automatic routing and following the project/provider default.
+func (t Task) ModelChoice() string {
+	if t.AgentID != nil && *t.AgentID != "" {
+		return *t.AgentID
+	}
+	if t.ModelSelection == TaskModelAuto {
+		return TaskModelAuto
+	}
+	return TaskModelDefault
+}
+
 // BoardPromptPreviewCodePoints bounds prompts sent to board subscribers.
 const BoardPromptPreviewCodePoints = 300
 
 type Task struct {
+	ModelSelection string `json:"model_selection,omitempty"`
 	// BoardRevision orders board reads at the owning server. Carried by remote store RPC only.
 	BoardExecutionID         string       `json:"-"`
 	BoardRevision            uint64       `json:"-"`

@@ -3161,26 +3161,10 @@ func (h *Handler) selectExplicitAgent(ctx context.Context, agentID string, hasIm
 
 // autoSelectAgent automatically selects an agent based on message complexity and vision requirements.
 func (h *Handler) autoSelectAgent(ctx context.Context, message string, hasImages bool) (*models.LLMConfig, error) {
-	agents, err := h.listAutoSelectionOptions(ctx, hasImages)
+	selectedID, err := service.AutoModelID(ctx, h.llmConfigRepo, message, hasImages)
 	if err != nil {
-		return nil, fmt.Errorf("failed to list agents for auto-selection: %w", err)
+		return nil, err
 	}
-	if len(agents) == 0 {
-		return nil, fmt.Errorf("no agents configured - please add at least one agent/model in settings")
-	}
-	agents = service.SupportedSelectionConfigs(agents)
-	if len(agents) == 0 {
-		return nil, fmt.Errorf("no supported models configured; select a supported model in Models")
-	}
-
-	selectedID := agents[0].ID
-	complexity := service.AnalyzeComplexity(message)
-	if result := service.SelectLLMWithVision(complexity, agents, hasImages); result != nil && result.LLMConfig != nil {
-		selectedID = result.LLMConfig.ID
-	} else if hasImages {
-		applog.Infof("[handler] autoSelectAgent has images but no vision-capable agents, falling back to first available")
-	}
-
 	agent, err := h.llmConfigRepo.GetByID(ctx, selectedID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to hydrate selected agent %s: %w", selectedID, err)
@@ -3189,13 +3173,6 @@ func (h *Handler) autoSelectAgent(ctx context.Context, message string, hasImages
 		return nil, fmt.Errorf("selected agent %s not found", selectedID)
 	}
 	return agent, nil
-}
-
-func (h *Handler) listAutoSelectionOptions(ctx context.Context, hasImages bool) ([]models.LLMConfig, error) {
-	if hasImages {
-		return h.llmConfigRepo.ListVisionSelectionOptions(ctx)
-	}
-	return h.llmConfigRepo.ListChatSelectionOptions(ctx)
 }
 
 // resolveWorkDir retrieves the repository path for a project to use as the

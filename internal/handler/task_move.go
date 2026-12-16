@@ -307,6 +307,7 @@ func (h *Handler) exportTaskMove(ctx context.Context, task *models.Task, id, rep
 	// Remote model IDs, command-line sessions and installation identities are
 	// not portable. The destination chooses its own configured default model.
 	s.Task.AgentID = nil
+	s.Task.ModelSelection = models.TaskModelDefault
 	s.Task.AgentDefinitionID = nil
 	project, err := h.projectRepo.GetByID(ctx, task.ProjectID)
 	if err != nil {
