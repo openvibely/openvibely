@@ -76,7 +76,7 @@ func TestTaskChecklistBrowser(t *testing.T) {
 				http.Error(w, "transfer failed", http.StatusConflict)
 				return
 			}
-			if strings.HasSuffix(r.FormValue("message"), "\n\nsend after dismissal") && r.FormValue("attachment_session_id") == "dismissed-upload" && r.FormValue("draft_attachment_session_id") == "separate-main" {
+			if strings.HasSuffix(r.FormValue("message"), "\n\nExplain this in plain language. Do not make changes.\nsend after dismissal") && r.FormValue("attachment_session_id") == "dismissed-upload" && r.FormValue("draft_attachment_session_id") == "separate-main" {
 				fmt.Fprint(w, "<div id='sent-dismissed'>Accepted</div>")
 				return
 			}
@@ -250,8 +250,27 @@ func TestTaskChecklistBrowser(t *testing.T) {
  const submitQuote=form._submitQuotedMessage;
  let quoted;
  form._submitQuotedMessage=(payload,captured)=>{quoted=payload.message;captured();return true};
+ const choose=label=>{ $('.ov-mini [aria-label="Choose action"]').click(); [...document.querySelectorAll('.ov-mini .ov-menu button')].find(b=>b.textContent===label).click() };
+ const openBlock=async()=>{
+   firstLine.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
+   await wait(()=>$('.ov-spark'),'block hover');$('.ov-spark').click();
+ };
+ await openBlock();choose('Explain');
+ $('.ov-mini [aria-label="Send message"]').click();
+ check(!$('.ov-mini') && quoted.endsWith('\n\nExplain this in plain language. Do not make changes.'),'empty Explain via Send');
+ const explanation=quoted;quoted='';
+ await openBlock();
+ check($('.ov-mini .join button').textContent==='Explain','forgot split action');
+ const instruction=$('.ov-mini textarea');
+ instruction.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',shiftKey:true,bubbles:true}));
+ check(!quoted && instruction.isConnected,'Shift+Enter submitted');
+ instruction.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+ check(quoted===explanation && !instruction.isConnected,'empty Explain via Enter');
+ await openBlock();choose('Plan');$('.ov-mini textarea').value='check mobile';
+ $('.ov-mini [aria-label="Send message"]').click();
+ check(quoted.endsWith('\n\nPlan the implementation. Wait for approval before making changes.\ncheck mobile'),'lost optional instruction');
  const sendQuote=()=>{
-   $('.ov-spark').click();$('.ov-mini textarea').value='compare';
+   $('.ov-spark').click();choose('Custom');$('.ov-mini textarea').value='compare';
    $('.ov-mini [aria-label="Send message"]').click();
  };
  firstLine.dispatchEvent(new PointerEvent('pointermove',{bubbles:true}));
@@ -264,7 +283,7 @@ func TestTaskChecklistBrowser(t *testing.T) {
  selectLines();sendQuote();
  check(/^> Quoted context\n> Old value: 10\n> New value: 20\n(> \n)?> End\n\ncompare$/.test(quoted),'partial quote '+quoted);
  form._submitQuotedMessage=submitQuote;
- selectLines();$('.ov-spark').click();$('.ov-mini .join button').click();
+ selectLines();$('.ov-spark').click();choose('Add to checklist');$('.ov-mini [aria-label="Send message"]').click();
  await wait(()=>!s.busy && s.base.items.length===1,'save multiline selection');
  check(/^Old value: 10\nNew value: 20\n\n?End$/.test(s.base.items[0].content),'saved breaks');
  fixture.remove();$('.ov-list-row .btn').click();await wait(()=>!s.busy && !host.firstChild,'cleanup multiline');
@@ -275,8 +294,7 @@ func TestTaskChecklistBrowser(t *testing.T) {
  form.dataset.destinationModelsPending='true';
  $('.ov-spark').click();
  const miniSend=$('.ov-mini [aria-label="Send message"]'), action=$('.ov-mini .join button'), draft=$('.ov-mini textarea');
- check(miniSend.disabled && !action.disabled,'initial model loading lock');
- const choose=label=>{ $('.ov-mini [aria-label="Choose action"]').click(); [...document.querySelectorAll('.ov-mini .ov-menu button')].find(b=>b.textContent===label).click() };
+ check(!miniSend.disabled && !action.disabled,'saving checklist should not wait for model loading');
  // Each note fits as browser JSON but exceeds the server limit after Go escaping.
  const beforeOversize=requests;
  for(const note of ['<div>&</div>'.repeat(18000),'a'+'\u2028\u2029'.repeat(45000)+'b']){
