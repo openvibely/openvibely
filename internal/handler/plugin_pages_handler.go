@@ -761,6 +761,9 @@ func (h *Handler) PluginChatSend(c echo.Context) error {
 		var queued *pageChatQueued
 		if errors.As(err, &queued) {
 			q := queued.Input
+			if acknowledgeLiveQueue(c, q.TaskID, h.broadcaster != nil) {
+				return c.NoContent(http.StatusNoContent)
+			}
 			return render(c, http.StatusOK, components.ChatQueuedInputRowOOBForTask(q.ID, q.Content, pluginQueuedSteerURL(r.Instance.ID, r.Instance.ProjectID, q), q.AttachmentSessionID != "", q.TaskID, q.RunExecutionID, q.AuthorName))
 		}
 		if pluginChatStatus(err) == http.StatusConflict {

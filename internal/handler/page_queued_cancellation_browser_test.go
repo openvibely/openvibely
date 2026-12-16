@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openvibely/openvibely/internal/events"
 	"github.com/openvibely/openvibely/web/static"
 	"github.com/stretchr/testify/require"
 )
@@ -22,6 +23,8 @@ func TestPageQueuedMessageLiveCancellationBrowser(t *testing.T) {
 		t.Skip("Chrome not installed")
 	}
 	env := setupPluginPages(t)
+	env.h.broadcaster = events.NewBroadcaster()
+	env.e.GET("/events/ws", env.h.LiveWebSocket, env.h.AuthMiddleware())
 	sendPageTest(t, env, env.inA, "active")
 	first := env.starts[0]
 	runner := `<script>(async function(){
@@ -30,38 +33,40 @@ func TestPageQueuedMessageLiveCancellationBrowser(t *testing.T) {
  if(document.readyState==='loading')await new Promise(r=>document.addEventListener('DOMContentLoaded',r,{once:true}));
  document.querySelector('[data-page-chat-toggle]').click();
  const form=document.getElementById('task-thread-form');
- let queuedEvent;
- document.body.addEventListener('htmx:beforeOnLoad',function beforeResponse(e){
-  const template=document.createElement('template');template.innerHTML=e.detail.xhr.responseText;
-  const incoming=template.content.querySelector('.queued-input-row');if(!incoming)return;
-  document.body.removeEventListener('htmx:beforeOnLoad',beforeResponse);
-  queuedEvent={type:'task_thread_input_queued',task_id:incoming.dataset.taskId,pending_input_id:incoming.dataset.threadInputId,message:'queued follow-up'};
-  window.dispatchEvent(new CustomEvent('sse-task-event',{detail:queuedEvent}));
-  window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{...queuedEvent,type:'task_thread_input_edited',message:'edited before response'}}));
- });
- await htmx.ajax('POST',form.getAttribute('hx-post'),{target:'#task-thread-messages',swap:'beforeend',values:{message:'queued follow-up'}});
- await wait(()=>document.querySelector('.queued-input-row'),'queued row missing');
- const row=document.querySelector('.queued-input-row');const id=row.dataset.threadInputId;const task=document.getElementById('task-thread-view').dataset.taskId;
- if(!queuedEvent || document.querySelectorAll('.queued-input-row').length!==1 || !row.textContent.includes('edited before response'))throw Error('Delayed HTTP response duplicated or replaced the edited queue row');
- window.dispatchEvent(new CustomEvent('sse-task-event',{detail:queuedEvent}));
- if(document.querySelectorAll('.queued-input-row').length!==1)throw Error('Duplicate live queue row');
- const cancelled=await fetch('/thread-inputs/'+id+'/cancel',{method:'POST'});
- if(!cancelled.ok)throw Error('Cancellation request failed: '+cancelled.status);
- window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_thread_input_cancelled',task_id:task,pending_input_id:id}}));
- // The shared listener must remove the row immediately, without polling.
-
- if(document.getElementById('thread-input-'+id))throw Error('Cancelled queued row still visible; data-task-id='+JSON.stringify(row.dataset.taskId));
- await htmx.ajax('POST',form.getAttribute('hx-post'),{target:'#task-thread-messages',swap:'beforeend',values:{message:'HTTP first'}});
- const next=document.querySelector('.queued-input-row');
- if(!next || !next.textContent.includes('HTTP first'))throw Error('HTTP queue row missing');
- window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{...queuedEvent,pending_input_id:next.dataset.threadInputId,message:'HTTP first'}}));
- if(document.querySelectorAll('.queued-input-row').length!==1)throw Error('Late WebSocket event duplicated queue row');
+ await wait(()=>window._sidebarSSE?.taskQueue,'live queue subscription missing');
+ const input=document.getElementById('task-message-input');
+ let response;
+ form.addEventListener('htmx:afterRequest',e=>{if(e.detail.elt===form)response=e.detail.xhr;});
+ input.value='queued follow-up';input.dispatchEvent(new Event('input',{bubbles:true}));
+ form.requestSubmit();
+ await wait(()=>document.querySelector('.queued-input-row'),'live queue row missing');
+ if(response)throw Error('Send returned before cancellation');
+ const row=document.querySelector('.queued-input-row');
+ if(!row.textContent.includes('queued follow-up'))throw Error('Wrong live message');
+ const cancelled=await fetch('/thread-inputs/'+row.dataset.threadInputId+'/cancel',{method:'POST'});
+ if(!cancelled.ok)throw Error('Cancellation failed '+cancelled.status);
+ await wait(()=>!document.querySelector('.queued-input-row'),'live cancellation missing');
+ await fetch('/release',{method:'POST'});
+ await wait(()=>response,'missing acknowledgment');
+ if(response.status!==204||response.responseText||response.getResponseHeader('X-OpenVibely-Queued')!=='1')throw Error('Expected empty queue acknowledgment');
+ if(input.value)throw Error('Accepted message left in composer');
+ if(document.querySelector('.queued-input-row'))throw Error('Delayed acknowledgment restored cancelled message');
  await fetch('/browser-result',{method:'POST',body:'pass'});
  }catch(e){await fetch('/browser-result',{method:'POST',body:String(e.stack||e)});}
 })();</script>`
+	release := make(chan struct{})
 	result := make(chan string, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if static.ServeAsset(w, r) {
+			return
+		}
+		if r.URL.Path == "/events/ws" {
+			env.e.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path == "/release" {
+			close(release)
+			w.WriteHeader(204)
 			return
 		}
 		if r.URL.Path == "/browser-result" {
@@ -81,6 +86,18 @@ func TestPageQueuedMessageLiveCancellationBrowser(t *testing.T) {
 		}
 		rec := httptest.NewRecorder()
 		env.e.ServeHTTP(rec, r)
+		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/chat") {
+			if r.Header.Get("X-OpenVibely-Live-Queue") != first.TaskID {
+				t.Errorf("missing queue opt-in: %v", r.Header)
+			}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+				return
+			case <-time.After(10 * time.Second):
+				t.Error("send not released")
+			}
+		}
 		for key, values := range rec.Header() {
 			for _, value := range values {
 				w.Header().Add(key, value)
