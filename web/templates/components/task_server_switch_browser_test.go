@@ -238,7 +238,21 @@ func TestBrowserFunctional_TaskServerMoveOtherWindow(t *testing.T) {
  emit();await Promise.resolve();
  if(warnings.length!==1)throw Error('missing navigation failure warning');
  window.openVibelyNavigate=navigate;
- emit();emit();
+ let pending='/tasks/another';
+ window.openVibelyNavigationSelectionURL=()=>pending;
+ const settle=async()=>{
+  pending=null;document.dispatchEvent(new Event('openvibely-navigation-selection'));
+  await new Promise(resolve=>setTimeout(resolve,10));
+ };
+ // History can change just before the outgoing composer is removed.
+ emit();const swapped=settle();composer.remove();await swapped;
+ if(navigations)throw Error('move displaced a successful navigation');
+ document.body.append(composer);
+ pending='/tasks/another';emit();emit();
+ if(navigations)throw Error('move interrupted pending navigation');
+ pending='/tasks/newer';document.dispatchEvent(new Event('openvibely-navigation-selection'));
+ if(navigations)throw Error('move interrupted newer navigation');
+ await settle();
  if(navigations!==1)throw Error('expected one navigation, got '+navigations);
  document.body.dataset.testResult='pass';
 }catch(e){document.body.dataset.testResult='fail';document.body.dataset.testError=e.stack;}})();
