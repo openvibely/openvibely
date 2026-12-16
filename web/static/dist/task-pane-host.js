@@ -30,7 +30,46 @@
             let disposed = false, focusedTaskID = null, selection = null, viewStates = {};
             host.setAttribute('data-task-pane-group', '');
             host._taskPaneSelectionManaged = true;
-            host.style.cssText += ';position:relative;display:flex;height:100%;min-width:0;gap:12px';
+            host.style.cssText += ';position:relative;display:flex;height:100%;min-width:0';
+            const splitSizes = new WeakMap();
+            const divider = document.createElement('div');
+            divider.dataset.taskSplitDivider = '';
+            divider.tabIndex = 0;
+            divider.setAttribute('role', 'separator');
+            divider.setAttribute('aria-label', 'Resize conversations');
+            divider.setAttribute('aria-orientation', 'vertical');
+            divider.setAttribute('aria-valuemin', '25');
+            divider.setAttribute('aria-valuemax', '75');
+            function resizeSplit(percent) {
+                const left = divider.previousElementSibling, right = divider.nextElementSibling;
+                const share = Math.max(25, Math.min(75, percent));
+                splitSizes.set(left, {partner: right.dataset.taskPaneSlot, share});
+                left.style.flexGrow = share;
+                right.style.flexGrow = 100 - share;
+                divider.setAttribute('aria-valuenow', String(Math.round(share)));
+            }
+            divider.addEventListener('pointerdown', event => {
+                if (event.button !== 0 || !event.isPrimary) return;
+                event.preventDefault();
+                divider.setPointerCapture(event.pointerId);
+                divider.dataset.resizing = 'true';
+            });
+            divider.addEventListener('pointermove', event => {
+                if (!divider.hasPointerCapture(event.pointerId)) return;
+                const left = divider.previousElementSibling.getBoundingClientRect();
+                const right = divider.nextElementSibling.getBoundingClientRect();
+                resizeSplit(100 * (event.clientX - left.left - divider.offsetWidth / 2) / (left.width + right.width));
+            });
+            divider.addEventListener('lostpointercapture', () => delete divider.dataset.resizing);
+            divider.addEventListener('dblclick', () => resizeSplit(50));
+            divider.addEventListener('keydown', event => {
+                if (event.altKey || event.ctrlKey || event.metaKey) return;
+                const share = Number(divider.getAttribute('aria-valuenow'));
+                const next = {ArrowLeft: share - 5, ArrowRight: share + 5, Home: 25, End: 75, Enter: 50}[event.key];
+                if (typeof next !== 'number') return;
+                event.preventDefault();
+                resizeSplit(next);
+            });
             function onFocus(event) {
                 const root = event.detail?.root;
                 const pane = panes.get(root?.dataset.taskId);
@@ -189,6 +228,7 @@
                 document.removeEventListener('htmx:beforeCleanupElement', onCleanup);
                 for (const pane of panes.values()) cleanup(pane);
                 panes.clear();
+                divider.remove();
                 host.querySelector(':scope > [data-task-group-toggle]')?.remove();
             }
             function onCleanup(event) {
@@ -260,6 +300,16 @@
                         setPaneHidden(pane, false);
                         host.append(pane.element);
                         startNotifications(pane);
+                    }
+                    if (tab.tasks.length === 2) {
+                        const right = panes.get(tab.tasks[1].task_id).element;
+                        host.insertBefore(divider, right);
+                        // Flex weights divide only the space remaining beside Details.
+                        const saved = splitSizes.get(divider.previousElementSibling);
+                        resizeSplit(saved?.partner === right.dataset.taskPaneSlot ? saved.share : 50);
+                    } else {
+                        divider.remove();
+                        panes.get(tab.tasks[0].task_id).element.style.flexGrow = '1';
                     }
                     host.dataset.paneCount = String(tab.tasks.length);
                     window.openVibelyTaskWorkspaces.layoutChanged(host);

@@ -29,7 +29,7 @@
         return state;
     }
     function slotsFor(group) {
-        return Array.from(group.children).filter(slot => !slot.matches('[data-task-group-toggle]') && !slot.hidden);
+        return Array.from(group.children).filter(slot => !slot.matches('[data-task-group-toggle],[data-task-split-divider]') && !slot.hidden);
     }
     function selectedRoot(group) {
         if (focused && views.has(focused) && visible(focused) && focused.closest('[data-task-pane-group]') === group) return focused;
