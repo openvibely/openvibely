@@ -158,7 +158,7 @@ templ changesSplitActionScript() {
     const target=data.linked_pr;
     if(linked&&target){
      linkedTarget=target;
-     if(target.repository&&!Array.from(repo.options).some(option=>option.value===target.repository)){
+     if(!settingsLoading&&target.repository&&!Array.from(repo.options).some(option=>option.value===target.repository)){
       repo.add(new Option(target.repository.replace(/^https:\/\//,''),target.repository));
      }
      if(Number.isSafeInteger(target.number)&&target.number>0&&/^https?:\/\//i.test(target.url)){
