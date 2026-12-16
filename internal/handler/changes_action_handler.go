@@ -29,10 +29,16 @@ type changesRepositoryChoice struct {
 	Upstream      bool   `json:"upstream"`
 	DefaultBranch string `json:"default_branch"`
 }
+type changesLinkedPR struct {
+	Number     int    `json:"number"`
+	URL        string `json:"url"`
+	Repository string `json:"repository"`
+	Branch     string `json:"branch"`
+}
 type changesActionOptions struct {
 	UpdatePR      int                       `json:"update_pr,omitempty"`
 	UpdateHead    string                    `json:"update_head,omitempty"`
-	LinkedPR      *changesActionPreferences `json:"linked_pr,omitempty"`
+	LinkedPR      *changesLinkedPR          `json:"linked_pr,omitempty"`
 	Preferences   changesActionPreferences  `json:"preferences"`
 	Repositories  []changesRepositoryChoice `json:"repositories"`
 	LocalBranches []string                  `json:"local_branches"`
@@ -185,7 +191,10 @@ func (h *Handler) changesActionSettings(ctx context.Context, taskID string) (cha
 				result.UpdatePR = record.PRNumber
 				result.UpdateHead = head
 			}
-			result.LinkedPR = &changesActionPreferences{Repository: target.HTMLURL, Branch: record.BaseBranch}
+			result.LinkedPR = &changesLinkedPR{
+				Number: record.PRNumber, URL: record.PRURL,
+				Repository: target.HTMLURL, Branch: record.BaseBranch,
+			}
 		}
 	}
 	if githubErr != nil {

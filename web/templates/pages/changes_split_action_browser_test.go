@@ -527,18 +527,38 @@ func TestBrowserFunctional_ChangesSplitActionLiveCreation(t *testing.T) {
 	runComposerFocusCDP(t, chrome, server.URL+"/", "changes-live-create", func(b *composerFocusCDP) {
 		b.waitFor("create ready", `String(document.querySelector('[data-changes-primary]:enabled')?.textContent==='Create PR')`, "true")
 		b.evaluate(`const originalFetch=window.fetch;
-			window.fetch=(url,opts)=>{
+			window.fetch=async (url,opts)=>{
 				const target=new URL(url,location.href);
 				if(target.searchParams.has('linked_action'))target.searchParams.set('pr_state','open');
-				return originalFetch(target,opts);
+				const response=await originalFetch(target,opts);
+				if(window.replacement && target.pathname.endsWith('/action-settings') && !opts?.method){
+					const data=await response.json();
+					data.linked_pr={number:43,url:'https://github.com/upstream/repo/pull/43',repository:'https://github.com/upstream/repo',branch:'release'};
+					if(window.unpublished)Object.assign(data,{update_pr:43,update_head:'def'});
+					return Response.json(data);
+				}
+				return response;
 			};
+			document.addEventListener('htmx:afterRequest',e=>{if(e.detail.requestConfig.path.includes('/pull-request'))window.sent=e.detail.requestConfig.parameters});
 			window.viewer=document.querySelector('#diff-viewer');
 			window.notifyCreation=()=>window.dispatchEvent(new CustomEvent('sse-task-event',{detail:{type:'task_board_updated',task_id:'layer-task',pull_request_changed:true}}));
 			notifyCreation();'ok'`)
 		b.waitFor("linked toolbar without diff replacement", `String(viewer && viewer.isConnected && document.querySelector('[data-composer-action="false"] [data-linked-pr-action][aria-disabled="false"]')?.textContent==='View PR #42' && !document.querySelector('[data-changes-pr-transport]'))`, "true")
+		checkReplacement := func() {
+			t.Helper()
+			b.evaluate(`window.replacement=true;notifyCreation();'ok'`)
+			b.waitFor("replacement number, URL and destination", `String(Array.from(document.querySelectorAll('[data-linked-pr-action],[data-update-view]')).filter(a=>a.textContent==='View PR #43'&&a.href==='https://github.com/upstream/repo/pull/43').length===2 && document.querySelector('[data-changes-branch]').value==='release' && document.querySelector('[data-update-pr-transport]').dataset.updatePrTransport==='43')`, "true")
+			b.evaluate(`window.unpublished=true;notifyCreation();'ok'`)
+			b.waitFor("update offered for replacement", `String(document.querySelector('[data-changes-primary]:enabled')?.getAttribute('aria-label')==='Update PR (Publish changes to PR #43)')`, "true")
+			b.evaluate(`window.sent=null;document.querySelector('[data-changes-primary]').click();'ok'`)
+			b.waitFor("update submitted for replacement", `String(window.sent?.update_pr==='43'&&window.sent?.update_head==='def')`, "true")
+			b.evaluate(`window.replacement=false;window.unpublished=false;'ok'`)
+		}
+		checkReplacement()
 		b.evaluate(`htmx.ajax('GET','/tasks/layer-task/changes?composer_action=1',{target:'#changes-content',swap:'innerHTML'});'ok'`)
 		b.waitFor("composer create ready", `String(document.querySelector('[data-composer-action="true"] [data-changes-primary]:enabled')?.textContent==='Create PR')`, "true")
 		b.evaluate(`notifyCreation();'ok'`)
 		b.waitFor("composer sees new PR", `String(document.querySelector('[data-composer-action="true"] [data-linked-pr-action][aria-disabled="false"]')?.textContent==='View PR #42' && !document.querySelector('[data-changes-pr-transport]'))`, "true")
+		checkReplacement()
 	})
 }

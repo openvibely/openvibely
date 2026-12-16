@@ -1016,7 +1016,7 @@ func TestTaskPullRequestManualUpdate(t *testing.T) {
 	check := func(want string) {
 		t.Helper()
 		o, err := h.changesActionSettings(ctx, task.ID)
-		if err != nil || o.UpdateHead != want || (want != "" && o.UpdatePR != 42) {
+		if err != nil || o.LinkedPR == nil || o.LinkedPR.Number != 42 || o.LinkedPR.URL != live.URL || o.UpdateHead != want || (want != "" && o.UpdatePR != 42) {
 			t.Fatalf("want pending head %q, got %+v err=%v", want, o, err)
 		}
 	}

@@ -155,11 +155,24 @@ templ changesSplitActionScript() {
    function applyPR(data,version){
     if(version<appliedPRVersion)return;
     appliedPRVersion=version;
+    const target=data.linked_pr;
+    if(linked&&target){
+     linkedTarget=target;
+     if(target.repository&&!Array.from(repo.options).some(option=>option.value===target.repository)){
+      repo.add(new Option(target.repository.replace(/^https:\/\//,''),target.repository));
+     }
+     if(Number.isSafeInteger(target.number)&&target.number>0&&/^https?:\/\//i.test(target.url)){
+      for(const link of [linkedAction,updateView]){
+       link.href=target.url;
+       link.textContent='View PR #'+target.number;
+      }
+      updateTransport.dataset.updatePrTransport=String(target.number);
+     }
+    }
     updateHead=updateTransport&&String(data.update_pr)===updateTransport.dataset.updatePrTransport?data.update_head||'':'';
    }
-   // Recheck only publication eligibility so live updates preserve the selected merge mode.
+   // Refresh the link and publication eligibility without changing the selected merge mode.
    state.refreshPR=()=>{
-    if(linked&&root.dataset.taskMerged==='true')return;
     clearTimeout(prTimer);
     prTimer=setTimeout(async()=>{
      if(!root.isConnected)return;
@@ -267,7 +280,7 @@ templ changesSplitActionScript() {
     else render();
    });
    async function load(){if(linked)clearTimeout(prTimer);const version=++prVersion;settingsLoading=true;setGroupDisabled(true);retry.hidden=true;primary.disabled=true;primary.setAttribute('aria-disabled','true');primary.setAttribute('aria-busy','true');try{
-    const data=await request(endpoint+'action-settings');if(!root.isConnected)return;prefs=data.preferences;choices=data.repositories||[];linkedTarget=data.linked_pr||null;githubError=data.github_error||'';
+    const data=await request(endpoint+'action-settings');if(!root.isConnected)return;prefs=data.preferences;choices=data.repositories||[];githubError=data.github_error||'';
     if(linked)prefs.mode='pr';
     applyPR(data,version);
     if(linkedTarget&&!choices.some(c=>c.url===linkedTarget.repository))choices.push({url:linkedTarget.repository,name:linkedTarget.repository.replace(/^https:\/\//,''),default_branch:linkedTarget.branch});
