@@ -98,12 +98,12 @@ func TestStandaloneFollowupHistoricalReviewerPolicy(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, models.RequiredReviewerIdentity(strict))
 	execution := &models.Execution{TaskID: task.ID, AgentConfigID: model.ID, IsFollowup: true}
-	require.ErrorIs(t, tc.stores.ThreadInputs.ClaimQueuedForTaskExecutionWithModel(strict, input.ID, execution, nil, &model), authz.ErrDenied)
+	require.ErrorIs(t, tc.stores.ThreadInputs.ClaimQueuedForTaskExecutionWithModel(strict, input.ID, execution, task.AgentID, &model), authz.ErrDenied)
 	h.SetAuthMode(auth.AuthModeDisabled)
 	compatible, err := h.followupUserContext(ctx, "")
 	require.NoError(t, err)
 	require.False(t, models.RequiredReviewerIdentity(compatible))
-	require.NoError(t, tc.stores.ThreadInputs.ClaimQueuedForTaskExecutionWithModel(compatible, input.ID, execution, nil, &model))
+	require.NoError(t, tc.stores.ThreadInputs.ClaimQueuedForTaskExecutionWithModel(compatible, input.ID, execution, task.AgentID, &model))
 	params := streamingResponseParams{TaskID: task.ID, ProjectID: task.ProjectID, ExecID: execution.ID, IsTaskFollowup: true}
 	require.NoError(t, h.requireFollowupAccess(compatible, params))
 	h.SetAuthMode(auth.AuthModeLocal)

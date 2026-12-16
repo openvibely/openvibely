@@ -408,7 +408,7 @@ func TestTaskDraftLiveCatalogRetainsExplicitModelInChrome(t *testing.T) {
 }
 
 func TestTaskDraftLiveCatalogRetainsFollowUpModelInChrome(t *testing.T) {
-	for _, scenario := range []string{"same parent", "different parent", "editor only"} {
+	for _, scenario := range []string{"same parent", "different parent", "editor only", "during refresh"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, e, repo, work, _, personal := providerTaskDraftFixture(t)
 			ctx := t.Context()
@@ -441,6 +441,22 @@ func TestTaskDraftLiveCatalogRetainsFollowUpModelInChrome(t *testing.T) {
  child.value=savedID; override.value='saved'; form.requestSubmit();
  panel.querySelector('[data-chain-card] [data-chain-open]').click();
  child.value=work; override.value='editing';
+ if ('`+scenario+`'==='during refresh') {
+   // Hold the initial lookup until discovery removes a previously visible child.
+   const watch=window.watchTaskCatalog;
+   window.watchTaskCatalog=async request=>{
+     window.watchTaskCatalog=watch;
+     const snapshot=watch(request);
+     await new Promise(done=>document.addEventListener('openvibely:task-catalog',function changed({detail}){
+       if (!detail.html?.includes('replacement')) return;
+       document.removeEventListener('openvibely:task-catalog',changed);
+       done();
+     }));
+     return snapshot;
+   };
+   p.form.dispatchEvent(new Event('composer-destination-catalog-updated'));
+   assert(p.disabled,'destination did not refresh');
+ }
  assert((await fetch('/test/discovery',{method:'POST'})).ok,'discovery failed');
  await wait(()=>![...child.options].some(o=>o.value===work && !o.hidden));
  const data=new FormData(p.form);
