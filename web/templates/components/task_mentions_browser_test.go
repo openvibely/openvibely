@@ -1,0 +1,87 @@
+package components
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/openvibely/openvibely/internal/models"
+	"github.com/openvibely/openvibely/web/static"
+	templateui "github.com/openvibely/openvibely/web/templates"
+	"github.com/stretchr/testify/require"
+)
+
+func TestBrowserFunctional_TaskMentions(t *testing.T) {
+	chrome := testChromePath(t)
+	var page bytes.Buffer
+	ctx := context.Background()
+	page.WriteString(`<!doctype html><html><head><link rel="stylesheet" href="/static/app.css"><link rel="stylesheet" href="/static/app-utilities.css"><style>textarea[data-mention-source]{display:none!important}form{width:500px;margin-top:220px}</style><script src="/static/vendor/htmx.min.js"></script><script src="/static/task-mentions.js"></script></head><body data-test-result="pending"><div id="chat-page-root"><div id="messages"></div>`)
+	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "chat-form", InputID: "message-input", ProjectID: "p", PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
+	page.WriteString(`</div><div id="task-thread-view">`)
+	require.NoError(t, ChatInputForm(ChatInputFormConfig{FormID: "task-thread-form", InputID: "task-message-input", ProjectID: "p", TaskID: "other", PostEndpoint: "/send", TargetID: "messages"}).Render(ctx, &page))
+	page.WriteString(`</div>`)
+	require.NoError(t, templateui.TaskMentionPicker().Render(ctx, &page))
+	page.WriteString(`<div id="browser-result">pending</div><script>
+ window.openVibelyNavigate = url => window.visited=url;
+ window.addEventListener('load',async()=>{
+ const $=s=>document.querySelector(s), input=$('#message-input'), thread=$('#task-message-input'), dialog=$('#task-mention-dialog');
+ const key=(el,key)=>el.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+ const set=(el,text)=>{el.focus();el.value=text;el.dispatchEvent(new InputEvent('input',{data:text.slice(-1),bubbles:true}))};
+ const check=(value,msg)=>{if(!value)throw Error(msg)};
+ async function wait(fn){for(let i=0;i<200;i++){if(fn())return;await new Promise(r=>setTimeout(r,15))}throw Error('timeout '+fn)}
+ try {
+ set(input,'a@');check(!dialog.open,'email opened picker');
+ for(let i=0;i<2;i++) {
+   set(input,'@');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+   const search=$('#task-mention-search');set(search,'Tab');key(search,'Enter');
+   await wait(()=>!dialog.open);check(input.value==='[Tab expansion](ov://task/t2)','stale search result '+input.value);
+ }
+ set(input,'Review @');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+ const form=input.form;check(dialog.offsetWidth===form.offsetWidth,'wrong width');form.style.width='330px';window.dispatchEvent(new Event('resize'));
+ await wait(()=>dialog.offsetWidth===330);check(dialog.getBoundingClientRect().bottom<=form.getBoundingClientRect().top,'popup below '+dialog.getBoundingClientRect().bottom+' form '+form.getBoundingClientRect().top+' '+dialog.style.cssText);
+ key(document.activeElement,'ArrowDown');key(document.activeElement,'Tab');
+ await wait(()=>input.mentionEditor);const first='Review [Tab expansion](ov://task/t2)';check(input.value===first,input.value);
+ const selection=getSelection(),range=document.createRange();range.selectNodeContents(input.mentionEditor);selection.removeAllRanges();selection.addRange(range);
+ const data=new DataTransfer();input.mentionEditor.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:data}));
+ thread.focus();thread.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
+ check(thread.value===first && thread.mentionEditor,'clipboard lost mention');
+ key(thread.mentionEditor,'Backspace');check(thread.value==='Review ' && !thread.mentionEditor,'deletion failed');
+ set(thread,first);check(thread.mentionEditor.textContent==='Review @Tab expansion','draft restore');
+ set(input,first+' and @');await wait(()=>dialog.open && dialog.querySelector('[data-selector-active]'));
+ dialog.querySelector('[data-searchable-selector-id="t1"]').click();await wait(()=>input.value.includes('ov://task/t1'));
+ key(input.mentionEditor,'Enter');await wait(()=>$('#messages')?.querySelectorAll('[data-task-mention]').length===2);
+ check(!input.value&&!input.mentionEditor,'accepted draft retained');check(!$('#messages').textContent.includes('ov://'),'raw reference shown');
+ $('#messages [data-task-mention]').click();check(window.visited==='/tasks/t2?project_id=p','badge navigation');
+ $('#browser-result').textContent='PASS';document.body.dataset.testResult='pass';
+ }catch(error){document.body.dataset.testError=error.message+' '+input.value+' active='+document.activeElement.id;document.body.dataset.testResult='fail';$('#browser-result').textContent='FAIL:'+error.message}
+ });</script></body></html>`)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if static.ServeAsset(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		switch r.URL.Path {
+		case "/":
+			_, _ = w.Write(page.Bytes())
+		case "/breadcrumb-selectors/tasks":
+			if r.FormValue("project_id") != "p" {
+				http.Error(w, "missing scope", 400)
+				return
+			}
+			items := []models.BreadcrumbSelectorItem{{ID: "t1", Name: "One"}, {ID: "t2", Name: "Tab expansion"}}
+			if r.FormValue("search") == "Tab" {
+				items = items[1:]
+			}
+			_ = BreadcrumbSelectorResults("Task", "", items, false, false, "p").Render(ctx, w)
+		case "/send":
+			_ = ChatBubble("User", r.FormValue("message")).Render(ctx, w)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	runHeadlessChromeFixture(t, chrome, server.URL+"/", "task mentions", 8000, 25*time.Second)
+}

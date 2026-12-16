@@ -23,6 +23,7 @@ import (
 	"github.com/openvibely/openvibely/internal/persistence"
 	"github.com/openvibely/openvibely/internal/service"
 	"github.com/openvibely/openvibely/internal/service/authz"
+	"github.com/openvibely/openvibely/internal/taskmention"
 	"github.com/openvibely/openvibely/internal/update"
 	"github.com/openvibely/openvibely/internal/util"
 	"github.com/openvibely/openvibely/pkg/attachmentcontext"
@@ -730,7 +731,7 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 		}
 		pendingSteering.inputs = append(pendingSteering.inputs, batch.inputs...)
 		attemptSteering.inputs = append(attemptSteering.inputs, batch.inputs...)
-		return service.FormatQueuedSteeringText(batch.inputs), nil
+		return taskmention.Prompt(service.FormatQueuedSteeringText(batch.inputs)), nil
 	}
 	localSteeringCallback := func(callbackCtx context.Context) (llmcontracts.LocalSteeringInput, error) {
 		if steeringCallbackParams == nil {
@@ -747,7 +748,7 @@ func (h *Handler) processStreamingResponse(params streamingResponseParams) {
 			if input.AttachmentSessionID != "" {
 				_, attachments, _ = h.previewSteeringAttachments(input.AttachmentSessionID, params.ExecID, params.Agent.Provider)
 			}
-			messages = append(messages, llmcontracts.LocalSteeringMessage{Text: input.Content, Attachments: attachments})
+			messages = append(messages, llmcontracts.LocalSteeringMessage{Text: taskmention.Prompt(input.Content), Attachments: attachments})
 		}
 		steeringCallbackParams.ImageAttachments = steeringCallbackParams.ImageAttachments[:attachmentStart]
 		pendingSteering.inputs = append(pendingSteering.inputs, batch.inputs...)
@@ -861,8 +862,8 @@ modelLoop:
 		// Steering is owned by the active agentic turn. Active model
 		// sampling and its completed tools finish before pending input is drained.
 		result, err = h.llmSvc.CallAgentDirectStreamingDetailed(
-			requestCtx, params.Message, requestImageAttachments, params.Agent,
-			params.ExecID, params.ChatHistory, params.SystemContext,
+			requestCtx, taskmention.Prompt(params.Message), requestImageAttachments, params.Agent,
+			params.ExecID, historyForModel(params.ChatHistory), params.SystemContext,
 			params.WorkDir, agentDef, params.IsTaskFollowup,
 		)
 		firstModelCall = false
@@ -1453,7 +1454,7 @@ func (h *Handler) publishTaskInputQueued(input models.ThreadInput) {
 		}
 		h.broadcaster.Publish(events.TaskEvent{
 			Type:           events.TaskThreadInputQueued,
-			AuthorName: author,
+			AuthorName:     author,
 			ProjectID:      input.ProjectID,
 			TaskID:         input.TaskID,
 			ExecID:         input.RunExecutionID,
