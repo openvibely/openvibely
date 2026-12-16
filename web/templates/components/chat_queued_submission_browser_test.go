@@ -24,7 +24,9 @@ func TestBrowserFunctional_ChatQueuedSubmissionSnapshots(t *testing.T) {
 		steer     bool
 		recovery  bool
 		checklist bool
+		upload    bool
 	}{
+		{name: "checklist blocked fallback", taskID: "task", steer: true, checklist: true, upload: true},
 		{name: "checklist steering", taskID: "task", steer: true, checklist: true},
 		{name: "chat sends"}, {name: "chat steering", steer: true}, {name: "task steering", taskID: "task", steer: true},
 		{name: "task steering settings recovery", taskID: "task", steer: true, recovery: true},
@@ -119,6 +121,21 @@ func TestBrowserFunctional_ChatQueuedSubmissionSnapshots(t *testing.T) {
   choices[0].click();
   send('first',true);
   await until(async()=>((await(await fetch('/records')).json())||[]).length===1);
+  if(`+fmt.Sprint(tc.upload)+`){
+   form._renderConversationUpload({files:[new File(['draft'],'next.txt')],attachments:[],projectID:'project'});
+   await fetch('/release');await until(()=>completed.length===1);
+   // Let the deferred fallback attempt run while the next upload is pending.
+   await wait();
+   assert(message.value==='first'&&choices[0].getAttribute('aria-pressed')==='true','blocked fallback lost draft or selection');
+   form._renderConversationUpload({files:[],attachments:[{filename:'next.txt',size:5}],sessionID:'next',projectID:'project'});
+   send('first');await until(()=>completed.length===2);
+   const records=await(await fetch('/records')).json();
+   assert(records.length===2&&records[1].path==='/send'&&records[1].checklist_group==='desktop'&&records[1].message==='> Quoted context\n> Login\n\nfirst','retry missing checklist context: '+JSON.stringify(records));
+   assert(choices[0].getAttribute('aria-pressed')==='false','retry did not clear selection');
+   send('later steering',true);await until(()=>completed.length===4);
+   assert(completed[3].fallback===true,'later steering did not resume');
+   document.body.dataset.testResult='pass';return;
+  }
   send('first',true);
   choices[1].click();send('first',true);send('first',true);
   await fetch('/release');await until(()=>completed.length>=4);

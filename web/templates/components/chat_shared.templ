@@ -2710,7 +2710,10 @@ templ ChatInputForm(config ChatInputFormConfig) {
 							};
 							if (checklistUploadPending()) form._refreshComposerSend();
 							function submitComposer(endpoint, intent, payload) {
-								if (!endpoint || destinationBlocked() || checklistUploadPending(payload)) return;
+								if (!endpoint || destinationBlocked() || checklistUploadPending(payload)) {
+									if (payload?.fallbackFromSteer) form._chatSubmissionFailed(payload);
+									return;
+								}
 								var submittedMessage = payload && typeof payload.message === 'string' ? payload.message : composerMessage();
 								if (submittedMessage.trim() === '') return;
 								if (intent === 'steer' && typeof htmx !== 'undefined') {
@@ -2796,7 +2799,7 @@ templ ChatInputForm(config ChatInputFormConfig) {
                                 submitComposer(normalPostEndpoint, 'normal', snapshot);
                                 return true;
                             };
-                            // A picker failure can end a fallback before HTMX creates a request,
+                            // A blocked fallback can end before HTMX creates a request,
 							// so no afterRequest event will release the steering queue.
 							form._chatSubmissionFailed = function(payload) {
                                 window.ovTaskChecklist?.complete(payload, false);
