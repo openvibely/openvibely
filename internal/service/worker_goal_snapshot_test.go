@@ -29,7 +29,7 @@ func TestRecoveredGoalExecutionKeepsCreatorAndDeniesRestartAfterReplacement(t *t
 	input := models.ThreadInput{Scope: models.ThreadInputScopeTask, ProjectID: task.ProjectID, TaskID: task.ID, AgentConfigID: model.ID, Content: "Continue", Source: models.TaskOriginSystemAgent, OriginAgent: models.AgentSystemKindGoal, GoalID: goal.GoalID}
 	require.NoError(t, env.ThreadInputs.CreateQueued(userCtx, &input))
 	execution := models.Execution{TaskID: task.ID, AgentConfigID: model.ID, PromptSent: input.Content, IsFollowup: true}
-	require.NoError(t, env.ThreadInputs.ClaimQueuedForTaskExecutionWithModel(ctx, input.ID, &execution, nil, &model))
+	require.NoError(t, env.ThreadInputs.ClaimQueuedForTaskExecutionWithModel(ctx, input.ID, &execution, task.AgentID, &model))
 	require.NoError(t, env.RunIdentities.BindTask(owner, task.ID))
 	worker := NewWorkerService(nil, 1, env.Projects)
 	worker.SetRunAuthorization(env.RunIdentities, env.Organizations, env.ProjectAccess, false)

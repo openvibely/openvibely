@@ -571,7 +571,7 @@ func TestChatContent_ClearsWebSendSuppressionOnRequestCompletion(t *testing.T) {
 	if strings.Contains(branch, "closest('#chat-form')") {
 		t.Fatal("chat request lifecycle handlers must ignore nested HTMX controls such as Stop")
 	}
-	if !strings.Contains(branch, "triggerEl && triggerEl.id === 'chat-form'") {
+	if !strings.Contains(branch, "event.detail.elt?.id === 'chat-form' && event.detail.xhr?._chatSubmittedIntent !== 'steer'") {
 		t.Fatal("chat request lifecycle handlers must only treat form-initiated HTMX requests as sends")
 	}
 }
