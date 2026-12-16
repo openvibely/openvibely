@@ -56,6 +56,7 @@ templ TaskServerSwitch(taskID, projectID string) {
     if(!window._taskMoveLocationBound){
      window._taskMoveLocationBound=true;
      const preserveDraft=(root,target)=>{
+      window.ovTaskChecklist?.clearMovedSelection?.(root.dataset.taskId);
       const form=root.closest('form');
       window._taskThreadDrafts=window._taskThreadDrafts||{};
       window._taskThreadDrafts['task-thread-draft-'+target]=form?.querySelector('textarea[name="message"]')?.value||'';
@@ -117,6 +118,8 @@ templ TaskServerSwitch(taskID, projectID string) {
       if(!/^(?:r-[a-f0-9]{16}-)?[a-f0-9]{32}$/.test(target)||localID(target)!==localID(root.dataset.taskId))return;
       const lookup=target===root.dataset.taskId;
       if(lookup&&!allowLookup)return;
+      // A confirmed move retires the selection even if another navigation wins.
+      if(!lookup)window.ovTaskChecklist?.clearMovedSelection?.(root.dataset.taskId);
       if(window.openVibelyNavigationSelectionURL?.()){
        window._deferTaskMove(root,()=>follow(target,allowLookup));
        return;
