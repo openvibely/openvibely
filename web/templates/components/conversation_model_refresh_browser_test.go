@@ -148,8 +148,14 @@ window.fetch=async(url,opts)=>{
   catalogDefault='a';
   // Stall one catalog request even after abort, as a desktop bridge can do.
   const http=window.openVibelyHTTP, normalFetch=window.fetch;
-  let stalledSignal;
-  window.openVibelyHTTP=(url,opts)=>http(url,{...opts,timeoutMs:250});
+  let stalledSignal,expireStall;
+  window.openVibelyHTTP=(url,opts)=>{
+   // Capture only the first attempt's deadline. A short timeout on the whole
+   // operation also aborts healthy recovery requests when Chrome is under load.
+   const schedule=window.setTimeout;
+   window.setTimeout=(callback,delay,...args)=>{expireStall=()=>callback(...args);return 0;};
+   try{return http(url,opts);}finally{window.setTimeout=schedule;}
+  };
   window.fetch=(url,opts)=>{
    if(!stalledSignal&&String(url).startsWith('/conversation/model-options')){
     stalledSignal=opts.signal;
@@ -158,7 +164,9 @@ window.fetch=async(url,opts)=>{
    return normalFetch(url,opts);
   };
   testSocket.frame('provider_models_updated','stall');
-  await until(()=>stalledSignal?.aborted,'cancel stalled request');
+  await until(()=>stalledSignal&&expireStall,'start stalled request');
+  window.openVibelyHTTP=http;expireStall();
+  assert(stalledSignal.aborted,'cancel stalled request');
   await until(()=>picker._ovCatalogUpdate.applied,'recover stalled request');
   window.openVibelyHTTP=http;window.fetch=normalFetch;
   const beforeFailure=catalogRequests;

@@ -411,10 +411,14 @@ func TestBrowserFunctional_ChangesSplitActionLinkedPRNavigation(t *testing.T) {
 		// Hold each settings response across multiple paints while the project prefers fast-forward.
 		b.evaluate(`(()=>{
 			const original=window.fetch;
+			window.pendingSettings=0;
 			window.fetch=async (url,options)=>{
+				const gate=window.settingsGate;
 				const response=await original(url,options);
 				if(!new URL(url,location.href).pathname.endsWith('/action-settings'))return response;
-				await new Promise(resolve=>window.releaseSettings=resolve);
+				window.pendingSettings++;
+				await gate;
+				window.pendingSettings--;
 				return response;
 			};
 			window.badFrames=[];
@@ -426,16 +430,23 @@ func TestBrowserFunctional_ChangesSplitActionLinkedPRNavigation(t *testing.T) {
 				if(chat || host.querySelector('[data-changes-split]')){
 					const labels=Array.from(host.querySelectorAll('[data-linked-pr-action],[data-changes-primary]')).filter(el=>el.checkVisibility()).map(el=>el.textContent);
 					if(labels.join()!=='View PR #42')badFrames.push([host.id,labels]);
-					if(window.releaseSettings)heldFrames++;
+					if(window.pendingSettings)heldFrames++;
 				}
 				window.labelFrame=requestAnimationFrame(sample);
 			}
 			sample();return 'ok';
 		})()`)
 		for _, step := range []struct{ button, host string }{{"[data-review-changes]", "#changes-content"}, {"#task-workspace-back", "#composer-changes-action"}} {
+			// Every request started during this step shares a release barrier. A
+			// concurrent composer refresh must not overwrite the Changes resolver.
+			b.evaluate(`window.settingsGate=new Promise(resolve=>window.releaseSettings=resolve);heldFrames=0;'ok'`)
 			b.click(step.button)
 			b.waitFor("settings pending in "+step.host, `String(heldFrames>=3 && document.querySelector('`+step.host+` [data-linked-pr-action][aria-disabled="true"]')?.checkVisibility())`, "true")
-			b.evaluate(`releaseSettings();window.releaseSettings=null;heldFrames=0;'ok'`)
+			if step.host == "#changes-content" {
+				b.evaluate(`htmx.trigger(document.querySelector('#composer-changes-action'),'composer-actions-refresh');'ok'`)
+				b.waitFor("overlapping composer and Changes settings", `String(window.pendingSettings>=2)`, "true")
+			}
+			b.evaluate(`releaseSettings();'ok'`)
 			b.waitFor("settings applied in "+step.host, `String(document.querySelector('`+step.host+` [data-linked-pr-action][aria-disabled="false"]')?.checkVisibility())`, "true")
 		}
 		if got := b.evaluateAwait(`new Promise(resolve=>requestAnimationFrame(()=>{cancelAnimationFrame(labelFrame);resolve(JSON.stringify(badFrames))}))`); got != "[]" {
