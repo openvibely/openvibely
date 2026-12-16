@@ -121,6 +121,14 @@ func TestTaskChecklistBrowser(t *testing.T) {
      return $('.ov-spark')?.style.top;
    };
    const top=await hover(upper,a.top+4);
+   const gutter=$('.ov-spark').style.left;
+   const bold=upper.querySelector('strong').firstChild;
+   getSelection().setBaseAndExtent(bold,5,bold,0);
+   upper.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+   check($('.ov-spark').style.left===gutter,'bold selection left the bullet gutter');
+   check(Math.abs(parseFloat($('.ov-spark').style.top)-getSelection().getRangeAt(0).getBoundingClientRect().top)<1,'selection jumped above bullet');
+   getSelection().removeAllRanges();
+   await hover(upper,a.top+4);
    check(top && await hover(list,b.top-2)===top,'moving down across gap must keep upper bullet');
    const bottom=await hover(lower,b.top+4);
    check(bottom && bottom!==top && await hover(list,a.bottom+2)===bottom,'moving up across gap must keep lower bullet');
@@ -280,6 +288,11 @@ func TestTaskChecklistBrowser(t *testing.T) {
    getSelection().setBaseAndExtent(firstLine.firstChild,6,fixture.lastChild.firstChild,3);
    firstLine.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
  };
+ getSelection().setBaseAndExtent(firstLine.lastChild,4,firstLine.lastChild,9);
+ firstLine.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
+ const lineRect=getSelection().getRangeAt(0).getBoundingClientRect();
+ check(Math.abs(parseFloat($('.ov-spark').style.left)-(firstLine.getBoundingClientRect().left-34))<1,'partial selection left paragraph gutter');
+ check(Math.abs(parseFloat($('.ov-spark').style.top)-lineRect.top)<1,'sparkle missed second line');
  selectLines();sendQuote();
  check(/^> Quoted context\n> Old value: 10\n> New value: 20\n(> \n)?> End\n\ncompare$/.test(quoted),'partial quote '+quoted);
  form._submitQuotedMessage=submitQuote;
