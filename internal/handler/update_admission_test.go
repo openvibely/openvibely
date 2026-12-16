@@ -17,7 +17,14 @@ func TestAllStreamingExecutionIngressUsesSynchronousUpdateAdmission(t *testing.T
 		if name != "chat_processing.go" && strings.Contains(text, "go h.processStreamingResponse(") {
 			t.Errorf("%s bypasses synchronous admission", name)
 		}
-		if name != "chat_processing.go" && !strings.Contains(text, "h.startStreamingResponse(") {
+		launcher := "h.startStreamingResponse("
+		switch name {
+		case "review_handler.go", "swarm_handler.go", "task_handler.go":
+			launcher = "h.startDirectTaskFollowup("
+		case "chat_processing.go":
+			launcher = "return h.startStreamingResponse(params)"
+		}
+		if !strings.Contains(text, launcher) {
 			t.Errorf("%s does not use shared admission launcher", name)
 		}
 	}

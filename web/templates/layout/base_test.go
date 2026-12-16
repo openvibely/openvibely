@@ -1872,7 +1872,7 @@ let shown = 0;
 const dialogEvents = {};
 const dialog = {querySelectorAll(){return Object.values(controls)}, setAttribute(){}, querySelector: s => controls[s], addEventListener: (n,f) => dialogEvents[n]=f, showModal(){shown++}, close(){closed++; if(dialogEvents.close) dialogEvents.close()}, remove(){}};
 global.document = {getElementById: () => null, createElement: () => dialog, body: {appendChild(){}, addEventListener: (n,f) => listeners[n]=f, removeEventListener: n => delete listeners[n]}};
-const row = {querySelector: () => ({}), getAttribute: () => 'input-1'};
+const row = {closest: () => null, querySelector: () => ({}), getAttribute: () => 'input-1'};
 const button = {closest: () => row};
 let requests = [];
 let completeHold;

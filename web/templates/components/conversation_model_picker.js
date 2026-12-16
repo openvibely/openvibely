@@ -414,8 +414,11 @@
     else if (localProject && !localProject.startsWith('__')) request.project = project;
     if (selected && !['auto','default'].includes(selected) && !scope.visible?.has(selected)) request.current = selected;
     const draft = btn.closest('#task-detail-content[data-task-id=""]');
-    [request.followUp, request.editingFollowUp] = followUpModels(draft).map(id =>
-      id && id !== request.current && !scope.visible?.has(id) ? id : undefined);
+    // Discovery can retire a visible model while the destination picker is
+    // disabled. Keep both draft choices on the subscription across updates.
+    const [saved, editing] = followUpModels(draft);
+    if (saved && saved !== request.current) request.followUp = saved;
+    if (editing && editing !== saved && editing !== request.current) request.editingFollowUp = editing;
     const snapshot = await window.watchTaskCatalog(request);
     if (snapshot.user !== preferenceUser() || (snapshot.server || 'local') !== server) throw Error('Destination changed');
     // The first socket event may have preceded this script. Later events update

@@ -4181,7 +4181,7 @@ func TestHandler_Chat_PlanCompletionPrompt_StreamingFlagOnSend(t *testing.T) {
 
 	// In the beforeRequest handler for chat-form, streaming flag must be set
 	// before hiding the prompt
-	beforeReqIdx := strings.Index(body, "triggerEl.id === 'chat-form'")
+	beforeReqIdx := strings.Index(body, "triggerEl?.id === 'chat-form'")
 	require.NotEqual(t, -1, beforeReqIdx, "beforeRequest chat-form check must exist")
 
 	streamFlagIdx := strings.Index(body[beforeReqIdx:], "_chatStreamInProgress = true")
@@ -4189,6 +4189,7 @@ func TestHandler_Chat_PlanCompletionPrompt_StreamingFlagOnSend(t *testing.T) {
 
 	hideIdx := strings.Index(body[beforeReqIdx:], "hidePlanCompletionPrompt")
 	require.NotEqual(t, -1, hideIdx, "prompt must be hidden on send")
+	require.Less(t, streamFlagIdx, hideIdx)
 }
 
 func TestHandler_Chat_PlanCompletionPrompt_LatestResponseOnly(t *testing.T) {
