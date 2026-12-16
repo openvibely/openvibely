@@ -1381,6 +1381,7 @@ func (h *Handler) DeleteModel(c echo.Context) error {
 	}
 
 	h.syncAccountUsage()
+	h.broadcastProviderCatalog()
 	if h.workerSvc != nil {
 		h.workerSvc.DispatchNext()
 	}
@@ -2070,6 +2071,7 @@ func (h *Handler) deleteModels(ctx context.Context, ids []string, checkOnly bool
 	if err := h.llmConfigRepo.DeleteBulk(ctx, ids); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
+	h.broadcastProviderCatalog()
 	if h.workerSvc != nil {
 		h.workerSvc.DispatchNext()
 	}

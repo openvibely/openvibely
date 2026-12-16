@@ -612,3 +612,81 @@ func TestTaskDraftProjectDestinationModelInChrome(t *testing.T) {
 		})
 	}
 }
+
+func TestDeletedTaskModelInChrome(t *testing.T) {
+	for _, scenario := range []string{"project", "global", "no replacement"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, e, repo := setupTestHandler(t)
+			e.GET("/events/ws", h.LiveWebSocket)
+			ctx := t.Context()
+			project := createProject(t, h, "Replacement")
+			gone := createAgent(t, repo)
+			task := createTask(t, h, project.ID, "Deleted model", func(m *models.Task) { m.AgentID = &gone.ID; m.Category = models.CategoryBacklog })
+			want := ""
+			if scenario == "no replacement" {
+				configs, err := repo.List(ctx)
+				require.NoError(t, err)
+				for _, cfg := range configs {
+					if cfg.ID != gone.ID {
+						require.NoError(t, repo.Delete(ctx, cfg.ID))
+					}
+				}
+			} else {
+				local := createAgent(t, repo, func(m *models.LLMConfig) {
+					m.Name = "Local"
+					m.Model = "gpt-6.1-sol"
+					m.Provider = models.ProviderOpenAI
+				})
+				global := createAgent(t, repo, func(m *models.LLMConfig) {
+					m.Name = "Global"
+					m.Model = "gpt-6.2-sol"
+					m.Provider = models.ProviderOpenAI
+				})
+				project.DefaultAgentConfigID = &gone.ID
+				want = global.ID
+				if scenario == "project" {
+					project.DefaultAgentConfigID = &local.ID
+					want = local.ID
+				}
+				require.NoError(t, h.projectRepo.Update(ctx, project))
+			}
+			require.NoError(t, repo.Delete(ctx, gone.ID))
+			stored, err := h.taskRepo.GetByID(ctx, task.ID)
+			require.NoError(t, err)
+			if want == "" {
+				require.Nil(t, stored.AgentID)
+				e.POST("/test/add-replacement", func(c echo.Context) error {
+					cfg := &models.LLMConfig{Name: "New replacement", Provider: models.ProviderOpenAI, Model: "gpt-6.2-sol", IsDefault: true}
+					if err := repo.Create(c.Request().Context(), cfg); err != nil {
+						return err
+					}
+					h.broadcastProviderCatalog()
+					return c.String(http.StatusOK, cfg.ID)
+				})
+			} else {
+				require.Equal(t, want, stored.ModelChoice())
+			}
+			runTaskModelScenario(t, e, "/tasks/"+task.ID+"?project_id="+project.ID, `
+ const p=document.getElementById('task-thread-form-agent-select'),want='`+want+`';
+ await wait(()=>p?._ovModelState && !p.disabled);
+ await p._ovModelState.ready;
+ if(want){
+   assert(new FormData(p.form).get('agent_id')===want,'wrong replacement '+p.dataset.currentValue);
+   assert(!p.innerText.includes('Default'),'placeholder after model deletion');
+ }else{
+   const send=p.form.querySelector('[id$="-primary-action"] button[type="submit"]');
+   assert(send?.disabled && p.form.dataset.modelCatalogPending==='true','send unlocked '+p.innerText);
+   assert(p.innerText.includes('choose a model'),'missing replacement prompt '+p.innerText);
+   const response=await fetch('/test/add-replacement',{method:'POST'});
+   assert(response.ok,'failed to create replacement');
+   const id=await response.text();
+   await wait(()=>p.parentElement.querySelector('li[data-value="'+id+'"]'));
+   assert(send.disabled,'added model was selected without user input');
+   window._setChatCustomSelectValue(p,id);
+   p.dispatchEvent(new CustomEvent('chat-select-change',{bubbles:true,detail:{value:id}}));
+   await p._ovModelState.pending;
+   assert(p.dataset.savedAgent===id && !send.disabled && !p._ovModelState.catalogError,'replacement left Send blocked');
+ }`)
+		})
+	}
+}

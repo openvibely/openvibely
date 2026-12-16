@@ -1394,6 +1394,17 @@
   document.addEventListener("openvibely:workspace-restored", refreshComposerModels);
   document.addEventListener("openvibely:guest-ready", refreshComposerModels);
   document.addEventListener("openvibely:provider-models-updated", refreshComposerModels);
+  // For an existing regular task, an unassigned model is not Auto. The
+  // catalog's Default row is metadata and cannot be sent as a replacement.
+  function needsReplacement(btn) {
+    return btn.dataset.currentValue === 'default' && btn.dataset.savedAgent === 'default' &&
+      btn.form.dataset.handoffDestination !== 'true';
+  }
+  function requireReplacement(btn) {
+    btn.querySelector('.chat-custom-select-label').textContent = 'Saved model unavailable — choose a model';
+    state(btn).catalogError = 'Selected model is missing from the refreshed list.';
+    updateCatalogSendLock(btn, true);
+  }
   function updateCatalogSendLock(btn, locked) {
     const form = btn.closest("form");
     const s = state(btn);
@@ -1525,11 +1536,9 @@
         detail: pickerChoices(btn).filter(model => !model.hidden),
       }));
       btn._ovModelsStale = false;
-      if (!current(btn)) {
-        btn.querySelector(".chat-custom-select-label").textContent = "Saved model unavailable — choose a model";
-        s.catalogError = "Selected model is missing from the refreshed list.";
+      if (!current(btn) || needsReplacement(btn)) {
+        requireReplacement(btn);
         if (background) {
-          updateCatalogSendLock(btn, true);
           if (active === btn) render();
           // The catalog loaded. Retrying cannot restore a deleted selection.
           return true;
@@ -1671,7 +1680,13 @@
       btn.dataset.currentValue = value;
       form.querySelector('[name="agent_id"]').value = value;
       const model = current(btn);
-      if (model) {
+      if (needsReplacement(btn)) {
+        requireReplacement(btn);
+      } else if (model) {
+        if (s.catalogError && !s.catalogLoading && !btn._ovModelsStale) {
+          s.catalogError = '';
+          updateCatalogSendLock(btn, false);
+        }
         if (btn.hasAttribute('data-remember-task-model')) {
           s.efforts[key(model)] = effort;
           s.tiers[key(model)] = tier;

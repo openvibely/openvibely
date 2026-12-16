@@ -425,3 +425,49 @@ func TestGeminiAccountTypeSurvivesLegacySignout(t *testing.T) {
 		})
 	}
 }
+
+func TestProviderRemovalPinsOnlyAffectedRegularTasks(t *testing.T) {
+	ctx := t.Context()
+	db := testutil.NewTestDB(t)
+	repo := NewLLMConfigRepo(db)
+	projects := NewProjectRepo(db)
+	tasks := NewTaskRepo(db, nil)
+	global, err := repo.GetDefault(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, global)
+	seed := &models.LLMConfig{Name: "Removed", Provider: models.ProviderOpenAI, Model: "legacy", APIKey: "test"}
+	connection, err := repo.CreateProviderConnection(ctx, seed, seed.Name)
+	require.NoError(t, err)
+	require.NoError(t, repo.SaveProviderCatalog(ctx, connection.ID, []models.DiscoveredModel{{ID: "first", Visible: true}, {ID: "second", Visible: true}}, "live"))
+	configs, err := repo.ListPickerOptions(ctx)
+	require.NoError(t, err)
+	var deleted []string
+	for _, m := range configs {
+		if m.ProviderConnectionID == connection.ID {
+			deleted = append(deleted, m.ID)
+		}
+	}
+	require.Len(t, deleted, 2)
+	project := &models.Project{Name: "Project", DefaultAgentConfigID: &deleted[1]}
+	require.NoError(t, projects.Create(ctx, project))
+	create := func(name string, id *string, mode string) string {
+		task := &models.Task{ProjectID: project.ID, Title: name, Status: models.StatusPending, Category: models.CategoryBacklog, AgentID: id, ModelSelection: mode}
+		require.NoError(t, tasks.Create(ctx, task))
+		return task.ID
+	}
+	other := &models.LLMConfig{Name: "Other", Provider: models.ProviderTest, Model: "other"}
+	require.NoError(t, repo.Create(ctx, other))
+	expected := map[string]string{
+		create("First", &deleted[0], models.TaskModelExplicit):   global.ID,
+		create("Second", &deleted[1], models.TaskModelExplicit):  global.ID,
+		create("Auto", nil, models.TaskModelAuto):                models.TaskModelAuto,
+		create("Unrelated", &other.ID, models.TaskModelExplicit): other.ID,
+	}
+	require.NoError(t, repo.DeleteProviderConnection(ctx, connection.ID))
+	require.NoError(t, repo.SetDefault(ctx, other.ID))
+	for id, want := range expected {
+		task, err := tasks.GetByID(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, want, task.ModelChoice(), task.Title)
+	}
+}
