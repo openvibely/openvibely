@@ -2014,6 +2014,8 @@ func TestSlackService_SendToTaskUsesSharedRunnerAndQueuesActiveTask(t *testing.T
 
 	task := &models.Task{Title: "Slack task", Prompt: "work", Category: models.CategoryCompleted, Status: models.StatusCompleted, ProjectID: project.ID, AgentID: &agent.ID}
 	require.NoError(t, taskRepo.Create(ctx, task))
+	var notifications []models.ThreadInput
+	taskSvc.SetTaskInputQueuedHook(func(input models.ThreadInput) { notifications = append(notifications, input) })
 	var runnerReq ChannelTaskRunRequest
 	runnerCalled := false
 	svc.SetChannelTaskRunner(func(_ context.Context, req ChannelTaskRunRequest) {
@@ -2046,6 +2048,9 @@ func TestSlackService_SendToTaskUsesSharedRunnerAndQueuesActiveTask(t *testing.T
 	require.Len(t, inputs, 1)
 	require.Equal(t, "do more", inputs[0].Content)
 	require.Equal(t, active.ID, inputs[0].RunExecutionID)
+	require.Len(t, notifications, 1)
+	require.Equal(t, inputs[0].ID, notifications[0].ID)
+	require.Equal(t, active.ID, notifications[0].RunExecutionID)
 	require.Equal(t, models.TaskOriginSlack, inputs[0].Source)
 	require.Equal(t, "C1", inputs[0].SlackChannelID)
 	require.Equal(t, "1710000000.100000", inputs[0].SlackThreadTS)

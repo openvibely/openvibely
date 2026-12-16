@@ -377,6 +377,7 @@ func New(
 	if taskSvc != nil {
 		taskSvc.SetBulkDeletionReservation(h.reserveTaskDeletion)
 		taskSvc.SetQueuedTaskThreadFollowupHook(h.StartPendingTaskThreadFollowup)
+		taskSvc.SetTaskInputQueuedHook(h.publishTaskInputQueued)
 		taskSvc.SetFailedTaskThreadFollowupRetryHook(h.RetryLatestFailedTaskThreadFollowup)
 	}
 	if projectRepo != nil {
