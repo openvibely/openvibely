@@ -137,8 +137,13 @@ func TestBrowserFunctional_ChatSocketRecovery(t *testing.T) {
 							}
 							fragment = components.ChatComposerActionButtonOOB(id, "/chat/stop", turn != "", turn)
 						default:
-							t.Errorf("unexpected command %v", cmd)
-							return nil
+							if thread && !page {
+								fragment = workspacePanelSnapshot(cmd["mode"], &current)
+							}
+							if fragment == nil {
+								t.Errorf("unexpected command %v", cmd)
+								return nil
+							}
 						}
 						var buf bytes.Buffer
 						if err := fragment.Render(ctx, &buf); err != nil {

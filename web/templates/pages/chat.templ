@@ -159,6 +159,7 @@ templ ChatContent(agents []models.LLMConfig, chatHistory []models.Execution, cur
 						<button
 							type="button"
 							hx-delete={ "/chat/history?project_id=" + currentProjectID }
+							hx-headers={ `{"X-OpenVibely-Live-Save":"chat"}` }
 							hx-target="closest #chat-page-root"
 							hx-swap="outerHTML"
 							hx-confirm="Clear all chat history? This cannot be undone."

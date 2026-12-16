@@ -318,6 +318,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 				var preview = row && row.querySelector('[data-pending-input-content]');
 				if (!preview) return;
 				var inputID = row.getAttribute('data-thread-input-id');
+				var chatEdit = !!row.closest('#chat-page-root');
                 var bytes = new Uint8Array(16);
                 crypto.getRandomValues(bytes);
                 var editToken = Array.from(bytes, function(b) { return b.toString(16).padStart(2, '0'); }).join('');
@@ -342,7 +343,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
                         return await Promise.race([
                             fetch(url, Object.assign({}, options, {signal: controller.signal})).then(async function(response) {
                                 var permissionDenied = response.status === 403 && response.headers.get('X-OpenVibely-Permission-Denied') === 'true';
-                                if (readJSON && !permissionDenied) response.editorBody = await response.json();
+                                if (readJSON && response.status !== 204 && !permissionDenied) response.editorBody = await response.json();
                                 return response;
                             }),
                             new Promise(function(resolve, reject) {
@@ -512,6 +513,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
                     saveUncertain = true;
 					try {
 						var response = await timedFetch('/thread-inputs/' + encodeURIComponent(inputID) + '/edit' + projectQuery, {
+							headers: chatEdit ? {'X-OpenVibely-Live-Save':'chat'} : {},
 							method: 'POST', body: new URLSearchParams({content: textarea.value, resume: "true", edit_token: editToken})
 						}, true);
 						var result = response.editorBody;
@@ -520,7 +522,7 @@ templ Base(title string, projects []models.Project, currentProjectID string) {
 						if (!response.ok) throw new Error(result.message || 'Failed to edit message');
 						var currentRow = document.getElementById('thread-input-' + inputID);
 						var currentPreview = currentRow && currentRow.querySelector('[data-pending-input-content]');
-						if (currentPreview) {
+						if (response.status !== 204 && currentPreview) {
 							window.setPendingInputPreview(currentPreview, result.content);
 							currentRow.dispatchEvent(new Event('pending-input-edited', {bubbles: true}));
 						}

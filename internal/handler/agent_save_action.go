@@ -172,7 +172,7 @@ func (h *Handler) saveRemoteAgent(c echo.Context, id string) (bool, error) {
 	if _, err := actAgentSave(h, c.Request().Context(), a); err != nil {
 		return true, err
 	}
-	return true, h.ListAgents(c)
+	return true, h.agentSaveResponse(c)
 }
 
 type agentMaintainArgs struct {
